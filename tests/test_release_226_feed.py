@@ -32,30 +32,32 @@ def _asset(path: Path, *, version: str, package_type: str) -> dict[str, object]:
     }
 
 
-def _inputs(tmp_path: Path) -> dict[str, Path]:
-    baseline = tmp_path / "CostFlow-2.4.5-full.nupkg"
-    full = tmp_path / "CostFlow-2.4.6-full.nupkg"
-    delta = tmp_path / "CostFlow-2.4.6-delta.nupkg"
-    baseline.write_bytes(b"accepted 2.4.5 full")
+def _inputs(
+    tmp_path: Path, *, release: str = "2.4.6", previous: str = "2.4.5"
+) -> dict[str, Path]:
+    baseline = tmp_path / f"CostFlow-{previous}-full.nupkg"
+    full = tmp_path / f"CostFlow-{release}-full.nupkg"
+    delta = tmp_path / f"CostFlow-{release}-delta.nupkg"
+    baseline.write_bytes(f"accepted {previous} full".encode())
     import zipfile
 
     with zipfile.ZipFile(full, "w") as package:
-        package.writestr("lib/app/CostFlow.exe", b"new 2.4.6 full")
-    delta.write_bytes(b"new 2.4.6 delta")
+        package.writestr("lib/app/CostFlow.exe", f"new {release} full".encode())
+    delta.write_bytes(f"new {release} delta".encode())
     remote_baseline = {
-        **_asset(baseline, version="2.4.5", package_type="Full"),
-        "FileName": f"CostFlow-2.4.5-{_sha256(baseline)[:12]}-full.nupkg",
+        **_asset(baseline, version=previous, package_type="Full"),
+        "FileName": f"CostFlow-{previous}-{_sha256(baseline)[:12]}-full.nupkg",
     }
-    previous = _write_json(
+    previous_feed = _write_json(
         tmp_path / "previous-feed.json",
         {
             "Assets": [
                 remote_baseline,
                 {
                     "PackageId": "CostFlow",
-                    "Version": "2.4.5",
+                    "Version": previous,
                     "Type": "Delta",
-                    "FileName": "CostFlow-2.4.5-123456789abc-delta.nupkg",
+                    "FileName": f"CostFlow-{previous}-123456789abc-delta.nupkg",
                     "SHA1": "1" * 40,
                     "SHA256": "2" * 64,
                     "Size": 123,
@@ -76,9 +78,9 @@ def _inputs(tmp_path: Path) -> dict[str, Path]:
         tmp_path / "releases.win.json",
         {
             "Assets": [
-                _asset(full, version="2.4.6", package_type="Full"),
-                _asset(delta, version="2.4.6", package_type="Delta"),
-                _asset(baseline, version="2.4.5", package_type="Full"),
+                _asset(full, version=release, package_type="Full"),
+                _asset(delta, version=release, package_type="Delta"),
+                _asset(baseline, version=previous, package_type="Full"),
             ]
         },
     )
@@ -86,7 +88,7 @@ def _inputs(tmp_path: Path) -> dict[str, Path]:
         "baseline": baseline,
         "full": full,
         "delta": delta,
-        "previous": previous,
+        "previous": previous_feed,
         "generated": generated,
     }
 
@@ -249,5 +251,35 @@ def test_v2_application_and_release_versions_keep_separate_upgrade_baselines():
     from scripts.release_226_feed import PREVIOUS_VERSION, RELEASE_VERSION
 
     assert RELEASE_VERSION == "2.4.6"
-    assert __version__ == "2.4.8"
+    assert tuple(map(int, __version__.split("."))) > tuple(map(int, RELEASE_VERSION.split(".")))
     assert PREVIOUS_VERSION == "2.4.5"
+
+
+def test_explicit_successor_feed_preserves_history_and_exact_baseline(tmp_path):
+    paths = _inputs(tmp_path, release="2.4.10", previous="2.4.9")
+    previous_bytes = paths["previous"].read_bytes()
+    assert main([
+        "--release-version", "2.4.10", "--previous-version", "2.4.9",
+        "--previous-feed", str(paths["previous"]),
+        "--generated-feed", str(paths["generated"]),
+        "--baseline-full-nupkg", str(paths["baseline"]),
+        "--full-nupkg", str(paths["full"]), "--delta-nupkg", str(paths["delta"]),
+    ]) == 0
+    rows = json.loads(paths["generated"].read_text())["Assets"]
+    assert [row["Version"] for row in rows[:2]] == ["2.4.10", "2.4.10"]
+    assert rows[2:] == json.loads(previous_bytes)["Assets"]
+    assert paths["previous"].read_bytes() == previous_bytes
+    assert rows[2]["SHA256"] == _sha256(paths["baseline"]).upper()
+
+
+@pytest.mark.parametrize("previous,release", [("2.4.8", "2.4.10"), ("2.4.9", "2.4.9")])
+def test_explicit_versions_do_not_accept_wrong_baseline_or_downgrade(tmp_path, previous, release):
+    paths = _inputs(tmp_path, release="2.4.10", previous="2.4.9")
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    with pytest.raises(ValueError):
+        main([
+            "--validate-baseline-only", "--release-version", release,
+            "--previous-version", previous, "--previous-feed", str(paths["previous"]),
+            "--baseline-full-nupkg", str(paths["baseline"]),
+        ])
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before

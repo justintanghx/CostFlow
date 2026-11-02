@@ -76,6 +76,7 @@ param(
     [string]$BusinessGateEvidence = "",
     [string]$ReleaseWorkspace = "",
     [string]$DeltaBaselineNupkgPath = "",
+    [string]$PreviousVersion = "",
     [string]$PreviousFeedPath = "",
     [string]$FullGateEvidence = "",
     [string]$BusinessTerminalEvidence = "",
@@ -355,9 +356,9 @@ function Invoke-ProductRecoveryBuild {
     }
     $previousFeedSha256 = Get-Sha256 $previousFeed
     $baseline = [System.IO.Path]::GetFullPath($DeltaBaselineNupkgPath)
-    $releaseVersions = @(python -c "from scripts.release_226_feed import RELEASE_VERSION, PREVIOUS_VERSION; print(RELEASE_VERSION); print(PREVIOUS_VERSION)")
+    $releaseVersions = @(python -c "import sys; from costflow import __version__; from scripts.release_226_feed import PREVIOUS_VERSION; print(__version__); print(sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else PREVIOUS_VERSION)" $PreviousVersion)
     if ($LASTEXITCODE -ne 0 -or $releaseVersions.Count -ne 2 -or $Version -ne [string]$releaseVersions[0]) {
-        throw "release version must match the current release tooling"
+        throw "release version must match the committed application version"
     }
     $baselineVersion = $releaseVersions[1]
     if ([version]$baselineVersion -ge $requestedReleaseVersion) {
@@ -374,7 +375,8 @@ function Invoke-ProductRecoveryBuild {
     }
 
     python scripts\release_226_feed.py --validate-baseline-only `
-        --previous-feed $previousFeed --baseline-full-nupkg $baselineCopy
+        --previous-feed $previousFeed --baseline-full-nupkg $baselineCopy `
+        --release-version $Version --previous-version $baselineVersion
     if ($LASTEXITCODE -ne 0) { throw "release baseline preflight failed rc=$LASTEXITCODE" }
 
     Step "1/4" "Build immutable desktop bytes"
@@ -403,8 +405,8 @@ function Invoke-ProductRecoveryBuild {
     python scripts\release_226_feed.py `
         --previous-feed $previousFeed --generated-feed $feedPath `
         --baseline-full-nupkg $baselineCopy --full-nupkg $fullNupkg `
-        --delta-nupkg $deltaNupkg
-    if ($LASTEXITCODE -ne 0) { throw "2.4.6 immutable feed preparation failed rc=$LASTEXITCODE" }
+        --delta-nupkg $deltaNupkg --release-version $Version --previous-version $baselineVersion
+    if ($LASTEXITCODE -ne 0) { throw "immutable feed preparation failed rc=$LASTEXITCODE" }
     $fullNupkg = Join-Path $releaseDir.FullName $fullContentName
     $deltaNupkg = Join-Path $releaseDir.FullName $deltaContentName
     foreach ($asset in @($fullNupkg, $deltaNupkg, $feedPath)) {

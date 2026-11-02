@@ -560,3 +560,66 @@ class BusinessApiFileImportAdapter:
             invalidate_all_read_model_caches(self._db)
         except Exception as exc:
             print(f"business api file-import cache invalidate warning: {exc}")
+
+
+class BusinessApiProjectDirectoryReview:
+    """Use the original durable import lifecycle for explicit directory decisions."""
+
+    def __init__(self, db, client, *, origin_run_id: str, entries: list[dict]):
+        import threading
+
+        self._db, self._client = db, client
+        self._origin = str(origin_run_id)
+        self._entries = json.loads(json.dumps(entries))
+        binding = json.dumps([self._origin, self._entries, client._actor_session()],
+                             sort_keys=True, ensure_ascii=True)
+        self._slot = "imports.project_directory_review." + hashlib.sha256(binding.encode()).hexdigest()
+        self._fallback = {}
+        pending = _load_pending_identity(db, self._fallback, self._slot)
+        self._request_id = str(pending.get("request_id") or uuid.uuid4())
+        # No preview token or account secret is stored in desktop settings.
+        _save_pending_identity(db, self._fallback, self._slot, {"request_id": self._request_id})
+        self._cancelled = threading.Event()
+        self._preview = {}
+
+    def request_cancel(self) -> None:
+        self._cancelled.set()
+
+    def preview(self, *, progress=None) -> dict:
+        if self._cancelled.is_set():
+            raise ImportCancelled("project review cancelled")
+        response = self._client.preview_project_directory_review(
+            self._origin, request_id=self._request_id, entries=self._entries)
+        self._preview = dict(response)
+        if response.get("status") == "succeeded":
+            _clear_pending_identity(self._db, self._fallback, self._slot)
+        elif (response.get("status") != "awaiting_confirmation"
+              or not response.get("run_id") or not response.get("preview_token")
+              or type(response.get("base_revision")) is not int):
+            raise BusinessApiError("invalid project review preview")
+        return response
+
+    def confirm(self, *, ramp_resolutions=None) -> dict:
+        if ramp_resolutions:
+            raise ValueError("project review does not accept flow resolutions")
+        if self._cancelled.is_set():
+            return self.cancel_preview()
+        response = self._client.confirm_project_directory_review(
+            self._preview["run_id"], preview_token=self._preview["preview_token"],
+            base_revision=self._preview["base_revision"])
+        if response.get("status") != "succeeded":
+            raise BusinessApiError("project review result is not confirmed; reopen to check its result")
+        _clear_pending_identity(self._db, self._fallback, self._slot)
+        return response
+
+    def cancel_preview(self) -> dict:
+        if not self._preview or self._preview.get("status") == "succeeded":
+            return dict(self._preview or {"status": "cancelled"})
+        response = self._client.cancel_project_directory_review(
+            self._preview["run_id"], request_id=self._request_id,
+            base_revision=self._preview["base_revision"])
+        if response.get("status") != "cancelled":
+            raise BusinessApiError("project review cancellation is unverified")
+        _clear_pending_identity(self._db, self._fallback, self._slot)
+        return response
+

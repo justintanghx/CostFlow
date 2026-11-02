@@ -3331,6 +3331,9 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         import_type: str,
         file_path: str,
         title: str,
+        review_lifecycle=None,
+        preview_detail: str = "",
+        review_current=None,
     ) -> tuple[str, object]:
         from PyQt6.QtCore import QEventLoop
 
@@ -3346,6 +3349,8 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             column_mapping = mapping_dialog.selection()
 
         def build_lifecycle():
+            if review_lifecycle is not None:
+                return review_lifecycle()
             return adapter.begin_import(
                 import_type=import_type,
                 file_path=file_path,
@@ -3362,6 +3367,8 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         self._v2_business_import_loop = loop
         self._v2_business_import_worker = worker
         self._v2_business_import_preview_label = f"{title}: {os.path.basename(file_path)}"
+        self._v2_business_import_preview_detail = preview_detail
+        self._v2_business_import_review_current = review_current
         self._v2_business_import_result = (
             "failed",
             RuntimeError("business import worker finished without a terminal result"),
@@ -3423,6 +3430,8 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         finally:
             self._v2_close_business_import_progress()
             self._v2_business_import_loop = None
+            self._v2_business_import_preview_detail = ""
+            self._v2_business_import_review_current = None
             self._v2_business_import_worker = None
             worker.deleteLater()
 
@@ -3477,16 +3486,24 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             return
         self._v2_close_business_import_progress()
         try:
-            decision = QMessageBox.question(
-                self,
-                t("import.preview.confirm.title"),
-                format_source_import_preview(str(getattr(self, '_v2_business_import_preview_label', '') or _ui_t('import.preview.cloud_import')), preview),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Cancel,
-            )
+            detail = str(getattr(self, "_v2_business_import_preview_detail", "") or "")
+            prompt = format_source_import_preview(str(getattr(self, '_v2_business_import_preview_label', '') or _ui_t('import.preview.cloud_import')), preview)
+            if detail:
+                from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
+                decision = SourceImportPreviewDialog.question(
+                    self, t("import.preview.confirm.title"), detail + "\n\n" + prompt)
+            else:
+                decision = QMessageBox.question(
+                    self, t("import.preview.confirm.title"), prompt,
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel,
+                )
         except Exception:  # pragma: no cover - UI failure defaults to server cancel
             decision = QMessageBox.StandardButton.Cancel
-        if decision == QMessageBox.StandardButton.Yes:
+        review_current = getattr(self, "_v2_business_import_review_current", None)
+        if callable(review_current) and not review_current():
+            worker.cancel_preview()
+        elif decision == QMessageBox.StandardButton.Yes:
             worker.confirm_preview()
         else:
             worker.cancel_preview()
@@ -3612,6 +3629,134 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             title=t("import.type.off_process_cost"),
         )
 
+    def _v2_open_project_directory_review(self) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.services.i18n import t
+        from costflow.services.permission_contract import ACTION_IMPORT_PROJECT_MASTER
+
+        def start():
+            if getattr(self, "_v2_business_import_batch_active", False):
+                QMessageBox.information(self, t("project_review.title"), t("import.batch.preview_active"))
+                return
+            from costflow.services.business_api_client import build_business_api_client_from_cloud
+            try:
+                client = build_business_api_client_from_cloud(self._costflow_db, self._costflow_cloud)
+                if not client.is_available():
+                    raise RuntimeError("business API is unavailable")
+            except Exception as error:
+                from costflow.app.controllers.refresh import format_source_import_failure
+                QMessageBox.warning(self, t("project_review.title"), format_source_import_failure(error))
+                return
+            self._v2_business_import_batch_active = True
+            context = {}
+
+            def failed(result):
+                self._v2_business_import_batch_active = False
+                if not getattr(self, "_v2_close_requested", False):
+                    QMessageBox.warning(self, t("project_review.title"),
+                                        self._v2_project_mapping_failure_text(result))
+
+            def loaded(result):
+                guard, generation = context["guard"], context["generation"]
+                def current():
+                    return guard.is_current(generation) and not getattr(self, "_v2_close_requested", False)
+                try:
+                    if current():
+                        self._v2_choose_project_directory_reviews(client, result, current)
+                except Exception as error:
+                    from costflow.app.controllers.refresh import format_source_import_failure
+                    if current():
+                        QMessageBox.warning(self, t("project_review.title"), format_source_import_failure(error))
+                finally:
+                    self._v2_business_import_batch_active = False
+
+            started = self._v2_start_project_mapping_mutation(
+                lambda: (client.read_project_directory_reviews(), client.read_projects()),
+                pending_message=t("project_review.loading"), completed=loaded, failed=failed, aborted=failed)
+            if started:
+                context["guard"] = self._v2_project_mapping_mutation_guard
+                context["generation"] = self._v2_project_mapping_mutation_context["generation"]
+            else:
+                self._v2_business_import_batch_active = False
+
+        guard = self._v2_guard_import
+        try:
+            inspect.signature(guard).bind(ACTION_IMPORT_PROJECT_MASTER, "project directory review", start)
+        except TypeError:
+            allowed = guard(ACTION_IMPORT_PROJECT_MASTER, "project directory review")
+        else:
+            allowed = guard(ACTION_IMPORT_PROJECT_MASTER, "project directory review", start)
+        if allowed:
+            start()
+
+    def _v2_choose_project_directory_reviews(self, client, result, current) -> None:
+        from PyQt6.QtWidgets import QDialog, QMessageBox
+
+        from costflow.app.controllers.refresh import format_source_import_failure
+        from costflow.services.business_api_source_imports import BusinessApiProjectDirectoryReview
+        from costflow.services.i18n import t
+        from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
+
+        status, catalog = result
+        pending = status.get("pending_review")
+        projects = catalog.get("payload")
+        if not isinstance(pending, list) or not isinstance(projects, list):
+            raise ValueError("invalid project review catalogue")
+        for row in projects:
+            if (not isinstance(row, dict) or not row.get("project_uid")
+                    or not isinstance(row.get("project_name"), str)
+                    or type(row.get("master_revision")) is not int):
+                raise ValueError("incomplete project review catalogue")
+        origins = {str(item.get("origin_run_id") or "") for item in pending
+                   if isinstance(item, dict) and item.get("actionable") is True}
+        if len(origins) > 1 or "" in origins:
+            raise ValueError("project review source changed; reopen to refresh pending entries")
+        if not pending:
+            QMessageBox.information(self, t("project_review.title"), t("project_review.empty"))
+            return
+        dialog = SourceImportPreviewDialog.project_reviews(self, pending, projects)
+        self.__dict__.setdefault("_v2_project_mapping_dialogs", []).append(dialog)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted or not current():
+                return
+            selected = dialog.review_selection()
+        finally:
+            self._v2_project_mapping_dialogs = [d for d in self.__dict__.get(
+                "_v2_project_mapping_dialogs", []) if d is not dialog]
+            dialog.deleteLater()
+        groups = {}
+        for origin, entry, item in selected:
+            groups.setdefault(origin, []).append((entry, item))
+        for origin, chosen in groups.items():
+            if not current():
+                return
+            entries = [entry for entry, _ in chosen]
+            detail = "\n\n".join(
+                t("project_review.standard") + "\n" + str(item.get("standard_name") or "") +
+                "\n" + t("project_review.previous") + "\n" + str(item.get("previous_name") or "") +
+                "\n" + t("project_review.decision") + "\n" +
+                (t("project_review.new") if entry.get("new") else next(
+                    (str(p["project_number"] or "") + " | " + p["project_name"]
+                     for p in projects if p["project_uid"] == entry["adoption"]["entity_id"]), ""))
+                for entry, item in chosen)
+            state, response = self._v2_run_business_import_file_lifecycle(
+                adapter=None, import_type="project_master", file_path="", title=t("project_review.title"),
+                review_lifecycle=lambda origin=origin, entries=entries: BusinessApiProjectDirectoryReview(
+                    self._costflow_db, client, origin_run_id=origin, entries=entries),
+                preview_detail=detail, review_current=current)
+            if state == "close_cancelled" or not current():
+                return
+            if state == "failed":
+                QMessageBox.warning(self, t("project_review.title"), format_source_import_failure(response))
+                return
+            if state != "confirmed":
+                return
+            # Read the original view; do not invoke the old master-change re-identification hook.
+            self._v2_request_authoritative_view()
+        if current():
+            QMessageBox.information(self, t("project_review.title"), t("project_review.saved"))
+
     def _v2_master_import_excel(self) -> None:
         from PyQt6.QtWidgets import QMessageBox
 
@@ -3643,10 +3788,15 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             )
             area_button.setObjectName("project_info_import_area")
             area_button.setProperty("costflow_action_id", "project_info.import.area")
+            review_button = choice.addButton(t("project_review.title"), QMessageBox.ButtonRole.ActionRole)
+            review_button.setObjectName("project_info_import_api_review")
+            review_button.setProperty("costflow_action_id", "project_info.import.api_review")
             choice.addButton(t("common.cancel"), QMessageBox.ButtonRole.RejectRole)
             choice.exec()
             clicked = choice.clickedButton()
-            if clicked is area_button:
+            if clicked is review_button:
+                self._v2_open_project_directory_review()
+            elif clicked is area_button:
                 self._v2_import_project_areas()
             elif clicked is project_button:
                 self._v2_run_guarded_cloud_file_import(
@@ -6226,3 +6376,4 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             self._v2_last_cost_code_override_error = "save_failed"
             print(f"_v2_save_cost_code_override warning: {e}")
             return False
+

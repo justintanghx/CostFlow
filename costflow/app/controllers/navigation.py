@@ -31,6 +31,50 @@ _VIEW_HEADER = {
 }
 
 
+def _verified_project_owner_catalog(rows, snapshot):
+    """Read only identity metadata from a verified complete organization catalog."""
+    import re
+
+    total = int(getattr(snapshot, "total_count", len(rows)) or 0)
+    if total != len(rows):
+        raise ValueError("project owner catalog is incomplete")
+    metadata = (getattr(snapshot, "presentation", {}) or {}).get("metadata", {})
+    expected = metadata.get("project_ids")
+    if not isinstance(expected, list) or len(expected) != len(set(expected)):
+        raise ValueError("project owner catalog identities are invalid")
+    entries, aliases, bindings = {}, {}, set()
+    has_metadata = False
+    for row in rows:
+        values = dict(getattr(row, "raw_cells", {}) or {})
+        uid = str(values.get("project_uid") or values.get("project_id") or values.get("entity_id") or "").strip()
+        if not uid or uid in entries:
+            raise ValueError("project owner catalog identities are invalid")
+        entries[uid] = values
+        present = "legacy_project_uids" in values or "owner_binding_hash" in values
+        has_metadata = has_metadata or present
+        if not present:
+            continue
+        old_ids, binding = values.get("legacy_project_uids"), values.get("owner_binding_hash")
+        if (not isinstance(old_ids, list)
+                or not isinstance(binding, str) or not re.fullmatch(r"[0-9a-f]{64}", binding)
+                or any(not isinstance(old, str) or not old.strip() or old != old.strip() for old in old_ids)):
+            raise ValueError("project owner catalog metadata is invalid")
+        bindings.add(binding)
+        for old in old_ids:
+            if old in aliases or old == uid:
+                raise ValueError("project owner catalog mapping is invalid")
+            aliases[old] = uid
+    if set(entries) != set(expected):
+        raise ValueError("project owner catalog membership changed")
+    if has_metadata and (len(bindings) != 1 or any(
+            "legacy_project_uids" not in values or "owner_binding_hash" not in values
+            for values in entries.values())):
+        raise ValueError("project owner catalog metadata is incomplete")
+    if set(aliases) & set(entries):
+        raise ValueError("project owner catalog mapping is invalid")
+    return aliases, next(iter(bindings), "")
+
+
 class NavigationMixin:
     """左侧导航 + 范围状态机（Phase3：全局）。"""
 
@@ -147,10 +191,16 @@ class NavigationMixin:
             return
         if snapshot_state == "verified_empty" and total_count != 0:
             return
+        aliases, owner_binding = _verified_project_owner_catalog(rows, snapshot)
         catalog: dict[str, dict[str, str]] = {}
         for row in rows:
             values = dict(getattr(row, "raw_cells", {}) or {})
-            project_id = str(values.get("project_info_project_id") or "").strip()
+            project_id = str(
+                values.get("project_uid")
+                or values.get("project_id")
+                or values.get("entity_id")
+                or ""
+            ).strip()
             if not project_id:
                 continue
             catalog[project_id] = {
@@ -169,6 +219,13 @@ class NavigationMixin:
                     values.get("project_info_cost_owner") or ""
                 ).strip(),
             }
+        self._v2_cloud_project_owner_aliases = aliases
+        self._v2_cloud_project_owner_binding = owner_binding
+        self._v2_cloud_project_owner_context = (
+            self.__dict__.get("_v2_cloud_account_id"),
+            self.__dict__.get("_v2_cloud_org_id"),
+            self.__dict__.get("_v2_cloud_transport_epoch"),
+        )
         self._nav_cloud_project_catalog = catalog
         self._nav_cloud_project_catalog_revision = str(
             getattr(snapshot, "revision", "") or ""
@@ -176,7 +233,8 @@ class NavigationMixin:
         cascade = self.__dict__.get("_nav_active_cascade")
         if cascade is not None:
             selected = cascade["scope"]
-            if getattr(selected, "scope_type", "") == "project_id" and not set(selected.keys()) <= set(catalog):
+            if (getattr(selected, "scope_type", "") == "project_id"
+                    and not set(selected.keys()) <= (set(catalog) | set(aliases))):
                 self._nav_active_cascade = None
                 self._nav_close_overlays()
                 if self.__dict__.get("_v2_cloud_project_id") in set(selected.keys()):
@@ -1034,3 +1092,4 @@ class NavigationMixin:
 
     def _v2_open_tools_panel(self) -> None:
         self._v2_show_command_panel(getattr(self, "_v2_top_toolbar", None))
+

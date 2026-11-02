@@ -750,6 +750,9 @@ class CloudAuthorityMixin:
         if callable(update_metrics_button):
             update_metrics_button()
         self._v2_cloud_project_catalog_ids = frozenset()
+        self._v2_cloud_project_owner_aliases = {}
+        self._v2_cloud_project_owner_binding = ""
+        self._v2_cloud_project_owner_context = None
         self._nav_cloud_project_catalog = {}
         self._nav_cloud_project_catalog_revision = ""
         self._v2_cloud_authorized_project_ids = authorized
@@ -1951,6 +1954,105 @@ class CloudAuthorityMixin:
             **kwargs,
         )
 
+    def _v2_follow_project_owner_scope(self, mode):
+        """Follow verified catalog identities before requesting any new scope."""
+        context = (
+            self.__dict__.get("_v2_cloud_account_id"),
+            self.__dict__.get("_v2_cloud_org_id"),
+            self.__dict__.get("_v2_cloud_transport_epoch"),
+        )
+        if self.__dict__.get("_v2_cloud_project_owner_context") != context:
+            return False
+        if self.__dict__.pop("_v2_cloud_project_owner_target_pending", False):
+            self._v2_discard_authoritative_candidate(mode)
+        aliases = self.__dict__.get("_v2_cloud_project_owner_aliases") or {}
+        current = str(self.__dict__.get("_v2_cloud_project_id") or "")
+        selected = tuple(self.__dict__.get("_v2_cloud_selected_project_ids") or ())
+        metrics = self.__dict__.get("_v2_metrics_scope_pids")
+        def resolve(values):
+            return tuple(sorted({aliases.get(value, value) for value in values}))
+
+        target = aliases.get(current, current)
+        selected_target = resolve(selected)
+        metrics_target = None if metrics is None else set(resolve(metrics))
+        changed = (target != current or set(selected_target) != set(selected)
+                   or metrics_target != metrics)
+        binding = self.__dict__.get("_v2_cloud_project_owner_binding") or ""
+        binding_changed = self.__dict__.get("_v2_cloud_active_owner_binding", "") != binding
+        if not changed and not binding_changed:
+            return False
+        if self.__dict__.get("_v2_cloud_project_owner_follow_running"):
+            return True
+        self._v2_cloud_project_owner_follow_running = True
+        try:
+            # Commit with the ORIGINAL scope. Its normal mutation ACK re-enters
+            # this method; never clear a pending command, failed draft or history.
+            grid = getattr(self, "_v2_dyn_grid", None)
+            commit = getattr(grid, "commit_active_editor", None)
+            if callable(commit):
+                commit()
+            worker = self.__dict__.get("_v2_cloud_mutation_worker")
+            if (self.__dict__.get("_v2_cloud_active_mutation")
+                    or self.__dict__.get("_v2_cloud_mutation_queue")
+                    or callable(getattr(worker, "isRunning", None)) and worker.isRunning()
+                    or (self.__dict__.get("_v2_cloud_mutation_context") or {}).get("retain_leaf_input")):
+                return True
+            history = self.__dict__.get("_v2_undo_stack")
+            if callable(getattr(history, "blocks_new_edits", None)) and history.blocks_new_edits():
+                self._v2_cloud_project_owner_waiting_history = True
+                signal = getattr(history, "changed", None)
+                if (self.__dict__.get("_v2_cloud_project_owner_history") is not history
+                        and callable(getattr(signal, "connect", None))):
+                    signal.connect(self._v2_resume_project_owner_scope)
+                    self._v2_cloud_project_owner_history = history
+                return True
+            self._v2_cloud_project_owner_waiting_history = False
+            self._v2_discard_authoritative_candidate(mode)
+            self._v2_cloud_active_owner_binding = binding
+            if changed:
+                from costflow.services.scoped_views import Scope
+
+                def resolved_scope(scope):
+                    if getattr(scope, "scope_type", "") != "project_id":
+                        return scope
+                    keys = resolve(scope.keys())
+                    return Scope("project_id", keys[0], scope_keys=keys) if keys else scope
+
+                self._nav_scope = resolved_scope(self.__dict__.get("_nav_scope"))
+                cascade = self.__dict__.get("_nav_active_cascade")
+                if isinstance(cascade, dict) and "scope" in cascade:
+                    self._nav_active_cascade = {**cascade, "scope": resolved_scope(cascade["scope"])}
+                self._v2_metrics_scope_pids = metrics_target
+                if target != current:
+                    # The original setter cancels the old request and starts a
+                    # request with the new, explicit identity. No wire mismatch
+                    # or old-project financial head is relabelled.
+                    self._v2_cloud_project_owner_target_pending = True
+                    self._v2_cloud_project_owner_follow_running = False
+                    self._v2_set_cloud_project_scope(target)
+                    return True
+                self._v2_cloud_selected_project_ids = selected_target
+                state = self.__dict__.get("_v2_cloud_authority_state")
+                if state is not None:
+                    state.cancel()
+            self._v2_discard_authoritative_candidate(mode)
+            return False
+        finally:
+            self._v2_cloud_project_owner_follow_running = False
+
+    def _v2_resume_project_owner_scope(self):
+        history = self.__dict__.get("_v2_undo_stack")
+        if (not self.__dict__.get("_v2_cloud_project_owner_waiting_history")
+                or history is not self.__dict__.get("_v2_cloud_project_owner_history")
+                or getattr(history, "pending", None) is not None
+                or getattr(history, "worker", None) is not None
+                or not callable(getattr(history, "_scope", None))
+                or getattr(history, "identity", None) is None
+                or history.identity != history._scope()):
+            return
+        self._v2_cloud_project_owner_waiting_history = False
+        self._v2_request_authoritative_view(restore_cached_surface=False)
+
     def _v2_discard_authoritative_candidate(self, mode: ViewMode | str) -> bool:
         """Invalidate one rejected or explicitly refreshed scope at both cache layers."""
 
@@ -2112,6 +2214,10 @@ class CloudAuthorityMixin:
         old_catalog_ids = frozenset(
             self.__dict__.get("_v2_cloud_project_catalog_ids") or ()
         )
+        owner_keys = ("_v2_cloud_project_owner_aliases", "_v2_cloud_project_owner_binding",
+                      "_v2_cloud_project_owner_context", "_nav_cloud_project_catalog",
+                      "_nav_cloud_project_catalog_revision")
+        old_owner_state = {key: self.__dict__.get(key) for key in owner_keys}
         try:
             snapshots = tuple(
                 result.get("snapshots") or () if isinstance(result, dict) else ()
@@ -2139,8 +2245,11 @@ class CloudAuthorityMixin:
             accept_catalog(rows, snapshot)
         except Exception as exc:  # noqa: BLE001 - reject the whole candidate
             self._v2_cloud_project_catalog_ids = old_catalog_ids
+            self.__dict__.update(old_owner_state)
             self._v2_finish_navigation_catalog_failure(exc)
             return
+        aliases = self.__dict__.get("_v2_cloud_project_owner_aliases") or {}
+        self._v2_request_authoritative_view(restore_cached_surface=False)
         complete_branch = getattr(self, "_nav_complete_pending_dynamic_branch", None)
         if callable(complete_branch):
             complete_branch()
@@ -2155,7 +2264,7 @@ class CloudAuthorityMixin:
             resume_navigation()
         metrics_ids = self.__dict__.get("_v2_metrics_scope_pids")
         catalog_ids = set(self.__dict__.get("_nav_cloud_project_catalog") or {})
-        if metrics_ids is not None:
+        if metrics_ids is not None and not (set(metrics_ids) & set(aliases)):
             self._v2_metrics_scope_pids = set(metrics_ids) & catalog_ids
             self._v2_update_metrics_scope_button()
         pending_metrics = self.__dict__.pop("_v2_pending_metrics_scope", None)
@@ -3455,11 +3564,13 @@ class CloudAuthorityMixin:
         expected_project_root: str = "",
         restore_cached_surface: bool = True,
     ) -> bool:
+        mode = mode or getattr(self, "_v2_view_mode", None)
         runtime = self._v2_cloud_runtime_instance()
         grid = getattr(self, "_v2_dyn_grid", None)
-        mode = mode or getattr(self, "_v2_view_mode", None)
         if runtime is None or grid is None or mode is None:
             return False
+        if self._v2_follow_project_owner_scope(mode):
+            return True
         if mode != ViewMode.METRICS:
             self.__dict__.pop("_v2_pending_metrics_scope", None)
         elif self.__dict__.get("_v2_metrics_scope_pids") == set():
@@ -10041,3 +10152,4 @@ def _is_transient_cloud_read_failure(error: object) -> bool:
 
 
 __all__ = ["CloudAuthorityMixin"]
+

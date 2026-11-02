@@ -226,6 +226,27 @@ class BusinessApiClient:
     def read_projects(self) -> dict[str, Any]:
         return self._request("GET", "/read-models/projects")
 
+    def read_project_directory_reviews(self) -> dict[str, Any]:
+        return self._request("GET", "/api-sources/project-master/nightly")
+
+    def preview_project_directory_review(self, origin_run_id: str, *,
+                                         request_id: str, entries: list[dict]) -> dict[str, Any]:
+        origin = urllib.parse.quote(str(origin_run_id), safe="")
+        return self._request("POST", f"/api-sources/project-master/nightly/reviews/{origin}/preview",
+                             payload={"request_id": request_id, "entries": entries})
+
+    def confirm_project_directory_review(self, run_id: str, *, preview_token: str,
+                                         base_revision: int) -> dict[str, Any]:
+        run = urllib.parse.quote(str(run_id), safe="")
+        return self._request("POST", f"/api-sources/project-master/nightly/reviews/{run}/confirm",
+                             payload={"preview_token": preview_token, "base_revision": base_revision})
+
+    def cancel_project_directory_review(self, run_id: str, *, request_id: str,
+                                        base_revision: int) -> dict[str, Any]:
+        run = urllib.parse.quote(str(run_id), safe="")
+        return self._request("POST", f"/imports/files/{run}/cancel",
+                             payload={"idempotency_key": request_id, "base_revision": base_revision})
+
     def read_vendors(self) -> dict[str, Any]:
         return self._request("GET", "/read-models/vendors")
 
@@ -1230,3 +1251,4 @@ def _decode_http_body(body: bytes, headers: dict[str, str]) -> str:
     if str(headers.get("content-encoding") or "").casefold() == "gzip":
         body = gzip.decompress(body)
     return bytes(body or b"").decode("utf-8", errors="replace")
+

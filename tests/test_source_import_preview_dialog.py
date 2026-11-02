@@ -39,3 +39,37 @@ def test_blocked_preview_has_no_confirm_button(qapp):
         for b in dialog.buttons.buttons()
     )
     dialog.close()
+
+
+def test_project_review_keeps_full_names_and_disables_expired_decisions(qapp):
+    from PyQt6.QtWidgets import QComboBox, QPushButton
+
+    from costflow.services.i18n import t
+
+    pending = [
+        {"standard_name": "1031 Example Drive, Example City, CA 90001",
+         "previous_name": "1031 Example Dr, Example City, CA 90001",
+         "review_state": "pending", "actionable": True, "origin_run_id": "origin"},
+        {"standard_name": "Removed Example Project, Example City, CA 90001",
+         "previous_name": "Old Removed Example Project, Example City, CA 90001",
+         "review_state": "source_missing", "actionable": False, "origin_run_id": "origin"},
+    ]
+    dialog = SourceImportPreviewDialog.project_reviews(None, pending, [
+        {"project_uid": "existing", "project_name": pending[0]["previous_name"],
+         "project_number": "", "master_revision": 1}])
+    try:
+        assert pending[0]["standard_name"] in dialog.details.toPlainText()
+        assert pending[0]["previous_name"] in dialog.details.toPlainText()
+        assert dialog.review_selection() == []
+        accept = next(b for b in dialog.buttons.buttons()
+                      if dialog.buttons.buttonRole(b) == QDialogButtonBox.ButtonRole.AcceptRole)
+        assert not accept.isEnabled()
+        dialog.findChild(QComboBox, "project_directory_review_items").setCurrentIndex(1)
+        qapp.processEvents()
+        choices = {button.text(): button for button in dialog.findChildren(QPushButton)}
+        assert not choices[t("project_review.existing")].isEnabled()
+        assert not choices[t("project_review.new")].isEnabled()
+        assert pending[1]["previous_name"] in dialog.details.toPlainText()
+        assert dialog.review_selection() == []
+    finally:
+        dialog.close()

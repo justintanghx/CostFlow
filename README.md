@@ -1,5 +1,13 @@
 # CostFlow
 
+## 标准项目名称待核对（2.4.10 客户端）
+
+在“项目信息 → 导入 → API名称待核对”查看完整的新旧名称、来源父项和已有项目候选。未选择的记录继续待核对；来源已变化或移除的历史记录不能提交。明确对应已有项目时承接原身份，确实新增时才选择新增，确认前沿用原预览。
+
+目录采集和导入由原腾讯云后台执行。保存核对决定后，原后台任务更新计算和视图；提交成功与计算完成分别显示。软件升级不会代替用户确认待核项目。
+
+In Project Info, choose Import → Review API project names. Review complete previous and standard names, leave unresolved entries pending, and preview explicit decisions through the original import flow. Source collection runs on the server; a saved decision and completed financial calculations are distinct states.
+
 CostFlow 是一个基于 PyQt6 的桌面应用，用于从飞书（Lark）/ Ramp 拉取成本数据、在本地表格中查看与编辑、并下载相关附件。
 
 本仓库经过一轮增量重构：原先约 14,500 行的单体 `CostFlow.py` 已拆分为分层的 `costflow` 包，`CostFlow.py` 仅作为瘦启动器保留，行为保持不变。

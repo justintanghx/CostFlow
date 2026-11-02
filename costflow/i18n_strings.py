@@ -9,6 +9,25 @@ from __future__ import annotations
 
 # 视角名(常用视角栏 + 视角切换)。key 用既有 action_id 同名后缀, 便于查找。
 VIEW_NAMES: dict[str, dict[str, str]] = {
+    "project_review.state.source_missing": {"zh": "来源已移除，历史项已失效无需确认", "en": "Source removed; this historical entry is invalid and needs no confirmation."},
+    "project_review.state.source_changed": {"zh": "来源已变化，此旧项已失效，请按当前记录核对", "en": "Source changed; this old entry is invalid. Review the current record instead."},
+    "project_review.state.pending": {"zh": "待核对", "en": "Pending review"},
+    "project_review.title": {"zh": "API名称待核对", "en": "Review API project names"},
+    "project_review.existing": {"zh": "选择已有项目", "en": "Choose existing project"},
+    "project_review.new": {"zh": "确认为真正新增项目", "en": "Confirm a genuinely new project"},
+    "project_review.leave": {"zh": "保留待核对", "en": "Leave pending"},
+    "project_review.preview": {"zh": "预览所选决定", "en": "Preview selected decisions"},
+    "project_review.standard": {"zh": "标准来源完整名称", "en": "Full standard source name"},
+    "project_review.previous": {"zh": "原名称", "en": "Previous name"},
+    "project_review.parent": {"zh": "标准来源父项名称", "en": "Standard source parent name"},
+    "project_review.reason": {"zh": "待核原因 / 状态", "en": "Review reason / state"},
+    "project_review.candidates": {"zh": "已有候选（业务编号 | 完整名称）", "en": "Suggested existing projects (number | full name)"},
+    "project_review.decision": {"zh": "本次决定", "en": "Selected decision"},
+    "project_review.explanation": {"zh": "未选择的项目保留待核。候选不是自动确认；可在全部已有项目中查找。预览及提交时服务器会复验来源、权限和项目版本。", "en": "Unselected entries remain pending. Suggestions are not confirmations; search all existing projects. The server rechecks source, permissions and project revisions at preview and confirmation."},
+    "project_review.new_confirm": {"zh": "确定“{name}”是真正新增的项目，而不是已有项目的改名或重复项？", "en": "Confirm that “{name}” is genuinely new, rather than an existing project renamed or duplicated?"},
+    "project_review.loading": {"zh": "正在读取待核名称和现有项目…", "en": "Loading pending names and existing projects…"},
+    "project_review.empty": {"zh": "当前没有待核名称。", "en": "No project names are pending review."},
+    "project_review.saved": {"zh": "所选决定已保存；未选择项继续待核。计算和视图将按原后台任务更新，尚不代表财务已完成。", "en": "Selected decisions were saved; unselected entries remain pending. Original background jobs update calculations and views; financial completion has not been asserted."},
     "contract.allocation.choice": {"zh": "科目 {code}｜本行分配 {amount}｜合同总额减全部分配 {difference}", "en": "Code {code} | Line allocation {amount} | Contract total less all allocations {difference}"},
     "contract.allocation.unclassified": {"zh": "未分类", "en": "Unclassified"},
     "budget.diagnostics.title": {"zh": "查看预算贡献与差异", "en": "Inspect budget contributions and differences"},
@@ -5761,3 +5780,4 @@ def install() -> None:
 
 
 install()
+
