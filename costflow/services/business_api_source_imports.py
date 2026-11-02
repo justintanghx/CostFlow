@@ -451,6 +451,17 @@ class BusinessApiFileImportAdapter:
             raise ValueError("business API file import requires an explicit org_id")
         self._pending_import_identities: dict[str, str] = {}
 
+    def project_directory_review_client(self):
+        client = build_business_api_client_from_cloud(self._db, self._cloud)
+        if not client.is_available():
+            raise BusinessApiUnavailable("business API is unavailable")
+        return client
+
+    def begin_project_directory_review(self, *, client, origin_run_id: str, entries: list[dict]):
+        return BusinessApiProjectDirectoryReview(
+            self._db, client, origin_run_id=origin_run_id, entries=entries,
+        )
+
     def import_file(
         self,
         *,

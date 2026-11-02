@@ -3222,6 +3222,14 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             except Exception:
                 pass
 
+    def _v2_business_file_import_adapter(self):
+        from costflow.services.business_api_source_imports import BusinessApiFileImportAdapter
+
+        return BusinessApiFileImportAdapter(
+            self._costflow_db, self._costflow_cloud,
+            org_id=str(self.__dict__.get("_v2_cloud_org_id") or ""),
+        )
+
     def _v2_upload_import_file_to_cloud(
         self,
         *,
@@ -3251,14 +3259,8 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         if not paths:
             return
         from costflow.app.controllers.refresh import format_source_import_failure
-        from costflow.services.business_api_source_imports import BusinessApiFileImportAdapter
-
         try:
-            adapter = BusinessApiFileImportAdapter(
-                self._costflow_db,
-                self._costflow_cloud,
-                org_id=str(self.__dict__.get("_v2_cloud_org_id") or ""),
-            )
+            adapter = self._v2_business_file_import_adapter()
         except Exception as exc:  # noqa: BLE001 - safe lifecycle diagnostics are user-visible
             QMessageBox.warning(self, title, format_source_import_failure(exc))
             return
@@ -3639,11 +3641,9 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             if getattr(self, "_v2_business_import_batch_active", False):
                 QMessageBox.information(self, t("project_review.title"), t("import.batch.preview_active"))
                 return
-            from costflow.services.business_api_client import build_business_api_client_from_cloud
             try:
-                client = build_business_api_client_from_cloud(self._costflow_db, self._costflow_cloud)
-                if not client.is_available():
-                    raise RuntimeError("business API is unavailable")
+                adapter = self._v2_business_file_import_adapter()
+                client = adapter.project_directory_review_client()
             except Exception as error:
                 from costflow.app.controllers.refresh import format_source_import_failure
                 QMessageBox.warning(self, t("project_review.title"), format_source_import_failure(error))
@@ -3663,7 +3663,7 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
                     return guard.is_current(generation) and not getattr(self, "_v2_close_requested", False)
                 try:
                     if current():
-                        self._v2_choose_project_directory_reviews(client, result, current)
+                        self._v2_choose_project_directory_reviews(adapter, client, result, current)
                 except Exception as error:
                     from costflow.app.controllers.refresh import format_source_import_failure
                     if current():
@@ -3690,11 +3690,10 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         if allowed:
             start()
 
-    def _v2_choose_project_directory_reviews(self, client, result, current) -> None:
+    def _v2_choose_project_directory_reviews(self, adapter, client, result, current) -> None:
         from PyQt6.QtWidgets import QDialog, QMessageBox
 
         from costflow.app.controllers.refresh import format_source_import_failure
-        from costflow.services.business_api_source_imports import BusinessApiProjectDirectoryReview
         from costflow.services.i18n import t
         from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
 
@@ -3742,8 +3741,8 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
                 for entry, item in chosen)
             state, response = self._v2_run_business_import_file_lifecycle(
                 adapter=None, import_type="project_master", file_path="", title=t("project_review.title"),
-                review_lifecycle=lambda origin=origin, entries=entries: BusinessApiProjectDirectoryReview(
-                    self._costflow_db, client, origin_run_id=origin, entries=entries),
+                review_lifecycle=lambda origin=origin, entries=entries: adapter.begin_project_directory_review(
+                    client=client, origin_run_id=origin, entries=entries),
                 preview_detail=detail, review_current=current)
             if state == "close_cancelled" or not current():
                 return
