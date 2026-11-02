@@ -202,11 +202,15 @@ def test_login_form_surfaces_session_diagnostics_and_does_not_submit(qapp, monke
         form.close()
 
 
-def test_legacy_login_dialog_without_cloud_client_fails_closed(qapp, monkeypatch):
+def test_legacy_login_dialog_without_cloud_client_fails_closed(qapp, monkeypatch, request):
     from PyQt6.QtWidgets import QMessageBox
 
+    from costflow.services.i18n import current_language, set_language
     from costflow.views.cloud_login_dialog import CloudLoginDialog
 
+    previous = current_language()
+    set_language("zh")
+    request.addfinalizer(lambda: set_language(previous))
     warnings = []
     monkeypatch.setattr(
         QMessageBox,

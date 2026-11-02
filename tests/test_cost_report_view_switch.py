@@ -13,13 +13,17 @@ def test_switch_to_cost_report_view_shows_widget(loaded_window):
     assert win._v2_center_stack.currentWidget() is win._v2_dyn_grid
 
 
-def test_capture_snapshot_persists_and_renders(loaded_window):
+def test_capture_snapshot_persists_and_renders(loaded_window, request):
     """直接调拍照装配路径(不弹窗): 用真实助手装快照 → 存库 → 列表 → 选中渲染报告。"""
     import json
 
     from costflow.db import CostSnapshotDAO
     from costflow.services.cost_snapshot import build_cost_snapshot
+    from costflow.services.i18n import current_language, set_language
 
+    previous = current_language()
+    set_language("zh")
+    request.addfinalizer(lambda: set_language(previous))
     win = loaded_window
     db = win._costflow_db
     # 构造一条快照(模拟拍照装配结果), 经 DAO 存库。

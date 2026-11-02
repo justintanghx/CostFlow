@@ -192,7 +192,9 @@ def test_link_user_entry_dispatches_each_source_without_slow_lookup(
     assert ok is True
     assert time.perf_counter() - started < 0.1
     assert dispatched == [f"https://example.test/{source_key}/authoritative"]
-    assert status_messages and "链接" in status_messages[0][0]
+    from costflow.services.i18n import t
+
+    assert status_messages and status_messages[0] == (t("link.opening"), 1500)
 
 
 def test_link_user_entry_reports_missing_authoritative_link(monkeypatch) -> None:

@@ -219,7 +219,9 @@ def test_admin_log_separate_page(main_window, monkeypatch):
     ents = {r["entity_type"] for r in captured["records"]}
     assert "permission_rule" in ents  # 管理操作进管理日志
     assert "cell" not in ents  # 数据改动不混进来
-    assert captured["title"] == "管理日志"
+    from costflow.services.i18n import t
+
+    assert captured["title"] == t("ui.chrome.admin_log")
     assert captured["on_restore"] is None  # 管理操作不是可恢复的数据行
 
 

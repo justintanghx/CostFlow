@@ -295,7 +295,12 @@ def _extra_section_labels(window, rec_id, *, view_mode):
     return [a[0] for sec in sections for a in sec.actions]
 
 
-def test_right_click_entry_present_in_flow_and_cost_code_views(loaded_window):
+def test_right_click_entry_present_in_flow_and_cost_code_views(loaded_window, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous = current_language()
+    set_language("zh")
+    request.addfinalizer(lambda: set_language(previous))
     window = loaded_window
     rec = _first_record(window)
     assert "AI 分析此流程造价" in _extra_section_labels(

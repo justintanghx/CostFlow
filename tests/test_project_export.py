@@ -37,10 +37,14 @@ def test_export_menu_routes_to_hierarchy_not_new_button(main_window, monkeypatch
     assert calls["data"] == ["excel"]  # 仅「当前显示页」走原导出; CSV 选择项目不导
 
 
-def test_export_grid_view_specs_are_grid_views_in_owner_order(loaded_window):
+def test_export_grid_view_specs_are_grid_views_in_owner_order(loaded_window, request):
     # 导出的 9 个 grid 视角（含成本汇总明细）必须都走主 grid(可 export_snapshot), 不混入栈页视图。
+    from costflow.services.i18n import current_language, set_language
     from costflow.views.grid_columns import ViewMode
 
+    previous = current_language()
+    set_language("zh")
+    request.addfinalizer(lambda: set_language(previous))
     win = loaded_window
     specs = win._v2_export_grid_view_specs()
     names = [n for _vm, n in specs]

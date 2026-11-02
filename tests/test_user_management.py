@@ -223,9 +223,13 @@ def test_admin_request_surfaces_server_error_detail(tmp_path, monkeypatch):
     db.close()
 
 
-def test_user_management_dialog_renders_rows(qapp, tmp_path):
+def test_user_management_dialog_renders_rows(qapp, tmp_path, request):
+    from costflow.services.i18n import current_language, set_language
     from costflow.views.user_management_dialog import UserManagementDialog, role_label
 
+    previous = current_language()
+    set_language("zh")
+    request.addfinalizer(lambda: set_language(previous))
     assert role_label("super_admin") == "超级管理员"
     assert role_label("editor") == "编辑者"
 
@@ -759,9 +763,13 @@ def test_session_end_list_and_force_offline(tmp_path, monkeypatch):
     db.close()
 
 
-def test_online_sessions_dialog_renders(qapp):
+def test_online_sessions_dialog_renders(qapp, request):
+    from costflow.services.i18n import current_language, set_language
     from costflow.views.online_sessions_dialog import OnlineSessionsDialog
 
+    previous = current_language()
+    set_language("zh")
+    request.addfinalizer(lambda: set_language(previous))
     class _Cli:
         def admin_list_sessions(self):
             return [

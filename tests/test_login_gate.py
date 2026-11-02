@@ -798,7 +798,12 @@ def test_run_login_gate_fails_closed_when_not_configured(qapp, tmp_path, monkeyp
         w.close()
 
 
-def test_run_login_gate_blocks_when_session_context_rejects_identity(qapp, monkeypatch):
+def test_run_login_gate_blocks_when_session_context_rejects_identity(qapp, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous = current_language()
+    set_language("zh")
+    request.addfinalizer(lambda: set_language(previous))
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     from PyQt6.QtWidgets import QDialog, QMessageBox
 

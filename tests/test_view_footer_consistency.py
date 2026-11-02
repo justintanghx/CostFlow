@@ -89,12 +89,14 @@ class FeeCategoryIncludesUnmatchedTest(unittest.TestCase):
         )
 
     def test_unmatched_row_visible_in_fee_category(self):
+        from costflow.services.i18n import t
+
         # 未识别/空码归入「其他费用」类别, 明细行可见(不再静默丢钱)。
         rows, _footer = self._footer(ViewMode.FEE_CATEGORY)
         other_detail = sum(
             _amt(r.cells.get("fee_incurred_dynamic_cost"))
             for r in rows
-            if not r.is_group and r.cells.get("fee_category") == "其他费用"
+            if not r.is_group and r.cells.get("fee_category") == t("fee_category.other")
         )
         self.assertEqual(other_detail, 150.0)  # 90 + 60
 
