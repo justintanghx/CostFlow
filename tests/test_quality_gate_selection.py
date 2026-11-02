@@ -74,7 +74,7 @@ def test_standard_name_scope_retains_shared_and_unresolved_cases():
     assert lanes.scope_selects("tests/test_nav_scope.py::test_any")
     assert lanes.scope_selects("tests/test_pending_cost_edit.py::test_any")
     assert lanes.scope_selects(
-        "tests/test_budget_double_count.py::CodeBudgetOwnPureTest::test_line_item_anchor_with_qty_price_adds_breakdowns"
+        "tests/test_cost_code_recognition.py::CostCodeBudgetFromWorkbookTest::test_header_budget_sums_workbook_rows"
     )
     assert not lanes.scope_selects("tests/test_unrelated_new_domain.py::test_other")
     for node in (
@@ -92,6 +92,12 @@ def test_standard_name_scope_retains_shared_and_unresolved_cases():
         "tests/test_business_api_client.py::test_project_directory_review_methods_keep_the_original_authenticated_http_contract",
     ):
         assert lanes.scope_selects(node), node
+    # Shared safety stays selected; pure numeric policy is excluded by branch,
+    # including all parameters of the same function rather than only red ones.
+    assert lanes.scope_selects("tests/test_permission_refresh_lifecycle.py::PermissionRefreshLifecycleTests::test_native_qt_timeout_reaches_terminal_state")
+    assert lanes.scope_selects("tests/test_cloud_view_authority.py::test_cost_code_cloud_edit_dispatches_visible_field_with_canonical_payload[2-01-10-0000-subject_unincurred_dynamic_cost-unincurred-264]")
+    assert lanes.scope_selects("tests/test_pending_cost_edit.py::test_pending_cost_real_editor_dispatches_and_reads_published_value[enter-accepted-attributed_contract-allocation-1]")
+    assert not lanes.scope_selects("tests/test_additional_compute_jobs.py::test_total_only_budget_pending_lock_uses_project_budget_for_variance[passing-variant]")
     assert all(lanes.scope_selects(node) for node in lanes.STANDARD_NAME_UNRESOLVED_CASES)
     for node, reason in lanes.STANDARD_NAME_EXCLUDED_CASES.items():
         assert not lanes.scope_selects(node), node

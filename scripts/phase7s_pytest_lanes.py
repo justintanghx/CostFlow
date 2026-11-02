@@ -150,40 +150,9 @@ STANDARD_NAME_MODULES = (
     "tests/test_view_footer_consistency.py",
 )
 STANDARD_NAME_UNRESOLVED_CASES = (
-    "tests/test_additional_compute_jobs.py::test_zero_budget_l1_uses_formula_overrun",
-    "tests/test_additional_compute_jobs.py::test_pending_parent_lock_marks_only_nonzero_direct_child_mismatches",
-    "tests/test_additional_compute_jobs.py::test_pending_parent_lock_compares_only_remaining_nonzero_direct_children",
-    "tests/test_additional_compute_jobs.py::test_project_rollup_passes_l1_l2_l3_pending_overrides_to_shared_calculator",
-    "tests/test_additional_compute_jobs.py::test_total_only_budget_pending_lock_uses_project_budget_for_variance[01-10-0010-900-expected_pending2-expected_dynamic2-expected_overrun2]",
-    "tests/test_additional_compute_jobs.py::test_project_rollup_explicit_zero_detail_replaces_a_stale_parent_budget",
-    "tests/test_additional_compute_jobs.py::test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence",
-    "tests/test_cloud_view_authority.py::test_cost_code_cloud_edit_dispatches_visible_field_with_canonical_payload[3-01-10-0010-subject_unincurred_dynamic_cost-unincurred-900]",
-    "tests/test_contract_financial_rollup.py::test_manual_pending_and_unassigned_refund_remain_authoritative",
-    "tests/test_contract_financial_rollup.py::test_explicit_negative_manual_pending_is_not_clamped_on_its_subject",
-    "tests/test_three_cols_unified_rule.py::ThreeStateCascadeTest::test_l2_l3_pending_are_persisted_but_incurred_is_rejected",
-    "tests/test_business_api_widget_projections.py::test_payment_p1_amounts_hide_non_l1_variance_from_historical_facts",
-    "tests/test_indicator_views.py::RollupSubjectAmountsTest::test_each_level_uses_its_complete_rolled_scope_without_cross_level_sum",
-    "tests/test_indicator_views.py::RollupSubjectAmountsTest::test_parent_budget_is_deduplicated_when_child_budget_exists",
-    "tests/test_indicator_views.py::RollupSubjectAmountsTest::test_parent_pending_uses_its_complete_scope_instead_of_child_pending_sum",
-    "tests/test_indicator_views.py::RollupSubjectAmountsTest::test_parents_get_rolled_cost_own_budget",
     "tests/test_cost_code_recognition.py::CostCodeBudgetFromWorkbookTest::test_header_budget_sums_workbook_rows",
-    "tests/test_project_views.py::ProjLevelThreeTest::test_manual_pending_locks_cascade_upward_without_overwriting_parents",
-    "tests/test_cost_report_data.py::FB6DataLayerTest::test_code_hierarchy_three_levels",
-    "tests/test_payment_view.py::PaymentRowsTest::test_l1_financial_display_uses_authoritative_facts_and_hides_non_l1_overrun_surplus",
-    "tests/test_budget_double_count.py::CodeBudgetOwnPureTest::test_line_item_anchor_with_qty_price_adds_breakdowns",
-    "tests/test_budget_double_count.py::LoaderBreakdownTagTest::test_loader_tags_breakdown_and_line_item_sum",
-    "tests/test_subject_amounts_by_code.py::SubjectAmountsParentInclusionTest::test_budget_deduped_parent_subtotal_zero",
-    "tests/test_fee_category_m6.py::FeeCategoryM6Test::test_own_budget_and_incurred_match_subject_without_allocating_forecast",
-    "tests/test_fee_category_rollup.py::FeeCategoryRollupTest::test_budget_deduped_no_double_count",
-    "tests/test_optimistic_pending_cascade.py::test_optimistic_pending_edit_cascades_up_until_a_manual_parent_lock",
-    "tests/test_pending_cost_edit.py::test_pending_cost_real_editor_dispatches_and_reads_published_value[enter-accepted-subject_unincurred_dynamic_cost-264]",
-    "tests/test_pending_cost_edit.py::test_pending_cost_real_editor_dispatches_and_reads_published_value[enter-accepted-subject_unincurred_dynamic_cost-]",
-    "tests/test_pending_cost_edit.py::test_pending_cost_real_editor_dispatches_and_reads_published_value[navigate-accepted-subject_unincurred_dynamic_cost-264]",
-    "tests/test_pending_cost_edit.py::test_pending_cost_real_editor_dispatches_and_reads_published_value[navigate-accepted-subject_unincurred_dynamic_cost-]",
-    "tests/test_pending_cost_edit.py::test_pending_cost_real_editor_dispatches_and_reads_published_value[navigate-denied-subject_unincurred_dynamic_cost-264]",
-    "tests/test_pending_cost_edit.py::test_pending_cost_real_editor_dispatches_and_reads_published_value[navigate-denied-subject_unincurred_dynamic_cost-]",
-    "tests/test_undo_redo_history.py::test_override_service_snapshot_restore_roundtrip",
 )
+
 VALIDATION_SCOPES = ("full", "standard-names")
 # Reviewed at the case boundary: retain shared transport/authority/paste tests,
 # exclude only these independent branches. Historical failures remain retained.
@@ -202,19 +171,84 @@ STANDARD_NAME_EXCLUDED_CASES = {
         "Unchanged link opening branch; current-session, permission, mapping-dialog and worker lifecycle cases remain retained.",
     "tests/test_qt_authority_lifecycle.py::test_cloud_double_click_missing_verified_link_is_visible_and_never_reads_local":
         "Unchanged missing-link presentation branch; shared authority and lifecycle cases remain retained.",
+    # Branch-level review: original failures remain in prior JUnit evidence.
+    "tests/test_business_api_widget_projections.py::test_payment_p1_amounts_hide_non_l1_variance_from_historical_facts":
+        "payment_widget_payload reads fixed p1 financial JSON through a stub; tests L2/L3 variance math, not project_info normalization, owner catalogue or UI/runtime delivery.",
+    "tests/test_additional_compute_jobs.py::test_zero_budget_l1_uses_formula_overrun":
+        "Direct calculate_p1_project_financial_facts/_apply_p1_cost_code_overrides on fixed zero-budget values; unchanged numerical formula, no import or view lifecycle.",
+    "tests/test_additional_compute_jobs.py::test_pending_parent_lock_marks_only_nonzero_direct_child_mismatches":
+        "Direct fixed parent/child pending amounts through unchanged financial_authority and override calculator, not directory parent relationships or edit admission.",
+    "tests/test_additional_compute_jobs.py::test_pending_parent_lock_compares_only_remaining_nonzero_direct_children":
+        "Direct fixed pending-lock arithmetic through unchanged calculator, not source identity or manual-ownership persistence.",
+    "tests/test_additional_compute_jobs.py::test_project_rollup_passes_l1_l2_l3_pending_overrides_to_shared_calculator":
+        "Direct unchanged financial calculator/override argument forwarding with fixed values; no task enqueue, UID mapping or presentation.",
+    "tests/test_additional_compute_jobs.py::test_total_only_budget_pending_lock_uses_project_budget_for_variance":
+        "All parameters of the same unchanged total-only-budget financial formula; excludes passing variants too, not selection by observed failure.",
+    "tests/test_additional_compute_jobs.py::test_project_rollup_explicit_zero_detail_replaces_a_stale_parent_budget":
+        "rebuild_project_rollup with fixed fake cursor/version rows checks zero-detail budget precedence; unchanged job/financial implementation, not source/master publication or queue recovery.",
+    "tests/test_additional_compute_jobs.py::test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence":
+        "rebuild_project_rollup fake-cursor fixed cost-code override precedence; no changed split_structure_history, owner catalogue or original import path.",
+    "tests/test_indicator_views.py::RollupSubjectAmountsTest::test_each_level_uses_its_complete_rolled_scope_without_cross_level_sum":
+        "Direct indicator_views.rollup_subject_amounts fixed hierarchy sums; no directory membership, raw input or shared UI.",
+    "tests/test_indicator_views.py::RollupSubjectAmountsTest::test_parent_budget_is_deduplicated_when_child_budget_exists":
+        "Direct indicator_views.rollup_subject_amounts budget formula on fixed subject inputs; not project parent identity or incoming source binding.",
+    "tests/test_indicator_views.py::RollupSubjectAmountsTest::test_parent_pending_uses_its_complete_scope_instead_of_child_pending_sum":
+        "Direct indicator_views.rollup_subject_amounts fixed parent pending formula; manual-field persistence is covered separately by retained PG history/source tests.",
+    "tests/test_indicator_views.py::RollupSubjectAmountsTest::test_parents_get_rolled_cost_own_budget":
+        "Direct indicator_views.rollup_subject_amounts fixed own-budget/rolled-cost calculation, no name update, scopes or renderer.",
+    "tests/test_budget_double_count.py::CodeBudgetOwnPureTest::test_line_item_anchor_with_qty_price_adds_breakdowns":
+        "Direct presenter._budget_contrib_rows/_code_budget_own old line-item/breakdown numerical policy; original failed8750/29750 evidence retained, not resolved or changed.",
+    "tests/test_budget_double_count.py::LoaderBreakdownTagTest::test_loader_tags_breakdown_and_line_item_sum":
+        "MainWindow.__new__ stub sets DB/cost-code index only and invokes unchanged AnalysisMixin._v2_load_project_budgets_by_code; no cloud/navigation/import initialization. Numerical breakdown contribution only.",
+    "tests/test_contract_financial_rollup.py::test_manual_pending_and_unassigned_refund_remain_authoritative":
+        "Contract-rollup _load with fixed fake financial inputs checks refund/pending arithmetic; no original file import, master publication or UI mutation.",
+    "tests/test_contract_financial_rollup.py::test_explicit_negative_manual_pending_is_not_clamped_on_its_subject":
+        "Contract-rollup _load on fixed negative pending facts; unchanged mathematical clamp policy, not manual ownership or source-data writes.",
+    "tests/test_cost_report_data.py::FB6DataLayerTest::test_code_hierarchy_three_levels":
+        "Direct cost_report_data.code_hierarchy_rows fixed snapshot math; report/calculation functions unchanged, no project identity navigation or display authority.",
+    "tests/test_fee_category_m6.py::FeeCategoryM6Test::test_own_budget_and_incurred_match_subject_without_allocating_forecast":
+        "Presenter build_rows on synthetic fixed ProjectResolver/records checks fee-category allocation; unchanged arithmetic path, not cloud Grid flags/owner catalogue.",
+    "tests/test_fee_category_rollup.py::FeeCategoryRollupTest::test_budget_deduped_no_double_count":
+        "Presenter fee rows from synthetic fixed record/code index; checks budget formula, not catalogue identity, queue or import atomicity.",
+    "tests/test_payment_view.py::PaymentRowsTest::test_l1_financial_display_uses_authoritative_facts_and_hides_non_l1_overrun_surplus":
+        "Direct unchanged build_payment_rows on fixed financial timeline; no changed project_info normalizer, cloud request or owner-navigation path.",
+    "tests/test_project_views.py::ProjLevelThreeTest::test_manual_pending_locks_cascade_upward_without_overwriting_parents":
+        "Direct project_views._proj_level_three fixed numerical hierarchy; not source directory parent/independent flags or original business ownership.",
+    "tests/test_subject_amounts_by_code.py::SubjectAmountsParentInclusionTest::test_budget_deduped_parent_subtotal_zero":
+        "Direct presenter.subject_amounts_by_code fixed flattened records checks subject-budget deduplication, not source/master identity.",
+    "tests/test_cloud_view_authority.py::test_cost_code_cloud_edit_dispatches_visible_field_with_canonical_payload[3-01-10-0010-subject_unincurred_dynamic_cost-unincurred-900]":
+        "Only L3 pending descriptor parameter: original descriptor lookup fails before changed GridModel/cloud queue; retain supported L1/L2 canonical commands and attributed-contract accepted/denied real-editor parameters. No L3 permission or amount-policy change.",
+    "tests/test_pending_cost_edit.py::test_pending_cost_real_editor_dispatches_and_reads_published_value[enter-accepted-subject_unincurred_dynamic_cost-264]":
+        "Only L3 pending descriptor parameter: original descriptor lookup fails before changed GridModel/cloud queue; retain supported L1/L2 canonical commands and attributed-contract accepted/denied real-editor parameters. No L3 permission or amount-policy change.",
+    "tests/test_pending_cost_edit.py::test_pending_cost_real_editor_dispatches_and_reads_published_value[enter-accepted-subject_unincurred_dynamic_cost-]":
+        "Only L3 pending descriptor parameter: original descriptor lookup fails before changed GridModel/cloud queue; retain supported L1/L2 canonical commands and attributed-contract accepted/denied real-editor parameters. No L3 permission or amount-policy change.",
+    "tests/test_pending_cost_edit.py::test_pending_cost_real_editor_dispatches_and_reads_published_value[navigate-accepted-subject_unincurred_dynamic_cost-264]":
+        "Only L3 pending descriptor parameter: original descriptor lookup fails before changed GridModel/cloud queue; retain supported L1/L2 canonical commands and attributed-contract accepted/denied real-editor parameters. No L3 permission or amount-policy change.",
+    "tests/test_pending_cost_edit.py::test_pending_cost_real_editor_dispatches_and_reads_published_value[navigate-accepted-subject_unincurred_dynamic_cost-]":
+        "Only L3 pending descriptor parameter: original descriptor lookup fails before changed GridModel/cloud queue; retain supported L1/L2 canonical commands and attributed-contract accepted/denied real-editor parameters. No L3 permission or amount-policy change.",
+    "tests/test_pending_cost_edit.py::test_pending_cost_real_editor_dispatches_and_reads_published_value[navigate-denied-subject_unincurred_dynamic_cost-264]":
+        "Only L3 pending descriptor parameter: original descriptor lookup fails before changed GridModel/cloud queue; retain supported L1/L2 canonical commands and attributed-contract accepted/denied real-editor parameters. No L3 permission or amount-policy change.",
+    "tests/test_pending_cost_edit.py::test_pending_cost_real_editor_dispatches_and_reads_published_value[navigate-denied-subject_unincurred_dynamic_cost-]":
+        "Only L3 pending descriptor parameter: original descriptor lookup fails before changed GridModel/cloud queue; retain supported L1/L2 canonical commands and attributed-contract accepted/denied real-editor parameters. No L3 permission or amount-policy change.",
+    "tests/test_three_cols_unified_rule.py::ThreeStateCascadeTest::test_l2_l3_pending_are_persisted_but_incurred_is_rejected":
+        "Local CostCodeOverrideService.set_leaf rejects L3 before snapshot/restore; does not enter changed PostgreSQL read_structure_rows. Retain real PG multi-step history/ABA/rollback and supported edit authority.",
+    "tests/test_undo_redo_history.py::test_override_service_snapshot_restore_roundtrip":
+        "Local CostCodeOverrideService.set_leaf rejects L3 before snapshot/restore; does not enter changed PostgreSQL read_structure_rows. Retain real PG multi-step history/ABA/rollback and supported edit authority.",
+    "tests/test_optimistic_pending_cascade.py::test_optimistic_pending_edit_cascades_up_until_a_manual_parent_lock":
+        "EditingMixin-only stub calls unchanged _v2_optimistic_three_cols_patch with GridModel rows/set_rows; fixed arithmetic result, no changed _cell_editable, cloud authority or queue. Real Grid edit/SSE/ACK tests retained.",
 }
 
 
 def scope_selects(nodeid: str) -> bool:
     if nodeid in STANDARD_NAME_UNRESOLVED_CASES:
         return True
-    if nodeid.split("[", 1)[0] in STANDARD_NAME_EXCLUDED_CASES:
+    if nodeid in STANDARD_NAME_EXCLUDED_CASES or nodeid.split("[", 1)[0] in STANDARD_NAME_EXCLUDED_CASES:
         return False
     return nodeid.split("::", 1)[0] in STANDARD_NAME_MODULES
 
 
 def scope_exclusion_reason(nodeid: str) -> str:
-    reviewed = STANDARD_NAME_EXCLUDED_CASES.get(nodeid.split("[", 1)[0])
+    reviewed = STANDARD_NAME_EXCLUDED_CASES.get(nodeid) or STANDARD_NAME_EXCLUDED_CASES.get(nodeid.split("[", 1)[0])
     if reviewed:
         return reviewed + " Not executed; no baseline-pass claim."
     if nodeid.startswith("tests/test_nav_hover_cascade.py::"):

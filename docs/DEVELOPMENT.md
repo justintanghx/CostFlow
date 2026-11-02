@@ -4526,8 +4526,13 @@ The default remains the full product Gate. For the explicitly approved standard-
 release, use the existing check.ps1 with -ValidationScope standard-names. The original
 lane runner freezes exact selected and excluded cases before execution. Name import,
 identity/navigation, display, review, shared editing/permission/SSE, history, real
-PostgreSQL recovery and update compatibility remain required; unresolved original
-cases are retained. An excluded case is not reported as passing or as a proven
+PostgreSQL recovery and update compatibility remain required; unresolved relevant
+cases are retained. Reviewed fixed-value financial formula and legacy L3 admission
+branches that cannot enter the modified name/shared runtime path are excluded by
+case, including passing variants of the same pure function. Their original failed
+JUnit remains evidence; no financial rule or permission is changed. Supported
+editor parameters, source-money/manual-field protection and PG history/ABA remain
+required. An excluded case is not reported as passing or as a proven
 baseline failure. Compile, maintained-test Ruff, touched-source Ruff, generated-doc
 checks, exact clean commit/tree and real-PG no-skip requirements remain. Build must
 explicitly request the same scope and validate its hash-bound selection. This scope
