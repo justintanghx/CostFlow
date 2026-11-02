@@ -4376,7 +4376,16 @@ class GridMixin:
                 self._v2_top_toolbar.set_view_mode(mode.value)
             self._v2_set_home_view_mode(mode.value)
         except Exception as e:
-            print(f"_v2_on_view_mode_changed error: {e}")
+            if self._v2_cloud_authority_active():
+                self._v2_publish_cloud_empty_state(
+                    mode,
+                    _ui_error_message(
+                        "error.operation_failed.message", e,
+                        context="grid_controller._v2_on_view_mode_changed",
+                    ),
+                )
+            else:
+                print(f"_v2_on_view_mode_changed error: {e}")
 
     def _v2_update_flow_group_cost_button(self) -> None:
         btn = getattr(self, "_v2_flow_group_cost_btn", None)

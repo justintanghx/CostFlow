@@ -3647,6 +3647,14 @@ class CloudAuthorityMixin:
         if runtime is None or grid is None or mode is None:
             return False
         if self._v2_follow_project_owner_scope(mode):
+            if grid.grid_model()._mode != mode:
+                # A pending edit/history can defer the new view's read. Its
+                # heading must never label the previous view's business rows.
+                # Keep pending commands and the verified per-scope cache;
+                # only remove the unrelated displayed surface while waiting.
+                self._v2_publish_cloud_empty_state(
+                    mode, t("status.cloud.loading_snapshot"), tone="loading"
+                )
             return True
         if mode != ViewMode.METRICS:
             self.__dict__.pop("_v2_pending_metrics_scope", None)

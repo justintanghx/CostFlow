@@ -5619,6 +5619,109 @@ def test_returning_to_verified_scope_keeps_its_rows_during_manifest_revalidation
     )
 
 
+@pytest.mark.parametrize("deferred", ["normal", "history", "draft", "setup-error"])
+def test_supplier_navigation_replaces_project_info_table_with_supplier_columns(
+    loaded_window, qapp, monkeypatch, deferred
+) -> None:
+    """The real global navigation must switch the table as well as its title."""
+    window = loaded_window
+    project = _Scope("acct", "org", "__org__", "project_info")
+    supplier = _Scope("acct", "org", "__org__", "supplier")
+    project_payload = _payload(project, rows=[_row("project-row", values={
+        "project_uid": "project", "project_info_project_id": "B001",
+        "project_info_project_name": "Project One", "marker": "project-table",
+        "legacy_project_uids": ["old-project"], "owner_binding_hash": "a" * 64,
+    })], presentation={"metadata": {"project_ids": ["project"]}})
+    runtime = _Runtime({
+        "project_info": _Envelope(_Manifest(project, "project:r1", _hash(project_payload), 7), project_payload),
+        "supplier": _envelope(supplier, marker="supplier-table"),
+    })
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="__org__",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=MutationCommand,
+    )
+    window._costflow_db.enable_cloud_authority_write_guard()
+    window._nav_apply(None, "project_info")
+    assert _wait_until(qapp, lambda: (
+        window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope == project
+    )), (window._v2_view_mode, runtime.scopes, window.lbl_table_hint.text(),
+         window.__dict__.get("_v2_cloud_publication_error"),
+         getattr(window._v2_cloud_snapshot, "scope", None))
+    assert window._v2_dyn_grid.grid_model()._mode == ViewMode.PROJECT_INFO
+
+    original_loader = window._v2_load_header_state_for_mode
+    history = window._v2_undo_stack
+    if deferred == "history":
+        runtime.get_edit_history = lambda **_kwargs: {"revision": 1, "undo": [], "redo": []}
+        history.request_refresh()
+        assert _wait_until(qapp, lambda: history.identity == history._scope()
+                           and history.worker is None)
+        monkeypatch.setattr(history, "blocks_new_edits", lambda: True)
+    elif deferred == "draft":
+        window._v2_cloud_mutation_context = {"retain_leaf_input": True}
+    elif deferred == "setup-error":
+        def fail_header(_mode):
+            raise RuntimeError("synthetic view setup failure")
+        monkeypatch.setattr(window, "_v2_load_header_state_for_mode", fail_header)
+
+    window._nav_apply(None, "supplier")
+
+    if deferred != "normal":
+        model = window._v2_dyn_grid.grid_model()
+        assert model._mode == ViewMode.SUPPLIER
+        assert model.rows() == []
+        assert [column.key for column in model.columns()] == [
+            "vendor_id", "supplier_name", "vendor_scope_of_work",
+            "vendor_scope_cost_codes", "split_amount",
+        ]
+        assert window._v2_cloud_snapshot is None
+        assert window._v2_content_title.text() == t("view.supplier")
+        if deferred == "setup-error":
+            assert window.lbl_table_hint.text()
+            assert "synthetic view setup failure" not in window.lbl_table_hint.text()
+        assert runtime.mutations == []
+        if deferred == "history":
+            assert window._v2_undo_stack is history
+            monkeypatch.undo()
+            history.changed.emit()
+        elif deferred == "draft":
+            assert window._v2_cloud_mutation_context == {"retain_leaf_input": True}
+            window._v2_cloud_mutation_context = {}
+        else:
+            monkeypatch.setattr(window, "_v2_load_header_state_for_mode", original_loader)
+        if deferred != "history":
+            window._v2_refresh_grid()
+
+    assert _wait_until(qapp, lambda: (
+        window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope == supplier
+    )), (window._v2_view_mode, window._v2_dyn_grid.grid_model()._mode)
+    model = window._v2_dyn_grid.grid_model()
+    assert window._v2_content_title.text() == t("view.supplier")
+    assert model._mode == ViewMode.SUPPLIER
+    assert [column.key for column in model.columns()] == [
+        "vendor_id", "supplier_name", "vendor_scope_of_work",
+        "vendor_scope_cost_codes", "split_amount",
+    ]
+    assert model.rows()[0].raw_cells["marker"] == "supplier-table"
+    assert runtime.mutations == []
+    window._nav_apply(None, "project_info")
+    assert _wait_until(qapp, lambda: (
+        window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope == project
+    ))
+    model = window._v2_dyn_grid.grid_model()
+    assert model._mode == ViewMode.PROJECT_INFO
+    assert model.rows()[0].raw_cells["project_uid"] == "project"
+    assert window._v2_content_title.text() == t("view.project_info")
+
+
 def test_real_view_switch_entry_routes_all_modes_without_local_presenter(
     loaded_window, qapp, monkeypatch, request
 ) -> None:
