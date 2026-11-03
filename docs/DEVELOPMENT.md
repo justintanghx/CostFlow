@@ -2183,10 +2183,12 @@ in the Phase 0–9 master plan and its bound evidence.
 
 The cloud Supplier grid displays `vendor_number`, leaving an absent business
 number blank. Its raw `vendor_id` and mutation entity remain the stable internal
-identity. Automatically supplemented names cannot override a standard supplier
-match, suggestion or ambiguity by matching themselves exactly. Unrelated
+identity. In flow recognition, automatically supplemented names cannot override
+a standard supplier match, suggestion or ambiguity by matching themselves exactly. Unrelated
 supplements and retained rename aliases remain available; index selection does
 not merge, delete or rewrite master records or historical business ownership.
+Master-data imports retain the original exact-name/alias identity index, so
+recognition priority cannot transfer an existing supplemental UID to another master.
 
 ## 8. Project structure (auto-generated)
 The block below is produced by `scripts/gen_docs.py` (run it after any code

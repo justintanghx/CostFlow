@@ -139,12 +139,18 @@ STANDARD_NAME_MODULES = (
     "tests/test_source_import_preview_dialog.py",
     "tests/test_split_structure_history_postgres.py",
     "tests/test_summary_bar_cost.py",
+    # Supplier number rendering and standard/supplement recognition changed:
+    # retain import UID stability/manual defaults, actual recode UI and resolver
+    # ambiguity/alias contracts, rather than relying only on general job tests.
+    "tests/test_supplier_defaults_postgres.py",
     "tests/test_supplier_import_mapping.py",
+    "tests/test_supplier_recode_ui.py",
     "tests/test_three_cols_unified_rule.py",
     "tests/test_undo_redo_history.py",
     "tests/test_update_package_version.py",
     "tests/test_user_management.py",
     "tests/test_velopack_bridge.py",
+    "tests/test_vendor_fuzzy_recognition.py",
     "tests/test_vendor_scope_import.py",
     "tests/test_vendor_supplier_projection_jobs.py",
     "tests/test_view_footer_consistency.py",

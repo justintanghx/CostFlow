@@ -443,7 +443,7 @@ async def rebuild_vendor_resolution(
         master_by_id = {_text(row.get("vendor_id")): row for row in masters}
         from costflow.services.supplier_identity import supplier_resolver
 
-        resolver = supplier_resolver(masters)
+        resolver = supplier_resolver(masters, prefer_standard=True)
         source_rows = await _projected_source_rows(
             cur,
             source_key=source_key,

@@ -168,7 +168,7 @@ def test_supplemental_names_do_not_override_standard_supplier_candidates():
         rows = standards + [{"vendor_id": "supplement", "vendor_name": name,
                              "is_supplemental": True}]
         before = deepcopy(rows)
-        result = supplier_resolver(rows).resolve(name)
+        result = supplier_resolver(rows, prefer_standard=True).resolve(name)
         assert (result.state, result.method, result.vendor_id) == expected
         assert rows == before  # Index selection never edits the retained master records.
 
@@ -181,9 +181,9 @@ def test_unrelated_supplement_and_retained_rename_alias_still_resolve():
         {"vendor_id": "supplement", "vendor_name": "Canonical Plumbing",
          "is_supplemental": True, "recognition_aliases": ["New Plumber"]},
     ]
-    result = supplier_resolver(iter(rows)).resolve("New Plumber")
+    result = supplier_resolver(iter(rows), prefer_standard=True).resolve("New Plumber")
     assert (result.state, result.method, result.vendor_id) == ("confirmed", "alias", "supplement")
-    assert supplier_resolver(rows).resolve("Canonical Plumbing").vendor_id == "supplement"
+    assert supplier_resolver(rows, prefer_standard=True).resolve("Canonical Plumbing").vendor_id == "supplement"
 
 
 if __name__ == "__main__":

@@ -1882,7 +1882,7 @@ async def _contract_authority_rows(cur: Any) -> list[dict[str, Any]]:
 def _vendor_resolver_from_rows(rows: list[dict[str, Any]]) -> VendorResolver:
     from costflow.services.supplier_identity import supplier_resolver
 
-    return supplier_resolver(rows)
+    return supplier_resolver(rows, prefer_standard=True)
 
 
 

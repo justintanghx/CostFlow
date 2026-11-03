@@ -90,6 +90,9 @@ def test_standard_name_scope_retains_shared_and_unresolved_cases():
         "tests/test_first_party_network_proxy.py::test_business_login_uses_same_direct_tls_policy",
         "tests/test_grid_clipboard.py::test_code_paste_uses_visible_rows_and_one_cloud_batch[flow]",
         "tests/test_business_api_client.py::test_project_directory_review_methods_keep_the_original_authenticated_http_contract",
+        "tests/test_supplier_defaults_postgres.py::test_supplier_import_does_not_replace_supplement_uid_with_standard_match",
+        "tests/test_supplier_recode_ui.py::test_supplier_preview_entry_groups_flow_and_off_process_then_submits_once",
+        "tests/test_vendor_fuzzy_recognition.py::test_supplemental_names_do_not_override_standard_supplier_candidates",
     ):
         assert lanes.scope_selects(node), node
     # Shared safety stays selected; pure numeric policy is excluded by branch,

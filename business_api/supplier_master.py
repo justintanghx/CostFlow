@@ -16,7 +16,7 @@ async def lock_supplier_master(cur):
 
 async def supplier_import_identities(cur, rows):
     """Keep the stable UID when a file uses a display number or a known name."""
-    await cur.execute("select vendor_id,vendor_number,vendor_name,is_deleted,recognition_aliases,is_supplemental from cloud_vendor_master "
+    await cur.execute("select vendor_id,vendor_number,vendor_name,is_deleted,recognition_aliases from cloud_vendor_master "
                       "where org_id=%s order by vendor_id", ("local",))
     masters = [dict(row) for row in await cur.fetchall()]
     by_id = {row["vendor_id"]: row for row in masters}
@@ -74,7 +74,7 @@ async def supplement_refresh_suppliers(cur, job, *, source_key=""):
     await cur.execute("select vendor_id,vendor_number,vendor_name,recognition_aliases,is_supplemental from cloud_vendor_master "
                       "where org_id=%s and coalesce(is_deleted,0)=0 order by vendor_id", ("local",))
     masters = [dict(row) for row in await cur.fetchall()]
-    resolver = supplier_resolver(masters)
+    resolver = supplier_resolver(masters, prefer_standard=True)
     exact_names = {str(row["vendor_name"]).strip().casefold() for row in masters}
     # Exact active labels never need supplementation, regardless of eligibility.
     # Eliminate them before probing leaves/manual state. Keep the remaining
