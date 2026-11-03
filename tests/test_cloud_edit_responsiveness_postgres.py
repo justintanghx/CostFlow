@@ -155,9 +155,30 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
         session_checker=FakeSessionChecker(), repository=repository,
         read_model_provider=provider, change_event_store=events)
     mutation_requests = []
+    mutation_starts = []
+    mutation_transport = []
+
+    def trace_mutation_request(request):
+        if request.method == "POST" and request.url.path in {"/mutations", "/mutations/batch"}:
+            key = request.headers.get("Idempotency-Key")
+
+            def trace(event, info):
+                error = info.get("exception")
+                mutation_transport.append((key, event, type(error).__name__ if error else None))
+
+            request.extensions["trace"] = trace
+
+    def trace_mutation_response(response):
+        request = response.request
+        if request.method == "POST" and request.url.path in {"/mutations", "/mutations/batch"}:
+            mutation_transport.append((request.headers.get("Idempotency-Key"), "response",
+                                       response.status_code, response.headers.get("connection")))
+
     @app.middleware("http")
     async def observe_mutation(request, call_next):
         observed = request.method == "POST" and request.url.path in {"/mutations", "/mutations/batch"}
+        if observed:
+            mutation_starts.append((request.headers.get("Idempotency-Key"), request.url.path))
         try:
             response = await call_next(request)
         except Exception:
@@ -274,7 +295,8 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                     token_provider=lambda account=account: account,
                     session_id_provider=lambda account=account: f"session-{account}",
                     session_registrar=lambda account=account: SessionReady(account, f"session-{account}", True),
-                    client=httpx.Client(trust_env=False))
+                    client=httpx.Client(trust_env=False, event_hooks={
+                        "request": [trace_mutation_request], "response": [trace_mutation_response]}))
                 runtime = HttpCloudRuntime(adapter,
                     cache=VerifiedSnapshotStore(tmp_path / f"cache-{account}.sqlite", protector=_Protector()))
                 runtimes.append(runtime)
@@ -536,6 +558,19 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
             retry_key = original_pending["idempotency_key"]
             assert (retry_key, 500) in mutation_requests
             assert history.blocks_new_edits()
+            assert [(entry[2], entry[3]) for entry in mutation_transport
+                    if entry[0] == retry_key and entry[1] == "response"] == [(500, "close")]
+
+            async def retry_commit_counts():
+                async with repository._pool.connection() as conn:
+                    row = await (await conn.execute(
+                        "select (select count(*) from business_mutations where idempotency_key=%s) as mutations, "
+                        "(select count(*) from business_mutation_batches where idempotency_key=%s) as batches",
+                        (retry_key, retry_key))).fetchone()
+                    return dict(row)
+
+            before_retry_receipts = run(retry_commit_counts())
+            assert before_retry_receipts == {"mutations": 0, "batches": 0}
             with Connection.connect(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"], options=options) as admin:
                 migration = Path("business_api/sql/089_cost_code_override_runtime_write.sql").read_text(encoding="utf-8")
                 admin.execute(migration.replace("public.", '"' + schema + '".'))
@@ -558,9 +593,21 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                 set_index(target)
             monkeypatch.setattr(history, "setIndex", capture_retry_click)
             menu._content._list.itemClicked.emit(menu._content._list.item(0))
-            assert _wait_until(qapp, lambda: history.worker is None and history.pending is None, timeout=15), (
+            retry_completed = _wait_until(qapp, lambda: history.worker is None and history.pending is None, timeout=15)
+            retry_receipts = run(retry_commit_counts())
+            record_property("acl_retry_transport", {
+                "before_receipts": before_retry_receipts, "after_receipts": retry_receipts,
+                "starts": [entry for entry in mutation_starts if entry[0] == retry_key],
+                "transport": [entry for entry in mutation_transport if entry[0] == retry_key],
+                "completed": retry_completed, "pending": bool(history.pending),
+            })
+            assert retry_completed, (
                 bool(history.pending), bool(history.worker), windows[0].lbl_table_hint.text(),
-                [(key, status) for key, status in mutation_requests if key == retry_key], retry_observations)
+                [(key, status) for key, status in mutation_requests if key == retry_key], retry_observations,
+                before_retry_receipts, retry_receipts,
+                [entry for entry in mutation_starts if entry[0] == retry_key],
+                [entry for entry in mutation_transport if entry[0] == retry_key])
+            assert sum(retry_receipts.values()) == 1
             assert [(key, status) for key, status in mutation_requests if key == retry_key] == [
                 (retry_key, 500), (retry_key, 200)]
             assert _wait_until(qapp, lambda: windows[0]._v2_cloud_active_mutation is None

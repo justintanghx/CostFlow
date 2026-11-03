@@ -431,6 +431,10 @@ Cached view navigation checks runtime generation and content identity locally
 before reuse, including changes received while another view was visible. An
 explicit revision conflict clears the pending edit slot and retains normal OCC
 resolution; uncertain network outcomes retain the original retry identity.
+Unhandled HTTP/1 errors keep the uniform redacted 500 response and declare
+`Connection: close`, matching the server's subsequent socket closure. The client
+must not pool that failed connection. This adds no automatic write retry and does
+not clear pending edits; explicit recovery keeps the original idempotency key.
 
 The opt-in `BUSINESS_PROJECT_PUBLICATION_MODE=deferred_v1` path publishes complete
 financial values and input seals before generating requested project packets.

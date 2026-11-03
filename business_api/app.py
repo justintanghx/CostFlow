@@ -1479,13 +1479,18 @@ def create_app(
 
     @app.exception_handler(Exception)
     async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
-        return _json_error(
+        response = _json_error(
             request,
             500,
             code="internal_error",
             message="internal server error",
             retryable=True,
         )
+        # Starlette reraises after sending this response; Uvicorn closes HTTP/1.
+        # Declare that before clients return the socket to a keep-alive pool.
+        if request.scope.get("http_version") in {"1.0", "1.1"}:
+            response.headers["Connection"] = "close"
+        return response
 
     @app.get("/health", response_model=HealthInfo)
     async def health() -> HealthInfo:
