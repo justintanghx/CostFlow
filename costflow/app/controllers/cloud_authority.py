@@ -7355,6 +7355,10 @@ class CloudAuthorityMixin:
                 contract_aliases=contract_aliases,
                 column_fields_only=mode == ViewMode.FLOW,
             )
+            if mode == ViewMode.SUPPLIER:
+                # The column is a business number, as in the local presenter.
+                # Keep the source UID untouched for raw cells and mutations.
+                display_values["vendor_id"] = source_values.get("vendor_number") or ""
             editable = {str(key) for key in item.get("editable_fields", ()) if str(key) in all_keys}
             if not is_admin_user:
                 editable.discard("flow_amount")

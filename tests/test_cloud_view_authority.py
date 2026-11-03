@@ -5619,6 +5619,34 @@ def test_returning_to_verified_scope_keeps_its_rows_during_manifest_revalidation
     )
 
 
+@pytest.mark.parametrize("uid,number", [
+    ("supplier-internal", "VEN-1074"), ("supplier-auto-internal", ""), ("", ""),
+])
+def test_supplier_cloud_number_display_preserves_raw_uid_and_mutation_binding(
+    loaded_window, uid, number
+) -> None:
+    values = {"vendor_id": uid, "vendor_number": number, "supplier_name": "Supplier",
+              "split_amount": 123.45, "vendor_scope_of_work": "Retained scope"}
+    binding = {"vendor_id": {"entity_type": "vendor_master", "entity_id": uid,
+                              "field_key": "vendor_number"}}
+    item = _row("supplier-row", entity_type="vendor_master", entity_id=uid or "unmatched",
+                values=values, editable_fields=("vendor_id",) if uid else (),
+                field_mutations=binding if uid else {})
+    before = copy.deepcopy(item)
+    rows, _flat, metadata = loaded_window._v2_cloud_grid_rows_with_metadata(
+        SimpleNamespace(rows=[item], presentation={}, payload={}, revision="vendors-r1"),
+        ViewMode.SUPPLIER,
+    )
+    assert rows[0].cells["vendor_id"] == number
+    assert rows[0].raw_cells["vendor_id"] == uid
+    assert rows[0].raw_cells["vendor_number"] == number
+    assert rows[0].raw_cells["split_amount"] == 123.45
+    assert rows[0].raw_cells["vendor_scope_of_work"] == "Retained scope"
+    assert metadata["supplier-row"]["entity_id"] == (uid or "unmatched")
+    assert metadata["supplier-row"]["field_mutations"] == (binding if uid else {})
+    assert item == before
+
+
 @pytest.mark.parametrize("deferred", ["normal", "history", "draft", "setup-error", "early-setup-error"])
 def test_supplier_navigation_replaces_project_info_table_with_supplier_columns(
     loaded_window, qapp, monkeypatch, deferred

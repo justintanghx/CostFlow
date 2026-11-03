@@ -1828,7 +1828,7 @@ async def _cost_code_rows(cur: Any) -> list[dict[str, Any]]:
 
 async def _vendor_authority_rows(cur: Any) -> list[dict[str, Any]]:
     await cur.execute(
-        """select vendor_id,vendor_number,vendor_name,recognition_aliases
+        """select vendor_id,vendor_number,vendor_name,recognition_aliases,is_supplemental
         from cloud_vendor_master
         where org_id=%s and coalesce(is_deleted,0)=0
         order by vendor_id""",

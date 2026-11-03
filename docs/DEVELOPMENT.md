@@ -2179,6 +2179,15 @@ that state machine.
 These rows do not authorize local shared-business runtime reachability or a
 per-phase full quality gate. Current progress and acceptance are recorded only
 in the Phase 0–9 master plan and its bound evidence.
+### Supplier numbers and supplemented names
+
+The cloud Supplier grid displays `vendor_number`, leaving an absent business
+number blank. Its raw `vendor_id` and mutation entity remain the stable internal
+identity. Automatically supplemented names cannot override a standard supplier
+match, suggestion or ambiguity by matching themselves exactly. Unrelated
+supplements and retained rename aliases remain available; index selection does
+not merge, delete or rewrite master records or historical business ownership.
+
 ## 8. Project structure (auto-generated)
 The block below is produced by `scripts/gen_docs.py` (run it after any code
 change). It lists every cluster, module, and the class/function/method counts.

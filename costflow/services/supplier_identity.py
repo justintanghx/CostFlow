@@ -10,6 +10,15 @@ def supplier_spelling_key(name):
 
 
 def supplier_resolver(rows):
+    rows = list(rows)
+    standard_rows = [row for row in rows if not row.get("is_supplemental")]
+    if standard_rows and len(standard_rows) < len(rows):
+        standard_resolver = supplier_resolver(standard_rows)
+        # An automatically supplemented spelling is not evidence against a
+        # standard match, suggestion or ambiguity. Retain unrelated supplements
+        # and their rename aliases; this only selects the recognition index.
+        rows = [row for row in rows if not row.get("is_supplemental") or
+                standard_resolver.resolve(row.get("vendor_name") or "").state == "unmatched"]
     names = defaultdict(set)
     aliases = defaultdict(set)
     vendors = []

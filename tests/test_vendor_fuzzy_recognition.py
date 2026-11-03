@@ -150,5 +150,41 @@ class VendorFuzzyBlocklistTest(unittest.TestCase):
         self.assertEqual(r.state, "confirmed")
 
 
+def test_supplemental_names_do_not_override_standard_supplier_candidates():
+    from copy import deepcopy
+
+    from costflow.services.supplier_identity import supplier_resolver
+
+    standards = [
+        {"vendor_id": "V-LUMBER", "vendor_name": "Example State Lumber"},
+        {"vendor_id": "V-REPRO", "vendor_name": "Example State Reprog"},
+    ]
+    for name, expected in (
+        ("Example State Lumber + Showroom", ("confirmed", "contains", "V-LUMBER")),
+        ("The Example State Lumber", ("confirmed", "contains", "V-LUMBER")),
+        ("Example State Lumer", ("suggested", "fuzzy_token", "V-LUMBER")),
+        ("Example State", ("ambiguous", "tokens", "")),
+    ):
+        rows = standards + [{"vendor_id": "supplement", "vendor_name": name,
+                             "is_supplemental": True}]
+        before = deepcopy(rows)
+        result = supplier_resolver(rows).resolve(name)
+        assert (result.state, result.method, result.vendor_id) == expected
+        assert rows == before  # Index selection never edits the retained master records.
+
+
+def test_unrelated_supplement_and_retained_rename_alias_still_resolve():
+    from costflow.services.supplier_identity import supplier_resolver
+
+    rows = [
+        {"vendor_id": "V-LUMBER", "vendor_name": "Example State Lumber"},
+        {"vendor_id": "supplement", "vendor_name": "Canonical Plumbing",
+         "is_supplemental": True, "recognition_aliases": ["New Plumber"]},
+    ]
+    result = supplier_resolver(iter(rows)).resolve("New Plumber")
+    assert (result.state, result.method, result.vendor_id) == ("confirmed", "alias", "supplement")
+    assert supplier_resolver(rows).resolve("Canonical Plumbing").vendor_id == "supplement"
+
+
 if __name__ == "__main__":
     unittest.main()
