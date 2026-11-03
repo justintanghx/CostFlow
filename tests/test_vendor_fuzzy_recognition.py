@@ -162,7 +162,7 @@ def test_supplemental_names_do_not_override_standard_supplier_candidates():
     for name, expected in (
         ("Example State Lumber + Showroom", ("confirmed", "contains", "V-LUMBER")),
         ("The Example State Lumber", ("confirmed", "contains", "V-LUMBER")),
-        ("Example State Lumer", ("suggested", "fuzzy_token", "V-LUMBER")),
+        ("Example State Lumer", ("suggested", "fuzzy_token", "")),
         ("Example State", ("ambiguous", "tokens", "")),
     ):
         rows = standards + [{"vendor_id": "supplement", "vendor_name": name,
@@ -184,6 +184,36 @@ def test_unrelated_supplement_and_retained_rename_alias_still_resolve():
     result = supplier_resolver(iter(rows), prefer_standard=True).resolve("New Plumber")
     assert (result.state, result.method, result.vendor_id) == ("confirmed", "alias", "supplement")
     assert supplier_resolver(rows, prefer_standard=True).resolve("Canonical Plumbing").vendor_id == "supplement"
+
+
+def test_suggestion_owner_policy_does_not_leak_through_shared_memo():
+    index = _idx(["Example State Lumber"])
+    raw = "Example State Lumer"
+    ordinary = VendorResolver(index)
+    candidate = ordinary.resolve(raw)
+    assert candidate.state == "suggested" and candidate.vendor_id
+    guarded = VendorResolver(index, unconfirmed_names={raw}).resolve(raw)
+    assert (guarded.state, guarded.vendor_id, guarded.vendor_name) == (
+        "suggested", "", candidate.vendor_name)
+    assert ordinary.resolve(raw).vendor_id == candidate.vendor_id
+    assert VendorResolver(index, unconfirmed_names={"Different payee"}).resolve(raw).vendor_id == candidate.vendor_id
+    confirmed_alias = VendorResolver(index, aliases={raw: candidate.vendor_id}, unconfirmed_names={raw}).resolve(raw)
+    assert (confirmed_alias.state, confirmed_alias.method, confirmed_alias.vendor_id) == (
+        "confirmed", "alias", candidate.vendor_id)
+
+
+def test_standard_alias_confirms_flow_without_replacing_supplement_import_identity():
+    from costflow.services.supplier_identity import supplier_resolver
+
+    rows = [
+        {"vendor_id": "standard-A", "vendor_name": "Example State Lumber",
+         "recognition_aliases": ["Example State Lumer"]},
+        {"vendor_id": "supplement-B", "vendor_name": "Example State Lumer", "is_supplemental": True},
+    ]
+    flow = supplier_resolver(rows, prefer_standard=True).resolve("Example State Lumer")
+    assert (flow.state, flow.method, flow.vendor_id) == ("confirmed", "alias", "standard-A")
+    imported = supplier_resolver(rows).resolve("Example State Lumer")
+    assert (imported.state, imported.method, imported.vendor_id) == ("confirmed", "exact_name", "supplement-B")
 
 
 if __name__ == "__main__":

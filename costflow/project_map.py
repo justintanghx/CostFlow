@@ -25,7 +25,7 @@ from __future__ import annotations
 import os
 import re
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -978,8 +978,10 @@ class VendorResolver:
         *,
         aliases: Optional[Dict[str, str]] = None,
         fuzzy_block_tokens: Optional[set] = None,
+        unconfirmed_names: set[str] | None = None,
     ):
         self.index = index or VendorIndex([])
+        self._unconfirmed_names = {str(name).strip().casefold() for name in (unconfirmed_names or ())}
         self.aliases = {
             str(k or "").strip().casefold(): str(v or "").strip()
             for k, v in (aliases or {}).items()
@@ -1003,7 +1005,8 @@ class VendorResolver:
         raw = str(raw_name or "").strip()
         key = raw.casefold()
         if key in self._cache:
-            return self._cache[key]
+            cached = self._cache[key]
+            return replace(cached, vendor_id="") if key in self._unconfirmed_names and cached.state != "confirmed" else cached
         alias = self.aliases.get(key)
         if alias:
             vendor = self.index.by_id.get(alias.upper())
@@ -1016,7 +1019,9 @@ class VendorResolver:
         if getattr(res, "method", "") == "fuzzy_token" and self._fuzzy_blocked(key):
             res = VendorResolution(raw_name=raw, state="unmatched")
         self._cache[key] = res
-        return res
+        # Retain the candidate name/method/score for review, without giving a
+        # suggestion an effective owner. Never alter the shared raw memo.
+        return replace(res, vendor_id="") if key in self._unconfirmed_names and res.state != "confirmed" else res
 
 
 # ---------------------------------------------------------------------------

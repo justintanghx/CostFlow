@@ -2189,6 +2189,11 @@ supplements and retained rename aliases remain available; index selection does
 not merge, delete or rewrite master records or historical business ownership.
 Master-data imports retain the original exact-name/alias identity index, so
 recognition priority cannot transfer an existing supplemental UID to another master.
+If that preference displaces a supplemental self-match with only a suggestion,
+the candidate retains its review name and score without an effective owner UID.
+The original payee stays in the unconfirmed supplier group until an explicit
+alias or confirmation proves the identity. Manual owner overrides and unrelated
+recognition paths retain their existing behavior.
 
 ## 8. Project structure (auto-generated)
 The block below is produced by `scripts/gen_docs.py` (run it after any code

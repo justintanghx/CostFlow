@@ -738,15 +738,15 @@ _Project sheet loader + fuzzy address-to-Name resolver.._
 | function | `_shared_vendor_resolve_memo `(private)`` | 938 | 按 (供应商 id+名, 别名, 模糊排除 token) 内容指纹返回进程级共享 resolve memo。指纹算不出 → 退回 |
 | class | `VendorResolver` | 974 |  |
 | method | `VendorResolver.__init__ `(private)`` | 975 |  |
-| method | `VendorResolver._fuzzy_blocked `(private)`` | 998 | raw 名(已 casefold)含任一排除标记 token → 不接受模糊命中。 |
-| method | `VendorResolver.resolve` | 1002 |  |
-| function | `_resolve_column `(private)`` | 1027 |  |
-| function | `_project_workbook_path `(private)`` | 1035 | Prefer the shared Master Data workbook for Project definitions. |
-| function | `make_project` | 1049 | Build a ``Project`` from a raw id + name (deriving door_number / street |
-| function | `make_vendor` | 1082 | Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders). |
-| function | `load_projects` | 1089 | Read project names and display numbers from the Project sheet. |
-| function | `load_vendors` | 1138 | Read the Vendor sheet from Master Data. |
-| function | `resolve_record_addresses` | 1194 | Resolve a multi-token address field. Returns ``(matches, unmatched_tokens)``. |
+| method | `VendorResolver._fuzzy_blocked `(private)`` | 1000 | raw 名(已 casefold)含任一排除标记 token → 不接受模糊命中。 |
+| method | `VendorResolver.resolve` | 1004 |  |
+| function | `_resolve_column `(private)`` | 1032 |  |
+| function | `_project_workbook_path `(private)`` | 1040 | Prefer the shared Master Data workbook for Project definitions. |
+| function | `make_project` | 1054 | Build a ``Project`` from a raw id + name (deriving door_number / street |
+| function | `make_vendor` | 1087 | Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders). |
+| function | `load_projects` | 1094 | Read project names and display numbers from the Project sheet. |
+| function | `load_vendors` | 1143 | Read the Vendor sheet from Master Data. |
+| function | `resolve_record_addresses` | 1199 | Resolve a multi-token address field. Returns ``(matches, unmatched_tokens)``. |
 
 ### `costflow/schema.py`
 

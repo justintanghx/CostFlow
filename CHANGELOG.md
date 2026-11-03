@@ -6,6 +6,7 @@ Source candidate; release verification, signed build and installed-client accept
 
 - Display the real supplier business number without exposing the internal UID in that cell; retain raw identities, mutation bindings, amounts and names.
 - Keep standard supplier candidates ahead of automatically supplemented self matches only in flow recognition. Preserve suggestions and ambiguities, unrelated supplements and retained aliases; master-data imports retain their original stable-identity index.
+- Keep a suggestion produced by that preference pending instead of assigning its candidate UID to financial rollups. Retain candidate review information, the original payee, manual ownership and the total amount.
 - Server rollout and real recognition changes require their own current-baseline integration and business preview. This source candidate does not merge suppliers or rewrite historical ownership.
 
 ## 2.4.11

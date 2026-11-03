@@ -5623,7 +5623,7 @@ def test_returning_to_verified_scope_keeps_its_rows_during_manifest_revalidation
     ("supplier-internal", "VEN-1074"), ("supplier-auto-internal", ""), ("", ""),
 ])
 def test_supplier_cloud_number_display_preserves_raw_uid_and_mutation_binding(
-    loaded_window, uid, number
+    loaded_window, monkeypatch, uid, number
 ) -> None:
     values = {"vendor_id": uid, "vendor_number": number, "supplier_name": "Supplier",
               "split_amount": 123.45, "vendor_scope_of_work": "Retained scope"}
@@ -5645,6 +5645,19 @@ def test_supplier_cloud_number_display_preserves_raw_uid_and_mutation_binding(
     assert metadata["supplier-row"]["entity_id"] == (uid or "unmatched")
     assert metadata["supplier-row"]["field_mutations"] == (binding if uid else {})
     assert item == before
+    from costflow.views import excel_header_menu
+
+    choices = []
+
+    def menu(_key, _label, values, **_kwargs):
+        choices.extend(values)
+        return SimpleNamespace(position_at=lambda _point: None, exec=lambda: 0)
+
+    monkeypatch.setattr(excel_header_menu, "ExcelHeaderMenu", menu)
+    monkeypatch.setattr(loaded_window, "_v2_owner_base_rows", lambda _owner, _grid: rows)
+    monkeypatch.setattr(loaded_window, "_v2_require_complete_flow", lambda _callback: False)
+    loaded_window._v2_show_grid_header_menu("vendor_id", QPoint(0, 0))
+    assert choices == [number]
 
 
 @pytest.mark.parametrize("deferred", ["normal", "history", "draft", "setup-error", "early-setup-error"])
