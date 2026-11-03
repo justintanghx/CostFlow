@@ -1517,6 +1517,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "已加载行暂计",
         "en": "Loaded rows subtotal",
     },
+    "status.cloud.pending_write_readonly": {
+        "zh": "当前视图只读：先前写入的结果尚未确认，原请求已保留。",
+        "en": "Read-only view: a previous write result is unconfirmed. The original request is retained.",
+    },
     "status.cloud.loading_snapshot": {
         "zh": "正在准备数据，优先读取本地缓存（只读）…",
         "en": "Preparing data, checking the local cache first (read-only)…",

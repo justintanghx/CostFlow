@@ -1,5 +1,13 @@
 # CostFlow_X 版本演进
 
+## 2.4.13
+
+Source candidate; release verification, signed build and installed-client acceptance remain pending.
+
+- Allow a validated, unfiltered organization name directory to load read-only while an earlier write result remains unconfirmed. Do not follow a changed project scope or commit the new owner binding until the original guard resolves.
+- Preserve the original pending request and idempotency key. Retain account, organization, request-generation, snapshot and write guards; show a specific read-only status instead of indefinite preparation.
+- This repair does not replay historical financial commands, change amounts or ownership, or prove the current cloud catalogue is complete.
+
 ## 2.4.12
 
 Source candidate; release verification, signed build and installed-client acceptance remain pending.

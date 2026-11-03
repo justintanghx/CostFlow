@@ -5660,6 +5660,112 @@ def test_supplier_cloud_number_display_preserves_raw_uid_and_mutation_binding(
     assert choices == [number]
 
 
+def test_supplier_read_with_pending_history_keeps_original_command_and_write_fence(
+    loaded_window, qapp, monkeypatch,
+):
+    """An unresolved write must not suppress a same-scope verified directory read."""
+    from costflow.services.pending_edit import pending_edit_request
+
+    window = loaded_window
+    project = _Scope("acct", "org", "__org__", "project_info")
+    supplier = _Scope("acct", "org", "__org__", "supplier")
+    payload = _payload(project, rows=[_row("project-row", values={
+        "project_uid": "project", "project_info_project_id": "B001",
+        "project_info_project_name": "Project One", "legacy_project_uids": ["old-project"],
+        "owner_binding_hash": "a" * 64,
+    })], presentation={"metadata": {"project_ids": ["project"]}})
+    runtime = _Runtime({
+        "project_info": _Envelope(_Manifest(project, "r1", _hash(payload), 7), payload),
+        "supplier": _envelope(supplier, marker="supplier-table"),
+    })
+    runtime.get_edit_history = lambda **_kwargs: {"revision": 1, "undo": [], "redo": []}
+    window._v2_configure_cloud_runtime(
+        runtime, account_id="acct", org_id="org", project_id="__org__",
+        authorized_project_ids=("project",), scope_factory=_Scope, mutation_factory=MutationCommand,
+    )
+    window._nav_apply(None, "project_info")
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == project)
+    history = window._v2_undo_stack
+    history.request_refresh()
+    assert _wait_until(qapp, lambda: history.identity == history._scope() and history.worker is None)
+    command = MutationCommand(
+        operation="upsert", entity_type="cost_code_override", entity_id="project:01-01-0001:unincurred",
+        field_key="subject_unincurred_dynamic_cost", expected_revision="0", revision_scope="row",
+        payload={"project_id": "project", "cost_code": "01-01-0001", "cost_code_level": 3,
+                 "field_key": "unincurred", "new_value": "0"},
+        idempotency_key="synthetic-unresolved-original", client_mutation_id="synthetic-unresolved-original",
+    )
+    pending = pending_edit_request((command,))
+    history.store.claim(("org", "acct"), pending)
+    monkeypatch.setattr(history, "request_refresh", lambda: None)
+    before = history.store.path.read_bytes()
+    trace = []
+    follow = window._v2_follow_project_owner_scope
+
+    def observed_follow(mode):
+        result = follow(mode)
+        trace.append({"deferred": result,
+                      "waiting_history": bool(window.__dict__.get("_v2_cloud_project_owner_waiting_history")),
+                      "reason": (history.block_reason or {}).get("code"),
+                      "owner_context_matches": window._v2_cloud_project_owner_context == (
+                          window._v2_cloud_account_id, window._v2_cloud_org_id,
+                          window._v2_cloud_transport_epoch),
+                      "binding_changed": window.__dict__.get("_v2_cloud_active_owner_binding", "")
+                          != window._v2_cloud_project_owner_binding})
+        return result
+
+    monkeypatch.setattr(window, "_v2_follow_project_owner_scope", observed_follow)
+    window._nav_apply(None, "supplier")
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == supplier, timeout=1.0), trace
+    assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "supplier-table"
+    assert history.store.path.read_bytes() == before
+    assert history.store.read(("org", "acct")) == pending
+    assert history.blocks_new_edits()
+    assert window._v2_dyn_grid.grid_model()._business_read_only
+    assert window._v2_data_state_banner.text() == t("status.cloud.pending_write_readonly")
+    assert not window._v2_dispatch_authoritative_mutation(command)
+    unrelated = replace(command, entity_id="another-project:01-01-0002:unincurred",
+                        idempotency_key="unsent-independent", client_mutation_id="unsent-independent")
+    assert not window._v2_dispatch_authoritative_mutation(unrelated)
+    assert runtime.mutations == []
+    assert window.__dict__.get("_v2_cloud_active_owner_binding", "") != window._v2_cloud_project_owner_binding
+    # A real owner transition remains blocked; the exception is only an
+    # unchanged, unfiltered organization directory read, never a scope rebind.
+    window._v2_cloud_project_id = "old-project"
+    original_scope = window._v2_cloud_scope_for_mode(ViewMode.SUPPLIER)
+    assert window._v2_follow_project_owner_scope(ViewMode.SUPPLIER)
+    assert window._v2_cloud_scope_for_mode(ViewMode.SUPPLIER) == original_scope
+    assert history.store.read(("org", "acct")) == pending
+    print("synthetic_owner_follow_trace", trace)
+
+
+@pytest.mark.parametrize("mismatch", ["account", "org", "epoch", "owner-context", "history", "no-pending"])
+def test_pending_owner_read_exception_requires_current_identity_and_context(mismatch):
+    from costflow.app.controllers.cloud_authority import _project_owner_history_pending
+
+    history = SimpleNamespace(identity=("org", "acct", 7), pending={"kind": "mutation_single"},
+                              block_reason={"code": "pending_request"})
+    window = SimpleNamespace(_v2_undo_stack=history, _v2_cloud_project_owner_history=history,
+                             _v2_cloud_project_owner_waiting_history=True,
+                             _v2_cloud_account_id="acct", _v2_cloud_org_id="org",
+                             _v2_cloud_transport_epoch=7,
+                             _v2_cloud_project_owner_context=("acct", "org", 7))
+    assert _project_owner_history_pending(window)
+    if mismatch in {"account", "org", "epoch"}:
+        field = {"account": "_v2_cloud_account_id", "org": "_v2_cloud_org_id",
+                 "epoch": "_v2_cloud_transport_epoch"}[mismatch]
+        setattr(window, field, 8 if mismatch == "epoch" else "other")
+    elif mismatch == "owner-context":
+        window._v2_cloud_project_owner_context = ("other", "org", 7)
+    elif mismatch == "history":
+        window._v2_cloud_project_owner_history = SimpleNamespace()
+    else:
+        history.pending = None
+    assert not _project_owner_history_pending(window)
+
+
 @pytest.mark.parametrize("deferred", ["normal", "history", "draft", "setup-error", "early-setup-error"])
 def test_supplier_navigation_replaces_project_info_table_with_supplier_columns(
     loaded_window, qapp, monkeypatch, deferred
