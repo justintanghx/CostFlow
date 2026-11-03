@@ -63,3 +63,7 @@ async def _copy_source_import_rows(cur: Any, statement: str, rows: Iterable[Sequ
                 await asyncio.sleep(0)
     selection = f"select {columns},0,null from {stage} order by _input_ordinal"
     await cur.execute(statement.replace("values {values}", selection))
+    # One outer API transaction can apply Speed and Payment. Release this
+    # private scratch table after successful use, rather than retaining it until
+    # COMMIT and colliding with the next source. Errors still roll it back.
+    await cur.execute(f"drop table {stage}")

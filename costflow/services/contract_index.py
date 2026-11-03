@@ -19,10 +19,19 @@ from .budget_recognition import classify_contracting_method, recognize_contract_
 from .contract_matching import LedgerContract, _norm
 
 
+def counts_as_contract_commitment(award_status) -> bool:
+    """Won contracts contribute a commitment, independently of signature proof.
+
+    Manual and API imports persist ``won``; older ledgers retain Chinese
+    display labels. Exact states prevent ``未中标`` from entering dynamic cost.
+    """
+    state = str(award_status or "").strip().casefold()
+    return state in {"won", "awarded", "中标", "已中标", "signed", "已签约"}
+
+
 def _is_signed(award_status) -> bool:
-    """owner 2026-06-20: 仅「已中标」计已发生;「在投标中」/空 不计。"""
-    s = str(award_status or "")
-    return ("中标" in s) and ("投标中" not in s)
+    """Legacy internal name for commitment eligibility, not signing status."""
+    return counts_as_contract_commitment(award_status)
 
 
 def _section_of(code: str) -> str:
@@ -144,7 +153,7 @@ class ContractIndex:
     ) -> "ContractIndex":
         recognized: List[RecognizedContract] = []
         for c in contracts:
-            signed = _is_signed(getattr(c, "award_status", ""))
+            signed = counts_as_contract_commitment(getattr(c, "award_status", ""))
             vk, vname = vendor_key(vendor_resolver, getattr(c, "vendor", ""))
             method = getattr(c, "contract_method", "")
             msuffix = classify_contracting_method(method)

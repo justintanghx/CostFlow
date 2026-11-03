@@ -245,6 +245,13 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
             from .flow_history_identity import source_relations
 
             related = _json_value(await source_relations(cur, target["keys"]["record_id"], org_id=user.org_id, lock=lock))
+        if state is not None and not result:
+            from .api_entity_bindings import manual_ownership
+
+            ownership = await manual_ownership(cur, body, user)
+            if ownership is not None:
+                state["_api_manual_values"] = ownership
+                row["_api_manual_values"] = ownership
         result.append({"target": target, "state": state, "row_state": _json_value(row),
                        "revision": int(row.get("revision") or 0),
                        "related": related})

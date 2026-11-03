@@ -239,7 +239,7 @@ async def _defer_project_publication(cur: Any, job: Mapping[str, Any]) -> bool:
     return cur.rowcount == 1
 
 
-async def _run_deferred_publication_handler(cur, job, handler):
+async def _run_deferred_publication_handler(cur, job, handler, *, authorize_job=None):
     """Keep costly RR preparation outside all domain locks, then seal freshly."""
     from .project_analysis_outputs import prepare_deferred_publication
     from .project_publication_inputs import lock_project_publication_snapshot
@@ -249,6 +249,8 @@ async def _run_deferred_publication_handler(cur, job, handler):
     await cur.connection.rollback()
     job.pop("_dependency_guard", None)
     await cur.execute("set transaction isolation level repeatable read read only")
+    from .hot_read_snapshot import protect_hot_snapshot_async
+    await protect_hot_snapshot_async(cur)
     prepared = await prepare_deferred_publication(cur, job)
     await cur.connection.rollback()
     job["_deferred_prepared"] = prepared
@@ -256,6 +258,8 @@ async def _run_deferred_publication_handler(cur, job, handler):
     if not await _project_publication_inputs_ready(cur, job):
         raise ProjectPublicationInputsChanged("project publication awaits newly queued inputs")
     await lock_running_flow_job(cur, job)
+    if authorize_job is not None:
+        await authorize_job(cur, job)
     return await handler(cur, job)
 
 
@@ -974,6 +978,7 @@ async def claim_compute_job(
     lease_seconds: int = 60,
     target_job_id: str = "",
     bypass_terminal_gate: bool = False,
+    queued_only: bool = False,
 ) -> dict[str, Any] | None:
     """Claim the next queued job of any type so unsupported work fails visibly."""
     # Claims commit before domain execution. A separate statement is required:
@@ -992,7 +997,11 @@ async def claim_compute_job(
         if bypass_terminal_gate
         else f"pg_try_advisory_xact_lock_shared({TERMINAL_JOB_RECEIPT_LOCK})"
     )
+    if type(queued_only) is not bool or (queued_only and (not clean_target or bypass_terminal_gate)):
+        raise ValueError("queued_only requires an explicit guarded job target")
     target_clause = "and candidate_job.job_id=%s" if clean_target else ""
+    queued_clause = ("and candidate_job.status='queued' and candidate_job.attempts=0"
+                     if queued_only else "")
     params: tuple[Any, ...] = (
         *((clean_target,) if clean_target else ()),
         worker_id,
@@ -1049,6 +1058,7 @@ async def claim_compute_job(
                 and inputs.status in ('queued','failed','leased','running')
                 and {_compute_job_scopes_overlap_sql("inputs", "candidate_job")}))
             {target_clause}
+            {queued_clause}
             and (
               (
                 candidate_job.status in ('queued','failed')
@@ -1518,6 +1528,8 @@ async def run_compute_projection_jobs(
     target_job_id: str = "",
     target_job_ids: Sequence[str] = (),
     bypass_terminal_gate: bool = False,
+    queued_only: bool = False,
+    authorize_job=None,
 ) -> ComputeJobRunResponse:
     """Run all queued types through the explicit registry; unsupported types fail."""
     bounded_limit = max(0, min(int(max_jobs), 200))
@@ -1527,6 +1539,10 @@ async def run_compute_projection_jobs(
     clean_targets = tuple(
         str(job_id or "").strip() for job_id in target_job_ids
     )
+    if type(queued_only) is not bool or (queued_only and (not (clean_target or clean_targets) or bypass_terminal_gate)):
+        raise ValueError("queued_only requires explicit guarded job targets")
+    if authorize_job is not None and (not callable(authorize_job) or not queued_only):
+        raise ValueError("job authorization requires queued-only exact targets")
     if clean_target and clean_targets:
         raise ValueError("target_job_id and target_job_ids are mutually exclusive")
     if clean_targets and (
@@ -1539,6 +1555,8 @@ async def run_compute_projection_jobs(
         )
     if clean_targets:
         async with connection.cursor() as cur:
+            if authorize_job is not None:
+                await authorize_job(cur, None)
             clean_targets = await _validated_compute_job_target_order(
                 cur,
                 target_job_ids=clean_targets,
@@ -1551,6 +1569,8 @@ async def run_compute_projection_jobs(
     loop_limit = len(clean_targets) if clean_targets else bounded_limit
     for index in range(loop_limit):
         async with connection.cursor() as cur:
+            if authorize_job is not None:
+                await authorize_job(cur, None)
             if clean_targets:
                 target_job_id = clean_targets[index]
                 await _dead_letter_expired_compute_jobs(
@@ -1563,6 +1583,7 @@ async def run_compute_projection_jobs(
                     lease_seconds=lease_seconds,
                     target_job_id=target_job_id,
                     bypass_terminal_gate=bypass_terminal_gate,
+                    **({"queued_only": True} if queued_only else {}),
                 )
             else:
                 await _dead_letter_expired_compute_jobs(cur)
@@ -1572,6 +1593,7 @@ async def run_compute_projection_jobs(
                     lease_seconds=lease_seconds,
                     target_job_id=clean_target,
                     bypass_terminal_gate=bypass_terminal_gate,
+                    **({"queued_only": True} if queued_only else {}),
                 )
         await connection.commit()
         if job is None:
@@ -1616,6 +1638,8 @@ async def run_compute_projection_jobs(
                     )
                 )
             async with connection.cursor() as cur:
+                if authorize_job is not None:
+                    await authorize_job(cur, job)
                 result = await vendor_supplier_replay(cur, job_id=job_id, job_type=job_type)
                 if job_type == PROJECT_ROLLUP_JOB_TYPE:
                     # Recover a committed project output before acquiring any
@@ -1642,7 +1666,8 @@ async def run_compute_projection_jobs(
                     raise RuntimeError(f"no persisted-output handler for compute job type {job_type!r}")
                 async def execute_handler(cur=cur, job=job, handler=handler, deferred_publication=deferred_publication):
                     if deferred_publication:
-                        return await _run_deferred_publication_handler(cur, job, handler)
+                        return await _run_deferred_publication_handler(cur, job, handler,
+                            **({"authorize_job": authorize_job} if authorize_job is not None else {}))
                     return await handler(cur, job)
 
                 if replayed_output:
@@ -1687,6 +1712,8 @@ async def run_compute_projection_jobs(
                     from .dependency_scopes import validate_projection_scope
 
                     await validate_projection_scope(cur, job["_dependency_guard"])
+                if authorize_job is not None:
+                    await authorize_job(cur, job)
                 await complete_compute_job(cur, job, result)
             await connection.commit()
             items.append(

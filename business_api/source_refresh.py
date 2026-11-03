@@ -246,6 +246,15 @@ class PostgresSourceRefresh:
                 await self._save(cur, user.org_id, head, lease)
                 return lease.public()
 
+    async def require_active(self, cur, *, user, session_id, source_key, run_id):
+        """Renew a collector on the caller's short staging transaction cursor."""
+        head = await self._head(cur, user.org_id, source_key)
+        lease = await self._run(cur, user.org_id, source_key, run_id)
+        lease.renew(head, now=await self._clock(cur), user_id=user.user_id,
+                    session_id=session_id)
+        await self._save(cur, user.org_id, head, lease)
+        return lease
+
     async def validate(self, cur, body, *, user, session_id, seal=False, lock=True):
         capture = getattr(body, "capture", None)
         head = await self._head(cur, user.org_id, body.source_key, lock=lock)

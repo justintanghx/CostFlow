@@ -106,6 +106,7 @@ class RawImportRequest:
     snapshot_mode: str = ""
     identity_version: str = ""
     column_mapping: dict | None = None
+    budget_sheet_selection: str = ""
     capture: object | None = None
     lark_import_intent: str = ""
 
@@ -506,6 +507,10 @@ class RawFileImportClient:
             headers["X-CostFlow-Identity-Version"] = request.identity_version
         if request.column_mapping is not None:
             headers["X-CostFlow-Column-Mapping"] = json.dumps(request.column_mapping, ensure_ascii=True, separators=(",", ":"))
+        if request.budget_sheet_selection:
+            headers["X-CostFlow-Budget-Sheet-Selection"] = json.dumps(
+                request.budget_sheet_selection, ensure_ascii=True,
+            )
         if request.lark_import_intent:
             headers["X-CostFlow-Lark-Import-Intent"] = request.lark_import_intent
         return headers

@@ -2,6 +2,8 @@
 from collections import defaultdict
 from dataclasses import replace
 
+from psycopg.types.json import Jsonb
+
 from .lark_source_identity import (
     CONFLICT,
     LARK_SOURCES,
@@ -15,6 +17,43 @@ from .lark_source_identity import (
 )
 from .source_identity import record_id_for_key
 from .source_import_changes import _flow_raw_json_payload, plan_source_import_changes
+
+
+def _provider_token(row):
+    value = raw_values(row).get("__api_provider_identity")
+    if (not isinstance(value, list) or len(value) != 5
+            or any(not isinstance(part, str) or not part for part in value)):
+        return None
+    return tuple(value)
+
+
+def _adopt_speed_provisional_predecessors(rows, predecessors):
+    """Keep a prior fingerprint key across content updates and later numbering.
+
+    The provider identity is capture evidence, not an inferred business number.
+    A collision is held for review instead of merging two source records.
+    """
+    old_by_provider = {}
+    for old in predecessors:
+        token = _provider_token(old)
+        if (old.get("source_key") != "speed_lark"
+                or request_number(old.get("request_no"))
+                or not str(old.get("record_key") or "").startswith("speed_lark:fingerprint:")
+                or token is None or token in old_by_provider):
+            raise ValueError("api_provisional_provider_identity_conflict")
+        old_by_provider[token] = old
+    adopted, seen = set(), set()
+    for row in rows:
+        token = _provider_token(row)
+        old = old_by_provider.get(token)
+        if old is None:
+            continue
+        if token in seen:
+            raise ValueError("api_provisional_provider_identity_conflict")
+        seen.add(token)
+        row["record_key"] = old["record_key"]
+        adopted.add(old["record_key"])
+    return adopted
 
 
 async def protected_lark_keys(cur, rows, *, org_id):
@@ -60,21 +99,21 @@ async def protected_lark_keys(cur, rows, *, org_id):
             (list(references), keys, list(map(str, ids)), list(references)))
         for row in await cur.fetchall():
             protected.update(references[value] for value in row.values() if value in references)
-    await cur.execute("select actions from business_edit_history where org_id=%s", (org_id,))
-    for row in await cur.fetchall():
-        pending = [row["actions"]]
-        while pending:
-            value = pending.pop()
-            if isinstance(value, dict):
-                pending.extend(value.values())
-            elif isinstance(value, list):
-                pending.extend(value)
-            elif isinstance(value, (str, int)) and str(value) in references:
-                protected.add(references[str(value)])
+    # Only matching scalar references cross the wire. Undo histories can contain
+    # large snapshots; reading every user's action bodies for each source page
+    # defeats a bounded import even when the incoming page itself is small.
+    await cur.execute('''select distinct atom.value #>> '{}' as reference
+        from business_edit_history history
+        cross join lateral jsonb_path_query(history.actions,
+          'strict $.** ? (@.type() == "string" || @.type() == "number")') atom(value)
+        where history.org_id=%s and (atom.value #>> '{}')=any(%s::text[])''',
+        (org_id, list(references)))
+    protected.update(references[row["reference"]] for row in await cur.fetchall())
     return protected
 
 
-async def reconcile_lark_import(cur, body, changes, *, org_id, lock_rows=True, refresh_context=None):
+async def reconcile_lark_import(cur, body, changes, *, org_id, lock_rows=True, refresh_context=None,
+                                resolved_rows=None, restorable_keys=frozenset()):
     if body.source_key not in LARK_SOURCES:
         return changes, [], []
     # The retained source schema/RLS is explicitly single-organization. Never
@@ -99,6 +138,24 @@ async def reconcile_lark_import(cur, body, changes, *, org_id, lock_rows=True, r
     for row in submitted:
         for version in source_versions(row, strict_batch=generation_ordered):
             normalize_currency_mapping(version)
+    adopted = set()
+    provider_tokens = sorted({token for row in submitted
+                              if (token := _provider_token(row)) is not None})
+    if body.source_key == "speed_lark":
+        if provider_tokens:
+            # Only still-live blank-number Speed fingerprints can be adopted.
+            # The bounded page supplies provider identities; no source values
+            # leave this existing isolated database transaction.
+            await cur.execute('''select * from source_transactions
+                where org_id=%s and source_key='speed_lark' and coalesce(is_deleted,0)=0
+                  and lower(btrim(request_no)) in ('','0','0.0','none','null','nan')
+                  and record_key like 'speed_lark:fingerprint:%%'
+                  and raw_json->'__api_provider_identity' in
+                    (select value from jsonb_array_elements(%s::jsonb))'''
+                + (" for update" if lock_rows else ""),
+                (org_id, Jsonb([list(token) for token in provider_tokens])))
+            adopted = _adopt_speed_provisional_predecessors(
+                submitted, [dict(row) for row in await cur.fetchall()])
     incoming = coalesce_lark_parents(submitted, canonical_keys=False, strict_batch=generation_ordered)
     numbers = sorted({request_number(row.get("request_no")) for row in incoming} - {""})
     incoming_keys = {str(row.get("record_key") or "").strip() for row in incoming} - {""}
@@ -107,13 +164,19 @@ async def reconcile_lark_import(cur, body, changes, *, org_id, lock_rows=True, r
     await cur.execute('''select * from source_transactions where org_id=%s and (
           (source_key=any(%s::text[]) and lower(btrim(request_no)) in (select unnest(%s::text[])))
           or record_key in (select unnest(%s::text[]))
-          or (source_key=%s and record_key in (select unnest(%s::text[]))))
+          or (source_key=%s and record_key in (select unnest(%s::text[])))
+          or (source_key=%s and raw_json->'__api_provider_identity' in
+            (select value from jsonb_array_elements(%s::jsonb))))
         order by source_key,record_key''' + (" for update" if lock_rows else ""),
-        (org_id, sorted(LARK_SOURCES), numbers, sorted(incoming_keys), body.source_key, changes.removed_keys))
+        (org_id, sorted(LARK_SOURCES), numbers, sorted(incoming_keys), body.source_key, changes.removed_keys,
+         body.source_key, Jsonb([list(token) for token in provider_tokens])))
     existing = [dict(row) for row in await cur.fetchall()]
     grouped = defaultdict(list)
+    provider_owners = defaultdict(list)
     for row in existing:
         grouped[request_number(row.get("request_no"))].append(row)
+        if row["source_key"] == body.source_key and (token := _provider_token(row)) is not None:
+            provider_owners[token].append(row)
     protected = await protected_lark_keys(cur, existing, org_id=org_id)
     owners = {row["record_key"]: row for row in existing if row["source_key"] == body.source_key}
     foreign_keys = {row["record_key"] for row in existing if row["source_key"] != body.source_key}
@@ -126,7 +189,32 @@ async def reconcile_lark_import(cur, body, changes, *, org_id, lock_rows=True, r
         number = request_number(candidate.get("request_no"))
         key = str(candidate.get("record_key") or "").strip()
         owner = owners.get(key)
-        if key in foreign_keys or len(key_numbers[key]) > 1 or (owner is not None and request_number(owner.get("request_no")) != number):
+        # A provider record can be edited without being recreated. A changed
+        # nonempty business number is not evidence of a new workflow. Preserve
+        # the existing identity and its edits until that conflict is resolved.
+        prior_numbers = [prior for prior in provider_owners.get(_provider_token(candidate), ())
+                         if request_number(prior.get("request_no"))
+                         and request_number(prior.get("request_no")) != number]
+        if prior_numbers:
+            keys = {key, *(prior["record_key"] for prior in prior_numbers)}
+            removed.difference_update(keys)
+            conflicts.append({"request_no": number,
+                "reason": "provider_record_request_number_changed", "record_keys": sorted(keys)})
+            continue
+        predecessor = (key in adopted and owner is not None
+                       and not request_number(owner.get("request_no"))
+                       and _provider_token(owner) == _provider_token(candidate))
+        # A content fingerprint can belong to a different provider in a later
+        # source revision. Never attach that provider to the existing physical
+        # key (or to manual edits retained under that key).
+        fingerprint_owner_changed = (owner is not None
+            and body.source_key == "speed_lark"
+            and key.startswith("speed_lark:fingerprint:")
+            and (_provider_token(owner) is None
+                 or _provider_token(owner) != _provider_token(candidate)))
+        if (key in foreign_keys or len(key_numbers[key]) > 1 or fingerprint_owner_changed
+                or (owner is not None and request_number(owner.get("request_no")) != number
+                    and not predecessor)):
             removed.discard(key)
             conflicts.append({"request_no": number, "reason": "physical_key_owned_by_another_parent", "record_keys": [key]})
             continue
@@ -146,7 +234,9 @@ async def reconcile_lark_import(cur, body, changes, *, org_id, lock_rows=True, r
             reason = "deleted_parent_requires_review"
         elif len(live_keys & protected) > 1:
             reason = "multiple_protected_parents"
-        elif generation_ordered and old and not active:
+        elif generation_ordered and old and not active and not (
+            len(old) == 1 and old_keys <= restorable_keys
+        ):
             reason = "deleted_parent_requires_review"
         elif generation_ordered and len(old) > 1:
             reason = "multiple_historical_parents_require_review"
@@ -199,5 +289,7 @@ async def reconcile_lark_import(cur, body, changes, *, org_id, lock_rows=True, r
         body.model_copy(update={"rows": accepted, "import_mode": "incremental"}), existing_rows=existing)
     inventory = getattr(body, "inventory", None)
     unchanged = max(0, len(inventory.items) - len(body.rows)) if inventory is not None else 0
+    if resolved_rows is not None:
+        resolved_rows.extend(accepted)
     return replace(planned, removed_keys=sorted(removed),
         accepted_count=unchanged + planned.accepted_count), conflicts, mappings

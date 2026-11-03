@@ -313,9 +313,20 @@ def projection_write_projects(job: Mapping) -> tuple[str, ...] | None:
 
 def _explicit_projection_scope(scope, job):
     writes = projection_write_projects(job)
-    if writes is None or scope.global_write:
+    if writes is None:
         return scope
     comparison = tuple(sorted(set(job["request_scope"]["comparison_project_ids"])))
+    if scope.global_write:
+        if (job["request_scope"].get("legacy_cutover_stage")
+                != "financial_candidate"):
+            return scope
+        # The replacement financial row belongs only to the canonical project,
+        # but the owner switch also writes each retired project's dependency
+        # version. Preserve those old IDs in the same global publication guard.
+        ownership = tuple(sorted(set(writes) | set(comparison)))
+        return replace(scope, project_ids=ownership,
+                       write_project_ids=ownership,
+                       comparison_project_ids=comparison)
     return replace(scope,
         project_ids=tuple(sorted(set(scope.project_ids) | set(writes) | set(comparison))),
         write_project_ids=writes, comparison_project_ids=comparison)
@@ -349,7 +360,7 @@ async def candidate_directory_hash(cur, *, org_id="local"):
     from .change_events import canonical_content_hash
 
     await cur.execute("select 'project' as kind,count(*) as count,coalesce(sum(revision),0) as revision "
-                      "from cloud_project_master where org_id=%s union all "
+                      "from business_project_catalog where org_id=%s union all "
                       "select 'vendor',count(*),coalesce(sum(revision),0) from cloud_vendor_master where org_id=%s union all "
                       "select 'code',count(*),coalesce(sum(revision),0) from cloud_cost_code_dict where org_id=%s order by kind",
                       (org_id, org_id, org_id))
@@ -368,7 +379,7 @@ async def projection_scope(cur, job: Mapping):
         # directory drift still requires the shared master publication fence.
         identity = await candidate_directory_hash(cur)
         await cur.execute("select exists(select 1 from business_project_analysis_heads head "
-                          "join cloud_project_master project using(org_id,project_id) "
+                          "join business_project_catalog project using(org_id,project_id) "
                           "where head.org_id='local' and coalesce(project.is_deleted,0)=0 "
                           "and head.manifest->>'candidate_inputs_hash' is distinct from %s) as stale", (identity,))
         global_write = bool((await cur.fetchone())["stale"])

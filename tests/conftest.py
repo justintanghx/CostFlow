@@ -27,6 +27,22 @@ from openpyxl import Workbook
 from costflow.db import FlowTransactionDAO
 from costflow.schema import COLUMN_HEADERS, COLUMN_KEYS
 
+
+@pytest.fixture
+def synthetic_api_capacity(monkeypatch):
+    """Explicit synthetic host observation; PostgreSQL admission remains real.
+
+    This fixture is opted into by offline API tests, never a production observer
+    or a statement that the test runner measured Docker/production free space.
+    """
+    from business_api import api_storage_admission as storage
+    from tests.api_capacity_clock import CapacitySampleClock
+
+    clock = CapacitySampleClock(storage.admit_storage)
+    monkeypatch.setattr(storage, "observe_capacity", clock.observe)
+    monkeypatch.setattr(storage, "admit_storage", clock.admit)
+    return clock
+
 # These files assert retired 2.2.2 orchestration/receipt machinery rather than
 # maintained product behavior. Keep them in Git as historical evidence while
 # removing them from the 2.2.3 quality Gate.

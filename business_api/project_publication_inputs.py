@@ -91,7 +91,7 @@ async def _snapshot_scope(cur, job, *, org_id, selected, write, global_write, ca
                 raise ReadModelUnavailable("edit publication scope differs from its financial mutation")
             scope = mutation_scope.with_read_dependencies(scope)
         return scope
-    await cur.execute("select project_id from cloud_project_master where org_id=%s "
+    await cur.execute("select project_id from business_project_catalog where org_id=%s "
                       "and coalesce(is_deleted,0)=0 order by project_id", (org_id,))
     projects = tuple(row["project_id"] for row in await cur.fetchall())
     scopes = _batch_scopes(await _scope_inputs(cur, org_id), org_id, projects, expand_projects=True)
@@ -175,7 +175,7 @@ _GLOBAL_FINANCIAL_REPAIR_SQL = """with latest as materialized (
     select coalesce((select revision from business_dependency_revisions
       where org_id=%s and scope_key='global'),0)::text as revision
   ) select not exists(select 1 from latest) or exists(
-    select 1 from cloud_project_master project cross join current_global
+    select 1 from business_project_catalog project cross join current_global
     left join latest on true left join business_project_financial_snapshot_read snapshot
       on snapshot.org_id=project.org_id and snapshot.project_id=project.project_id
       and snapshot.output_revision=latest.output_revision

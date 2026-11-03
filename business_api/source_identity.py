@@ -22,7 +22,7 @@ RAMP_FIXTURE_IMPORT_TYPE = "phase9_fixture_source_ramp"
 RAMP_IMPORT_TYPES = frozenset({RAMP_IMPORT_TYPE, RAMP_FIXTURE_IMPORT_TYPE})
 
 
-@functools.cache
+@functools.lru_cache(maxsize=65536)
 def _record_id_for_key_cached(key: str) -> int:
     return (
         int(hashlib.sha1(key.encode("utf-8")).hexdigest()[:16], 16)

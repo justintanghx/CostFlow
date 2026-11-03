@@ -7,10 +7,13 @@ import base64
 import hashlib
 import json
 import os
+import time
 from dataclasses import dataclass, field
 from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
+
+from costflow.services.lark_profile import profile_avatar_url, profile_name
 
 from .auth import AuthBackendUnavailable, AuthError
 
@@ -260,6 +263,9 @@ class LarkEmployee:
     department_ids: tuple[str, ...]
     display_name: str = ""
     group_editor: bool | None = None
+    department_names: tuple[str, ...] = ()
+    department_names_complete: bool = False
+    avatar_url: str = ""
 
 
 class LarkProvider:
@@ -269,6 +275,7 @@ class LarkProvider:
             timeout=10, follow_redirects=False, trust_env=False
         )
         self._owns_client = client is None
+        self._department_labels = {}
 
     async def close(self) -> None:
         if self._owns_client:
@@ -416,9 +423,53 @@ class LarkProvider:
                 or department["status"].get("is_deleted") is not False
             ):
                 raise lark_error("lark_directory_incomplete", unavailable=True)
-        return LarkEmployee(
-            identity, tuple(sorted(set(departments))), str(user.get("name") or ""), group_editor
-        )
+        names, complete = await self._department_names(tuple(sorted(set(departments))), access)
+        name = profile_name(user.get("name"))
+        if name in {identity.open_id, user.get("union_id"), user.get("user_id")} or "\ufffd" in name:
+            name = ""
+        avatar = user.get("avatar")
+        avatar_url = profile_avatar_url(avatar.get("avatar_240")) if isinstance(avatar, dict) else ""
+        return LarkEmployee(identity, tuple(sorted(set(departments))), name, group_editor, names, complete, avatar_url)
+
+    async def _department_names(self, departments, access):
+        """Optional labels only: a missing label must never change a grant.
+
+        The existing app/token reads only the employee's proven departments.
+        Cache labels briefly, never directory membership or permission proof.
+        """
+        labels = {}
+        now = time.monotonic()
+        for key in departments:
+            cached = self._department_labels.get(key)
+            if cached and cached[0] > now:
+                labels[key] = cached[1]
+        missing = [key for key in departments if key not in labels]
+
+        async def fetch(key):
+            try:
+                result = await self._json("GET", "/open-apis/contact/v3/departments/" + quote(key, safe=""),
+                    headers={"Authorization": f"Bearer {access}"},
+                    params={"department_id_type": "open_department_id"})
+                department = (result.get("data") or {}).get("department")
+                if not isinstance(department, dict) or department.get("open_department_id") != key:
+                    return
+                name = department.get("name")
+                if (isinstance(name, str) and name.strip() and name != key and "\ufffd" not in name
+                        and (department.get("status") or {}).get("is_deleted") is False):
+                    labels[key] = name.strip()
+                    self._department_labels[key] = (time.monotonic() + 60, name.strip())
+            except (AuthError, TypeError, AttributeError):
+                return
+
+        try:
+            async with asyncio.timeout(2):
+                # Two requests at a time; no unbounded task fan-out.
+                for position in range(0, len(missing), 2):
+                    await asyncio.gather(*(fetch(key) for key in missing[position:position + 2]))
+        except TimeoutError:
+            pass
+        self._department_labels = {key: value for key, value in self._department_labels.items() if value[0] > now}
+        return tuple(dict.fromkeys(labels[key] for key in departments if key in labels)), bool(departments) and len(labels) == len(departments)
 
     async def _chat_member(self, identity: LarkIdentity, access: str, policy: ChatMemberPolicy) -> bool:
         # Never return an early positive: later pages can invalidate the whole proof.

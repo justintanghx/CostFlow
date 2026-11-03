@@ -13,7 +13,8 @@ from typing import Dict, List
 # 目标字段 → 表头别名(子串匹配, 大小写/空白无关)。顺序即列匹配对话框的展示顺序。
 CONTRACT_FIELD_ALIASES: Dict[str, List[str]] = {
     "project": ["项目名称", "项目名", "项目", "project name", "project"],
-    "scope": ["合同范围", "合同名称", "承包范围", "范围", "scope of work", "scope"],
+    "scope": ["合同范围", "合同名称", "承包范围", "范围", "scope of work", "scope",
+              "trade/materials needed"],
     "vendor": [
         "供应商名称", "供应商", "供应商公司", "收款单位", "vendor name", "vendor",
         "supplier", "supplier name", "供方", "供货商", "payee",
@@ -22,7 +23,7 @@ CONTRACT_FIELD_ALIASES: Dict[str, List[str]] = {
     "method": ["承包方式", "方式", "contracting method", "contract type", "labor and/or material", "labor and"],
     # owner #7: Final Contract Price 非空时以它为准, 否则用 Proposal Amount。amount 为旧式兜底。
     "final_price": ["final contract price", "final price", "签约金额", "最终合同价", "成交价"],
-    "proposal_amount": ["proposal amount", "报价金额", "报价", "投标金额"],
+    "proposal_amount": ["proposal amount", "报价金额", "报价", "投标金额", "bid price"],
     "amount": ["合同金额", "金额", "amount", "总价", "合同价", "contract amount"],
     # owner #6: 投标状态(Award Status, AL homes 格式: 文字"中标/投标中/未中标")。
     "award_status": ["award status", "投标状态", "中标状态", "状态"],
@@ -31,8 +32,7 @@ CONTRACT_FIELD_ALIASES: Dict[str, List[str]] = {
     "awarded_flag": ["awarded", "是否中标"],
     "awarded_bidder": ["awarded bidder", "中标供应商", "中标单位", "中标人", "中标方"],
     "signed_date": [
-        "报价/签订日期", "报价签订日期", "签订日期", "报价日期",
-        "date proposed", "date requested", "signed date", "日期",
+        "签订日期", "signed date",
     ],
     # owner 2026-06-27: 预览链接 / 下载链接(用户导入表格自带、可空; 随合同头同步, 科目视角可点开网址)。
     "preview_link": ["预览链接", "预览", "preview link", "preview"],
@@ -95,7 +95,10 @@ def resolve_award_category(rec: dict, fmt: str = "al_homes") -> str:
       其余(空白, 或 1 但无中标供应商) → reviewing(投标中, 尚未确认中标)。
     """
     if fmt == "apex_home":
-        flag = _norm(rec.get("awarded_flag"))
+        raw_flag = rec.get("awarded_flag")
+        # A Base checkbox and an Excel boolean are both real false values.
+        # `_norm(False)` would turn them into blank/reviewing via `or ""`.
+        flag = str(raw_flag).casefold() if type(raw_flag) is bool else _norm(raw_flag)
         bidder = str(rec.get("awarded_bidder") or "").strip()
         if flag in _AWARDED_TRUE:
             return "won" if bidder else "reviewing"
@@ -165,6 +168,12 @@ def detect_contract_columns(header: List) -> Dict[str, int]:
         norm_aliases = [_norm(a) for a in aliases]
         for i, cell in enumerate(cells):
             if not cell:
+                continue
+            # A shared quote/request-and-signing column cannot establish a
+            # signature, even if it contains a signed-date alias and a date.
+            if field == "signed_date" and any(marker in cell for marker in (
+                "报价", "proposal", "proposed", "requested", "unsigned", "未签",
+            )):
                 continue
             # 条2 护栏: "awarded" 旗标列不能匹配 "awarded bidder"(那是中标供应商列)。
             if field == "awarded_flag" and "bidder" in cell:

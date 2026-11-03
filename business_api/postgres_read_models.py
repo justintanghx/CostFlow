@@ -324,7 +324,7 @@ class PostgresReadModelProvider:
             missing["leaf.missing_or_stale_rows"] = len(unresolved)
         elif unresolved:
             masters = self._fetchall(
-                "select project_id,project_number,project_name,raw_json from cloud_project_master "
+                "select project_id,project_number,project_name,raw_json from business_project_catalog "
                 "where org_id=%s and coalesce(is_deleted,0)=0 order by project_id", (self._org_id,),
             )
             index, identities = _project_recognition_authority_from_rows(masters)
@@ -826,11 +826,12 @@ class PostgresReadModelProvider:
             """
             select
                 p.project_id as project_uid,
-                coalesce(nullif(p.project_number, ''), p.project_id) as project_number,
+                case when p.project_id like 'raw-project:%%' then ''
+                     else coalesce(p.project_number, '') end as project_number,
                 p.project_name,
                 p.raw_json as project_raw_json,
                 coalesce(r.revision, p.revision, 0) as revision
-            from cloud_project_master p
+            from business_project_catalog p
             left join business_revisions r
               on r.entity_key = 'project_master:' || p.project_id
             where p.org_id = %s and coalesce(p.is_deleted, 0) = 0
@@ -841,7 +842,7 @@ class PostgresReadModelProvider:
         return [
             {
                 "project_uid": _text(row.get("project_uid")),
-                "project_number": _text(row.get("project_number") or row.get("project_uid")),
+                "project_number": _text(row.get("project_number")),
                 "project_name": _text(row.get("project_name")),
                 "explicit_parent_uid": _project_parent_uid(row),
                 "is_sub_row": _project_is_sub_row(row),
@@ -860,6 +861,7 @@ class PostgresReadModelProvider:
                 v.vendor_name as payee_name,
                 coalesce(v.scope_of_work, '') as scope_of_work,
                 v.scope_cost_codes,v.scope_codes_manual,v.retirement_notes,
+                coalesce(v.recognition_aliases, '[]'::jsonb) as recognition_aliases,
                 coalesce(r.revision, v.revision, 0) as revision
             from cloud_vendor_master v
             left join business_revisions r
@@ -879,6 +881,7 @@ class PostgresReadModelProvider:
                 "scope_cost_codes": _text(row.get("scope_cost_codes")),
                 "scope_codes_manual": bool(row.get("scope_codes_manual")),
                 "retirement_notes": row.get("retirement_notes") or [],
+                "recognition_aliases": list(row.get("recognition_aliases") or []),
                 "revision": _int(row.get("revision")),
             }
             for row in rows
@@ -1307,6 +1310,8 @@ class PostgresReadModelProvider:
             with conn.transaction():
                 with conn.cursor() as cur:
                     cur.execute("set transaction isolation level repeatable read read only")
+                    from .hot_read_snapshot import protect_hot_snapshot
+                    protect_hot_snapshot(cur)
                 self._read_context.connection = conn
                 self._read_context.pool_wait_seconds = pool_wait_seconds
                 try:
@@ -2025,6 +2030,8 @@ class PostgresReadModelProvider:
             with conn.transaction():
                 with conn.cursor() as cur:
                     cur.execute("set transaction isolation level repeatable read read only")
+                    from .hot_read_snapshot import protect_hot_snapshot
+                    protect_hot_snapshot(cur)
                 self._read_context.connection = conn
                 self._read_context.pool_wait_seconds = pool_wait_seconds
                 try:
@@ -2502,7 +2509,9 @@ class PostgresReadModelProvider:
                          as flow_cost_code_all_matched,
                        coalesce(recognized_code_dictionary.description, '')
                          as recognized_cost_code_description,
-                       {split_amount_sql} as split_amount,
+                       case when nullif(btrim(coalesce(nullif(amount_override.value, ''),
+                            source.amount::text, '')), '') is null then null
+                            else {split_amount_sql} end as split_amount,
                         coalesce(nullif(manual.split_basis, ''), leaf.split_basis,
                                  source.split_basis, '') as split_basis,
                        coalesce(manual.warning_flags, leaf.warning_flags::text, '[]') as warning_flags,
@@ -3080,23 +3089,35 @@ class PostgresReadModelProvider:
             payload["canonical_hash"] = _flow_canonical_hash(payload)
         return payload
 
+    def _source_project_scope(self, project_ids: tuple[str, ...]) -> tuple[str, ...]:
+        """Include source relation keys already confirmed as these projects."""
+        if not project_ids:
+            return ()
+        rows = self._fetchall(
+            """select project_id from business_project_source_owners
+               where org_id=%s and resolved_project_id=any(%s::text[])""",
+            (self._org_id, list(project_ids)),
+        )
+        return tuple(sorted(set(project_ids) | {_text(row.get("project_id")) for row in rows}))
+
     def project_budget(
         self, *, project_id: str, limit: int = 100, cursor: str = ""
     ) -> dict[str, Any]:
         clean_project_id = _text(project_id)
+        source_scope = self._source_project_scope((clean_project_id,))
         clean_limit = max(1, min(int(limit or 100), 250))
         revision_row = self._fetchall(
             """select coalesce(max(revision), 0) as revision,
                       coalesce(max(updated_at::text), '') as generated_at
                from cloud_project_budget_versions
-               where org_id=%s and project_id=%s and coalesce(is_deleted, 0)=0""",
-            (self._org_id, clean_project_id),
+               where org_id=%s and project_id=any(%s::text[]) and coalesce(is_deleted, 0)=0""",
+            (self._org_id, list(source_scope)),
         )[0]
         tab_revision = self._fetchall(
             """select coalesce(max(revision), 0) as revision
                from cloud_project_budget_tabs
-               where org_id=%s and project_id=%s and coalesce(is_deleted, 0)=0""",
-            (self._org_id, clean_project_id),
+               where org_id=%s and project_id=any(%s::text[]) and coalesce(is_deleted, 0)=0""",
+            (self._org_id, list(source_scope)),
         )[0]
         projection_revision = _a8_component_revision(
             "project_budget",
@@ -3110,22 +3131,33 @@ class PostgresReadModelProvider:
             cursor, projection_revision=projection_revision, scope_hash=scope_hash
         )
         where = ""
-        params: tuple[Any, ...] = (self._org_id, clean_project_id)
+        params: tuple[Any, ...] = (self._org_id, list(source_scope))
         if after:
             where = " and (coalesce(imported_at::text, ''), version_id) < (%s, %s)"
             params += after
         rows = self._fetchall(
-            f"""select version_id, imported_at, imported_by, budget_amount, source_file_name,
+            f"""select project_id as source_project_id,version_id, imported_at, imported_by, budget_amount, source_file_name,
                        source_sheet_name, header_row_number, summary_row_index,
                        summary_row_manual, original_columns_json, snapshot_json,
                        column_label_map_json, recognized_json, is_current, revision, updated_at
                 from cloud_project_budget_versions
-                where org_id=%s and project_id=%s and coalesce(is_deleted, 0)=0 {where}
+                where org_id=%s and project_id=any(%s::text[]) and coalesce(is_deleted, 0)=0 {where}
                 order by coalesce(imported_at::text, '') desc, version_id desc
                 limit %s""",
             params + (clean_limit + 1,),
         )
         page_rows = [_row_dict(row) for row in rows[:clean_limit]]
+        if len(source_scope) > 1:
+            current = self._fetchall(
+                """select version_id from cloud_project_budget_versions
+                   where org_id=%s and project_id=any(%s::text[]) and is_current=1
+                     and coalesce(is_deleted,0)=0
+                   order by (project_id=%s) desc, imported_at desc, version_id desc limit 1""",
+                (self._org_id, list(source_scope), clean_project_id),
+            )
+            selected_version = _text(current[0].get("version_id")) if current else ""
+            for row in page_rows:
+                row["is_current"] = bool(selected_version and row["version_id"] == selected_version)
         has_more = len(rows) > clean_limit
         next_cursor = ""
         if has_more and page_rows:
@@ -3138,9 +3170,9 @@ class PostgresReadModelProvider:
         tabs = self._fetchall(
             """select tab_alias, tab_order, revision, updated_at
                from cloud_project_budget_tabs
-               where org_id=%s and project_id=%s and coalesce(is_deleted, 0)=0
+               where org_id=%s and project_id=any(%s::text[]) and coalesce(is_deleted, 0)=0
                order by tab_order, tab_alias""",
-            (self._org_id, clean_project_id),
+            (self._org_id, list(source_scope)),
         )
         payload = {
             "schema_version": "a8_project_budget.v1",
@@ -3161,7 +3193,9 @@ class PostgresReadModelProvider:
     def contract_ledger(
         self, *, project_ids: tuple[str, ...], limit: int = 200, cursor: str = ""
     ) -> dict[str, Any]:
-        project_scope = tuple(sorted({_text(value) for value in project_ids if _text(value)}))
+        project_scope = self._source_project_scope(tuple(sorted({
+            _text(value) for value in project_ids if _text(value)
+        })))
         header_scope_sql = (
             """ and (
                   cloud_contract_ledger.project_id=any(%s)
@@ -3269,12 +3303,16 @@ class PostgresReadModelProvider:
                   select contract_id,project_id from page_lines
                 ), projects as (
                   select members.contract_id,
-                    array_agg(members.project_id order by members.project_id)
+                    array_agg(coalesce(nullif(source.resolved_project_id,''),members.project_id)
+                              order by coalesce(nullif(source.resolved_project_id,''),members.project_id))
                       filter (where nullif(btrim(members.project_id),'') is not null) as project_ids,
                     string_agg(distinct project.project_name,' | ' order by project.project_name)
                       filter (where nullif(btrim(project.project_name),'') is not null) as project_name
-                  from members left join cloud_project_master project
-                    on project.org_id=%s and project.project_id=members.project_id
+                  from members left join business_project_source_owners source
+                    on source.org_id=%s and source.project_id=members.project_id
+                  left join business_project_catalog project
+                    on project.org_id=%s and project.project_id=
+                       coalesce(nullif(source.resolved_project_id,''),members.project_id)
                    and coalesce(project.is_deleted,0)=0
                   group by members.contract_id
                 )
@@ -3299,7 +3337,8 @@ class PostgresReadModelProvider:
                 (self._org_id, json.dumps([
                     {key: row.get(key) for key in ("id", "project_id", "vendor_id", "vendor_name")}
                     for row in payload["contracts"]
-                ], ensure_ascii=False), self._org_id, self._org_id, contract_ids, self._org_id),
+                ], ensure_ascii=False), self._org_id, self._org_id, contract_ids,
+                 self._org_id, self._org_id),
             )
             by_contract = {_text(row.get("id")): row for row in directory_rows}
             if set(by_contract) != set(contract_ids):
@@ -3312,9 +3351,13 @@ class PostgresReadModelProvider:
                 for row in self._fetchall(
                     """select id, contract_id, project_id,
                               coalesce((select project.project_name
-                                from cloud_project_master project
+                                from business_project_catalog project
+                                left join business_project_source_owners source
+                                  on source.org_id=cloud_contract_ledger_lines.org_id
+                                 and source.project_id=cloud_contract_ledger_lines.project_id
                                 where project.org_id=cloud_contract_ledger_lines.org_id
-                                  and project.project_id=cloud_contract_ledger_lines.project_id
+                                  and project.project_id=coalesce(nullif(source.resolved_project_id,''),
+                                                                 cloud_contract_ledger_lines.project_id)
                                   and coalesce(project.is_deleted,0)=0
                                   and nullif(btrim(project.project_name),'') is not null
                                 limit 1), '') as project_name,
@@ -3342,6 +3385,25 @@ class PostgresReadModelProvider:
             if contract_ids
             else []
         )
+        source_ids = sorted({
+            _text(row.get("project_id"))
+            for row in [*payload["contracts"], *contract_lines]
+            if _text(row.get("project_id"))
+        })
+        if source_ids:
+            ownership = {
+                _text(row.get("project_id")): _text(row.get("resolved_project_id"))
+                for row in self._fetchall(
+                    """select project_id,resolved_project_id from business_project_source_owners
+                       where org_id=%s and project_id=any(%s::text[]) and resolved_project_id<>''""",
+                    (self._org_id, source_ids),
+                )
+            }
+            for row in [*payload["contracts"], *contract_lines]:
+                original = _text(row.get("project_id"))
+                if target := ownership.get(original):
+                    row["source_project_id"] = original
+                    row["project_id"] = target
         if contract_lines:
             from costflow.services.contract_ledger_split import (
                 reconcile_effective_contract_line_amounts,
@@ -3418,7 +3480,7 @@ class PostgresReadModelProvider:
             table="cloud_cost_snapshots",
             select="""id as row_key, id, project_id, label, snapshot_json, budget_version_id,
                       author, total_budget, total_dynamic, created_at, updated_at, revision,
-                      coalesce((select project_name from cloud_project_master project
+                      coalesce((select project_name from business_project_catalog project
                         where project.org_id=cloud_cost_snapshots.org_id
                           and project.project_id=cloud_cost_snapshots.project_id
                           and coalesce(project.is_deleted,0)=0 limit 1),'') as project_name""",
@@ -3554,7 +3616,7 @@ class PostgresReadModelProvider:
     def active_project_ids(self):
         """Scope validation reads identities only, without decoding project data."""
         return tuple(str(row["project_id"]) for row in self._fetchall(
-            "select project_id from cloud_project_master where org_id=%s and coalesce(is_deleted,0)=0 order by project_id",
+            "select project_id from business_project_catalog where org_id=%s and coalesce(is_deleted,0)=0 order by project_id",
             (self._org_id,)))
 
     def require_runtime_project_inputs(self, query):
@@ -3818,7 +3880,8 @@ class PostgresReadModelProvider:
             f"""
             select
                 p.project_id,
-                coalesce(nullif(p.project_number, ''), p.project_id) as project_number,
+                case when p.project_id like 'raw-project:%%' then ''
+                     else coalesce(p.project_number, '') end as project_number,
                 p.project_name,
                 p.raw_json as project_raw_json,
                 coalesce(pm_rev.revision, p.revision, 0) as project_revision,
@@ -3851,7 +3914,7 @@ class PostgresReadModelProvider:
                 coalesce(profile_rev.revision, pp.revision, 0) as profile_revision,
                 coalesce(pending_rev.revision, 0) as override_pending_cost_revision,
                 coalesce(pending_note_rev.revision, 0) as override_pending_cost_note_revision
-            from cloud_project_master p
+            from business_project_catalog p
             left join cloud_project_profile pp
               on pp.org_id = p.org_id
              and pp.project_id = p.project_id
@@ -3870,6 +3933,54 @@ class PostgresReadModelProvider:
             params,
         )
         normalized = [_row_dict(row) for row in rows]
+        from .provisional_projects import merge_source_project_profiles
+
+        source_profiles = self._fetchall(
+            """select source.resolved_project_id as owner_project_id,profile.*
+               from business_project_source_owners source
+               left join cloud_project_profile profile
+                 on profile.org_id=source.org_id and profile.project_id=source.project_id
+                and coalesce(profile.is_deleted,0)=0
+               where source.org_id=%s and source.resolved_project_id=any(%s::text[])
+               order by source.resolved_project_id,profile.updated_at desc nulls last,source.project_id""",
+            (self._org_id, [row["project_id"] for row in normalized]),
+        )
+        merge_source_project_profiles(normalized, [_row_dict(row) for row in source_profiles])
+        # Project Info may show the source's mutable label, never use it as a
+        # project identity or write it into the business master number.
+        available = self._fetchall(
+            "select to_regclass('business_api_entity_bindings') is not null "
+            "and to_regclass('business_api_scoped_source_heads') is not null "
+            "and to_regclass('business_api_atomic_batches') is not null "
+            "as source_directory_available", (),
+        )
+        if normalized and available and available[0].get("source_directory_available"):
+            from .api_source_staging import digest
+
+            display_rows = self._fetchall(
+                """select b.entity_id, substring(b.provider_identity->>4 from 12)
+                          as source_project_number
+                   from business_api_entity_bindings b
+                   join business_api_scoped_source_heads h
+                     on h.org_id=b.org_id and h.source_id=b.entity_type
+                    and h.scope_key=b.source_origin->>'directory_scope'
+                    and h.batch_id::text=b.source_origin->>'batch_id'
+                   join business_api_atomic_batches a
+                     on a.org_id=h.org_id and a.batch_id=h.batch_id and a.state='published'
+                   where b.org_id=%s and b.entity_type='project_master' and b.source_active
+                     and h.scope_key=%s and b.source_origin->>'source'='project_master'
+                     and b.entity_id=any(%s::text[])
+                     and jsonb_array_length(b.provider_identity)=5
+                     and left(b.provider_identity->>4,11)='project-id:'
+                     and length(b.provider_identity->>4)>11""",
+                (self._org_id, digest(["project_master", "complete_directory"]),
+                 [row["project_id"] for row in normalized]),
+            )
+            display_by_id = {row["entity_id"]: _text(row["source_project_number"])
+                             for row in display_rows}
+            for row in normalized:
+                if row["project_id"] in display_by_id:
+                    row["source_project_number"] = display_by_id[row["project_id"]]
         if include_sub_rows:
             return normalized
         return [row for row in normalized if not _project_is_sub_row(row)]
@@ -4236,6 +4347,8 @@ class PostgresReadModelProvider:
             wait = time.perf_counter() - started
             with conn.transaction():
                 conn.execute("set transaction isolation level repeatable read read only")
+                from .hot_read_snapshot import protect_hot_snapshot
+                protect_hot_snapshot(conn)
                 self._read_context.connection = conn
                 self._read_context.pool_wait_seconds = wait
                 try:
@@ -4489,7 +4602,8 @@ class PostgresReadModelProvider:
 def _project_info_values(row: Mapping[str, Any]) -> dict[str, Any]:
     values = {
         "project_id": _text(row.get("project_id")),
-        "project_number": _text(row.get("project_number") or row.get("project_id")),
+        "project_number": _text(row.get("source_project_number", row.get("project_number"))),
+        "project_number_is_source_display": "source_project_number" in row,
         "project_name": _text(row.get("project_name")),
         "project_type": _text(row.get("project_type")),
         "project_cost_owner": _text(row.get("cost_owner")),
@@ -4501,6 +4615,7 @@ def _project_info_values(row: Mapping[str, Any]) -> dict[str, Any]:
         "occupancy_group": _text(row.get("occupancy_group")),
         "show_in_cost_summary": _effective_show_in_cost_summary(row),
         "is_sub_row": _project_is_sub_row(row),
+        "explicit_parent_uid": _project_parent_uid(row),
     }
     for key in PROFILE_NUMERIC_FIELDS:
         values[key] = (
@@ -4765,8 +4880,13 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "flow_cost_code_all_matched": bool(row.get("flow_cost_code_all_matched")),
         "recognized_cost_code_key": recognized_code,
         "recognized_cost_code_description": recognized_description,
-        "flow_amount": _to_float(row.get("flow_amount")),
-        "split_amount": _money_float(row.get("split_amount")),
+        # The source can have no amount while still belonging to this project.
+        # Preserve that absence in the visible detail; zero is an actual amount.
+        "flow_amount": (None if _text(row.get("flow_amount")) == ""
+                        else _to_float(row.get("flow_amount"))),
+        "amount_missing": _text(row.get("flow_amount")) == "",
+        "split_amount": (None if _text(row.get("flow_amount")) == ""
+                         else _money_float(row.get("split_amount"))),
         "split_basis": _text(row.get("split_basis")),
         "warning_flags": _json_value(row.get("warning_flags")),
         "is_user_modified": bool(row.get("is_user_modified")),
@@ -5339,12 +5459,16 @@ def _flow_query_cell_sql(
             "nullif(source.desc_project,''))"
         )
     if key == "flow_amount":
-        return _flow_float_text_sql(_flow_amount_numeric_sql())
+        return ("case when nullif(btrim(coalesce(nullif(amount_override.value, ''), "
+                "source.amount::text, '')), '') is null then null else "
+                + _flow_float_text_sql(_flow_amount_numeric_sql()) + " end")
     if key == "split_amount":
-        return _flow_float_text_sql(
+        return ("case when nullif(btrim(coalesce(nullif(amount_override.value, ''), "
+                "source.amount::text, '')), '') is null then null else "
+                + _flow_float_text_sql(
             _flow_half_even_money_sql(f"({split_amount_sql})::numeric")
             + "::double precision"
-        )
+        ) + " end")
     if key == "include_in_dynamic":
         return _flow_effective_in_dynamic_value_sql()
     if key == "project_name":

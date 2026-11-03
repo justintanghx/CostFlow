@@ -130,7 +130,7 @@ def _published_rows(fetchall, *, org_id, project_ids, full=False, encoded=False,
         return fetchall(
             f"select head.project_id,{column} as payload{transfer},snapshot.content_hash,head.schema_version,"
             "false as pending,false as terminal_blocked from business_project_analysis_heads head "
-            "join cloud_project_master project on project.org_id=head.org_id and project.project_id=head.project_id "
+            "join business_project_catalog project on project.org_id=head.org_id and project.project_id=head.project_id "
             "and coalesce(project.is_deleted,0)=0 "
             "join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id "
             "and snapshot.project_id=head.project_id and snapshot.revision=head.revision and snapshot.content_hash=head.manifest#>>'{facts,content_hash}' "
@@ -147,7 +147,7 @@ def _published_rows(fetchall, *, org_id, project_ids, full=False, encoded=False,
             snapshot.content_hash,head.schema_version,
             snapshot.terminal_coverage_hash,snapshot.included_terminal_jobs
           from business_project_analysis_heads head
-          join cloud_project_master project on project.org_id=head.org_id and project.project_id=head.project_id
+          join business_project_catalog project on project.org_id=head.org_id and project.project_id=head.project_id
             and coalesce(project.is_deleted,0)=0
           join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id
             and snapshot.project_id=head.project_id and snapshot.revision=head.revision and snapshot.content_hash=head.manifest#>>'{{facts,content_hash}}'
@@ -223,7 +223,7 @@ def _raise_unpublished_scope(fetchall, *, org_id, project_ids, rows):
               and (project_ids='[]'::jsonb or project_ids ? project.project_id or directory)) as pending,
             exists(select 1 from jobs where status in ('dead','cancelled')
               and (project_ids='[]'::jsonb or project_ids ? project.project_id or directory)) as blocked
-          from cloud_project_master project where org_id=%s and project_id=any(%s::text[])
+          from business_project_catalog project where org_id=%s and project_id=any(%s::text[])
             and coalesce(is_deleted,0)=0 order by project_id""", (org_id, missing))
         if len(work) != len(missing) or any(not row["pending"] or row["blocked"] for row in work):
             raise ReadModelUnavailable("project desktop snapshot is awaiting publication")

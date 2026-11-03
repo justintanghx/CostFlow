@@ -72,7 +72,7 @@ async def claim_flow_job(
     return dict(row) if row else None
 
 
-async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjectionResult:
+async def rebuild_flow_projection(cur: Any, job: dict[str, Any], *, leaf_builder=None) -> FlowProjectionResult:
     """Persist recognized flow detail and project rollups in one transaction."""
     guard = await lock_projection_scope(cur, job)
     exact_write_projects = projection_write_projects(job)
@@ -149,7 +149,7 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
     if source_records is not None:
         source_keys = [item[0] for item in source_records]
         record_keys = [item[1] for item in source_records]
-    leaf_rows = await rebuild_flow_leaf_projection(
+    leaf_rows = await (leaf_builder or rebuild_flow_leaf_projection)(
         cur,
         source_key=source_key,
         output_revision=output_revision,

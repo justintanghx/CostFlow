@@ -71,8 +71,10 @@ def _presenter_namespace_revision(db: Database, namespace: str) -> str:
     # 「待发生成本」(cloud_project_cost_overrides)/项目类型/面积类型(cloud_project_profile)后, 成本汇总
     # 缓存指纹不变 → 界面显示旧值(连锁派生: 待发生→动态成本→预算超支→剩余应付→面积单位指标)。
     for table, has_org in (
+        ("cloud_project_master", True),  # A new unique name rebinds raw-name budgets.
         ("cloud_budget_rows", True),
         ("cloud_project_budget_versions", True),
+        ("cloud_project_budget_tabs", True),
         ("cloud_project_cost_overrides", True),  # 修正自不存在的 cloud_cost_overrides(待发生成本)
         # L1/L2/L3 pending locks are authoritative here.  Omitting this table
         # let Cost Summary keep an old forecast after a subject-row edit even

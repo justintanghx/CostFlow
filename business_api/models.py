@@ -61,6 +61,10 @@ class UserContext(BaseModel):
     org_id: str = "local"
     project_ids: list[str] = Field(default_factory=list)
     force_password_change: bool = False
+    identity_provider: str = ""
+    department_names: list[str] = Field(default_factory=list)
+    department_names_complete: bool = False
+    avatar_url: str = ""
 
 
 class PasswordChangeRequest(BaseModel):

@@ -305,12 +305,12 @@ class SplitEngine:
         # 不命中本闸 → 照常识别后再按 user_codes 盖章, 行为不变。
         if (getattr(row, "recognized_cost_code_state", "") or "") == "user":
             return
-        from .services.budget_recognition import recognize_split_cost_code
+        from .services.budget_recognition import _recognition_text, recognize_split_cost_code
 
         detail = ""
         if record is not None:
             detail = " ".join(
-                str(record.get(k) or "") for k in ("desc_details", "desc_reason", "desc_project")
+                _recognition_text(record.get(k)) for k in ("desc_details", "desc_reason", "desc_project")
             )
             entry_amounts = split_multi_token(record.get("flow_split_amount"))
             if row.level == 3 and len(entry_amounts) >= 2:
@@ -318,13 +318,13 @@ class SplitEngine:
                 # re-recognition. Never use the parent description for an item.
                 suffix = str(row.row_id).rsplit("-L3-", 1)[-1]
                 entry_index = int(suffix) if suffix.isdecimal() else -1
-                descriptions = str(record.get("desc_details") or "").split("|")
+                descriptions = _recognition_text(record.get("desc_details")).split("|")
                 if (len(descriptions) != len(entry_amounts)
                         and str(record.get("flow_type") or "").startswith("Payment")):
                     # The frozen Payment adapter stores item reasons in this
                     # field. Accept only a complete positional list, keeping
                     # source text intact and never borrowing a parent reason.
-                    descriptions = str(record.get("desc_reason") or "").split("|")
+                    descriptions = _recognition_text(record.get("desc_reason")).split("|")
                 detail = (
                     descriptions[entry_index].strip()
                     if len(descriptions) == len(entry_amounts)

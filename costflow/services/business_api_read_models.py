@@ -1816,7 +1816,7 @@ def _projects_from_envelope(envelope: dict[str, Any]) -> ProjectIndex:
         if not project_uid and not project_name:
             continue
         explicit_parent_uid = str(row.get("explicit_parent_uid") or "").strip() or None
-        project_number = str(row.get("project_number") or project_uid).strip()
+        project_number = str(row.get("project_number") or "").strip()
         projects.append(
             make_project(
                 project_uid,

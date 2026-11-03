@@ -105,8 +105,12 @@ class CostCodeIndex:
             return self.by_code[key]
         if key in self.by_combined:
             return self.by_combined[key]
+        from .services.cost_code_utils import multiple_source_cost_codes
+
+        if "|" in key or multiple_source_cost_codes(key):
+            return None
         # Try to peel off "<code> <description...>" form
-        m = re.match(r"^([\d]{2}-[\d]{2}-[\d]{4})\b", key)
+        m = re.match(r"^([\d]{2}-[\d]{2}-[\d]{4})(?=\s|$)", key)
         if m and m.group(1) in self.by_code:
             return self.by_code[m.group(1)]
         return None

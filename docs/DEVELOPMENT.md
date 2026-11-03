@@ -4539,3 +4539,37 @@ explicitly request the same scope and validate its hash-bound selection. This sc
 is not a waiver or whole-product qualification, and does not authorize installation,
 publication, server deployment or production writes. Signing and upgrade/rollback
 checks remain separate mandatory artifact stages after validation results are reported.
+
+
+## Payment/Speed native source development snapshot
+
+The `codex/payment-speed-native-source` branch saves the existing server Python
+dependencies and the 13-module native source increment separately from the
+2.4.11 desktop branch (`05c462cf`). It is development source, not a production
+release or a deployment instruction. Existing contract/budget dependencies are retained from the prior server
+development baseline, not newly developed or enabled here. Their historical
+differences from the desktop base are not financial-rule acceptance evidence.
+
+Payment uses its registered source table; Speed requires all three registered
+tables. Complete projected captures are verified before the original durable
+file preview/confirmation and `SourceDeltaCommitRequest` writer. The original
+refresh lease, inventory, transaction, same-key recovery and compute queue remain
+in use. No additional capture/bootstrap tables are required by this path.
+Provider records whose nonempty request number changes are held for identity
+review rather than duplicated. Unchanged rows are skipped; missing rows are not
+deleted. Source publication and current calculations are separate terminals.
+
+Focused validation uses the existing synthetic tests
+`tests/test_api_shadow_payment_binding.py` (native binding, authorization,
+factory and durable-packet classes) and
+`tests/test_speed_missing_amount_contract.py`. The latter reuses the original
+allowlisted disposable PostgreSQL fixture and existing native-file/refresh
+migrations for its two fresh-commit cases. Supply only the already-authorized
+local test bindings through the test process environment; never commit their
+values. Real Lark collection, current production identity, scheduled worker
+preview/confirm/publication, an OS-process crash and production deployment are
+not certified by those synthetic cases. No live source is fetched by them.
+
+The full retained product/release gate and production permissions/recovery
+checks still apply before any future release. Do not enable schedules or apply
+schema/permission changes merely to reproduce this development snapshot.

@@ -95,6 +95,10 @@ class LarkLoginService:
                 user_id=user_id,
                 role="editor" if editor else "guest",
                 display_name=employee.display_name,
+                identity_provider="lark",
+                department_names=list(employee.department_names),
+                department_names_complete=employee.department_names_complete,
+                avatar_url=employee.avatar_url,
                 org_id=self.provider.settings.org_id,
                 project_ids=list(policy.editor_project_ids) if editor else [],
             )
@@ -112,6 +116,10 @@ class LarkLoginService:
             user_id=user_id,
             role=grant.role if grant else PENDING_ROLE,
             display_name=employee.display_name,
+            identity_provider="lark",
+            department_names=list(employee.department_names),
+            department_names_complete=employee.department_names_complete,
+            avatar_url=employee.avatar_url,
             org_id=self.provider.settings.org_id,
             project_ids=list(grant.project_ids) if grant else [],
         )
@@ -130,7 +138,8 @@ class LarkLoginService:
                 {
                     "departments": sorted(employee.department_ids),
                     "editor_policy": policy_key,
-                    "user": self._user(employee, user_id).model_dump(exclude={"display_name"}),
+                    "user": self._user(employee, user_id).model_dump(exclude={
+                        "display_name", "identity_provider", "department_names", "department_names_complete", "avatar_url"}),
                 },
                 sort_keys=True,
             )

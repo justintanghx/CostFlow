@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from decimal import Decimal
@@ -55,6 +56,7 @@ class PreparedProjectRollup:
     copy_forward: bool = False
     replay: ProjectRollupResult | None = None
     financial_changed: bool = True
+    proposed_source_owners: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -70,15 +72,23 @@ class ProjectFinancialInputs:
     org_id: str = ORG_ID
 
 
-async def prepare_project_rollup(cur: Any, job: dict[str, Any], *, full_scope: bool = False) -> PreparedProjectRollup:
+async def prepare_project_rollup(
+    cur: Any, job: dict[str, Any], *, full_scope: bool = False,
+    proposed_source_owners: Mapping[str, str] | None = None,
+) -> PreparedProjectRollup:
     """Calculate project facts before taking the final publication counter lock."""
     guard = await lock_projection_scope(cur, job)
     if full_scope and not guard.scope.global_write:
         raise RuntimeError("complete project preparation requires the organization input guard")
-    return await prepare_project_rollup_inputs(cur, job, full_scope=full_scope)
+    return await prepare_project_rollup_inputs(
+        cur, job, full_scope=full_scope, proposed_source_owners=proposed_source_owners,
+    )
 
 
-async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_scope: bool = False) -> PreparedProjectRollup:
+async def prepare_project_rollup_inputs(
+    cur: Any, job: dict[str, Any], *, full_scope: bool = False,
+    proposed_source_owners: Mapping[str, str] | None = None,
+) -> PreparedProjectRollup:
     """Read financial inputs in the worker's read-only preparation transaction.
 
     The deferred worker validates the complete captured input vector in a new
@@ -148,7 +158,8 @@ async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_s
         """
         select
           p.project_id,
-          coalesce(nullif(p.project_number,''),p.project_id) as project_number,
+          case when p.project_id like 'raw-project:%%' then ''
+               else coalesce(nullif(p.project_number,''),p.project_id) end as project_number,
           p.project_name,
           p.raw_json as project_raw_json,
           coalesce(pm_rev.revision,p.revision,0) as project_revision,
@@ -159,7 +170,8 @@ async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_s
           pp.main_garage_area, pp.main_porch_area, pp.main_balcony_deck_area,
           pp.main_exterior_wall_area, pp.main_roof_area, pp.adu_living_area,
           pp.adu_garage_area, pp.adu_porch_area, pp.adu_balcony_deck_area,
-          pp.adu_exterior_wall_area, pp.adu_roof_area, pp.show_in_cost_summary,
+          pp.adu_exterior_wall_area, pp.adu_roof_area,
+          pp.show_in_cost_summary,
           coalesce(profile_rev.revision,pp.revision,0) as profile_revision,
           coalesce(pending_rev.revision,0) as override_pending_cost_revision,
           coalesce(pending_note_rev.revision,0) as override_pending_cost_note_revision,
@@ -168,7 +180,7 @@ async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_s
           coalesce(pending_override.revision,0) as override_pending_cost_row_revision,
           coalesce(pending_note_override.revision,0)
             as override_pending_cost_note_row_revision
-        from cloud_project_master p
+        from business_project_catalog p
         left join cloud_project_profile pp
           on pp.org_id=p.org_id and pp.project_id=p.project_id
          and coalesce(pp.is_deleted,0)=0
@@ -203,6 +215,33 @@ async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_s
         ),
     )
     source_rows = [dict(row) for row in await cur.fetchall()]
+    from .provisional_projects import merge_source_project_profiles
+
+    await cur.execute(
+        """select source.resolved_project_id as owner_project_id,profile.*
+           from business_project_source_owners source
+           left join cloud_project_profile profile
+             on profile.org_id=source.org_id and profile.project_id=source.project_id
+            and coalesce(profile.is_deleted,0)=0
+           where source.org_id=%s and source.resolved_project_id=any(%s::text[])
+           order by source.resolved_project_id,profile.updated_at desc nulls last,source.project_id""",
+        (ORG_ID, list(project_ids) if project_ids else [row["project_id"] for row in source_rows]),
+    )
+    profile_sources = [dict(row) for row in await cur.fetchall()]
+    if proposed_source_owners:
+        # A merger candidate is calculated before activating the owner view.
+        # Read the old profiles under the same preparation snapshot rather than
+        # silently dropping their non-conflicting fields from the candidate.
+        await cur.execute(
+            "select * from cloud_project_profile where org_id=%s "
+            "and project_id=any(%s::text[]) and coalesce(is_deleted,0)=0",
+            (ORG_ID, list(proposed_source_owners)),
+        )
+        for row in await cur.fetchall():
+            entry = dict(row)
+            entry["owner_project_id"] = proposed_source_owners[entry["project_id"]]
+            profile_sources.append(entry)
+    merge_source_project_profiles(source_rows, profile_sources)
     # The persisted project rollup is shared financial authority for FLOW,
     # payment, metrics and every project-scoped view.  ``show_in_cost_summary``
     # is a presentation choice, not permission to omit a project from that
@@ -220,7 +259,9 @@ async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_s
         row_counts_by_project_code,
         budget_allocations,
     ) = (
-        await _load_p1_project_financial_facts(cur, active_project_ids)
+        await _load_p1_project_financial_facts(
+            cur, active_project_ids, proposed_source_owners=proposed_source_owners,
+        )
     )
     source_tokens_by_project = await _load_summary_source_project_tokens(
         cur,
@@ -259,7 +300,10 @@ async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_s
         values.update(project_financial_detail_values(project_id, facts, budget_allocations[project_id],
             budget_version_ids[project_id], row_counts_by_project_code))
         values_by_project[project_id] = values
-    return PreparedProjectRollup(project_ids=project_ids, values_by_project=values_by_project)
+    return PreparedProjectRollup(
+        project_ids=project_ids, values_by_project=values_by_project,
+        proposed_source_owners=tuple(sorted((proposed_source_owners or {}).items())),
+    )
 
 
 def project_financial_detail_values(project_id, facts, budget_allocation, budget_version_id, row_counts_by_project_code):
@@ -305,7 +349,7 @@ async def _prepare_project_note_refresh(cur: Any, project_ids: tuple[str, ...]) 
     await cur.execute(
         """select current.project_id,current.values,current.output_revision
         from business_project_financial_current_read current
-        join cloud_project_master project on project.org_id=current.org_id
+        join business_project_catalog project on project.org_id=current.org_id
           and project.project_id=current.project_id and coalesce(project.is_deleted,0)=0
         join business_projection_revisions counter on counter.projection_key='project_rollup'
           and counter.revision=current.output_revision
@@ -352,7 +396,8 @@ async def _prepare_project_note_refresh(cur: Any, project_ids: tuple[str, ...]) 
 
 
 async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepared: PreparedProjectRollup,
-                                          *, input_proofs_by_project=None, previous_values_by_project=None) -> ProjectRollupResult:
+                                          *, input_proofs_by_project=None, previous_values_by_project=None,
+                                          retired_project_ids=()) -> ProjectRollupResult:
     """Merge the prepared scope into the latest complete snapshot atomically."""
     await validate_projection_scope(cur, job["_dependency_guard"])
     if prepared.replay is not None:
@@ -388,7 +433,8 @@ async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepare
     from .project_financial_versions import publish_versions
 
     count = await publish_versions(cur, job_id=job_id, prepared=prepared, seals=input_proofs_by_project,
-        current_revision=current_revision, output_revision=output_revision)
+        current_revision=current_revision, output_revision=output_revision,
+        retired_project_ids=retired_project_ids)
     return ProjectRollupResult(output_revision=output_revision, row_count=count)
 
 
@@ -451,6 +497,7 @@ async def _load_summary_source_project_tokens(
 async def _load_p1_project_financial_facts(
     cur: Any,
     project_ids: tuple[str, ...],
+    *, proposed_source_owners: Mapping[str, str] | None = None,
 ) -> tuple[
     dict[str, P1ProjectFinancialFacts],
     dict[str, str],
@@ -458,7 +505,9 @@ async def _load_p1_project_financial_facts(
     dict[str, Any],
 ]:
     """Use the same pure financial calculation for publications and edits."""
-    return compute_project_financial_facts(await load_project_financial_inputs(cur, project_ids))
+    return compute_project_financial_facts(await load_project_financial_inputs(
+        cur, project_ids, proposed_source_owners=proposed_source_owners,
+    ))
 
 
 async def load_project_cost_code_rows(cur: Any, *, org_id: str = ORG_ID) -> list[dict[str, Any]]:
@@ -475,7 +524,24 @@ async def load_project_cost_code_rows(cur: Any, *, org_id: str = ORG_ID) -> list
     return [dict(row) for row in await cur.fetchall()]
 
 
-async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], *, org_id: str = ORG_ID) -> ProjectFinancialInputs:
+def _with_proposed_source_owners(
+    current: dict[str, str], project_ids: tuple[str, ...],
+    proposed: Mapping[str, str] | None,
+) -> dict[str, str]:
+    result = dict(current)
+    for source_id, owner_id in (proposed or {}).items():
+        if (not source_id or source_id.startswith("raw-project:")
+                or owner_id not in project_ids or source_id == owner_id
+                or result.get(source_id, owner_id) != owner_id):
+            raise ValueError("proposed_legacy_project_owner_invalid")
+        result[source_id] = owner_id
+    return result
+
+
+async def load_project_financial_inputs(
+    cur: Any, project_ids: tuple[str, ...], *, org_id: str = ORG_ID,
+    proposed_source_owners: Mapping[str, str] | None = None,
+) -> ProjectFinancialInputs:
     """Capture database inputs; the calculation performs no external I/O."""
 
     if not isinstance(org_id, str) or not org_id.strip():
@@ -488,8 +554,36 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], 
         return ProjectFinancialInputs((), [], [], [], [], [], [], [], org_id=org_id)
 
     await cur.execute(
+        """select project_id,resolved_project_id from business_project_source_owners
+        where org_id=%s and resolved_project_id=any(%s::text[])""",
+        (org_id, list(project_ids)),
+    )
+    source_to_owner = {
+        str(row["project_id"]): str(row["resolved_project_id"])
+        for row in await cur.fetchall()
+    }
+    # A legacy consolidation calculates its candidate before the ownership
+    # cutover. This is a local proposed map, never a database write. The final
+    # transaction must still verify the same dependency and master revisions.
+    source_to_owner = _with_proposed_source_owners(
+        source_to_owner, project_ids, proposed_source_owners,
+    )
+    input_ids = sorted(set(project_ids) | set(source_to_owner))
+
+    def owner(value: Any) -> str:
+        project = str(value or "")
+        return source_to_owner.get(project, project)
+
+    def retarget(rows: list[dict[str, Any]], *keys: str) -> list[dict[str, Any]]:
+        for row in rows:
+            for key in keys:
+                if row.get(key):
+                    row[key] = owner(row[key])
+        return rows
+
+    await cur.execute(
         """
-        select project_id,version_id,budget_amount,snapshot_json,
+        select project_id,version_id,imported_at,budget_amount,snapshot_json,
                column_label_map_json,recognized_json,summary_row_index,
                summary_row_manual,is_current,is_deleted,source_sheet_name
         from cloud_project_budget_versions
@@ -497,9 +591,21 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], 
           and is_current=1 and coalesce(is_deleted,0)=0
         order by project_id,version_id
         """,
-        (org_id, list(project_ids)),
+        (org_id, input_ids),
     )
     budget_versions = [dict(row) for row in await cur.fetchall()]
+    # A project budget is a versioned total, never a sum of old raw and new
+    # canonical versions. Keep an existing canonical current version, otherwise
+    # select the latest source version; immutable source history remains intact.
+    selected_budgets: dict[str, dict[str, Any]] = {}
+    for version in budget_versions:
+        target = owner(version["project_id"])
+        prior = selected_budgets.get(target)
+        ranking = (version["project_id"] == target, str(version.get("imported_at") or ""),
+                   str(version["version_id"]))
+        if prior is None or ranking > prior[0]:
+            selected_budgets[target] = (ranking, version)
+    budget_versions = retarget([entry[1] for entry in selected_budgets.values()], "project_id")
 
     await cur.execute(
         f"""
@@ -521,9 +627,9 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], 
                  coalesce(override.contract_ids_json,attribution.contract_ids_json,'[]')
         order by project_id,cost_code
         """,
-        (org_id, list(project_ids), org_id, list(project_ids)),
+        (org_id, input_ids, org_id, input_ids),
     )
-    flow_rows = [dict(row) for row in await cur.fetchall()]
+    flow_rows = retarget([dict(row) for row in await cur.fetchall()], "project_id")
 
     await cur.execute(
         """
@@ -553,9 +659,9 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], 
                  coalesce(nullif(parent.raw_json,'')::jsonb->'contract_ids','[]'::jsonb)
         order by parent.project_id,cost_code
         """,
-        (org_id, list(project_ids), org_id, list(project_ids)),
+        (org_id, input_ids, org_id, input_ids),
     )
-    off_process_rows = [dict(row) for row in await cur.fetchall()]
+    off_process_rows = retarget([dict(row) for row in await cur.fetchall()], "project_id")
 
     cost_code_rows = await load_project_cost_code_rows(cur, org_id=org_id)
 
@@ -594,9 +700,10 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], 
           )
         order by c.id,l.id
         """,
-        (org_id, list(project_ids), list(project_ids)),
+        (org_id, input_ids, input_ids),
     )
-    contract_rows = [dict(row) for row in await cur.fetchall()]
+    contract_rows = retarget([dict(row) for row in await cur.fetchall()],
+                             "contract_project_id", "line_project_id")
     await cur.execute(
         """
         select project_id,cost_code,field_key,override_value,revision
@@ -607,9 +714,9 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], 
           and coalesce(is_deleted,0)=0
         order by project_id,cost_code,field_key
         """,
-        (org_id, list(project_ids)),
+        (org_id, input_ids),
     )
-    override_rows = [dict(row) for row in await cur.fetchall()]
+    override_rows = retarget([dict(row) for row in await cur.fetchall()], "project_id")
     await cur.execute(
         """
         select project_id,scope_cost_code,
@@ -621,10 +728,11 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], 
         group by project_id,scope_cost_code
         order by project_id,scope_cost_code
         """,
-        (org_id, list(project_ids)),
+        (org_id, input_ids),
     )
     return ProjectFinancialInputs(project_ids, budget_versions, flow_rows, off_process_rows,
-        cost_code_rows, contract_rows, override_rows, [dict(row) for row in await cur.fetchall()], org_id=org_id)
+        cost_code_rows, contract_rows, override_rows,
+        retarget([dict(row) for row in await cur.fetchall()], "project_id"), org_id=org_id)
 
 
 def compute_project_financial_facts(inputs: ProjectFinancialInputs) -> tuple[
@@ -1230,7 +1338,7 @@ def _contract_commitments_by_scope(
     from costflow.services.budget_recognition import recognize_contract_leaf_code
     from costflow.services.contract_index import (
         _dedup_ledger_contracts,
-        _is_signed,
+        counts_as_contract_commitment,
     )
     from costflow.services.contract_matching import LedgerContract, _norm
 
@@ -1283,7 +1391,7 @@ def _contract_commitments_by_scope(
                for contract in all_contracts}
     scopes: dict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
     for contract in contracts:
-        if not _is_signed(contract.award_status) or contract.project not in project_ids:
+        if not counts_as_contract_commitment(contract.award_status) or contract.project not in project_ids:
             continue
         for raw_code, amount in contract.lines:
             code, _description = recognize_contract_leaf_code(

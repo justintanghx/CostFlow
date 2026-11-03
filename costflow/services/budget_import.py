@@ -32,7 +32,7 @@ ALIASES: Dict[str, Tuple[str, ...]] = {
     "quantity":   ("quantity", "qty", "数量", "工程量"),
     "unit":       ("unit", "单位", "uom", "u/m", "计量单位"),
     "unit_price": ("unit price", "unit_price", "rate", "单价", "price"),
-    "budget":     ("budget", "budget amount", "总价", "预算", "预算金额",
+    "budget":     ("budget", "budget amount", "total budget", "总价", "预算", "预算金额",
                    "amount", "金额", "total", "total amount", "合计"),
     "remark":     ("remark", "note", "备注", "预算备注", "notes", "comment"),
 }

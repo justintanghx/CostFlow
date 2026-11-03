@@ -9,6 +9,7 @@ import re
 import threading
 import uuid
 from base64 import b64decode, b64encode
+from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -34,6 +35,7 @@ _WIN_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s\"']+")
 _POSIX_PATH_RE = re.compile(r"(?<!https:)(?<!http:)/(?:Users|home|root|tmp)/[^\s\"']+")
 _MACHINE_ID: str | None = None
 _QUEUE_LOCK = threading.Lock()
+_FLUSH_LOCK = threading.Lock()
 _ACTIVE_CLIENT: Any | None = None
 _PROTECTOR: Callable[[bytes], bytes] | None = None
 _UNPROTECTOR: Callable[[bytes], bytes] | None = None
@@ -153,26 +155,42 @@ def queue_local_event(
 
 def flush_pending(client: Any, *, limit: int = 20) -> int:
     path = _queue_path()
-    with _QUEUE_LOCK:
-        events = _prune_events(_read_queue(path))
+    # Only one uploader owns a snapshot of the spool. Other callers must not
+    # wait for its network request, especially error handling on the UI thread.
+    if not _FLUSH_LOCK.acquire(blocking=False):
+        return 0
+    try:
+        with _QUEUE_LOCK:
+            events = _prune_events(_read_queue(path))
         if not events:
             return 0
-        sent = 0
-        remaining: list[dict[str, Any]] = []
-        for event in events:
-            if sent >= limit:
-                remaining.append(event)
-                continue
+        sent: Counter[str] = Counter()
+        for event in events[:max(0, limit)]:
             payload = event.get("payload")
             if not isinstance(payload, dict):
                 continue
             try:
                 client.record_client_diagnostic(payload)
-                sent += 1
+                sent[json.dumps(event, sort_keys=True)] += 1
             except Exception:
-                remaining.append(event)
-        _write_queue(path, remaining)
-        return sent
+                # A disconnected backend should not consume one timeout per
+                # queued event. Keep failed/unsent events for a later flush.
+                break
+        count = sum(sent.values())
+        with _QUEUE_LOCK:
+            # Re-read after I/O: queue_local_event may have appended while the
+            # upload was pending. Remove only acknowledged occurrences.
+            remaining = []
+            for event in _prune_events(_read_queue(path)):
+                identity = json.dumps(event, sort_keys=True)
+                if sent[identity]:
+                    sent[identity] -= 1
+                else:
+                    remaining.append(event)
+            _write_queue(path, remaining)
+        return count
+    finally:
+        _FLUSH_LOCK.release()
 
 
 def queue_path() -> str:

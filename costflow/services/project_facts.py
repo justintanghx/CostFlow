@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 
 SCHEMA_VERSION = "project_facts.v2"
 CANONICAL_FINANCIAL_SCHEMA = "project_facts.v3"
-COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION = "costflow.project_cost_code_financial_fact.v16"
+COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION = "costflow.project_cost_code_financial_fact.v19"
 ASSEMBLER_VERSION = "project_fact_views.v1"
 VIEW_KEYS = frozenset({"cost_code", "fee_category", "supplier", "cost_summary_detail", "payment", "cost_summary"})
 

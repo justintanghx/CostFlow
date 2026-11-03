@@ -9,29 +9,27 @@ from __future__ import annotations
 
 # 视角名(常用视角栏 + 视角切换)。key 用既有 action_id 同名后缀, 便于查找。
 VIEW_NAMES: dict[str, dict[str, str]] = {
-    "project_review.state.source_missing": {"zh": "来源已移除，历史项已失效无需确认", "en": "Source removed; this historical entry is invalid and needs no confirmation."},
-    "project_review.state.source_changed": {"zh": "来源已变化，此旧项已失效，请按当前记录核对", "en": "Source changed; this old entry is invalid. Review the current record instead."},
-    "project_review.state.pending": {"zh": "待核对", "en": "Pending review"},
-    "project_review.title": {"zh": "API名称待核对", "en": "Review API project names"},
-    "project_review.existing": {"zh": "选择已有项目", "en": "Choose existing project"},
-    "project_review.new": {"zh": "确认为真正新增项目", "en": "Confirm a genuinely new project"},
-    "project_review.leave": {"zh": "保留待核对", "en": "Leave pending"},
-    "project_review.preview": {"zh": "预览所选决定", "en": "Preview selected decisions"},
-    "project_review.standard": {"zh": "标准来源完整名称", "en": "Full standard source name"},
-    "project_review.previous": {"zh": "原名称", "en": "Previous name"},
-    "project_review.parent": {"zh": "标准来源父项名称", "en": "Standard source parent name"},
-    "project_review.reason": {"zh": "待核原因 / 状态", "en": "Review reason / state"},
-    "project_review.candidates": {"zh": "已有候选（业务编号 | 完整名称）", "en": "Suggested existing projects (number | full name)"},
-    "project_review.decision": {"zh": "本次决定", "en": "Selected decision"},
-    "project_review.explanation": {"zh": "未选择的项目保留待核。候选不是自动确认；可在全部已有项目中查找。预览及提交时服务器会复验来源、权限和项目版本。", "en": "Unselected entries remain pending. Suggestions are not confirmations; search all existing projects. The server rechecks source, permissions and project revisions at preview and confirmation."},
-    "project_review.new_confirm": {"zh": "确定“{name}”是真正新增的项目，而不是已有项目的改名或重复项？", "en": "Confirm that “{name}” is genuinely new, rather than an existing project renamed or duplicated?"},
-    "project_review.loading": {"zh": "正在读取待核名称和现有项目…", "en": "Loading pending names and existing projects…"},
-    "project_review.empty": {"zh": "当前没有待核名称。", "en": "No project names are pending review."},
-    "project_review.saved": {"zh": "所选决定已保存；未选择项继续待核。计算和视图将按原后台任务更新，尚不代表财务已完成。", "en": "Selected decisions were saved; unselected entries remain pending. Original background jobs update calculations and views; financial completion has not been asserted."},
+    "profile.avatar_unavailable": {"zh": "头像未获取", "en": "Profile photo unavailable"},
+    "profile.password_managed_by_lark": {"zh": "此账户通过 Lark 登录，请在 Lark 账户设置中管理密码。", "en": "This account signs in through Lark. Manage its password in Lark account settings."},
+    "status.cloud.draft_store_failed": {"zh": "输入未能保存到本机，请重试；未提交新的云端写入。", "en": "Could not preserve the input locally. Retry; no new cloud write was submitted."},
+    "status.cloud.queue_full": {"zh": "待同步输入已达上限，请等待或查看待同步输入。", "en": "The pending input queue is full. Wait or review pending inputs."},
+    "drafts.title": {"zh": "待同步与未完成输入", "en": "Pending and unfinished inputs"},
+    "drafts.explanation": {"zh": "这里保留本机输入，不表示云端已保存。重新登录后不会自动重发；可复制内容，在最新数据中重新核对后编辑。已发出的操作请通过个人历史确认结果。", "en": "These are local inputs, not confirmed cloud saves. Sign-in never resends them. Copy a value and review it against fresh data before editing. Confirm submitted operations through personal history."},
+    "drafts.copy": {"zh": "复制输入", "en": "Copy input"},
+    "drafts.cancel": {"zh": "撤销尚未发送的输入", "en": "Cancel unsent input"},
+    "drafts.queued": {"zh": "待同步", "en": "Queued"},
+    "drafts.inflight": {"zh": "已发送，待确认", "en": "Sent; awaiting confirmation"},
+    "drafts.failed": {"zh": "已拒绝，未保存", "en": "Rejected; not saved"},
+    "drafts.uncertain": {"zh": "结果未确认", "en": "Outcome uncertain"},
+    "drafts.review": {"zh": "需核对云端结果", "en": "Review cloud outcome"},
+    "grid.tooltip.vendor.suggested": {"zh": "候选供应商，尚未经人工确认；请对照原收款单位核对。", "en": "Suggested supplier; review it against the original payee before confirming."},
+    "grid.tooltip.project.suggested": {"zh": "候选项目，尚未经人工确认；请核对原项目名称和门牌号。", "en": "Suggested project; check the original project name and address before confirming."},
+    "profile.name_unavailable": {"zh": "姓名未获取", "en": "Name unavailable"},
+    "profile.department_unavailable": {"zh": "部门信息未获取", "en": "Department information unavailable"},
     "contract.allocation.choice": {"zh": "科目 {code}｜本行分配 {amount}｜合同总额减全部分配 {difference}", "en": "Code {code} | Line allocation {amount} | Contract total less all allocations {difference}"},
     "contract.allocation.unclassified": {"zh": "未分类", "en": "Unclassified"},
     "budget.diagnostics.title": {"zh": "查看预算贡献与差异", "en": "Inspect budget contributions and differences"},
-    "budget.diagnostics.summary": {"zh": "来源总额 {declared:,.2f}；明细检查值 {calculated:,.2f}；差额 {difference:+,.2f}。父项、子项和总额均保留原值，差异不自动平账。展开查看明细，双击来源跳转。", "en": "Source total {declared:,.2f}; detail check {calculated:,.2f}; difference {difference:+,.2f}. Parent, child and project values are preserved without balancing. Expand details; double-click a source to locate it."},
+    "budget.diagnostics.summary": {"zh": "来源权威总额 {declared:,.2f}；明细检查值 {calculated:,.2f}；差额 {difference:+,.2f}。父项、子项和总额均保留原值，差异不自动平账。展开查看明细，双击来源跳转。", "en": "Authoritative source total {declared:,.2f}; detail check {calculated:,.2f}; difference {difference:+,.2f}. Parent, child and project values are preserved without balancing. Expand details; double-click a source to locate it."},
     "budget.diagnostics.source": {"zh": "版本、工作表与源行", "en": "Version, sheet and source row"},
     "budget.diagnostics.amount": {"zh": "原金额", "en": "Source amount"},
     "budget.diagnostics.detail": {"zh": "子项金额 / 贡献状态", "en": "Detail amount / contribution"},
@@ -3996,6 +3994,54 @@ REMAINING_UI_TEMPLATES: dict[str, dict[str, str]] = {
     "import.readonly_offline_session.message": {"zh": "当前离线会话处于只读模式。请联网重新登录后再导入。", "en": "The current offline session is read-only. Reconnect and sign in again before importing."},
     "import.readonly_version.message": {"zh": "软件版本过旧，当前处于只读模式。请更新到最新版后再导入。", "en": "This software version is outdated and is currently read-only. Update to the latest version before importing."},
     "login.cloud_attach_failed.message": {"zh": "账号验证成功，但 CostFlow 未能完成连接。请重试；如仍失败，请查看诊断信息。", "en": "Your account was verified, but CostFlow could not complete the connection. Try again; if the problem continues, review diagnostics."},
+    "isolated.vendor_names.running": {
+        "zh": "正在发布标准供应商名称。其他来源保持暂停。",
+        "en": "Publishing standard supplier names. Other sources remain paused.",
+    },
+    "isolated.vendor_names.published": {
+        "zh": "标准供应商名称已发布，供应商列表正在刷新。",
+        "en": "Standard supplier names published; Supplier List is refreshing.",
+    },
+    "isolated.vendor_names.unverified": {
+        "zh": "标准供应商名称处理已停止，结果待核实，不会自动重发。",
+        "en": "Standard supplier name processing stopped. The result is unverified; it will not resubmit automatically.",
+    },
+    "isolated.vendor_names.refresh_unavailable": {
+        "zh": "标准供应商名称已发布，供应商列表暂时无法刷新。",
+        "en": "Standard supplier names published. Supplier List could not refresh.",
+    },
+    "isolated.project_names.running": {
+        "zh": "正在发布标准项目名称。其他来源保持暂停。",
+        "en": "Publishing standard project names. Other sources remain paused.",
+    },
+    "isolated.project_names.published": {
+        "zh": "标准项目名称已发布，项目资料正在刷新。财务就绪状态单独显示。",
+        "en": "Standard project names published; Project Info is refreshing. Financial readiness is reported separately.",
+    },
+    "isolated.project_names.unverified": {
+        "zh": "标准项目名称处理已停止，发布或时钟清理结果未核实，不会自动重试。",
+        "en": "Standard project name processing stopped. Publication or clock cleanup is unverified; it will not retry automatically.",
+    },
+    "isolated.project_names.refresh_unavailable": {
+        "zh": "标准项目名称已发布，项目资料暂时无法刷新。请查看来源状态和清理记录。",
+        "en": "Standard project names published. Project Info could not refresh; review source status and clock cleanup records.",
+    },
+    "isolated.verification.running": {
+        "zh": "正在隔离环境验证来源更新……", "en": "Verifying source updates in the isolated environment…",
+    },
+    "isolated.verification.completed": {
+        "zh": "来源更新验证完成；财务完整性状态单独显示。", "en": "Source verification completed. Financial readiness is reported separately.",
+    },
+    "isolated.verification.unverified": {
+        "zh": "来源验证已停止，结果尚未核实；不会自动重试。", "en": "Source verification stopped with an unverified outcome. It will not retry automatically.",
+    },
+    "isolated.verification.not_started": {
+        "zh": "来源验证未启动，请查看诊断记录。", "en": "Source verification did not start. Review the diagnostic record.",
+    },
+    "login.isolated_admin_required.message": {
+        "zh": "本次隔离验收需要已有管理员账号及其多因素验证。飞书登录提供普通业务身份，不能用于管理员验收；不会修改你的角色或权限。",
+        "en": "This isolated verification requires an existing administrator account and its MFA. Lark sign-in provides a regular business identity and cannot authorize administrator verification. Your role and permissions are unchanged.",
+    },
     "login.cloud_failed.title": {"zh": "云端登录失败", "en": "Cloud login failed"},
     "login.cloud_identity_apply_failed": {
         "zh": "登录成功，但无法打开桌面会话。",
@@ -4348,6 +4394,7 @@ APP_CHROME: dict[str, dict[str, str]] = {
     "grid.tooltip.project.unconfirmed": {"zh": "该项目尚未确认，或未匹配到项目列表。", "en": "This project has not been confirmed or matched to the project list."},
     "grid.tooltip.cost_code.unmatched": {"zh": "未在科目释义中匹配到对应科目，已保留原 Cost Code，请确认。", "en": "No matching Cost Code dictionary entry was found. The source Cost Code was retained for review."},
     "grid.tooltip.cost_code.user_confirmed": {"zh": "识别 Cost Code 已由用户确认或修改。", "en": "The recognized Cost Code was confirmed or edited by a user."},
+    "grid.tooltip.cost_code.suggested": {"zh": "识别科目仅为候选，请核对并确认。", "en": "Suggested Cost Code; review and confirm."},
     "grid.tooltip.contract.ambiguous": {"zh": "多个合同包含此科目，无法唯一判定；请手动指定归属合同。", "en": "Multiple contracts contain this Cost Code. Select the contract manually."},
     "grid.tooltip.project.user_confirmed": {"zh": "识别项目已由用户确认或修改。", "en": "The recognized project was confirmed or edited by a user."},
     "grid.tooltip.project.empty": {"zh": "识别项目名称为空。", "en": "The recognized project name is empty."},
@@ -4724,7 +4771,6 @@ DYNAMIC_UI_TEMPLATES: dict[str, dict[str, str]] = {
     "scope_file.open_failed.message": {"zh": "无法打开文件:\n{error}", "en": "Unable to open the file:\n{error}"},
     "search.no_matches": {"zh": "没有找到匹配内容。", "en": "No matching content was found."},
     "status.cloud.not_refreshed": {"zh": "尚未刷新云端数据", "en": "Cloud data has not been refreshed"},
-    "status.cloud.current_view_verified": {"zh": "当前视图的云端数据已核验", "en": "Cloud data for the current view is verified"},
     "status.download.manual_link_sent": {"zh": "已手动发送下载链接，程序继续操作", "en": "Download link sent manually; CostFlow is continuing"},
     "status.source.timestamp_unavailable": {"zh": "暂时无法获取服务器刷新时间，保留上次成功记录", "en": "Server refresh time unavailable; last successful time retained"},
     "status.source.conflict": {"zh": "存在来源冲突", "en": "Source conflicts retained"},
@@ -5781,4 +5827,3 @@ def install() -> None:
 
 
 install()
-

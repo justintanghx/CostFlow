@@ -10,13 +10,20 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 from ..cost_logic import compute_area_metric
 from ..db import AuditLogDAO, Database, SyncQueueDAO
 from ..dynamic_cost import effective_in_dynamic, include_in_dynamic_overrides
 from ..master_data_sync import LOCAL_ORG_ID, FlowRecognitionService
+from ..project_identity import (
+    PROVISIONAL_PREFIX,
+    project_name_key,
+    provisional_project_id,
+    resolve_project_identity,
+)
 from ..schema import record_id_for_key, split_multi_token
 from .business_edit_service import CHANGE_ENVELOPE_PAYLOAD_KEY, BusinessEditService
 
@@ -311,13 +318,19 @@ class CostSummaryPresenter:
         user_id: str = "local",
         include_unconfirmed: bool = True,
     ) -> PresentedView:
-        profiles = _profile_by_project(self.db, self.org_id)
-        ui_overrides_by_project = ui_analysis_overrides_by_project(self.db)
+        aliases, _pending = _provisional_project_aliases(self.db, self.org_id)
+        profiles = _fold_provisional_values(_profile_by_project(self.db, self.org_id), aliases)
+        ui_overrides_by_project = _fold_provisional_values(
+            ui_analysis_overrides_by_project(self.db), aliases
+        )
 
         def _show_project(row) -> bool:
             project_id = str(row["project_id"])
             profile = dict(profiles.get(project_id, {}))
             overrides = ui_overrides_by_project.get(project_id, {})
+            has_provisional_source = project_id.startswith(PROVISIONAL_PREFIX) or project_id in aliases.values()
+            if has_provisional_source and not profile.get("show_in_cost_summary"):
+                return True
             if str(profile.get("show_in_cost_summary") or "").strip():
                 return _effective_show_in_cost_summary(profile) == "是"
             owner_override = str(overrides.get("summary_cost_owner") or "").strip()
@@ -327,7 +340,9 @@ class CostSummaryPresenter:
 
         projects = [
             row
-            for row in _project_master_rows(self.db, self.org_id, non_sub_row_only=True)
+            for row in _project_master_rows(
+                self.db, self.org_id, non_sub_row_only=True, include_provisional=True
+            )
             if _show_project(row)
         ]
         project_ids = {str(row["project_id"]) for row in projects}
@@ -335,7 +350,7 @@ class CostSummaryPresenter:
         budget_ids = _budget_ids(self.db, self.org_id)
         signed_contracts = _signed_contract_totals(self.db, self.org_id)
         contract_ids = _signed_contract_ids(self.db, self.org_id)
-        overrides = _cost_overrides(self.db, self.org_id)
+        overrides = _fold_provisional_values(_cost_overrides(self.db, self.org_id), aliases)
         contract_row_ids = _legacy_contract_row_ids(self.db)
         # 不用 flow 级项目先裁 record：同一流程可有分属多项目的叶子，且旧/离线
         # 数据可能只有 split_rows。先完成叶子归属，再由 filters.matches 精确过滤项目行。
@@ -393,7 +408,9 @@ class CostSummaryPresenter:
             if _cc_idx is not None
             else {}
         )
-        pending_overrides_by_project = _pending_overrides_by_project(self.db, self.org_id)
+        pending_overrides_by_project = _fold_provisional_values(
+            _pending_overrides_by_project(self.db, self.org_id), aliases
+        )
         rows: list[PresentedRow] = []
         for project in projects:
             project_id = str(project["project_id"])
@@ -1357,7 +1374,7 @@ def project_info_values(project: Mapping[str, Any], profile: Mapping[str, Any]) 
         "project_number": (
             project.get("project_number")
             if project.get("project_number") is not None
-            else project.get("project_id") or ""
+            else ""
         ),
         "project_name": project.get("project_name") or "",
         "project_type": profile.get("project_type") or "",
@@ -1455,7 +1472,8 @@ def _project_is_sub_row(row: Mapping[str, Any]) -> bool:
 
 
 def _project_master_rows(
-    db: Database, org_id: str, *, non_sub_row_only: bool = False
+    db: Database, org_id: str, *, non_sub_row_only: bool = False,
+    include_provisional: bool = False,
 ) -> list[Mapping[str, Any]]:
     """标准项目表行。``non_sub_row_only=True`` → 只返回非子行(顶层、参与识别)项目
     (owner 2026-06-07: 项目信息 / 成本汇总按标准项目表非子行排列)。"""
@@ -1470,9 +1488,124 @@ def _project_master_rows(
             (org_id,),
         )
     ]
+    if include_provisional:
+        _aliases, pending = _provisional_project_aliases(db, org_id, rows)
+        rows.extend(pending)
     if non_sub_row_only:
         rows = [r for r in rows if not _project_is_sub_row(r)]
     return rows
+
+
+def _provisional_project_aliases(
+    db: Database, org_id: str, masters: list[Mapping[str, Any]] | None = None,
+) -> tuple[dict[str, str], list[dict[str, Any]]]:
+    """Resolve stored raw relation keys at read time without rewriting history.
+
+    A later unique full-name master entry changes the effective group. No
+    budget, contract, original name or user edit is moved or counted twice.
+    """
+    if masters is None:
+        masters = _project_master_rows(db, org_id)
+    sources: dict[str, set[str]] = {}
+    for row in db.fetchall(
+        "SELECT tab.project_id, tab.tab_alias FROM cloud_project_budget_tabs tab "
+        "WHERE tab.org_id=? AND tab.is_deleted=0 AND tab.project_id LIKE ?",
+        (org_id, PROVISIONAL_PREFIX + "%"),
+    ):
+        sources.setdefault(str(row["project_id"]), set()).add(str(row["tab_alias"] or ""))
+    for row in db.fetchall(
+        "SELECT project_id, raw_json FROM cloud_project_budget_versions "
+        "WHERE org_id=? AND is_deleted=0 AND project_id LIKE ?",
+        (org_id, PROVISIONAL_PREFIX + "%"),
+    ):
+        try:
+            raw = json.loads(row["raw_json"] or "{}")
+        except (TypeError, ValueError):
+            raw = {}
+        if isinstance(raw, dict):
+            sources.setdefault(str(row["project_id"]), set()).add(
+                str(raw.get("source_project_name") or "")
+            )
+    for row in db.fetchall(
+        "SELECT project_id, raw_json FROM cloud_budget_rows "
+        "WHERE org_id=? AND is_deleted=0 AND project_id LIKE ?",
+        (org_id, PROVISIONAL_PREFIX + "%"),
+    ):
+        try:
+            raw = json.loads(row["raw_json"] or "{}")
+        except (TypeError, ValueError):
+            raw = {}
+        if not isinstance(raw, dict):
+            raw = {}
+        raw_id = str(row["project_id"])
+        sources.setdefault(raw_id, set()).add(str(raw.get("source_project_name") or ""))
+    for row in db.fetchall(
+        "SELECT project_id, raw_json FROM cloud_contract_ledger "
+        "WHERE org_id=? AND is_deleted=0 AND project_id LIKE ?",
+        (org_id, PROVISIONAL_PREFIX + "%"),
+    ):
+        try:
+            raw = json.loads(row["raw_json"] or "{}")
+        except (TypeError, ValueError):
+            raw = {}
+        if not isinstance(raw, dict):
+            raw = {}
+        raw_id = str(row["project_id"])
+        sources.setdefault(raw_id, set()).add(str(raw.get("project_name") or ""))
+    aliases: dict[str, str] = {}
+    pending: list[dict[str, Any]] = []
+    for raw_id, names in sources.items():
+        valid = sorted(name for name in names if name and provisional_project_id(name) == raw_id)
+        if not valid:
+            continue  # A changed label or missing source cannot change ownership.
+        source_name = valid[0]
+        identity = resolve_project_identity(source_name, masters)
+        aliases[raw_id] = identity.project_id
+        if identity.state != "confirmed":
+            pending.append({
+                "project_id": raw_id, "project_name": source_name,
+                "project_number": "", "raw_json": "{}",
+            })
+    return aliases, pending
+
+
+def _fold_provisional_values(values: Mapping[str, Any], aliases: Mapping[str, str]) -> dict[str, Any]:
+    result = dict(values)
+    for raw_id, canonical_id in aliases.items():
+        if raw_id == canonical_id or raw_id not in result:
+            continue
+        raw = result.pop(raw_id)
+        current = result.get(canonical_id)
+        if current is None:
+            result[canonical_id] = raw
+        elif isinstance(raw, Mapping) and isinstance(current, Mapping):
+            result[canonical_id] = {**raw, **current}
+    return result
+
+
+def _effective_budget_versions(db: Database, org_id: str) -> list[dict[str, Any]]:
+    aliases, _pending = _provisional_project_aliases(db, org_id)
+    selected: dict[str, dict[str, Any]] = {}
+    for item in db.fetchall(
+        "SELECT * FROM cloud_project_budget_versions "
+        "WHERE org_id=? AND is_current=1 AND COALESCE(is_deleted,0)=0 "
+        "ORDER BY project_id, version_id",
+        (org_id,),
+    ):
+        row = dict(item)
+        stored_id = str(row["project_id"])
+        effective_id = aliases.get(stored_id, stored_id)
+        row["project_id"] = effective_id
+        row["source_project_id"] = stored_id
+        previous = selected.get(effective_id)
+        if previous is None or (
+            stored_id == effective_id and previous["source_project_id"] != effective_id
+        ) or (
+            stored_id == previous["source_project_id"]
+            and str(row.get("imported_at") or "") > str(previous.get("imported_at") or "")
+        ):
+            selected[effective_id] = row
+    return list(selected.values())
 
 
 def _profile_by_project(db: Database, org_id: str) -> dict[str, Mapping[str, Any]]:
@@ -1502,18 +1635,7 @@ def _budget_totals(db: Database, org_id: str) -> dict[str, float]:
         reconciled_budget_allocation,
     )
 
-    versions = list(
-        db.fetchall(
-            """
-            SELECT project_id, budget_amount, summary_row_index,
-                   summary_row_manual, snapshot_json, column_label_map_json,
-                   recognized_json
-            FROM cloud_project_budget_versions
-            WHERE org_id=? AND is_current=1 AND COALESCE(is_deleted, 0)=0
-            """,
-            (org_id,),
-        )
-    )
+    versions = _effective_budget_versions(db, org_id)
     cost_codes = load_cost_codes_from_db(db, org_id)
 
     def _resolve(combined):
@@ -1532,6 +1654,8 @@ def _budget_totals(db: Database, org_id: str) -> dict[str, float]:
             authoritative_total=version["budget_amount"],
         )
         out[project_id] = allocation.authoritative_total
+    aliases, _pending = _provisional_project_aliases(db, org_id)
+    legacy_totals: dict[str, float] = {}
     for row in db.fetchall(
         """
         SELECT project_id, SUM(COALESCE(budget_amount, 0)) AS amount
@@ -1541,14 +1665,17 @@ def _budget_totals(db: Database, org_id: str) -> dict[str, float]:
         """,
         (org_id,),
     ):
-        pid = str(row["project_id"])
-        if pid not in out:  # 工作簿没有该项目版本时才回退旧表
-            out[pid] = _to_float(row["amount"])
+        stored_id = str(row["project_id"])
+        pid = aliases.get(stored_id, stored_id)
+        legacy_totals[pid] = legacy_totals.get(pid, 0.0) + _to_float(row["amount"])
+    for pid, amount in legacy_totals.items():
+        out.setdefault(pid, amount)
     return out
 
 
 def _budget_ids(db: Database, org_id: str) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
+    aliases, _pending = _provisional_project_aliases(db, org_id)
     for row in db.fetchall(
         """
         SELECT id, project_id FROM cloud_budget_rows
@@ -1557,14 +1684,15 @@ def _budget_ids(db: Database, org_id: str) -> dict[str, list[str]]:
         """,
         (org_id,),
     ):
-        out.setdefault(str(row["project_id"]), []).append(str(row["id"]))
+        stored_id = str(row["project_id"])
+        out.setdefault(aliases.get(stored_id, stored_id), []).append(str(row["id"]))
     return out
 
 
 def _signed_contract_totals(db: Database, org_id: str) -> dict[str, float]:
-    return {
-        str(row["project_id"]): _to_float(row["amount"])
-        for row in db.fetchall(
+    aliases, _pending = _provisional_project_aliases(db, org_id)
+    totals: dict[str, float] = {}
+    for row in db.fetchall(
             """
             SELECT project_id, SUM(COALESCE(contract_amount, 0)) AS amount
             FROM cloud_contract_ledger
@@ -1572,12 +1700,16 @@ def _signed_contract_totals(db: Database, org_id: str) -> dict[str, float]:
             GROUP BY project_id
             """,
             (org_id,),
-        )
-    }
+        ):
+        stored_id = str(row["project_id"])
+        pid = aliases.get(stored_id, stored_id)
+        totals[pid] = totals.get(pid, 0.0) + _to_float(row["amount"])
+    return totals
 
 
 def _signed_contract_ids(db: Database, org_id: str) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
+    aliases, _pending = _provisional_project_aliases(db, org_id)
     for row in db.fetchall(
         """
         SELECT id, project_id FROM cloud_contract_ledger
@@ -1586,7 +1718,8 @@ def _signed_contract_ids(db: Database, org_id: str) -> dict[str, list[str]]:
         """,
         (org_id,),
     ):
-        out.setdefault(str(row["project_id"]), []).append(str(row["id"]))
+        stored_id = str(row["project_id"])
+        out.setdefault(aliases.get(stored_id, stored_id), []).append(str(row["id"]))
     return out
 
 
@@ -1915,22 +2048,12 @@ def _budget_own_by_project_code(db: Database, org_id: str, cost_codes) -> dict:
     (复用 project_budget_projection 的工作簿归一化与三态去重)。owner 2026-06-26 (560 报障):
     成本汇总构造 L1/L2/L3 完整范围需逐码预算；服务层与桌面控制器共享同一纯业务函数。失败静默 {}。"""
     try:
-        from costflow.db import ProjectBudgetVersionDAO
         from costflow.services.project_budget_projection import (
             budget_rows_by_project_and_code,
             code_budget_amount_with_presence,
         )
 
-        pids = [
-            str(row["project_id"])
-            for row in db.fetchall(
-                "SELECT DISTINCT project_id FROM cloud_project_budget_versions "
-                "WHERE org_id=? AND is_current=1 AND COALESCE(is_deleted,0)=0",
-                (org_id,),
-            )
-        ]
-        current_by_pid = ProjectBudgetVersionDAO(db).current_for_projects("local", pids)
-        versions = [current_by_pid[pid] for pid in pids if pid in current_by_pid]
+        versions = _effective_budget_versions(db, org_id)
 
         def _resolve(combined):
             if cost_codes is None:
@@ -2156,7 +2279,7 @@ def _assign_leaf_split(
             "confirmed",
             "split_project_id",
         )
-    project_id_by_name = projects_by_name.get(split_token.casefold())
+    project_id_by_name = projects_by_name.get(project_name_key(split_token))
     if project_id_by_name:
         return LeafSplitAssignment(
             str(split_row["row_id"]),
@@ -2237,17 +2360,12 @@ def _project_mappings(db: Database, org_id: str) -> dict[str, Mapping[str, Any]]
 
 
 def _projects_by_name(db: Database, org_id: str) -> dict[str, str]:
-    return {
-        str(row["project_name"] or "").casefold(): str(row["project_id"])
-        for row in db.fetchall(
-            """
-            SELECT project_id, project_name FROM cloud_project_master
-            WHERE org_id=? AND is_deleted=0
-            """,
-            (org_id,),
-        )
-        if str(row["project_name"] or "").strip()
-    }
+    by_name: dict[str, set[str]] = {}
+    for row in _project_master_rows(db, org_id, include_provisional=True):
+        key = project_name_key(row["project_name"])
+        if key:
+            by_name.setdefault(key, set()).add(str(row["project_id"]))
+    return {name: next(iter(ids)) for name, ids in by_name.items() if len(ids) == 1}
 
 
 def _flow_unconfirmed_without_split_rows(

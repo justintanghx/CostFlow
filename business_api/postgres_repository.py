@@ -2588,12 +2588,23 @@ class PostgresBusinessRepository:
         impact: ImpactRule,
         operation_id: str,
         diagnostics_id: str,
+        validate_in_transaction=None,
+        finalize_in_transaction=None,
+        api_complete_source: bool = False,
     ) -> SourceImportResponse:
         if impact.operation == "*":
             raise UnknownImpact
         source_key = str(body.source_key or "").strip()
         if not source_key:
             raise ValueError("source_key is required")
+        if ((validate_in_transaction is None) != (finalize_in_transaction is None)
+                or validate_in_transaction is not None and (
+                    source_key not in {"payment_lark", "speed_lark"}
+                    or not callable(validate_in_transaction) or not callable(finalize_in_transaction))):
+            raise ValueError("source_import_transaction_binding_invalid")
+        if type(api_complete_source) is not bool or api_complete_source and (
+                validate_in_transaction is None or body.capture is None):
+            raise ValueError("source_import_transaction_binding_invalid")
         from psycopg.types.json import Jsonb
 
         source_kind = str(body.source_kind or "").strip()
@@ -2621,6 +2632,8 @@ class PostgresBusinessRepository:
         conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
+                if validate_in_transaction is not None:
+                    await validate_in_transaction(cur)
                 await self._lock_mutation_idempotency_key(cur, idempotency_key)
                 existing = await self._mutation_by_idempotency_key(cur, idempotency_key)
                 if existing is not None:
@@ -2635,7 +2648,13 @@ class PostgresBusinessRepository:
                             existing.get("payload")
                         ),
                     )
-                    return await self._source_import_response_from_row(cur, existing)
+                    response = await self._source_import_response_from_row(cur, existing)
+                    if finalize_in_transaction is not None:
+                        await finalize_in_transaction(cur, {
+                            **response.model_dump(mode="json"), "entity_type": source_kind,
+                            "audit_id": str(existing["audit_id"]),
+                        })
+                    return response
                 from .dependency_scopes import lock_global_scope, lock_source_import_inputs
 
                 await lock_source_import_inputs(cur, org_id=user.org_id)
@@ -2680,8 +2699,13 @@ class PostgresBusinessRepository:
                            else await plan_source_import_changes(cur, body))
                 from .lark_source_reconciliation import reconcile_lark_import
 
-                changes, source_conflicts, source_identity_mappings = await reconcile_lark_import(
-                    cur, body, changes, org_id=user.org_id, refresh_context=refresh_context)
+                if api_complete_source:
+                    from .api_leaf_preparation import reconcile_complete_api_source
+                    changes, source_conflicts, source_identity_mappings = await reconcile_complete_api_source(
+                        cur, body, changes, org_id=user.org_id, refresh_context=refresh_context)
+                else:
+                    changes, source_conflicts, source_identity_mappings = await reconcile_lark_import(
+                        cur, body, changes, org_id=user.org_id, refresh_context=refresh_context)
                 if delta_import and body.preview_hash:
                     from .source_import_changes import source_delta_preview
 
@@ -3227,6 +3251,11 @@ class PostgresBusinessRepository:
                 if refresh_context is not None:
                     await refresh_store.finish(cur, refresh_context, user=user,
                         session_id=body.actor_session_id, audit_id=audit_id, source_batch_id=source_batch_id)
+                if finalize_in_transaction is not None:
+                    await finalize_in_transaction(cur, {
+                        **response.model_dump(mode="json"), "entity_type": source_kind,
+                        "audit_id": str(audit_id),
+                    })
         return response
 
     async def source_delta_result(self, body, *, user):
@@ -3251,10 +3280,13 @@ class PostgresBusinessRepository:
         return await self.import_source(body, user=user, impact=impact,
             operation_id=operation_id, diagnostics_id=diagnostics_id)
 
-    async def preview_source_delta(self, body, *, user):
+    async def preview_source_delta(self, body, *, user, api_complete_source: bool = False):
         from .lark_source_reconciliation import reconcile_lark_import
         from .source_import_changes import plan_source_delta_changes, source_delta_preview
 
+        if type(api_complete_source) is not bool or api_complete_source and (
+                body.source_key not in {"payment_lark", "speed_lark"} or body.capture is None):
+            raise ValueError("source_import_transaction_binding_invalid")
         if body.source_key == "ramp":
             raise ValueError("Ramp requires its dedicated identity reconciliation preview")
         conn = await self._pool.acquire()
@@ -3269,8 +3301,13 @@ class PostgresBusinessRepository:
                     refresh_context = await store.validate(cur, body, user=user,
                         session_id=body.actor_session_id, lock=False)
                 changes = await plan_source_delta_changes(cur, body, org_id=user.org_id)
-                changes, conflicts, mappings = await reconcile_lark_import(
-                    cur, body, changes, org_id=user.org_id, lock_rows=False, refresh_context=refresh_context)
+                if api_complete_source:
+                    from .api_leaf_preparation import reconcile_complete_api_source
+                    changes, conflicts, mappings = await reconcile_complete_api_source(
+                        cur, body, changes, org_id=user.org_id, lock_rows=False, refresh_context=refresh_context)
+                else:
+                    changes, conflicts, mappings = await reconcile_lark_import(
+                        cur, body, changes, org_id=user.org_id, lock_rows=False, refresh_context=refresh_context)
                 return source_delta_preview(body, changes, conflicts, mappings)
 
     async def compare_source_inventory(self, body, *, user, actor_session_id=""):
@@ -3311,7 +3348,7 @@ class PostgresBusinessRepository:
                 row = await cur.fetchone()
                 return int(row["revision"]) if row else 0
 
-    async def validate_supplier_import(self, rows):
+    async def validate_supplier_import(self, rows, *, trusted_master_source=False):
         """Reject invalid explicit codes before offering an import confirmation."""
         from .supplier_master import supplier_import_identities
         from .supplier_scope_codes import supplier_import_defaults
@@ -3319,7 +3356,7 @@ class PostgresBusinessRepository:
         async with self._pool.connection() as conn:
             async with conn.cursor() as cur:
                 await supplier_import_defaults(cur, rows)
-                await supplier_import_identities(cur, rows)
+                await supplier_import_identities(cur, rows, trusted_master_source=trusted_master_source)
 
     async def preview_source_import(
         self,

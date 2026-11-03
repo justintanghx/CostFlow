@@ -30,7 +30,8 @@ except ImportError:  # pragma: no cover - runtime dependency, conservative fallb
     _rf_process = None
 
 from ..cost_code import CostCodeIndex
-from .cost_code_utils import looks_like_cost_code, normalise_cost_code
+from .cost_code_utils import multiple_source_cost_codes
+from .cost_code_utils import source_cost_code_token as _recognition_code_token
 
 # Minimum fuzzy ratio for a text match to be accepted (below this → blank).
 FUZZY_THRESHOLD = 0.62
@@ -39,9 +40,21 @@ FUZZY_THRESHOLD = 0.62
 _SCOPE_SPLIT_RE = re.compile(r"[,，、;；/\\\n\r\t|]+|\s{2,}|\+")
 
 
+def _recognition_text(value) -> str:
+    """Clean actual missing scalars without erasing literal names like 'None'."""
+    if value is None:
+        return ""
+    try:
+        if value != value:
+            return ""
+    except (TypeError, ValueError):
+        return ""
+    return str(value).strip()
+
+
 def _normalise_text(value) -> str:
     """Lowercase, keep alnum + CJK, collapse runs of other chars to a space."""
-    text = str(value or "").casefold()
+    text = _recognition_text(value).casefold()
     text = re.sub(r"[^0-9a-z一-鿿]+", " ", text)
     return " ".join(text.split())
 
@@ -123,15 +136,20 @@ def recognize_budget_row(
     """
     if index is None:
         return ("", "")
-    raw = str(cost_code_cell or "").strip()
+    cost_code_cell, name_cell, description_cell = map(
+        _recognition_text, (cost_code_cell, name_cell, description_cell)
+    )
+    raw = cost_code_cell
+    if multiple_source_cost_codes(raw) or len([part for part in raw.split("|") if part.strip()]) > 1:
+        return ("", "")
     explicit = ""
     code_first = None  # 编码命中字典的条目(可疑时留作 ⑦ 兜底)
     # ① 编码优先 + 编码/名称一致性。
     if raw:
-        norm = normalise_cost_code(raw)
-        if looks_like_cost_code(norm):
+        norm = _recognition_code_token(raw)
+        if norm:
             explicit = norm
-            entry = index.get(norm)
+            entry = index.by_code.get(raw) or index.by_combined.get(raw) or index.get(norm)
             if entry is not None:
                 code_first = entry
                 nm = str(name_cell or "")
@@ -143,7 +161,7 @@ def recognize_budget_row(
                     return (entry.code, entry.desc_zh)  # 编码与名称一致 → 用码
                 # else: 编码可疑(名称对不上)→ 落 ② 按名称重定
         if code_first is None:
-            entry = index.get(raw)  # also peels "<code> <desc>" combined form
+            entry = index.by_code.get(raw) or index.by_combined.get(raw)
             if entry is not None:
                 return (entry.code, entry.desc_zh)
     # ② 名称完全相等(精确): 取 item 或 description(名字可能在任一列)。Stucco/Temp Fencing 强命中。
@@ -384,6 +402,7 @@ def recognize_split_cost_code(
     """
     if index is None:
         return ("", "", "")
+    cost_code_cell, detail_text = map(_recognition_text, (cost_code_cell, detail_text))
     memo = getattr(index, "_recog_split_memo", None)
     if memo is None:
         memo = {}
@@ -403,15 +422,12 @@ def recognize_split_cost_code(
 def _recognize_split_impl(
     cost_code_cell, detail_text, index: CostCodeIndex
 ) -> tuple[str, str, str]:
-    raw = str(cost_code_cell or "").strip()
+    raw = cost_code_cell
+    if multiple_source_cost_codes(raw) or len([part for part in raw.split("|") if part.strip()]) > 1:
+        return ("", "", "ambiguous")
     if raw:
-        entry = None
-        norm = normalise_cost_code(raw)
-        compact_code_only = bool(re.fullmatch(r"\d{3}\s*-\s*\d{4}", raw))
-        if looks_like_cost_code(norm) and (raw == norm or compact_code_only):
-            entry = index.get(norm)
-        if entry is None:
-            entry = index.get(raw)  # also peels "<code> <desc>" combined form
+        norm = _recognition_code_token(raw)
+        entry = index.by_code.get(raw) or index.by_combined.get(raw) or (index.get(norm) if norm else None)
         if entry is not None:
             return (entry.code, entry.desc_zh, "confirmed")
     # ② 描述匹配。流程Cost Code 单元格常是 "<原码> <英文描述>"(如 "006-1110 Framing Labor"),
@@ -420,9 +436,12 @@ def _recognize_split_impl(
     #    字典描述作为子串命中即得 0.9; 同分时偏好更长(更具体)的描述, 避免 "Framing" 抢过
     #    "Framing Labor"。这修复 owner 报障"流程视角很多明显能识别的 Cost Code 没识别出来"。
     text = _normalise_text(f"{cost_code_cell or ''} {detail_text or ''}")
+    if len(text.replace(" ", "")) < 3 and text not in _exact_name_index(index):
+        return ("", "", "unmatched")
     if text:
         best = None
         best_key = (0.0, 0)
+        best_codes = set()
         # 性能根治: 用 SequenceMatcher 的廉价上界 quick_ratio/real_quick_ratio 先过滤——达不到
         # 接受阈值(0.62)的候选直接跳过昂贵的 ratio()(O(n²) find_longest_match)。**结果零变化**:
         # 被跳过的候选其 ratio ≤ quick_ratio < 0.62, 本就不可能被接受/成为最优。子串命中(score 取
@@ -457,7 +476,12 @@ def _recognize_split_impl(
             if key > best_key:
                 best_key = key
                 best = entry
+                best_codes = {entry.code}
+            elif key == best_key:
+                best_codes.add(entry.code)
         if best is not None and best_key[0] >= FUZZY_THRESHOLD:
+            if len(best_codes) > 1:
+                return ("", "", "ambiguous")
             return (best.code, best.desc_zh, "suggested")
     # ③ 释义兜底(owner: 根据科目释义中英文释义理解流程描述再匹配)。仅在 ①②都识别不出时, 用关键词
     #    /词组加权重叠保守补一个码 —— 短名权重高于释义、词组高于单词、必须明显甩开第二名, 避免错配

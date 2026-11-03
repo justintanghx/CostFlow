@@ -16,6 +16,23 @@ from __future__ import annotations
 import os
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+_OPERATION_CONTEXT = ContextVar("costflow_perf_operation", default=None)
+
+
+@contextmanager
+def operation_context(*, client_mutation_id="", operation_id=""):
+    """Correlate existing measurements within one worker, without business data."""
+    token = _OPERATION_CONTEXT.set({
+        "client_mutation_id": str(client_mutation_id)[:96],
+        "operation_id": str(operation_id)[:96],
+    })
+    try:
+        yield
+    finally:
+        _OPERATION_CONTEXT.reset(token)
 
 
 def enabled() -> bool:
@@ -24,6 +41,7 @@ def enabled() -> bool:
 
 def emit(label: str, ms: float | None = None, **fields) -> None:
     """记一条逐步耗时(同时也 print, 源码运行可见)。"""
+    fields = {**(_OPERATION_CONTEXT.get() or {}), **fields}
     detail = " ".join(f"{k}={v}" for k, v in fields.items())
     line = f"[perf] {label}" + (f" {ms:.0f}ms" if ms is not None else "")
     if detail:
@@ -76,5 +94,6 @@ def write(line: str) -> None:
 
 def mark(label: str, **fields) -> None:
     """记一个无耗时的标记点(如编辑开始/结束/触发全量重拆)。"""
+    fields = {**(_OPERATION_CONTEXT.get() or {}), **fields}
     detail = " ".join(f"{k}={v}" for k, v in fields.items())
     write(f"[mark] {label}" + (f" {detail}" if detail else ""))

@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from costflow.services.cost_code_utils import normalise_cost_code
@@ -21,7 +23,76 @@ from costflow.services.cost_code_utils import normalise_cost_code
 CostCodeResolver = Callable[[str], str]
 
 
-def budget_footer_row_roles(values, indexes, data_start, summary_index) -> dict[int, str]:
+def budget_footer_label_columns(indexes, column_count) -> set[int]:
+    """Source text dependencies shared by row classification and live editing."""
+    columns = {indexes[f] for f in ("item", "description") if f in indexes}
+    columns.update(range(max(0, min(indexes.get("budget", 0), column_count))))
+    columns.difference_update(indexes[f] for f in ("cost_code", "quantity", "unit", "unit_price") if f in indexes)
+    return {c for c in columns if 0 <= c < column_count}
+
+
+def _formula_footer_roles(values, indexes, data_start, summary_index, source_formulas) -> dict[int, str]:
+    """Use an explicit source total edge to stop an uncoded subtotal inheriting a trade.
+
+    This is a row-role proof, not an alternative calculation of any source value.
+    Unrelated amount rows and formulas outside this narrow additive shape remain
+    unqualified. Formula locations are zero-based ``row,column`` grid positions.
+    """
+    if not isinstance(source_formulas, dict) or not 0 <= summary_index < len(values):
+        return {}
+    amount_col = indexes.get("budget")
+    code_col = indexes.get("cost_code")
+    if amount_col is None or code_col is None:
+        return {}
+    column = ""
+    number = amount_col + 1
+    while number:
+        number, digit = divmod(number - 1, 26)
+        column = chr(65 + digit) + column
+    reference = rf"\$?{column}\$?([1-9][0-9]*)"
+
+    def terms(row):
+        formula = source_formulas.get(f"{row},{amount_col}")
+        if not isinstance(formula, str) or len(formula) > 16_384:
+            return ()
+        expression = re.sub(r"\s+", "", formula).upper()
+        if not re.fullmatch(rf"={reference}(?:\+{reference})+", expression):
+            return ()
+        result = tuple(int(value) - 1 for value in re.findall(reference, expression))
+        return result if len(result) == len(set(result)) else ()
+
+    final_terms = terms(summary_index)
+    if len(final_terms) < 2 or any(not data_start <= row < summary_index for row in final_terms):
+        return {}
+    candidates = []
+    for row in final_terms:
+        own_terms = terms(row)
+        cells = values[row]
+        code = str(cells[code_col] or "").strip() if code_col < len(cells) else ""
+        only_amount = all(
+            column == amount_col or not str(value or "").strip()
+            for column, value in enumerate(cells)
+        )
+        amount_present = amount_col < len(cells) and str(cells[amount_col] or "").strip()
+        if (len(own_terms) >= 2 and all(data_start <= child < row for child in own_terms)
+                and not code and only_amount and amount_present):
+            candidates.append(row)
+    if len(candidates) != 1:
+        return {}
+    subtotal = candidates[0]
+    if any(
+        (code_col < len(values[row]) and str(values[row][code_col] or "").strip())
+        or (amount_col < len(values[row]) and str(values[row][amount_col] or "").strip()
+            and row not in final_terms)
+        for row in range(subtotal + 1, summary_index)
+    ):
+        return {}
+    return {subtotal: "project_summary", summary_index: "grand_total", **{
+        row: "project_fee" for row in final_terms if subtotal < row < summary_index
+    }}
+
+
+def budget_footer_row_roles(values, indexes, data_start, summary_index, source_formulas=None) -> dict[int, str]:
     """Identify non-detail rows in a qualified terminal project-fee block.
 
     Require a selected summary and multiple explicit fee/reference labels after
@@ -31,39 +102,166 @@ def budget_footer_row_roles(values, indexes, data_start, summary_index) -> dict[
     """
     if not 0 <= summary_index < len(values):
         return {}
+    formula_roles = _formula_footer_roles(values, indexes, data_start, summary_index, source_formulas)
+    if formula_roles:
+        return formula_roles
+    label_columns = budget_footer_label_columns(indexes, max((len(row) for row in values), default=0))
 
     def cell(row_index, field):
         column = indexes.get(field)
         row = values[row_index]
         return str(row[column] if row[column] is not None else "").strip() if column is not None and 0 <= column < len(row) else ""
 
-    def label(row_index):
-        return " ".join(cell(row_index, field) for field in ("item", "description")).strip().casefold()
-
-    def quantified(row_index):
-        return any(cell(row_index, field) for field in ("quantity", "unit", "unit_price"))
-
-    labels = {}
-    for r in range(data_start, summary_index):
-        if quantified(r):
-            continue
-        compact = re.sub(r"\s+", "", label(r))
+    def label_role(text):
+        compact = re.sub(r"\s+", "", unicodedata.normalize("NFKC", text).casefold())
         if re.fullmatch(
-            r"(?:indirectcost|contingency|constructioncontingency|managementfee|insurance|constructionadmin|contractoroverhead)"
+            r"(?:indirectcost|contingency|constructioncontingency|constructoncontingency|managementfee|manangementfee|insurance|constructionadmin|contractoroverhead|间接成本|应急|不可预见费|分包商费用|管理费|保险)"
             r"(?:\([^)]*\)|\d+(?:\.\d+)?%(?:-\d+(?:\.\d+)?%)?)?", compact,
         ):
-            labels[r] = "project_fee"
-        elif compact in {"frommaterialteam", "reference", "unclassifycostfromaccounting"}:
+            return "project_fee"
+        if compact in {"total", "subtotal", "grandtotal", "sum", "总计", "合计"} or re.fullmatch(
+            r"total\d+units", compact,
+        ):
+            return "project_summary"
+        if compact in {"frommaterialteam", "reference", "unclassifycostfromaccounting", "unclassifycostfromaccouting"}:
+            return "project_reference"
+        if compact in {"differencebetweenbudgetvsexpense", "summary-costcodecomparison(0=match)"}:
+            return "project_check"
+        return ""
+
+    def label(row_index):
+        # Bilingual fee labels can occupy an unmapped text column or the
+        # quantity/code column in the footer. Unknown text still blocks it.
+        columns = set(label_columns)
+        for field in ("cost_code", "quantity"):
+            if label_role(cell(row_index, field)):
+                columns.add(indexes[field])
+        row = values[row_index]
+        texts = [
+            (c, " ".join(unicodedata.normalize("NFKC", str(row[c])).casefold().split()))
+            for c in sorted(columns) if 0 <= c < len(row) and row[c] not in (None, "")
+        ]
+        summary_context = any(label_role(text) == "project_summary" for _, text in texts)
+        # A multi-phase workbook may show numeric phase totals beside an
+        # explicitly labelled Total. Those unmapped amount cells are not text
+        # labels. Unknown text and all mapped quantity/price fields still guard
+        # the block; this never supplies a Total role to an unlabelled row.
+        parts = list(dict.fromkeys(text for c, text in texts if not (
+            summary_context and c not in indexes.values()
+            and re.fullmatch(r"\$?-?(?:\d{1,3}(?:,\d{3})*|\d+)(?:\.\d+)?", text)
+        )))
+        roles = [label_role(part) for part in parts]
+        fee_context, summary_context = "project_fee" in roles, "project_summary" in roles
+        # Notes/scopes augment an explicit role; none provides a role alone.
+        roles = [role for part, role in zip(parts, roles, strict=True) if role or not (
+            (fee_context and part == "finished project") or
+            (summary_context and re.fullmatch(r"eachunit|unit\d+(?:\+unit\d+)*|\d+(?:\.\d+)?(?:sf|sqft)adu", re.sub(r"\s+", "", part)))
+        )]
+        if roles and all(roles) and set(roles) <= {"project_fee", "project_summary"}:
+            return "indirect cost" if "project_fee" in roles else "total"
+        if roles and set(roles) == {"project_reference"}:
+            return "reference"
+        if roles and set(roles) == {"project_check"}:
+            return "difference between budget vs expense"
+        return " ".join(parts)
+
+    def decimal_amount(row_index):
+        value = cell(row_index, "budget").replace(",", "").replace("$", "")
+        if not value:
+            return None
+        negative = value.startswith("(") and value.endswith(")")
+        try:
+            amount = Decimal(value[1:-1] if negative else value)
+        except InvalidOperation:
+            return None
+        return (-amount if negative else amount) if amount.is_finite() else None
+
+    def subtotal_matches_l1(row_index):
+        l1 = [r for r in coded if re.fullmatch(r"\d+-00-0000", normalise_cost_code(cell(r, "cost_code")))]
+        subtotal = decimal_amount(row_index)
+        amounts = [decimal_amount(r) for r in l1 if cell(r, "budget")]
+        # The source sums raw cells then displays cents; each independently
+        # displayed term and the subtotal can differ by at most half a cent.
+        # This proves a row role only. Source amounts remain untouched.
+        bound = max(Decimal(".01"), Decimal(".005") * (len(amounts) + 1))
+        return len(l1) >= 2 and subtotal is not None and subtotal != 0 and all(a is not None for a in amounts) and abs(subtotal - sum(amounts)) <= bound
+
+    def quantified(row_index):
+        if any(cell(row_index, field) for field in ("unit", "unit_price")):
+            return True
+        quantity = cell(row_index, "quantity")
+        if not quantity:
+            return False
+        if labels.get(row_index) == "project_reference" and quantity.casefold() == "reference" and not cell(row_index, "budget"):
+            return False  # An explicit reference marker is not a quantity.
+        if labels.get(row_index) in {"project_fee", "project_summary"} and label_role(quantity) in {"project_fee", "project_summary"}:
+            return False  # A known footer label in the quantity column.
+        if labels.get(row_index) == "project_fee":
+            # Known terminal fees can use this column as a percentage rate.
+            # XLSX displays 5%; UnformattedValue returns 0.05. Neither changes
+            # the entered fee amount. Zero/counts/units/prices remain detail.
+            if not quantity.endswith("%") and not labelled_subtotal_boundary:
+                return True
+            try:
+                rate = float(quantity[:-1]) / 100 if quantity.endswith("%") else float(quantity)
+            except ValueError:
+                return True
+            return not 0 < rate < 1
+        return True
+
+    labels = {}
+    unit_counts = {int(match[1]) for c in label_columns if c < len(values[summary_index])
+                   and (match := re.fullmatch(r"total\s+([2-9]|[1-9][0-9])\s+units", str(values[summary_index][c]).strip(), re.I))}
+    unit_count = next(iter(unit_counts)) if len(unit_counts) == 1 else 0
+    for r in range(data_start, summary_index):
+        role = label_role(label(r))
+        if role:
+            labels[r] = role
+        elif unit_count and label(r) == "each unit" and not any(cell(r, f) for f in ("cost_code", "quantity", "unit", "unit_price")):
+            amount, total = decimal_amount(r), decimal_amount(summary_index)
+            if amount is not None and total is not None and abs(total - unit_count * amount) <= Decimal(".005") * (unit_count + 1):
+                labels[r] = "project_summary"
+        elif cell(r, "quantity").casefold() == "reference" and not any(cell(r, field) for field in ("budget", "unit", "unit_price")):
             labels[r] = "project_reference"
-    coded = [r for r in range(data_start, summary_index) if cell(r, "cost_code")]
+        elif cell(r, "cost_code").casefold() == "reference" and not any(cell(r, field) for field in ("budget", "quantity", "unit", "unit_price")):
+            labels[r] = "project_reference"
+    reference_markers = {r for r, role in labels.items()
+                         if role == "project_reference" and cell(r, "cost_code").casefold() == "reference"
+                         and not any(cell(r, field) for field in ("budget", "quantity", "unit", "unit_price"))}
+    label_markers = {r for r, role in labels.items()
+                     if role in {"project_fee", "project_summary"} and label_role(cell(r, "cost_code")) == role
+                     and not any(cell(r, f) for f in ("quantity", "unit", "unit_price"))}
+    coded = [r for r in range(data_start, summary_index) if cell(r, "cost_code") and r not in reference_markers and r not in label_markers]
     trades = [r for r in coded if labels.get(r) != "project_fee"]
     if not trades:
         return {}
     start = trades[-1] + 1
     labels = {r: role for r, role in labels.items() if r >= start}
-    if len(labels) < 2:
+    unit_summaries = {r for r in labels if label(r) == "each unit"}
+    if len(unit_summaries) > 1:
+        labels = {r: role for r, role in labels.items() if r not in unit_summaries}
+    if not labels and label_role(label(summary_index)) == "project_summary" and not any(cell(summary_index, f) for f in ("quantity", "unit", "unit_price")):
+        # Some completed templates leave every fee row blank. A single
+        # adjacent amount-only subtotal and an explicit final Total still form
+        # a summary block. Any additional amount (including zero) or text
+        # remains possible trade detail and prevents this classification.
+        if all(not label(r) and not any(cell(r, f) for f in ("cost_code", "quantity", "unit", "unit_price")) for r in range(start, summary_index)):
+            amounts = [r for r in range(start, summary_index) if cell(r, "budget")]
+            subtotal, total = decimal_amount(start), decimal_amount(summary_index)
+            if amounts == [start] and subtotal_matches_l1(start) and total is not None and abs(total - subtotal) <= Decimal(".01"):
+                return {start: "project_summary", summary_index: "grand_total"}
+    if len(labels) < 2 or not any(role in {"project_fee", "project_reference"} for role in labels.values()):
         return {}
     first = min(labels)
+    first_is_labelled_subtotal = labels.get(first) == "project_summary" and not any(
+        cell(first, f) for f in ("quantity", "unit", "unit_price")
+    ) and 0 < abs(amount_value(cell(first, "budget"))) < float("inf")
+    preceding_labelled_subtotal = first > start and not cell(first - 1, "cost_code") and (
+        label(first - 1) in {"total", "subtotal", "grand total"}
+        and not any(cell(first - 1, f) for f in ("quantity", "unit", "unit_price"))
+        and 0 < abs(amount_value(cell(first - 1, "budget"))) < float("inf")
+    )
+    labelled_subtotal_boundary = first_is_labelled_subtotal or preceding_labelled_subtotal
     for r in range(first, summary_index):
         if quantified(r) or (
             label(r) and r not in labels and label(r) not in {"total", "subtotal", "grand total"}
@@ -73,23 +271,18 @@ def budget_footer_row_roles(values, indexes, data_start, summary_index) -> dict[
             return {}  # An unclassified trade line is not a project footer.
     # A labelled intermediate subtotal immediately before the qualified block
     # ends trade inheritance; it never ends reading subsequent coded fees.
-    if first > start and not cell(first - 1, "cost_code") and not quantified(first - 1) and (
-        label(first - 1) in {"total", "subtotal", "grand total"}
-    ):
+    if preceding_labelled_subtotal:
         first -= 1
     # One adjacent amount-only trade subtotal can be qualified against the
     # explicit L1 source summaries. Never swallow an unbounded run of uncoded
     # detail rows, or infer subtotal identity from proximity/amount size alone.
-    if first - 1 == start and not any(cell(first - 1, f) for f in (
+    if first - 1 == start and not label(first - 1) and not any(cell(first - 1, f) for f in (
         "item", "description", "quantity", "unit", "unit_price",
     )):
-        l1 = [r for r in coded if re.fullmatch(r"\d+-00-0000", normalise_cost_code(cell(r, "cost_code")))]
-        subtotal = amount_value(cell(first - 1, "budget"))
-        l1_sum = round(sum(amount_value(cell(r, "budget")) for r in l1), 2)
-        if len(l1) >= 2 and subtotal and abs(subtotal - l1_sum) <= .01:
+        if subtotal_matches_l1(first - 1):
             first -= 1
     roles = {r: labels.get(r, "project_summary") for r in range(first, summary_index)
-             if not cell(r, "cost_code")}
+             if not cell(r, "cost_code") or r in reference_markers or r in label_markers}
     roles[summary_index] = "grand_total"
     return roles
 
@@ -276,6 +469,7 @@ def budget_rows_by_project_and_code(
             summary_index = -1
         footer_roles = budget_footer_row_roles(
             values, indexes, int(_value(version, "header_row_number", 1) or 1), summary_index,
+            (grid or {}).get("source_formulas"),
         )
         outline_shadowed = _outline_shadowed_budget_rows(
             values,

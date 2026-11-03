@@ -3,6 +3,8 @@ import json
 import os
 from decimal import Decimal
 
+from costflow.services.source_values import effective_value
+
 AMOUNT_ORIGIN = "__amount_origin_v1"
 
 
@@ -38,7 +40,7 @@ def edited_overrides(row, field):
 
 
 def effective_amount(automatic, manual, origin):
-    return automatic if enabled() and origin == "auto" else manual
+    return effective_value(automatic, manual, overridden=not (enabled() and origin == "auto"))
 
 
 def split_difference(source_amount, leaf_amounts):

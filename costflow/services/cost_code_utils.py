@@ -5,6 +5,20 @@ from __future__ import annotations
 import re
 import unicodedata
 
+_CODE_SEPARATOR = r"[-\u2010-\u2015\u2212\ufe58\ufe63\uff0d]"
+_SOURCE_CODE_TOKEN_RE = re.compile(
+    rf"(?<![\w.-])(?:\d{{1,2}}\s*{_CODE_SEPARATOR}\s*\d{{1,2}}\s*{_CODE_SEPARATOR}\s*\d{{1,4}}"
+    rf"|\d{{3}}\s*{_CODE_SEPARATOR}\s*\d{{4}})(?![\w.-])"
+)
+
+
+def multiple_source_cost_codes(text: str) -> bool:
+    """Detect distinct complete code identities, independent of list punctuation."""
+    tokens = {explicit_cost_code(match.group()) for match in
+              _SOURCE_CODE_TOKEN_RE.finditer(unicodedata.normalize("NFKC", text))}
+    tokens.discard("")
+    return len(tokens) > 1
+
 
 def explicit_cost_code(value: str) -> str:
     """Normalize only a complete code token; never drop trailing unknown text."""
@@ -12,6 +26,24 @@ def explicit_cost_code(value: str) -> str:
     text = text.translate(str.maketrans({dash: "-" for dash in "‐‑‒–—−－"}))
     if re.fullmatch(r"(?:\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{1,4}|\d{3}\s*-\s*\d{4})", text):
         return normalise_cost_code(text)
+    return ""
+
+
+def source_cost_code_token(text: str) -> str:
+    """Read a complete numeric code optionally followed by a spaced display label.
+
+    Unlike the permissive display normalizer, never truncate an extra digit or
+    an adjacent suffix. The strict token validator owns Unicode and compact forms.
+    """
+    code = explicit_cost_code(text)
+    if code:
+        return code
+    if multiple_source_cost_codes(text):
+        return ""
+    for boundary in re.finditer(r"\s+", text):
+        code = explicit_cost_code(text[:boundary.start()])
+        if code:
+            return code
     return ""
 
 

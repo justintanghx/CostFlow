@@ -15,6 +15,7 @@ from costflow.services.grid_amounts import (
     row_amount_decimal,
 )
 from costflow.services.header_filter_spec import SORT_DESC, HeaderFilterSpec
+from costflow.services.summary_number_format import SUMMARY_NUMBER_KEYS, summary_decimal
 
 _COST_CODE_IDENTITY_FILTER_KEYS = frozenset({"cc_code", "cc_desc_zh"})
 
@@ -301,6 +302,11 @@ def apply_header_state_to_rows(
     def _make_keyfn(col_key: str):
         def keyfn(row):
             val = getattr(row, "cells", {}).get(col_key, "")
+            if col_key in SUMMARY_NUMBER_KEYS and val is not None and str(val).strip():
+                raw = getattr(row, "raw_cells", {}).get(col_key, val)
+                numeric = summary_decimal(raw)
+                if numeric is not None:
+                    return (0, numeric)
             try:
                 return (0, float(str(val).replace(",", "").replace("$", "")))
             except (ValueError, TypeError):

@@ -16,7 +16,9 @@ _FACT_FIELDS = ("flow_type request_no status desc_project has_attachment url att
     "sw_split_amount d_door_numbers fg_door_numbers desc_project_addr sw_project_addr "
     "split_row_type split_basis remark").split()
 _META = frozenset({TIMES, VERSIONS, CONFLICT, CONTRACT, "__lark_source_version", "currency",
-    "imported_at", "updated_at", "source_artifact_path", "source_batch_id", "source_row", "source_sheet"})
+    "__api_provider_identity", "__api_mapper_version", "__api_origin", "__lark_source_form",
+    "imported_at", "updated_at", "source_artifact_path", "source_batch_id", "source_row", "source_sheet",
+    "__lark_parent_project_origin"})
 
 
 def request_number(value):

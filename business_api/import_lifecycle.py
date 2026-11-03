@@ -11,6 +11,7 @@ import uuid
 import zipfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import date
 from io import BytesIO
 from typing import Any
 from xml.etree import ElementTree
@@ -241,7 +242,10 @@ class PostgresImportLifecycleStore:
         clean_hash = str(file_hash or "").strip()
         if not all((clean_org_id, clean_user_id, clean_import_type, clean_key, clean_hash)):
             raise ValueError("preview identity and file hash are required")
-        if not str(actor_session_id or "").strip() or not str(preview_token or ""):
+        if (not str(preview_token or "") or
+                (not str(actor_session_id or "").strip() and not _scheduled_preview_identity(
+                    preview_metadata.get("request"), user_id=clean_user_id, import_type=clean_import_type,
+                    org_id=clean_org_id, idempotency_key=clean_key))):
             raise ValueError("actor session and preview token are required")
 
         run_id = str(uuid.uuid4())
@@ -332,6 +336,10 @@ class PostgresImportLifecycleStore:
         request_metadata: dict[str, Any],
     ) -> dict[str, Any]:
         """Reserve a queryable/cancellable identity before parsing or reconcile."""
+        if not str(actor_session_id or "").strip() and not _scheduled_preview_identity(
+                request_metadata, user_id=user_id, import_type=import_type,
+                org_id=org_id, idempotency_key=idempotency_key):
+            raise ValueError("actor session is required")
         run_id = str(uuid.uuid4())
         conn = await self._connection()
         async with conn:
@@ -664,6 +672,50 @@ class PostgresImportLifecycleStore:
             raise RuntimeError("claimed import state changed before success")
         return self._run(row)
 
+    async def mark_succeeded_in_transaction(
+        self,
+        cur,
+        *,
+        run_id: str,
+        org_id: str,
+        user_id: str,
+        claim_id: str,
+        result: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Persist success on the caller's cursor; the caller owns commit/rollback."""
+        row = await self._locked_run(cur, run_id, org_id=org_id, user_id=user_id)
+        if row is None:
+            raise KeyError(run_id)
+        if row.get("status") == "succeeded":
+            return self._run(row)
+        if row.get("status") != "applying":
+            raise RuntimeError("only a claimed import can succeed")
+        if str(row.get("apply_claim_id") or "") != str(claim_id or ""):
+            raise RuntimeError("import apply claim is no longer authoritative")
+        await cur.execute(
+            f"""
+            /* lifecycle:mark_succeeded */
+            update file_import_runs
+            set status = 'succeeded', result = %s, error = null,
+                apply_lease_until = null, updated_at = now()
+            where run_id = %s and org_id = %s and user_id = %s
+              and status = 'applying' and apply_claim_id = %s
+            returning {self._SELECT_COLUMNS}
+            """,
+            (
+                self._json_param(result),
+                str(run_id),
+                str(org_id),
+                str(user_id),
+                str(claim_id),
+            ),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            raise RuntimeError("claimed import state changed before success")
+        return self._run(row)
+
+
     async def cancel(self, run_id: str, *, org_id: str, user_id: str) -> dict[str, Any]:
         conn = await self._connection()
         async with conn:
@@ -754,6 +806,19 @@ class PostgresImportLifecycleStore:
             raise KeyError(run_id)
         return self._run(row)
 
+    async def has_unresolved_prior_import(self, *, org_id, user_id, import_type, idempotency_key):
+        """An uncertain older apply freezes a source across dates and new keys."""
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "/* lifecycle:unresolved_prior */ select exists(select 1 from file_import_runs "
+                    "where org_id=%s and user_id=%s and import_type=%s and idempotency_key<>%s "
+                    "and status in ('validating','applying')) as unresolved",
+                    (org_id, user_id, import_type, idempotency_key))
+                return (await cur.fetchone())["unresolved"] is True
+
+
     async def find_idempotent_preview(
         self, *, org_id: str, user_id: str, import_type: str, idempotency_key: str
     ) -> dict[str, Any] | None:
@@ -786,10 +851,19 @@ class PostgresImportLifecycleStore:
         import_type: str,
         idempotency_key: str,
         replacement_token: str,
+        allow_expired_apply: bool = False,
     ) -> dict[str, Any]:
         """Rotate the secret for an owned pending preview without recomputation."""
         if not str(replacement_token or "").strip():
             raise ValueError("replacement preview token is required")
+        if type(allow_expired_apply) is not bool:
+            raise ValueError("expired apply recovery flag is invalid")
+        status_predicate = "status = 'awaiting_confirmation'"
+        if allow_expired_apply:
+            status_predicate = "(status = 'awaiting_confirmation' or (status = 'applying' " \
+                "and result is null and error is null and confirmed_at is not null " \
+                "and preview_token_hash is not null and preview_token_hash<>'' " \
+                "and apply_claim_id is not null and apply_lease_until <= now()))"
         conn = await self._connection()
         async with conn:
             async with conn.cursor() as cur:
@@ -800,7 +874,7 @@ class PostgresImportLifecycleStore:
                     set preview_token_hash = %s, updated_at = now()
                     where org_id = %s and user_id = %s
                       and import_type = %s and idempotency_key = %s
-                      and status = 'awaiting_confirmation'
+                      and {status_predicate}
                     returning {self._SELECT_COLUMNS}
                     """,
                     (
@@ -927,6 +1001,8 @@ class PostgresImportLifecycleStore:
                 == str(request_metadata.get(field) or "")
                 for field in protocol_fields
             )
+            and stored_request.get("source_binding") == request_metadata.get("source_binding")
+            and stored_request.get("scheduled_authorization") == request_metadata.get("scheduled_authorization")
         )
 
     @staticmethod
@@ -936,6 +1012,47 @@ class PostgresImportLifecycleStore:
         if isinstance(payload, memoryview):
             result["upload_payload"] = payload.tobytes()
         return result
+
+
+def _scheduled_preview_identity(request, *, user_id, import_type, org_id="", idempotency_key=""):
+    # Structural store guard only. The app-owned authorizer must recheck the
+    # current configuration, real configured actor and live claim.
+    if not isinstance(request, dict):
+        return False
+    source_id = {"source_payment_lark": "payment", "source_speed_lark": "speed_lark"}.get(import_type, import_type)
+    grant = request.get("scheduled_authorization")
+    if isinstance(grant, dict) and grant.get("protocol") == "source-config-import-v1":
+        if (set(grant) != {"protocol", "source_id", "slot_date", "config_revision", "generation",
+                          "claim_id", "run_id", "configured_by", "backend_actor"}
+                or import_type not in {"project_master", "vendor_master", "source_payment_lark", "source_speed_lark"}
+                or not isinstance(user_id, str) or not user_id.strip()
+                or not isinstance(org_id, str) or not org_id.strip()
+                or request.get("org_id") != org_id or request.get("import_type") != import_type
+                or request.get("actor_session_id") != ""
+                or request.get("project_ids") not in ((), [])
+                or request.get("import_mode") != "incremental"
+                or grant["source_id"] != source_id or grant["configured_by"] != user_id
+                or grant["backend_actor"] != "api-source-nightly:" + source_id.replace("_", "-")
+                or type(grant["config_revision"]) is not int or grant["config_revision"] <= 0
+                or type(grant["generation"]) is not int or grant["generation"] <= 0
+                or not isinstance(grant["claim_id"], str) or not grant["claim_id"]
+                or type(grant["run_id"]) is not str or type(grant["slot_date"]) is not str):
+            return False
+        try:
+            if str(uuid.UUID(grant["run_id"])) != grant["run_id"]:
+                return False
+            if date.fromisoformat(grant["slot_date"]).isoformat() != grant["slot_date"]:
+                return False
+        except ValueError:
+            return False
+        # Same original_import_key contract without importing the scheduler
+        # back into its import lifecycle dependency.
+        expected_key = "source-master-run-" + hashlib.sha256(json.dumps(
+            [org_id, user_id, source_id, grant["run_id"]], sort_keys=True,
+            ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+        return request.get("idempotency_key") == idempotency_key == expected_key
+    return False
 
 
 def inspect_archive(payload: bytes, *, limits: dict[str, int] | None = None) -> dict[str, Any]:

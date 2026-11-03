@@ -5849,6 +5849,13 @@ class ProjectBudgetVersionDAO:
         content_hash = hashlib.sha256(
             f"{snap_json}|{clm_json}|{v.get('summary_row_index')}".encode()
         ).hexdigest()
+        raw_meta = {"content_hash": content_hash}
+        from costflow.project_identity import PROVISIONAL_PREFIX, provisional_project_id
+
+        if str(project_id).startswith(PROVISIONAL_PREFIX):
+            source_name = str(v.get("source_project_name") or v.get("tab_alias") or "").strip()
+            if source_name and provisional_project_id(source_name) == project_id:
+                raw_meta["source_project_name"] = source_name
         # 同一项目重复导入: 预算内容与当前版本完全相同 → 不另存历史版本(owner 要求)。
         current = self.current_for_project(org_id, project_id)
         if current is not None:
@@ -5892,7 +5899,7 @@ class ProjectBudgetVersionDAO:
                     json.dumps(v.get("recognized") or {}, ensure_ascii=False),
                     now,
                     now,
-                    json.dumps({"content_hash": content_hash}, ensure_ascii=False),
+                    json.dumps(raw_meta, ensure_ascii=False),
                 ),
             )
             existing = conn.execute(

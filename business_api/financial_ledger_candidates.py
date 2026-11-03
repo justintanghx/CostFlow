@@ -165,6 +165,8 @@ async def load_candidates(repository, request, user):
         async with repository._pool.connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute("set transaction isolation level repeatable read read only")
+                from .hot_read_snapshot import protect_hot_snapshot_async
+                await protect_hot_snapshot_async(cur)
                 inputs = await read_candidate_inputs(cur, request, user)
         result = await _accounting_cpu(build_candidates, inputs)
     if request.get("candidate_revision") and request["candidate_revision"] != result["candidate_revision"]:

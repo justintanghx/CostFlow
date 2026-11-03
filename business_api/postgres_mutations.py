@@ -2492,6 +2492,40 @@ async def apply_split_row_mutation(
     await advance_split_structure(cur, int(body.payload["record_id"]), org_id=user.org_id)
 
 
+async def _contract_vendor_values(cur, *, name=None, vendor_id=None) -> tuple[str, str]:
+    """Keep a contract's supplier ID and display name in one ownership state."""
+    from costflow.services.supplier_identity import (
+        confirmed_supplier_owner, supplier_financial_name_conflict, supplier_resolver,
+    )
+
+    raw_name = str(name or "").strip()
+    raw_id = str(vendor_id or "").strip()
+    await cur.execute(
+        """select vendor_id,vendor_number,vendor_name,recognition_aliases
+        from cloud_vendor_master where org_id=%s and coalesce(is_deleted,0)=0
+        order by vendor_id collate "C" for share""",
+        (ORG_ID,),
+    )
+    rows = [dict(row) for row in await cur.fetchall()]
+    masters = {str(row["vendor_id"]): row for row in rows}
+    resolver = supplier_resolver(rows)
+    if raw_name and supplier_financial_name_conflict(resolver, raw_name):
+        raise MutationRejected(409, "ambiguous_vendor_name", "supplier name is ambiguous")
+    owner = confirmed_supplier_owner(resolver, raw_name) if raw_name else None
+    if raw_id:
+        master = masters.get(raw_id)
+        if master is None:
+            raise MutationRejected(404, "vendor_id_not_found", "supplier ID is not authoritative")
+        if raw_name and (owner is None or str(owner.vendor_id) != raw_id):
+            raise MutationRejected(409, "vendor_identity_conflict", "supplier name and ID disagree")
+        return raw_id, str(master["vendor_name"] or "").strip()
+    if owner is not None:
+        return str(owner.vendor_id), str(owner.vendor_name)
+    if raw_name and resolver.resolve(raw_name).state == "ambiguous":
+        raise MutationRejected(409, "ambiguous_vendor_name", "supplier name is ambiguous")
+    return "", raw_name
+
+
 async def apply_contract_ledger_mutation(
     cur: Any, body: MutationDryRunRequest, user: UserContext
 ) -> None:
@@ -2551,6 +2585,19 @@ async def apply_contract_ledger_mutation(
         value = body.payload.get("new_value")
         if field_key == "project_id":
             value = await _project_id_for_name(cur, str(value or ""), user)
+        if field_key in {"vendor_name", "vendor_id"}:
+            if field_key == "vendor_name":
+                resolved_id, resolved_name = await _contract_vendor_values(cur, name=value)
+            elif str(value or "").strip():
+                resolved_id, resolved_name = await _contract_vendor_values(cur, vendor_id=value)
+            else:
+                resolved_id, resolved_name = "", str(existing.get("vendor_name") or "")
+            await cur.execute(
+                """update cloud_contract_ledger set vendor_id=%s,vendor_name=%s,
+                updated_at=now(),revision=revision+1 where org_id=%s and id=%s""",
+                (resolved_id, resolved_name, ORG_ID, contract_id),
+            )
+            return
         await cur.execute(
             f"""update cloud_contract_ledger set {column}=%s,updated_at=now(),
             revision=revision+1 where org_id=%s and id=%s""",
@@ -2562,6 +2609,9 @@ async def apply_contract_ledger_mutation(
         raise MutationRejected(400, "contract_name_required", "contract name is required")
     raw = body.payload.get("raw_json", existing.get("raw_json"))
     raw_json = _json_payload_value(raw, default={}) if not isinstance(raw, str) else raw
+    vendor_id, vendor_name = await _contract_vendor_values(
+        cur, name=body.payload.get("vendor_name"), vendor_id=body.payload.get("vendor_id"),
+    )
     await cur.execute(
         """insert into cloud_contract_ledger(
             id,org_id,contract_no,contract_name,vendor_id,vendor_name,contract_amount,
@@ -2584,8 +2634,8 @@ async def apply_contract_ledger_mutation(
             ORG_ID,
             _stringify(body.payload.get("contract_no")),
             contract_name,
-            _stringify(body.payload.get("vendor_id")),
-            _stringify(body.payload.get("vendor_name")),
+            vendor_id,
+            vendor_name,
             body.payload.get("contract_amount"),
             _stringify(body.payload.get("signed_date")),
             _stringify(body.payload.get("remark")),
@@ -3295,25 +3345,28 @@ async def _project_id_for_name(cur, project_name: str, user: UserContext) -> str
 
 
 async def _vendor_identity_for_name(cur, vendor_name: str) -> tuple[str, str]:
+    from costflow.services.supplier_identity import (
+        confirmed_supplier_owner, supplier_financial_name_conflict, supplier_resolver,
+    )
+
     clean_name = str(vendor_name or "").strip()
     if not clean_name:
         raise MutationRejected(400, "vendor_name_required", "supplier name is required")
     await cur.execute(
-        """select vendor_id,vendor_name from cloud_vendor_master
-        where org_id=%s and lower(btrim(vendor_name))=lower(btrim(%s))
-          and coalesce(is_deleted,0)=0
-        order by vendor_id limit 2 for update""",
-        (ORG_ID, clean_name),
+        """select vendor_id,vendor_number,vendor_name,recognition_aliases
+        from cloud_vendor_master where org_id=%s and coalesce(is_deleted,0)=0
+        order by vendor_id collate "C" for share""",
+        (ORG_ID,),
     )
-    matches = [dict(row) for row in await cur.fetchall()]
-    if not matches:
-        raise MutationRejected(404, "vendor_name_not_found", "supplier name is not authoritative")
-    if len(matches) != 1:
+    resolver = supplier_resolver([dict(row) for row in await cur.fetchall()])
+    if supplier_financial_name_conflict(resolver, clean_name):
         raise MutationRejected(409, "ambiguous_vendor_name", "supplier name is ambiguous")
-    return (
-        str(matches[0].get("vendor_id") or "").strip(),
-        str(matches[0].get("vendor_name") or clean_name).strip(),
-    )
+    owner = confirmed_supplier_owner(resolver, clean_name)
+    if owner is not None:
+        return str(owner.vendor_id), str(owner.vendor_name)
+    if resolver.resolve(clean_name).state == "ambiguous":
+        raise MutationRejected(409, "ambiguous_vendor_name", "supplier name is ambiguous")
+    raise MutationRejected(404, "vendor_name_not_found", "supplier name is not authoritative")
 
 
 async def _contract_allocation_code_value(cur, value: object) -> str:

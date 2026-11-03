@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Mapping, Optional
@@ -30,7 +31,7 @@ LOCAL_ORG_ID = "local"
 
 
 def _normalized_project_name(value: object) -> str:
-    return " ".join(str(value or "").casefold().split())
+    return " ".join(unicodedata.normalize("NFKC", str(value or "")).casefold().split())
 
 
 def _unique_projects_by_name(rows: Iterable[object]) -> dict[str, object]:
@@ -743,4 +744,6 @@ def _first_text(row: Mapping[str, object], keys: Iterable[str]) -> str:
 
 
 def _clean(value: object) -> str:
-    return "" if value is None else str(value).strip()
+    from costflow.project_map import _name_text
+
+    return _name_text(value)

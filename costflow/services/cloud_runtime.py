@@ -230,6 +230,7 @@ class MutationResult:
     financial_candidates: tuple[FinancialCandidate, ...] = field(default=(), compare=False, repr=False)
     scope_events: tuple[MutationScopeEvent, ...] = ()
     flow_display_deltas: tuple[FlowDisplayDelta, ...] = field(default=(), compare=False, repr=False)
+    operation_id: str = field(default="", compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -3617,6 +3618,7 @@ class HttpxCloudRuntimeAdapter:
             content_hash=str(payload.get("content_hash") or ""),
             event_sequence=int(payload.get("event_sequence") or 0),
             payload=dict(authoritative),
+            operation_id=str(payload.get("operation_id") or ""),
             scope_events=tuple(MutationScopeEvent(item.get("scope_key"), item.get("event_sequence"),
                 item.get("previous_scope_sequence")) for item in raw_scope_events),
         )
@@ -3829,7 +3831,19 @@ class HttpxCloudRuntimeAdapter:
         _token_retry: bool = True,
         _retry_headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
+        from . import perf_log
+
+        perf_started = time.perf_counter()
         headers = dict(_retry_headers) if _retry_headers is not None else self._headers()
+        perf_fields = {}
+        if path in {"/mutations", "/mutations/batch", "/runtime/snapshots",
+                    "/runtime/snapshots/manifest", "/runtime/flow/preferences"}:
+            perf_fields = {"method": method, "route": path,
+                           "request_operation_id": headers.get("X-CostFlow-Operation-Id", "")}
+            if method == "POST" and json_body:
+                first = (json_body.get("commands") or [json_body])[0]
+                perf_fields.update(client_mutation_id=str(first.get("client_mutation_id") or "")[:96],
+                                   operation_id=headers.get("X-CostFlow-Operation-Id", ""))
         if _flow_bundle_manifest:
             headers["X-CostFlow-Flow-Bundle"] = "flow_bundle.v1"
             if self._flow_row_profiles_enabled:
@@ -3842,20 +3856,30 @@ class HttpxCloudRuntimeAdapter:
             headers["X-CostFlow-Expected-User-Id"] = expected_user_id
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
+        perf_request_started = time.perf_counter()
         try:
             if _stream_flow_bundle:
                 status, payload = self._stream_flow_response(path, headers, params)
+                perf_received = time.perf_counter()
+                response_bytes = None
             else:
                 response = self._client.request(
                     method, self._base_url + path, headers=headers,
                     params=params if params is not None else {}, json=json_body,
                 )
+                perf_received = time.perf_counter()
                 payload = _response_payload(response)
                 status = int(response.status_code)
+                raw_content = getattr(response, "content", None)
+                response_bytes = len(raw_content) if isinstance(raw_content, (bytes, bytearray)) else None
         except (CloudRuntimeError, MemoryError):
             raise
         except Exception as exc:
             import httpx
+
+            if perf_fields:
+                perf_log.emit("CLOUD-EDIT-HTTP", (time.perf_counter() - perf_started) * 1000,
+                              **perf_fields, status=0, error_type=type(exc).__name__)
 
             # Only repeat safe reads, once. A failed socket is discarded by
             # httpx; writes remain single-attempt because their result may be
@@ -3879,6 +3903,13 @@ class HttpxCloudRuntimeAdapter:
             error.status_code = 0
             error.diagnostics_id = ""
             raise error from exc
+        if perf_fields:
+            perf_log.emit("CLOUD-EDIT-HTTP", (time.perf_counter() - perf_started) * 1000,
+                          **perf_fields, status=status, response_bytes=response_bytes,
+                          headers_ms=(perf_request_started - perf_started) * 1000,
+                          request_ms=(perf_received - perf_request_started) * 1000,
+                          decode_ms=(time.perf_counter() - perf_received) * 1000,
+                          streamed=_stream_flow_bundle)
         if status < 400:
             if _flow_bucket_rows and (
                 payload.get("content_hash_schema") != "flow_bucket_root.v1"
@@ -4157,6 +4188,9 @@ def build_cloud_runtime(
     """Build production runtime; endpoint/CA overrides are explicit test/dev inputs."""
     from .business_api_client import load_business_api_url
     from .cloud import _httpx_verify_value, is_temporary_session_failure
+    from .isolated_acceptance import guarded_access_token, guarded_refresh_access_token
+
+    entry_verifier = getattr(cloud, "_costflow_isolated_entry_verifier", None)
 
     def current_ready() -> SessionReady:
         if cloud is None or not bool(getattr(cloud, "is_session_ready", False)):
@@ -4198,8 +4232,8 @@ def build_cloud_runtime(
     ).strip()
     adapter = HttpxCloudRuntimeAdapter(
         base_url=base_url or bound_base_url or load_business_api_url(db),
-        token_provider=lambda: str(cloud._access_token() if cloud is not None else ""),
-        token_refresher=getattr(cloud, "refresh_access_token", None),
+        token_provider=lambda: str(guarded_access_token(cloud, entry_verifier) if cloud is not None else ""),
+        token_refresher=(lambda rejected: guarded_refresh_access_token(cloud, rejected, entry_verifier)) if callable(getattr(cloud, "refresh_access_token", None)) else None,
         session_id_provider=lambda: str(cloud.session_id() if cloud is not None else ""),
         session_registrar=reregister,
         session_ready_provider=current_ready,

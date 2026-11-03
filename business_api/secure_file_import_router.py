@@ -130,6 +130,14 @@ def _import_request_from_headers(request: Request) -> ImportRequest:
     if len(raw_mapping) > 8192:
         raise ValueError("supplier_column_mapping_too_large")
     column_mapping = json.loads(raw_mapping) if raw_mapping else None
+    raw_budget_sheet_selection = request.headers.get("X-CostFlow-Budget-Sheet-Selection", "")
+    if len(raw_budget_sheet_selection) > 1024:
+        raise ValueError("sfh_xlsx_sheet_selection_invalid")
+    budget_sheet_selection = (json.loads(raw_budget_sheet_selection)
+                              if raw_budget_sheet_selection else "")
+    if (not isinstance(budget_sheet_selection, str)
+            or len(budget_sheet_selection.encode("utf-8")) > 128):
+        raise ValueError("sfh_xlsx_sheet_selection_invalid")
     return ImportRequest(
         import_type=import_type,
         filename=request.headers.get("X-CostFlow-Filename", "upload.bin").strip(),
@@ -149,4 +157,5 @@ def _import_request_from_headers(request: Request) -> ImportRequest:
         snapshot_mode=snapshot_mode,
         identity_version=identity_version,
         column_mapping=column_mapping,
+        budget_sheet_selection=budget_sheet_selection,
     )

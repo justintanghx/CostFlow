@@ -29,6 +29,7 @@ from costflow.paths import (
     linux_cgroup_cpu_max_path,
     linux_cgroup_cpuset_effective_path,
 )
+from costflow.project_identity import PROVISIONAL_PREFIX, confirmed_project_aliases, project_name_key
 from costflow.project_map import (
     Project,
     ProjectIndex,
@@ -549,9 +550,9 @@ async def stage_cost_code_projection_candidates(
     return len(sources)
 
 
-async def _run_inline_projection_chunk(payload):
+async def _run_inline_projection_chunk(payload, *, projector=None):
     """Keep DB/control tasks responsive and drain owned work before rollback."""
-    task = asyncio.create_task(asyncio.to_thread(_project_automatic_chunk, payload))
+    task = asyncio.create_task(asyncio.to_thread(projector or _project_automatic_chunk, payload))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
@@ -1217,6 +1218,9 @@ def _project_automatic_copy_chunk(
         SplitEngine | None,
         VendorResolver | None,
     ],
+    *,
+    max_rows: int | None = None,
+    max_bytes: int | None = None,
 ) -> ProjectionCopyBatch:
     """Compute one shard and return compact COPY bytes instead of row objects.
 
@@ -1247,6 +1251,7 @@ def _project_automatic_copy_chunk(
     if vendor_resolver is None:
         raise RuntimeError("projection vendor resolver is unavailable")
     row_count = 0
+    byte_count = 0
     chunks: list[bytes] = []
     buffer = bytearray()
     for _source_index, source in sources:
@@ -1265,6 +1270,10 @@ def _project_automatic_copy_chunk(
         )
         for row in rows:
             encoded = _copy_line(row)
+            if ((max_rows is not None and row_count + 1 > max_rows)
+                    or (max_bytes is not None and byte_count + len(encoded) > max_bytes)):
+                raise ValueError("api_projection_page_bound")
+            byte_count += len(encoded)
             if buffer and len(buffer) + len(encoded) > COPY_BUFFER_BYTES:
                 chunks.append(bytes(buffer))
                 buffer.clear()
@@ -1288,6 +1297,9 @@ def _project_manual_copy_chunk(
         VendorResolver | None,
         dict[int, tuple[PackedManualProjectionRow, ...]],
     ],
+    *,
+    max_rows: int | None = None,
+    max_bytes: int | None = None,
 ) -> ProjectionCopyBatch:
     """Compute and merge persisted trees inside workers before compact COPY IPC."""
 
@@ -1313,6 +1325,7 @@ def _project_manual_copy_chunk(
     if vendor_resolver is None:
         raise RuntimeError("projection vendor resolver is unavailable")
     row_count = 0
+    byte_count = 0
     chunks: list[bytes] = []
     buffer = bytearray()
     for source_index, source in sources:
@@ -1338,6 +1351,10 @@ def _project_manual_copy_chunk(
         completed_rows = annotate_manual_source_amounts(completed_rows, source.get("amount"))
         for row in completed_rows:
             encoded = _copy_line(row)
+            if ((max_rows is not None and row_count + 1 > max_rows)
+                    or (max_bytes is not None and byte_count + len(encoded) > max_bytes)):
+                raise ValueError("api_projection_page_bound")
+            byte_count += len(encoded)
             if buffer and len(buffer) + len(encoded) > COPY_BUFFER_BYTES:
                 chunks.append(bytes(buffer))
                 buffer.clear()
@@ -1716,7 +1733,7 @@ def _reuse_persisted_tree(
 
 async def _project_authority(
     cur: Any,
-) -> tuple[ProjectIndex, dict[str, dict[str, Any]]]:
+) -> tuple[ProjectIndex, dict[str, dict[str, Any] | None]]:
     return _project_authority_from_rows(await _project_authority_rows(cur))
 
 
@@ -1725,32 +1742,43 @@ async def _project_authority_rows(cur: Any) -> list[dict[str, Any]]:
         """select project_id,project_number,project_name,raw_json
         from cloud_project_master
         where org_id=%s and coalesce(is_deleted,0)=0
-        order by coalesce(nullif(project_number,''),project_id),project_name""",
-        (ORG_ID,),
+        union all
+        select source.project_id,''::text,source.source_project_name,
+               jsonb_build_object('resolved_project_id',source.resolved_project_id,
+                                  'resolved_project_name',master.project_name)
+        from cloud_provisional_project_names source
+        left join cloud_project_master master
+          on master.org_id=source.org_id and master.project_id=source.resolved_project_id
+         and coalesce(master.is_deleted,0)=0
+        where source.org_id=%s
+        order by project_name,project_id""",
+        (ORG_ID, ORG_ID),
     )
     return [dict(row) for row in await cur.fetchall()]
 
 
 def _project_authority_from_rows(
     rows: list[dict[str, Any]],
-) -> tuple[ProjectIndex, dict[str, dict[str, Any]]]:
-    projects = [_project_from_row(row) for row in rows]
+) -> tuple[ProjectIndex, dict[str, dict[str, Any] | None]]:
+    projects = [_project_from_row(row) for row in rows
+                if not _text(row.get("project_id")).startswith(PROVISIONAL_PREFIX)]
     exact_candidates: dict[str, list[dict[str, Any]]] = {}
     for row in sorted(rows, key=lambda item: _text(item.get("project_id"))):
         project_id = _text(row.get("project_id"))
+        if project_id.startswith(PROVISIONAL_PREFIX):
+            continue
         project_name = _text(row.get("project_name"))
         mapping = {
             "project_id": project_id,
             "project_name": project_name,
             "mapping_state": "confirmed",
         }
-        token = project_name.casefold()
-        if token:
-            exact_candidates.setdefault(token, []).append(mapping)
+        for token in confirmed_project_aliases(row):
+            if token:
+                exact_candidates.setdefault(token, []).append(mapping)
     exact_projects = {
-        token: candidates[0]
+        token: candidates[0] if len(candidates) == 1 else None
         for token, candidates in exact_candidates.items()
-        if len(candidates) == 1
     }
     return ProjectIndex(projects), exact_projects
 
@@ -1759,7 +1787,8 @@ def _project_recognition_authority_from_rows(
     rows: list[dict[str, Any]],
 ) -> tuple[ProjectIndex, dict[str, dict[str, Any]]]:
     """Build the exact 2.1.27 name/address index without treating display numbers as identity."""
-    source_projects = [_project_from_row(row) for row in rows]
+    source_projects = [_project_from_row(row) for row in rows
+                       if not _text(row.get("project_id")).startswith(PROVISIONAL_PREFIX)]
     stable_ids = [project.project_id for project in source_projects]
     if len(stable_ids) != len(set(stable_ids)):
         raise RuntimeError("duplicate project_id in project recognition authority")
@@ -1786,6 +1815,18 @@ def _project_recognition_authority_from_rows(
             "project_id": project.project_id,
             "project_name": project.name,
         }
+    for row in rows:
+        project_id = _text(row.get("project_id"))
+        if not project_id.startswith(PROVISIONAL_PREFIX):
+            continue
+        key = project_name_key(row.get("project_name"))
+        raw = _json_dict(row.get("raw_json"))
+        target = _text(raw.get("resolved_project_id")) or project_id
+        mapping = {"project_id": target,
+                   "project_name": _text(raw.get("resolved_project_name")) or _text(row.get("project_name")),
+                   "mapping_state": "confirmed" if target != project_id else "suggested"}
+        if key:
+            identities["__source_name:" + key] = mapping
     return ProjectIndex(projects, legacy_fuzzy_identity_labels=True), identities
 
 
@@ -2016,7 +2057,9 @@ def _record_from_source(source: dict[str, Any]) -> Record:
 
 
 def _stamp_record_vendor(record: Record, resolver: VendorResolver) -> None:
-    raw_payee = str(record.get("payee") or "").strip()
+    from costflow.project_map import _name_text
+
+    raw_payee = _name_text(record.get("payee"))
     resolution = resolver.resolve(raw_payee)
     if resolution.state not in {"confirmed", "suggested"} or not resolution.vendor_id:
         return
@@ -2032,6 +2075,18 @@ def _automatic_projection_rows(
     project_identities: dict[str, dict[str, Any]],
 ) -> list[FlowLeafProjectionRow]:
     parent_ids = {row.parent_row_id for row in split_rows if row.parent_row_id}
+    source_names = {
+        project_name_key(token)
+        for token in split_multi_token(_text(source.get("desc_project")))
+        if project_name_key(token)
+    }
+    sole_source_name = next(iter(source_names)) if len(source_names) == 1 else ""
+    source_fallback = {
+        row.row_id: project_identities.get(
+            "__source_name:" + (project_name_key(row.project_name) or sole_source_name)
+        )
+        for row in split_rows
+    }
     return [
         FlowLeafProjectionRow(
             org_id=ORG_ID,
@@ -2045,15 +2100,22 @@ def _automatic_projection_rows(
             is_leaf=row.row_id not in parent_ids,
             project_name=row.project_name,
             cost_code=row.cost_code,
-            recognized_project_id=_text(
-                project_identities.get(row.recognized_project_id, {}).get("project_id")
-            )
-            or row.recognized_project_id,
-            recognized_project_state=row.recognized_project_state,
-            recognized_project_name=_text(
-                project_identities.get(row.recognized_project_id, {}).get("project_name")
-            )
-            or row.recognized_project_name,
+            recognized_project_id=(
+                _text(source_fallback[row.row_id].get("project_id"))
+                if source_fallback[row.row_id] else
+                _text(project_identities.get(row.recognized_project_id, {}).get("project_id"))
+                or row.recognized_project_id
+            ),
+            recognized_project_state=(
+                _text(source_fallback[row.row_id].get("mapping_state"))
+                if source_fallback[row.row_id] else row.recognized_project_state
+            ),
+            recognized_project_name=(
+                _text(source_fallback[row.row_id].get("project_name"))
+                if source_fallback[row.row_id] else
+                _text(project_identities.get(row.recognized_project_id, {}).get("project_name"))
+                or row.recognized_project_name
+            ),
             recognized_cost_code=row.recognized_cost_code,
             recognized_cost_code_state=row.recognized_cost_code_state,
             recognized_cost_code_desc=row.recognized_cost_code_desc,
@@ -2089,7 +2151,7 @@ def _matching_mapping(
 
 
 def _matching_exact_project(
-    source: dict[str, Any], exact_projects: dict[str, dict[str, Any]]
+    source: dict[str, Any], exact_projects: dict[str, dict[str, Any] | None]
 ) -> dict[str, Any] | None:
     raw = _json_dict(source.get("raw_json"))
     values = [
@@ -2102,7 +2164,10 @@ def _matching_exact_project(
     matches: dict[str, dict[str, Any]] = {}
     for value in values:
         for token in split_multi_token(str(value or "")):
-            mapping = exact_projects.get(_text(token).casefold())
+            key = project_name_key(token)
+            if key in exact_projects and exact_projects[key] is None:
+                return None
+            mapping = exact_projects.get(key)
             if mapping is not None:
                 matches.setdefault(_text(mapping.get("project_id")), mapping)
     if len(matches) == 1:
@@ -2115,7 +2180,7 @@ def _automatic_project_mapping(
     split_rows: list[SplitRow],
     *,
     mappings: dict[str, dict[str, Any]],
-    exact_projects: dict[str, dict[str, Any]],
+    exact_projects: dict[str, dict[str, Any] | None],
 ) -> dict[str, Any] | None:
     """Apply only the exact-name fallback from the approved recognition path.
 
@@ -2341,6 +2406,7 @@ async def _insert_leaf_rows(
     if table_name not in {
         "business_flow_projection_leaf_rows",
         "costflow_cost_code_projection_candidates",
+        "pg_temp.costflow_api_leaf_stage",
     }:
         raise ValueError("unsupported flow leaf projection target")
     await cur.executemany(
@@ -2367,6 +2433,7 @@ async def _copy_leaf_rows(
     if table_name not in {
         "business_flow_projection_leaf_rows",
         "costflow_cost_code_projection_candidates",
+        "pg_temp.costflow_api_leaf_stage",
     }:
         raise ValueError("unsupported flow leaf projection target")
     copied_rows = 0

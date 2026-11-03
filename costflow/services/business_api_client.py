@@ -226,27 +226,6 @@ class BusinessApiClient:
     def read_projects(self) -> dict[str, Any]:
         return self._request("GET", "/read-models/projects")
 
-    def read_project_directory_reviews(self) -> dict[str, Any]:
-        return self._request("GET", "/api-sources/project-master/nightly")
-
-    def preview_project_directory_review(self, origin_run_id: str, *,
-                                         request_id: str, entries: list[dict]) -> dict[str, Any]:
-        origin = urllib.parse.quote(str(origin_run_id), safe="")
-        return self._request("POST", f"/api-sources/project-master/nightly/reviews/{origin}/preview",
-                             payload={"request_id": request_id, "entries": entries})
-
-    def confirm_project_directory_review(self, run_id: str, *, preview_token: str,
-                                         base_revision: int) -> dict[str, Any]:
-        run = urllib.parse.quote(str(run_id), safe="")
-        return self._request("POST", f"/api-sources/project-master/nightly/reviews/{run}/confirm",
-                             payload={"preview_token": preview_token, "base_revision": base_revision})
-
-    def cancel_project_directory_review(self, run_id: str, *, request_id: str,
-                                        base_revision: int) -> dict[str, Any]:
-        run = urllib.parse.quote(str(run_id), safe="")
-        return self._request("POST", f"/imports/files/{run}/cancel",
-                             payload={"idempotency_key": request_id, "base_revision": base_revision})
-
     def read_vendors(self) -> dict[str, Any]:
         return self._request("GET", "/read-models/vendors")
 
@@ -341,6 +320,15 @@ class BusinessApiClient:
             "/read-models/flow-projection",
             params=params,
             etag=etag,
+        )
+
+    def read_approval_details(self, *, source_key: str, record_key: str) -> dict[str, Any]:
+        """Read only a CostFlow source binding, never an arbitrary Lark instance."""
+        return self._request(
+            "GET",
+            "/read-models/approval-details",
+            params={"source_key": source_key, "record_key": record_key},
+            timeout_seconds=20,
         )
 
     def read_analysis_projection_page(
@@ -1132,7 +1120,11 @@ def build_business_api_client_from_cloud(
     session_boundary_callback: Callable[[dict[str, Any]], None] | None = None,
     auth_failure_callback: Callable[[BusinessApiAuthError], None] | None = None,
 ) -> BusinessApiClient:
-    token_provider = (lambda: cloud._access_token()) if cloud is not None else None
+    from .isolated_acceptance import guarded_access_token, guarded_refresh_access_token
+
+    entry_verifier = getattr(cloud, "_costflow_isolated_entry_verifier", None)
+
+    token_provider = (lambda: guarded_access_token(cloud, entry_verifier)) if cloud is not None else None
     actor_session_id_provider = (lambda: cloud.session_id()) if cloud is not None else None
     session_registrar = (
         (lambda: cloud.ensure_active_session(force=True)) if cloud is not None else None
@@ -1154,7 +1146,7 @@ def build_business_api_client_from_cloud(
     return build_business_api_client(
         db,
         token_provider,
-        token_refresher=getattr(cloud, "refresh_access_token", None),
+        token_refresher=(lambda rejected: guarded_refresh_access_token(cloud, rejected, entry_verifier)) if callable(getattr(cloud, "refresh_access_token", None)) else None,
         base_url=bound_base_url or None,
         version_provider=version_provider,
         transport=transport,
@@ -1251,4 +1243,3 @@ def _decode_http_body(body: bytes, headers: dict[str, str]) -> str:
     if str(headers.get("content-encoding") or "").casefold() == "gzip":
         body = gzip.decompress(body)
     return bytes(body or b"").decode("utf-8", errors="replace")
-

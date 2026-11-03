@@ -11,6 +11,23 @@ from .postgres_bulk import execute_values
 REFERENCE_HASH_SCHEMA = "project_refs.v1"
 
 
+def _carry_forward_after_retirement(prior, prepared, retired_project_ids):
+    """Keep immutable prior versions but omit reviewed old owners from a new map.
+
+    The caller must publish a freshly calculated canonical project in this
+    generation. Merely hiding an old owner without a replacement is forbidden.
+    """
+    retired = set(retired_project_ids)
+    if retired:
+        if (not (prepared.copy_forward or getattr(prepared, "project_ids", ()))
+                or not prepared.values_by_project
+                or not retired.issubset(prior)
+                or retired.intersection(prepared.values_by_project)):
+            raise RuntimeError("legacy project retirement lacks a replacement publication")
+    return {project_id: entry for project_id, entry in prior.items()
+            if project_id not in retired}
+
+
 def reference_content_hash(entries):
     return canonical_content_hash({"schema": REFERENCE_HASH_SCHEMA, "projects": [
         {"project_id": project, "financial_revision": entries[project]["financial_revision"],
@@ -44,7 +61,8 @@ async def _load_prior_values(cur, org_id, output_revision, prior, projects):
         entry["values"] = row["values"]
 
 
-async def publish_versions(cur, *, job_id, prepared, seals, current_revision, output_revision):
+async def publish_versions(cur, *, job_id, prepared, seals, current_revision, output_revision,
+                           retired_project_ids=()):
     org_id = "local"
     await cur.execute("select storage_schema,row_count,content_hash,content_hash_schema from business_project_rollup_outputs "
                       "where output_revision=%s", (current_revision,))
@@ -90,7 +108,10 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
         presentation = _presentation(entry["values"])
         entry["presentation_hash"] = canonical_content_hash(presentation)
         presentations[entry["presentation_hash"]] = presentation
-    merged = dict(prior) if prepared.project_ids or prepared.copy_forward else {}
+    if retired_project_ids:
+        merged = _carry_forward_after_retirement(prior, prepared, retired_project_ids)
+    else:
+        merged = dict(prior) if prepared.project_ids or prepared.copy_forward else {}
     for project_id, computed in prepared.values_by_project.items():
         previous = prior.get(project_id)
         same = previous is not None and _business_values(previous["values"]) == _business_values(computed)

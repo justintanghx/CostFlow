@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import time
 import uuid
@@ -793,6 +794,17 @@ async def _runtime_materialized_snapshot(
     """Reuse one exact-hash snapshot while its durable event cursor is unchanged."""
 
     clean_view = canonical_view_key(view_key)
+    owner_reader = getattr(provider, "project_owner_binding", None)
+    owner_binding = await run_in_threadpool(owner_reader) if callable(owner_reader) else ""
+    if (not isinstance(owner_binding, str) or owner_binding and (
+            len(owner_binding) != 64 or any(c not in "0123456789abcdef" for c in owner_binding))):
+        raise ReadModelUnavailable("project identity binding is unavailable")
+
+    async def assert_owner_binding():
+        current = await run_in_threadpool(owner_reader) if callable(owner_reader) else ""
+        if current != owner_binding:
+            raise ReadModelUnavailable("project identity changed during runtime read")
+
     if flow_root and not (flow_bundle and complete_flow and clean_view == "flow" and not cursor):
         raise ValueError("FLOW content roots require a complete bundle")
     if flow_row_hash_schema not in {"", "flow_row_buckets.v1", "flow_template_row_buckets.v1"} or (flow_row_hash_schema and not flow_bucket_rows):
@@ -833,10 +845,11 @@ async def _runtime_materialized_snapshot(
         published = await run_in_threadpool(lambda: published_reader(project_id=scope_key, view_key="project_facts"))
         if (clean_view == "project_facts" and not include_preferences
                 and project_facts_schema == published[0].get("schema_version", "project_facts.v2")):
+            await assert_owner_binding()
             return {**published[0], "preferences": project_preferences}, *published[1:]
         # Active users read the same non-hidden project facts. Edit scope is
         # enforced at mutation time; personal preferences stay outside this key.
-        key = ("published-project", user.org_id, clean_view, scope_key,
+        key = ("published-project", owner_binding, user.org_id, clean_view, scope_key,
                presentation_contract_version, project_facts_schema, published[1], published[2])
 
         async def load_published():
@@ -885,10 +898,13 @@ async def _runtime_materialized_snapshot(
             payload, digest, revision, generated = await cache.get_manifest_or_load(key, load_published)
             if clean_view == "project_facts":
                 payload = {**payload, "preferences": project_preferences}
+            await assert_owner_binding()
             return payload, digest, revision, generated
         payload, digest, revision, generated = await cache.get_or_load(key, load_published)
         if clean_view == "project_facts":
+            await assert_owner_binding()
             return {**payload, "preferences": project_preferences}, digest, revision, generated
+        await assert_owner_binding()
         return ({**payload, "preferences": normalize_runtime_preferences(clean_view, preferences)},
                 digest, revision, generated)
     # Reading a bounded FLOW page or a small master/summary never joins the
@@ -907,14 +923,17 @@ async def _runtime_materialized_snapshot(
             # unavailability is explicit in the new bundle rather than a FLOW
             # prerequisite; when ready, retain the normal before/after fence.
             generation = None
+    flow_input_generation = ({"financial_inputs": generation, "project_owners": owner_binding}
+                             if owner_binding else generation)
     if flow_root and not include_preferences and callable(getattr(flow_content_repository, "load_flow_content_manifest", None)):
         await _runtime_requested_project_ids(provider, scope_key=scope_key, user=user, requested_project_ids=project_ids)
         stored = await flow_content_repository.load_flow_content_manifest(user=user, scope_key=scope_key,
             project_ids=project_ids, source_keys=source_keys, event_scope_keys=event_scope_keys,
-            event_sequence=event_sequence, presentation_contract_version=presentation_contract_version, generation=generation, row_content_hash_schema=row_checksum)
+            event_sequence=event_sequence, presentation_contract_version=presentation_contract_version, generation=flow_input_generation, row_content_hash_schema=row_checksum)
         if stored is None:
             raise HTTPException(status_code=404, detail={"code": "runtime_flow_manifest_missing",
                 "message": "A fresh complete FLOW transfer is required"})
+        await assert_owner_binding()
         return stored
     # A FLOW publication can commit before its notification is delivered.
     # Fence cache hits with the same small authoritative inputs as full-read
@@ -924,8 +943,9 @@ async def _runtime_materialized_snapshot(
         flow_read = await flow_content_repository.capture_flow_content_read(user=user, scope_key=scope_key,
             project_ids=project_ids, source_keys=source_keys, event_scope_keys=event_scope_keys,
             event_sequence=event_sequence, presentation_contract_version=presentation_contract_version,
-            generation=generation, row_content_hash_schema=row_checksum)
+            generation=flow_input_generation, row_content_hash_schema=row_checksum)
     cache_key = (
+        owner_binding,
         user.org_id,
         permission_identity,
         clean_view,
@@ -1066,6 +1086,7 @@ async def _runtime_materialized_snapshot(
         # Hashing already excludes preferences. Keep the large immutable row set
         # shared and attach only this request's own small preference envelope.
         payload = {**payload, "preferences": normalize_runtime_preferences(clean_view, preferences)}
+    await assert_owner_binding()
     return payload, content_hash, revision, generated_at
 
 
@@ -1180,6 +1201,10 @@ def create_app(
     import_lifecycle_store: PostgresImportLifecycleStore | None = None,
     secure_import_apply: Callable[[Any, Any, str], Awaitable[dict[str, Any]]] | None = None,
     lark_login: LarkLoginService | None = None,
+    original_master_import_factory=None,
+    project_directory_initial_bindings=None,
+    payment_source_transport=None,
+    speed_source_transport=None,
 ) -> FastAPI:
     from .deferred_project_publication import deferred_publication_enabled
 
@@ -1340,8 +1365,13 @@ def create_app(
 
     app.router.add_event_handler("startup", open_read_model_pool)
     app.router.add_event_handler("shutdown", close_postgres_pools)
+    native_backend_import = (
+        (os.environ.get("BUSINESS_API_VENDOR_DIRECTORY_RUNTIME_ENABLED", "0") == "1"
+         and os.environ.get("BUSINESS_API_VENDOR_CAPTURE_MODE", "in_process") == "original_excel")
+        or os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1"
+    )
     app.state.import_lifecycle_store = import_lifecycle_store
-    if app.state.import_lifecycle_store is None and settings.is_production:
+    if app.state.import_lifecycle_store is None and (settings.is_production or native_backend_import):
         app.state.import_lifecycle_store = PostgresImportLifecycleStore(
             settings.business_db_dsn,
             connection_pool=app.state.async_postgres_pool,
@@ -1366,11 +1396,40 @@ def create_app(
             source_kind="file_import", source_key=import_request.import_type
         )
 
+    app.state.scheduled_original_import_authorizer = None
+    if (native_backend_import
+            or os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1"
+            or os.environ.get("BUSINESS_API_PAYMENT_SOURCE_RUNTIME_ENABLED", "0") == "1"
+            or os.environ.get("BUSINESS_API_SPEED_SOURCE_RUNTIME_ENABLED", "0") == "1"):
+        from .api_source_nightly_schedule import ApiSourceNightlySchedule
+        from .postgres_repository import PostgresBusinessRepository
+        if (not isinstance(app.state.repository, PostgresBusinessRepository)
+                or (native_backend_import and app.state.import_lifecycle_store is None)):
+            raise RuntimeError("backend_source_import_binding_required")
+        current_actor_resolver = getattr(app.state.auth_backend, "current_user_by_id", None)
+        if (not callable(current_actor_resolver)
+                or getattr(app.state.auth_backend, "current_identity_reader_ready", True) is not True):
+            raise RuntimeError("backend_current_identity_unwired")
+
+        async def original_master_current_user(user_id):
+            # The identity provider must reject missing, disabled and banned users.
+            current = await current_actor_resolver(user_id)
+            if not isinstance(current, UserContext) or current.user_id != user_id:
+                return None
+            forced = await app.state.account_security.requires_password_change(
+                user_id=current.user_id, token_flag=current.force_password_change)
+            return current.model_copy(update={"force_password_change": True}) if forced else current
+
+        app.state.scheduled_original_import_authorizer = ApiSourceNightlySchedule(
+            app.state.repository._pool, repository=app.state.repository, impact_graph=graph,
+            current_actor_resolver=original_master_current_user
+        ).require_backend_import_authorization
     app.state.secure_import_service = SecureImportService(
         repository=app.state.repository,
         org_id=ORG_ID,
         lifecycle_store=app.state.import_lifecycle_store,
         current_revision=secure_import_revision,
+        scheduled_authorizer=app.state.scheduled_original_import_authorizer,
     )
     if isinstance(app.state.read_model_provider, PostgresReadModelProvider):
         app.state.source_data_provider = PostgresSourceDataProvider.from_read_model_provider(
@@ -3617,6 +3676,29 @@ def create_app(
                 detail={"code": "report_snapshot_not_found", "message": str(exc)},
             ) from exc
         return response
+
+    # Registered supplier input runs on the existing server; no desktop session.
+    from .api_vendor_directory_runtime import install_vendor_directory_runtime
+    if original_master_import_factory is None and app.state.scheduled_original_import_authorizer is not None:
+        from .api_source_nightly_worker import build_scheduled_original_master_import_factory
+        original_master_import_factory = build_scheduled_original_master_import_factory
+    install_vendor_directory_runtime(
+        app, _require_user, original_master_import_factory=original_master_import_factory)
+    if os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1":
+        from .api_project_directory_runtime import install_project_directory_runtime
+        install_project_directory_runtime(
+            app, _require_user, initial_bindings=project_directory_initial_bindings)
+
+    # Reuse the original per-source installers. No other source is enabled here,
+    # and constructing the app never opens a provider transport.
+    if os.environ.get("BUSINESS_API_PAYMENT_SOURCE_RUNTIME_ENABLED", "0") == "1":
+        from .api_remaining_source_nightly_runtime import install_remaining_source_nightly_runtime
+        install_remaining_source_nightly_runtime(
+            app, _require_user, payment_transport=payment_source_transport,
+            verified_packet_fetchers={})
+    if os.environ.get("BUSINESS_API_SPEED_SOURCE_RUNTIME_ENABLED", "0") == "1":
+        from .api_speed_source_nightly_runtime import install_speed_source_nightly_runtime
+        install_speed_source_nightly_runtime(app, _require_user, transport=speed_source_transport)
 
     return app
 

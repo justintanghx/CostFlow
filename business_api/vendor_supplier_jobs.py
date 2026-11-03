@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from costflow.project_map import VendorResolver
+from costflow.project_map import VendorResolver, _name_text
 from costflow.schema import record_id_for_key
 
 from .canonical_cost_facts import canonical_flow_cost_facts_cte
@@ -1139,7 +1139,7 @@ def _resolve_row(
 ) -> _ResolvedVendor:
     record_key = _text(row.get("record_key"))
     record_id = record_id_for_key(record_key)
-    raw_payee = _text(row.get("payee"))
+    raw_payee = _name_text(row.get("payee"))
     user_values = overrides.get(record_id, {})
     user_vendor_id = _text(user_values.get("recognized_vendor_id"))
     if user_values:

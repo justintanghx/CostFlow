@@ -20,6 +20,8 @@ LABEL com.costflow.source.commit=${COSTFLOW_SOURCE_COMMIT} \
 
 COPY business_api /app/business_api
 COPY costflow /app/costflow
+# Payment/Speed collectors use the reviewed field projection; no private runtime config.
+COPY config/lark_api_field_projection.json /app/config/
 
 EXPOSE 8080
 CMD ["uvicorn", "business_api.app:app", "--host", "0.0.0.0", "--port", "8080"]

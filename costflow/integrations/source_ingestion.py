@@ -30,9 +30,14 @@ from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK
 from costflow.db import Database, open_db
 from costflow.paths import db_path
+from costflow.services.currency import (
+    CurrencyAuthorityError,
+    lark_flow_currency_evidence,
+)
 from costflow.text_utils import parse_int
 
 from . import legacy_lark_ramp_transformer
+from .payment_details import select_payment_details
 from .ramp_canonical import (
     RAMP_IDENTITY_VERSION,
     RAMP_TRANSFORMER_HEADERS,
@@ -583,6 +588,12 @@ def analyze_speed_lark_workbook_streaming(
         wb_values.close()
         wb_formulas.close()
 
+    # Validate after closing read-only workbook iterators. A rejection raised
+    # while an iterator is live leaves the uploaded XLSX locked on Windows.
+    for raw in raw_rows:
+        if not lark_flow_currency_evidence(raw.get("currency"))["financial_supported"]:
+            raise CurrencyAuthorityError("unsupported_lark_flow_currency_shape")
+
     if pending_references:
         referenced_cells = _load_referenced_attachment_cells(
             path,
@@ -651,8 +662,36 @@ def _attach_payment_source_times(raw_rows, path):
             raw["__lark_source_times"] = _lark_source_times(values, columns)
             raw["__source_row"], raw["__source_sheet"] = position, sheet.title
             raw["__lark_row_attachment"] = attachments.get((sheet.title, position), {})
+            source_fields = {}
+            for index, header in enumerate(headers, 1):
+                value = _stream_value(values, index)
+                name = clean_cell(header)
+                if name in source_fields and name.casefold().startswith("payment details"):
+                    raise ValueError("payment_detail_header_ambiguous")
+                source_fields[name] = value
+            if "Payee Name" in source_fields:
+                payee_header = next(
+                    key for key, field in LEGACY_TOTAL_TO_FLOW.items() if field == "payee"
+                )
+                raw[payee_header] = clean_cell(source_fields["Payee Name"])
+            level = clean_cell(_stream_value(values, level_column))
+            selection = select_payment_details(level, source_fields)
+            if selection.observed_groups:
+                selected = selection.fields
+                raw["流程描述PROJECT"] = selected.get("project", "")
+                raw["流程描述Reason for payment"] = selected.get("reason for payment", "")
+                raw["流程拆分金额"] = selected.get("amount", "")
+                raw["流程描述COST CODE"] = selection.cost_code
+                project = clean_cell(raw["流程描述PROJECT"])
+                door = legacy_lark_ramp_transformer.get_door_address(project)
+                fallback = legacy_lark_ramp_transformer.get_door(raw["流程描述Reason for payment"]) if not door else ""
+                raw["VBA代码识别D门牌号"] = door
+                raw["VBA代码识别FG门牌号"] = fallback
+                raw["流程VBA分析项目地址"] = door or fallback
+                raw["__payment_detail_selection"] = {
+                    "group": selection.group, "observed_groups": selection.observed_groups
+                }
             if level_column is not None:
-                level = clean_cell(_stream_value(values, level_column))
                 raw["__lark_source_level"] = level
                 raw["__payment_flow_type"] = PAYMENT_LEVEL_TO_FLOW_TYPE.get(level.casefold(), "Payment Lark")
     finally:
@@ -742,6 +781,9 @@ def _speed_header_columns(headers: tuple[object, ...]) -> dict[str, int | None]:
         "payment_cost_code_level_2": exact("Payment Details-Cost Code Level 2"),
         "payment_cost_code_level_1": exact("Payment Details-Cost Code Level 1"),
         "payment_amount": exact("Payment Details-Amount"),
+        "currency": exact("Currency"),
+        "payee_full": exact("Payee's full name (who will receive the payment)"),
+        "payee_short": exact("Payee's full name"),
     }
 
 
@@ -758,6 +800,20 @@ def _first_nonempty(row: tuple[object, ...], *columns: int | None) -> object:
         if value not in ("", 0):
             return value
     return ""
+
+
+def _first_money(row: tuple[object, ...], *columns: int | None) -> object:
+    """Prefer a nonzero alias, but retain an explicitly entered zero."""
+    saw_zero = False
+    for column in columns:
+        if column is None:
+            continue
+        value = _stream_value(row, column)
+        if value == 0 and not isinstance(value, bool):
+            saw_zero = True
+        elif value != "":
+            return value
+    return 0 if saw_zero else ""
 
 
 def _first_valid_code(row: tuple[object, ...], *columns: int | None) -> object:
@@ -788,6 +844,7 @@ def _speed_transform_stream_row(
     request_no = _stream_value(values, 1)
     status = _stream_value(values, 2)
     payment_company = _stream_value(values, columns["payment_company"])
+    currency = _stream_value(values, columns["currency"])
     if canonical_sheet_name == "Construction Cost Request":
         project = _first_nonempty(values, 12, 52)  # L, AZ
         primary_attachment_url = url(27)  # AA
@@ -799,12 +856,12 @@ def _speed_transform_stream_row(
         )
         reason = _stream_value(values, 11)  # K
         details = str(_stream_value(values, 23)).strip()  # W
-        if details in ("", "N/A", "NA"):
+        if details.casefold() in ("", "n/a", "na"):
             details = _stream_value(values, 49)  # AW
         details = "" if details == 0 else details
         cost_code = ""
-        amount = _first_nonempty(values, 50, 20)  # AX, T
-        split_amount = _first_nonempty(values, 14, 51)  # N, AY
+        amount = _first_money(values, 50, 20)  # AX, T
+        split_amount = _first_money(values, 14, 51)  # N, AY
         split_basis = ""
     elif canonical_sheet_name == "Construction Cost Request（1）":
         project = _first_nonempty(values, 12, 39)  # L, AM
@@ -817,7 +874,7 @@ def _speed_transform_stream_row(
         )
         reason = _stream_value(values, 11)  # K
         details = str(_stream_value(values, 34)).strip()  # AH
-        if details in ("", "N/A", "NA"):
+        if details.casefold() in ("", "n/a", "na"):
             details = _stream_value(values, 48)  # AV
         details = "" if details == 0 else details
         cost_code = _first_valid_code(
@@ -827,8 +884,8 @@ def _speed_transform_stream_row(
             columns["cost_code_level_2"],
             columns["cost_code_level_1"],
         )
-        amount = _first_nonempty(values, 23, 120)  # W, DP
-        split_amount = _first_nonempty(values, 16, 40)  # P, AN
+        amount = _first_money(values, 23, 120)  # W, DP
+        split_amount = _first_money(values, 16, 40)  # P, AN
         split_basis = ""
     else:
         project = _first_nonempty(values, 60, 63, 12, 48)  # BH, BK, L, AV
@@ -852,8 +909,8 @@ def _speed_transform_stream_row(
             columns["payment_cost_code_level_2"],
             columns["payment_cost_code_level_1"],
         )
-        amount = _first_nonempty(values, 26, 94, 78)  # Z, CP, BZ
-        split_amount = _first_nonempty(values, 19, 49, 71)  # S, AW, BS
+        amount = _first_money(values, 26, 94, 78)  # Z, CP, BZ
+        split_amount = _first_money(values, 19, 49, 71)  # S, AW, BS
         split_basis = _stream_value(values, columns["payment_amount"])
 
     has_attachment = "有" if attachment_url else "无"
@@ -890,7 +947,25 @@ def _speed_transform_stream_row(
         fallback_address,
         project_address,
     ]
-    return dict(zip(LEGACY_TOTAL_HEADERS, row_data, strict=True))
+    result = dict(zip(LEGACY_TOTAL_HEADERS, row_data, strict=True))
+    if canonical_sheet_name == SOURCE_TO_EXPECTED_SHEETS[SOURCE_SPEED_LARK][1]:
+        # Historical Speed 2 exports use the fixed payee position above. Two
+        # live rows only populate the short named field. Preserve a nonblank
+        # fixed-column value, then apply the same aliases as the API mapper.
+        payee_header = next(header for header, field in LEGACY_TOTAL_TO_FLOW.items()
+                            if field == "payee")
+        if not clean_cell(result[payee_header]):
+            result[payee_header] = _first_nonempty(
+                values, columns["payee_full"], columns["payee_short"])
+    # Lark's API text adapter treats case-insensitive N/A as an absent value.
+    # Only these two text roles are normalized here; the source money and
+    # split-money cells, including zero, retain their original values.
+    for text_header in ("流程描述Details", "流程收款人"):
+        value = result[text_header]
+        if isinstance(value, str) and value.strip().casefold() in {"n/a", "na"}:
+            result[text_header] = ""
+    result["currency"] = currency
+    return result
 
 
 def _xlsx_hyperlink_targets(path: str) -> dict[tuple[str, str], str]:
@@ -1255,17 +1330,20 @@ def flow_rows_from_legacy_analysis(
         cleaned = {header: clean_cell(raw.get(header)) for header in LEGACY_TOTAL_HEADERS}
         if not any(cleaned.values()):
             continue
+        # The frozen legacy headers have no Currency column. Carry the source
+        # cell into the shared FLOW rule before normalizing the financial USD.
+        if source_key in {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK} and "currency" in raw:
+            cleaned["currency"] = raw["currency"]
         actual_source_row = parse_int(raw.get("__source_row")) or source_row
         row = flow_row_from_legacy_total(
             cleaned, source_key, artifact_path, actual_source_row, imported_at
         )
+        metadata = {key: raw[key] for key in ("__lark_source_level", "__payment_detail_selection") if key in raw}
         if source_key in {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK} and raw.get("__lark_source_times"):
+            metadata["__lark_source_times"] = raw["__lark_source_times"]
+        if metadata:
             original = json.loads(str(row["raw_json"]))
-            original["__lark_source_times"] = raw["__lark_source_times"]
-            row["raw_json"] = json.dumps(original, ensure_ascii=False)
-        if "__lark_source_level" in raw:
-            original = json.loads(str(row["raw_json"]))
-            original["__lark_source_level"] = raw["__lark_source_level"]
+            original.update(metadata)
             row["raw_json"] = json.dumps(original, ensure_ascii=False)
         inline_payment_flow_type = clean_cell(raw.get("__payment_flow_type"))
         if source_key == SOURCE_PAYMENT_LARK and inline_payment_flow_type:
@@ -1626,11 +1704,33 @@ def flow_row_from_legacy_total(
     source_row: int,
     imported_at: float,
 ) -> dict[str, object]:
+    raw = dict(raw)
     row = {key: "" for key in FLOW_TRANSACTION_COLUMNS}
     row["source_key"] = source_key
     row["flow_type"] = classify_flow_type(source_key, raw)
+    if source_key in {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK}:
+        if "__lark_currency_raw_cell" in raw:
+            evidence = lark_flow_currency_evidence(raw["__lark_currency_raw_cell"])
+        elif "currency" in raw:
+            evidence = lark_flow_currency_evidence(raw["currency"])
+        else:
+            evidence = lark_flow_currency_evidence()
+        if not evidence["financial_supported"]:
+            raise CurrencyAuthorityError("unsupported_lark_flow_currency_shape")
+        raw["__lark_flow_currency"] = evidence
+        if "currency" in raw:
+            source_currency = raw["currency"]
+            raw["currency"] = (
+                "" if source_currency in (None, "", []) or source_currency == [""]
+                else evidence["effective_currency"]
+            )
     for legacy_header, key in LEGACY_TOTAL_TO_FLOW.items():
         row[key] = clean_cell(raw.get(legacy_header))
+    # A verified Speed form uses N/A for requests without a project. Keep the
+    # original cell in raw_json, but do not create a provisional project named
+    # "N/A". This applies at the shared manual/crawler/API FLOW seam.
+    if str(row["desc_project"]).strip().casefold() in {"n/a", "na"}:
+        row["desc_project"] = ""
     row["sw_cost_code"] = row["desc_cost_code"]
     row["sw_split_amount"] = row["flow_split_amount"] or row["amount"]
     row["sw_project_addr"] = drop_prefix_phantom_projects(row["desc_project_addr"])

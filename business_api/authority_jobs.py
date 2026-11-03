@@ -300,7 +300,9 @@ async def recalculate_contract_rollups(
              where l.org_id=%s and coalesce(l.is_deleted,0)=0
              group by l.org_id,l.contract_id
            )
-           select c.id as contract_id,c.project_id,c.contract_no,c.contract_name,
+           select c.id as contract_id,
+                  coalesce(project_owner.resolved_project_id,c.project_id) as project_id,
+                  c.contract_no,c.contract_name,
                   coalesce(override_vendor.vendor_id,imported_vendor.vendor_id,
                            c.vendor_id) as vendor_id,
                   coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
@@ -314,6 +316,8 @@ async def recalculate_contract_rollups(
                     else coalesce(lines.source_allocated_amount,0)
                   end as allocated_amount
            from cloud_contract_ledger c
+           left join business_project_source_owners project_owner
+             on project_owner.org_id=c.org_id and project_owner.project_id=c.project_id
            left join line_rollup lines
              on lines.org_id=c.org_id and lines.contract_id=c.id
            left join cloud_custom_cell_values vendor_override
@@ -539,13 +543,19 @@ async def _rebuild_contract_attributions(
         """select c.id,c.contract_name,
           coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
                    c.vendor_name) as vendor_name,
-          c.project_id,l.id as line_id,l.project_id as line_project_id,
+          coalesce(contract_owner.resolved_project_id,c.project_id) as project_id,
+          l.id as line_id,
+          coalesce(line_owner.resolved_project_id,l.project_id) as line_project_id,
           c.contract_amount,c.signed_date,c.contract_status,
           c.contracting_method,
           l.scope_cost_code,l.split_amount
         from cloud_contract_ledger c
         left join cloud_contract_ledger_lines l
           on l.org_id=c.org_id and l.contract_id=c.id and coalesce(l.is_deleted,0)=0
+        left join business_project_source_owners contract_owner
+          on contract_owner.org_id=c.org_id and contract_owner.project_id=c.project_id
+        left join business_project_source_owners line_owner
+          on line_owner.org_id=l.org_id and line_owner.project_id=l.project_id
         left join cloud_custom_cell_values vendor_override
           on vendor_override.org_id=c.org_id
          and vendor_override.view_key='contract_ledger'

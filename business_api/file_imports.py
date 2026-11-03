@@ -86,6 +86,7 @@ class ParsedImportFile:
     form_key: str = ""
     snapshot_mode: str = ""
     identity_version: str = ""
+    source_delta: dict[str, Any] | None = None
 
 
 def parse_import_file(
@@ -568,9 +569,30 @@ async def apply_business_file_import(
     idempotency_key: str = "",
     actor_session_id: str = "",
     base_revision: int = 0,
+    finalize_in_transaction=None,
+    source_binding=None,
+    validate_in_transaction=None,
+    project_directory=None,
+    import_run_id=None,
 ) -> dict[str, Any]:
+    native_project = parsed.import_type == "project_master" and parsed.source_kind == "project_directory_json"
+    if native_project:
+        from .api_project_directory_publication import ApiProjectDirectoryPublication
+        if (not isinstance(project_directory, ApiProjectDirectoryPublication)
+                or project_directory.repo is not repository or not source_binding
+                or source_binding.get("source_id") != "project_master"
+                or not isinstance(import_run_id,str) or str(uuid.UUID(import_run_id)) != import_run_id):
+            raise ValueError("file_import_project_directory_unwired")
+    elif project_directory is not None or import_run_id is not None:
+        raise ValueError("file_import_project_directory_unexpected")
+    if source_binding is not None and parsed.import_type not in {"vendor_master","project_master"}:
+        raise ValueError("file_import_source_binding_type_invalid")
+    if source_binding is not None and parsed.import_type == "project_master" and not native_project:
+        raise ValueError("file_import_project_directory_unwired")
     dsn = str(getattr(repository, "_dsn", "") or "").strip()
     if not dsn:
+        if finalize_in_transaction is not None or validate_in_transaction is not None or source_binding is not None:
+            raise ValueError("file_import_transaction_required")
         return _memory_file_import_response(
             repository,
             parsed,
@@ -632,10 +654,22 @@ async def apply_business_file_import(
                 from .cost_code_projection_jobs import lock_cost_code_dictionary
 
                 await lock_cost_code_dictionary(cur)
+            if validate_in_transaction is not None:
+                await validate_in_transaction(cur)
             project_ids: list[str] = []
             request_scope: dict[str, Any] = {}
-            rows_imported = await _apply_rows(cur, parsed, user=user, changed_master_rows=changed_master_rows)
-            business_changed = changed_master_rows is None or bool(changed_master_rows)
+            directory_result = {}
+            if native_project:
+                rows_imported,directory_result = await project_directory.apply_native(
+                    cur,user=user,parsed=parsed,changed_rows=changed_master_rows,run_id=import_run_id)
+            else:
+                rows_imported = await _apply_rows(
+                    cur, parsed, user=user, changed_master_rows=changed_master_rows,
+                    preserve_manual_source=source_binding is not None,
+                    trusted_master_source=source_binding is not None,
+                )
+            business_changed = (changed_master_rows is None or bool(changed_master_rows)
+                                or directory_result.get("source_owner_changed",False))
             if changed_master_rows is not None and business_changed:
                 await lock_global_scope(cur, org_id=user.org_id)
             revision = current_revision + int(business_changed)
@@ -648,12 +682,11 @@ async def apply_business_file_import(
                     "receipt_status": "applied" if business_changed else "audit_only",
                 }
             )
-            if parsed.import_type == "project_master" and business_changed:
+            if native_project and business_changed:
+                project_ids,request_scope = [],{"project_name_refresh":True}
+            elif parsed.import_type == "project_master" and business_changed:
                 project_ids, request_scope = await _project_master_import_job_scope(
-                    cur,
-                    parsed.rows,
-                    changed_project_ids=changed_master_rows,
-                )
+                    cur, parsed.rows, changed_project_ids=changed_master_rows)
             if business_changed:
                 await cur.execute(
                     """
@@ -670,6 +703,7 @@ async def apply_business_file_import(
                 "rows_skipped": parsed.rows_skipped,
                 "warnings": parsed.warnings,
                 **change_summary,
+                **({"changed_types":["project_master"],"project_name_refresh":True} if native_project else {}),
             }
             await cur.execute(
                 """
@@ -726,21 +760,39 @@ async def apply_business_file_import(
                 if business_changed
                 else []
             )
-    return {
-        "ok": True,
-        "audit_id": audit_id,
-        "import_type": parsed.import_type,
-        "entity_type": parsed.entity_type,
-        "revision": revision,
-        "rows_imported": rows_imported,
-        "rows_skipped": parsed.rows_skipped,
-        "operation_id": operation_id,
-        "diagnostics_id": diagnostics_id,
-        "impacted": impact.model_dump(),
-        "queued_jobs": [job.model_dump() for job in queued_jobs],
-        "warnings": parsed.warnings,
-        **change_summary,
-    }
+            result = {
+                "ok": True,
+                "audit_id": audit_id,
+                "import_type": parsed.import_type,
+                "entity_type": parsed.entity_type,
+                "revision": revision,
+                "rows_imported": rows_imported,
+                "rows_skipped": parsed.rows_skipped,
+                "operation_id": operation_id,
+                "diagnostics_id": diagnostics_id,
+                "impacted": impact.model_dump(),
+                "queued_jobs": [job.model_dump() for job in queued_jobs],
+                "warnings": parsed.warnings,
+                **change_summary,
+            }
+
+            if native_project:
+                result.update(directory_result)
+                from .models import MutationDryRunRequest
+                from .postgres_repository import _append_change_event
+                body=MutationDryRunRequest(operation="import",entity_type="project_master",
+                    entity_id=project_directory.scope_key,revision_scope="collection",
+                    base_revision=base_revision,client_mutation_id=str(import_run_id),
+                    idempotency_key=idempotency_key,actor_session_id=actor_session_id)
+                await _append_change_event(cur,body=body,user=user,audit_id=audit_id,
+                    operation_id=operation_id,diagnostics_id=diagnostics_id,revision=revision,
+                    authoritative={"source_id":"project_master","source_version":directory_result["source_version"],
+                        "source_batch_id":str(import_run_id),"revision":revision,
+                        "invalidation":{"global":True,"project_ids":[]}},content_hash="",scope_key="__org__")
+            if finalize_in_transaction is not None:
+                await finalize_in_transaction(cur, result)
+    return result
+
 
 
 def _memory_file_import_response(
@@ -971,11 +1023,15 @@ async def _apply_rows(
     *,
     user: UserContext,
     changed_master_rows: list[str] | None = None,
+    preserve_manual_source: bool = False,
+    trusted_master_source: bool = False,
 ) -> int:
     if parsed.import_type == "project_master":
         return await _apply_project_master(cur, parsed.rows, changed_rows=changed_master_rows)
     if parsed.import_type == "vendor_master":
-        return await _apply_vendor_master(cur, parsed.rows, changed_rows=changed_master_rows)
+        return await _apply_vendor_master(cur, parsed.rows, changed_rows=changed_master_rows,
+                                         preserve_manual_source=preserve_manual_source,
+                                         trusted_master_source=trusted_master_source)
     if parsed.import_type == "cost_code_dict":
         return await _apply_cost_code_dict(cur, parsed.rows, changed_rows=changed_master_rows)
     if parsed.import_type == "project_area":
@@ -1038,7 +1094,17 @@ async def _resolve_vendor_id(cur: Any, value: Any) -> str:
 
 async def _apply_project_master(
     cur: Any, rows: list[dict[str, Any]], *, changed_rows: list[str] | None = None,
+    bound_ids: tuple[str, ...] | None = None,
+    allow_bound_manual: bool = False,
 ) -> int:
+    if allow_bound_manual and bound_ids is None:
+        raise ValueError("project_manual_binding_required")
+    if bound_ids is not None and (
+        len(bound_ids) != len(rows)
+        or any(not isinstance(value, str) or not value.strip() for value in bound_ids)
+        or len(set(bound_ids)) != len(bound_ids)
+    ):
+        raise ValueError("project_binding_set_invalid")
     if any(not _text(row.get("project_name")) for row in rows):
         raise ValueError("project_name_required")
     normalized_names = [
@@ -1055,29 +1121,41 @@ async def _apply_project_master(
         (ORG_ID,),
     )
     existing_by_name: dict[str, list[dict[str, Any]]] = {}
+    existing_by_id: dict[str, dict[str, Any]] = {}
     for existing_row in await cur.fetchall():
         existing = dict(existing_row)
+        existing_by_id[existing["project_id"]] = existing
         key = " ".join(_text(existing.get("project_name")).casefold().split())
         if key:
             existing_by_name.setdefault(key, []).append(existing)
-    if any(len(existing_by_name.get(key, [])) > 1 for key in normalized_names):
+    if bound_ids is None and any(len(existing_by_name.get(key, [])) > 1 for key in normalized_names):
         raise ValueError("project_name_ambiguous")
+    resolved_ids = bound_ids if bound_ids is not None else tuple(
+        _text((existing_by_name.get(key) or [{}])[0].get("project_id"))
+        or f"project-{uuid.uuid4().hex}" for key in normalized_names)
 
     count = 0
     now = _now()
-    for row, name_key in zip(rows, normalized_names, strict=True):
+    for position, (row, name_key) in enumerate(zip(rows, normalized_names, strict=True)):
         name = _text(row.get("project_name"))
         matches = existing_by_name.get(name_key, [])
         existing = matches[0] if matches else {}
+        if bound_ids is not None:
+            bound_id = bound_ids[position]
+            if matches and bound_id not in {item["project_id"] for item in matches}:
+                raise ValueError("project_name_belongs_to_another_identity")
+            existing = existing_by_id.get(bound_id, {})
         if _text(existing.get("source")) == "manual":
             if int(existing.get("is_deleted") or 0) != 0:
                 raise ValueError("project_name_manual_deleted_requires_restore")
             # Active manual master data remains authoritative.  Its UID can be
             # used by the rest of this import, but the file must not overwrite
             # the user's number, spelling or metadata.
-            continue
-        project_id = _text(existing.get("project_id")) or f"project-{uuid.uuid4().hex}"
-        number = (
+            if not allow_bound_manual:
+                continue
+        project_id = resolved_ids[position]
+        retained_source = "manual" if allow_bound_manual and _text(existing.get("source"))=="manual" else "file_import"
+        number = (existing.get("project_number") if existing else "") if bound_ids is not None else (
             _text(row.get("project_number") or row.get("project_id"))
             or _text(existing.get("project_number"))
         )
@@ -1106,7 +1184,7 @@ async def _apply_project_master(
                 org_id, project_id, project_number, project_name, raw_json,
                 source, created_at, updated_at, revision, is_deleted, deleted_at
             )
-            values (%s, %s, %s, %s, %s, 'file_import', %s, %s, 1, 0, null)
+            values (%s, %s, %s, %s, %s, %s, %s, %s, 1, 0, null)
             on conflict(org_id, project_id) do update set
                 project_number = excluded.project_number,
                 project_name = excluded.project_name,
@@ -1123,7 +1201,7 @@ async def _apply_project_master(
                    excluded.raw_json,excluded.source,excluded.is_deleted,excluded.deleted_at)
             returning revision
             """,
-            (ORG_ID, project_id, number, name, _json(raw), now, now),
+            (ORG_ID, project_id, number, name, _json(raw), retained_source, now, now),
         )
         revision_row = await cur.fetchone()
         count += 1
@@ -1160,8 +1238,11 @@ async def _apply_project_master(
     return count
 
 
+
 async def _apply_vendor_master(
     cur: Any, rows: list[dict[str, Any]], *, changed_rows: list[str] | None = None,
+    preserve_manual_source: bool = False,
+    trusted_master_source: bool = False,
 ) -> int:
     # Supplier numbers are identifiers, never display-name fallbacks.  Validate
     # the complete batch before the first write so a missing direct name cannot
@@ -1173,7 +1254,7 @@ async def _apply_vendor_master(
 
     await lock_supplier_master(cur)
     defaults = await supplier_import_defaults(cur, rows)
-    identities = await supplier_import_identities(cur, rows)
+    identities = await supplier_import_identities(cur, rows, trusted_master_source=trusted_master_source)
     count = 0
     now = _now()
     for row, (codes, manual), (vendor_id, number, name) in zip(rows, defaults, identities, strict=True):
@@ -1201,7 +1282,8 @@ async def _apply_vendor_master(
                     else excluded.scope_cost_codes end,
                 scope_codes_manual = excluded.scope_codes_manual or cloud_vendor_master.scope_codes_manual,
                 raw_json = excluded.raw_json,
-                source = excluded.source,
+                source = case when %s and cloud_vendor_master.source='manual'
+                    then cloud_vendor_master.source else excluded.source end,
                 updated_at = excluded.updated_at,
                 revision = cloud_vendor_master.revision + 1,
                 is_deleted = 0,
@@ -1217,7 +1299,9 @@ async def _apply_vendor_master(
                      when cloud_vendor_master.scope_codes_manual or excluded.scope_of_work='' then cloud_vendor_master.scope_cost_codes
                      else excluded.scope_cost_codes end,
                    excluded.scope_codes_manual or cloud_vendor_master.scope_codes_manual,
-                   false,excluded.raw_json,excluded.source,excluded.is_deleted,excluded.deleted_at)
+                   false,excluded.raw_json,case when %s and cloud_vendor_master.source='manual'
+                     then cloud_vendor_master.source else excluded.source end,
+                   excluded.is_deleted,excluded.deleted_at)
             returning revision
             """,
             (
@@ -1232,6 +1316,8 @@ async def _apply_vendor_master(
                 _json(row),
                 now,
                 now,
+                preserve_manual_source,
+                preserve_manual_source,
             ),
         )
         revision_row = await cur.fetchone()
@@ -1618,3 +1704,116 @@ async def _apply_project_budget(cur: Any, rows: list[dict[str, Any]], *, user: U
         )
         count += 1
     return count
+
+
+def parse_flow_source_json(payload: bytes, *, source_binding: dict) -> ParsedImportFile:
+    """Verify a complete registered API artifact before the original durable import."""
+    from dataclasses import asdict
+
+    from costflow.integrations.lark_api_capture import CaptureLimits, _TableTraversal
+    from costflow.integrations.lark_api_registry import registered_sources
+    from costflow.integrations.lark_candidate_projection import bind_candidate_fields
+    from costflow.services.source_delta import build_source_inventory, source_content_hash
+
+    from .api_payment_source_nightly_binding import coalesced_flow_rows, mapped_flow_artifact_rows
+    from .api_source_staging import digest, encoded
+    from .models import SourceDeltaCommitRequest, SourceInventoryRequest
+
+    def reject():
+        raise ValueError("api_flow_file_binding_invalid")
+
+    if (not isinstance(payload, bytes) or not payload or len(payload) > MAX_IMPORT_FILE_BYTES
+            or not isinstance(source_binding, dict)
+            or set(source_binding) != {"source_id", "registration_hash", "file_hash", "capture_session_id", "capture"}
+            or hashlib.sha256(payload).hexdigest() != source_binding["file_hash"]):
+        reject()
+    try:
+        packet = json.loads(payload)
+    except (ValueError, TypeError, UnicodeError):
+        reject()
+    if isinstance(packet, dict) and packet.get("encoding") == "source.delta.gzip.v1":
+        from costflow.services.source_delta_wire import decode_source_delta
+        if set(packet) != {"encoding", "payload"} or type(packet["payload"]) is not str:
+            reject()
+        packet = json.loads(decode_source_delta(packet["payload"]))
+    if not isinstance(packet, dict) or set(packet) != {"source_id", "core", "delta"}:
+        reject()
+    source_id = packet["source_id"]
+    source_key = {"payment": "payment_lark", "speed_lark": "speed_lark"}.get(source_id)
+    core = packet["core"]
+    if (source_key is None or source_binding["source_id"] != source_id or not isinstance(core, dict)
+            or set(core) != {"source_id", "source_key", "mapper_version", "tables", "mapped_rows"}
+            or core["source_id"] != source_id or core["source_key"] != source_key
+            or type(core["tables"]) is not list or type(core["mapped_rows"]) is not list):
+        reject()
+    if source_id == "payment":
+        from .lark_payment_mapper import MAPPER_VERSION as expected_mapper
+    else:
+        from .lark_speed_mapper import MAPPER_VERSION as expected_mapper
+    if core["mapper_version"] != expected_mapper:
+        reject()
+    ids = ("payment",) if source_id == "payment" else ("speed_1", "speed_2", "speed_3")
+    registrations = {row.source_id: row for row in registered_sources() if row.source_id in ids}
+    binding = [{"source_id": key, "registered_sheet_id": registrations[key].sheet_id,
+                "registration_hash": registrations[key].registration_hash} for key in sorted(registrations)]
+    if (set(registrations) != set(ids) or source_binding["registration_hash"] != digest(binding)
+            or len(core["tables"]) != len(ids)
+            or [table.get("source_id") for table in core["tables"]] != list(ids)):
+        reject()
+    for table in core["tables"]:
+        registration = registrations[table["source_id"]]
+        target = registration.bitable_target()
+        if (table.get("registration_hash") != registration.registration_hash
+                or table.get("resolved_registration_hash") != registration.registration_hash
+                or table.get("target") != asdict(target)
+                or type(table.get("schema_hash")) is not str
+                or len(table["schema_hash"]) != 64
+                or any(char not in "0123456789abcdef" for char in table["schema_hash"])
+                or table.get("field_bindings") != {
+                    key: list(value) for key, value in bind_candidate_fields(
+                        table["source_id"], table["selected_schema"]).items()}):
+            reject()
+        traversal = _TableTraversal(target, CaptureLimits(max_bytes=MAX_IMPORT_FILE_BYTES), lambda: False)
+        for page in table.get("pages", ()):
+            params = traversal.request()
+            if page.get("request_cursor") != params.get("page_token"):
+                reject()
+            traversal.accept(page["envelope"], lambda record: None)
+            if asdict(traversal.pages[-1]) != page["receipt"]:
+                reject()
+        complete = traversal.result()
+        if any(getattr(complete, key) != table.get(key) for key in (
+                "unique_count", "duplicate_count", "provider_total", "semantic_hash")):
+            reject()
+    if mapped_flow_artifact_rows(source_id, core["tables"]) != core["mapped_rows"]:
+        reject()
+    delta = SourceDeltaCommitRequest.model_validate(packet["delta"])
+    artifact = encoded(core)
+    if (len(artifact) > MAX_IMPORT_FILE_BYTES or delta.source_key != source_key
+            or delta.capture is None or delta.lark_import_intent is not None
+            or delta.preview_only or not delta.preview_hash or delta.import_mode != "incremental"
+            or delta.removed_record_keys or delta.capture.model_dump(mode="json") != source_binding["capture"]
+            or delta.capture.artifact_sha256 != hashlib.sha256(artifact).hexdigest()
+            or delta.capture.artifact_bytes != len(artifact)
+            or delta.actor_session_id != source_binding["capture_session_id"]):
+        reject()
+    complete_rows = coalesced_flow_rows(source_id, core["mapped_rows"])
+    inventory = build_source_inventory(complete_rows, source_key=source_key,
+                                      base_revision=delta.base_revision, import_mode="incremental")
+    inventory["capture"] = delta.capture.model_dump(mode="json")
+    if SourceInventoryRequest.model_validate(inventory) != delta.inventory:
+        reject()
+    by_key = {row["record_key"]: row for row in complete_rows}
+    if len({row.get("record_key") for row in delta.rows}) != len(delta.rows):
+        reject()
+    for row in delta.rows:
+        original = by_key.get(row.get("record_key"))
+        if original is None or source_content_hash(row, source_key) != source_content_hash(original, source_key):
+            reject()
+    metadata = delta.model_dump(mode="json", exclude={"rows"})
+    parsed = ParsedImportFile(import_type="source_" + source_key, entity_type="source_rows",
+        source_kind="source_rows", source_key=source_key, source_detail=delta.source_detail,
+        rows=delta.rows, source_delta=metadata)
+    if len(encoded(asdict(parsed))) > MAX_IMPORT_FILE_BYTES:
+        raise ValueError("api_flow_parsed_input_byte_bound")
+    return parsed

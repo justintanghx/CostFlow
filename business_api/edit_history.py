@@ -115,6 +115,8 @@ class EditHistory:
                 if row_state is not None and isinstance(candidate, dict) and isinstance(target, dict):
                     same_target = candidate["table"] == target["table"] and candidate["keys"] == target["keys"]
                     candidate_state = {key: row_state.get(key) for key in candidate["fields"]}
+                    if "_api_manual_values" in row_state:
+                        candidate_state["_api_manual_values"] = row_state["_api_manual_values"]
                     if effect[side] is None and row_state.get("is_deleted"):
                         candidate_state = None
                 if (same_target

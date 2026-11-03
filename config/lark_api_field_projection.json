@@ -1,0 +1,729 @@
+{
+  "version": "verified-lark-field-ids-20261022",
+  "sources": {
+    "speed_1": [
+      {
+        "field_id": "fldVNqyHbZ",
+        "type": 1,
+        "canonical_name": "Request No."
+      },
+      {
+        "field_id": "fldjgRl3dn",
+        "type": 3,
+        "canonical_name": "Status"
+      },
+      {
+        "field_id": "fldzPchGrk",
+        "type": 5,
+        "canonical_name": "Submitted at"
+      },
+      {
+        "field_id": "fldy9SmEqe",
+        "type": 5,
+        "canonical_name": "Completed at"
+      },
+      {
+        "field_id": "fldkKoeDL5",
+        "type": 1,
+        "canonical_name": "Reason for payment"
+      },
+      {
+        "field_id": "fldgMwpRne",
+        "type": 3,
+        "canonical_name": "Payment Company"
+      },
+      {
+        "field_id": "fld6mJOcqa",
+        "type": 1,
+        "canonical_name": "Project"
+      },
+      {
+        "field_id": "fld9yQKaNQ",
+        "type": 2,
+        "canonical_name": "Amount"
+      },
+      {
+        "field_id": "fldIPQT3Lh",
+        "type": 4,
+        "canonical_name": "Currency"
+      },
+      {
+        "field_id": "fldhEoyzsR",
+        "type": 5,
+        "canonical_name": "Payment date"
+      },
+      {
+        "field_id": "fldnU31XAG",
+        "type": 1,
+        "canonical_name": "Payee's full name"
+      },
+      {
+        "field_id": "fld5bDeWsj",
+        "type": 1,
+        "canonical_name": "Details"
+      },
+      {
+        "field_id": "fldwDEqPAQ",
+        "type": 1,
+        "canonical_name": "Details-Type"
+      },
+      {
+        "field_id": "flduNMHQo6",
+        "type": 1,
+        "canonical_name": "Owner Company Name"
+      },
+      {
+        "field_id": "fldJXWobtY",
+        "type": 3,
+        "canonical_name": "Construction Phase"
+      },
+      {
+        "field_id": "fldz6UuLDZ",
+        "type": 3,
+        "canonical_name": "Type"
+      },
+      {
+        "field_id": "fldG0mCFvl",
+        "type": 1,
+        "canonical_name": "Details-Breakdown/Detail"
+      },
+      {
+        "field_id": "fld9JmOE8C",
+        "type": 1,
+        "canonical_name": "Payee's full name (who will receive the payment)"
+      },
+      {
+        "field_id": "fldNyYEI0P",
+        "type": 2,
+        "canonical_name": "Amount(Please enter)"
+      },
+      {
+        "field_id": "fldhuD8e3Q",
+        "type": 1,
+        "canonical_name": "Project (Street #+Street Name Only)"
+      },
+      {
+        "field_id": "fld1qGLEug",
+        "type": 1,
+        "canonical_name": "Details-Memo"
+      },
+      {
+        "field_id": "fldDXiZHYv",
+        "type": 1,
+        "canonical_name": "Details-Work Schedule"
+      }
+    ],
+    "speed_2": [
+      {
+        "field_id": "fldaii0sPl",
+        "type": 1,
+        "canonical_name": "Request No."
+      },
+      {
+        "field_id": "flda4EpkKm",
+        "type": 3,
+        "canonical_name": "Status"
+      },
+      {
+        "field_id": "fldc6eqPxp",
+        "type": 5,
+        "canonical_name": "Submitted at"
+      },
+      {
+        "field_id": "fldbhaZtFA",
+        "type": 5,
+        "canonical_name": "Completed at"
+      },
+      {
+        "field_id": "fldm8mLbXl",
+        "type": 1,
+        "canonical_name": "Reason for payment"
+      },
+      {
+        "field_id": "fldXccBXSL",
+        "type": 3,
+        "canonical_name": "Payment Company"
+      },
+      {
+        "field_id": "fldqfU4Rt8",
+        "type": 1,
+        "canonical_name": "Project (Street #+Street Name Only)"
+      },
+      {
+        "field_id": "fldMgHyqTt",
+        "type": 3,
+        "canonical_name": "Construction Phase"
+      },
+      {
+        "field_id": "fldhdPckG8",
+        "type": 3,
+        "canonical_name": "Type"
+      },
+      {
+        "field_id": "fldxXUXa9Y",
+        "type": 2,
+        "canonical_name": "Amount(Please enter)"
+      },
+      {
+        "field_id": "fld8y1X28D",
+        "type": 4,
+        "canonical_name": "Currency"
+      },
+      {
+        "field_id": "fldjb1FimL",
+        "type": 5,
+        "canonical_name": "Payment date"
+      },
+      {
+        "field_id": "fld367s56G",
+        "type": 1,
+        "canonical_name": "Owner Company Name"
+      },
+      {
+        "field_id": "flda93zoBw",
+        "type": 1,
+        "canonical_name": "Payee's full name (who will receive the payment)"
+      },
+      {
+        "field_id": "fldL9QtxlS",
+        "type": 1,
+        "canonical_name": "Details"
+      },
+      {
+        "field_id": "fld9RecU2z",
+        "type": 1,
+        "canonical_name": "Details-Type"
+      },
+      {
+        "field_id": "fldMOdewOw",
+        "type": 1,
+        "canonical_name": "Details-Memo"
+      },
+      {
+        "field_id": "fldt0fKwUI",
+        "type": 1,
+        "canonical_name": "Project"
+      },
+      {
+        "field_id": "fldx1vRzJg",
+        "type": 2,
+        "canonical_name": "Amount"
+      },
+      {
+        "field_id": "fldMOJhZW6",
+        "type": 1,
+        "canonical_name": "Details-Breakdown/Detail"
+      },
+      {
+        "field_id": "fldZDZkCxG",
+        "type": 1,
+        "canonical_name": "Payee's full name"
+      },
+      {
+        "field_id": "fldCUQjmnB",
+        "type": 3,
+        "canonical_name": "Cost Type"
+      },
+      {
+        "field_id": "fldEPLF8Ow",
+        "type": 3,
+        "canonical_name": "Cost Code Level 1"
+      },
+      {
+        "field_id": "fld20rCWEY",
+        "type": 3,
+        "canonical_name": "Cost Code Level 2"
+      },
+      {
+        "field_id": "fldSA11nF3",
+        "type": 3,
+        "canonical_name": "Cost Code Level 3"
+      },
+      {
+        "field_id": "fldeoaORge",
+        "type": 3,
+        "canonical_name": "Cost Code Detail"
+      }
+    ],
+    "speed_3": [
+      {
+        "field_id": "fldg52B5sQ",
+        "type": 1,
+        "canonical_name": "Request No."
+      },
+      {
+        "field_id": "fld2tVoJOA",
+        "type": 3,
+        "canonical_name": "Status"
+      },
+      {
+        "field_id": "fldvPL6dKP",
+        "type": 5,
+        "canonical_name": "Submitted at"
+      },
+      {
+        "field_id": "fldfyvaQJE",
+        "type": 5,
+        "canonical_name": "Completed at"
+      },
+      {
+        "field_id": "fldF4iEPDE",
+        "type": 1,
+        "canonical_name": "Reason for payment"
+      },
+      {
+        "field_id": "fldull9Z3K",
+        "type": 3,
+        "canonical_name": "Payment Company"
+      },
+      {
+        "field_id": "fldWVmuBZi",
+        "type": 1,
+        "canonical_name": "Project (Street #+Street Name Only)"
+      },
+      {
+        "field_id": "fldR3Qacwh",
+        "type": 3,
+        "canonical_name": "Construction Phase"
+      },
+      {
+        "field_id": "fldkh9ADwW",
+        "type": 3,
+        "canonical_name": "Cost Type"
+      },
+      {
+        "field_id": "fldgO189Nl",
+        "type": 3,
+        "canonical_name": "Cost Code Level 1"
+      },
+      {
+        "field_id": "fldkInl90S",
+        "type": 3,
+        "canonical_name": "Cost Code Level 2"
+      },
+      {
+        "field_id": "fldGYtRwuV",
+        "type": 3,
+        "canonical_name": "Cost Code Level 3"
+      },
+      {
+        "field_id": "fldub8QoNu",
+        "type": 2,
+        "canonical_name": "Amount(Please enter)"
+      },
+      {
+        "field_id": "fldXvjrxdo",
+        "type": 4,
+        "canonical_name": "Currency"
+      },
+      {
+        "field_id": "fld4uKh4VH",
+        "type": 1,
+        "canonical_name": "Owner Company Name"
+      },
+      {
+        "field_id": "fld8pBSHLk",
+        "type": 1,
+        "canonical_name": "Payee's full name (who will receive the payment)"
+      },
+      {
+        "field_id": "fldGquGYum",
+        "type": 1,
+        "canonical_name": "Details"
+      },
+      {
+        "field_id": "fldWzBTkuL",
+        "type": 1,
+        "canonical_name": "Details-Type"
+      },
+      {
+        "field_id": "fld69Ok1p3",
+        "type": 1,
+        "canonical_name": "Details-Memo"
+      },
+      {
+        "field_id": "fldeZVbyiz",
+        "type": 3,
+        "canonical_name": "Type"
+      },
+      {
+        "field_id": "fld7LHPuiM",
+        "type": 5,
+        "canonical_name": "Payment date"
+      },
+      {
+        "field_id": "fld5H6B0nn",
+        "type": 1,
+        "canonical_name": "Project"
+      },
+      {
+        "field_id": "fldiOqyMuI",
+        "type": 2,
+        "canonical_name": "Amount"
+      },
+      {
+        "field_id": "fldFYIwDoU",
+        "type": 1,
+        "canonical_name": "Details-Breakdown/Detail"
+      },
+      {
+        "field_id": "fldGzAtIyr",
+        "type": 1,
+        "canonical_name": "Project (Street #+Street Name Only) If it's for ADU, need to specific ADU"
+      },
+      {
+        "field_id": "fldZqmywoP",
+        "type": 1,
+        "canonical_name": "Project Name"
+      },
+      {
+        "field_id": "fldRd6BM8C",
+        "type": 1,
+        "canonical_name": "Payment Details-Reason for payment"
+      },
+      {
+        "field_id": "fldbWYaJk1",
+        "type": 1,
+        "canonical_name": "Payment Details-Cost Type"
+      },
+      {
+        "field_id": "fldSH2sRHd",
+        "type": 1,
+        "canonical_name": "Payment Details-Cost Code Level 1"
+      },
+      {
+        "field_id": "flda8BJThW",
+        "type": 1,
+        "canonical_name": "Payment Details-Cost Code Level 2"
+      },
+      {
+        "field_id": "fldBEsOaGv",
+        "type": 1,
+        "canonical_name": "Payment Details-Cost Code Level 3"
+      },
+      {
+        "field_id": "fldZUpDDFJ",
+        "type": 1,
+        "canonical_name": "Payment Details-Amount"
+      },
+      {
+        "field_id": "fldE9I21jd",
+        "type": 2,
+        "canonical_name": "Confirm Total Amount"
+      },
+      {
+        "field_id": "fldEtQSIXD",
+        "type": 1,
+        "canonical_name": "Payment Details-Hard Cost Cost Code"
+      },
+      {
+        "field_id": "fldXUYUyD2",
+        "type": 1,
+        "canonical_name": "Payment Details-Percentage"
+      },
+      {
+        "field_id": "fldpONfKqr",
+        "type": 1,
+        "canonical_name": "Payment Details-Invoice Due Date. If no due date is specified on the vendor invoice, the due date should be entered as 30 calendar days from the invoice date"
+      },
+      {
+        "field_id": "fldruZDRzq",
+        "type": 1,
+        "canonical_name": "Vendor Name"
+      }
+    ],
+    "payment": [
+      {
+        "field_id": "fldyZeyEqj",
+        "type": 1,
+        "canonical_name": "Request No."
+      },
+      {
+        "field_id": "fld86LT7gC",
+        "type": 3,
+        "canonical_name": "Status"
+      },
+      {
+        "field_id": "fld8k8Cutg",
+        "type": 5,
+        "canonical_name": "Submitted at"
+      },
+      {
+        "field_id": "fld0ox0ARg",
+        "type": 5,
+        "canonical_name": "Completed at"
+      },
+      {
+        "field_id": "fldrKq9nxR",
+        "type": 3,
+        "canonical_name": "Level"
+      },
+      {
+        "field_id": "fldkgmgmai",
+        "type": 1,
+        "canonical_name": "Payment Details (Entity Expense)-Reason for payment"
+      },
+      {
+        "field_id": "fldyUDOaRb",
+        "type": 1,
+        "canonical_name": "Payment Details (Entity Expense)-Amount"
+      },
+      {
+        "field_id": "flduRxV6bS",
+        "type": 2,
+        "canonical_name": "Confirm Total Amount"
+      },
+      {
+        "field_id": "fldVXcXWPu",
+        "type": 1,
+        "canonical_name": "Payment Details (Project Expense - Soft Cost)-Project"
+      },
+      {
+        "field_id": "fldvVuN8gG",
+        "type": 1,
+        "canonical_name": "Payment Details (Project Expense - Soft Cost)-A&E Cost Code"
+      },
+      {
+        "field_id": "fldL2XOstW",
+        "type": 1,
+        "canonical_name": "Payment Details (Project Expense - Soft Cost)-Muni Fee Cost Code"
+      },
+      {
+        "field_id": "fldoZgHS5n",
+        "type": 1,
+        "canonical_name": "Payment Details (Project Expense - Soft Cost)-Reason for payment"
+      },
+      {
+        "field_id": "fldQSqTEmX",
+        "type": 1,
+        "canonical_name": "Payment Details (Project Expense - Soft Cost)-Amount"
+      },
+      {
+        "field_id": "fldrCWd6wX",
+        "type": 1,
+        "canonical_name": "Payment Details (Project Expense)-Project"
+      },
+      {
+        "field_id": "fldSFiZ4Tq",
+        "type": 1,
+        "canonical_name": "Payment Details (Project Expense)-Reason for payment"
+      },
+      {
+        "field_id": "fldIGJWE6G",
+        "type": 1,
+        "canonical_name": "Payment Details (Project Expense)-Amount"
+      },
+      {
+        "field_id": "fldoKX2uxV",
+        "type": 1,
+        "canonical_name": "Payment Details (Project - Soft Cost)-Project"
+      },
+      {
+        "field_id": "fld2wtsWi1",
+        "type": 1,
+        "canonical_name": "Payment Details (Project - Soft Cost)-A&E Cost Code"
+      },
+      {
+        "field_id": "fldo6BMsfR",
+        "type": 1,
+        "canonical_name": "Payment Details (Project - Soft Cost)-Muni Fee Cost Code"
+      },
+      {
+        "field_id": "fldIuvKnIQ",
+        "type": 1,
+        "canonical_name": "Payment Details (Project - Soft Cost)-Reason for payment"
+      },
+      {
+        "field_id": "fld0ubrHIG",
+        "type": 1,
+        "canonical_name": "Payment Details (Project - Soft Cost)-Amount"
+      },
+      {
+        "field_id": "fldOrKaCKo",
+        "type": 1,
+        "canonical_name": "Payment Details (Project Expense - Holding Cost)-Project"
+      },
+      {
+        "field_id": "fldAbAkq9j",
+        "type": 1,
+        "canonical_name": "Payment Details (Project Expense - Holding Cost)-Reason for payment"
+      },
+      {
+        "field_id": "fldkPY56rd",
+        "type": 1,
+        "canonical_name": "Payment Details (Project Expense - Holding Cost)-Amount"
+      },
+      {
+        "field_id": "fldKCB18AL",
+        "type": 1,
+        "canonical_name": "Payment Details (Project Expense - Hard Cost)-Project"
+      },
+      {
+        "field_id": "flddmqBCQs",
+        "type": 1,
+        "canonical_name": "Payment Details (Project Expense - Hard Cost)-Cost Code"
+      },
+      {
+        "field_id": "fldNGKI8wb",
+        "type": 1,
+        "canonical_name": "Payment Details (Project Expense - Hard Cost)-Reason for payment"
+      },
+      {
+        "field_id": "fld99eQIM0",
+        "type": 1,
+        "canonical_name": "Payment Details (Project Expense - Hard Cost)-Amount"
+      },
+      {
+        "field_id": "fldCyK4YKc",
+        "type": 1,
+        "canonical_name": "Payment Details-Reason for payment"
+      },
+      {
+        "field_id": "fldiJOLNWZ",
+        "type": 1,
+        "canonical_name": "Payment Details-Amount"
+      },
+      {
+        "field_id": "fldKJIKPxR",
+        "type": 1,
+        "canonical_name": "Payee Name"
+      }
+    ],
+    "budget_directory": [
+      {
+        "field_id": "fldndr0TSv",
+        "type": 1,
+        "canonical_name": "Project Name(Address)"
+      },
+      {
+        "field_id": "fld4mCMecK",
+        "type": 15,
+        "canonical_name": "Budget Link"
+      },
+      {
+        "field_id": "fldFYneCH2",
+        "type": 3,
+        "canonical_name": "Project Types"
+      }
+    ],
+    "sfh_contracts": [
+      {
+        "field_id": "fldFluh976",
+        "type": 3,
+        "canonical_name": "Bidders Request"
+      },
+      {
+        "field_id": "fldEbDsO38",
+        "type": 1,
+        "canonical_name": "Description"
+      },
+      {
+        "field_id": "fldOyLzb8C",
+        "type": 3,
+        "canonical_name": "PROJECT"
+      },
+      {
+        "field_id": "fldT97crOi",
+        "type": 1,
+        "canonical_name": "Cost Code"
+      },
+      {
+        "field_id": "fldJje4MEe",
+        "type": 3,
+        "canonical_name": "Project Type"
+      },
+      {
+        "field_id": "fld3yAEYwI",
+        "type": 3,
+        "canonical_name": "Cost Type"
+      },
+      {
+        "field_id": "flddMhMiHK",
+        "type": 2,
+        "canonical_name": "Bid Amount"
+      },
+      {
+        "field_id": "fldSN50VG8",
+        "type": 7,
+        "canonical_name": "Awarded"
+      },
+      {
+        "field_id": "fldycazLBz",
+        "type": 3,
+        "canonical_name": "Signed Date"
+      },
+      {
+        "field_id": "fld73ZYkks",
+        "type": 2,
+        "canonical_name": "Negotiated / Final Amount"
+      },
+      {
+        "field_id": "fldRo8I4Ij",
+        "type": 3,
+        "canonical_name": "Awarded Bidder"
+      },
+      {
+        "field_id": "fld6vVUHjW",
+        "type": 2,
+        "canonical_name": "Total Amount per House"
+      },
+      {
+        "field_id": "fldlR6Co0D",
+        "type": 2,
+        "canonical_name": "Negotiated / Final Amount (1)"
+      },
+      {
+        "field_id": "fldULftFbK",
+        "type": 3,
+        "canonical_name": "Awarded Bidder (1)"
+      },
+      {
+        "field_id": "fldy8IjROk",
+        "type": 2,
+        "canonical_name": "Total Amount per House (1)"
+      }
+    ],
+    "adu_contracts": [
+      {
+        "field_id": "fld1zpkFCn",
+        "type": 1,
+        "canonical_name": "Project"
+      },
+      {
+        "field_id": "fldpg1Ja3B",
+        "type": 3,
+        "canonical_name": "Trade/Materials Needed"
+      },
+      {
+        "field_id": "fldA43qbgj",
+        "type": 2,
+        "canonical_name": "Budget Amount"
+      },
+      {
+        "field_id": "fldcVLZmRW",
+        "type": 3,
+        "canonical_name": "Bidders Request"
+      },
+      {
+        "field_id": "fld3zecPcv",
+        "type": 2,
+        "canonical_name": "Bid Price"
+      },
+      {
+        "field_id": "fldlXAivSg",
+        "type": 7,
+        "canonical_name": "Awarded"
+      },
+      {
+        "field_id": "fldZuWuPAx",
+        "type": 3,
+        "canonical_name": "Awarded Bidder"
+      },
+      {
+        "field_id": "fldXhcKQIi",
+        "type": 3,
+        "canonical_name": "Construction Status"
+      }
+    ]
+  }
+}

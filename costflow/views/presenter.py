@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Set, Tuple
 
 from costflow.services.i18n import t as _ui_t
 from costflow.services.runtime_presentation import (
+    _door_only_name,
     contract_award_status_translation_key,
 )
 
@@ -237,6 +238,7 @@ def build_project_info_rows(db, *, presented_view: PresentedView | None = None) 
     for presented in view.rows:
         values = dict(presented.values)
         project_id = str(values.get("project_id") or presented.row_key or "")
+        parent_uid = str(values.get("explicit_parent_uid") or "").strip()
         row = GridRow(
             row_id=f"project-info-{project_id}",
             record_id=-1,
@@ -270,6 +272,7 @@ def build_project_info_rows(db, *, presented_view: PresentedView | None = None) 
                 "project_id": project_id,
                 "project_number": values.get("project_number") or "",
                 "project_name": values.get("project_name") or "",
+                "explicit_parent_uid": parent_uid,
                 "view_key": "project_info",
                 "lineage": lineage,
                 "hidden_columns": hidden_columns,
@@ -278,6 +281,57 @@ def build_project_info_rows(db, *, presented_view: PresentedView | None = None) 
         )
         row.cell_bold.update({"project_info_project_id", "project_info_project_name"})
         rows.append(row)
+    return apply_project_info_hierarchy(rows)
+
+
+def apply_project_info_hierarchy(rows: List[GridRow]) -> List[GridRow]:
+    """Arrange existing ProjectInfo rows without replacing identities or edit authority."""
+    if not any("explicit_parent_uid" in row.raw_cells for row in rows):
+        return rows
+    row_id_by_project = {
+        str(row.raw_cells.get("project_uid") or row.raw_cells.get("project_id")
+            or row.raw_cells.get("entity_id") or "").strip(): row.row_id
+        for row in rows
+    }
+    row_id_by_project.pop("", None)
+    row_by_id = {row.row_id: row for row in rows}
+    for row in rows:
+        parent_uid = str(row.raw_cells.get("explicit_parent_uid") or "").strip()
+        row.parent_row_key = row_id_by_project.get(parent_uid, "")
+        row.cost_code_level = 0
+    # Invalid source edges affect layout only. Keep every business row and its
+    # explicit source parent; never infer a parent from a name or project number.
+    checked: set[str] = set()
+    for row in rows:
+        path: list[str] = []
+        positions: dict[str, int] = {}
+        current = row.row_id
+        while current and current not in checked:
+            if current in positions:
+                for cyclic_id in path[positions[current]:]:
+                    row_by_id[cyclic_id].parent_row_key = ""
+                break
+            positions[current] = len(path)
+            path.append(current)
+            current = row_by_id[current].parent_row_key
+        checked.update(path)
+    if not any(row.parent_row_key for row in rows):
+        return rows
+
+    from costflow.services.grid_filter_sort import apply_header_state_to_hierarchy
+    from costflow.services.header_filter_spec import SORT_ASC
+
+    rows = apply_header_state_to_hierarchy(
+        rows,
+        {},
+        {"project_info_project_id": SORT_ASC, "project_info_project_name": SORT_ASC},
+    )
+    depths: dict[str, int] = {}
+    for row in rows:
+        # Master rows remain editable facts, including parents. The existing
+        # outline uses cost_code_level across master views; no totals are derived.
+        row.cost_code_level = depths.get(row.parent_row_key, 0) + 1
+        depths[row.row_id] = row.cost_code_level
     return rows
 
 
@@ -776,6 +830,9 @@ def build_contract_ledger_rows(
             first.tooltips["led_recognized_vendor"] = _tooltip(
                 "grid.tooltip.vendor.user_confirmed"
             )
+        elif recognized_vendor_state == "suggested":
+            first.cell_backgrounds["led_recognized_vendor"] = ui_colors.RECOGNITION_UNMATCHED
+            first.tooltips["led_recognized_vendor"] = _tooltip("grid.tooltip.vendor.suggested")
         elif recognized_vendor_state == "empty":
             first.cell_backgrounds["led_recognized_vendor"] = ui_colors.RECOGNITION_EMPTY
             first.tooltips["led_recognized_vendor"] = _tooltip(
@@ -1518,6 +1575,11 @@ def _populate(
                 grow.tooltips["recognized_cost_code"] = _tooltip(
                     "grid.tooltip.cost_code.user_confirmed"
                 )
+            elif (sr.recognized_cost_code_state or "") == "suggested":
+                grow.cell_backgrounds["recognized_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
+                grow.tooltips["recognized_cost_code"] = _tooltip(
+                    "grid.tooltip.cost_code.suggested"
+                )
         else:
             cells["recognized_cost_code"] = _display_cost_code_identity(sr.cost_code or "")
             grow.raw_cells["recognized_cost_code"] = sr.cost_code or ""
@@ -1566,6 +1628,9 @@ def _populate(
             grow.tooltips["recognized_project_name"] = _tooltip(
                 "grid.tooltip.project.user_confirmed"
             )
+        elif _pstate == "suggested" and not _door_only_name(sr.project_name):
+            grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_UNMATCHED
+            grow.tooltips["recognized_project_name"] = _tooltip("grid.tooltip.project.suggested")
         elif _proj_empty:
             grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_EMPTY
             grow.tooltips["recognized_project_name"] = _tooltip(
@@ -1581,6 +1646,8 @@ def _populate(
         _vname = str(_vd.get("recognized_vendor_name") or "").strip()
         _vstate = str(_vd.get("recognized_vendor_state") or "")
         _vid = str(_vd.get("recognized_vendor_id") or "").strip()
+        if not _vid and _vstate != "user":
+            _vname = ""
         if _vname:
             cells["recognized_vendor_name"] = _vname
         else:
@@ -1595,6 +1662,9 @@ def _populate(
             grow.tooltips["recognized_vendor_name"] = _tooltip(
                 "grid.tooltip.vendor.user_confirmed"
             )
+        elif _vstate == "suggested":
+            grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.RECOGNITION_UNMATCHED
+            grow.tooltips["recognized_vendor_name"] = _tooltip("grid.tooltip.vendor.suggested")
         elif _vendor_empty:
             grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.RECOGNITION_EMPTY
             grow.tooltips["recognized_vendor_name"] = _tooltip(

@@ -504,6 +504,19 @@ def postgres_dsn(request):
                 create table cloud_project_cost_overrides(org_id text,project_id text,field_key text,override_value text,default_value_at_edit text,reason text,created_at text,updated_at text,revision integer default 0,is_deleted integer default 0,deleted_at text,raw_json text,primary key(org_id,project_id,field_key));
                 create table cloud_custom_columns(org_id text,view_key text,column_key text,label text,value_type text,order_index integer,created_by text,is_fixed integer default 0,created_at text,updated_at text,revision integer default 0,is_deleted integer default 0,deleted_at text,raw_json text,primary key(org_id,view_key,column_key));
                 create table cloud_custom_cell_values(org_id text,view_key text,row_key text,column_key text,value text,created_at text,updated_at text,revision integer default 0,is_deleted integer default 0,deleted_at text,raw_json text,primary key(org_id,view_key,row_key,column_key));
+                -- Retained desktop ACL table; the legacy cutover must verify
+                -- that no old project grant is lost. Match the production shape
+                -- from admin_service/cloud_sync_user_data.sql in the admin fixture.
+                create table cloud_user_project_permissions(
+                    user_id text not null,org_id text not null,project_id text not null,
+                    can_view integer not null default 0,can_edit_profile integer not null default 0,
+                    can_edit_mapping integer not null default 0,can_import_budget integer not null default 0,
+                    can_edit_contracts integer not null default 0,
+                    can_generate_reports integer not null default 0,
+                    created_at text,updated_at text,revision integer not null default 1,
+                    is_deleted integer not null default 0,deleted_at text,raw_json text,
+                    primary key(user_id,org_id,project_id)
+                );
                 create table cloud_project_budget_versions(
                     org_id text not null, project_id text not null, version_id text not null,
                     imported_at text, imported_by text, budget_amount real, source_file_name text,
@@ -656,6 +669,14 @@ def postgres_dsn(request):
                     # otherwise a public policy can suppress the required RLS rule.
                     scoped_sql = scoped_sql.replace("schemaname='public'", f"schemaname='{schema}'")
                     conn.execute(scoped_sql)
+            # The current product read path uses this additive source-name
+            # catalog even when a test pins an older financial migration gate.
+            conn.execute(_schema_scoped_sql(
+                "business_api/sql/104_provisional_project_names.sql", schema,
+            ))
+            conn.execute(_schema_scoped_sql(
+                "business_api/sql/107_legacy_project_owners.sql", schema,
+            ))
             assert conn.execute("select exists(select 1 from pg_policies where schemaname=%s "
                                 "and tablename='business_contract_attribution_rows' "
                                 "and policyname='costflow_business_contract_attribution')", (schema,)).fetchone()[0]

@@ -132,7 +132,9 @@ def record_id_for_key(record_key: str) -> int:
 _RID_CACHE_ENABLED = os.environ.get("perf_record_id_cache", "1") != "0"
 
 
-@functools.lru_cache(maxsize=None)
+# A persistent nightly worker must not retain every historical/new key forever.
+# Eviction changes only recomputation cost; the deterministic ID is unchanged.
+@functools.lru_cache(maxsize=65536)
 def _record_id_for_key_cached(key: str) -> int:
     """已 strip 的非空 key → 稳定 id(record_id_for_key 的被缓存核心)。"""
     return int(hashlib.sha1(key.encode("utf-8")).hexdigest()[:16], 16) & 0x7FFFFFFFFFFFFFFF or 1

@@ -1876,23 +1876,38 @@ class CloudClient:
             if (user.get("user_id") != context.user_id or user.get("role") != context.role
                     or user.get("org_id") != context.org_id or tuple(user.get("project_ids", [])) != context.project_ids):
                 raise CloudSessionReadyError("Lark session scope changed", code="account_changed")
-            return {"active": True, "session_id": self.session_id(), **user, "needs_admin_mfa_enrollment": False}
+            return {"active": True, "session_id": self.session_id(), **user, "identity_provider": "lark", "needs_admin_mfa_enrollment": False}
         if context is None:
             raise CloudSessionReadyError(
                 "authentication is required before session registration",
                 code="session_not_ready",
             )
-        return self._admin_request(
+        request_session_id = self.session_id()
+        ready = self._admin_request(
             "POST",
             "/sessions/heartbeat",
             {
-                "session_id": self.session_id(),
+                "session_id": request_session_id,
                 "device_name": self.device_name(),
                 "machine_id": self.machine_id(),
                 "app_version": self.app_version(),
             },
             access_token=context.access_token,
         )
+        if ready.get("active") is True:
+            self._validate_session_scope(ready, auth_context=context)
+            # Older helpers acknowledge the scoped request without echoing its ID.
+            # Correlate only that successful request; never replace a conflicting echo.
+            if "session_id" in ready and (
+                type(ready["session_id"]) is not str
+                or ready["session_id"] != request_session_id
+            ):
+                raise CloudSessionReadyError(
+                    "server session identifier did not match the registered launch",
+                    code="session_scope_mismatch",
+                )
+            ready = {**ready, "session_id": request_session_id}
+        return ready
 
     def session_end(self) -> dict:
         """Drop this instance's session row (on logout / close)."""
@@ -1914,19 +1929,22 @@ class CloudClient:
             raise CloudSessionReadyError("Lark permissions are pending", code="lark_permissions_pending")
         api = build_business_api_client(self.db, lambda: token, actor_session_id_provider=lambda: session_id)
         user = api.auth_me()
-        if (user != claimed or not user.get("user_id") or user["user_id"] == "local"
+        display_keys = {"display_name", "department_names", "department_names_complete", "identity_provider", "avatar_url"}
+        if ({key: value for key, value in user.items() if key not in display_keys}
+                != {key: value for key, value in claimed.items() if key not in display_keys}
+                or not user.get("user_id") or user["user_id"] == "local"
                 or user.get("role") not in {"guest", "editor", "special_editor"} or not user.get("org_id")
                 or not isinstance(user.get("project_ids"), list)):
             raise CloudSessionReadyError("Lark identity proof changed", code="identity_incomplete")
         context = _AuthContext(access_token=token, refresh_token="", user_id=user["user_id"], email="",
-            username=str(user.get("display_name") or user["user_id"]), role=user["role"], org_id=user["org_id"],
+            username=str(user.get("display_name") or ""), role=user["role"], org_id=user["org_id"],
             project_ids=tuple(user["project_ids"]), force_password_change=False, password_policy_version="")
         with self._auth_lock:
             self._require_active_login_attempt(attempt_id)
             self._session_id = session_id
             self._costflow_verified_business_api_url = api._base_url
             self._publish_business_auth_context(context, attempt_id=attempt_id)
-        return {"active": True, "session_id": session_id, **user, "needs_admin_mfa_enrollment": False}
+        return {"active": True, "session_id": session_id, **user, "identity_provider": "lark", "needs_admin_mfa_enrollment": False}
 
     def admin_list_sessions(self) -> list[dict]:
         """List recent sessions with an online flag (admin only)."""

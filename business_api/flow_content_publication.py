@@ -194,6 +194,8 @@ async def load_flow_content_manifest(pool, *, user, scope_key, project_ids, sour
     async with pool.connection() as conn:
         async with conn.transaction():
             await conn.execute("set transaction isolation level repeatable read read only")
+            from .hot_read_snapshot import protect_hot_snapshot_async
+            await protect_hot_snapshot_async(conn)
             async with conn.cursor() as cur:
                 await cur.execute("select scope_identity,revision,event_sequence,manifest->>'root' as root,"
                     "snapshot_metadata,snapshot_metadata_hash,input_hash from business_flow_content_heads "

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from costflow.services.cost_code_utils import looks_like_cost_code, normalise_cost_code
+from costflow.services.cost_code_utils import looks_like_cost_code, source_cost_code_token
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +52,7 @@ def format_cost_code_display(
             raw_description = (
                 description_tokens[index] if index < len(description_tokens) else ""
             )
-            normalized = normalise_cost_code(raw_code)
+            normalized = source_cost_code_token(raw_code)
             code = (
                 normalized
                 if raw_description and looks_like_cost_code(normalized)
@@ -89,7 +89,7 @@ def _authoritative_mapped_identity(
 ) -> tuple[str, str]:
     """Resolve legacy/combined source text to one authoritative dictionary identity."""
 
-    normalized = normalise_cost_code(raw_code)
+    normalized = source_cost_code_token(raw_code) or raw_code
     matched_key = ""
     mapped_value: Any = None
     for candidate in dict.fromkeys((raw_code, normalized)):
@@ -102,7 +102,7 @@ def _authoritative_mapped_identity(
         # normalized numeric identity, never a translated description suffix.
         for candidate, value in descriptions_by_code.items():
             candidate_code = str(getattr(value, "code", "") or candidate).strip()
-            if normalise_cost_code(candidate_code) == normalized:
+            if (source_cost_code_token(candidate_code) or candidate_code) == normalized:
                 matched_key = str(candidate)
                 mapped_value = value
                 break
@@ -111,7 +111,7 @@ def _authoritative_mapped_identity(
         return raw_code, ""
 
     mapped_code = str(getattr(mapped_value, "code", "") or matched_key).strip()
-    authoritative_code = normalise_cost_code(mapped_code)
+    authoritative_code = source_cost_code_token(mapped_code) or mapped_code
     return (
         authoritative_code,
         _mapped_description(authoritative_code, mapped_value),

@@ -19,6 +19,7 @@ from __future__ import annotations
 import datetime as _dt
 import os
 import re
+from decimal import ROUND_HALF_UP, Decimal
 
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import coordinate_to_tuple
@@ -79,7 +80,9 @@ def _fmt_cell_value(v, number_format: str) -> str:
         if "%" in nf:
             return f"{v * 100:g}%"
         money = "$" if ("$" in nf or "¥" in nf or "USD" in nf.upper()) else ""
-        body = f"{int(v):,}" if float(v).is_integer() else f"{v:,.2f}"
+        # Match decimal spreadsheet currency display, rather than binary float
+        # tie rounding (e.g. 12.345 -> 12.35). Both acquisition paths use this.
+        body = f"{int(v):,}" if float(v).is_integer() else f"{Decimal(str(v)).quantize(Decimal('.01'), rounding=ROUND_HALF_UP):,.2f}"
         return money + body
     if isinstance(v, (_dt.datetime, _dt.date)):
         return v.strftime("%Y-%m-%d")
@@ -367,17 +370,85 @@ def _plain_grid(values: list[list[str]]) -> dict:
     }
 
 
+def _source_code_runs_value(runs) -> tuple[str, str] | None:
+    """Decode bounded source text and strike flags without choosing a cost code.
+
+    Keep cancelled text for audit. In particular, do not regex-truncate the raw
+    concatenation: ``...00`` + struck ``27`` + active ``28`` is code 0028.
+    """
+    if not isinstance(runs, list) or not 1 <= len(runs) <= 128:
+        return None
+    if any(not isinstance(part, dict) or set(part) != {"text", "strike_through"}
+           or not isinstance(part["text"], str) or type(part["strike_through"]) is not bool
+           for part in runs):
+        return None
+    raw = "".join(part["text"] for part in runs)
+    if len(raw.encode("utf-8")) > 4096:
+        return None
+    active = "".join(part["text"] for part in runs if not part["strike_through"]).strip()
+    return raw, active
+
+
+def _normalize_source_code_grid(grid: dict, label_map: dict, header_row: int, summary_row: int) -> dict:
+    """Apply Excel/API source formatting once, without undoing later cell edits."""
+    code_column = field_index_map(label_map).get("cost_code")
+    runs_by_cell = grid.get("source_code_runs") or {}
+    if code_column is None or not isinstance(runs_by_cell, dict):
+        return grid
+    values = grid.get("values") or []
+    normalized = None
+    end = summary_row if summary_row >= header_row else len(values) - 1
+    for r, row in enumerate(values):
+        if not header_row <= r <= end or f"{r},{code_column}" not in runs_by_cell or code_column >= len(row):
+            continue
+        pair = _source_code_runs_value(runs_by_cell[f"{r},{code_column}"])
+        if pair is None:
+            raise ValueError("budget_source_code_runs_unqualified")
+        raw, active = pair
+        # The snapshot can carry original runs after a user changes the code.
+        # Only the untouched original concatenation is acquisition metadata.
+        if row[code_column] != raw:
+            continue
+        if not re.fullmatch(r"\d{2}-\d{2}-\d{4}", active):
+            raise ValueError("budget_source_code_runs_unqualified")
+        if raw != active:
+            if normalized is None:
+                normalized = [list(cells) for cells in values]
+            normalized[r][code_column] = active
+    return {**grid, "values": normalized} if normalized is not None else grid
+
+
 def _grid_from_worksheet(ws_form, calc: _SheetFormulaCalc) -> dict:
+    from openpyxl.cell.rich_text import CellRichText, TextBlock
+
     n_rows = ws_form.max_row or 0
     n_cols = ws_form.max_column or 0
     values = [["" for _ in range(n_cols)] for _ in range(n_rows)]
     styles: dict = {}
+    code_runs = {}
+    source_formulas = {}
+    formula_bytes = 0
     for row in ws_form.iter_rows(min_row=1, max_row=n_rows, max_col=n_cols):
         for cell in row:
             r, c = cell.row - 1, cell.column - 1
             if r < 0 or c < 0:
                 continue
             values[r][c] = _fmt_cell_value(calc.value(cell.row, cell.column), cell.number_format)
+            if cell.data_type == "f" and isinstance(cell.value, str) and source_formulas is not None:
+                formula_bytes += len(cell.value.encode("utf-8"))
+                if formula_bytes <= 2 * 1024 * 1024 and len(cell.value) <= 16_384:
+                    source_formulas[f"{r},{c}"] = cell.value
+                else:
+                    # An oversized formula set cannot serve as qualification
+                    # evidence. Keep the evaluated grid and existing behavior.
+                    source_formulas = None
+            if isinstance(cell.value, CellRichText):
+                runs = []
+                for part in cell.value:
+                    struck = part.font.strike if isinstance(part, TextBlock) else None
+                    runs.append({"text": part.text if isinstance(part, TextBlock) else str(part),
+                                 "strike_through": bool(cell.font.strike if struck is None else struck)})
+                code_runs[f"{r},{c}"] = runs
             st = _cell_style(cell)
             if st:
                 styles[f"{r},{c}"] = st
@@ -398,6 +469,8 @@ def _grid_from_worksheet(ws_form, calc: _SheetFormulaCalc) -> dict:
         "values": values, "styles": styles, "merges": merges, "col_widths": col_widths,
         "freeze_row": fr, "freeze_col": fc, "outline": outline, "recog_merges": [],
         "n_rows": n_rows, "n_cols": n_cols,
+        **({"source_code_runs": code_runs} if code_runs else {}),
+        **({"source_formulas": source_formulas} if source_formulas else {}),
     }
 
 
@@ -450,8 +523,8 @@ def read_styled_sheets(path, *, with_styles: bool = True, only_sheets=None) -> t
     try:
         from openpyxl import load_workbook
 
-        wb_data = load_workbook(path, data_only=True)
-        wb_form = load_workbook(path, data_only=False) if with_styles else None
+        wb_data = load_workbook(path, data_only=True, rich_text=True)
+        wb_form = load_workbook(path, data_only=False, rich_text=True) if with_styles else None
     except Exception as exc:
         return [], [f"无法打开 Excel: {exc}"]
     out = []
@@ -703,7 +776,7 @@ def recompute_recognition(
     desc_i = f2i.get("description")
     summary_idx = int(summary_row_index) if summary_row_index is not None else -1
     prior = prior or {}
-    footer_roles = budget_footer_row_roles(values, f2i, data_start, summary_idx)
+    footer_roles = budget_footer_row_roles(values, f2i, data_start, summary_idx, (grid or {}).get("source_formulas"))
     recognized: dict[str, dict] = {}
     recog_merges: list[list[int]] = []
     cur: dict | None = None
@@ -720,8 +793,14 @@ def recompute_recognition(
         cur, group_start, group_end = None, None, None
 
     for r in range(data_start, n_rows):
-        if r == summary_idx:
+        if summary_idx >= data_start and r >= summary_idx:
             _flush()
+            # Keep an explicit historical manual decision for display/history,
+            # but never infer new Cost Codes in notes or mapping rows after the
+            # qualified terminal total. All acquisition channels share this.
+            prev = prior.get(str(r)) or {}
+            if prev.get("override"):
+                recognized[str(r)] = dict(prev)
             continue
         row = values[r]
         has_content = any(str(x).strip() for x in row)
@@ -802,16 +881,17 @@ def build_version_payload(
                 scan = {**scan, "grid": full, "values_only": False}
         except Exception:
             pass
-    grid = scan.get("grid") or _plain_grid([])
-    values = grid.get("values") or []
     header_row = int(scan.get("header_row_number") or 1)
     label_map = scan.get("column_label_map") or {}
+    grid = scan.get("grid") or _plain_grid([])
+    values = grid.get("values") or []
     amt_i = field_index_map(label_map).get("budget")
     summary_idx = auto_summary_row(values, amt_i, header_row)
     if validated_summary_row is not None:
         if type(validated_summary_row) is not int or not header_row <= validated_summary_row < len(values):
             raise ValueError("validated_budget_summary_invalid")
         summary_idx = validated_summary_row
+    grid = _normalize_source_code_grid(grid, label_map, header_row, summary_idx)
 
     recognized, recog_merges = recompute_recognition(
         grid, label_map, header_row, summary_idx, index
@@ -833,6 +913,55 @@ def build_version_payload(
     }
 
 
+def _provider_budget_text(value: list) -> str:
+    """Decode known Sheets display text, never attachment or mention identities."""
+    if len(value) > 128:
+        raise ValueError("provider_budget_cell_unreadable")
+    allowed = {
+        "text": {"type", "text", "cellPosition", "segmentStyle"},
+        "url": {"type", "text", "texts", "link", "cellPosition", "segmentStyle"},
+        "mention": {"type", "text", "link", "token", "mentionType", "mentionNotify", "cellPosition", "segmentStyle", "category", "en_name", "name", "not_notify"},
+        "attachment": {"type", "text", "fileToken", "mimeType", "size"},
+    }
+    required = {"text": {"type", "text"}, "url": {"type", "text", "link"},
+                "mention": {"type", "text", "link", "token", "mentionType", "mentionNotify"},
+                "attachment": {"type", "text", "fileToken", "mimeType", "size"}}
+    for part in value:
+        if not isinstance(part, dict) or not isinstance(part.get("type"), str):
+            raise ValueError("provider_budget_cell_unreadable")
+        kind = part["type"]
+        if kind not in allowed or not required[kind] <= set(part) <= allowed[kind] or not isinstance(part.get("text"), str):
+            raise ValueError("provider_budget_cell_unreadable")
+        if any(not isinstance(part[key], str) for key in ("link", "token", "fileToken", "mimeType", "category", "en_name", "name") if key in part):
+            raise ValueError("provider_budget_cell_unreadable")
+        if "segmentStyle" in part and not isinstance(part["segmentStyle"], dict):
+            raise ValueError("provider_budget_cell_unreadable")
+        if "texts" in part and (not isinstance(part["texts"], list) or len(part["texts"]) > 128):
+            raise ValueError("provider_budget_cell_unreadable")
+        if kind == "mention" and (type(part["mentionType"]) is not int or type(part["mentionNotify"]) is not bool):
+            raise ValueError("provider_budget_cell_unreadable")
+        if "not_notify" in part and type(part["not_notify"]) is not bool:
+            raise ValueError("provider_budget_cell_unreadable")
+        if kind == "attachment" and (type(part["size"]) is not int or not 0 <= part["size"] < 2**63):
+            raise ValueError("provider_budget_cell_unreadable")
+    return "".join(part["text"] for part in value)
+
+
+def _provider_budget_display(value) -> str:
+    """Known nonfinancial display values only; image metadata stays with caller."""
+    if isinstance(value, list):
+        return _provider_budget_text(value)
+    if (
+        isinstance(value, dict)
+        and set(value) == {"type", "text", "fileToken", "link", "height", "width"}
+        and value["type"] == "embed-image"
+        and all(isinstance(value[k], str) for k in ("text", "fileToken", "link"))
+        and all(type(value[k]) in (int, float) and 0 <= value[k] < 1_000_000 for k in ("height", "width"))
+    ):
+        return value["text"]  # No image retrieval, token or URL in business grid.
+    raise ValueError("provider_budget_cell_unreadable")
+
+
 def build_provider_budget_payload(
     rows: list[list],
     *,
@@ -844,6 +973,7 @@ def build_provider_budget_payload(
     index: CostCodeIndex,
     currency: str,
     merges: list[list[int]] | None = None,
+    amount_formulas: list | None = None,
     source_file_name: str = "",
     source_sheet_name: str = "",
 ) -> dict:
@@ -878,21 +1008,90 @@ def build_provider_budget_payload(
     amount_column = indexes["budget"]
     summary = rows[summary_row_index]
     raw_summary = summary[amount_column] if amount_column < len(summary) else None
-    if money_cell({"amount": raw_summary}, "amount", currency=currency).presence != "value":
+    source_total = money_cell({"amount": raw_summary}, "amount", currency=currency)
+    if source_total.presence != "value":
         raise ValueError("provider_budget_summary_missing")
-    for row in rows[header_row_number : summary_row_index + 1]:
-        raw = row[amount_column] if amount_column < len(row) else None
-        if money_cell({"amount": raw}, "amount", currency=currency).presence == "unreadable":
-            raise ValueError("provider_budget_amount_unreadable")
     byte_count = 0
-    for row in rows:
-        for value in row:
-            if value is not None and not isinstance(value, (str, int, float)):
-                raise ValueError("provider_budget_cell_unreadable")
+    protected_columns = {int(column) for column, field in column_label_map.items()
+                         if field in {"cost_code", "budget", "quantity", "unit", "unit_price"}}
+    normalized = []
+    code_runs = {}
+    for row_number, row in enumerate(rows):
+        normalized_row = []
+        for column, value in enumerate(row):
             byte_count += len(str(value).encode("utf-8"))
             if byte_count > 8 * 1024**2:
                 raise ValueError("provider_budget_grid_byte_bound")
-    grid = _plain_grid([[_fmt_cell_value(value, "") for value in row] for row in rows])
+            if isinstance(value, list) and header_row_number <= row_number <= summary_row_index and column == indexes["cost_code"]:
+                raw = _provider_budget_text(value)
+                if any(part["type"] != "text" or type(part.get("segmentStyle", {}).get("strikeThrough", False)) is not bool
+                       for part in value):
+                    raise ValueError("provider_budget_cell_unreadable")
+                runs = [{"text": part["text"], "strike_through": part.get("segmentStyle", {}).get("strikeThrough", False)}
+                        for part in value]
+                pair = _source_code_runs_value(runs)
+                if pair is None or not re.fullmatch(r"\d{2}-\d{2}-\d{4}", pair[1]):
+                    raise ValueError("provider_budget_cell_unreadable")
+                code_runs[f"{row_number},{column}"] = runs
+                value = raw
+            elif isinstance(value, (dict, list)) and (not header_row_number <= row_number <= summary_row_index or column not in protected_columns):
+                value = _provider_budget_display(value)
+            if value is not None and not isinstance(value, (str, int, float)):
+                raise ValueError("provider_budget_cell_unreadable")
+            normalized_row.append(_fmt_cell_value(value, ""))
+        normalized.append(normalized_row)
+    grid = _plain_grid(normalized)
+    if amount_formulas is not None:
+        if not isinstance(amount_formulas, list) or len(amount_formulas) != len(rows):
+            raise ValueError("provider_budget_formula_range_incomplete")
+        source_formulas = {}
+        formula_bytes = 0
+        for row_number, item in enumerate(amount_formulas):
+            if isinstance(item, list) and len(item) > 1:
+                raise ValueError("provider_budget_formula_unreadable")
+            formula = (item[0] if item else None) if isinstance(item, list) else item
+            if formula in (None, ""):
+                continue
+            # Formula-rendered API ranges return ordinary entered numbers and
+            # labels in nonformula cells. Only actual expressions are evidence.
+            if type(formula) in (int, float) or (isinstance(formula, str) and not formula.startswith("=")):
+                continue
+            if not isinstance(formula, str):
+                raise ValueError("provider_budget_formula_unreadable")
+            formula_bytes += len(formula.encode("utf-8"))
+            if len(formula) > 16_384 or formula_bytes > 2 * 1024 * 1024:
+                raise ValueError("provider_budget_formula_byte_bound")
+            source_formulas[f"{row_number},{amount_column}"] = formula
+        grid["source_formulas"] = source_formulas
+    if code_runs:
+        grid["source_code_runs"] = code_runs
+    grid = _normalize_source_code_grid(grid, column_label_map, header_row_number, summary_row_index)
+    roles = budget_footer_row_roles(grid["values"], indexes, header_row_number, summary_row_index, grid.get("source_formulas"))
+    for row_index in range(header_row_number, summary_row_index + 1):
+        row = rows[row_index]
+        raw = row[amount_column] if amount_column < len(row) else None
+        code_column = indexes["cost_code"]
+        code = row[code_column] if code_column < len(row) else None
+        no_code = code is None or isinstance(code, str) and not code.strip()
+        # The SFH template displays its formula legend inside the amount
+        # column immediately below the header. It has no cost code and is not
+        # a financial item; retain the source text in the snapshot.
+        header_legend = (no_code and row_index <= header_row_number + 3
+                         and raw == "(a=1+2+3)")
+        # A labelled comparison is a check result, never a monetary amount.
+        # Do not coerce True/False to 1/0, even though bool subclasses int.
+        check_labels = {"difference between budget vs expense",
+                        "summary-cost code comparison(0=match)"}
+        labelled_check = (no_code and type(raw) is bool and any(
+            isinstance(value, str) and " ".join(value.casefold().split()) in check_labels
+            for value in row if value is not raw
+        ))
+        # A qualified terminal comparison can contain a boolean or error text.
+        # Preserve it as a check result, never reinterpret it as budget money.
+        if (not header_legend and not labelled_check
+                and roles.get(row_index) != "project_check"
+                and money_cell({"amount": raw}, "amount", currency=currency).presence == "unreadable"):
+            raise ValueError("provider_budget_amount_unreadable")
     for merged in merges or []:
         if (
             len(merged) != 4
@@ -902,7 +1101,7 @@ def build_provider_budget_payload(
         ):
             raise ValueError("provider_budget_merge_bounds")
     grid["merges"] = [list(merged) for merged in merges or []]
-    return build_version_payload(
+    payload = build_version_payload(
         {
             "grid": grid,
             "values_only": False,
@@ -918,3 +1117,8 @@ def build_provider_budget_payload(
         imported_by="api",
         validated_summary_row=summary_row_index,
     )
+    # The shared display grid rounds numeric cells to cents. The API footer is
+    # authoritative at its source precision; never turn a display rounding
+    # difference into a financial qualification failure or alter the raw grid.
+    payload["budget_amount"] = float(source_total.amount)
+    return payload
