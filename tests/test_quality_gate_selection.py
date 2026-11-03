@@ -127,3 +127,46 @@ def test_standard_name_scope_rejects_disappeared_required_cases(tmp_path, monkey
     )
     with pytest.raises(lanes.LaneConfigurationError, match="disappeared"):
         lanes.collect_scope(tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "names,selected,lane,failures,errors,skipped,process_exit,ready,status",
+    [
+        (["test_real"], ["test_real"], "a", 0, 0, 0, 0, True, "executed"),
+        ([], [], "a", 0, 0, 0, 0, False, "scope_execution_mismatch"),
+        ([], ["test_real"], "a", 0, 0, 0, 0, False, "scope_execution_mismatch"),
+        (["test_real", "test_extra"], ["test_real"], "a", 0, 0, 0, 0, False, "scope_execution_mismatch"),
+        (["test_real", "test_real"], ["test_real"], "a", 0, 0, 0, 0, False, "scope_execution_mismatch"),
+        (["test_real"], ["test_real", "test_real"], "a", 0, 0, 0, 0, False, "scope_execution_mismatch"),
+        (["test_a", "test_b", "test_c", "test_d", "test_e"],
+         ["test_a", "test_b", "test_c", "test_d", "test_e"],
+         "a", 0, 0, 0, 0, False, "scope_execution_mismatch"),
+        (["test_real"], ["test_real"], "a", 1, 0, 0, 0, False, "test_failure"),
+        (["test_real"], ["test_real"], "a", 0, 1, 0, 0, False, "test_failure"),
+        (["test_real"], ["test_real"], "c", 0, 0, 1, 0, False, "explicit_dsn_skip_forbidden"),
+        (["test_real"], ["test_real"], "a", 0, 0, 0, 2, False, "test_failure"),
+    ],
+)
+def test_scope_counts_items_separately_from_subtests(
+        tmp_path, monkeypatch, names, selected, lane, failures, errors, skipped,
+        process_exit, ready, status):
+    def run(command, repo):
+        path = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("--junit-xml=")))
+        child = "<failure/>" if failures else "<error/>" if errors else "<skipped/>" if skipped else ""
+        cases = "".join(f'<testcase classname="tests.test_required" name="{name}">{child}</testcase>'
+                        for name in names)
+        # pytest-subtests adds passed subtests to this aggregate, not testcase nodes.
+        path.write_text(f'<testsuite tests="4" failures="{failures}" errors="{errors}" '
+                        f'skipped="{skipped}">{cases}</testsuite>', encoding="utf-8")
+        return subprocess.CompletedProcess(command, process_exit, "1 passed, 3 subtests passed\n", "")
+
+    stream = SimpleNamespace(reconfigure=lambda **kwargs: None, write=lambda value: None)
+    monkeypatch.setattr(lanes, "sys", SimpleNamespace(executable=sys.executable, stdout=stream, stderr=stream))
+    monkeypatch.setattr(lanes, "_run_captured", run)
+    result = lanes._run_lane(tmp_path, tmp_path, lane, postgres_mode="explicit_dsn",
+                             selected_nodes=[f"tests/test_required.py::{name}" for name in selected])
+    assert (result["ready"], result["status"]) == (ready, status)
+    if ready:
+        assert result["counts"]["tests"] == 4
+        assert result["test_item_count"] == 1
+    assert result["execution_exit_code"] == process_exit

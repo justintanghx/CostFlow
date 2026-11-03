@@ -404,6 +404,26 @@ def _junit_counts(path: Path) -> dict[str, int]:
     }
 
 
+def _junit_scope(
+    path: Path, selected_nodes: list[str] | None, counts: dict[str, int] | None
+) -> tuple[bool, int]:
+    """Check item coverage; suite totals may also count passed subtests."""
+    nodes = []
+    for case in ET.parse(path).getroot().iter("testcase"):
+        parts = case.get("classname", "").removeprefix("tests.").split(".")
+        module = "tests/" + parts[0] + ".py"
+        nodes.append(module + "::" + "::".join(parts[1:] + [case.get("name", "")]))
+    matches = selected_nodes is None or (
+        bool(selected_nodes)
+        and counts is not None
+        and set(nodes) == set(selected_nodes)
+        and len(nodes) == len(selected_nodes)
+        and len(set(nodes)) == len(nodes)
+        and counts["tests"] >= len(nodes)
+    )
+    return matches, len(nodes)
+
+
 def _write_json(path: Path, payload: Any) -> None:
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -601,32 +621,28 @@ def _run_lane(
     sys.stderr.reconfigure(errors="replace")
     sys.stdout.write(stdout_text)
     sys.stderr.write(stderr_text)
+    execution_exit_code = exit_code
     counts = _junit_counts(junit) if junit.is_file() else None
+    scope_matches, test_item_count = (
+        _junit_scope(junit, selected_nodes, counts) if junit.is_file() else (False, None)
+    )
     ready, status = _lane_status(
         lane,
         exit_code=exit_code,
         counts=counts,
         postgres_mode=postgres_mode,
     )
-    if selected_nodes is not None and junit.is_file():
-        actual_nodes = set()
-        for case in ET.parse(junit).getroot().iter("testcase"):
-            parts = case.get("classname", "").removeprefix("tests.").split(".")
-            module = "tests/" + parts[0] + ".py"
-            actual_nodes.add(module + "::" + "::".join(parts[1:] + [case.get("name", "")]))
-        if (
-            actual_nodes != set(selected_nodes)
-            or counts is None
-            or counts["tests"] != len(selected_nodes)
-        ):
-            ready, status = False, "scope_execution_mismatch"
-            exit_code = exit_code or 1
+    if selected_nodes is not None and junit.is_file() and not scope_matches:
+        ready, status = False, "scope_execution_mismatch"
+        exit_code = exit_code or 1
     return {
         "lane": lane.upper(),
         "commands": commands,
         "shards": shards,
         "exit_code": exit_code,
+        "execution_exit_code": execution_exit_code,
         "counts": counts,
+        "test_item_count": test_item_count,
         "status": status,
         "ready": ready,
         "junit": str(junit.resolve()) if junit.is_file() else "",
