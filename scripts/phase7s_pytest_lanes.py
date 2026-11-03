@@ -157,6 +157,10 @@ STANDARD_NAME_MODULES = (
 )
 STANDARD_NAME_UNRESOLVED_CASES = (
     "tests/test_cost_code_recognition.py::CostCodeBudgetFromWorkbookTest::test_header_budget_sums_workbook_rows",
+    # Exact required cases outside whole selected modules: the changed HTTP
+    # error lifecycle must retain redaction and both protocol header contracts.
+    "tests/test_business_api_contracts.py::test_business_api_unhandled_errors_use_uniform_redacted_response[1.1]",
+    "tests/test_business_api_contracts.py::test_business_api_unhandled_errors_use_uniform_redacted_response[2]",
 )
 
 VALIDATION_SCOPES = ("full", "standard-names")

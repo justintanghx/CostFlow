@@ -71,6 +71,10 @@ def test_candidate_gate_requires_both_postgres_bindings(runtime, admin):
 
 
 def test_standard_name_scope_retains_shared_and_unresolved_cases():
+    for protocol in ("1.1", "2"):
+        assert lanes.scope_selects(
+            "tests/test_business_api_contracts.py::"
+            f"test_business_api_unhandled_errors_use_uniform_redacted_response[{protocol}]")
     assert lanes.scope_selects("tests/test_nav_scope.py::test_any")
     assert lanes.scope_selects("tests/test_pending_cost_edit.py::test_any")
     assert lanes.scope_selects(
