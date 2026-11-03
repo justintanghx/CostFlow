@@ -173,6 +173,60 @@ def test_supplemental_names_do_not_override_standard_supplier_candidates():
         assert rows == before  # Index selection never edits the retained master records.
 
 
+def test_standard_preference_does_not_match_inside_an_unrelated_word():
+    from costflow.services.supplier_identity import supplier_resolver
+
+    rows = [{"vendor_id": "standard", "vendor_name": "Example Lumber"},
+            {"vendor_id": "retained-an", "vendor_name": "An", "is_supplemental": True},
+            {"vendor_id": "retained-tri", "vendor_name": "Tri", "is_supplemental": True}]
+    resolver = supplier_resolver(rows, prefer_standard=True)
+    for name in ("Airport Appliance", "Arias Electric Inc."):
+        assert resolver.resolve(name).vendor_id not in {"retained-an", "retained-tri"}
+    assert resolver.resolve("An").vendor_id == "retained-an"
+
+
+def test_standard_preference_compares_contains_with_specific_profile():
+    from costflow.services.supplier_identity import supplier_resolver
+
+    rows = [{"vendor_id": "broad", "vendor_name": "Example"},
+            {"vendor_id": "specific", "vendor_name": "Example Business Prime"},
+            {"vendor_id": "supplement", "vendor_name": "Example Prime", "is_supplemental": True}]
+    assert supplier_resolver(rows, prefer_standard=True).resolve("Example Prime").vendor_id == "specific"
+    assert supplier_resolver(rows).resolve("Example Prime").vendor_id == "supplement"
+
+
+def test_strict_contains_and_legacy_identity_do_not_share_cached_results():
+    vendors = [Vendor(vendor_id="retained", name="An")]
+    legacy = VendorResolver(VendorIndex(vendors))
+    strict = VendorResolver(VendorIndex(vendors, strict_contains=True))
+    assert legacy.resolve("Airport Appliance").vendor_id == "retained"
+    assert strict.resolve("Airport Appliance").vendor_id == ""
+    assert legacy.resolve("Airport Appliance").vendor_id == "retained"
+
+
+def test_standard_suggestion_does_not_fall_through_to_another_supplement():
+    from costflow.services.supplier_identity import supplier_resolver
+
+    rows = [{"vendor_id": "standard", "vendor_name": "Juan Carlos Alcaje Miralles"},
+            {"vendor_id": "original", "vendor_name": "Juan Carlos Alcanje", "is_supplemental": True},
+            {"vendor_id": "other", "vendor_name": "Juan Carlos Alcanje Team Member", "is_supplemental": True}]
+    result = supplier_resolver(rows, prefer_standard=True).resolve("Juan Carlos Alcanje")
+    assert (result.state, result.method, result.vendor_id) == ("suggested", "fuzzy_token", "")
+    assert supplier_resolver(rows).resolve("Juan Carlos Alcanje").vendor_id == "original"
+
+
+def test_standard_priority_does_not_assign_from_initials_or_spelling_score_alone():
+    from costflow.services.supplier_identity import supplier_resolver
+
+    for raw, standard in [("n", "NORTHBITS INC"), ("HVAC Example", "HE Inc"), ("Dan Example", "Dang Example")]:
+        rows = [{"vendor_id": "standard", "vendor_name": standard},
+                {"vendor_id": "original", "vendor_name": raw, "is_supplemental": True}]
+        result = supplier_resolver(rows, prefer_standard=True).resolve(raw)
+        assert result.vendor_id == ""
+        assert result.state == "suggested"
+        assert supplier_resolver(rows).resolve(raw).vendor_id == "original"
+
+
 def test_unrelated_supplement_and_retained_rename_alias_still_resolve():
     from costflow.services.supplier_identity import supplier_resolver
 

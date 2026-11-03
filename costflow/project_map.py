@@ -817,7 +817,8 @@ def _vendor_profile(name: str) -> dict:
 
 
 class VendorIndex:
-    def __init__(self, vendors: Sequence[Vendor]):
+    def __init__(self, vendors: Sequence[Vendor], *, strict_contains: bool = False):
+        self.strict_contains = strict_contains
         self.all: List[Vendor] = list(vendors)
         self.by_id: Dict[str, Vendor] = {v.vendor_id.upper(): v for v in self.all if v.vendor_id}
         self.by_number: Dict[str, Vendor] = {
@@ -847,7 +848,14 @@ class VendorIndex:
             for v in self.all
             if folded and (folded in v.name.casefold() or v.name.casefold() in folded)
         ]
-        if len(substring_hits) == 1:
+        if self.strict_contains:
+            # A short retained name such as "An" is not part of "Appliance".
+            # Recognition opts in; master-import identity keeps its old index.
+            substring_hits = [v for v in substring_hits if v.name and (
+                re.search(r"(?<!\w)" + re.escape(folded) + r"(?!\w)", v.name.casefold())
+                or re.search(r"(?<!\w)" + re.escape(v.name.casefold()) + r"(?!\w)", folded)
+            )]
+        if len(substring_hits) == 1 and not self.strict_contains:
             return self._wrap(raw, substring_hits[0], "contains", 0.92, "confirmed")
         profile = _vendor_profile(raw)
         scored: List[Tuple[float, Vendor, str]] = []
@@ -856,6 +864,19 @@ class VendorIndex:
             if score >= 0.86:
                 scored.append((score, vendor, method))
         scored.sort(key=lambda item: item[0], reverse=True)
+        if self.strict_contains and len(substring_hits) == 1:
+            hit = substring_hits[0]
+            # Compare a containing name with the other existing profile
+            # candidates before accepting it. A broader name must not mask a
+            # stronger specific name, or bypass the normal ambiguity margin.
+            scored = [(max(score, 0.92) if v.vendor_id == hit.vendor_id else score, v, method)
+                      for score, v, method in scored]
+            if not any(v.vendor_id == hit.vendor_id for _, v, _ in scored):
+                scored.append((0.92, hit, "contains"))
+            scored.sort(key=lambda item: item[0], reverse=True)
+            separated = len(scored) < 2 or scored[0][0] - scored[1][0] >= 0.04
+            if separated and scored[0][1].vendor_id == hit.vendor_id:
+                return self._wrap(raw, hit, "contains", 0.92, "confirmed")
         if not scored:
             return VendorResolution(raw_name=raw, state="unmatched")
         if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.04:
@@ -956,6 +977,7 @@ def _shared_vendor_resolve_memo(index, aliases, fuzzy_block_tokens) -> "Dict[str
                 ),
                 tuple(sorted((aliases or {}).items())),
                 tuple(sorted(fuzzy_block_tokens or ())),
+                bool(getattr(index, "strict_contains", False)),
             )
         )
         fp = hashlib.sha1(sig.encode("utf-8")).hexdigest()
@@ -979,9 +1001,11 @@ class VendorResolver:
         aliases: Optional[Dict[str, str]] = None,
         fuzzy_block_tokens: Optional[set] = None,
         unconfirmed_names: set[str] | None = None,
+        standard_resolver: VendorResolver | None = None,
     ):
         self.index = index or VendorIndex([])
         self._unconfirmed_names = {str(name).strip().casefold() for name in (unconfirmed_names or ())}
+        self._standard_resolver = standard_resolver
         self.aliases = {
             str(k or "").strip().casefold(): str(v or "").strip()
             for k, v in (aliases or {}).items()
@@ -1001,12 +1025,29 @@ class VendorResolver:
         """raw 名(已 casefold)含任一排除标记 token → 不接受模糊命中。"""
         return any(tok in key for tok in self.fuzzy_block_tokens)
 
+    def _effective_resolution(self, result: VendorResolution, key: str) -> VendorResolution:
+        # Recognition must not reassign an existing supplier from a spelling
+        # score or initials alone (for example, "n" versus "NEOBITS INC").
+        # Default/master-import resolution and explicit aliases are unchanged.
+        if self.index.strict_contains and result.state == "confirmed" and result.method in {"fuzzy", "acronym"}:
+            return replace(result, state="suggested", vendor_id="")
+        if key in self._unconfirmed_names and result.state != "confirmed":
+            return replace(result, vendor_id="")
+        return result
+
     def resolve(self, raw_name: str) -> VendorResolution:
         raw = str(raw_name or "").strip()
         key = raw.casefold()
+        if self._standard_resolver is not None:
+            standard = self._standard_resolver.resolve(raw)
+            if standard.state != "unmatched":
+                # A suggestion/ambiguity cannot fall through into a different
+                # supplemental identity. Keep the complete original fallback
+                # index for names with no standard candidate.
+                return standard if standard.state == "confirmed" else replace(standard, vendor_id="")
         if key in self._cache:
             cached = self._cache[key]
-            return replace(cached, vendor_id="") if key in self._unconfirmed_names and cached.state != "confirmed" else cached
+            return self._effective_resolution(cached, key)
         alias = self.aliases.get(key)
         if alias:
             vendor = self.index.by_id.get(alias.upper())
@@ -1021,7 +1062,7 @@ class VendorResolver:
         self._cache[key] = res
         # Retain the candidate name/method/score for review, without giving a
         # suggestion an effective owner. Never alter the shared raw memo.
-        return replace(res, vendor_id="") if key in self._unconfirmed_names and res.state != "confirmed" else res
+        return self._effective_resolution(res, key)
 
 
 # ---------------------------------------------------------------------------

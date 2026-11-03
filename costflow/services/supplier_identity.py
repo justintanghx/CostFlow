@@ -12,22 +12,9 @@ def supplier_spelling_key(name):
 def supplier_resolver(rows, *, prefer_standard=False):
     rows = list(rows)
     standard_rows = [row for row in rows if not row.get("is_supplemental")]
-    unconfirmed_names = set()
+    standard_resolver = None
     if prefer_standard and standard_rows and len(standard_rows) < len(rows):
-        standard_resolver = supplier_resolver(standard_rows)
-        # An automatically supplemented spelling is not evidence against a
-        # standard match, suggestion or ambiguity. Retain unrelated supplements
-        # and their rename aliases; this only selects the recognition index.
-        retained = []
-        for row in rows:
-            name = row.get("vendor_name") or ""
-            if row.get("is_supplemental") and standard_resolver.resolve(name).state != "unmatched":
-                for label in [name] + list(row.get("recognition_aliases") or ()):
-                    if standard_resolver.resolve(label).state in {"suggested", "ambiguous"}:
-                        unconfirmed_names.add(str(label).strip().casefold())
-            else:
-                retained.append(row)
-        rows = retained
+        standard_resolver = supplier_resolver(standard_rows, prefer_standard=True)
     names = defaultdict(set)
     aliases = defaultdict(set)
     vendors = []
@@ -43,4 +30,5 @@ def supplier_resolver(rows, *, prefer_standard=False):
                 aliases[key].add(identity)
     unique = {key: next(iter(ids)) for key, ids in aliases.items()
               if len(ids) == 1 and (not names.get(key) or names[key] == ids)}
-    return VendorResolver(VendorIndex(vendors), aliases=unique, unconfirmed_names=unconfirmed_names)
+    return VendorResolver(VendorIndex(vendors, strict_contains=prefer_standard), aliases=unique,
+                          standard_resolver=standard_resolver)
