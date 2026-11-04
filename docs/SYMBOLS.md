@@ -1557,81 +1557,81 @@ _Main-window orchestration for fail-closed cloud business authority.._
 | method | `CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata `(private)`` | 7327 |  |
 | method | `CloudAuthorityMixin._v2_retranslate_loaded_cloud_rows `(private)`` | 7598 | Re-render system semantics from authoritative raw cells in memory. |
 | method | `CloudAuthorityMixin._v2_submit_authoritative_cell_edit `(private)`` | 7802 |  |
-| method | `CloudAuthorityMixin._v2_submit_authoritative_cell_edits `(private)`` | 8074 |  |
-| method | `CloudAuthorityMixin._v2_submit_scoped_authoritative_cell_edit `(private)`` | 8097 | Submit a scoped-grid edit from that dialog's verified snapshot only. |
-| method | `CloudAuthorityMixin._v2_cloud_preferences `(private)`` | 8121 | Return only preferences carried by the currently verified snapshot. |
-| method | `CloudAuthorityMixin._v2_submit_cloud_preference_patch `(private)`` | 8132 | Serialize display-preference edits without invalidating verified rows. |
-| method | `CloudAuthorityMixin._v2_finish_cloud_preference_refresh `(private)`` | 8173 | Flush the last coalesced preference after its fresh revision is verified. |
-| method | `CloudAuthorityMixin._v2_cloud_hidden_keys `(private)`` | 8203 |  |
-| method | `CloudAuthorityMixin._v2_submit_cloud_preferences `(private)`` | 8214 | Persist a complete per-user view preference blob through cloud authority. |
-| method | `CloudAuthorityMixin._v2_submit_authoritative_action `(private)`` | 8259 | Submit one structural UI action without touching local business state. |
-| method | `CloudAuthorityMixin._v2_cloud_row_payload `(private)`` | 8320 | Return raw values from the currently verified row, never a local DAO. |
-| method | `CloudAuthorityMixin._v2_cloud_metadata_row_id `(private)`` | 8335 |  |
-| method | `CloudAuthorityMixin._v2_submit_authoritative_action_batch `(private)`` | 8341 | Submit one atomic typed batch from the background worker. |
-| method | `CloudAuthorityMixin._v2_dispatch_authoritative_mutation `(private)`` | 8422 |  |
-| method | `CloudAuthorityMixin._v2_start_next_authoritative_mutation `(private)`` | 8490 |  |
-| method | `CloudAuthorityMixin._v2_update_cloud_mutation_pending_hint `(private)`` | 8537 |  |
-| method | `CloudAuthorityMixin._v2_take_active_mutation `(private)`` | 8556 |  |
-| method | `CloudAuthorityMixin._v2_continue_authoritative_mutations `(private)`` | 8564 |  |
-| method | `CloudAuthorityMixin._v2_apply_completed_cloud_preference `(private)`` | 8583 | Apply a preference mutation acknowledgement without reloading rows. |
-| method | `CloudAuthorityMixin._v2_rebase_queued_entity_mutations `(private)`` | 8624 | Advance queued edits that share the completed revision authority. |
-| method | `CloudAuthorityMixin._v2_amount_ack_contract `(private)`` | 8670 | Return the explicit local-ACK contract for supported amount fields. |
-| method | `CloudAuthorityMixin._v2_cloud_raw_cell_value `(private)`` | 8699 |  |
-| method | `CloudAuthorityMixin._v2_patch_cloud_grid_field `(private)`` | 8711 | Patch one confirmed grid field without changing projection identity. |
-| method | `CloudAuthorityMixin._v2_apply_completed_amount_mutation `(private)`` | 8797 | Apply a verified supported amount receipt while projection catches up. |
-| method | `CloudAuthorityMixin._v2_restore_invalid_amount_ack `(private)`` | 8967 |  |
-| method | `CloudAuthorityMixin._v2_apply_committed_flow_display `(private)`` | 9038 |  |
-| method | `CloudAuthorityMixin._v2_request_committed_project_display `(private)`` | 9064 |  |
-| method | `CloudAuthorityMixin._v2_on_authoritative_mutation_completed `(private)`` | 9091 |  |
-| method | `CloudAuthorityMixin._v2_on_authoritative_mutation_failed `(private)`` | 9155 |  |
-| method | `CloudAuthorityMixin._v2_retain_failed_leaf_input `(private)`` | 9273 |  |
-| method | `CloudAuthorityMixin._v2_notify_mutation_dialog `(private)`` | 9285 |  |
-| method | `CloudAuthorityMixin._v2_refresh_scoped_dialog_after_mutation `(private)`` | 9293 |  |
-| method | `CloudAuthorityMixin._v2_restore_cloud_mutation_failure_hint `(private)`` | 9305 |  |
-| method | `CloudAuthorityMixin._v2_start_authoritative_job `(private)`` | 9321 |  |
-| method | `CloudAuthorityMixin._v2_start_authoritative_job_type `(private)`` | 9374 | Build one idempotent server job for the active authoritative scope. |
-| method | `CloudAuthorityMixin._v2_on_authoritative_job_progress `(private)`` | 9405 |  |
-| method | `CloudAuthorityMixin._v2_on_authoritative_job_completed `(private)`` | 9416 |  |
-| method | `CloudAuthorityMixin._v2_on_authoritative_job_failed `(private)`` | 9424 |  |
-| method | `CloudAuthorityMixin._v2_finish_authoritative_job `(private)`` | 9441 |  |
-| method | `CloudAuthorityMixin._v2_retain_cloud_worker `(private)`` | 9455 | Keep Qt threads alive until their terminal signal; never block the UI. |
-| method | `CloudAuthorityMixin._v2_queue_finished_cloud_worker_release `(private)`` | 9465 | Release a finished worker on the next owner-thread event-loop turn. |
-| method | `CloudAuthorityMixin._v2_release_finished_cloud_worker `(private)`` | 9474 |  |
-| function | `_missing_presentation_value `(private)`` | 9484 |  |
-| function | `_cloud_display_values `(private)`` | 9488 | Resolve canonical visible fields without translating business values. |
-| function | `_display_value `(private)`` | 9528 |  |
-| function | `_canonical_flow_query_request `(private)`` | 9726 | Mirror server normalization so its response hash is predictable. |
-| function | `_flow_query_hash `(private)`` | 9772 |  |
-| function | `_flow_download_filter_key `(private)`` | 9782 | Separate verified query filters from sorting and arriving page rows. |
-| function | `_flow_query_request_cursor `(private)`` | 9801 |  |
-| function | `_flow_prefetch_snapshot_identity `(private)`` | 9811 | Identity that must remain stable for an in-flight FLOW prefetch. |
-| function | `_flow_snapshot_with_preference_authority `(private)`` | 9837 | Apply one validated preference revision to the independent FLOW base. |
-| function | `_cloud_scope_identity `(private)`` | 9861 |  |
-| function | `_cloud_grid_row_identity_candidates `(private)`` | 9870 | Return every canonical identity candidate carried by one cloud row. |
-| function | `_capture_cloud_grid_repaint_state `(private)`` | 9887 | Capture FLOW selection before a fail-closed model reset. |
-| function | `_restore_cloud_grid_repaint_state `(private)`` | 9903 | Restore selection and scroll after a device-local model reset. |
-| function | `_safe_int `(private)`` | 9925 |  |
-| function | `_is_revision_conflict `(private)`` | 9932 |  |
-| function | `_localized_mutation_field `(private)`` | 9941 | Translate a system field label without translating business values. |
-| function | `_mutation_error_state `(private)`` | 9951 | Return a language-neutral mutation failure suitable for later repaint. |
-| function | `_localized_mutation_error `(private)`` | 9967 | Map server failures to stable UI text while retaining diagnostic identity. |
-| function | `_require_mapping_keys `(private)`` | 9973 |  |
-| function | `_payment_timelines_from_payload `(private)`` | 9986 |  |
-| function | `_canonical_payment_period `(private)`` | 10050 |  |
-| function | `_payment_amounts_from_payload `(private)`` | 10059 |  |
-| function | `_payment_timeline_payload_map `(private)`` | 10081 |  |
-| function | `_valid_cost_report_capture_action `(private)`` | 10092 |  |
-| function | `_valid_cost_report_history_action `(private)`` | 10103 |  |
-| function | `_valid_cost_report_lifecycle_action `(private)`` | 10112 |  |
-| function | `_metric_table_from_payload `(private)`` | 10132 |  |
-| function | `_valid_metric_mutation_descriptor `(private)`` | 10273 |  |
-| function | `_is_cloud_auth_failure `(private)`` | 10287 |  |
-| function | `_is_cloud_permission_failure `(private)`` | 10293 | Return true when the server conclusively denied this business read. |
-| function | `_flow_query_failure_requires_fail_closed `(private)`` | 10299 | Classify query failures that revoke or invalidate visible authority. |
-| function | `_is_terminal_cloud_session_error `(private)`` | 10309 | Return true only when the server conclusively rejected live credentials. |
-| function | `_snapshot_has_complete_last_known_view `(private)`` | 10325 |  |
-| function | `_is_cloud_transport_failure `(private)`` | 10336 | A pending publication or service response does not prove a broken connection. |
-| function | `_is_transient_cloud_read_failure `(private)`` | 10350 | Return true only when a verified cached scope remains safe to display. |
+| method | `CloudAuthorityMixin._v2_submit_authoritative_cell_edits `(private)`` | 8079 |  |
+| method | `CloudAuthorityMixin._v2_submit_scoped_authoritative_cell_edit `(private)`` | 8102 | Submit a scoped-grid edit from that dialog's verified snapshot only. |
+| method | `CloudAuthorityMixin._v2_cloud_preferences `(private)`` | 8126 | Return only preferences carried by the currently verified snapshot. |
+| method | `CloudAuthorityMixin._v2_submit_cloud_preference_patch `(private)`` | 8137 | Serialize display-preference edits without invalidating verified rows. |
+| method | `CloudAuthorityMixin._v2_finish_cloud_preference_refresh `(private)`` | 8178 | Flush the last coalesced preference after its fresh revision is verified. |
+| method | `CloudAuthorityMixin._v2_cloud_hidden_keys `(private)`` | 8208 |  |
+| method | `CloudAuthorityMixin._v2_submit_cloud_preferences `(private)`` | 8219 | Persist a complete per-user view preference blob through cloud authority. |
+| method | `CloudAuthorityMixin._v2_submit_authoritative_action `(private)`` | 8264 | Submit one structural UI action without touching local business state. |
+| method | `CloudAuthorityMixin._v2_cloud_row_payload `(private)`` | 8325 | Return raw values from the currently verified row, never a local DAO. |
+| method | `CloudAuthorityMixin._v2_cloud_metadata_row_id `(private)`` | 8340 |  |
+| method | `CloudAuthorityMixin._v2_submit_authoritative_action_batch `(private)`` | 8346 | Submit one atomic typed batch from the background worker. |
+| method | `CloudAuthorityMixin._v2_dispatch_authoritative_mutation `(private)`` | 8427 |  |
+| method | `CloudAuthorityMixin._v2_start_next_authoritative_mutation `(private)`` | 8495 |  |
+| method | `CloudAuthorityMixin._v2_update_cloud_mutation_pending_hint `(private)`` | 8542 |  |
+| method | `CloudAuthorityMixin._v2_take_active_mutation `(private)`` | 8561 |  |
+| method | `CloudAuthorityMixin._v2_continue_authoritative_mutations `(private)`` | 8569 |  |
+| method | `CloudAuthorityMixin._v2_apply_completed_cloud_preference `(private)`` | 8588 | Apply a preference mutation acknowledgement without reloading rows. |
+| method | `CloudAuthorityMixin._v2_rebase_queued_entity_mutations `(private)`` | 8629 | Advance queued edits that share the completed revision authority. |
+| method | `CloudAuthorityMixin._v2_amount_ack_contract `(private)`` | 8675 | Return the explicit local-ACK contract for supported amount fields. |
+| method | `CloudAuthorityMixin._v2_cloud_raw_cell_value `(private)`` | 8704 |  |
+| method | `CloudAuthorityMixin._v2_patch_cloud_grid_field `(private)`` | 8716 | Patch one confirmed grid field without changing projection identity. |
+| method | `CloudAuthorityMixin._v2_apply_completed_amount_mutation `(private)`` | 8802 | Apply a verified supported amount receipt while projection catches up. |
+| method | `CloudAuthorityMixin._v2_restore_invalid_amount_ack `(private)`` | 8972 |  |
+| method | `CloudAuthorityMixin._v2_apply_committed_flow_display `(private)`` | 9043 |  |
+| method | `CloudAuthorityMixin._v2_request_committed_project_display `(private)`` | 9069 |  |
+| method | `CloudAuthorityMixin._v2_on_authoritative_mutation_completed `(private)`` | 9096 |  |
+| method | `CloudAuthorityMixin._v2_on_authoritative_mutation_failed `(private)`` | 9160 |  |
+| method | `CloudAuthorityMixin._v2_retain_failed_leaf_input `(private)`` | 9278 |  |
+| method | `CloudAuthorityMixin._v2_notify_mutation_dialog `(private)`` | 9290 |  |
+| method | `CloudAuthorityMixin._v2_refresh_scoped_dialog_after_mutation `(private)`` | 9298 |  |
+| method | `CloudAuthorityMixin._v2_restore_cloud_mutation_failure_hint `(private)`` | 9310 |  |
+| method | `CloudAuthorityMixin._v2_start_authoritative_job `(private)`` | 9326 |  |
+| method | `CloudAuthorityMixin._v2_start_authoritative_job_type `(private)`` | 9379 | Build one idempotent server job for the active authoritative scope. |
+| method | `CloudAuthorityMixin._v2_on_authoritative_job_progress `(private)`` | 9410 |  |
+| method | `CloudAuthorityMixin._v2_on_authoritative_job_completed `(private)`` | 9421 |  |
+| method | `CloudAuthorityMixin._v2_on_authoritative_job_failed `(private)`` | 9429 |  |
+| method | `CloudAuthorityMixin._v2_finish_authoritative_job `(private)`` | 9446 |  |
+| method | `CloudAuthorityMixin._v2_retain_cloud_worker `(private)`` | 9460 | Keep Qt threads alive until their terminal signal; never block the UI. |
+| method | `CloudAuthorityMixin._v2_queue_finished_cloud_worker_release `(private)`` | 9470 | Release a finished worker on the next owner-thread event-loop turn. |
+| method | `CloudAuthorityMixin._v2_release_finished_cloud_worker `(private)`` | 9479 |  |
+| function | `_missing_presentation_value `(private)`` | 9489 |  |
+| function | `_cloud_display_values `(private)`` | 9493 | Resolve canonical visible fields without translating business values. |
+| function | `_display_value `(private)`` | 9533 |  |
+| function | `_canonical_flow_query_request `(private)`` | 9731 | Mirror server normalization so its response hash is predictable. |
+| function | `_flow_query_hash `(private)`` | 9777 |  |
+| function | `_flow_download_filter_key `(private)`` | 9787 | Separate verified query filters from sorting and arriving page rows. |
+| function | `_flow_query_request_cursor `(private)`` | 9806 |  |
+| function | `_flow_prefetch_snapshot_identity `(private)`` | 9816 | Identity that must remain stable for an in-flight FLOW prefetch. |
+| function | `_flow_snapshot_with_preference_authority `(private)`` | 9842 | Apply one validated preference revision to the independent FLOW base. |
+| function | `_cloud_scope_identity `(private)`` | 9866 |  |
+| function | `_cloud_grid_row_identity_candidates `(private)`` | 9875 | Return every canonical identity candidate carried by one cloud row. |
+| function | `_capture_cloud_grid_repaint_state `(private)`` | 9892 | Capture FLOW selection before a fail-closed model reset. |
+| function | `_restore_cloud_grid_repaint_state `(private)`` | 9908 | Restore selection and scroll after a device-local model reset. |
+| function | `_safe_int `(private)`` | 9930 |  |
+| function | `_is_revision_conflict `(private)`` | 9937 |  |
+| function | `_localized_mutation_field `(private)`` | 9946 | Translate a system field label without translating business values. |
+| function | `_mutation_error_state `(private)`` | 9956 | Return a language-neutral mutation failure suitable for later repaint. |
+| function | `_localized_mutation_error `(private)`` | 9972 | Map server failures to stable UI text while retaining diagnostic identity. |
+| function | `_require_mapping_keys `(private)`` | 9978 |  |
+| function | `_payment_timelines_from_payload `(private)`` | 9991 |  |
+| function | `_canonical_payment_period `(private)`` | 10055 |  |
+| function | `_payment_amounts_from_payload `(private)`` | 10064 |  |
+| function | `_payment_timeline_payload_map `(private)`` | 10086 |  |
+| function | `_valid_cost_report_capture_action `(private)`` | 10097 |  |
+| function | `_valid_cost_report_history_action `(private)`` | 10108 |  |
+| function | `_valid_cost_report_lifecycle_action `(private)`` | 10117 |  |
+| function | `_metric_table_from_payload `(private)`` | 10137 |  |
+| function | `_valid_metric_mutation_descriptor `(private)`` | 10278 |  |
+| function | `_is_cloud_auth_failure `(private)`` | 10292 |  |
+| function | `_is_cloud_permission_failure `(private)`` | 10298 | Return true when the server conclusively denied this business read. |
+| function | `_flow_query_failure_requires_fail_closed `(private)`` | 10304 | Classify query failures that revoke or invalidate visible authority. |
+| function | `_is_terminal_cloud_session_error `(private)`` | 10314 | Return true only when the server conclusively rejected live credentials. |
+| function | `_snapshot_has_complete_last_known_view `(private)`` | 10330 |  |
+| function | `_is_cloud_transport_failure `(private)`` | 10341 | A pending publication or service response does not prove a broken connection. |
+| function | `_is_transient_cloud_read_failure `(private)`` | 10355 | Return true only when a verified cached scope remains safe to display. |
 
 ### `costflow/app/controllers/download_controller.py`
 

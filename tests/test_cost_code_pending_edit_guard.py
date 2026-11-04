@@ -7,8 +7,10 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QLabel
 
 from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+from costflow.app.controllers.editing import EditingMixin
+from costflow.services.edit_history_pending import PendingHistoryStore
 from costflow.services.i18n import t
-from costflow.views.grid import GridModel
+from costflow.views.grid import Grid, GridModel, GridRow
 from costflow.views.grid_columns import ViewMode
 
 PENDING = "subject_unincurred_dynamic_cost"
@@ -136,6 +138,46 @@ def test_old_l3_descriptor_single_edit_has_visible_rejection_without_pending_wri
     assert window.commands == []
     assert window._v2_cloud_mutation_context == {}
     assert window.lbl_table_hint.text() == t("ui.edit.pending.level_required")
+
+
+@pytest.mark.parametrize("descriptor_level", [3, None])
+def test_stale_editable_l3_grid_restores_optimistic_value_without_submitting(qapp, tmp_path, descriptor_level):
+    class Surface(_Window, EditingMixin):
+        _v2_silent_undo = False
+
+    source = _legacy_row(3)
+    if descriptor_level is None:
+        source["field_mutations"][PENDING]["payload"].pop("cost_code_level")
+    window = Surface([source])
+    store = PendingHistoryStore(tmp_path)
+    window._v2_undo_stack = SimpleNamespace(store=store)
+    grid = Grid()
+    window._v2_dyn_grid = grid
+    grid.set_view_mode(ViewMode.COST_CODE)
+    grid.set_rows([GridRow(
+        row_id=source["row_key"], record_id=-1, level=0, is_group=True, cost_code_level=3,
+        cells={PENDING: "100.00"}, raw_cells={PENDING: 100}, editable_override={PENDING},
+    )])
+    grid.cellEdited.connect(window._v2_on_cell_edited)
+    try:
+        model = grid.grid_model()
+        column = next(i for i, col in enumerate(model.columns()) if col.key == PENDING)
+        index = model.index(0, column)
+        assert model.setData(index, "999")
+        row = model.rows()[0]
+        assert row.cells[PENDING] == "100.00"
+        assert row.raw_cells[PENDING] == 100
+        assert row.semantic_edit_values[PENDING] == "100.00"
+        assert window.commands == []
+        assert window._v2_cloud_mutation_context == {}
+        assert store.read_all(("org", "acct")) == ()
+        assert not store.path.exists()
+        assert window.lbl_table_hint.text() == t("ui.edit.pending.level_required")
+    finally:
+        grid.close()
+        grid.deleteLater()
+        window.lbl_table_hint.deleteLater()
+        qapp.processEvents()
 
 
 def test_paste_with_old_l3_descriptor_rejects_batch_without_partial_dispatch(qapp, monkeypatch):

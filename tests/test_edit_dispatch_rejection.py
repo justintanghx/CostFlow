@@ -47,6 +47,8 @@ def test_pre_dispatch_rejection_restores_verified_cell_and_allows_same_input_ret
                   semantic_edit_values={field: 'contract-old'} if field == 'attributed_contract' else {})
     grid.set_rows([row])
     payload = {'project_id': 'project', 'field_key': canonical}
+    if canonical == 'unincurred':
+        payload['cost_code_level'] = 2
     surface._v2_cloud_row_metadata = {'target': dict(row_revision='0', field_revisions={field: '0'}, field_mutations={
         field: dict(operation='upsert', entity_type=entity, entity_id='target', field_key=field,
                     revision_scope='row', expected_revision=0, payload=payload)})}

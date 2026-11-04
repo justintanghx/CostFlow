@@ -7896,6 +7896,11 @@ class CloudAuthorityMixin:
             # or submit a forbidden L3 value even with an old descriptor.
             if commands_out is not None:
                 return False
+            if refresh_dialog is None:
+                self._v2_patch_cloud_grid_field(
+                    row_id, col_key, self._v2_cloud_raw_cell_value(row_id, col_key, old_value),
+                    semantic_value=old_value,
+                )
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
                 hint.setText(t("ui.edit.pending.level_required"))
