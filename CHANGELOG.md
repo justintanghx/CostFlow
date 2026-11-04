@@ -1,5 +1,16 @@
 # CostFlow_X 版本演进
 
+## 2.4.16
+
+Source candidate; signed build and installed-client acceptance remain pending.
+
+- Encode non-ASCII import filenames as explicitly marked UTF-8 percent-encoded
+  headers so contract uploads reach the server with their original filenames.
+- Keep raw uploads on the same direct first-party route as the business API,
+  preserving TLS verification and existing Lark intent and recovery guards.
+- Deploy the compatible filename decoder before this client. An earlier import
+  with an uncertain result must be reconciled by its original identity first.
+
 ## 2.4.15
 
 Local client repair candidate; not a formal channel release.

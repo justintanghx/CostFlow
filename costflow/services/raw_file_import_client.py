@@ -43,7 +43,9 @@ class HttpxRawImportTransport:
     ) -> tuple[int, bytes]:
         import httpx
 
-        with httpx.Client(verify=self._verify, timeout=timeout_seconds) as client:
+        # Use the same first-party direct route as login, heartbeat and the
+        # business API. Machine proxies must not redirect a raw import upload.
+        with httpx.Client(verify=self._verify, timeout=timeout_seconds, trust_env=False) as client:
             with self._active_lock:
                 self._active_client = client
             try:
@@ -490,7 +492,8 @@ class RawFileImportClient:
             "X-CostFlow-Actor-Session-Id": request.actor_session_id,
             "X-CostFlow-Org-Id": request.org_id,
             "X-CostFlow-Import-Type": request.import_type,
-            "X-CostFlow-Filename": os.path.basename(request.file_path),
+            "X-CostFlow-Filename": urllib.parse.quote(os.path.basename(request.file_path), safe=""),
+            "X-CostFlow-Filename-Encoding": "percent-utf-8",
             "X-CostFlow-Project-Ids": ",".join(request.project_ids),
             "X-CostFlow-Base-Revision": str(request.base_revision),
             "X-CostFlow-Client-Version": request.client_version,

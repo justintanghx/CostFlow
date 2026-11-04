@@ -34,6 +34,17 @@ Table of contents
 ---
 ## 0.5 AI and contributor onboarding
 
+The 2.4.16 manual-import candidate sends filenames in an ASCII-safe UTF-8
+percent-encoded header with an explicit `percent-utf-8` encoding marker. The
+server decodes marked names and preserves unmarked legacy filenames; unsupported
+encodings and malformed encoded names are rejected before reading the body.
+Deploy the compatible server decoder before distributing the updated client.
+Raw uploads use the same direct first-party route as the business API without
+inheriting machine proxy settings, while preserving TLS verification. The fixed
+2.4.15 Lark intent and existing-request recovery guards remain in place. This
+change does not replay failed imports or establish whether an earlier uncertain
+operation committed; recover its existing identity first.
+
 The separately gated [Lark collection-generation protocol](LARK_REFRESH_GENERATIONS.md)
 coordinates browser collection before import and fences the original source
 transaction. It also records field-level amount protection and split-total
