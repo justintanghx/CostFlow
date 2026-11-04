@@ -394,15 +394,32 @@ def _capture_cloud_grid_context(window, mode, *, hidden_keys=None, candidate_fal
                              mode == ViewMode.FLOW and bool(getattr(window, "_v2_hide_split_rows", False)))
 
 
-def _prepare_cloud_grid(context, snapshot, *, cancelled=None):
+def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=None):
     if snapshot.source_manifest is None and context.mode != ViewMode.FLOW:
         return None  # Legacy views retain their existing presentation entry.
-    rows, flat, metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
-        None, snapshot, context.mode, prepared_context=context, cancelled=cancelled)
+    if base_projection is not None:
+        # Only the filter selection changed. These are the complete canonical
+        # GridRows, not the old filtered or grouped display. Keep metadata for
+        # exactly those rows; derived display entries belong to the old result.
+        rows = list(base_projection["base_rows"])
+        retained_metadata = base_projection["metadata"]
+        row_ids = [row.row_id for row in rows]
+        if (len(rows) != len(snapshot.rows) or len(rows) != snapshot.total_count
+                or len(set(row_ids)) != len(row_ids)
+                or any(row_id not in retained_metadata for row_id in row_ids)):
+            base_projection = None
+        else:
+            metadata = {row.row_id: retained_metadata[row.row_id] for row in rows}
+            flat = not any(row.cost_code_level or row.parent_row_key or row.level for row in rows)
+    if base_projection is None:
+        rows, flat, metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
+            None, snapshot, context.mode, prepared_context=context, cancelled=cancelled)
     display = (_prepare_flow_display(rows, context.mode, flat,
         complete=CloudAuthorityMixin._v2_snapshot_is_locally_complete(snapshot), metadata=metadata,
         group_by_cost_code=context.group_by_cost_code, hide_split_rows=context.hide_split_rows,
-        language=context.language, cancelled=cancelled) if context.mode == ViewMode.FLOW else None)
+        language=context.language, cancelled=cancelled,
+        retained_children=base_projection.get("private_children") if base_projection is not None else None,
+        ) if context.mode == ViewMode.FLOW else None)
     return _PreparedCloudGrid(context, snapshot_presentation_identity(snapshot), rows, flat, metadata, display)
 
 
@@ -3716,7 +3733,7 @@ class CloudAuthorityMixin:
             loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
             if (
                 prior_generation > 0 and not expected_project_root
-                and getattr(prior, "_cached_snapshot", None) is None
+                and not bool(getattr(prior, "_cached_only", False))
                 and _cloud_scope_identity(loading_scope) == _cloud_scope_identity(scope)
                 and state.is_current(scope, prior_generation)
             ):
@@ -3775,10 +3792,7 @@ class CloudAuthorityMixin:
             }
         self._v2_cloud_repaint_state = repaint_state
         preview_snapshot = None
-        retained = self.__dict__.get("_v2_flow_display_projection")
-        if (restore_cached_scope and mode == ViewMode.FLOW and not (
-                retained is not None
-                and retained["key"] == self._v2_flow_projection_reuse_key(cached_snapshot))):
+        if restore_cached_scope and mode == ViewMode.FLOW:
             # The worker can show this exact verified snapshot read-only while
             # checking freshness, without rebuilding its Grid on the GUI thread.
             preview_snapshot = cached_snapshot
@@ -4039,20 +4053,31 @@ class CloudAuthorityMixin:
         self._v2_cloud_loading_scope = None
         generation = state.begin(scope)
         retained = self.__dict__.get("_v2_flow_display_projection")
-        if (target_mode == ViewMode.FLOW and not (
-                retained is not None
-                and retained["key"] == self._v2_flow_projection_reuse_key(snapshot))):
-            # A retained authority snapshot is not necessarily a reusable Grid:
-            # shipping non-root rows and retained edit failures need a fresh
-            # display projection. Keep that full-table work off the GUI thread.
-            context = _capture_cloud_grid_context(self, target_mode, candidate_fallback=False)
+        if target_mode == ViewMode.FLOW:
+            key = self._v2_flow_projection_reuse_key(snapshot)
+            reuse_projection = retained is not None and key is not None and retained["key"] == key
+            reuse_base = (retained is not None and key is not None
+                          and retained["key"][:-1] == key[:-1])
+            # Even an untouched display must pass the worker's current-session
+            # checks. A filter-only change can retain canonical facts, while
+            # its display is still prepared off UI and its totals rebound.
+            prepare = None if reuse_projection else partial(
+                _prepare_cloud_grid,
+                _capture_cloud_grid_context(self, target_mode, candidate_fallback=False),
+                base_projection=retained if reuse_base else None,
+            )
             self._v2_publish_cloud_empty_state(
                 target_mode, t("status.cloud.loading_snapshot"), tone="loading")
+            if reuse_projection:
+                # The synchronous loading reset clears the visible model and
+                # its cache. Keep one private projection, never stale rows on
+                # screen; publication still waits for authorization below.
+                self._v2_flow_display_projection = retained
             self._v2_cloud_loading_scope = scope
             self._v2_update_cloud_grid_editability()
             worker = CloudSnapshotWorker(
                 state=state, runtime=runtime, scope=scope, generation=generation,
-                prepare_snapshot=partial(_prepare_cloud_grid, context),
+                prepare_snapshot=prepare,
                 cached_snapshot=snapshot, parent=self,
             )
             worker.prepared.connect(self._v2_on_cloud_grid_prepared)
@@ -4096,14 +4121,17 @@ class CloudAuthorityMixin:
             state.invalidate(scope)
             self._v2_request_authoritative_view(mode, restore_cached_surface=False)
             return
-        pending = self.__dict__.get("_v2_cloud_prepared_grid")
-        if (pending is None or pending[0] != generation
-                or pending[1].context.identity != _capture_cloud_grid_context(
-                    self, mode, candidate_fallback=False).identity):
-            # Local column/language/group settings changed during preparation.
-            # Reuse the same verified authority, but build the new display off UI.
-            self._v2_restore_cached_authoritative_view(mode)
-            return
+        retained = self.__dict__.get("_v2_flow_display_projection")
+        if not (retained is not None
+                and retained["key"] == self._v2_flow_projection_reuse_key(snapshot)):
+            pending = self.__dict__.get("_v2_cloud_prepared_grid")
+            if (pending is None or pending[0] != generation
+                    or pending[1].context.identity != _capture_cloud_grid_context(
+                        self, mode, candidate_fallback=False).identity):
+                # Local settings or edit state changed during authorization.
+                # Prepare the current display off UI rather than reuse old rows.
+                self._v2_restore_cached_authoritative_view(mode)
+                return
         self._v2_cloud_loading_scope = None
         self._v2_on_authoritative_view_loaded(generation, scope, snapshot, local_repaint=True)
         if self.__dict__.get("_v2_cloud_snapshot") is snapshot:
@@ -4176,9 +4204,12 @@ class CloudAuthorityMixin:
 
     def _v2_flow_projection_reuse_key(self, snapshot):
         """Bind one untouched display to complete facts and applied local filters."""
+        from costflow.services.cloud_view_authority import ValidatedViewSnapshot
         from costflow.services.flow_row_store import FlowRowStore
 
-        if (not isinstance(getattr(snapshot, "rows", None), FlowRowStore)
+        rows = getattr(snapshot, "rows", None)
+        tuple_snapshot = isinstance(snapshot, ValidatedViewSnapshot) and type(rows) is tuple
+        if (not (isinstance(rows, FlowRowStore) or tuple_snapshot)
                 or not self._v2_snapshot_is_locally_complete(snapshot)
                 or self.__dict__.get("_v2_cloud_mutation_queue")
                 or self.__dict__.get("_v2_cloud_mutation_context")
@@ -4210,12 +4241,17 @@ class CloudAuthorityMixin:
             "headers": serialize_header_filters(self._v2_grid_header_filters or {}),
             "sorts": serialize_header_sorts(self._v2_grid_header_sorts or {}),
         })
-        return (snapshot_presentation_identity(snapshot),
+        # Tuple rows are reusable only for this exact validated snapshot. Keep
+        # filters last: working-set changes compare the preceding identity.
+        return (id(snapshot) if tuple_snapshot else None,
+                snapshot_presentation_identity(snapshot),
                 _capture_cloud_grid_context(self, ViewMode.FLOW, candidate_fallback=False).identity,
                 bool(self._v2_flow_group_by_cost_code), bool(self._v2_hide_split_rows), filters)
 
-    def _v2_retain_flow_display_projection(self, snapshot):
+    def _v2_retain_flow_display_projection(self, snapshot, *, previous=None):
         key = self._v2_flow_projection_reuse_key(snapshot)
+        if previous is None:
+            previous = self.__dict__.get("_v2_flow_display_projection")
         self._v2_flow_display_projection = None
         if key is None:
             return
@@ -4226,9 +4262,16 @@ class CloudAuthorityMixin:
             model.modelReset.connect(self._v2_invalidate_flow_display_projection)
             self._v2_flow_projection_model = model
         footer_rows = grid._footer_model.rows()
+        # Filtering changes the visible subset, not these already isolated
+        # children. Keep only this authority/context generation in the same
+        # projection; model edits and context changes still invalidate it.
+        private_children = (dict(previous.get("private_children") or {})
+                            if previous is not None and previous["key"][:-1] == key[:-1] else {})
+        private_children.update({str(row.raw_cells["_canonical_row_id"]): row
+            for row in model.rows() if not row.is_group and "_canonical_row_id" in row.raw_cells})
         self._v2_flow_display_projection = {
-            "key": key, "base_rows": self._v2_base_grid_rows,
-            "rows": list(model.rows()),
+            "key": key, "snapshot": snapshot, "base_rows": self._v2_base_grid_rows,
+            "rows": list(model.rows()), "private_children": private_children,
             "flat_layout": self._v2_cloud_flow_presentation_source_flat_layout,
             "source_rows": self._v2_cloud_flow_presentation_source_rows,
             "display_flat_layout": bool(grid._authoritative_flat_layout),
@@ -4786,6 +4829,10 @@ class CloudAuthorityMixin:
         self._v2_restore_cloud_mutation_failure_hint()
         self._v2_finish_cloud_preference_refresh(mode)
         reapply_local_filters = getattr(self, "_v2_apply_cloud_filters_locally", None)
+        if mode == ViewMode.FLOW and retained is None and not reuse_installation:
+            # The authorized worker display is the complete generation. Make
+            # its private children available before selecting the local subset.
+            self._v2_retain_flow_display_projection(snapshot)
         if callable(reapply_local_filters) and retained is None and not (mode == ViewMode.FLOW and reuse_installation):
             # Cached revisits, SSE snapshots and complete responses must all
             # preserve every local filter/sort state.  This reprojects the
@@ -4807,7 +4854,7 @@ class CloudAuthorityMixin:
         if mode == ViewMode.FLOW:
             self._v2_update_header_markers()
             self._v2_update_filter_status_label()
-            self._v2_retain_flow_display_projection(snapshot)
+            self._v2_retain_flow_display_projection(snapshot, previous=retained)
             installation = self.__dict__.get("_v2_cloud_grid_installation")
             if installation is not None:
                 # Filters may have replaced the initial model rows. Bind reuse
@@ -7348,11 +7395,7 @@ class CloudAuthorityMixin:
                 display_rows, flat_layout = retained_projection["rows"], retained_projection["display_flat_layout"]
             else:
                 if retained_projection is not None:
-                    retained_children = {
-                        str(row.raw_cells["_canonical_row_id"]): row
-                        for row in retained_projection["rows"]
-                        if not row.is_group and "_canonical_row_id" in row.raw_cells
-                    }
+                    retained_children = retained_projection.get("private_children")
                 display_rows, flat_layout = self._v2_cloud_local_display_rows(
                     rows, mode, flat_layout, complete=complete, retained_children=retained_children,
                 )
@@ -7416,7 +7459,9 @@ class CloudAuthorityMixin:
         self._v2_overlay_leaf_edit_values()
         self._v2_update_cloud_grid_editability()
         if mode == ViewMode.FLOW:
-            self._v2_retain_flow_display_projection(snapshot)
+            # The model reset above clears the window field. Carry only the
+            # already validated generation captured before that local repaint.
+            self._v2_retain_flow_display_projection(snapshot, previous=retained_projection)
         return True
 
     def _v2_cloud_grid_rows_with_metadata(
@@ -9547,6 +9592,26 @@ class CloudAuthorityMixin:
             workers.remove(worker)
         except ValueError:
             pass
+        if isinstance(worker, CloudSnapshotWorker):
+            # The online worker no longer needs its optional old preview after
+            # its terminal signal; do not retain an extra previous revision.
+            worker._preview_snapshot = None
+            if worker._cached_only:
+                if self.__dict__.get("_v2_cloud_snapshot_worker") is worker:
+                    self._v2_cloud_snapshot_worker = None
+                worker._cached_snapshot = None
+                worker._prepared_rows = None
+                worker._prepared_identity = None
+                worker._prepare_snapshot = None
+                worker._state = None
+                worker._runtime = None
+                # The owner may have destroyed its Qt child before this
+                # queued release; Python references still need clearing above.
+                from PyQt6 import sip
+
+                if not sip.isdeleted(worker):
+                    # External wait/isRunning holders remain valid.
+                    worker.setParent(None)
 
 
 def _missing_presentation_value(value: Any) -> bool:

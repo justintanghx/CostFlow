@@ -22,12 +22,30 @@ preview does not become a current or writable snapshot.
 
 Cached navigation also previously prepared the entire FLOW display synchronously
 on the GUI thread when its display could not be reused. The shipping protocol and
-a retained write error both reach this path. A three-row real Qt navigation test
-records the actual preparation thread; a separate root-protocol case verifies
-the existing immediate reuse path. The existing snapshot worker now handles the
-preparation needed for cache restoration. Publication must still belong to the
-current navigation generation and authority. Pending writes and their errors
-must not be cleared to make navigation faster.
+a retained write error both reach this path. The existing snapshot worker now
+handles needed cache preparation. Every FLOW cached restore, including a reused
+display, passes its current-session checks before publication. Pending writes and
+their errors must not be cleared to make navigation faster.
+
+The shipping tuple-row display can now reuse the existing retained projection,
+bound to the exact validated snapshot, its complete facts, current display
+configuration and local filters. A strong snapshot reference prevents object-ID
+reuse. Edits, pending writes, errors, query state and authority changes retain
+their existing invalidation rules. Only one projection generation is retained.
+
+Changing only local filters reuses the complete canonical base rows and their
+isolated display children. It does not reuse a previously filtered source as the
+complete table. The existing display helper still rebuilds group headers and
+recomputes record-deduplicated amounts, filtered metadata and footer totals.
+Canonical row count, unique IDs and metadata coverage must match; otherwise
+preparation falls back to the original conversion. Keeping the complete current
+generation before applying filters also avoids a second full child copy on GUI
+publication. Raw row data and nested editable display data remain isolated.
+
+Completed cached workers clear their snapshot, preparation and runtime references
+and detach from their owner after finishing. Queued cleanup also handles an owner
+that has already deleted its Qt child. This prevents repeated navigation from
+retaining finished workers and old tables without changing external wait callers.
 
 Both cached preparation entrances check the current account, session, scope,
 metadata identity and runtime authority before and after preparation. These
@@ -65,7 +83,16 @@ manifest cache; evicting a payload alone does not force manifest reconstruction.
   protocols, warm revisit, a new runtime using the disk cache, changed revisions,
   event/session/permission changes, offline reads, and independent clients.
 - GUI regression: `tests/test_flow_revisit_gui.py` exercises real cached
-  navigation and the worker/publication boundary.
+  navigation, filter-only reuse, display isolation, worker/publication authority,
+  completed-worker lifetime and owner-close ordering.
+- Existing independent-window and close tests wait for the asynchronous cached
+  snapshot to become ready before submitting edits. Their original edit, session,
+  close and transport assertions remain in place.
+- Optional full GUI navigation measurement:
+  `COSTFLOW_MEASURE_FLOW_REOPEN=1` selects 40,003 synthetic rows in
+  `test_revisiting_loaded_view_is_local_and_does_not_download_again[legacy]`.
+  It exercises the shipping tuple path with real Qt navigation and a fake runtime;
+  it does not measure production HTTP transfer or installed-client acceptance.
 - Optional runtime measurement:
   `COSTFLOW_MEASURE_FLOW_REVISIT_CACHE=1` selects 50,000 synthetic rows without
   increasing the ordinary regression size.
@@ -78,6 +105,30 @@ GUI and real-runtime authorization regressions passed 30 checks; existing
 related worker, read-recovery and cached-navigation checks passed 35 with one
 skip. These include preservation of active and queued edits, preparation-thread
 identity, session changes and invalidation combined with display failure.
+
+Further focused checks cover complete private-child retention across a filtered
+revisit, nonzero grouped amounts and record deduplication, raw/display alias
+isolation, and owner destruction before queued worker cleanup. The large
+synthetic shipping-path diagnostic measured 519ms for an unchanged revisit,
+718ms for an established filtered revisit and 4,158ms after changing filters. Those stages
+performed no new snapshot reads or raw-row conversion. They are measurements
+under the current development-machine load, not installed-client qualification.
+
+The large run exhausted the asynchronous completion wait after a deliberate cell
+patch invalidated the display cache and after changing grouping. Bounded further
+observation reached both business terminals, at 20.51s and 17.55s respectively;
+all original value, grouping, snapshot-read and session-invalidation assertions
+ran successfully. The final test still fails on the two original readiness
+results. Diagnostic observation does not turn that failure into a passing
+performance result. The baseline performed this rebuild inside
+the synchronous navigation call and had no three-second timing assertion there.
+The current helper's event processing can itself cross its deadline, so even a
+true readiness result is not a strict wall-clock latency bound.
+
+The existing data-path plan sets tighter targets (memory FLOW reopen at most
+300ms, local filter P95 at most 200ms). This work does not claim those targets are
+met. In particular, one filter measurement is not a P95 measurement, and no local
+synthetic run substitutes for the plan's real-session and network conditions.
 
 The retained full product Gate and installed-client/release acceptance are
 recorded separately in the task handoff. Do not treat focused results as a

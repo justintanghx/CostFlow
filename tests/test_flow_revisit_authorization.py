@@ -16,6 +16,8 @@ from costflow.workers.cloud_runtime_worker import CloudSnapshotWorker
 from tests.test_cloud_runtime import _Adapter, _manifest, _Protector
 from tests.test_cloud_view_authority import _envelope
 
+pytestmark = pytest.mark.gate_b
+
 
 def _verified_runtime(tmp_path):
     scope = CloudScope("u1", "org", "project", "flow")
@@ -32,11 +34,12 @@ def _verified_runtime(tmp_path):
     return scope, adapter, runtime, state, generation, snapshot
 
 
+@pytest.mark.parametrize("prepare_enabled", [False, True], ids=["reuse-display", "prepare-display"])
 @pytest.mark.parametrize("mode", ["cached_snapshot", "preview_snapshot"])
 @pytest.mark.parametrize("when", ["before", "during"])
 @pytest.mark.parametrize("boundary", ["user", "grants", "session", "epoch"])
 def test_cached_worker_checks_real_authority_before_and_after_preparation(
-    tmp_path, qapp, monkeypatch, mode, when, boundary,
+    tmp_path, qapp, monkeypatch, mode, when, boundary, prepare_enabled,
 ):
     scope, adapter, runtime, state, generation, snapshot = _verified_runtime(tmp_path)
     monkeypatch.setattr(cloud_runtime_worker, "_mark_perf", lambda *args, **kwargs: None)
@@ -67,6 +70,19 @@ def test_cached_worker_checks_real_authority_before_and_after_preparation(
             change_boundary()
         return value
 
+    if not prepare_enabled:
+        # Authorization-only reuse still checks both sides of the worker cycle.
+        original_authorize = runtime.ensure_cached_view_authorized
+        authorization_checks = []
+
+        def authorize(value):
+            ready = original_authorize(value)
+            authorization_checks.append(ready)
+            if when == "during" and len(authorization_checks) == 1:
+                change_boundary()
+            return ready
+
+        monkeypatch.setattr(runtime, "ensure_cached_view_authorized", authorize)
     if when == "before":
         change_boundary()
     if when == "before" and boundary in {"user", "grants"}:
@@ -75,7 +91,7 @@ def test_cached_worker_checks_real_authority_before_and_after_preparation(
         with pytest.raises(SnapshotVerificationError):
             runtime.load_last_known_snapshot(scope)
     worker = CloudSnapshotWorker(state=state, runtime=runtime, scope=scope,
-        generation=generation, prepare_snapshot=prepare, **{mode: snapshot})
+        generation=generation, prepare_snapshot=prepare if prepare_enabled else None, **{mode: snapshot})
     loaded, previews, failures, prepared = [], [], [], []
     worker.loaded.connect(lambda *args: loaded.append(args[2]))
     worker.last_known.connect(lambda *args: previews.append(args[2]))
@@ -85,7 +101,7 @@ def test_cached_worker_checks_real_authority_before_and_after_preparation(
     if boundary in {"user", "grants"}:
         assert not loaded and not previews
         assert failures
-        assert len(prepared) == int(when == "during")
+        assert len(prepared) == int(prepare_enabled and when == "during")
     elif mode == "cached_snapshot":
         if boundary == "epoch" or when == "during":
             assert not loaded and failures
@@ -109,3 +125,91 @@ def test_cached_authorization_rejects_malformed_metadata(tmp_path, metadata):
     snapshot.presentation["metadata"] = metadata
     with pytest.raises(SnapshotVerificationError, match="metadata is malformed"):
         runtime.ensure_cached_view_authorized(snapshot)
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure", "cancel"])
+@pytest.mark.parametrize("current_is_finished", [False, True])
+def test_cached_worker_terminal_release_frees_owned_data_and_detaches(
+    qapp, outcome, current_is_finished,
+):
+    import gc
+    import weakref
+
+    from PyQt6.QtCore import QObject
+
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+    from tests.test_cloud_view_authority import _wait_until
+
+    class Owner(QObject, CloudAuthorityMixin):
+        pass
+
+    class Probe:
+        pass
+
+    class Runtime:
+        def ensure_cached_view_authorized(self, _snapshot):
+            if outcome == "failure":
+                raise RuntimeError("injected cached authorization failure")
+            return SessionReady("u1", "s1", True)
+
+    owner = Owner()
+    snapshot, prepared, preview, state = Probe(), Probe(), Probe(), Probe()
+    runtime = Runtime()
+    probes = [weakref.ref(value) for value in (snapshot, prepared, preview, state, runtime)]
+    worker = CloudSnapshotWorker(state=state, runtime=runtime,
+        scope=CloudScope("u1", "org", "project", "flow"), generation=1,
+        cached_snapshot=snapshot, parent=owner)
+    worker._prepared_rows = prepared
+    worker._prepared_identity = prepared
+    worker._preview_snapshot = preview
+    next_worker = object()
+    owner._v2_cloud_snapshot_worker = worker if current_is_finished else next_worker
+    owner._v2_retain_cloud_worker(worker)
+    worker_ref = weakref.ref(worker)
+    del snapshot, prepared, preview, state, runtime
+    if outcome == "cancel":
+        worker.cancel()
+    worker.start()
+    assert _wait_until(qapp, lambda: not owner._v2_cloud_workers)
+    assert worker._cached_only
+    assert worker.parent() is None
+    assert not owner.children()
+    assert worker.wait(1000) and not worker.isRunning()
+    assert owner._v2_cloud_snapshot_worker is (None if current_is_finished else next_worker)
+    gc.collect()
+    assert all(reference() is None for reference in probes)
+    del worker
+    qapp.processEvents()
+    gc.collect()
+    assert worker_ref() is None
+
+
+def test_online_worker_release_only_drops_the_added_preview_reference(qapp):
+    import gc
+    import weakref
+
+    from PyQt6.QtCore import QObject
+
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+
+    class Owner(QObject, CloudAuthorityMixin):
+        pass
+
+    class Probe:
+        pass
+
+    owner = Owner()
+    preview, state, runtime = Probe(), Probe(), Probe()
+    reference = weakref.ref(preview)
+    worker = CloudSnapshotWorker(state=state, runtime=runtime,
+        scope=CloudScope("u1", "org", "project", "flow"), generation=1,
+        preview_snapshot=preview, parent=owner)
+    owner._v2_cloud_snapshot_worker = worker
+    owner._v2_cloud_workers = [worker]
+    del preview
+    owner._v2_release_finished_cloud_worker(worker)
+    gc.collect()
+    assert reference() is None
+    assert worker.parent() is owner
+    assert owner._v2_cloud_snapshot_worker is worker
+    assert worker._state is state and worker._runtime is runtime

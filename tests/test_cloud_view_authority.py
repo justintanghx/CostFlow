@@ -4193,7 +4193,12 @@ def test_same_view_project_scope_uses_exact_cache_or_loads_once(
     window._v2_cloud_project_id = "project-1"
     window._v2_cloud_selected_project_ids = ("project-1",)
     window._v2_on_view_mode_changed(ViewMode.FLOW)
-    qapp.processEvents()
+    assert _wait_until(
+        qapp,
+        lambda: window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope == first_scope
+        and window._v2_cloud_loading_scope is None,
+    )
     assert window._v2_cloud_snapshot.scope == first_scope
     assert next(
         row for row in window._v2_dyn_grid.grid_model().rows() if not row.is_group
@@ -5545,6 +5550,7 @@ def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_wi
 
     assert window._v2_request_authoritative_view()
     assert runtime.snapshot_started.wait(1.0)
+    assert _wait_until(qapp, lambda: scope in _business_scopes(runtime))
     qapp.processEvents()
 
     current_worker = window._v2_cloud_snapshot_worker
@@ -5973,6 +5979,7 @@ def test_real_view_switch_entry_routes_all_modes_without_local_presenter(
 def test_revisiting_loaded_view_is_local_and_does_not_download_again(
     loaded_window, qapp, monkeypatch, record_property, root_flow
 ) -> None:
+    import json
     import os
 
     count = 40003 if os.environ.get("COSTFLOW_MEASURE_FLOW_REOPEN") == "1" else 3
@@ -5995,32 +6002,34 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
             ),
         }
     )
+    from costflow.services.cloud_runtime import (
+        SnapshotEnvelope,
+        canonical_content_hash,
+        canonical_flow_content_hash,
+    )
+    from tests.test_cloud_runtime import _manifest
+
+    payload = {**runtime.envelopes["flow"].payload, "projection_revision": "flow:r1", "complete": True}
+    payload["rows"][0]["values"]["flow_detail"] = "selected-row"
+    full_hash = canonical_flow_content_hash(payload["rows"])
+    payload["paging"].update(full_content_hash=full_hash, result_content_hash=full_hash)
+    footer = dict(payload["presentation"]["metadata"]["authoritative_footer"])
+    footer.pop("content_hash")
+    footer["result_content_hash"] = full_hash
+    payload["presentation"]["metadata"]["authoritative_footer"] = {
+        **footer, "content_hash": canonical_content_hash(footer)}
     if root_flow:
-        from costflow.services.cloud_runtime import SnapshotEnvelope
         from costflow.services.flow_bucket_hash import bundle_root_context
         from costflow.services.flow_row_store import FlowRowStore
-        from tests.test_cloud_runtime import _manifest
 
-        payload = {**runtime.envelopes["flow"].payload, "projection_revision": "flow:r1", "complete": True}
-        from costflow.services.cloud_runtime import (
-            canonical_content_hash,
-            canonical_flow_content_hash,
-        )
-
-        payload["rows"][0]["values"]["flow_detail"] = "selected-row"
-        full_hash = canonical_flow_content_hash(payload["rows"])
-        payload["paging"].update(full_content_hash=full_hash, result_content_hash=full_hash)
-        footer = dict(payload["presentation"]["metadata"]["authoritative_footer"])
-        footer.pop("content_hash")
-        footer["result_content_hash"] = full_hash
-        payload["presentation"]["metadata"]["authoritative_footer"] = {
-            **footer, "content_hash": canonical_content_hash(footer)}
         store = FlowRowStore(bundle_root_context(
             {"scope_key": flow.project_id, "view_key": "flow", "revision": "flow:r1"}, payload), payload["rows"])
         payload["rows"] = store
         manifest = replace(_manifest("flow:r1", payload, 7, scope=flow),
             content_hash_schema="flow_bucket_root.v1", content_hash=store.bucket_index.root)
-        runtime.envelopes["flow"] = SnapshotEnvelope(manifest, payload)
+    else:
+        manifest = _manifest("flow:r1", payload, 7, scope=flow)
+    runtime.envelopes["flow"] = SnapshotEnvelope(manifest, payload)
     load_calls = 0
     original_load = runtime.load_authoritative_snapshot
 
@@ -6094,7 +6103,12 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
                        and window._v2_cloud_loading_scope is None)
     window._v2_dyn_grid.viewport().repaint()
     qapp.processEvents()
-    record_property("flow_reopen_entry_to_paint_ms", (time.perf_counter() - began) * 1000)
+    reopen_ms = (time.perf_counter() - began) * 1000
+    record_property("flow_reopen_entry_to_paint_ms", reopen_ms)
+    record_property("flow_reopen_protocol", "immutable-root" if root_flow else "legacy")
+    record_property("flow_reopen_load_calls", load_calls)
+    if os.environ.get("COSTFLOW_MEASURE_FLOW_REOPEN") == "1":
+        print(f"FLOW_REOPEN rows={count} root={root_flow} entry_to_paint_ms={reopen_ms:.3f} load_calls={load_calls}")
     record_property("flow_reopen_rows", count)
     for name, elapsed in phases.items():
         record_property("flow_reopen_phase_" + name + "_ms", elapsed)
@@ -6102,10 +6116,9 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
     displayed = window._v2_dyn_grid.grid_model().rows()
     record_property("flow_reopen_display_rows", len(displayed))
     assert sum(not row.is_group for row in displayed) == count
-    if root_flow:
-        assert phases.get("_v2_cloud_grid_rows", 0) == 0
-        assert phases.get("_v2_cloud_local_display_rows", 0) == 0
-        assert phases.get("_v2_cloud_financial_binding", 0) == 0
+    assert phases.get("_v2_cloud_grid_rows", 0) == 0
+    assert phases.get("_v2_cloud_local_display_rows", 0) == 0
+    assert phases.get("_v2_cloud_financial_binding", 0) == 0
     assert window._v2_cloud_snapshot.scope.view_key == "flow"
     assert load_calls == 2
 
@@ -6188,100 +6201,241 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
     assert window._v2_cloud_snapshot.scope.view_key == "flow"
     assert load_calls == 3
 
-    if root_flow:
-        assert window._v2_flow_display_projection is not None
-        for token, expected_count in (("cloud", count - 1), ("selected-row", 1)):
-            window._v2_grid_header_filters = {"flow_detail": HeaderFilterSpec(
-                column_key="flow_detail", selected_values={token})}
-            window._v2_grid_header_sorts = {"flow_detail": "desc"}
-            window._v2_apply_header_filters()
-            expected_ids = [row.row_id for row in window._v2_dyn_grid.grid_model().rows()]
-            expected_footer = dict(window._v2_dyn_grid._footer_model.rows()[0].cells)
-            assert len(window._v2_cloud_flow_presentation_source_rows) == expected_count
-            assert len(window._v2_base_grid_rows) == count
-            assert window._v2_flow_display_projection is not None
-            window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
-            phases.clear()
-            began = time.perf_counter()
-            window._v2_on_view_mode_changed(ViewMode.FLOW)
-            assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
-                               and window._v2_cloud_snapshot.scope == flow
-                               and window._v2_cloud_loading_scope is None)
-            window._v2_dyn_grid.viewport().repaint()
-            qapp.processEvents()
-            record_property("flow_filtered_reopen_" + token + "_ms", (time.perf_counter() - began) * 1000)
-            assert not phases
-            assert [row.row_id for row in window._v2_dyn_grid.grid_model().rows()] == expected_ids
-            assert dict(window._v2_dyn_grid._footer_model.rows()[0].cells) == expected_footer
-            assert len(window._v2_cloud_flow_presentation_source_rows) == expected_count
-            assert len(window._v2_base_grid_rows) == count
-            assert load_calls == 3
-        window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
-        window._v2_header_filters_by_mode["flow"]["flow_detail"].selected_values = {"cloud"}
-        phases.clear()
-        window._v2_on_view_mode_changed(ViewMode.FLOW)
-        assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
-                           and window._v2_cloud_snapshot.scope == flow
-                           and window._v2_cloud_loading_scope is None)
-        qapp.processEvents()
-        assert phases.get("_v2_cloud_grid_rows", 0) > 0
-        assert len(window._v2_cloud_flow_presentation_source_rows) == count - 1
-        assert load_calls == 3
-        window._v2_grid_header_filters = {}
-        window._v2_grid_header_sorts = {}
-        window._v2_apply_header_filters()
-        assert len(window._v2_cloud_flow_presentation_source_rows) == count
-        original_binding = window._v2_cloud_financial_binding
-
-        def fail_filtered_binding(*args, **kwargs):
-            raise CloudFinancialDisplayError("injected local binding failure")
-
-        monkeypatch.setattr(window, "_v2_cloud_financial_binding", fail_filtered_binding)
-        # A changed working set must bind fresh totals. An identical selection
-        # legitimately retains its already validated footer without a new call.
+    assert window._v2_flow_display_projection is not None
+    filtered_states = {}
+    for token, expected_count in (("cloud", count - 1), ("selected-row", 1)):
         window._v2_grid_header_filters = {"flow_detail": HeaderFilterSpec(
-            column_key="flow_detail", selected_values={"selected-row"})}
+            column_key="flow_detail", selected_values={token})}
+        window._v2_grid_header_sorts = {"flow_detail": "desc"}
         window._v2_apply_header_filters()
-        assert window._v2_cloud_local_presentation_error
-        assert window._v2_flow_display_projection is None
-        # A surrounding snapshot repaint must not capture this failed state.
-        window._v2_retain_flow_display_projection(window._v2_cloud_snapshot)
-        assert window._v2_flow_display_projection is None
-        monkeypatch.setattr(window, "_v2_cloud_financial_binding", original_binding)
-        window._v2_apply_header_filters()
-        assert not window._v2_cloud_local_presentation_error
+        expected_ids = [row.row_id for row in window._v2_dyn_grid.grid_model().rows()]
+        expected_footer = dict(window._v2_dyn_grid._footer_model.rows()[0].cells)
+        filtered_states[token] = (expected_ids, expected_footer)
+        assert len(window._v2_cloud_flow_presentation_source_rows) == expected_count
+        assert len(window._v2_base_grid_rows) == count
         assert window._v2_flow_display_projection is not None
-        model = window._v2_dyn_grid.grid_model()
-        leaf = next(row for row in model.rows() if not row.is_group)
-        expected = leaf.cells.get("flow_detail", "")
-        model.patch_cells({leaf.row_id: {"flow_detail": "private draft"}})
-        assert window._v2_flow_display_projection is None
-        phases.clear()
         window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+        phases.clear()
+        began = time.perf_counter()
         window._v2_on_view_mode_changed(ViewMode.FLOW)
         assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
                            and window._v2_cloud_snapshot.scope == flow
                            and window._v2_cloud_loading_scope is None)
+        window._v2_dyn_grid.viewport().repaint()
         qapp.processEvents()
-        assert phases.get("_v2_cloud_grid_rows", 0) > 0
-        assert next(row for row in model.rows() if not row.is_group).cells.get("flow_detail", "") == expected
+        filtered_ms = (time.perf_counter() - began) * 1000
+        record_property("flow_filtered_reopen_" + token + "_ms", filtered_ms)
+        record_property("flow_filtered_reopen_" + token + "_load_calls", load_calls)
+        if os.environ.get("COSTFLOW_MEASURE_FLOW_REOPEN") == "1":
+            print(f"FLOW_FILTERED_REOPEN token={token} entry_to_paint_ms={filtered_ms:.3f} load_calls={load_calls}")
+        assert not phases
+        assert [row.row_id for row in window._v2_dyn_grid.grid_model().rows()] == expected_ids
+        assert dict(window._v2_dyn_grid._footer_model.rows()[0].cells) == expected_footer
+        assert len(window._v2_cloud_flow_presentation_source_rows) == expected_count
+        assert len(window._v2_base_grid_rows) == count
         assert load_calls == 3
-        assert window._v2_flow_display_projection is not None
-        window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
-        window._v2_flow_group_by_cost_code = False
-        phases.clear()
-        window._v2_on_view_mode_changed(ViewMode.FLOW)
-        assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
-                           and window._v2_cloud_snapshot.scope == flow
-                           and window._v2_cloud_loading_scope is None)
-        qapp.processEvents()
-        assert phases.get("_v2_cloud_grid_rows", 0) > 0
-        assert not any(row.is_group for row in model.rows())
-        assert load_calls == 3
-        window._v2_on_cloud_session_lost("expired")
-        assert window._v2_flow_display_projection is None
-        assert not window._v2_restore_cached_authoritative_view(ViewMode.FLOW)
+    from PyQt6.QtCore import QThread
 
+    from costflow.app.controllers import cloud_authority as cloud_module
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+
+    conversions, stage_events = [], []
+    stage_local = threading.local()
+    original_conversion = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata
+    original_prepare = cloud_module._prepare_cloud_grid
+    original_display = cloud_module._prepare_flow_display
+    original_publish = window._v2_on_authoritative_view_loaded
+
+    def stage_event(name, **values):
+        event = {"stage": name, "on_gui": QThread.currentThread() is qapp.thread(), **values}
+        stage_events.append(event)
+        if os.environ.get("COSTFLOW_MEASURE_FLOW_REOPEN") == "1":
+            print("FLOW_PHASE " + json.dumps(event), flush=True)
+
+    def count_conversion(owner, snapshot, mode, **kwargs):
+        if mode != ViewMode.FLOW:
+            return original_conversion(owner, snapshot, mode, **kwargs)
+        started = time.perf_counter()
+        if mode == ViewMode.FLOW:
+            conversions.append(len(snapshot.rows))
+            stage_event("raw_conversion_start", rows=len(snapshot.rows))
+        try:
+            return original_conversion(owner, snapshot, mode, **kwargs)
+        finally:
+            elapsed = (time.perf_counter() - started) * 1000
+            stage_local.raw_ms = getattr(stage_local, "raw_ms", 0) + elapsed
+            stage_event("raw_conversion_end", elapsed_ms=elapsed)
+
+    def measured_prepare(context, snapshot, **kwargs):
+        projection = kwargs.get("base_projection")
+        if projection is not None:
+            base = projection["base_rows"]
+            ids = [row.row_id for row in base]
+            missing = sum(row_id not in projection["metadata"] for row_id in ids)
+            stage_event("base_guard", supplied=True, base_rows=len(base), source_rows=len(projection["source_rows"]),
+                snapshot_rows=len(snapshot.rows), total=snapshot.total_count, unique_ids=len(set(ids)),
+                metadata=len(projection["metadata"]), missing_metadata=missing,
+                private_children=len(projection.get("private_children") or {}),
+                group_by_cost_code=context.group_by_cost_code, hide_split_rows=context.hide_split_rows,
+                accepted=len(base) == len(snapshot.rows) == snapshot.total_count and len(set(ids)) == len(ids) and missing == 0)
+        else:
+            stage_event("base_guard", supplied=False)
+        stage_local.started, stage_local.raw_ms = time.perf_counter(), 0
+        try:
+            return original_prepare(context, snapshot, **kwargs)
+        finally:
+            stage_event("prepare_end", elapsed_ms=(time.perf_counter() - stage_local.started) * 1000)
+            del stage_local.started
+
+    def measured_display(rows, *args, **kwargs):
+        if args and args[0] != ViewMode.FLOW:
+            return original_display(rows, *args, **kwargs)
+        started = time.perf_counter()
+        if hasattr(stage_local, "started"):
+            stage_event("canonical_setup_end", elapsed_ms=(started - stage_local.started) * 1000 - stage_local.raw_ms)
+        stage_event("display_start", rows=len(rows), flat_layout=args[1] if len(args) > 1 else None,
+            group_by_cost_code=kwargs.get("group_by_cost_code"), hide_split_rows=kwargs.get("hide_split_rows"),
+            prior_derived=len(kwargs.get("derived_ids") or ()),
+            retained_children=len(kwargs.get("retained_children") or {}))
+        try:
+            return original_display(rows, *args, **kwargs)
+        finally:
+            stage_event("display_end", elapsed_ms=(time.perf_counter() - started) * 1000)
+
+    def measured_publish(*args, **kwargs):
+        scope = kwargs.get("scope") or (args[1] if len(args) > 1 else None)
+        if getattr(scope, "view_key", "") != "flow":
+            return original_publish(*args, **kwargs)
+        started = time.perf_counter()
+        stage_event("publish_start")
+        try:
+            return original_publish(*args, **kwargs)
+        finally:
+            stage_event("publish_end", elapsed_ms=(time.perf_counter() - started) * 1000)
+
+    monkeypatch.setattr(CloudAuthorityMixin, "_v2_cloud_grid_rows_with_metadata", count_conversion)
+    monkeypatch.setattr(cloud_module, "_prepare_cloud_grid", measured_prepare)
+    monkeypatch.setattr(cloud_module, "_prepare_flow_display", measured_display)
+    monkeypatch.setattr(window, "_v2_on_authoritative_view_loaded", measured_publish)
+    window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+    window._v2_header_filters_by_mode["flow"]["flow_detail"].selected_values = {"cloud"}
+    phases.clear()
+    changed_began = time.perf_counter()
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    ready = _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                        and window._v2_cloud_snapshot.scope == flow
+                        and window._v2_cloud_loading_scope is None)
+    elapsed_ms = (time.perf_counter() - changed_began) * 1000
+    record_property("flow_filter_change_reopen_ms", elapsed_ms)
+    record_property("flow_filter_change_reopen_ready", ready)
+    record_property("flow_filter_change_raw_conversions", list(conversions))
+    record_property("flow_filter_change_phase_events", list(stage_events))
+    stage_event("wait_end", ready=ready, elapsed_ms=elapsed_ms, raw_conversions=list(conversions))
+    if os.environ.get("COSTFLOW_MEASURE_FLOW_REOPEN") == "1":
+        print(f"FLOW_CHANGED_REOPEN stage=filter_change elapsed_ms={elapsed_ms:.3f} ready={ready} load_calls={load_calls}")
+    assert ready
+    qapp.processEvents()
+    assert phases.get("_v2_cloud_grid_rows", 0) > 0
+    assert len(window._v2_cloud_flow_presentation_source_rows) == count - 1
+    assert [row.row_id for row in window._v2_dyn_grid.grid_model().rows()] == filtered_states["cloud"][0]
+    assert dict(window._v2_dyn_grid._footer_model.rows()[0].cells) == filtered_states["cloud"][1]
+    assert load_calls == 3
+    assert not conversions, "changing only saved filters must reuse the prepared canonical facts"
+    monkeypatch.setattr(CloudAuthorityMixin, "_v2_cloud_grid_rows_with_metadata", original_conversion)
+    monkeypatch.setattr(cloud_module, "_prepare_cloud_grid", original_prepare)
+    monkeypatch.setattr(cloud_module, "_prepare_flow_display", original_display)
+    monkeypatch.setattr(window, "_v2_on_authoritative_view_loaded", original_publish)
+    window._v2_grid_header_filters = {}
+    window._v2_grid_header_sorts = {}
+    window._v2_apply_header_filters()
+    assert len(window._v2_cloud_flow_presentation_source_rows) == count
+    original_binding = window._v2_cloud_financial_binding
+
+    def fail_filtered_binding(*args, **kwargs):
+        raise CloudFinancialDisplayError("injected local binding failure")
+
+    monkeypatch.setattr(window, "_v2_cloud_financial_binding", fail_filtered_binding)
+    # A changed working set must bind fresh totals. An identical selection
+    # legitimately retains its already validated footer without a new call.
+    window._v2_grid_header_filters = {"flow_detail": HeaderFilterSpec(
+        column_key="flow_detail", selected_values={"selected-row"})}
+    window._v2_apply_header_filters()
+    assert window._v2_cloud_local_presentation_error
+    assert window._v2_flow_display_projection is None
+    # A surrounding snapshot repaint must not capture this failed state.
+    window._v2_retain_flow_display_projection(window._v2_cloud_snapshot)
+    assert window._v2_flow_display_projection is None
+    monkeypatch.setattr(window, "_v2_cloud_financial_binding", original_binding)
+    window._v2_apply_header_filters()
+    assert not window._v2_cloud_local_presentation_error
+    assert window._v2_flow_display_projection is not None
+    initial_readiness = []
+
+    def observe_measurement_terminal(stage, began, ready):
+        initial_readiness.append((stage, ready))
+        if os.environ.get("COSTFLOW_MEASURE_FLOW_REOPEN") != "1":
+            return ready  # Ordinary regressions retain their immediate failure.
+        if not ready:
+            # The existing full-build 120s allowance is only a diagnostic
+            # observation bound. Assert the original failure after both stages.
+            ready = _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                and window._v2_cloud_snapshot.scope == flow
+                and window._v2_cloud_loading_scope is None,
+                timeout=max(0.0, 120 - (time.perf_counter() - began)))
+        terminal_ms = (time.perf_counter() - began) * 1000
+        record_property("flow_" + stage + "_terminal_ms", terminal_ms)
+        record_property("flow_" + stage + "_terminal_ready", ready)
+        print(f"FLOW_TERMINAL stage={stage} elapsed_ms={terminal_ms:.3f} ready={ready} load_calls={load_calls}")
+        return ready
+
+    model = window._v2_dyn_grid.grid_model()
+    leaf = next(row for row in model.rows() if not row.is_group)
+    expected = leaf.cells.get("flow_detail", "")
+    model.patch_cells({leaf.row_id: {"flow_detail": "private draft"}})
+    assert window._v2_flow_display_projection is None
+    phases.clear()
+    window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+    changed_began = time.perf_counter()
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    ready = _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                        and window._v2_cloud_snapshot.scope == flow
+                        and window._v2_cloud_loading_scope is None)
+    elapsed_ms = (time.perf_counter() - changed_began) * 1000
+    record_property("flow_cell_patch_reopen_ms", elapsed_ms)
+    record_property("flow_cell_patch_reopen_ready", ready)
+    if os.environ.get("COSTFLOW_MEASURE_FLOW_REOPEN") == "1":
+        print(f"FLOW_CHANGED_REOPEN stage=cell_patch elapsed_ms={elapsed_ms:.3f} ready={ready} load_calls={load_calls}")
+    ready = observe_measurement_terminal("cell_patch", changed_began, ready)
+    assert ready
+    qapp.processEvents()
+    assert phases.get("_v2_cloud_grid_rows", 0) > 0
+    assert next(row for row in model.rows() if not row.is_group).cells.get("flow_detail", "") == expected
+    assert load_calls == 3
+    assert window._v2_flow_display_projection is not None
+    window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+    window._v2_flow_group_by_cost_code = False
+    phases.clear()
+    changed_began = time.perf_counter()
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    ready = _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                        and window._v2_cloud_snapshot.scope == flow
+                        and window._v2_cloud_loading_scope is None)
+    elapsed_ms = (time.perf_counter() - changed_began) * 1000
+    record_property("flow_group_change_reopen_ms", elapsed_ms)
+    record_property("flow_group_change_reopen_ready", ready)
+    if os.environ.get("COSTFLOW_MEASURE_FLOW_REOPEN") == "1":
+        print(f"FLOW_CHANGED_REOPEN stage=group_change elapsed_ms={elapsed_ms:.3f} ready={ready} load_calls={load_calls}")
+    ready = observe_measurement_terminal("group_change", changed_began, ready)
+    assert ready
+    qapp.processEvents()
+    assert phases.get("_v2_cloud_grid_rows", 0) > 0
+    assert not any(row.is_group for row in model.rows())
+    assert load_calls == 3
+    window._v2_on_cloud_session_lost("expired")
+    assert window._v2_flow_display_projection is None
+    assert not window._v2_restore_cached_authoritative_view(ViewMode.FLOW)
+    record_property("flow_changed_initial_readiness", initial_readiness)
+    assert all(ready for _stage, ready in initial_readiness), initial_readiness
 
 
 def test_cached_view_restore_cancels_unrelated_worker_without_downloading(

@@ -57,8 +57,8 @@ def _cached_views(window, qapp, monkeypatch, protocol="shipping", error=False):
 
 
 @pytest.mark.parametrize("protocol,error", [
-    ("shipping", False), ("root", False), ("root", True),
-], ids=["shipping", "root-control", "root-with-write-error"])
+    ("shipping", False), ("root", False), ("root", True), ("shipping", True),
+], ids=["shipping", "root-control", "root-with-write-error", "shipping-with-write-error"])
 def test_cached_flow_revisit_never_prepares_the_full_table_on_gui(
     loaded_window, qapp, monkeypatch, record_property, protocol, error,
 ):
@@ -85,6 +85,8 @@ def test_cached_flow_revisit_never_prepares_the_full_table_on_gui(
     if error:
         assert window._v2_cloud_last_mutation_error == "Previous write remains unconfirmed"
     assert not any(call["on_gui"] for call in rebuilds), rebuilds
+    if not error:
+        assert not rebuilds, "an untouched verified view must reuse its display without full-table preparation"
 
 
 @pytest.mark.parametrize("outcome", ["ready", "context", "cancel", "session", "invalidate", "failure", "invalidate-failure"])
@@ -202,3 +204,284 @@ def test_cached_repaint_retains_real_pending_edits(loaded_window, qapp):
     finally:
         runtime.release.set()
         wait_pending()
+
+
+def test_shipping_projection_is_bound_to_the_exact_validated_snapshot(loaded_window, qapp, monkeypatch):
+    window = loaded_window
+    flow, _supplier, _runtime = _cached_views(window, qapp, monkeypatch)
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == flow
+                       and window._v2_cloud_loading_scope is None)
+    snapshot = window._v2_cloud_snapshot
+    retained = window._v2_flow_display_projection
+    assert type(snapshot.rows) is tuple
+    assert retained["snapshot"] is snapshot  # Keep the identity alive for the retained key.
+    key = window._v2_flow_projection_reuse_key(snapshot)
+    assert key is not None
+    assert window._v2_flow_projection_reuse_key(replace(snapshot)) != key
+    assert window._v2_flow_projection_reuse_key(replace(snapshot, rows=list(snapshot.rows))) is None
+    assert window._v2_flow_projection_reuse_key(replace(snapshot, has_more=True)) is None
+
+
+@pytest.mark.parametrize("protocol", ["shipping", "root"])
+def test_reused_projection_checks_authority_before_display_and_rechecks_context(
+    loaded_window, qapp, monkeypatch, protocol,
+):
+    from costflow.workers.cloud_runtime_worker import CloudSnapshotWorker
+
+    window = loaded_window
+    flow, _supplier, runtime = _cached_views(window, qapp, monkeypatch, protocol)
+    reads = list(runtime.scopes)
+    retained = window._v2_flow_display_projection
+    entered, release = threading.Event(), threading.Event()
+    checks, rebuilds = [], []
+    original_check = CloudSnapshotWorker._cached_view_session
+    original_build = cloud_authority.CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata
+
+    def check(worker, snapshot):
+        checks.append(QThread.currentThread() is qapp.thread())
+        if len(checks) == 1:
+            entered.set()
+            assert release.wait(10)
+        return original_check(worker, snapshot)
+
+    def build(owner, snapshot, mode, **kwargs):
+        if mode == ViewMode.FLOW:
+            rebuilds.append(QThread.currentThread() is qapp.thread())
+        return original_build(owner, snapshot, mode, **kwargs)
+
+    monkeypatch.setattr(CloudSnapshotWorker, "_cached_view_session", check)
+    monkeypatch.setattr(cloud_authority.CloudAuthorityMixin, "_v2_cloud_grid_rows_with_metadata", build)
+    try:
+        window._v2_on_view_mode_changed(ViewMode.FLOW)
+        assert _wait_until(qapp, entered.is_set)
+        worker = window._v2_cloud_snapshot_worker
+        assert worker._prepare_snapshot is None
+        assert window._v2_cloud_snapshot is None
+        assert not window._v2_dyn_grid.grid_model().rows()
+        assert window._v2_flow_display_projection is retained
+        assert not rebuilds
+        heartbeat = []
+        QTimer.singleShot(0, lambda: heartbeat.append(True))
+        assert _wait_until(qapp, lambda: bool(heartbeat))
+        window._v2_flow_group_by_cost_code = not window._v2_flow_group_by_cost_code
+        release.set()
+        assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                           and window._v2_cloud_snapshot.scope == flow
+                           and window._v2_cloud_loading_scope is None)
+        assert checks and not any(checks)
+        assert rebuilds and not any(rebuilds)
+        assert window._v2_flow_display_projection is not retained
+        assert window._v2_flow_display_projection["key"] != retained["key"]
+        assert runtime.scopes == reads
+    finally:
+        release.set()
+        for worker in list(window.__dict__.get("_v2_cloud_workers", [])):
+            worker.wait(10000)
+
+
+@pytest.mark.parametrize("cache_fault", ["none", "missing_metadata", "truncated_rows", "duplicate_rows"])
+def test_filter_only_preparation_reuses_complete_canonical_rows(
+    loaded_window, qapp, monkeypatch, cache_fault,
+):
+    window = loaded_window
+    flow, _supplier, _runtime = _cached_views(window, qapp, monkeypatch)
+    snapshot = window._v2_cloud_authority_state.current(flow)
+    retained = window._v2_flow_display_projection
+    base_rows = retained["base_rows"]
+    expected_ids = {row.row_id for row in base_rows}
+    retained["source_rows"] = base_rows[:1]
+    retained["metadata"]["stale-derived"] = {"must_not_survive": True}
+    if cache_fault == "missing_metadata":
+        retained["metadata"].pop(base_rows[-1].row_id)
+    elif cache_fault == "truncated_rows":
+        retained["base_rows"] = base_rows[:1]
+    elif cache_fault == "duplicate_rows":
+        retained["base_rows"] = [base_rows[0], base_rows[0], *base_rows[2:]]
+    prior_metadata = dict(retained["metadata"])
+    expected_flat = not any(row.cost_code_level or row.parent_row_key or row.level for row in base_rows)
+    retained["flat_layout"] = not expected_flat
+    conversions = []
+    original = cloud_authority.CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata
+
+    def convert(owner, value, mode, **kwargs):
+        conversions.append(True)
+        return original(owner, value, mode, **kwargs)
+
+    monkeypatch.setattr(cloud_authority.CloudAuthorityMixin, "_v2_cloud_grid_rows_with_metadata", convert)
+    context = cloud_authority._capture_cloud_grid_context(window, ViewMode.FLOW, candidate_fallback=False)
+    prepared = cloud_authority._prepare_cloud_grid(context, snapshot, base_projection=retained)
+    assert {row.row_id for row in prepared.rows} == expected_ids
+    assert set(prepared.metadata) == expected_ids
+    assert prepared.flat_layout == expected_flat
+    assert retained["metadata"] == prior_metadata
+    assert len(conversions) == int(cache_fault != "none")
+    if cache_fault == "none":
+        assert all(a is b for a, b in zip(prepared.rows, base_rows, strict=True))
+
+
+@pytest.mark.gate_b
+def test_cached_worker_release_after_owner_destruction(qapp):
+    import gc
+    import weakref
+
+    from PyQt6 import sip
+    from PyQt6.QtCore import QObject
+
+    from costflow.services.cloud_runtime import CloudScope, SessionReady
+    from costflow.workers.cloud_runtime_worker import CloudSnapshotWorker
+
+    class Owner(QObject, cloud_authority.CloudAuthorityMixin):
+        pass
+
+    class Probe:
+        pass
+
+    class Runtime:
+        def ensure_cached_view_authorized(self, _snapshot):
+            return SessionReady("u1", "s1", True)
+
+    owner = Owner()
+    snapshot, prepared, state, runtime = Probe(), Probe(), Probe(), Runtime()
+    probes = [weakref.ref(value) for value in (snapshot, prepared, state, runtime)]
+    worker = CloudSnapshotWorker(state=state, runtime=runtime,
+        scope=CloudScope("u1", "org", "project", "flow"), generation=1,
+        cached_snapshot=snapshot, parent=owner)
+    worker._prepared_rows = prepared
+    owner._v2_cloud_snapshot_worker = worker
+    owner._v2_retain_cloud_worker(worker)
+    del snapshot, prepared, state, runtime
+    worker.start()
+    assert worker.wait(1000)
+    released = []
+
+    def release():
+        owner._v2_release_finished_cloud_worker(worker)
+        released.append(True)
+
+    # A Python timer closure can survive the QObject parent and its children.
+    # Delete before dispatching the queued terminal release, without a grace wait.
+    QTimer.singleShot(0, release)
+    sip.delete(owner)
+    assert sip.isdeleted(worker)
+    assert _wait_until(qapp, lambda: bool(released))
+    assert owner._v2_cloud_snapshot_worker is None
+    assert not owner._v2_cloud_workers
+    gc.collect()
+    assert all(reference() is None for reference in probes)
+
+
+@pytest.mark.parametrize("protocol", ["shipping", "root"])
+def test_filter_only_revisit_retains_private_children_from_the_complete_generation(
+    loaded_window, qapp, monkeypatch, protocol,
+):
+    from costflow.services.grid_filter_sort import HeaderFilterSpec
+    from costflow.views.grid import GridRow
+
+    window = loaded_window
+    flow, supplier, runtime = _cached_views(window, qapp, monkeypatch, protocol)
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == flow
+                       and window._v2_cloud_loading_scope is None)
+    assert window._v2_flow_group_by_cost_code and window._v2_hide_split_rows
+    base = list(window._v2_base_grid_rows)
+    original_children = {row.raw_cells["_canonical_row_id"]: row
+                         for row in window._v2_dyn_grid.grid_model().rows() if not row.is_group}
+    assert set(original_children) == {row.row_id for row in base}
+    original_footer = dict(window._v2_cloud_financial_display.footer_raw_cells)
+    original_headers = [dict(row.raw_cells) for row in window._v2_dyn_grid.grid_model().rows() if row.is_group]
+    downloads = list(runtime.scopes)
+    copies = []
+    original_copy = GridRow.__deepcopy__
+
+    def copy_row(row, memo):
+        copies.append((row.row_id, QThread.currentThread() is qapp.thread()))
+        return original_copy(row, memo)
+
+    monkeypatch.setattr(GridRow, "__deepcopy__", copy_row)
+    assert window._v2_apply_current_cloud_rows_locally(row_ids={base[0].row_id})
+    assert not copies
+    assert window._v2_cloud_financial_display.visible_detail_count == 1
+    assert len(window._v2_flow_display_projection["source_rows"]) == 1
+    window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == supplier
+                       and window._v2_cloud_loading_scope is None)
+    # An exact filtered revisit resets the model before retaining its rows.
+    # It must keep the hidden siblings from this same complete generation.
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == flow
+                       and window._v2_cloud_loading_scope is None)
+    assert len(window._v2_flow_display_projection["source_rows"]) == 1
+    assert set(window._v2_flow_display_projection["private_children"]) == set(original_children)
+    window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == supplier
+                       and window._v2_cloud_loading_scope is None)
+    window._v2_header_filters_by_mode["flow"] = {
+        "flow_detail": HeaderFilterSpec(column_key="flow_detail", selected_values={"cloud"})}
+    copies.clear()
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == flow
+                       and window._v2_cloud_loading_scope is None)
+    assert not copies, copies
+    children = [row for row in window._v2_dyn_grid.grid_model().rows() if not row.is_group]
+    assert len(children) == len(base)
+    assert all(row is original_children[row.raw_cells["_canonical_row_id"]] for row in children)
+    assert window._v2_cloud_financial_display.footer_raw_cells == original_footer
+    assert [dict(row.raw_cells) for row in window._v2_dyn_grid.grid_model().rows() if row.is_group] == original_headers
+    assert window._v2_cloud_financial_display.visible_detail_count == len(base)
+    assert runtime.scopes == downloads
+    for row, canonical in zip(children, base, strict=True):
+        assert row is not canonical and row.raw_cells is not canonical.raw_cells
+        assert window._v2_cloud_row_metadata[row.row_id] == window._v2_cloud_row_metadata[canonical.row_id]
+
+
+def test_retained_private_children_preserve_money_dedup_and_nested_isolation(monkeypatch):
+    from decimal import Decimal
+
+    from costflow.views.grid import GridRow
+
+    rows = []
+    for index, (record, flow, split) in enumerate(((1, 100, 40), (1, 100, 60), (2, 25, 25))):
+        nested = {"choices": ["original"]}
+        row = GridRow(str(index), record, 0, raw_cells={"recognized_cost_code_key": "A",
+            "flow_amount": flow, "split_amount": split, "lineage": nested}, tooltips=nested)
+        rows.append(row)
+    metadata = {row.row_id: {"entity_id": row.row_id} for row in rows}
+    full = cloud_authority._prepare_flow_display(rows, ViewMode.FLOW, True,
+        complete=True, metadata=metadata, group_by_cost_code=True, hide_split_rows=True)
+    children = {row.raw_cells["_canonical_row_id"]: row for row in full.rows if not row.is_group}
+    copies = []
+    original_copy = GridRow.__deepcopy__
+
+    def copy_row(row, memo):
+        copies.append(row.row_id)
+        return original_copy(row, memo)
+
+    monkeypatch.setattr(GridRow, "__deepcopy__", copy_row)
+    for selected, split_total in (([rows[0], rows[2]], Decimal(65)), (rows, Decimal(125))):
+        display = cloud_authority._prepare_flow_display(selected, ViewMode.FLOW, True,
+            complete=True, metadata=metadata, group_by_cost_code=True, hide_split_rows=True,
+            retained_children=children)
+        assert not copies
+        header = next(row for row in display.rows if row.is_group)
+        assert header.raw_cells["flow_amount"] == Decimal(125)
+        assert header.raw_cells["split_amount"] == split_total
+        assert header.raw_cells["flow_count"] == 2
+        leaves = [row for row in display.rows if not row.is_group]
+        assert len(leaves) == len(selected)
+        assert all(row is children[source.row_id] for row, source in zip(leaves, selected, strict=True))
+        assert display.derived_ids == {row.row_id for row in leaves}
+        assert set(display.metadata) == set(metadata) | display.derived_ids
+        assert all(display.metadata[row.row_id] == metadata[source.row_id]
+                   for row, source in zip(leaves, selected, strict=True))
+    child = children[rows[0].row_id]
+    assert child.raw_cells["lineage"] is child.tooltips
+    assert child.tooltips is not rows[0].tooltips
+    child.tooltips["choices"].append("private edit")
+    assert rows[0].tooltips == {"choices": ["original"]}

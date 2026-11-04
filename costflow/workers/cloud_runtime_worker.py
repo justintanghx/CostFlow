@@ -49,6 +49,7 @@ class CloudSnapshotWorker(QThread):
         self._cancelled = threading.Event()
         self._prepare_snapshot = prepare_snapshot
         self._cached_snapshot = cached_snapshot
+        self._cached_only = cached_snapshot is not None
         self._preview_snapshot = preview_snapshot
         self._expected_project_root = expected_project_root
         self._prepared_identity = None
