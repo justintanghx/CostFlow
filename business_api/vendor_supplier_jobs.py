@@ -1,13 +1,22 @@
-"""Typed persisted vendor resolution and supplier rollups."""
+"""Typed persisted vendor resolution and supplier rollups.
+
+Policy-only upgrades journal bounded before/after effects in the existing audit
+and never supplement or edit supplier masters. Compensation is internal claimed
+work under the previous-policy runtime; no management or authentication entry
+is introduced here.
+"""
 
 from __future__ import annotations
 
+import hashlib
 import json
+import uuid
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
-from costflow.project_map import VendorResolver
+from costflow.project_map import VendorResolver, _name_text
 from costflow.schema import record_id_for_key
 
 from .canonical_cost_facts import canonical_flow_cost_facts_cte
@@ -19,9 +28,36 @@ from .postgres_bulk import execute_values
 ORG_ID = "local"
 VENDOR_RESOLUTION_JOB_TYPE = "rebuild_vendor_resolution"
 VENDOR_RESOLUTION_KEY = "vendor_resolution"
-VENDOR_RECOGNITION_SCHEMA_VERSION = "vendor_names.v2"
+VENDOR_RECOGNITION_SCHEMA_VERSION = "vendor_names.v5"
 SUPPLIER_ROLLUP_JOB_TYPE = "recalculate_supplier_rollups"
 SUPPLIER_ROLLUP_KEY = "supplier_rollup"
+
+# This migration supports exactly the retained old matcher and this candidate.
+# A version label alone is not evidence that the matching implementation agrees.
+_POLICY_MATCHER_HASHES = {
+    "vendor_names.v2": {("46b2c8abeb4b71da732b6935c2e3fd6664bfe2fdd719fed42e8043393ba1fbaf",
+                         "31c877ffe04ecab18a6c3f5124396b24c474f7b27b8d2c4005e28b5cc5b28902")},
+    "vendor_names.v3": {("004f74a077c47b19e05214a942800859fd4a2031da576ceffdf54bf97cc776c7",
+                         "664c6691bcca59998762b98bfde6b456af46dfcd3bfb21fa5d29f0d2565b92a6"),
+                        ("ff8d352c3b1fbc83c50db37be50083a6864e8a82cf9026ed1081187fb2a33b8c",
+                         "664c6691bcca59998762b98bfde6b456af46dfcd3bfb21fa5d29f0d2565b92a6")},
+    "vendor_names.v4": {("2ae01f467be8fbb768bd6c9d900f863ea2dd826e78fecd4f036f7f72d0e30e35",
+                         "2e42184648100267108638d6074c63652a899145ef7e1c591e9f6652ac6f9900")},
+    "vendor_names.v5": {("0bdca306f9a346a4e64bb5931277b00473f5d4da5b36d16f447b2f0770149dc2",
+                         "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f")},
+}
+
+
+def require_recognition_runtime_policy():
+    import costflow.project_map
+    import costflow.services.supplier_identity
+
+    modules = (costflow.project_map, costflow.services.supplier_identity)
+    hashes = tuple(hashlib.sha256(Path(m.__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+                   for m in modules)
+    if hashes not in _POLICY_MATCHER_HASHES.get(VENDOR_RECOGNITION_SCHEMA_VERSION, ()):
+        raise RuntimeError("recognition policy label does not match the actual matcher sources")
+    return VENDOR_RECOGNITION_SCHEMA_VERSION
 
 
 async def advance_scalar_leaf_vendor_binding(cur, *, before, output_revision, guard):
@@ -308,12 +344,18 @@ async def rebuild_vendor_resolution(
     replay = await vendor_supplier_replay(cur, job_id=job_id, job_type=VENDOR_RESOLUTION_JOB_TYPE)
     if replay is not None:
         return replay
+    scope = job.get("request_scope") or {}
+    if scope.get("recognition_policy_upgrade") or scope.get("recognition_compensates_job_id"):
+        require_recognition_runtime_policy()
+        await _require_policy_job(cur, job)
     guard = await lock_projection_scope(cur, job)
     operation_id = _text(job.get("operation_id"))
     source_key = _text(job.get("source_key"))
     source_batch_id = _text(job.get("source_batch_id"))
     source_records = source_record_scope(job)
     repairing_stale_scope = source_records == ()
+    if scope.get("recognition_compensates_job_id"):
+        return await _compensate_recognition_policy(cur, job, guard)
     await checkpoint_job(job, stage="vendor_resolution", current=0, total=1)
     replay = await vendor_supplier_replay(cur, job_id=job_id, job_type=VENDOR_RESOLUTION_JOB_TYPE)
     if replay is not None:
@@ -322,7 +364,21 @@ async def rebuild_vendor_resolution(
     from .supplier_master import lock_supplier_master
 
     required_flow_revision = 0
-    scope = job.get("request_scope") or {}
+    policy_only = scope.get("recognition_policy_upgrade") is True
+    policy_before = None
+    if policy_only:
+        await _require_policy_job(cur, job)
+        if (not scope.get("bootstrap") or not guard.scope.global_write or source_key or source_batch_id
+                or source_records not in (None, ())):
+            raise RuntimeError("recognition policy upgrade requires the existing global repair scope")
+        await _require_current_vendor_repair_flow(cur, job)
+        await cur.execute("select distinct recognition_schema_version from business_vendor_resolution_rows "
+                          "where org_id=%s", (ORG_ID,))
+        policies = [r["recognition_schema_version"] for r in await cur.fetchall()]
+        if len(policies) != 1 or not policies[0] or policies[0] == VENDOR_RECOGNITION_SCHEMA_VERSION:
+            raise RuntimeError("recognition policy upgrade requires one recoverable previous policy")
+        policy_before = await _recognition_policy_inputs(cur)
+        source_records, repairing_stale_scope = (), True
     recognition_upgrade = False
     if scope.get("bootstrap"):
         await cur.execute("""select exists(select 1 from business_flow_projection_leaf_rows leaf
@@ -332,10 +388,15 @@ async def rebuild_vendor_resolution(
               and resolution.recognition_schema_version is distinct from %s) as needed""",
                           (ORG_ID, VENDOR_RECOGNITION_SCHEMA_VERSION))
         recognition_upgrade = bool((await cur.fetchone() or {}).get("needed"))
-    maintain_master = bool(source_batch_id or recognition_upgrade or source_records is None)
+    if scope.get("bootstrap") and recognition_upgrade and not policy_only:
+        await cur.execute("select 1 from business_vendor_resolution_rows where org_id=%s "
+            "and recognition_schema_version<>%s limit 1", (ORG_ID, VENDOR_RECOGNITION_SCHEMA_VERSION))
+        if await cur.fetchone():
+            raise RuntimeError("recognition policy upgrade requires its audited policy-only job")
+    maintain_master = not policy_only and bool(source_batch_id or recognition_upgrade or source_records is None)
     if maintain_master:
         await lock_supplier_master(cur)
-    if source_batch_id or recognition_upgrade:
+    if not policy_only and (source_batch_id or recognition_upgrade):
         from .supplier_master import supplement_refresh_suppliers
 
         await supplement_refresh_suppliers(cur, job, source_key=source_key)
@@ -382,7 +443,8 @@ async def rebuild_vendor_resolution(
         required_flow_revision = int(flow_output.get("output_revision") or 0)
 
     if source_records == ():
-        await cur.execute(
+        if not policy_only:
+            await cur.execute(
             """delete from business_vendor_resolution_rows resolution
             where resolution.org_id=%s
               and not exists (
@@ -397,8 +459,8 @@ async def rebuild_vendor_resolution(
                   and leaf.record_key=resolution.record_key
                   and leaf.is_leaf=true
               )""",
-            (ORG_ID,),
-        )
+                (ORG_ID,),
+            )
         await cur.execute(
             """with active_identities as (
               select distinct on (leaf.org_id,leaf.source_key,leaf.record_key)
@@ -433,6 +495,10 @@ async def rebuild_vendor_resolution(
             for row in await cur.fetchall()
         )
 
+    before_rows = await _recognition_policy_rows(cur, source_records) if policy_only else []
+    if policy_only and len(before_rows) != len(source_records):
+        raise RuntimeError("recognition policy upgrade cannot create a missing vendor identity")
+
     resolved_rows: list[_ResolvedVendor] = []
     if source_records != ():
         from .supplier_scope_codes import refresh_automatic_supplier_codes
@@ -443,7 +509,9 @@ async def rebuild_vendor_resolution(
         master_by_id = {_text(row.get("vendor_id")): row for row in masters}
         from costflow.services.supplier_identity import supplier_resolver
 
-        resolver = supplier_resolver(masters, prefer_standard=True)
+        resolver = (supplier_resolver(masters, prefer_standard=True)
+                    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v3", "vendor_names.v4", "vendor_names.v5"}
+                    else supplier_resolver(masters))
         source_rows = await _projected_source_rows(
             cur,
             source_key=source_key,
@@ -611,11 +679,202 @@ async def rebuild_vendor_resolution(
     )
     await _publish_resolved_leaf_difference(cur, job, guard, source_key=source_key,
                                             source_records=source_records, repairing=repairing_stale_scope)
+    if policy_only:
+        if policy_before != await _recognition_policy_inputs(cur):
+            raise RuntimeError("recognition policy upgrade changed protected inputs or supplier masters")
+        after_rows = await _recognition_policy_rows(cur, source_records)
+        await _save_recognition_policy_effects(cur, job, before_rows, after_rows,
+            inputs=policy_before, before_revision=output_revision - 1, after_revision=output_revision)
     return VendorResolutionResult(
         output_revision=output_revision,
         row_count=row_count,
         flow_output_revision=flow_output_revision,
     )
+
+
+async def _require_policy_job(cur, job):
+    """Policy maintenance is internal durable work, never a caller-supplied row patch."""
+    await cur.execute("select job.operation_id,job.job_type,job.status,job.request_scope,"
+        "origin.user_id,origin.actor_session_id from business_compute_jobs job "
+        "join business_mutations origin on origin.audit_id=job.audit_id and origin.operation_id=job.operation_id "
+        "where job.job_id=%s",
+                      (_text(job.get("job_id")),))
+    row = await cur.fetchone()
+    if (not row or row["operation_id"] != job.get("operation_id")
+            or row["job_type"] != VENDOR_RESOLUTION_JOB_TYPE or row["status"] != "running"
+            or row["request_scope"] != job.get("request_scope")):
+        raise RuntimeError("recognition policy work requires its claimed persisted job")
+    job["_recognition_policy_actor"] = (row["user_id"], row["actor_session_id"])
+
+
+async def _recognition_policy_inputs(cur):
+    from psycopg import sql
+
+    hashes = {}
+    for table in ("source_transactions", "cloud_vendor_master", "business_flow_projection_leaf_rows",
+                  "cell_state", "split_rows"):
+        await cur.execute(sql.SQL("select count(*) as rows,md5(coalesce(string_agg(md5(to_jsonb(t)::text),'' "
+            "order by md5(to_jsonb(t)::text)),'')) as hash from {} t where org_id=%s").format(
+                sql.Identifier(table)), (ORG_ID,))
+        hashes[table] = dict(await cur.fetchone())
+    return hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+
+
+async def _recognition_policy_rows(cur, records):
+    if not records:
+        return []
+    await cur.execute("""select to_jsonb(r)-array['created_at','updated_at'] as state
+        from business_vendor_resolution_rows r where org_id=%s
+        and (source_key,record_key) in(select * from unnest(%s::text[],%s::text[]))
+        order by source_key,record_key""", (ORG_ID, [r[0] for r in records], [r[1] for r in records]))
+    return [row["state"] for row in await cur.fetchall()]
+
+
+async def _policy_audit(cur, job, suffix, payload, before, after):
+    from psycopg.types.json import Jsonb
+
+    key = f"vendor-policy:{job['job_id']}:{suffix}"
+    actor, session = job["_recognition_policy_actor"]
+    await cur.execute("""insert into business_mutations(audit_id,operation_id,diagnostics_id,user_id,
+        entity_key,client_mutation_id,actor_session_id,idempotency_key,operation,entity_type,entity_id,
+        base_revision,revision,payload,impact,authoritative_result,expected_revision,revision_scope,field_key)
+        values(%s,%s,%s,%s,%s,%s,%s,%s,'recognition_policy',
+        'vendor_resolution',%s,%s,%s,%s,'{}'::jsonb,'{}'::jsonb,%s,'collection','')""",
+        (uuid.uuid5(uuid.NAMESPACE_URL, key).hex, job["operation_id"], _text(job.get("diagnostics_id")),
+         actor, key, key, session, key, job["job_id"], before, after, Jsonb(payload), before))
+
+
+async def _save_recognition_policy_effects(cur, job, before_rows, after_rows, *, inputs,
+                                           before_revision, after_revision):
+    if len(before_rows) != len(after_rows):
+        raise RuntimeError("recognition policy identity set changed")
+    effects = []
+    for before, after in zip(before_rows, after_rows, strict=True):
+        if (before["source_key"], before["record_key"]) != (after["source_key"], after["record_key"]):
+            raise RuntimeError("recognition policy identity changed")
+        if before != after:
+            effects.append({"before": before, "after": after})
+    versions = sorted({r["recognition_schema_version"] for r in before_rows})
+    if len(versions) != 1 or not versions[0]:
+        raise RuntimeError("recognition policy upgrade requires one recoverable previous policy")
+    await _policy_audit(cur, job, "manifest", {"kind": "upgrade", "inputs": inputs,
+        "before_policy": versions[0], "after_policy": VENDOR_RECOGNITION_SCHEMA_VERSION,
+        "before_revision": before_revision, "after_revision": after_revision, "effect_count": len(effects)},
+        before_revision, after_revision)
+    for start in range(0, len(effects), 100):
+        await _policy_audit(cur, job, f"effects:{start:08d}", {"effects": effects[start:start + 100]},
+                            before_revision, after_revision)
+
+
+async def _compensate_recognition_policy(cur, job, guard):
+    """Restore exact effects only under the verified previous-policy runtime.
+
+    No HTTP/CLI entry is added here. A rollback package must retain this helper
+    with the previous matcher and policy version before its worker is resumed.
+    Derived revisions advance; existing source, manual and master inputs never rewind.
+    """
+    await _require_policy_job(cur, job)
+    target = _text(job["request_scope"]["recognition_compensates_job_id"])
+    if not guard.scope.global_write or source_record_scope(job) not in (None, ()):
+        raise RuntimeError("recognition compensation requires the global repair guard")
+    await cur.execute("select payload from business_mutations where entity_key=%s and operation='recognition_policy'",
+                      (f"vendor-policy:{target}:manifest",))
+    manifest = await cur.fetchone()
+    if not manifest or manifest["payload"].get("kind") != "upgrade":
+        raise RuntimeError("recognition compensation has no committed upgrade evidence")
+    manifest = manifest["payload"]
+    if VENDOR_RECOGNITION_SCHEMA_VERSION != manifest["before_policy"]:
+        raise RuntimeError("recognition compensation requires the previous policy runtime")
+    await cur.execute("select 1 from business_mutations where operation='recognition_policy' "
+                      "and payload->>'compensates_job_id'=%s limit 1", (target,))
+    if await cur.fetchone():
+        raise RuntimeError("recognition upgrade was already compensated by a different job")
+    await cur.execute("select 1 from business_compute_jobs where operation_id<>%s and job_type=any(%s::text[]) "
+        "and (status in ('queued','leased','running') or (status='failed' and attempts<max_attempts)) limit 1",
+        (job["operation_id"], [VENDOR_RESOLUTION_JOB_TYPE, SUPPLIER_ROLLUP_JOB_TYPE, "recalculate_project_rollups"]))
+    if await cur.fetchone():
+        raise RuntimeError("recognition compensation requires other dependent work to finish")
+    if manifest["inputs"] != await _recognition_policy_inputs(cur):
+        raise RuntimeError("recognition compensation conflict: protected inputs changed")
+    await cur.execute("select payload from business_mutations where operation='recognition_policy' and entity_id=%s "
+                      "and entity_key<>%s order by entity_key", (target, f"vendor-policy:{target}:manifest"))
+    effects = [effect for row in await cur.fetchall() for effect in row["payload"].get("effects", [])]
+    if len(effects) != manifest["effect_count"]:
+        raise RuntimeError("recognition compensation effect evidence is incomplete")
+    records = tuple((e["after"]["source_key"], e["after"]["record_key"]) for e in effects)
+    if await _recognition_policy_rows(cur, records) != [e["after"] for e in effects]:
+        raise RuntimeError("recognition compensation conflict: matching changed")
+    await _require_current_vendor_repair_flow(cur, job)
+    await cur.execute("select revision from business_projection_revisions where projection_key=%s for update",
+                      (VENDOR_RESOLUTION_KEY,))
+    previous = (await cur.fetchone())["revision"]
+    if previous != manifest["after_revision"]:
+        raise RuntimeError("recognition compensation conflict: vendor head changed")
+    revision = previous + 1
+    from psycopg.types.json import Jsonb
+
+    await cur.execute("delete from business_vendor_resolution_rows where org_id=%s "
+        "and(source_key,record_key) in(select * from unnest(%s::text[],%s::text[]))",
+        (ORG_ID, [r[0] for r in records], [r[1] for r in records]))
+    await cur.execute("""insert into business_vendor_resolution_rows
+        select (jsonb_populate_record(null::business_vendor_resolution_rows,
+          value || jsonb_build_object('output_revision',%s,'created_at',clock_timestamp(),
+                                     'updated_at',clock_timestamp()))).*
+        from jsonb_array_elements(%s::jsonb)""", (revision, Jsonb([e["before"] for e in effects])))
+    await validate_projection_scope(cur, guard)
+    await cur.execute(VENDOR_RESOLUTION_COVERAGE_SQL, (ORG_ID,))
+    coverage = validate_vendor_resolution_coverage(dict(await cur.fetchone()))
+    flow_revision = max((e["before"]["flow_output_revision"] for e in effects), default=0)
+    await _persist_vendor_resolution_output(cur, output_revision=revision, job_id=job["job_id"],
+        source_key="", source_batch_id="", row_count=coverage["active_identity_count"],
+        flow_output_revision=flow_revision)
+    await _publish_resolved_leaf_difference(cur, job, guard, source_key="", source_records=None, repairing=True)
+    await _policy_audit(cur, job, "manifest", {"kind": "compensation", "compensates_job_id": target,
+        "restored_policy": VENDOR_RECOGNITION_SCHEMA_VERSION, "effect_count": len(effects),
+        "before_revision": previous, "after_revision": revision}, previous, revision)
+    return VendorResolutionResult(revision, coverage["active_identity_count"], flow_revision)
+
+
+async def authorize_recognition_compensation(cur, user):
+    """Reuse the current API identity and existing vendor-import permission."""
+    from costflow.services.permission_contract import ACTION_IMPORT_VENDOR_MASTER, ADMIN_ROLES
+
+    from .edit_history_mutations import TransactionPermissions
+    from .permissions import check_business_permission
+    from .repository import MutationRejected
+
+    if user.org_id != ORG_ID or user.role not in ADMIN_ROLES or user.force_password_change:
+        raise MutationRejected(403, "recognition_compensation_denied", "administrator authority is required")
+    decision = await check_business_permission(TransactionPermissions(cur, user.org_id), user,
+        action=ACTION_IMPORT_VENDOR_MASTER, project_ids=[])
+    if not decision.allowed:
+        raise MutationRejected(403, "recognition_compensation_denied", decision.reason)
+
+
+async def prepare_recognition_compensation(cur, *, target, expected_revision):
+    """Plan internal scopes from committed evidence, never from request scope flags."""
+    from .dependency_scopes import lock_global_scope
+    from .repository import MutationRejected
+
+    if (not isinstance(target, str) or not target or type(expected_revision) is not int
+            or expected_revision < 1):
+        raise MutationRejected(400, "invalid_recognition_compensation", "target and expected revision are required")
+    await lock_global_scope(cur)
+    require_recognition_runtime_policy()
+    await cur.execute("select payload from business_mutations where entity_key=%s and operation='recognition_policy'",
+                      (f"vendor-policy:{target}:manifest",))
+    row = await cur.fetchone()
+    manifest = row["payload"] if row else {}
+    await cur.execute("select revision from business_projection_revisions where projection_key=%s for update",
+                      (VENDOR_RESOLUTION_KEY,))
+    head = await cur.fetchone()
+    if (manifest.get("kind") != "upgrade" or not head or head["revision"] != expected_revision
+            or manifest.get("after_revision") != expected_revision
+            or manifest.get("after_policy") != VENDOR_RECOGNITION_SCHEMA_VERSION
+            or manifest.get("inputs") != await _recognition_policy_inputs(cur)):
+        raise MutationRejected(409, "recognition_compensation_conflict", "upgrade or protected inputs changed")
+    return {"bootstrap": True, "recognition_compensates_job_id": target,
+            "recognition_runtime_policy": manifest["before_policy"]}
 
 
 async def _publish_resolved_leaf_difference(cur, job, guard, *, source_key, source_records, repairing):
@@ -1139,7 +1398,7 @@ def _resolve_row(
 ) -> _ResolvedVendor:
     record_key = _text(row.get("record_key"))
     record_id = record_id_for_key(record_key)
-    raw_payee = _text(row.get("payee"))
+    raw_payee = _name_text(row.get("payee"))
     user_values = overrides.get(record_id, {})
     user_vendor_id = _text(user_values.get("recognized_vendor_id"))
     if user_values:

@@ -1,8 +1,9 @@
 """修复批2·条11 后续(owner 2026-06-15「开启强化识别」): 供应商识别容忍单 token 拼写小误差,
 但不误并不同实体, 且精确匹配永远优先, 排除名单永久拦截已知误并。"""
 
+import asyncio
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import costflow.project_map as project_map
 from costflow.project_map import Vendor, VendorIndex, VendorResolver
@@ -71,7 +72,7 @@ class VendorFuzzyMatchTest(unittest.TestCase):
         self.assertEqual(r.vendor_name, "")
         self.assertEqual(r.method, "tokens")
         self.assertEqual(r.state, "ambiguous")
-        self.assertEqual(r.score, 1.0)
+        self.assertEqual(r.score, 0.86)
 
     def test_short_tokens_not_fuzzed(self):
         # 短 token(<4)不做模糊: Li/Lu 不算近似, 仅 Wang 对上(1/2)→ 不匹配。
@@ -150,6 +151,114 @@ class VendorFuzzyBlocklistTest(unittest.TestCase):
         self.assertEqual(r.state, "confirmed")
 
 
+class VendorStrictEvidenceTest(unittest.TestCase):
+    def resolve(self, raw, names, *, aliases=()):
+        from costflow.services.supplier_identity import supplier_resolver
+
+        rows = [{"vendor_id": f"standard-{i}", "vendor_name": name,
+                 "recognition_aliases": list(aliases) if i == 0 else []}
+                for i, name in enumerate(names)]
+        return supplier_resolver(rows, prefer_standard=True).resolve(raw)
+
+    def test_partial_name_and_erased_qualifiers_are_not_identity_evidence(self):
+        cases = [
+            ("Lucio", "South San Lucio Refuse Company"),
+            ("Al", "Morgan Al Chen"),
+            ("Tao", "Tao-Valley Aggregate LLC"),
+            ("Harbor Plumbing Supply Warehouse", "Harbor Plumbing Inc"),
+            ("East Canyon Collection and Recycling", "Canyon Recycling"),
+            ("Bay Electrical Service", "Consolidated Electrical Distributors DBA Bay Area"),
+            ("Cedar Tree Service", "Cedar Tree Company"),
+            ("Stone Consulting LLC", "Stone Consulting Inc"),
+            ("Golden Gate Inc", "Golden Gate Group Inc"),
+        ]
+        for raw, candidate in cases:
+            with self.subTest(raw=raw):
+                result = self.resolve(raw, [candidate])
+                self.assertNotEqual(result.state, "confirmed")
+                self.assertEqual(result.vendor_id, "")
+
+    def test_specific_name_survives_plural_variant_and_generic_competitor(self):
+        result = self.resolve("CX Garage Doors", ["CX Garage Door", "Garage Doors Incorporated"])
+        self.assertEqual((result.state, result.vendor_id), ("suggested", ""))
+        self.assertEqual(result.vendor_name, "CX Garage Door")
+
+    def test_safe_full_name_variants_keep_the_same_identity(self):
+        cases = [
+            ("BULKBUILD INC.", "Bulk Build Inc"),
+            ("E.Rivas plbg", "E Rivas Plumbing Inc"),
+            ("PG and E", "PG&E"),
+            ("HARBOR LUMBER, INC.", "Harbor Lumber Inc"),
+            ("Ｈａｒｂｏｒ Ｌｕｍｂｅｒ", "Harbor Lumber"),
+            ("The Example State Lumber", "Example State Lumber"),
+        ]
+        for raw, candidate in cases:
+            with self.subTest(raw=raw):
+                result = self.resolve(raw, [candidate])
+                self.assertEqual((result.state, result.vendor_id), ("confirmed", "standard-0"))
+                self.assertEqual(result.raw_name, raw)
+
+    def test_name_fragments_and_reordered_tokens_remain_candidates_without_aliases(self):
+        # Original acbea review did not establish these as actual identities.
+        cases = [('Zhao Lin', 'Lin Zhao'), ('Harbor Appliance', 'Harbor Home Appliance'), ('Example Prime', 'Example Business Prime'), ('Example State Lumber + Showroom', 'Example State Lumber'), ('Greenlab', 'Delta Environmental LLC (DBA Greenlab)'), ('Nate Lin', 'Orbit Electric (Nate Lin)')]
+        for raw, standard in cases:
+            with self.subTest(raw=raw):
+                result = self.resolve(raw, [standard])
+                self.assertEqual((result.state, result.vendor_id), ("suggested", ""))
+                self.assertEqual(result.vendor_name, standard)
+                alias = self.resolve(raw, [standard], aliases=[raw])
+                self.assertEqual((alias.state, alias.method, alias.vendor_id),
+                                 ("confirmed", "alias", "standard-0"))
+
+    def test_unicode_alias_cannot_override_another_existing_literal_name(self):
+        from costflow.services.supplier_identity import supplier_resolver
+
+        rows = [
+            {"vendor_id": "A", "vendor_name": "Other Supplier", "recognition_aliases": ["ALPHA"]},
+            {"vendor_id": "B", "vendor_name": "ＡＬＰＨＡ"},
+        ]
+        for strict in (False, True):
+            result = supplier_resolver(rows, prefer_standard=strict).resolve("ALPHA")
+            self.assertEqual((result.state, result.vendor_id), ("confirmed", "B"))
+
+    def test_only_standard_catalog_does_not_give_a_suggestion_an_owner(self):
+        result = self.resolve("Example State Lumer", ["Example State Lumber"])
+        self.assertEqual((result.state, result.vendor_id), ("suggested", ""))
+        self.assertEqual(result.vendor_name, "Example State Lumber")
+
+    def test_explicit_unique_alias_still_confirms_despite_form_difference(self):
+        result = self.resolve("Stone Consulting LLC", ["Stone Consulting Inc"], aliases=["Stone Consulting LLC"])
+        self.assertEqual((result.state, result.method, result.vendor_id), ("confirmed", "alias", "standard-0"))
+
+
+class SupplierImportIdentityTest(unittest.TestCase):
+    def test_weak_name_without_stable_identity_requires_confirmation(self):
+        from business_api.supplier_master import supplier_import_identities
+
+        cursor = AsyncMock()
+        cursor.fetchall.return_value = [{
+            "vendor_id": "existing", "vendor_number": "VEN-1", "vendor_name": "Cedar Supply East",
+            "is_deleted": 0, "recognition_aliases": [],
+        }]
+        with self.assertRaisesRegex(ValueError, "supplier_name_requires_confirmation"):
+            asyncio.run(supplier_import_identities(cursor, [{"vendor_name": "Cedar Supply"}]))
+
+    def test_existing_literal_identity_is_not_replaced_by_standard_alias(self):
+        from business_api.supplier_master import supplier_import_identities
+
+        cursor = AsyncMock()
+        cursor.fetchall.return_value = [
+            {"vendor_id": "A", "vendor_number": "VEN-1", "vendor_name": "Cedar Supply East",
+             "is_deleted": 0, "recognition_aliases": ["Cedar Supply"]},
+            {"vendor_id": "B", "vendor_number": "VEN-2", "vendor_name": "Cedar Supply",
+             "is_deleted": 0, "recognition_aliases": []},
+        ]
+        result = asyncio.run(supplier_import_identities(cursor, [
+            {"vendor_id": "B", "vendor_number": "VEN-2", "vendor_name": "Cedar Supply"},
+        ]))
+        self.assertEqual(result, [("B", "VEN-2", "Cedar Supply")])
+
+
 def test_supplemental_names_do_not_override_standard_supplier_candidates():
     from copy import deepcopy
 
@@ -160,8 +269,8 @@ def test_supplemental_names_do_not_override_standard_supplier_candidates():
         {"vendor_id": "V-REPRO", "vendor_name": "Example State Reprog"},
     ]
     for name, expected in (
-        ("Example State Lumber + Showroom", ("confirmed", "contains", "V-LUMBER")),
-        ("The Example State Lumber", ("confirmed", "contains", "V-LUMBER")),
+        ("Example State Lumber + Showroom", ("suggested", "tokens", "")),
+        ("The Example State Lumber", ("confirmed", "normalized", "V-LUMBER")),
         ("Example State Lumer", ("suggested", "fuzzy_token", "")),
         ("Example State", ("ambiguous", "tokens", "")),
     ):
@@ -191,13 +300,14 @@ def test_standard_preference_compares_contains_with_specific_profile():
     rows = [{"vendor_id": "broad", "vendor_name": "Example"},
             {"vendor_id": "specific", "vendor_name": "Example Business Prime"},
             {"vendor_id": "supplement", "vendor_name": "Example Prime", "is_supplemental": True}]
-    assert supplier_resolver(rows, prefer_standard=True).resolve("Example Prime").vendor_id == "specific"
+    result = supplier_resolver(rows, prefer_standard=True).resolve("Example Prime")
+    assert (result.state, result.vendor_id) == ("ambiguous", "")
     assert supplier_resolver(rows).resolve("Example Prime").vendor_id == "supplement"
 
 
 def test_strict_contains_and_legacy_identity_do_not_share_cached_results():
     vendors = [Vendor(vendor_id="retained", name="An")]
-    legacy = VendorResolver(VendorIndex(vendors))
+    legacy = VendorResolver(VendorIndex(vendors, strict_contains=False))
     strict = VendorResolver(VendorIndex(vendors, strict_contains=True))
     assert legacy.resolve("Airport Appliance").vendor_id == "retained"
     assert strict.resolve("Airport Appliance").vendor_id == ""
@@ -222,8 +332,12 @@ def test_standard_priority_does_not_assign_from_initials_or_spelling_score_alone
         rows = [{"vendor_id": "standard", "vendor_name": standard},
                 {"vendor_id": "original", "vendor_name": raw, "is_supplemental": True}]
         result = supplier_resolver(rows, prefer_standard=True).resolve(raw)
-        assert result.vendor_id == ""
-        assert result.state == "suggested"
+        assert result.vendor_id != "standard"
+        if result.vendor_id:
+            # No eligible standard candidate: the retained exact identity remains itself.
+            assert (result.vendor_id, result.vendor_name, result.method) == ("original", raw, "exact_name")
+        else:
+            assert result.state == "suggested"
         assert supplier_resolver(rows).resolve(raw).vendor_id == "original"
 
 
@@ -241,7 +355,7 @@ def test_unrelated_supplement_and_retained_rename_alias_still_resolve():
 
 
 def test_suggestion_owner_policy_does_not_leak_through_shared_memo():
-    index = _idx(["Example State Lumber"])
+    index = VendorIndex([Vendor("V0", "Example State Lumber")], strict_contains=False)
     raw = "Example State Lumer"
     ordinary = VendorResolver(index)
     candidate = ordinary.resolve(raw)

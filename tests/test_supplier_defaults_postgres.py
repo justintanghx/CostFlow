@@ -181,6 +181,25 @@ def test_supplier_import_does_not_replace_supplement_uid_with_standard_match(pos
     _run_async(_supplement_identity_import(postgres_dsn))
 
 
+def test_supplier_import_weak_name_requires_confirmation_before_write(postgres_dsn):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_number,vendor_name) "
+                                      "values('local','existing','VEN-1','Cedar Supply East')")
+                    await cur.execute("select * from cloud_vendor_master order by vendor_id")
+                    before = await cur.fetchall()
+                    with pytest.raises(ValueError, match="supplier_name_requires_confirmation"):
+                        await _apply_vendor_master(cur, [{"vendor_name": "Cedar Supply"}])
+                    await cur.execute("select * from cloud_vendor_master order by vendor_id")
+                    assert await cur.fetchall() == before
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
 async def _supplement_identity_import(dsn):
     from business_api.supplier_master import supplier_import_identities
 

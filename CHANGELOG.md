@@ -1,5 +1,19 @@
 # CostFlow_X 版本演进
 
+## 2.4.14
+
+Local candidate; fixed-source release verification and signed build are pending.
+No production recognition update or installed-client acceptance is implied.
+
+- Reuse the researched name normalization and conservative matching boundaries;
+  distinguish suggestions and ambiguities from confirmed supplier identities.
+- Preserve literal names such as "nan" and "None" while treating missing values
+  as empty; show the original payee when an automatic supplier match is unconfirmed.
+- Restore suggested-match hints in the client, preserve manual ownership, and
+  keep master-import identity decisions separate from flow-recognition priority.
+- Bind policy-only recognition changes and precise compensation to the actual
+  matcher bytes. Preserve source amounts and reject conflicting later edits.
+
 ## 2.4.13
 
 Source candidate; release verification, signed build and installed-client acceptance remain pending.

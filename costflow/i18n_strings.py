@@ -9,6 +9,8 @@ from __future__ import annotations
 
 # 视角名(常用视角栏 + 视角切换)。key 用既有 action_id 同名后缀, 便于查找。
 VIEW_NAMES: dict[str, dict[str, str]] = {
+    "grid.tooltip.vendor.suggested": {"zh": "候选供应商，尚未经人工确认；请对照原收款单位核对。", "en": "Suggested supplier; review it against the original payee before confirming."},
+    "grid.tooltip.project.suggested": {"zh": "候选项目，尚未经人工确认；请核对原项目名称和门牌号。", "en": "Suggested project; check the original project name and address before confirming."},
     "project_review.state.source_missing": {"zh": "来源已移除，历史项已失效无需确认", "en": "Source removed; this historical entry is invalid and needs no confirmation."},
     "project_review.state.source_changed": {"zh": "来源已变化，此旧项已失效，请按当前记录核对", "en": "Source changed; this old entry is invalid. Review the current record instead."},
     "project_review.state.pending": {"zh": "待核对", "en": "Pending review"},

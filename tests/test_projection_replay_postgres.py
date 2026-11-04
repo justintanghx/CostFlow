@@ -1,5 +1,14 @@
 """Real worker/source replays retain business inputs and dependency generations."""
 
+import hashlib
+import importlib.util
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+
+import pytest
 from psycopg import sql
 
 from business_api.impact import ImpactGraph
@@ -12,6 +21,639 @@ from tests.test_postgres_ramp_reconciliation import _bind_request, _request, _ro
 from tests.test_project_analysis_outputs_postgres import _seed
 
 postgres_dsn = _postgres_dsn
+_current_compute_functions = None
+
+
+def test_reused_matcher_has_distinct_policy_and_rejects_wrong_source_pair(monkeypatch):
+    from business_api import vendor_supplier_jobs as module
+
+    assert module.VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v5"
+    assert module.require_recognition_runtime_policy() == "vendor_names.v5"
+    for previous in ("vendor_names.v3", "vendor_names.v4"):
+        with monkeypatch.context() as patch:
+            patch.setattr(module, "VENDOR_RECOGNITION_SCHEMA_VERSION", previous)
+            with pytest.raises(RuntimeError, match="actual matcher sources"):
+                module.require_recognition_runtime_policy()
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "_POLICY_MATCHER_HASHES", {"vendor_names.v5": {("0" * 64, "1" * 64)}})
+        with pytest.raises(RuntimeError, match="actual matcher sources"):
+            module.require_recognition_runtime_policy()
+
+
+def _policy_runtime(monkeypatch, version, *, load_matcher=True):
+    from business_api import compute_projection_jobs, vendor_supplier_jobs
+
+    global _current_compute_functions
+    names = ("ensure_required_projection_bootstrap_jobs", "claim_compute_job", "run_compute_projection_jobs")
+    if _current_compute_functions is None:
+        _current_compute_functions = {name: getattr(compute_projection_jobs, name) for name in names}
+    monkeypatch.setattr(vendor_supplier_jobs, "VENDOR_RECOGNITION_SCHEMA_VERSION", version)
+    monkeypatch.setattr(compute_projection_jobs, "VENDOR_RECOGNITION_SCHEMA_VERSION", version)
+    if not load_matcher:
+        return
+    canonical = Path(__file__).resolve().parents[1]
+    if version == "vendor_names.v2":
+        previous = os.environ.get("COSTFLOW_TEST_PREVIOUS_VENDOR_MATCHER_ROOT")
+        master = os.environ.get("COSTFLOW_TEST_PREVIOUS_SUPPLIER_MASTER")
+        assert previous and master, "the hash-verified retained rollback artifact is required"
+        root = Path(previous)
+        paths = [root / "costflow/project_map.py", root / "costflow/services/supplier_identity.py", Path(master)]
+        hashes = ["46b2c8abeb4b71da732b6935c2e3fd6664bfe2fdd719fed42e8043393ba1fbaf",
+                  "31c877ffe04ecab18a6c3f5124396b24c474f7b27b8d2c4005e28b5cc5b28902",
+                  "1542c9c8651d7b88684339e5c751b5ec62d01f950183bf8a6f15281fa520d275"]
+    else:
+        paths = [canonical / "costflow/project_map.py", canonical / "costflow/services/supplier_identity.py",
+                 canonical / "business_api/supplier_master.py"]
+        hashes = ["0bdca306f9a346a4e64bb5931277b00473f5d4da5b36d16f447b2f0770149dc2",
+                  "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f", None]
+    for name, path, expected in zip(("costflow.project_map", "costflow.services.supplier_identity", "business_api.supplier_master"),
+                                    paths, hashes, strict=True):
+        actual = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        assert expected is None or actual == expected
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, name, module)
+        spec.loader.exec_module(module)
+        monkeypatch.setattr(sys.modules[name.rpartition(".")[0]], name.rpartition(".")[2], module, raising=False)
+        print("ACTUAL_POLICY_MATCHER", version, name, str(path), actual)
+    assert vendor_supplier_jobs.require_recognition_runtime_policy() == version
+    if version == "vendor_names.v2":
+        previous_compute = os.environ.get("COSTFLOW_TEST_PREVIOUS_COMPUTE_MODULE")
+        expected = os.environ.get("COSTFLOW_TEST_PREVIOUS_COMPUTE_SHA256")
+        assert previous_compute and expected, "the retained rollback consumer artifact is required"
+        path = Path(previous_compute)
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == expected
+        spec = importlib.util.spec_from_file_location("business_api._previous_policy_compute", path)
+        module = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, spec.name, module)
+        spec.loader.exec_module(module)
+        for name in names:
+            monkeypatch.setattr(compute_projection_jobs, name, getattr(module, name))
+        print("ACTUAL_ROLLBACK_CONSUMER", str(path), expected)
+    else:
+        for name, function in _current_compute_functions.items():
+            monkeypatch.setattr(compute_projection_jobs, name, function)
+
+
+async def _policy_jobs(repository):
+    from business_api.compute_projection_jobs import ensure_required_projection_bootstrap_jobs
+
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            queued = await ensure_required_projection_bootstrap_jobs(cur)
+            await cur.execute("select job_id,operation_id,request_scope,project_ids from business_compute_jobs "
+                              "where job_type='rebuild_vendor_resolution' and status='queued' order by created_at")
+            jobs = await cur.fetchall()
+    return queued, jobs
+
+
+async def _seed_old_policy(repository, monkeypatch, *, payee="The Recipient A", manual_vendor=False):
+    from costflow.schema import record_id_for_key
+    from tests.test_project_analysis_outputs_postgres import _seal_source_inputs
+
+    _policy_runtime(monkeypatch, "vendor_names.v2")
+    await _seed(repository)
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name,is_supplemental) "
+                              "values('local','legacy-auto','The Recipient A',true)")
+            await cur.execute("update source_transactions set payee=%s where record_key='published-1'", (payee,))
+            await cur.execute("update business_vendor_resolution_rows set recognized_vendor_id='legacy-auto',"
+                              "recognized_vendor_name='The Recipient A' where record_key='published-1'")
+            if payee != "The Recipient A":
+                await cur.execute("update business_vendor_resolution_rows set recognized_vendor_id='',"
+                    "recognized_vendor_name='',recognized_vendor_state='unmatched' where record_key='published-1'")
+            if manual_vendor:
+                for column, value in (("recognized_vendor_id", "B"),
+                                      ("recognized_vendor_name", "Manual Recipient B")):
+                    await cur.execute('insert into cell_state(record_id,"column",value,is_user_modified,is_deleted,updated_at) '
+                                      "values(%s,%s,%s,1,0,1)",
+                                      (record_id_for_key("published-2"), column, value))
+            await _seal_source_inputs(cur)
+    queued, jobs = await _policy_jobs(repository)
+    assert queued and len(jobs) == 1
+    initial = await repository.run_queued_compute_jobs(max_jobs=10)
+    assert initial.items and all(item.status == "succeeded" for item in initial.items), initial
+    async with repository._pool.connection() as conn:
+        rows = await (await conn.execute("select to_jsonb(r)-array['output_revision','created_at','updated_at'] as state "
+            "from business_vendor_resolution_rows r order by source_key,record_key")).fetchall()
+        if payee == "The Recipient A":
+            assert rows[0]["state"]["recognized_vendor_id"] == "legacy-auto"
+            from costflow.services.supplier_identity import supplier_resolver
+
+            masters = await (await conn.execute("select * from cloud_vendor_master where is_deleted=0")).fetchall()
+            assert supplier_resolver(masters).resolve(payee).vendor_id == "legacy-auto"
+    return [r["state"] for r in rows]
+
+
+async def _policy_group_amounts(repository):
+    async with repository._pool.connection() as conn:
+        rows = await (await conn.execute("select vendor_id,sum(split_amount) as amount from business_supplier_rollup_rows "
+            "where project_id='project-1' group by vendor_id order by vendor_id")).fetchall()
+    return {r["vendor_id"]: r["amount"] for r in rows}
+
+
+async def _upgrade_policy(repository, monkeypatch):
+    _policy_runtime(monkeypatch, "vendor_names.v5")
+    queued, jobs = await _policy_jobs(repository)
+    assert queued == ("rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups")
+    assert len(jobs) == 1 and jobs[0]["request_scope"]["recognition_policy_upgrade"] is True
+    assert jobs[0]["project_ids"] == []  # The policy producer retains the global dependency fence.
+    deferred, retained = await _policy_jobs(repository)
+    assert deferred == () and [j["job_id"] for j in retained] == [jobs[0]["job_id"]]
+    result = await repository.run_queued_compute_jobs(max_jobs=10)
+    assert result.items and all(item.status == "succeeded" for item in result.items), result
+    return jobs[0]
+
+
+async def _queue_policy_compensation(repository, target, *, scope=None):
+    from types import SimpleNamespace
+
+    from business_api.file_imports import _queue_jobs
+    from business_api.models import ComputeJobStartRequest
+
+    if scope is None:
+        async with repository._pool.connection() as conn:
+            row = await (await conn.execute("select payload from business_mutations where entity_key=%s",
+                (f"vendor-policy:{target}:manifest",))).fetchone()
+        body = ComputeJobStartRequest(job_type="rebuild_vendor_resolution", idempotency_key="compensate-" + target,
+            payload={"recognition_compensates_job_id": target, "expected_revision": row["payload"]["after_revision"]})
+        user = UserContext(user_id="policy-admin", role="super_admin")
+        first = await repository.queue_compute_job(body, user=user, operation_id=uuid.uuid4().hex, diagnostics_id="policy-test")
+        replay = await repository.queue_compute_job(body, user=user, operation_id=uuid.uuid4().hex, diagnostics_id="policy-repeat")
+        assert replay.job_id == first.job_id
+        return [SimpleNamespace(job_id=first.job_id)]
+
+    operation = "policy-compensation-" + uuid.uuid4().hex
+    audit = uuid.uuid4().hex
+    impact = ImpactGraph().resolve("upsert", "vendor_master").model_copy(update={
+        "compute_jobs": ["rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups"]})
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("""insert into business_mutations(audit_id,operation_id,diagnostics_id,user_id,
+                entity_key,operation,entity_type,entity_id,base_revision,revision,payload,impact)
+                values(%s,%s,'synthetic-policy-recovery','system:synthetic-policy-test',%s,
+                'compensate','vendor_resolution',%s,0,0,'{}'::jsonb,'{}'::jsonb)""",
+                (audit, operation, operation, target))
+            jobs = await _queue_jobs(cur, impact, audit_id=audit, operation_id=operation,
+                diagnostics_id="synthetic-policy-recovery", source_detail="synthetic policy compensation",
+                rows_imported=0, rows_skipped=0, request_scope=scope if scope is not None else {
+                    "bootstrap": True, "recognition_compensates_job_id": target})
+    return jobs
+
+
+@pytest.mark.parametrize("manual_vendor", [False, True])
+def test_policy_upgrade_compensates_exactly_without_master_changes(postgres_dsn, monkeypatch, manual_vendor):
+    async def scenario():
+        from business_api import vendor_supplier_jobs as module
+
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            before = await _seed_old_policy(repository, monkeypatch, manual_vendor=manual_vendor)
+            if manual_vendor:
+                assert (before[1]["recognized_vendor_id"], before[1]["recognized_vendor_name"],
+                        before[1]["recognized_vendor_state"]) == ("B", "Manual Recipient B", "user")
+            old_groups = await _policy_group_amounts(repository)
+            assert old_groups.get("legacy-auto") == 50 and old_groups.get("A", 0) == 0
+            assert sum(old_groups.values()) == 70
+            inputs = ("source_transactions", "cloud_vendor_master", "business_flow_projection_leaf_rows", "cell_state", "split_rows")
+            protected = await _business_hashes(repository, inputs)
+            target = await _upgrade_policy(repository, monkeypatch)
+            assert await _business_hashes(repository, inputs) == protected
+            new_groups = await _policy_group_amounts(repository)
+            assert new_groups.get("A") == 50 and new_groups.get("legacy-auto", 0) == 0
+            assert sum(new_groups.values()) == 70
+            async with repository._pool.connection() as conn:
+                rows = await (await conn.execute("select record_key,recognized_vendor_id,recognized_vendor_name,"
+                                                "recognized_vendor_state from business_vendor_resolution_rows "
+                                                "order by record_key")).fetchall()
+                assert rows[0]["recognized_vendor_id"] == "A"
+                if manual_vendor:
+                    assert (rows[1]["recognized_vendor_id"], rows[1]["recognized_vendor_name"],
+                            rows[1]["recognized_vendor_state"]) == ("B", "Manual Recipient B", "user")
+                counts = await (await conn.execute("select count(*) as n from business_mutations "
+                    "where entity_key=%s", (f"vendor-policy:{target['job_id']}:manifest",))).fetchone()
+                assert counts["n"] == 1
+            # The existing authenticated repository producer owns scope and
+            # dependent jobs. The new runtime cannot claim old-runtime work.
+            jobs = await _queue_policy_compensation(repository, target["job_id"])
+            waiting = await repository.run_queued_compute_jobs(max_jobs=10)
+            assert waiting.attempted == 0 and waiting.items == []
+            # Same persisted operation, but not claimed: reject and roll back
+            # the complete transaction, including its dependency guard.
+            with pytest.raises(RuntimeError, match="claimed persisted job"):
+                async with repository._pool.connection() as conn:
+                    job = await (await conn.execute("select * from business_compute_jobs where job_id=%s", (jobs[0].job_id,))).fetchone()
+                    job = dict(job)
+                    await module.rebuild_vendor_resolution(conn.cursor(), job)
+            _policy_runtime(monkeypatch, "vendor_names.v2")
+            deferred, pending = await _policy_jobs(repository)
+            assert deferred == () and [r["job_id"] for r in pending] == [jobs[0].job_id]
+            restored = await repository.run_queued_compute_jobs(max_jobs=10)
+            assert restored.items and all(item.status == "succeeded" for item in restored.items), restored
+            assert await _business_hashes(repository, inputs) == protected
+            assert await _policy_group_amounts(repository) == old_groups
+            print("POLICY_GROUP_AMOUNTS", json.dumps({"before": old_groups, "upgraded": new_groups,
+                "restored": await _policy_group_amounts(repository)}, default=str))
+            async with repository._pool.connection() as conn:
+                rows = await (await conn.execute("select to_jsonb(r)-array['output_revision','created_at','updated_at'] as state "
+                    "from business_vendor_resolution_rows r order by source_key,record_key")).fetchall()
+                assert [r["state"] for r in rows] == before
+                print("POLICY_UID_TRANSITION", before[0]["recognized_vendor_id"], "A", rows[0]["state"]["recognized_vendor_id"])
+                prior = await _business_hashes(repository, inputs + ("business_vendor_resolution_rows", "business_supplier_rollup_rows"))
+                replay = await module.rebuild_vendor_resolution(conn.cursor(), {"job_id": jobs[0].job_id})
+                assert replay.output_revision > 1
+                assert await _business_hashes(repository, inputs + ("business_vendor_resolution_rows", "business_supplier_rollup_rows")) == prior
+            assert await _policy_jobs(repository) == ((), [])
+            repeated = await _queue_policy_compensation(repository, target["job_id"])
+            assert repeated[0].job_id == jobs[0].job_id
+            assert await _policy_jobs(repository) == ((), [])
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("manual_vendor", [False, True])
+def test_policy_compensation_container_roundtrip_and_two_runtime_claims(postgres_dsn, monkeypatch, manual_vendor):
+    """Use pinned real Linux consumers against the original synthetic PG fixture."""
+    import asyncio
+    import re
+    import subprocess
+
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    forward = os.environ.get("COSTFLOW_TEST_FORWARD_POLICY_IMAGE", "")
+    rollback = os.environ.get("COSTFLOW_TEST_ROLLBACK_POLICY_IMAGE", "")
+    assert all(re.fullmatch(r"sha256:[0-9a-f]{64}", image) for image in (forward, rollback))
+    host = os.environ.get("COSTFLOW_TEST_CONTAINER_PG_HOST", "")
+    assert host == "172.17.0.3", "only the verified existing local shadow container is supported"
+    binding = conninfo_to_dict(postgres_dsn)
+    assert binding["dbname"] == "costflow_shadow" and binding["user"] == "costflow_business"
+    assert re.fullmatch(r"-c search_path=costflow_lane_a_[0-9a-f]+", binding["options"])
+    # The host's loopback hint must not survive inside the Linux consumer.
+    container_dsn = make_conninfo(postgres_dsn, host=host, hostaddr=host, port="5432")
+    assert conninfo_to_dict(container_dsn)["hostaddr"] == host
+    # The retained production images include the already-deployed owner view;
+    # initialize that exact existing migration in this disposable schema too.
+    import psycopg
+
+    schema = binding["options"].split("=", 1)[1]
+    migration = Path(os.environ["COSTFLOW_TEST_PROJECT_DIRECTORY_SCHEMA_SQL"]).read_bytes()
+    assert hashlib.sha256(migration).hexdigest() == "5dfe2b6a2fe28d37af3e19c5550f7c52d30ddff9989bf00b363f575e80694ac5"
+    admin_dsn = make_conninfo(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"], options=binding["options"])
+    with psycopg.connect(admin_dsn, autocommit=True) as connection:
+        assert connection.execute("select current_database()").fetchone()[0] == "costflow_shadow"
+        ddl = migration.decode().replace("public.", f'"{schema}".')
+        existing_roles = {row[0] for row in connection.execute(
+            "select rolname from pg_roles where rolname=any(%s)", (["anon", "authenticated", "service_role"],))}
+        for role in ("anon", "authenticated", "service_role"):
+            if role not in existing_roles:
+                # A nonexistent role has no inherited access to revoke. Do not
+                # create global roles merely to initialize a disposable fixture.
+                ddl = ddl.replace("," + role, "")
+        connection.execute(ddl)
+    script = r'''
+import asyncio,hashlib,json,re,sys
+from pathlib import Path
+sys.path.insert(0,'/app')
+from business_api.compute_projection_jobs import ensure_required_projection_bootstrap_jobs,run_compute_projection_jobs
+from business_api.job_control import PostgresJobRuntimeControl
+from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.vendor_supplier_jobs import require_recognition_runtime_policy
+settings=json.loads(sys.stdin.readline())
+assert require_recognition_runtime_policy()==settings['policy']
+for path,expected in settings['pins'].items():
+    assert hashlib.sha256(Path('/app',path).read_bytes()).hexdigest()==expected
+async def main():
+    repository=PostgresBusinessRepository(settings['dsn'])
+    try:
+        async with repository._pool.connection() as connection:
+            target=await (await connection.execute('select current_database() as db,current_user as role,current_schema() as schema')).fetchone()
+            assert target['db']=='costflow_shadow' and target['role']=='costflow_business'
+            assert re.fullmatch(r'costflow_lane_a_[0-9a-f]+',target['schema'])
+            await connection.commit()
+            print('READY '+settings['policy'],flush=True)
+            assert sys.stdin.readline().strip()=='BOOTSTRAP'
+            async with connection.cursor() as cur:
+                queued=await ensure_required_projection_bootstrap_jobs(cur)
+            await connection.commit()
+            print('BOOTSTRAP '+json.dumps(list(queued)),flush=True)
+            command=sys.stdin.readline().strip()
+            async def run():
+                return await run_compute_projection_jobs(connection,max_jobs=10,
+                    worker_id='container-'+settings['policy'],control=PostgresJobRuntimeControl(repository._pool))
+            if command=='PREFLIGHT':
+                result=await run()
+                print('PREFLIGHT '+result.model_dump_json(),flush=True)
+                command=sys.stdin.readline().strip()
+            assert command=='RUN'
+            result=await run()
+            print('RESULT '+result.model_dump_json(),flush=True)
+            command=sys.stdin.readline().strip()
+            if command=='POLL':
+                assert result.attempted==0
+                print('IDLE_CLAIM_REPOLL '+settings['policy'],flush=True)
+                result=await run()
+                print('RESULT '+result.model_dump_json(),flush=True)
+                command=sys.stdin.readline().strip()
+            assert command=='EXIT'
+    finally:
+        await repository._pool.close()
+asyncio.run(main())
+'''
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        children = []
+
+        async def line(process, prefix):
+            while True:
+                output = await asyncio.wait_for(asyncio.to_thread(process.stdout.readline), timeout=60)
+                assert output, f"container exited before {prefix}; exit={process.poll()}"
+                print("CONTAINER", output.rstrip())
+                if output.startswith(prefix + " "):
+                    return output[len(prefix) + 1:].strip()
+
+        def signal(process, value):
+            process.stdin.write(value + "\n")
+            process.stdin.flush()
+
+        async def start(image, policy, pins):
+            process = subprocess.Popen(["docker", "run", "--rm", "-i", "--read-only", "--cap-drop", "ALL",
+                "--network", "bridge", "--entrypoint", "python", image, "-B", "-I", "-u", "-c", script],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            children.append(process)
+            signal(process, json.dumps({"dsn": container_dsn, "policy": policy, "pins": pins}))
+            assert await line(process, "READY") == policy
+            return process
+
+        def pins(kind):
+            path = Path(os.environ["COSTFLOW_TEST_POLICY_OVERLAY_ROOT"]) / kind / "source-pins.json"
+            return {name: value["after"] for name, value in json.loads(path.read_text()).items()}
+
+        try:
+            before = await _seed_old_policy(repository, monkeypatch, manual_vendor=manual_vendor)
+            if manual_vendor:
+                assert (before[1]["recognized_vendor_id"], before[1]["recognized_vendor_name"],
+                        before[1]["recognized_vendor_state"]) == ("B", "Manual Recipient B", "user")
+            old_groups = await _policy_group_amounts(repository)
+            inputs = ("source_transactions", "cloud_vendor_master", "business_flow_projection_leaf_rows", "cell_state", "split_rows")
+            protected = await _business_hashes(repository, inputs)
+            new = await start(forward, "vendor_names.v5", pins("recognition-policy-forward-overlay"))
+            signal(new, "BOOTSTRAP")
+            assert json.loads(await line(new, "BOOTSTRAP")) == [
+                "rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups"]
+            signal(new, "RUN")
+            upgrade = json.loads(await line(new, "RESULT"))
+            assert len(upgrade["items"]) == 3 and all(row["status"] == "succeeded" for row in upgrade["items"])
+            signal(new, "EXIT")
+            assert await asyncio.to_thread(new.wait, timeout=30) == 0
+            target = upgrade["items"][0]["job_id"]
+            assert await _policy_group_amounts(repository) == {"A": 50, "B": 20}
+            if manual_vendor:
+                async with repository._pool.connection() as connection:
+                    row = await (await connection.execute("select recognized_vendor_id,recognized_vendor_name,"
+                        "recognized_vendor_state from business_vendor_resolution_rows where record_key='published-2'")).fetchone()
+                assert (row["recognized_vendor_id"], row["recognized_vendor_name"],
+                        row["recognized_vendor_state"]) == ("B", "Manual Recipient B", "user")
+            _policy_runtime(monkeypatch, "vendor_names.v5")
+            queued = await _queue_policy_compensation(repository, target)
+            new, old = await asyncio.gather(
+                start(forward, "vendor_names.v5", pins("recognition-policy-forward-overlay")),
+                start(rollback, "vendor_names.v2", pins("recognition-policy-rollback-overlay")))
+            for process in (new, old):
+                signal(process, "BOOTSTRAP")
+            assert await asyncio.gather(line(new, "BOOTSTRAP"), line(old, "BOOTSTRAP")) == ["[]", "[]"]
+            signal(new, "PREFLIGHT")
+            assert json.loads(await line(new, "PREFLIGHT"))["attempted"] == 0
+            for process in (new, old):
+                signal(process, "RUN")
+            latest, restored = [json.loads(value) for value in await asyncio.gather(line(new, "RESULT"), line(old, "RESULT"))]
+            async with repository._pool.connection() as connection:
+                pending = await (await connection.execute("select job_type,status,attempts,not_before,request_scope,last_error "
+                    "from business_compute_jobs where status<>'succeeded' order by created_at")).fetchall()
+                print("CONTAINER_PENDING_DIAGNOSTIC", json.dumps(pending, default=str))
+            assert latest["attempted"] == 0
+            signal(new, "EXIT")
+            assert await asyncio.to_thread(new.wait, timeout=30) == 0
+            if restored["attempted"] == 0:
+                # The original nonblocking claim mutex may be held by the
+                # other real process. Only an observed no-claim may repoll;
+                # preserve every job/key/attempt, as the normal worker does.
+                assert len(pending) == 3 and all(row["status"] == "queued" and row["attempts"] == 0 for row in pending)
+                signal(old, "POLL")
+                restored = json.loads(await line(old, "RESULT"))
+            assert len(restored["items"]) == 3 and all(row["status"] == "succeeded" for row in restored["items"])
+            signal(old, "EXIT")
+            for process in (new, old):
+                assert await asyncio.to_thread(process.wait, timeout=30) == 0
+            async with repository._pool.connection() as connection:
+                rows = await (await connection.execute("select to_jsonb(r)-array['output_revision','created_at','updated_at'] as state "
+                    "from business_vendor_resolution_rows r order by source_key,record_key")).fetchall()
+                assert [row["state"] for row in rows] == before
+                jobs = await (await connection.execute("select status,attempts,lease_owner from business_compute_jobs "
+                    "where operation_id=(select operation_id from business_compute_jobs where job_id=%s)",
+                    (queued[0].job_id,))).fetchall()
+                assert len(jobs) == 3 and all(row["status"] == "succeeded" and row["attempts"] == 1 for row in jobs)
+            assert await _policy_group_amounts(repository) == old_groups == {"B": 20, "legacy-auto": 50}
+            assert await _business_hashes(repository, inputs) == protected
+            print("CONTAINER_ROUNDTRIP_OK", forward, rollback, "legacy-auto->A->legacy-auto", "total=70")
+        finally:
+            for process in children:
+                if process.stdin:
+                    process.stdin.close()
+                if process.poll() is None:
+                    await asyncio.to_thread(process.wait, timeout=30)
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+def test_policy_compensation_uses_existing_http_auth_and_session_boundary(postgres_dsn, monkeypatch):
+    async def scenario():
+        import asyncio
+
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed_old_policy(repository, monkeypatch)
+            target = await _upgrade_policy(repository, monkeypatch)
+            async with repository._pool.connection() as conn:
+                head = await (await conn.execute("select revision from business_projection_revisions "
+                                                "where projection_key='vendor_resolution'")).fetchone()
+
+            def http_requests():
+                from fastapi.testclient import TestClient
+
+                from business_api import create_app
+                from business_api.app import _default_account_security
+                from business_api.config import Settings
+
+                class Auth:
+                    role = "super_admin"
+                    forced = False
+
+                    async def user_from_bearer(self, token):
+                        assert token in {"policy-admin", "policy-editor", "policy-other"}
+                        return UserContext(user_id="other-user" if token == "policy-other" else "user-1",
+                                           role=self.role if token == "policy-admin" else "editor",
+                                           force_password_change=self.forced)
+
+                auth = Auth()
+                api_repository = PostgresBusinessRepository(postgres_dsn)
+                app = create_app(Settings(min_client_version="2.2.0", business_db_dsn=postgres_dsn),
+                    auth_backend=auth, repository=api_repository, account_security=_default_account_security(Settings()))
+                base = {"X-CostFlow-Client-Version": "2.4.13"}
+                # Use the original fixture's already-authorized session. No
+                # session-table write or permission change is part of this test.
+                admin = {**base, "Authorization": "Bearer policy-admin", "X-CostFlow-Actor-Session-Id": "session-1"}
+                editor = {**base, "Authorization": "Bearer policy-editor", "X-CostFlow-Actor-Session-Id": "session-1"}
+                body = {"job_type": "rebuild_vendor_resolution", "idempotency_key": "http-compensate-" + target["job_id"],
+                    "payload": {"recognition_compensates_job_id": target["job_id"], "expected_revision": head["revision"]}}
+                with TestClient(app) as client:
+                    assert client.post("/jobs", json=body, headers=base).status_code == 401
+                    assert client.post("/jobs", json=body, headers=editor).status_code == 403
+                    assert client.post("/jobs", json=body, headers={**base, "Authorization": "Bearer policy-admin"}).status_code == 401
+                    auth.forced = True
+                    assert client.post("/jobs", json=body, headers=admin).status_code == 403
+                    auth.forced = False
+                    forged = {**body, "scope": {"recognition_runtime_policy": "vendor_names.v2"}}
+                    assert client.post("/jobs", json=forged, headers=admin).status_code == 400
+                    stale = {**body, "payload": {**body["payload"], "expected_revision": head["revision"] - 1}}
+                    assert client.post("/jobs", json=stale, headers=admin).status_code == 409
+                    first = client.post("/jobs", json=body, headers=admin)
+                    assert first.status_code == 200, first.text
+                    replay = client.post("/jobs", json=body, headers=admin)
+                    assert replay.status_code == 200, replay.text
+                    assert replay.json()["job_id"] == first.json()["job_id"]
+                    auth.role = "editor"
+                    assert client.post("/jobs", json=body, headers=admin).status_code == 403
+                    auth.role = "super_admin"
+                    foreign = client.post("/jobs", json=body, headers={**admin, "Authorization": "Bearer policy-other"})
+                    assert foreign.status_code == 401 and foreign.json()["code"] == "session_unknown"
+                    return first.json()["job_id"]
+
+            primary = await asyncio.to_thread(http_requests)
+            async with repository._pool.connection() as conn:
+                rows = await (await conn.execute("select job.job_type,job.status,job.attempts,job.request_scope,"
+                    "origin.user_id from business_compute_jobs job join business_mutations origin using(audit_id) "
+                    "where job.operation_id=(select operation_id from business_compute_jobs where job_id=%s)", (primary,))).fetchall()
+                assert len(rows) == 3 and {r["user_id"] for r in rows} == {"user-1"}
+                assert all(r["status"] == "queued" and r["attempts"] == 0
+                           and r["request_scope"]["recognition_runtime_policy"] == "vendor_names.v2" for r in rows)
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("change", ["manual", "manual_aba", "source", "new_referenced_supplier", "matching", "wrong_runtime", "bad_runtime_label"])
+def test_policy_compensation_rejects_later_changes_without_partial_restore(postgres_dsn, monkeypatch, change):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed_old_policy(repository, monkeypatch)
+            target = await _upgrade_policy(repository, monkeypatch)
+            jobs = await _queue_policy_compensation(repository, target["job_id"])
+            async with repository._pool.connection() as conn:
+                if change in {"manual", "manual_aba"}:
+                    await conn.execute('insert into cell_state(record_id,"column",value,is_user_modified,is_deleted,updated_at) '
+                                       "values(901,'recognized_vendor_name','Manual recipient',1,0,1)")
+                    if change == "manual_aba":
+                        await conn.execute('update cell_state set value=null,is_deleted=1,updated_at=2 where record_id=901')
+                elif change == "source":
+                    await conn.execute("update source_transactions set payee='Later input',revision=revision+1 where record_key='published-1'")
+                elif change == "new_referenced_supplier":
+                    await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values('local','later','Later supplier')")
+                    await conn.execute("update cloud_off_process_cost set vendor_id='later' where id='cost'")
+                elif change == "matching":
+                    await conn.execute("update business_vendor_resolution_rows set recognized_vendor_name='Later matching' "
+                                       "where record_key='published-1'")
+            tables = ("source_transactions", "cloud_vendor_master", "cell_state", "split_rows", "cloud_off_process_cost",
+                      "business_vendor_resolution_rows", "business_supplier_rollup_rows", "business_project_analysis_heads")
+            before = await _business_hashes(repository, tables)
+            if change != "wrong_runtime":
+                _policy_runtime(monkeypatch, "vendor_names.v2", load_matcher=change != "bad_runtime_label")
+            result = await repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(jobs[0].job_id,))
+            if change == "wrong_runtime":
+                assert result.attempted == 0 and result.items == []
+                assert await _business_hashes(repository, tables) == before
+                return
+            assert result.items and result.items[0].status == "failed", result
+            expected = ("actual matcher sources" if change == "bad_runtime_label" else
+                        "matching changed" if change == "matching" else "protected inputs changed")
+            assert expected in result.items[0].detail
+            assert await _business_hashes(repository, tables) == before
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("phase", ["upgrade", "compensation"])
+def test_policy_write_failure_rolls_back_effects_rows_and_head(postgres_dsn, monkeypatch, phase):
+    async def scenario():
+        from business_api import vendor_supplier_jobs as module
+
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed_old_policy(repository, monkeypatch)
+            if phase == "compensation":
+                target = await _upgrade_policy(repository, monkeypatch)
+                jobs = await _queue_policy_compensation(repository, target["job_id"])
+                _policy_runtime(monkeypatch, "vendor_names.v2")
+                target_id = jobs[0].job_id
+            else:
+                _policy_runtime(monkeypatch, "vendor_names.v5")
+                _queued, jobs = await _policy_jobs(repository)
+                target_id = jobs[0]["job_id"]
+            tables = ("cloud_vendor_master", "source_transactions", "cell_state", "split_rows", "business_vendor_resolution_rows",
+                      "business_projection_revisions", "business_vendor_resolution_outputs", "business_mutations")
+            before = await _business_hashes(repository, tables)
+
+            async def fail_after_rows(*args, **kwargs):
+                raise RuntimeError("synthetic failure after resolution writes")
+
+            monkeypatch.setattr(module, "_persist_vendor_resolution_output", fail_after_rows)
+            result = await repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(target_id,))
+            assert result.items and result.items[0].status == "failed", result
+            assert "synthetic failure after resolution writes" in result.items[0].detail
+            assert await _business_hashes(repository, tables) == before
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+def test_policy_upgrade_does_not_create_unknown_suppliers_or_accept_old_job_scope(postgres_dsn, monkeypatch):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed_old_policy(repository, monkeypatch, payee="Uncatalogued Fixture Recipient")
+            before = await _business_hashes(repository, ("cloud_vendor_master", "source_transactions", "cell_state"))
+            _policy_runtime(monkeypatch, "vendor_names.v5")
+            old_jobs = await _queue_policy_compensation(repository, "old-unaudited-job", scope={"bootstrap": True})
+            rejected = await repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(old_jobs[0].job_id,))
+            assert rejected.items[0].status == "failed"
+            assert "audited policy-only job" in rejected.items[0].detail
+            assert await _business_hashes(repository, ("cloud_vendor_master", "source_transactions", "cell_state")) == before
+            # A separate schema tests the successful producer below; failed
+            # historical work is not reset or silently marked successful here.
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+def test_policy_only_unknown_payee_leaves_master_directory_unchanged(postgres_dsn, monkeypatch):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed_old_policy(repository, monkeypatch, payee="Uncatalogued Fixture Recipient")
+            before = await _business_hashes(repository, ("cloud_vendor_master", "source_transactions", "cell_state"))
+            await _upgrade_policy(repository, monkeypatch)
+            assert await _business_hashes(repository, ("cloud_vendor_master", "source_transactions", "cell_state")) == before
+            async with repository._pool.connection() as conn:
+                row = await (await conn.execute("select recognized_vendor_id,recognized_vendor_state "
+                    "from business_vendor_resolution_rows where record_key='published-1'")).fetchone()
+                assert row["recognized_vendor_id"] == "" and row["recognized_vendor_state"] in {"unmatched", "suggested", "ambiguous"}
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
 
 
 async def _business_hashes(repository, tables):

@@ -103,6 +103,11 @@ STANDARD_NAME_MODULES = (
     "tests/test_master_seed.py",
     "tests/test_metrics_cloud_scope.py",
     "tests/test_metrics_view_switch.py",
+    # Retain the recovered matching boundaries and actual client confidence
+    # readback; these are direct dependencies of this name-matching candidate.
+    "tests/test_name_quality_general.py",
+    "tests/test_name_quality_presentation.py",
+    "tests/test_name_recognition_boundaries.py",
     "tests/test_nav_scope.py",
     "tests/test_note_publication_postgres.py",
     "tests/test_p3_ui_interactions.py",
@@ -121,6 +126,9 @@ STANDARD_NAME_MODULES = (
     "tests/test_project_mapping_postgres_contract.py",
     "tests/test_project_mapping_read_model.py",
     "tests/test_project_row_navigation.py",
+    # Recognition-policy upgrade/compensation must use the exact matcher bytes
+    # and preserve manual ownership under real PostgreSQL and pinned consumers.
+    "tests/test_projection_replay_postgres.py",
     "tests/test_publication_flow_identity_postgres.py",
     "tests/test_qt_authority_lifecycle.py",
     "tests/test_quality_gate_selection.py",

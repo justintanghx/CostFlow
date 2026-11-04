@@ -2016,7 +2016,9 @@ def _record_from_source(source: dict[str, Any]) -> Record:
 
 
 def _stamp_record_vendor(record: Record, resolver: VendorResolver) -> None:
-    raw_payee = str(record.get("payee") or "").strip()
+    from costflow.project_map import _name_text
+
+    raw_payee = _name_text(record.get("payee"))
     resolution = resolver.resolve(raw_payee)
     if resolution.state not in {"confirmed", "suggested"} or not resolution.vendor_id:
         return

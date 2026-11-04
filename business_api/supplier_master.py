@@ -25,7 +25,8 @@ async def supplier_import_identities(cur, rows):
     for row in active:
         if number := str(row.get("vendor_number") or "").strip().casefold():
             numbers[number].append(row)
-    resolver = supplier_resolver(active)
+    # Import identity lookup keeps every retained UID; standard-preference recognition is separate.
+    resolver = supplier_resolver(active, prefer_standard=False)
     resolved = {}
     created = {}
     imported_numbers = {}
@@ -48,6 +49,8 @@ async def supplier_import_identities(cur, rows):
         if existing is None:
             if match.state == "ambiguous":
                 raise ValueError(f"{label}: supplier_name_ambiguous: {name}")
+            if match.state == "suggested":
+                raise ValueError(f"{label}: supplier_name_requires_confirmation: {name}")
             existing = by_id.get(match.vendor_id) if match.state == "confirmed" else None
         elif match.state == "confirmed" and match.method == "exact_name" and match.vendor_id != existing["vendor_id"]:
             raise ValueError(f"{label}: supplier_name_belongs_to_another_identity")
