@@ -80,6 +80,41 @@ def test_raw_import_sends_chunked_body_and_required_headers(tmp_path) -> None:
     assert progress[-1] == (10, 10)
 
 
+@pytest.mark.parametrize("filename", ["中标合同台账 100%+2026.xlsx", "café.xlsx", "literal%20+name.xlsx"])
+def test_raw_import_filename_survives_httpx_and_server_headers(tmp_path, monkeypatch, filename):
+    import httpx
+    from starlette.requests import Request
+
+    from business_api.secure_file_import_router import _import_request_from_headers
+    from costflow.services.raw_file_import_client import HttpxRawImportTransport
+
+    path = tmp_path / filename
+    path.write_bytes(b"contract-upload")
+    received = []
+
+    def handle(request):
+        metadata = _import_request_from_headers(Request({
+            "type": "http", "headers": [(key.lower(), value) for key, value in request.headers.raw],
+        }))
+        received.append((metadata.filename, request.read()))
+        return httpx.Response(200, content=_preview_body())
+
+    original_client = httpx.Client
+
+    def isolated_client(**kwargs):
+        return original_client(**kwargs, transport=httpx.MockTransport(handle), trust_env=False)
+
+    monkeypatch.setattr(httpx, "Client", isolated_client)
+    client = RawFileImportClient(
+        base_url="https://isolated.invalid", token_provider=lambda: "token",
+        transport=HttpxRawImportTransport(),
+    )
+    request = RawImportRequest(**{**_request(str(path)).__dict__, "import_type": "contract_ledger"})
+
+    assert client.upload(request)["status"] == "awaiting_confirmation"
+    assert received == [(filename, b"contract-upload")]
+
+
 def test_raw_import_sends_explicit_snapshot_mode(tmp_path) -> None:
     path = tmp_path / "upload.xlsx"
     path.write_bytes(b"x")

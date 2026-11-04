@@ -5998,26 +5998,26 @@ _Streaming raw-body client for the authorization-first import endpoint.._
 | method | `RawFileImportClient._send `(private)`` | 316 |  |
 | method | `RawFileImportClient._validate_request `(private)`` | 455 |  |
 | method | `RawFileImportClient._headers `(private)`` | 466 |  |
-| method | `RawFileImportClient._notify_session_boundary `(private)`` | 509 |  |
-| method | `RawFileImportClient._auth_failure `(private)`` | 531 |  |
-| method | `RawFileImportClient._chunks `(private)`` | 540 |  |
-| function | `build_raw_file_import_client_from_cloud` | 561 | Build the accepted raw lifecycle client from desktop cloud context. |
-| class | `RawFileImportWorker` | 613 | Cooperative worker facade for callers that need cancel/progress state. |
-| method | `RawFileImportWorker.__init__ `(private)`` | 616 |  |
-| method | `RawFileImportWorker.cancel` | 629 |  |
-| method | `RawFileImportWorker.run` | 633 |  |
-| method | `RawFileImportWorker.preview` | 636 |  |
-| method | `RawFileImportWorker.confirm` | 675 |  |
-| method | `RawFileImportWorker.cancel_preview` | 695 |  |
-| method | `RawFileImportWorker._require_preview `(private)`` | 699 |  |
-| function | `_decode_response `(private)`` | 708 |  |
-| function | `_validate_preview `(private)`` | 718 |  |
-| function | `_response_failure `(private)`` | 736 |  |
-| function | `_error_payload `(private)`` | 757 |  |
-| function | `_request_ids `(private)`` | 772 |  |
-| function | `_json_body `(private)`` | 776 |  |
-| function | `_required_value `(private)`` | 780 |  |
-| function | `_retryable_status `(private)`` | 787 |  |
+| method | `RawFileImportClient._notify_session_boundary `(private)`` | 510 |  |
+| method | `RawFileImportClient._auth_failure `(private)`` | 532 |  |
+| method | `RawFileImportClient._chunks `(private)`` | 541 |  |
+| function | `build_raw_file_import_client_from_cloud` | 562 | Build the accepted raw lifecycle client from desktop cloud context. |
+| class | `RawFileImportWorker` | 614 | Cooperative worker facade for callers that need cancel/progress state. |
+| method | `RawFileImportWorker.__init__ `(private)`` | 617 |  |
+| method | `RawFileImportWorker.cancel` | 630 |  |
+| method | `RawFileImportWorker.run` | 634 |  |
+| method | `RawFileImportWorker.preview` | 637 |  |
+| method | `RawFileImportWorker.confirm` | 676 |  |
+| method | `RawFileImportWorker.cancel_preview` | 696 |  |
+| method | `RawFileImportWorker._require_preview `(private)`` | 700 |  |
+| function | `_decode_response `(private)`` | 709 |  |
+| function | `_validate_preview `(private)`` | 719 |  |
+| function | `_response_failure `(private)`` | 737 |  |
+| function | `_error_payload `(private)`` | 758 |  |
+| function | `_request_ids `(private)`` | 773 |  |
+| function | `_json_body `(private)`` | 777 |  |
+| function | `_required_value `(private)`` | 781 |  |
+| function | `_retryable_status `(private)`` | 788 |  |
 
 ### `costflow/services/reconcile.py`
 

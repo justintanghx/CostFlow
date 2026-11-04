@@ -33,6 +33,16 @@ Table of contents
 11. [Maintenance contract (read this first)](#11-maintenance-contract-read-this-first)
 ---
 ## 0.5 AI and contributor onboarding
+
+Raw file imports percent-encode UTF-8 filenames in `X-CostFlow-Filename` and
+send `X-CostFlow-Filename-Encoding: percent-utf-8`, so HTTPX can serialize
+non-ASCII filenames. The server decodes this explicitly marked value once;
+unmarked legacy filenames remain literal, including `%` and `+`. Unsupported
+encodings and malformed encoded names are rejected before reading the body.
+Deploy the compatible server decoder before distributing the updated client.
+This transport change does not replay failed imports or establish whether an
+earlier uncertain operation committed; recover its existing identity first.
+
 **Recommended read order**
 1. [`AGENTS.md`](../AGENTS.md) — placement rules, quality gate, frozen files
 2. This document §0.5, §3, §7.5 — architecture and domain model

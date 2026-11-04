@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import urllib.parse
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -130,9 +132,17 @@ def _import_request_from_headers(request: Request) -> ImportRequest:
     if len(raw_mapping) > 8192:
         raise ValueError("supplier_column_mapping_too_large")
     column_mapping = json.loads(raw_mapping) if raw_mapping else None
+    filename = request.headers.get("X-CostFlow-Filename", "upload.bin").strip()
+    filename_encoding = request.headers.get("X-CostFlow-Filename-Encoding", "").strip()
+    if filename_encoding:
+        if filename_encoding != "percent-utf-8":
+            raise ValueError("unsupported filename encoding")
+        if re.search(r"%(?![0-9A-Fa-f]{2})", filename):
+            raise ValueError("invalid percent-encoded filename")
+        filename = urllib.parse.unquote(filename, encoding="utf-8", errors="strict")
     return ImportRequest(
         import_type=import_type,
-        filename=request.headers.get("X-CostFlow-Filename", "upload.bin").strip(),
+        filename=filename,
         org_id=request.headers.get("X-CostFlow-Org-Id", "").strip(),
         project_ids=tuple(
             project_id.strip()
