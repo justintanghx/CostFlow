@@ -131,8 +131,12 @@ class _Runtime:
         self.jobs = []
 
     def ensure_session_ready(self):
+        from costflow.services.cloud_runtime import SessionReady
+
         self.session_calls += 1
-        return type("Ready", (), {"active": True})()
+        envelope = next(iter(self.envelopes.values()), None)
+        account_id = envelope.manifest.scope.account_id if envelope is not None else "acct"
+        return SessionReady(account_id, "fixture-session", True)
 
     def load_authoritative_snapshot(self, scope):
         self.scopes.append(scope)
@@ -6085,6 +6089,9 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
     window._v2_dyn_grid.viewport().installEventFilter(observer)
     began = time.perf_counter()
     window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == flow
+                       and window._v2_cloud_loading_scope is None)
     window._v2_dyn_grid.viewport().repaint()
     qapp.processEvents()
     record_property("flow_reopen_entry_to_paint_ms", (time.perf_counter() - began) * 1000)
@@ -6118,6 +6125,9 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
                 paints = observer.authoritative_paints
                 started = time.perf_counter()
                 window._v2_on_view_mode_changed(ViewMode.FLOW)
+                assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                                   and window._v2_cloud_snapshot.scope == flow
+                                   and window._v2_cloud_loading_scope is None)
                 window._v2_dyn_grid.viewport().repaint()
                 qapp.processEvents()
                 durations.append((time.perf_counter() - started) * 1000)
@@ -6171,6 +6181,9 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
     assert load_calls == 3
 
     window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == flow
+                       and window._v2_cloud_loading_scope is None)
     qapp.processEvents()
     assert window._v2_cloud_snapshot.scope.view_key == "flow"
     assert load_calls == 3
@@ -6191,6 +6204,9 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
             phases.clear()
             began = time.perf_counter()
             window._v2_on_view_mode_changed(ViewMode.FLOW)
+            assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                               and window._v2_cloud_snapshot.scope == flow
+                               and window._v2_cloud_loading_scope is None)
             window._v2_dyn_grid.viewport().repaint()
             qapp.processEvents()
             record_property("flow_filtered_reopen_" + token + "_ms", (time.perf_counter() - began) * 1000)
@@ -6204,6 +6220,9 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
         window._v2_header_filters_by_mode["flow"]["flow_detail"].selected_values = {"cloud"}
         phases.clear()
         window._v2_on_view_mode_changed(ViewMode.FLOW)
+        assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                           and window._v2_cloud_snapshot.scope == flow
+                           and window._v2_cloud_loading_scope is None)
         qapp.processEvents()
         assert phases.get("_v2_cloud_grid_rows", 0) > 0
         assert len(window._v2_cloud_flow_presentation_source_rows) == count - 1
@@ -6240,6 +6259,9 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
         phases.clear()
         window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
         window._v2_on_view_mode_changed(ViewMode.FLOW)
+        assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                           and window._v2_cloud_snapshot.scope == flow
+                           and window._v2_cloud_loading_scope is None)
         qapp.processEvents()
         assert phases.get("_v2_cloud_grid_rows", 0) > 0
         assert next(row for row in model.rows() if not row.is_group).cells.get("flow_detail", "") == expected
@@ -6249,6 +6271,9 @@ def test_revisiting_loaded_view_is_local_and_does_not_download_again(
         window._v2_flow_group_by_cost_code = False
         phases.clear()
         window._v2_on_view_mode_changed(ViewMode.FLOW)
+        assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                           and window._v2_cloud_snapshot.scope == flow
+                           and window._v2_cloud_loading_scope is None)
         qapp.processEvents()
         assert phases.get("_v2_cloud_grid_rows", 0) > 0
         assert not any(row.is_group for row in model.rows())
@@ -6309,6 +6334,9 @@ def test_cached_view_restore_cancels_unrelated_worker_without_downloading(
     window._v2_cloud_snapshot_worker = worker
 
     window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == flow
+                       and window._v2_cloud_loading_scope is None)
     qapp.processEvents()
 
     assert worker.cancelled is True

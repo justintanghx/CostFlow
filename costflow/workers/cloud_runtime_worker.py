@@ -31,6 +31,8 @@ class CloudSnapshotWorker(QThread):
         query_first_page: bool = False,
         expected_event_sequence: int = 0,
         prepare_snapshot=None,
+        cached_snapshot=None,
+        preview_snapshot=None,
         expected_project_root: str = "",
         parent=None,
     ) -> None:
@@ -46,6 +48,8 @@ class CloudSnapshotWorker(QThread):
         self._expected_event_sequence = int(expected_event_sequence)
         self._cancelled = threading.Event()
         self._prepare_snapshot = prepare_snapshot
+        self._cached_snapshot = cached_snapshot
+        self._preview_snapshot = preview_snapshot
         self._expected_project_root = expected_project_root
         self._prepared_identity = None
         self._prepared_rows = None
@@ -65,7 +69,51 @@ class CloudSnapshotWorker(QThread):
     def cancel(self) -> None:
         self._cancelled.set()
 
+    def _cached_view_session(self, snapshot):
+        validator = getattr(self._runtime, "ensure_cached_view_authorized", None)
+        if callable(validator):
+            return validator(snapshot)
+        from costflow.services.cloud_runtime import (
+            SnapshotVerificationError,
+            _validate_presentation_project_identity,
+            _validate_requested_scope,
+        )
+
+        # In-memory runtimes enforce the same account and scope boundary.
+        ready = self._runtime.ensure_session_ready()
+        if not bool(getattr(ready, "active", False)):
+            raise SnapshotValidationError("active cloud session is required")
+        user_id = str(getattr(ready, "user_id", "") or "")
+        grants = getattr(self._runtime, "_authorized_project_ids", None)
+        _validate_requested_scope(snapshot.scope, ready_user_id=user_id, authorized_project_ids=grants)
+        metadata = snapshot.presentation.get("metadata")
+        if not isinstance(metadata, dict):
+            raise SnapshotVerificationError("cloud UI snapshot authority metadata is malformed")
+        _validate_presentation_project_identity(snapshot.scope, metadata, authorized_project_ids=grants)
+        is_current = getattr(self._runtime, "is_view_snapshot_current", None)
+        if callable(is_current) and not is_current(snapshot):
+            raise SnapshotValidationError("cached view authority is no longer current")
+        return (user_id, str(getattr(ready, "session_id", "") or ""))
+
+    def _prepare_cached_view(self, snapshot):
+        ready = self._cached_view_session(snapshot)
+        self._prepare(snapshot)
+        if self._cached_view_session(snapshot) != ready:
+            raise SnapshotValidationError("cloud session changed during display preparation")
+
     def run(self) -> None:
+        if self._cached_snapshot is not None:
+            # Navigation already checked the retained authority. Only prepare
+            # display data here; the GUI checks authority again before install.
+            try:
+                if not self._cancelled.is_set():
+                    self._prepare_cached_view(self._cached_snapshot)
+                if not self._cancelled.is_set():
+                    self.loaded.emit(self._generation, self._scope, self._cached_snapshot)
+            except Exception as exc:  # noqa: BLE001 - terminate failed preparation visibly
+                if not self._cancelled.is_set():
+                    self.failed.emit(self._generation, self._scope, exc)
+            return
         cycle = getattr(self._runtime, "snapshot_load_cycle", nullcontext)
         with cycle():
             self._load()
@@ -75,18 +123,25 @@ class CloudSnapshotWorker(QThread):
             return
         if not self._cursor and not self._query_first_page and not self._expected_project_root:
             load_cached = getattr(self._runtime, "load_last_known_snapshot", None)
-            if callable(load_cached):
+            if callable(load_cached) or self._preview_snapshot is not None:
                 try:
                     from costflow.services.cloud_view_authority import validate_view_snapshot
 
                     verified_reader = getattr(self._runtime, "load_validated_view_snapshot", None)
-                    if callable(verified_reader):
+                    preview = self._preview_snapshot
+                    is_current = getattr(self._runtime, "is_view_snapshot_current", None)
+                    if preview is not None and (not callable(is_current) or is_current(preview)):
+                        cached = preview
+                    elif callable(verified_reader):
                         cached = verified_reader(self._scope, last_known=True)
                     else:
                         envelope = load_cached(self._scope)
                         cached = None if envelope is None else validate_view_snapshot(envelope, expected_scope=self._scope)
                     if cached is not None and not self._cancelled.is_set():
-                        self._prepare(cached)
+                        if cached is preview:
+                            self._prepare_cached_view(cached)
+                        else:
+                            self._prepare(cached)
                         if self._cancelled.is_set():
                             return
                         self.last_known.emit(self._generation, self._scope, cached)

@@ -3716,6 +3716,7 @@ class CloudAuthorityMixin:
             loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
             if (
                 prior_generation > 0 and not expected_project_root
+                and getattr(prior, "_cached_snapshot", None) is None
                 and _cloud_scope_identity(loading_scope) == _cloud_scope_identity(scope)
                 and state.is_current(scope, prior_generation)
             ):
@@ -3773,6 +3774,15 @@ class CloudAuthorityMixin:
                 **captured,
             }
         self._v2_cloud_repaint_state = repaint_state
+        preview_snapshot = None
+        retained = self.__dict__.get("_v2_flow_display_projection")
+        if (restore_cached_scope and mode == ViewMode.FLOW and not (
+                retained is not None
+                and retained["key"] == self._v2_flow_projection_reuse_key(cached_snapshot))):
+            # The worker can show this exact verified snapshot read-only while
+            # checking freshness, without rebuilding its Grid on the GUI thread.
+            preview_snapshot = cached_snapshot
+            restore_cached_scope = False
         if restore_cached_scope:
             # A normal view switch may revisit a scope whose exact revision and
             # content hash were already verified in this session. Repaint that
@@ -3851,6 +3861,7 @@ class CloudAuthorityMixin:
             scope=scope,
             generation=generation,
             prepare_snapshot=prepare,
+            preview_snapshot=preview_snapshot,
             **({"expected_project_root": expected_project_root} if expected_project_root else {}),
             parent=self,
         )
@@ -4027,6 +4038,30 @@ class CloudAuthorityMixin:
             self._v2_cloud_snapshot_worker = None
         self._v2_cloud_loading_scope = None
         generation = state.begin(scope)
+        retained = self.__dict__.get("_v2_flow_display_projection")
+        if (target_mode == ViewMode.FLOW and not (
+                retained is not None
+                and retained["key"] == self._v2_flow_projection_reuse_key(snapshot))):
+            # A retained authority snapshot is not necessarily a reusable Grid:
+            # shipping non-root rows and retained edit failures need a fresh
+            # display projection. Keep that full-table work off the GUI thread.
+            context = _capture_cloud_grid_context(self, target_mode, candidate_fallback=False)
+            self._v2_publish_cloud_empty_state(
+                target_mode, t("status.cloud.loading_snapshot"), tone="loading")
+            self._v2_cloud_loading_scope = scope
+            self._v2_update_cloud_grid_editability()
+            worker = CloudSnapshotWorker(
+                state=state, runtime=runtime, scope=scope, generation=generation,
+                prepare_snapshot=partial(_prepare_cloud_grid, context),
+                cached_snapshot=snapshot, parent=self,
+            )
+            worker.prepared.connect(self._v2_on_cloud_grid_prepared)
+            worker.loaded.connect(self._v2_on_cached_authoritative_view_prepared)
+            worker.failed.connect(self._v2_on_cached_authoritative_view_failed)
+            self._v2_retain_cloud_worker(worker)
+            self._v2_cloud_snapshot_worker = worker
+            worker.start()
+            return True
         self._v2_on_authoritative_view_loaded(
             generation,
             scope,
@@ -4037,6 +4072,77 @@ class CloudAuthorityMixin:
             return False
         self._v2_ensure_cloud_change_listener(scope, snapshot)
         return True
+
+    def _v2_on_cached_authoritative_view_prepared(self, generation, scope, snapshot) -> None:
+        """Publish a local display only while its original authority is current."""
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        mode = getattr(self, "_v2_view_mode", None)
+        if (state is None or mode != ViewMode.FLOW
+                or _cloud_scope_identity(scope) != _cloud_scope_identity(self._v2_cloud_scope_for_mode(mode))):
+            return
+        runtime = self._v2_cloud_runtime_instance()
+        current = getattr(runtime, "is_view_snapshot_current", None)
+        if (runtime is None or self.__dict__.get("_v2_cloud_session_loss_applied")
+                or self.__dict__.get("_v2_cloud_fail_closed_reason")):
+            return
+        if not state.is_current(scope, generation):
+            worker = self.__dict__.get("_v2_cloud_snapshot_worker")
+            if int(getattr(worker, "_generation", -1)) == generation:
+                self._v2_cloud_snapshot_worker = None
+                self._v2_request_authoritative_view(mode, restore_cached_surface=False)
+            return
+        self._v2_cloud_snapshot_worker = None
+        if state.current(scope) is not snapshot or callable(current) and not current(snapshot):
+            state.invalidate(scope)
+            self._v2_request_authoritative_view(mode, restore_cached_surface=False)
+            return
+        pending = self.__dict__.get("_v2_cloud_prepared_grid")
+        if (pending is None or pending[0] != generation
+                or pending[1].context.identity != _capture_cloud_grid_context(
+                    self, mode, candidate_fallback=False).identity):
+            # Local column/language/group settings changed during preparation.
+            # Reuse the same verified authority, but build the new display off UI.
+            self._v2_restore_cached_authoritative_view(mode)
+            return
+        self._v2_cloud_loading_scope = None
+        self._v2_on_authoritative_view_loaded(generation, scope, snapshot, local_repaint=True)
+        if self.__dict__.get("_v2_cloud_snapshot") is snapshot:
+            self._v2_set_cloud_view_footer_status("status.cloud.current_view_verified")
+            self._v2_ensure_cloud_change_listener(scope, snapshot)
+            if _project_owner_history_pending(self):
+                self._v2_set_cloud_view_footer_status("status.cloud.pending_write_readonly")
+
+    def _v2_on_cached_authoritative_view_failed(self, generation, scope, error) -> None:
+        """A display error must end preparation without discarding pending edits."""
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        mode = getattr(self, "_v2_view_mode", None)
+        if (state is None or mode != ViewMode.FLOW
+                or _cloud_scope_identity(scope) != _cloud_scope_identity(self._v2_cloud_scope_for_mode(mode))):
+            return
+        if not state.is_current(scope, generation):
+            worker = self.__dict__.get("_v2_cloud_snapshot_worker")
+            if int(getattr(worker, "_generation", -1)) != generation:
+                return
+            self._v2_cloud_snapshot_worker = None
+            self._v2_cloud_loading_scope = None
+            self._v2_cloud_prepared_grid = None
+            self._v2_request_authoritative_view(mode, restore_cached_surface=False)
+            return
+        self._v2_cloud_snapshot_worker = None
+        self._v2_cloud_loading_scope = None
+        self._v2_cloud_prepared_grid = None
+        if _is_cloud_auth_failure(error):
+            self._v2_handle_cloud_auth_failure(error)
+            return
+        if isinstance(error, (SnapshotVerificationError, SnapshotValidationError)):
+            state.invalidate(scope)
+            self._v2_request_authoritative_view(mode, restore_cached_surface=False)
+            return
+        self._v2_publish_cloud_candidate_error(
+            ViewMode(str(scope.view_key)),
+            _ui_error_message("status.cloud.local_display_failed", error,
+                              context="cloud_authority.cached_display"),
+        )
 
     def _v2_retire_authoritative_view_request(self) -> None:
         """Cancel one superseded view request without starting another read."""
