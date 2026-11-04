@@ -142,3 +142,13 @@ amount backport against that exact immutable image and record the source/file
 hashes separately. Do not replace canonical client files with older server
 copies. Retain intervening server changes outside the reviewed overlay, and
 verify the built image before a coordinated production write window.
+
+Project publication must lock every input it will seal before writing. Legacy
+structural operations and direct financial rebuilds must include sibling source
+records in that read fence, just like explicit scalar edits. Freeze the original
+financial/comparison write projects before adding those read dependencies, and
+retain only that frozen write set in the job. Read-only related projects must not
+become financial writes. The existing post-lock scope comparison and publication
+proof rejection remain in force. Verify the actual server image: a host checkout
+can lack the deployed owner and publication-proof compatibility changes and is
+not a substitute for image-based PostgreSQL acceptance.

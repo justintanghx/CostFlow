@@ -380,7 +380,23 @@ async def projection_scope(cur, job: Mapping):
                                expand_ledgers=bool((job.get("request_scope") or {}).get("candidate_change", candidate_write)),
                                expand_project_candidates=(records is None and bool(
                                    (job.get("request_scope") or {}).get("candidate_change", False))))
-    return _explicit_projection_scope(scope, job)
+    scope = _explicit_projection_scope(scope, job)
+    if (job.get("job_type", "recalculate_project_rollups") == "recalculate_project_rollups"
+            and not scope.global_write):
+        from .project_publication_inputs import _requested_scope
+
+        # Freeze legacy writes before adding publication-only read dependencies.
+        # This retains the existing project/comparison version increments.
+        if scope.write_project_ids is None:
+            scope = replace(scope, write_project_ids=scope.project_ids,
+                            comparison_project_ids=scope.project_ids if scope.comparison_write else ())
+        # Eager publication seals every input of the written projects, not only
+        # the edited record. Acquire that read fence before the first write;
+        # retain the original explicit financial/comparison write sets.
+        reads = await _requested_scope(cur, scope.org_id, scope.write_project_ids, records or (),
+                                       True, exact_write=True)
+        scope = scope.with_read_dependencies(reads)
+    return scope
 
 
 async def lock_projection_scope(cur, job: Mapping):
@@ -396,7 +412,8 @@ async def lock_projection_scope(cur, job: Mapping):
     if isinstance(job, dict):
         job["_dependency_guard"] = guard
         if not scope.global_write and projection_write_projects(job) is None:
-            job["project_ids"] = list(scope.project_ids)
+            job["project_ids"] = list(scope.project_ids if scope.write_project_ids is None
+                                      else scope.write_project_ids)
     return guard
 
 
