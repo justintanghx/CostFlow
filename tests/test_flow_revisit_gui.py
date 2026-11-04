@@ -705,19 +705,87 @@ def test_alias_plan_binds_field_presence_without_caching_values():
     visible = {"target"}
     aliases = {"target": ["target", "absent", "alternate", "injected"]}
     plan = cloud_authority._flow_display_alias_plan(source, visible, aliases, profiles)
-    assert plan == {"target": ("alternate",)}
+    assert plan[1] == {"target": ("alternate",)}
     changed = pack_flow_values({"target": "current", "alternate": "second"}, layouts)
     assert cloud_authority._flow_display_alias_plan(changed, visible, aliases, profiles) is plan
     assert cloud_authority._resolve_cloud_display_values(changed, visible_keys=visible,
         contract_aliases=aliases, column_fields_only=True, alias_plan=plan) == ({"target": "current"}, {})
     overlay = FlowCellOverlay(source, {"injected": "override"})
-    assert cloud_authority._flow_display_alias_plan(overlay, visible, aliases, profiles) == {
+    assert cloud_authority._flow_display_alias_plan(overlay, visible, aliases, profiles)[1] == {
         "target": ("alternate", "injected")}
     del overlay["alternate"]
-    assert cloud_authority._flow_display_alias_plan(overlay, visible, aliases, profiles) == {"target": ("injected",)}
+    assert cloud_authority._flow_display_alias_plan(overlay, visible, aliases, profiles)[1] == {"target": ("injected",)}
     full = {index: object() for index in range(256)}
     assert cloud_authority._flow_display_alias_plan(source, visible, aliases, full) is None
     assert len(full) == 256
+
+
+@pytest.mark.parametrize("overlay", [False, True])
+def test_column_plan_reads_current_values_and_respects_layout_and_deletions(overlay):
+    from costflow.services.flow_column_values import FlowCellOverlay, pack_flow_values
+
+    layouts, profiles = {}, {}
+    source = pack_flow_values({"target": "", "other": 0, "alternate": "first"}, layouts)
+    visible = {"target", "other", "missing", "injected"}
+    aliases = {"target": ["alternate", "injected"]}
+    if overlay:
+        source = FlowCellOverlay(source, {"other": False, "injected": "added"})
+        del source["alternate"]
+    plan = cloud_authority._flow_display_alias_plan(source, visible, aliases, profiles)
+    for current in (source, pack_flow_values({"alternate": "second", "other": 5, "target": ""}, layouts)):
+        current_plan = cloud_authority._flow_display_alias_plan(current, visible, aliases, profiles)
+        actual = cloud_authority._resolve_cloud_display_values(current, visible_keys=visible,
+            contract_aliases=aliases, column_fields_only=True, alias_plan=current_plan)
+        reference = cloud_authority._resolve_cloud_display_values(current, visible_keys=visible,
+            contract_aliases=aliases, column_fields_only=True)
+        assert actual == reference
+    if overlay:
+        source["other"] = 25
+        assert cloud_authority._flow_display_alias_plan(source, visible, aliases, profiles) is plan
+        assert cloud_authority._resolve_cloud_display_values(source, visible_keys=visible,
+            contract_aliases=aliases, column_fields_only=True, alias_plan=plan) == (
+                {"target": "added", "other": 25, "injected": "added"}, {"target": "added"})
+
+
+def test_column_plan_keeps_custom_mapping_behavior_on_the_ordinary_path():
+    from costflow.services.flow_column_values import FlowColumnValues
+
+    class CustomValues(FlowColumnValues):
+        def __getitem__(self, key):
+            return "custom"
+
+    source = CustomValues({"target": 0}, ("stored",))
+    assert cloud_authority._flow_display_alias_plan(source, {"target"}, {}, {}) is None
+    assert cloud_authority._resolve_cloud_display_values(source, visible_keys={"target"},
+        contract_aliases={}, column_fields_only=True) == ({"target": "custom"}, {})
+
+
+@pytest.mark.parametrize("bounded", [False, True])
+def test_flow_link_normalization_remains_exact_and_scoped_to_one_preparation(monkeypatch, bounded):
+    from types import SimpleNamespace
+
+    from costflow.views.grid_columns import visible_columns
+
+    original = cloud_authority.normalize_authoritative_url
+    links = ([f"https://example.test/{index}" for index in range(4097)]
+             if bounded else [" HTTPS://Example.TEST:443/a?q=1#part ", "javascript:bad", "https://user:pass@example.test/x"])
+    values = links + [links[0], links[-1]]
+    snapshot = SimpleNamespace(rows=[{"row_key": str(index), "values": {"attachment": value}}
+        for index, value in enumerate(values)], presentation={}, payload={}, revision="test:1")
+    context = cloud_authority._CloudGridContext(ViewMode.FLOW, frozenset(),
+        tuple(visible_columns(ViewMode.FLOW, set())), "zh", False, {})
+    calls = []
+
+    def normalize(value):
+        calls.append(value)
+        return original(value)
+
+    monkeypatch.setattr(cloud_authority, "normalize_authoritative_url", normalize)
+    for attempt in range(2):
+        rows, _flat, _metadata = cloud_authority.CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
+            None, snapshot, ViewMode.FLOW, prepared_context=context)
+        assert [row.raw_cells.get("flow_url", "") for row in rows] == [original(value) for value in values]
+        assert len(calls) == (attempt + 1) * (4098 if bounded else 3)
 
 
 def test_retained_private_children_preserve_money_dedup_and_nested_isolation(monkeypatch):

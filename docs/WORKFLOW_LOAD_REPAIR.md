@@ -199,3 +199,31 @@ stages exceeded the original initial readiness check, so the test remains RED.
 All later original value, grouping, snapshot-read and invalidation assertions
 passed. No readiness threshold was raised. These observations leave both the
 performance budgets and the original installed-client stall unqualified.
+
+The next converter follow-up extends the same bounded schema plan with column
+positions. Exact immutable-column/overlay types can read current values directly
+without repeating membership and layout lookups for every visible cell. Plans
+still contain no values and account for overlay overrides and deleted fields;
+custom subclasses and unknown layouts use the ordinary mapping path. Link
+normalization also reuses at most 4,096 exact string inputs within one conversion.
+Non-string inputs, rejected URLs and the existing normalization rules retain
+their behavior. Both caches end with that preparation; version and edit
+invalidation remain unchanged.
+
+An exact-reference ABBA comparison against the preceding candidate again matched
+all 50,223 actual value maps and alias overrides, persisted-link results, group
+headers/totals and private overlays. Raw conversion was 14.07/10.98s for the
+reference and 10.05/9.60s for the candidate. Display construction was unchanged
+and varied from 3.86 to 5.45s; these measurements do not establish a copy-speed
+gain or an installed-client SLA. The latest 40,003-row synthetic run measured
+578ms for an unchanged revisit, 438/109ms for established filtered revisits,
+4.98s for a changed filter, 6.90s after deliberate cell-patch invalidation and
+2.59s for grouping. The edit stage still failed the original initial readiness
+check; grouping passed it in this sample. All later original business assertions
+passed. Its edit preparation comprised 3.27s conversion, 2.87s display creation
+and 0.72s publication. These residual costs remain part of the performance gap.
+
+Only directly relevant checks were repeated for this follow-up: 16 conversion,
+alias, link/cache-bound and copy cases, plus 12 existing authority/context fences.
+The retained product Gate on the preceding commit is recorded separately; its
+results cannot qualify this newer source, and no duplicate full Gate was started.

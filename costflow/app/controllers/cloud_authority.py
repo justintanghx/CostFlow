@@ -7503,6 +7503,7 @@ class CloudAuthorityMixin:
         field_profiles = {}
         alias_profiles = {}
         value_layouts = {}
+        url_values = {}
         presentation = getattr(snapshot, "presentation", {}) or {}
         contract = presentation.get("contract") if isinstance(presentation, dict) else {}
         raw_aliases = contract.get("field_aliases") if isinstance(contract, dict) else {}
@@ -7654,11 +7655,16 @@ class CloudAuthorityMixin:
                 # wire value under a non-display key before ``cells`` can
                 # overwrite it.  Newer servers may already provide ``flow_url``;
                 # this remains additive and backward compatible in both cases.
-                flow_url = normalize_authoritative_url(
+                link_value = (
                     raw_cells.get("flow_url")
                     or raw_cells.get("url")
                     or raw_cells.get("attachment")
                 )
+                flow_url = url_values.get(link_value) if type(link_value) is str else None
+                if flow_url is None:
+                    flow_url = normalize_authoritative_url(link_value)
+                    if type(link_value) is str and len(url_values) < 4096:
+                        url_values[link_value] = flow_url
                 if flow_url:
                     raw_cells["flow_url"] = flow_url
                     cells["flow_url"] = flow_url
@@ -9653,13 +9659,15 @@ def _cloud_display_values(
 
 
 def _flow_display_alias_plan(source, visible_keys, contract_aliases, profiles):
-    """Compile only schema-dependent alias routes within one prepared Grid."""
-    if isinstance(source, FlowCellOverlay):
+    """Compile column positions and alias routes within one prepared Grid."""
+    if type(source) is FlowCellOverlay and type(source.base) is FlowColumnValues:
         layout = source.base.layout
         key = (id(layout), tuple(source.changes), frozenset(source.deleted))
-    elif isinstance(source, FlowColumnValues):
+        changes = source.changes
+    elif type(source) is FlowColumnValues:
         layout = source.layout
         key = (id(layout), (), frozenset())
+        changes = {}
     else:
         return None
     cached = profiles.get(key)
@@ -9667,6 +9675,8 @@ def _flow_display_alias_plan(source, visible_keys, contract_aliases, profiles):
         return cached[1]
     if len(profiles) >= 256:
         return None  # Unknown layouts retain the ordinary resolver.
+    columns = tuple((name, None if name in changes else layout[name])
+                    for name in visible_keys if name in source)
     plan = {}
     for name, aliases in contract_aliases.items():
         if name not in visible_keys or not aliases:
@@ -9675,16 +9685,27 @@ def _flow_display_alias_plan(source, visible_keys, contract_aliases, profiles):
                           if str(alias) != name and str(alias) in source)
         if available:
             plan[name] = available
-    profiles[key] = (layout, plan)  # Keep the layout alive; do not cache values.
-    return plan
+    compiled = (columns, plan)
+    profiles[key] = (layout, compiled)  # Keep the layout alive; never cache values.
+    return compiled
 
 
 def _resolve_cloud_display_values(source_values, *, visible_keys, contract_aliases,
                                   column_fields_only=False, alias_plan=None, resolve_aliases=True):
     """Return visible values and their exact source overrides together."""
 
-    display_values = ({key: source_values[key] for key in visible_keys if key in source_values}
-                      if column_fields_only else dict(source_values))
+    if type(alias_plan) is tuple:
+        columns, alias_plan = alias_plan
+        if column_fields_only:
+            values = source_values.base.cells if type(source_values) is FlowCellOverlay else source_values.cells
+            changes = source_values.changes if type(source_values) is FlowCellOverlay else {}
+            display_values = {key: changes[key] if position is None else values[position]
+                              for key, position in columns}
+        else:
+            display_values = dict(source_values)
+    else:
+        display_values = ({key: source_values[key] for key in visible_keys if key in source_values}
+                          if column_fields_only else dict(source_values))
     # Preserve the ordinary cell constructor's override semantics for values
     # such as NaN, without repeating source lookups for every visible field.
     resolved_aliases = ({key: value for key, value in display_values.items() if value != value}
