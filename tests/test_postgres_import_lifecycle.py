@@ -754,6 +754,10 @@ def test_live_claim_renewal_prevents_reclaim_until_renewed_lease_expires() -> No
 
 
 def test_concurrent_live_confirm_invokes_domain_apply_only_once() -> None:
+    class NoPermissionOverrides:
+        async def permission_rules(self, *, user_id: str, action: str):
+            return []
+
     async def scenario() -> None:
         database = _FakeDatabase()
         store = _store(database, lease_seconds=30)
@@ -792,7 +796,7 @@ def test_concurrent_live_confirm_invokes_domain_apply_only_once() -> None:
             },
         )
         service = SecureImportService(
-            repository=None,
+            repository=NoPermissionOverrides(),
             org_id="local",
             lifecycle_store=store,
         )
@@ -810,23 +814,33 @@ def test_concurrent_live_confirm_invokes_domain_apply_only_once() -> None:
             "run_id": preview["run_id"],
             "token": "preview-token",
             "base_revision": 0,
-            "user": UserContext(user_id="user-1"),
+            "user": UserContext(user_id="user-1", project_ids=["project-1"]),
             "org_id": "local",
             "apply": apply,
         }
         first = asyncio.create_task(service.confirm(**arguments))
-        await apply_started.wait()
+        started = asyncio.create_task(apply_started.wait())
         try:
+            done, _pending = await asyncio.wait(
+                {first, started}, timeout=5, return_when=asyncio.FIRST_COMPLETED
+            )
+            if first in done:
+                first.result()  # Surface authorization/apply failures before waiting for the signal.
+            assert started in done, "domain apply did not start within five seconds"
             with pytest.raises(RuntimeError, match="active apply lease"):
                 await asyncio.wait_for(
                     service.confirm(**arguments),
                     timeout=1,
                 )
+            release_apply.set()
+            assert (await asyncio.wait_for(first, timeout=5))["ok"] is True
+            assert attempts == ["concurrent-live"]
         finally:
             release_apply.set()
-
-        assert (await first)["ok"] is True
-        assert attempts == ["concurrent-live"]
+            for task in (first, started):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(first, started, return_exceptions=True)
 
     asyncio.run(scenario())
 
