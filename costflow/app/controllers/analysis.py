@@ -3606,6 +3606,7 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             "contract ledger import",
             import_type="contract_ledger",
             title=t("import.type.contract_ledger"),
+            file_filter="Excel/CSV/JSON (*.xlsx *.xls *.xlsm *.csv *.json)",
         )
 
     def _v2_import_project_areas(self) -> None:

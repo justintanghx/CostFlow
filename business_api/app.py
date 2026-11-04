@@ -160,7 +160,12 @@ from .runtime_snapshots import (
     normalize_runtime_preferences,
 )
 from .secure_file_import_router import create_secure_file_import_router
-from .secure_file_imports import ImportConflictError, ImportRequest, SecureImportService
+from .secure_file_imports import (
+    ImportAuthorizationError,
+    ImportConflictError,
+    ImportRequest,
+    SecureImportService,
+)
 from .security import LoginLockoutStore
 from .sessions import NoopSessionChecker, PostgresSessionChecker, SessionChecker, SessionCheckError
 from .source_data_read import PostgresSourceDataProvider, create_source_data_router
@@ -3450,6 +3455,11 @@ def create_app(
         repository: BusinessRepository = app.state.repository
         active_graph: ImpactGraph = app.state.impact_graph
         request = run.request
+        user = getattr(run, "authenticated_user", None)
+        if not isinstance(user, UserContext) or (
+            user.user_id != run.user_id or user.org_id != request.org_id
+        ):
+            raise ImportAuthorizationError("authenticated import actor is required")
         if parsed.source_kind == "source_rows":
             body = SourceImportRequest(
                 source_kind=parsed.source_kind,
@@ -3477,7 +3487,7 @@ def create_app(
             try:
                 response = await repository.import_source(
                     body,
-                    user=UserContext(user_id=run.user_id),
+                    user=user,
                     impact=active_graph.resolve("import", body.source_kind),
                     operation_id=request.operation_id,
                     diagnostics_id=request.diagnostics_id,
@@ -3494,7 +3504,7 @@ def create_app(
         return await apply_business_file_import(
             repository,
             parsed,
-            user=UserContext(user_id=run.user_id),
+            user=user,
             impact=impacted,
             operation_id=request.operation_id,
             diagnostics_id=request.diagnostics_id,
@@ -3528,6 +3538,11 @@ def create_app(
                 apply=effective_secure_import_apply,
                 ramp_resolutions=body.get("ramp_resolutions"),
             )
+        except ImportAuthorizationError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "business_permission_denied", "message": str(exc)},
+            ) from exc
         except KeyError as exc:
             raise HTTPException(
                 status_code=404,

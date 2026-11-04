@@ -259,6 +259,12 @@ def _with_source_identity(
 
 
 def _parse_business_import(import_type: str, safe_name: str, upload_path: str, *, column_mapping=None) -> ParsedImportFile:
+    if import_type == "contract_ledger" and safe_name.casefold().endswith(".json"):
+        from .reviewed_contract_import import parse_reviewed_contract_manifest
+
+        with open(upload_path, "rb") as source:
+            rows = parse_reviewed_contract_manifest(source.read())
+        return replace(_parsed(import_type, safe_name, rows), source_kind="reviewed_lark_contracts")
     if import_type == "cost_code_dict":
         return _parsed(import_type, safe_name, _parse_cost_code_dict(upload_path))
     sheets = _workbook_values(upload_path)
@@ -569,8 +575,11 @@ async def apply_business_file_import(
     actor_session_id: str = "",
     base_revision: int = 0,
 ) -> dict[str, Any]:
+    reviewed_contract = parsed.source_kind == "reviewed_lark_contracts"
     dsn = str(getattr(repository, "_dsn", "") or "").strip()
     if not dsn:
+        if reviewed_contract:
+            raise ValueError("reviewed_contract_postgres_required")
         return _memory_file_import_response(
             repository,
             parsed,
@@ -593,12 +602,35 @@ async def apply_business_file_import(
     if pool is None:
         pool = AsyncPostgresPool(dsn)
         repository._pool = pool
+    if reviewed_contract:
+        if not idempotency_key or not actor_session_id:
+            raise ValueError("reviewed_contract_owned_idempotency_required")
+        # A committed business receipt wins over later source drift. Recovery
+        # never resubmits a committed batch or queues its projections again.
+        async with pool.connection() as recovery_conn:
+            async with recovery_conn.cursor() as recovery_cur:
+                recovered = await _reviewed_contract_receipt(
+                    recovery_cur, parsed, user=user, idempotency_key=idempotency_key,
+                )
+        if recovered is not None:
+            return recovered
+        from .reviewed_contract_source import verify_reviewed_contract_source
+
+        await verify_reviewed_contract_source(parsed.rows)
     conn = await pool.acquire()
     async with conn:
         async with conn.cursor() as cur:
             from .dependency_scopes import lock_global_scope, lock_source_import_inputs
 
-            if changed_master_rows is None:
+            if reviewed_contract:
+                await lock_source_import_inputs(cur, org_id=user.org_id)
+                recovered = await _reviewed_contract_receipt(
+                    cur, parsed, user=user, idempotency_key=idempotency_key,
+                )
+                if recovered is not None:
+                    return recovered
+                await lock_global_scope(cur, org_id=user.org_id)
+            elif changed_master_rows is None:
                 await lock_global_scope(cur, org_id=user.org_id)
             else:
                 # Serialize comparison with all business writers without making
@@ -622,7 +654,7 @@ async def apply_business_file_import(
             )
             row = await cur.fetchone()
             current_revision = int(row["revision"]) if row else 0
-            if changed_master_rows is not None and current_revision != base_revision:
+            if (changed_master_rows is not None or reviewed_contract) and current_revision != base_revision:
                 from .secure_file_imports import ImportConflictError
 
                 raise ImportConflictError(
@@ -635,6 +667,8 @@ async def apply_business_file_import(
             project_ids: list[str] = []
             request_scope: dict[str, Any] = {}
             rows_imported = await _apply_rows(cur, parsed, user=user, changed_master_rows=changed_master_rows)
+            if reviewed_contract:
+                project_ids = sorted({item["project_id"] for item in parsed.rows})
             business_changed = changed_master_rows is None or bool(changed_master_rows)
             if changed_master_rows is not None and business_changed:
                 await lock_global_scope(cur, org_id=user.org_id)
@@ -671,6 +705,8 @@ async def apply_business_file_import(
                 "warnings": parsed.warnings,
                 **change_summary,
             }
+            if reviewed_contract:
+                payload.update(_reviewed_contract_receipt_binding(parsed, user=user))
             await cur.execute(
                 """
                 insert into business_mutations(
@@ -726,21 +762,61 @@ async def apply_business_file_import(
                 if business_changed
                 else []
             )
+            result = {
+                "ok": True,
+                "audit_id": audit_id,
+                "import_type": parsed.import_type,
+                "entity_type": parsed.entity_type,
+                "revision": revision,
+                "rows_imported": rows_imported,
+                "rows_skipped": parsed.rows_skipped,
+                "operation_id": operation_id,
+                "diagnostics_id": diagnostics_id,
+                "impacted": impact.model_dump(),
+                "queued_jobs": [job.model_dump() for job in queued_jobs],
+                "warnings": parsed.warnings,
+                **change_summary,
+            }
+            if reviewed_contract:
+                result.update({
+                    "created_contract_ids": [item["contract_id"] for item in parsed.rows],
+                    "created_line_ids": [item["line_id"] for item in parsed.rows],
+                    "source_record_ids": [item["source_record"]["record_id"] for item in parsed.rows],
+                    "source_snapshot_sha256": parsed.rows[0]["source_snapshot_sha256"],
+                    "publication_mode": "reviewed_subset_append_only",
+                })
+                await cur.execute(
+                    "update business_mutations set payload=payload || %s where audit_id=%s",
+                    (Jsonb({"reviewed_contract_result": result}), audit_id),
+                )
+    return result
+
+
+def _reviewed_contract_receipt_binding(parsed, *, user):
+    content = json.dumps(parsed.rows, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return {
-        "ok": True,
-        "audit_id": audit_id,
-        "import_type": parsed.import_type,
-        "entity_type": parsed.entity_type,
-        "revision": revision,
-        "rows_imported": rows_imported,
-        "rows_skipped": parsed.rows_skipped,
-        "operation_id": operation_id,
-        "diagnostics_id": diagnostics_id,
-        "impacted": impact.model_dump(),
-        "queued_jobs": [job.model_dump() for job in queued_jobs],
-        "warnings": parsed.warnings,
-        **change_summary,
+        "reviewed_contract_manifest_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+        "reviewed_contract_org_id": user.org_id,
     }
+
+
+async def _reviewed_contract_receipt(cur, parsed, *, user, idempotency_key):
+    from .secure_file_imports import ImportConflictError
+
+    await cur.execute(
+        "select user_id,entity_key,payload from business_mutations where idempotency_key=%s",
+        (idempotency_key,),
+    )
+    previous = await cur.fetchone()
+    if previous is None:
+        return None
+    payload = previous["payload"]
+    expected = _reviewed_contract_receipt_binding(parsed, user=user)
+    if (previous["user_id"] != user.user_id or previous["entity_key"] != "file_import:contract_ledger"
+            or not isinstance(payload, dict) or any(payload.get(key) != value for key, value in expected.items())
+            or not isinstance(payload.get("reviewed_contract_result"), dict)):
+        raise ImportConflictError("reviewed_contract_idempotency_owner_or_content_conflict")
+    return dict(payload["reviewed_contract_result"])
 
 
 def _memory_file_import_response(
@@ -983,6 +1059,10 @@ async def _apply_rows(
     if parsed.import_type == "off_process_cost":
         return await _apply_off_process_cost(cur, parsed.rows)
     if parsed.import_type == "contract_ledger":
+        if parsed.source_kind == "reviewed_lark_contracts":
+            from .reviewed_contract_import import append_reviewed_contracts
+
+            return await append_reviewed_contracts(cur, parsed.rows, user=user)
         return await _apply_contract_ledger(cur, parsed.rows, user=user)
     if parsed.import_type == "project_budget":
         return await _apply_project_budget(cur, parsed.rows, user=user)

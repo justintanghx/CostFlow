@@ -50,6 +50,36 @@ BUSINESS_FILE_IMPORT_TYPES = {
 }
 
 
+def _reviewed_contract_project_ids(import_type: str, file_path: str) -> tuple[str, ...]:
+    """Carry reviewed file scope; the server remains responsible for authorization."""
+    if import_type != "contract_ledger" or os.path.splitext(file_path)[1].casefold() != ".json":
+        return ()
+    try:
+        with open(file_path, encoding="utf-8-sig") as source:
+            manifest = json.load(source)
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Invalid reviewed contract JSON file") from exc
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("schema") != "costflow.reviewed-lark-contracts.v1"
+        or not isinstance(manifest.get("rows"), list)
+        or not manifest["rows"]
+    ):
+        raise ValueError("Invalid reviewed contract JSON schema or rows")
+    project_ids = set()
+    for row in manifest["rows"]:
+        project_id = row.get("project_id") if isinstance(row, dict) else None
+        if (
+            not isinstance(project_id, str)
+            or not project_id.strip()
+            or project_id != project_id.strip()
+            or any(character in project_id for character in ",\r\n")
+        ):
+            raise ValueError("Invalid reviewed contract JSON project_id")
+        project_ids.add(project_id)
+    return tuple(sorted(project_ids))
+
+
 def _pending_identity_slot(
     *,
     org_id: str,
@@ -508,6 +538,7 @@ class BusinessApiFileImportAdapter:
             raise BusinessApiUnavailable("business api import requires an active cloud session")
         from costflow import __version__
 
+        project_ids = _reviewed_contract_project_ids(clean_import_type, file_path)
         base_revision = self._import_base_revision(clean_import_type)
         identity_slot = _pending_identity_slot(
             org_id=self._org_id,
@@ -527,6 +558,7 @@ class BusinessApiFileImportAdapter:
             org_id=self._org_id,
             actor_session_id=actor_session_id,
             idempotency_key=pending_key or f"{clean_import_type}-{uuid.uuid4().hex}",
+            project_ids=project_ids,
             base_revision=int(pending.get("base_revision", base_revision)),
             client_version=str(__version__),
             column_mapping=column_mapping,

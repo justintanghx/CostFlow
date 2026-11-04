@@ -1,0 +1,63 @@
+# Reviewed awarded-contract subsets
+
+The existing authenticated `POST /imports/files` entry accepts a strict JSON
+manifest for `import_type=contract_ledger`. The schema is
+`costflow.reviewed-lark-contracts.v1`; this is an explicit subset of the registered
+SFH Lark source, not a replacement snapshot. Unselected contracts are unchanged.
+Workbook imports keep their existing behavior.
+
+The manifest contains `source_snapshot_sha256` and `rows`. Each row identifies
+the complete tenant/region/base/table/record namespace, the original API record,
+the reviewed project and vendor IDs/names/revisions, one cost-code revision, the
+explicit final USD amount as a two-decimal string, and the reviewed project
+contract snapshot hash. `ROW_KEYS` in `business_api/reviewed_contract_import.py`
+is the authoritative field list. Amounts are never copied across trades, lots or
+units. A negotiated final amount is required; the bid amount is not a fallback.
+
+Use the original actor session, organization, idempotency key and base revision.
+`X-CostFlow-Project-Ids` must exactly cover the manifest projects and the import
+mode must be `incremental`. Authentication and project permission checks run
+before reading the upload. No new credentials or permission exceptions are
+introduced. The client cannot supply a different provider endpoint or table.
+
+The existing contract import menu also accepts the reviewed JSON manifest. Its
+normal authenticated client derives the requested project IDs from those rows;
+it keeps the existing actor session, file fingerprint, idempotency key and
+source-revision lookup. Malformed schema or project IDs fail before upload.
+
+Preview obtains a fresh complete capture through the already configured official
+Lark reader. The current awarded-record hash and selected raw records must match
+the manifest. It then verifies the USD source field, unique source-to-master
+ownership, current master revisions, the reviewed target snapshot and absence of
+existing identities. This includes soft-deleted records and manual line state.
+An uploaded hash alone is never source proof. If the official reader is absent or
+access is denied, preview fails without a business write.
+
+Confirmation reuses the durable preview owner/token/lease and verifies the source
+again. It reloads the current authenticated actor's organization, project scope
+and import permission before claiming or replaying the operation. The complete
+authenticated actor is passed to the apply callback only for that invocation;
+preview-time roles and permissions are not persisted as execution authority.
+The original organization and accounting gates serialize the business
+transaction. All target checks finish before any inserts. One contract, one
+persisted allocation and one stable provider binding are inserted per record;
+there is no update, merge or restore branch. The persisted award status is
+`中标`, while the signed date remains empty. The existing contract and project
+rollup jobs publish the financial result. Automatic payment matching may change
+as a derived result; manual attribution overrides remain authoritative.
+
+The business audit stores the manifest fingerprint and the complete committed
+receipt, including created identities and queued jobs, in the same transaction.
+Recovery with the same owner and idempotency key returns that receipt without
+repeating inserts or queueing. Changed content or another owner is rejected.
+On the production composition, existing transaction validation/finalization
+hooks must remain in the same transaction, including during receipt recovery.
+A new idempotency key encountering an existing source binding is a conflict.
+
+Acceptance requires the actual preview/confirmation receipt, one head and line
+per selected source, allocation totals equal to the explicit final amounts,
+unchanged existing manual records, successful original publication jobs and a
+fresh client readback. A saved preview or committed row count alone is not
+complete business acceptance. Production execution also follows the coordinated
+writer window and the operated backup/recovery process; this feature creates no
+new backup or deployment mechanism.

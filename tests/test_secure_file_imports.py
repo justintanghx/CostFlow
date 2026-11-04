@@ -373,7 +373,7 @@ def test_durable_preview_resume_rotates_token_without_parse_or_reconcile() -> No
             lifecycle_store=_Lifecycle(),
         )
         result = await service.resume_preview(
-            user=UserContext(user_id="u1", role="editor"),
+            user=UserContext(user_id="u1", role="editor", org_id="org-1"),
             request=ImportRequest(
                 import_type="source_speed_lark",
                 filename="speed.xlsx",
@@ -461,7 +461,7 @@ async def _ramp_contract_is_persisted_in_durable_preview_metadata(monkeypatch) -
     )
 
     preview = await service.preview_async_stream(
-        user=UserContext(user_id="u1", role="editor"),
+        user=UserContext(user_id="u1", role="editor", org_id="org-1"),
         request=request,
         stream=_chunks(b"ramp"),
         apply=_apply,
@@ -541,7 +541,7 @@ def test_durable_preview_parsing_does_not_block_server_event_loop(
         release_task = asyncio.create_task(release_from_server_loop())
 
         preview = await service.preview_async_stream(
-            user=UserContext(user_id="u1", role="editor"),
+            user=UserContext(user_id="u1", role="editor", org_id="org-1"),
             request=_request(key="background-parse"),
             stream=_chunks(payload),
             apply=_apply,
@@ -642,6 +642,13 @@ def test_durable_ramp_confirm_revalidates_payload_and_parsed_binding(
         def __init__(self) -> None:
             self.failed = []
 
+        async def load(self, run_id, *, org_id, user_id):
+            assert (run_id, org_id, user_id) == ("run-tampered", "org-1", "u1")
+            return claimed
+
+        async def find_idempotent_preview(self, **_kwargs):
+            return claimed
+
         async def claim_confirmation(self, **_kwargs):
             return claimed
 
@@ -667,7 +674,7 @@ def test_durable_ramp_confirm_revalidates_payload_and_parsed_binding(
                 run_id="run-tampered",
                 token="token",
                 base_revision=0,
-                user=UserContext(user_id="u1"),
+                user=UserContext(user_id="u1", org_id="org-1"),
                 org_id="org-1",
                 apply=apply,
             )
@@ -712,7 +719,7 @@ async def _ramp_confirm_returns_bound_plan_and_authoritative_readback(
         ),
     )
     repository = InMemoryBusinessRepository()
-    user = UserContext(user_id="u1", role="editor")
+    user = UserContext(user_id="u1", role="editor", org_id="org-1")
     service = SecureImportService(repository=repository, org_id="org-1")
     request = ImportRequest(
         import_type="source_ramp",
@@ -864,7 +871,7 @@ async def _ambiguous_ramp_resolution_returns_a_second_bound_preview_before_apply
         source_meta=SourceMetaRecord(source_key="ramp"),
     )
     repository.revisions["source_rows:ramp"] = 7
-    user = UserContext(user_id="u1", role="editor")
+    user = UserContext(user_id="u1", role="editor", org_id="org-1")
     service = SecureImportService(repository=repository, org_id="org-1")
     request = ImportRequest(
         import_type="source_ramp",
@@ -1009,7 +1016,7 @@ def test_csv_snapshot_preview_reports_identity_reconciliation(monkeypatch) -> No
 
 async def _csv_snapshot_preview_reports_identity_reconciliation(monkeypatch) -> None:
     repository = InMemoryBusinessRepository()
-    user = UserContext(user_id="u1", role="editor")
+    user = UserContext(user_id="u1", role="editor", org_id="org-1")
     impact = ImpactRule(
         operation="import",
         entity_type="source_rows",
@@ -1079,7 +1086,7 @@ async def _csv_snapshot_preview_reports_identity_reconciliation(monkeypatch) -> 
 async def _golden_parse_apply_and_idempotency() -> None:
     repository = InMemoryBusinessRepository()
     service = SecureImportService(repository=repository, org_id="org-1")
-    user = UserContext(user_id="u1", role="editor")
+    user = UserContext(user_id="u1", role="editor", org_id="org-1")
 
     payload = _speed_upload()
     apply = _source_apply(repository, user)
@@ -1103,7 +1110,7 @@ def test_secure_import_denies_before_reading_bytes() -> None:
 
 async def _denies_before_reading_bytes() -> None:
     service = SecureImportService(repository=InMemoryBusinessRepository(), org_id="org-1")
-    user = UserContext(user_id="u1", role="guest")
+    user = UserContext(user_id="u1", role="guest", org_id="org-1")
 
     with pytest.raises(ImportAuthorizationError):
         await service.process(
@@ -1119,7 +1126,7 @@ async def _rejects_oversize_and_parser_failure_without_success() -> None:
     service = SecureImportService(
         repository=InMemoryBusinessRepository(), org_id="org-1", max_bytes=4
     )
-    user = UserContext(user_id="u1", role="editor")
+    user = UserContext(user_id="u1", role="editor", org_id="org-1")
     with pytest.raises(ValueError, match="exceeds 50 MB"):
         await service.process_bytes(
             user=user, request=_request(key="large"), data=b"12345", apply=_apply
@@ -1150,10 +1157,11 @@ async def _all_import_types_normal_and_duplicate(monkeypatch, import_type: str) 
         ),
     )
     service = SecureImportService(repository=InMemoryBusinessRepository(), org_id="org-1")
-    user = UserContext(user_id="u1", role="editor")
+    user = UserContext(user_id="u1", role="editor", org_id="org-1")
     applied: list[str] = []
 
     async def apply(parsed, run):
+        assert run.authenticated_user == user
         applied.append(run.run_id)
         return {"run_id": run.run_id, "entity_type": parsed.entity_type}
 
@@ -1163,6 +1171,7 @@ async def _all_import_types_normal_and_duplicate(monkeypatch, import_type: str) 
 
     assert first == duplicate
     assert applied == [first["run_id"]]
+    assert next(iter(service._runs.runs.values())).authenticated_user is None
 
 
 @pytest.mark.parametrize("import_type", sorted(IMPORT_MANIFEST))
@@ -1174,7 +1183,7 @@ async def _all_import_types_deny_and_stale_before_read(monkeypatch, import_type:
     service = SecureImportService(repository=InMemoryBusinessRepository(), org_id="org-1")
     with pytest.raises(ImportAuthorizationError):
         await service.process(
-            user=UserContext(user_id="u1", role="guest"),
+            user=UserContext(user_id="u1", role="guest", org_id="org-1"),
             request=_request_for(import_type),
             stream=_UnreadableStream(),
             apply=_apply,
@@ -1188,7 +1197,7 @@ async def _all_import_types_deny_and_stale_before_read(monkeypatch, import_type:
     )
     with pytest.raises(ImportConflictError):
         await stale.process(
-            user=UserContext(user_id="u1", role="editor"),
+            user=UserContext(user_id="u1", role="editor", org_id="org-1"),
             request=_request_for(import_type, key="stale", revision=0),
             stream=_UnreadableStream(),
             apply=_apply,
@@ -1217,7 +1226,7 @@ async def _all_import_types_corrupt_or_parser_failure_leave_no_success(
     service = SecureImportService(repository=InMemoryBusinessRepository(), org_id="org-1")
     with pytest.raises(type(failure)):
         await service.process_bytes(
-            user=UserContext(user_id="u1", role="editor"),
+            user=UserContext(user_id="u1", role="editor", org_id="org-1"),
             request=_request_for(import_type, key=f"failed-{type(failure).__name__}"),
             data=b"broken",
             apply=_apply,

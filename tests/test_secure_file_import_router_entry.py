@@ -128,7 +128,7 @@ def test_unauthorized_and_stale_requests_do_not_read_asgi_body(monkeypatch) -> N
     assert reads == 0
 
     async def user(_request: Request) -> UserContext:
-        return UserContext(user_id="u1", role="admin")
+        return UserContext(user_id="u1", role="admin", org_id="org-1")
 
     monkeypatch.setattr(
         "business_api.secure_file_imports.parse_import_path",
@@ -143,7 +143,7 @@ def test_unauthorized_and_stale_requests_do_not_read_asgi_body(monkeypatch) -> N
 
 def test_raw_body_preview_defers_apply_until_confirmation(monkeypatch) -> None:
     async def user(_request: Request) -> UserContext:
-        return UserContext(user_id="u1", role="admin")
+        return UserContext(user_id="u1", role="admin", org_id="org-1")
 
     monkeypatch.setattr(
         "business_api.secure_file_imports.parse_import_path",
@@ -161,7 +161,7 @@ def test_raw_body_preview_defers_apply_until_confirmation(monkeypatch) -> None:
 
 def test_invalid_base_revision_is_400_without_reading_body() -> None:
     async def user(_request: Request) -> UserContext:
-        return UserContext(user_id="u1", role="admin")
+        return UserContext(user_id="u1", role="admin", org_id="org-1")
 
     app, _ = _app(resolve_user=user)
     status, payload, reads = asyncio.run(
@@ -174,7 +174,7 @@ def test_invalid_base_revision_is_400_without_reading_body() -> None:
 
 def test_ramp_contract_is_validated_before_body_and_reaches_parser(monkeypatch) -> None:
     async def user(_request: Request) -> UserContext:
-        return UserContext(user_id="u1", role="admin")
+        return UserContext(user_id="u1", role="admin", org_id="org-1")
 
     app, _ = _app(resolve_user=user, current_revision=3)
     base_headers = _headers(
@@ -241,7 +241,7 @@ def test_ramp_contract_is_validated_before_body_and_reaches_parser(monkeypatch) 
 
 def test_secure_router_exposes_only_raw_body_import_path() -> None:
     async def user(_request: Request) -> UserContext:
-        return UserContext(user_id="u1", role="admin")
+        return UserContext(user_id="u1", role="admin", org_id="org-1")
 
     app, _ = _app(resolve_user=user)
     import_routes = [

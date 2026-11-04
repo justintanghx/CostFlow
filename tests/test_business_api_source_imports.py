@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 
@@ -485,3 +487,107 @@ def test_business_adapter_reuses_unknown_preview_identity_until_terminal(
     assert resume_flags == [False, True]
     assert first._worker._request.idempotency_key == second._worker._request.idempotency_key
     assert first._worker._request.base_revision == second._worker._request.base_revision == 11
+
+
+def test_reviewed_contract_scope_reaches_upload_and_resume_headers(tmp_path, monkeypatch):
+    from costflow.services import business_api_source_imports as module
+    from costflow.services.raw_file_import_client import RawFileImportClient
+
+    project_ids = ["S0057", "S0077", "S0348", "S0338", "S0042"]
+    path = tmp_path / "reviewed-contracts.JSON"
+    path.write_text(json.dumps({
+        "schema": "costflow.reviewed-lark-contracts.v1",
+        "source_snapshot_sha256": "0" * 64,
+        "rows": [{"project_id": project_ids[index % 5]} for index in range(12)],
+    }), encoding="utf-8-sig")
+    requests = []
+
+    def transport(method, url, headers, chunks, _timeout):
+        requests.append((method, url, dict(headers), b"".join(chunks)))
+        return 200, json.dumps({
+            "run_id": "reviewed-run", "preview_token": "offline-preview-token",
+            "status": "awaiting_confirmation", "base_revision": 37, "report": {"rows": 12},
+        }).encode()
+
+    raw_client = RawFileImportClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "offline-test-token",
+        transport=transport,
+    )
+    monkeypatch.setattr(module, "build_raw_file_import_client_from_cloud", lambda *_: raw_client)
+    revision_client = _Client({}, revision=37)
+    monkeypatch.setattr(module, "build_business_api_client_from_cloud", lambda *_: revision_client)
+    cloud = type("Cloud", (), {"session_id": lambda self: "session-business"})()
+    adapter = module.BusinessApiFileImportAdapter(object(), cloud, org_id="org-cloud")
+
+    first = adapter.begin_import(import_type="contract_ledger", file_path=str(path))
+    first.preview()
+    revision_client.revision = 59
+    second = adapter.begin_import(import_type="contract_ledger", file_path=str(path))
+    second.preview()
+
+    assert [request[1].rsplit("/", 1)[-1] for request in requests] == ["files", "resume"]
+    assert requests[0][3] == path.read_bytes()
+    assert requests[1][3] == b"{}"
+    for method, _url, headers, _body in requests:
+        assert method == "POST"
+        assert headers["X-CostFlow-Project-Ids"] == "S0042,S0057,S0077,S0338,S0348"
+        assert headers["X-CostFlow-Org-Id"] == "org-cloud"
+        assert headers["X-CostFlow-Actor-Session-Id"] == "session-business"
+        assert headers["X-CostFlow-Base-Revision"] == "37"
+    assert requests[0][2]["Idempotency-Key"] == requests[1][2]["Idempotency-Key"]
+    assert revision_client.calls == [
+        {"source_kind": "file_import", "source_key": "contract_ledger"},
+        {"source_kind": "file_import", "source_key": "contract_ledger"},
+    ]
+
+
+@pytest.mark.parametrize("payload", [
+    b"\xff", "{", [], {"schema": "other", "rows": [{"project_id": "S0057"}]},
+    {"schema": "costflow.reviewed-lark-contracts.v1", "rows": []},
+    {"schema": "costflow.reviewed-lark-contracts.v1", "rows": {}},
+    *[{"schema": "costflow.reviewed-lark-contracts.v1", "rows": [row]} for row in (
+        None, {}, {"project_id": 57}, {"project_id": ""}, {"project_id": " "},
+        {"project_id": " S0057"}, {"project_id": "S0057 "},
+        {"project_id": "S0057,S0077"}, {"project_id": "S0057\rS0077"},
+        {"project_id": "S0057\nS0077"},
+    )],
+])
+def test_invalid_reviewed_contract_fails_before_network_or_pending_write(
+    tmp_path, monkeypatch, payload,
+):
+    from costflow.services import business_api_source_imports as module
+
+    path = tmp_path / "invalid.json"
+    if isinstance(payload, bytes):
+        path.write_bytes(payload)
+    else:
+        path.write_text(payload if isinstance(payload, str) else json.dumps(payload), encoding="utf-8")
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("invalid reviewed file must not reach network or pending storage")
+
+    monkeypatch.setattr(module, "build_business_api_client_from_cloud", unexpected)
+    monkeypatch.setattr(module, "build_raw_file_import_client_from_cloud", unexpected)
+    monkeypatch.setattr(module, "_save_pending_identity", unexpected)
+    cloud = type("Cloud", (), {"session_id": lambda self: "session-business"})()
+    adapter = module.BusinessApiFileImportAdapter(object(), cloud, org_id="org-cloud")
+    with pytest.raises(ValueError, match="reviewed contract JSON"):
+        adapter.begin_import(import_type="contract_ledger", file_path=str(path))
+
+
+@pytest.mark.parametrize("import_type,suffix", [
+    ("contract_ledger", ".xlsx"), ("contract_ledger", ".csv"), ("vendor_master", ".json"),
+])
+def test_ordinary_business_files_keep_existing_project_scope(tmp_path, monkeypatch, import_type, suffix):
+    from costflow.services import business_api_source_imports as module
+
+    path = tmp_path / ("ordinary" + suffix)
+    path.write_bytes(b"ordinary file remains unparsed on the desktop")
+    monkeypatch.setattr(module, "build_business_api_client_from_cloud", lambda *_: _Client({}, revision=9))
+    monkeypatch.setattr(module, "build_raw_file_import_client_from_cloud", lambda *_: object())
+    cloud = type("Cloud", (), {"session_id": lambda self: "session-business"})()
+    adapter = module.BusinessApiFileImportAdapter(object(), cloud, org_id="org-cloud")
+    lifecycle = adapter.begin_import(import_type=import_type, file_path=str(path))
+    assert lifecycle._worker._request.project_ids == ()
+    assert lifecycle._worker._request.base_revision == 9

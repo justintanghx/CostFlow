@@ -11,7 +11,7 @@ import secrets
 import tempfile
 import uuid
 from collections.abc import AsyncIterable, Awaitable, Callable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any, BinaryIO
@@ -120,6 +120,8 @@ class ImportRun:
     reconciliation_plan_hash: str = ""
     error: str = ""
     created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+    # Bound only on a transient apply copy, never stored in durable import state.
+    authenticated_user: UserContext | None = field(default=None, repr=False, compare=False)
 
 
 class InMemoryImportRunStore:
@@ -337,6 +339,22 @@ class SecureImportService:
         apply: Callable[..., Awaitable[dict[str, Any]]] | None = None,
         ramp_resolutions: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
+        if user is not None:
+            if not org_id or user.org_id != org_id:
+                raise ImportAuthorizationError("import org is not authorized")
+            if self._durable_lifecycle is not None:
+                owned = await self._durable_lifecycle.load(
+                    run_id, org_id=org_id, user_id=user.user_id
+                )
+                owned_request = _request_from_durable(owned)
+            else:
+                _parsed, owned_run, _apply, _payload = self._pending[run_id]
+                if owned_run.user_id != user.user_id or owned_run.request.org_id != org_id:
+                    raise KeyError(run_id)
+                owned_request = owned_run.request
+            # Preview permissions are not execution authority: reload the current
+            # decision for this authenticated actor before claiming or replaying.
+            await self.authorize(user=user, request=owned_request)
         resolutions = _validated_ramp_resolutions(ramp_resolutions)
         if resolutions:
             return await self._replace_ramp_resolution_preview(
@@ -407,6 +425,7 @@ class SecureImportService:
                     parsed=parsed,
                     run=run,
                     idempotency_key=request.idempotency_key,
+                    user=user,
                 )
                 result = _attach_phase3_ramp_staging_binding(
                     request=request,
@@ -451,7 +470,9 @@ class SecureImportService:
         )
         lifecycle.status = "applying"
         try:
-            result = await _invoke_apply(apply, parsed, run, run.request.idempotency_key)
+            result = await _invoke_apply(
+                apply, parsed, run, run.request.idempotency_key, user=user
+            )
             result = _attach_phase3_ramp_staging_binding(
                 request=run.request,
                 report=dict(lifecycle.report or {}),
@@ -647,7 +668,7 @@ class SecureImportService:
         )
         if not str(user.user_id or "").strip() or not str(request.actor_session_id or "").strip():
             raise ImportAuthorizationError("actor and actor_session_id are required before upload")
-        if not self._org_id or request.org_id != self._org_id:
+        if not self._org_id or request.org_id != self._org_id or user.org_id != request.org_id:
             raise ImportAuthorizationError("import org is not authorized")
         spec = IMPORT_MANIFEST.get(request.import_type)
         if spec is None or not request.idempotency_key:
@@ -788,6 +809,23 @@ class SecureImportService:
         payload: bytes,
         ramp_resolutions: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
+        contract_review = None
+        if parsed.source_kind == "reviewed_lark_contracts":
+            from .reviewed_contract_import import review_contract_targets
+            from .reviewed_contract_source import verify_reviewed_contract_source
+
+            if (request.import_mode != "incremental" or
+                    set(request.project_ids) != {row["project_id"] for row in parsed.rows}):
+                raise ImportAuthorizationError("reviewed_contract_exact_project_scope_required")
+            source_receipt = await verify_reviewed_contract_source(parsed.rows)
+            pool = getattr(self._repository, "_pool", None)
+            if pool is None:
+                raise ValueError("reviewed_contract_postgres_required")
+            async with pool.connection() as connection:
+                await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                async with connection.cursor() as cursor:
+                    contract_review = await review_contract_targets(cursor, parsed.rows, org_id=request.org_id)
+            contract_review["official_source_capture"] = source_receipt
         if request.import_type == "vendor_master":
             validator = getattr(self._repository, "validate_supplier_import", None)
             if callable(validator):
@@ -812,6 +850,8 @@ class SecureImportService:
                 "import_mode": request.import_mode,
             }
         )
+        if contract_review is not None:
+            report["reviewed_contract_import"] = contract_review
         if request.column_mapping is not None:
             report["column_mapping"] = request.column_mapping
         if request.form_key:
@@ -951,7 +991,9 @@ class SecureImportService:
                     **({"column_mapping": request.column_mapping} if request.column_mapping is not None else {}),
                 )
                 run.status = "awaiting_confirmation"
-                result = await _invoke_apply(apply, parsed, run, request.idempotency_key)
+                result = await _invoke_apply(
+                    apply, parsed, run, request.idempotency_key, user=user
+                )
                 run.status = "succeeded"
                 run.result = dict(result)
                 return dict(result)
@@ -1002,7 +1044,9 @@ class SecureImportService:
                     **({"column_mapping": request.column_mapping} if request.column_mapping is not None else {}),
                 )
                 run.status = "awaiting_confirmation"
-                result = await _invoke_apply(apply, parsed, run, request.idempotency_key)
+                result = await _invoke_apply(
+                    apply, parsed, run, request.idempotency_key, user=user
+                )
                 run.status = "succeeded"
                 run.result = dict(result)
                 return dict(result)
@@ -1305,14 +1349,23 @@ async def _invoke_apply(
     parsed: ParsedImportFile,
     run: ImportRun,
     idempotency_key: str,
+    *,
+    user: UserContext | None = None,
 ) -> dict[str, Any]:
+    if user is not None and (
+        user.user_id != run.user_id or user.org_id != run.request.org_id
+    ):
+        raise ImportAuthorizationError("import actor does not match the owned preview")
+    # Do not retain a preview-time authority snapshot in the stored run. The
+    # callback receives only the identity authenticated for this invocation.
+    execution_run = replace(run, authenticated_user=user) if user is not None else run
     parameters = tuple(inspect.signature(apply).parameters.values())
     accepts_key = len(parameters) >= 3 or any(
         parameter.kind is inspect.Parameter.VAR_POSITIONAL for parameter in parameters
     )
     if accepts_key:
-        return await apply(parsed, run, idempotency_key)
-    return await apply(parsed, run)
+        return await apply(parsed, execution_run, idempotency_key)
+    return await apply(parsed, execution_run)
 
 
 async def _invoke_apply_with_lease(
@@ -1326,8 +1379,11 @@ async def _invoke_apply_with_lease(
     parsed: ParsedImportFile,
     run: ImportRun,
     idempotency_key: str,
+    user: UserContext | None = None,
 ) -> dict[str, Any]:
-    apply_task = asyncio.create_task(_invoke_apply(apply, parsed, run, idempotency_key))
+    apply_task = asyncio.create_task(
+        _invoke_apply(apply, parsed, run, idempotency_key, user=user)
+    )
     heartbeat_task = asyncio.create_task(
         _renew_apply_lease(
             store=store,
