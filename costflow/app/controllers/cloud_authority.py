@@ -2087,12 +2087,14 @@ class CloudAuthorityMixin:
                         and callable(getattr(signal, "connect", None))):
                     signal.connect(self._v2_resume_project_owner_scope)
                     self._v2_cloud_project_owner_history = history
-                # The directory read does not follow an alias or commit the new
-                # owner binding. Keep the original write/history scope fenced,
-                # but allow a newly verified, unfiltered name directory to load.
+                # These verified reads do not follow an alias or commit the new
+                # owner binding. Keep the original write/history scope fenced;
+                # an unrelated uncertain write must not suppress current reads
+                # of the same project identities.
                 return not (
-                    not changed and current == "__org__" and not selected
-                    and mode in {ViewMode.SUPPLIER, ViewMode.PROJECT_INFO}
+                    not changed
+                    and mode in {ViewMode.SUPPLIER, ViewMode.PROJECT_INFO,
+                                 ViewMode.FLOW, ViewMode.COST_CODE}
                     and _project_owner_history_pending(self)
                 )
             self._v2_cloud_project_owner_waiting_history = False

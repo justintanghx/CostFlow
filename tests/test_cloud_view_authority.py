@@ -5660,23 +5660,28 @@ def test_supplier_cloud_number_display_preserves_raw_uid_and_mutation_binding(
     assert choices == [number]
 
 
+@pytest.mark.parametrize("read_mode,read_project", [
+    ("supplier", "__org__"), ("flow", "__org__"), ("cost_code", "project"),
+])
 def test_supplier_read_with_pending_history_keeps_original_command_and_write_fence(
-    loaded_window, qapp, monkeypatch,
+    loaded_window, qapp, monkeypatch, read_mode, read_project,
 ):
-    """An unresolved write must not suppress a same-scope verified directory read."""
+    """An unresolved write must not suppress a verified read of unchanged identities."""
     from costflow.services.pending_edit import pending_edit_request
 
     window = loaded_window
     project = _Scope("acct", "org", "__org__", "project_info")
-    supplier = _Scope("acct", "org", "__org__", "supplier")
+    supplier = _Scope("acct", "org", read_project, read_mode)
     payload = _payload(project, rows=[_row("project-row", values={
         "project_uid": "project", "project_info_project_id": "B001",
         "project_info_project_name": "Project One", "legacy_project_uids": ["old-project"],
         "owner_binding_hash": "a" * 64,
     })], presentation={"metadata": {"project_ids": ["project"]}})
+    read_envelope = (_editable_cost_code_split_envelope(supplier) if read_mode == "cost_code"
+                     else _envelope(supplier, marker="supplier-table"))
     runtime = _Runtime({
         "project_info": _Envelope(_Manifest(project, "r1", _hash(payload), 7), payload),
-        "supplier": _envelope(supplier, marker="supplier-table"),
+        read_mode: read_envelope,
     })
     runtime.get_edit_history = lambda **_kwargs: {"revision": 1, "undo": [], "redo": []}
     window._v2_configure_cloud_runtime(
@@ -5716,10 +5721,21 @@ def test_supplier_read_with_pending_history_keeps_original_command_and_write_fen
         return result
 
     monkeypatch.setattr(window, "_v2_follow_project_owner_scope", observed_follow)
-    window._nav_apply(None, "supplier")
+    from costflow.services.scoped_views import Scope
+
+    selection = Scope("project_id", read_project) if read_project != "__org__" else None
+    if selection is None:
+        window._nav_apply(None, read_mode)
+    else:
+        window._nav_apply_scoped(selection, read_mode)
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
                        and window._v2_cloud_snapshot.scope == supplier, timeout=1.0), trace
-    assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "supplier-table"
+    visible = window._v2_dyn_grid.grid_model().rows()
+    if read_mode == "cost_code":
+        assert any(row.raw_cells.get("row_id") == "split-row-1"
+                   and row.raw_cells.get("split_amount") == 0 for row in visible)
+    else:
+        assert any(row.raw_cells.get("marker") == "supplier-table" for row in visible)
     assert history.store.path.read_bytes() == before
     assert history.store.read(("org", "acct")) == pending
     assert history.blocks_new_edits()
@@ -5731,8 +5747,8 @@ def test_supplier_read_with_pending_history_keeps_original_command_and_write_fen
     assert not window._v2_dispatch_authoritative_mutation(unrelated)
     assert runtime.mutations == []
     assert window.__dict__.get("_v2_cloud_active_owner_binding", "") != window._v2_cloud_project_owner_binding
-    # A real owner transition remains blocked; the exception is only an
-    # unchanged, unfiltered organization directory read, never a scope rebind.
+    # A real owner transition remains blocked; only unchanged identities may
+    # be read. No pending command or write binding is rebound to a new owner.
     window._v2_cloud_project_id = "old-project"
     original_scope = window._v2_cloud_scope_for_mode(ViewMode.SUPPLIER)
     assert window._v2_follow_project_owner_scope(ViewMode.SUPPLIER)

@@ -1,5 +1,14 @@
 # CostFlow_X 版本演进
 
+## 2.4.15
+
+Local client repair candidate; not a formal channel release.
+
+- Allow verified Workflow and project cost-code reads while an earlier edit
+  remains unconfirmed, provided no project identity is being changed.
+- Preserve the original request, owner binding, account and revision checks,
+  and read-only write fences. Do not replay or discard uncertain edits.
+
 ## 2.4.14
 
 Local candidate; fixed-source release verification and signed build are pending.
