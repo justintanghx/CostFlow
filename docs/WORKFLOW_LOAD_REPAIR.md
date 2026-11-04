@@ -42,6 +42,14 @@ preparation falls back to the original conversion. Keeping the complete current
 generation before applying filters also avoids a second full child copy on GUI
 publication. Raw row data and nested editable display data remain isolated.
 
+Pure grouping and split-visibility changes now compare a canonical-base identity
+in that same projection. This preserves exact snapshot, scope, version, columns,
+language, hidden-column and administrator context, while excluding only the two
+presentation flags from base reuse. The full display key still includes both
+flags; private display rows, group metadata and totals are prepared for the new
+settings. Edits, errors, pending writes, query and authority changes still prevent
+reuse. The existing count, unique-ID and metadata fallback checks remain.
+
 Completed cached workers clear their snapshot, preparation and runtime references
 and detach from their owner after finishing. Queued cleanup also handles an owner
 that has already deleted its Qt child. This prevents repeated navigation from
@@ -134,3 +142,14 @@ The retained full product Gate and installed-client/release acceptance are
 recorded separately in the task handoff. Do not treat focused results as a
 completed release or proof that the entire observed ten-minute wait has been
 eliminated.
+
+A follow-up shipping-path synthetic measurement verified zero raw conversions
+when changing grouping: total completion was4.62s instead of the preceding17.55s
+measurement. The remaining cost is display construction; the original readiness
+assertion still fails. A deliberate cell-patch rebuild remains17.51s and also
+fails the initial readiness check. All later original business assertions pass.
+The new six presentation/protocol cases first reproduced the raw reconversion;
+the repaired GUI/authority suite passed80 cases. Twelve final presentation cases
+also verify nonzero deduplicated totals, group counts, metadata, no new snapshot
+reads and edit invalidation. These results do not qualify the overall performance
+targets or an installed client.

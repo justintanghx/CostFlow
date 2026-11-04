@@ -4057,7 +4057,8 @@ class CloudAuthorityMixin:
             key = self._v2_flow_projection_reuse_key(snapshot)
             reuse_projection = retained is not None and key is not None and retained["key"] == key
             reuse_base = (retained is not None and key is not None
-                          and retained["key"][:-1] == key[:-1])
+                          and retained.get("base_key") == self._v2_flow_projection_reuse_key(
+                              snapshot, base_only=True)[:-1])
             # Even an untouched display must pass the worker's current-session
             # checks. A filter-only change can retain canonical facts, while
             # its display is still prepared off UI and its totals rebound.
@@ -4202,7 +4203,7 @@ class CloudAuthorityMixin:
             return
         self._v2_cloud_prepared_grid = (generation, prepared)
 
-    def _v2_flow_projection_reuse_key(self, snapshot):
+    def _v2_flow_projection_reuse_key(self, snapshot, *, base_only=False):
         """Bind one untouched display to complete facts and applied local filters."""
         from costflow.services.cloud_view_authority import ValidatedViewSnapshot
         from costflow.services.flow_row_store import FlowRowStore
@@ -4243,10 +4244,16 @@ class CloudAuthorityMixin:
         })
         # Tuple rows are reusable only for this exact validated snapshot. Keep
         # filters last: working-set changes compare the preceding identity.
+        context = _capture_cloud_grid_context(self, ViewMode.FLOW, candidate_fallback=False)
+        if base_only:
+            # Grouping and split visibility affect private display children,
+            # not canonical facts. All other context and authority guards stay.
+            context = replace(context, group_by_cost_code=False, hide_split_rows=False)
         return (id(snapshot) if tuple_snapshot else None,
                 snapshot_presentation_identity(snapshot),
-                _capture_cloud_grid_context(self, ViewMode.FLOW, candidate_fallback=False).identity,
-                bool(self._v2_flow_group_by_cost_code), bool(self._v2_hide_split_rows), filters)
+                context.identity,
+                False if base_only else bool(self._v2_flow_group_by_cost_code),
+                False if base_only else bool(self._v2_hide_split_rows), filters)
 
     def _v2_retain_flow_display_projection(self, snapshot, *, previous=None):
         key = self._v2_flow_projection_reuse_key(snapshot)
@@ -4270,7 +4277,8 @@ class CloudAuthorityMixin:
         private_children.update({str(row.raw_cells["_canonical_row_id"]): row
             for row in model.rows() if not row.is_group and "_canonical_row_id" in row.raw_cells})
         self._v2_flow_display_projection = {
-            "key": key, "snapshot": snapshot, "base_rows": self._v2_base_grid_rows,
+            "key": key, "base_key": self._v2_flow_projection_reuse_key(snapshot, base_only=True)[:-1],
+            "snapshot": snapshot, "base_rows": self._v2_base_grid_rows,
             "rows": list(model.rows()), "private_children": private_children,
             "flat_layout": self._v2_cloud_flow_presentation_source_flat_layout,
             "source_rows": self._v2_cloud_flow_presentation_source_rows,

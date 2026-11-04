@@ -21,10 +21,10 @@ from tests.test_cloud_view_authority import (
 )
 
 
-def _cached_views(window, qapp, monkeypatch, protocol="shipping", error=False):
+def _cached_views(window, qapp, monkeypatch, protocol="shipping", error=False, envelope=None):
     flow = _Scope("acct", "org", "project", "flow")
     supplier = _Scope("acct", "org", "project", "supplier")
-    envelope = _envelope(flow, flow_row_count=3)
+    envelope = envelope or _envelope(flow, flow_row_count=3)
     if protocol == "root":
         payload = {**envelope.payload, "projection_revision": "flow:r1", "complete": True}
         store = FlowRowStore(bundle_root_context(
@@ -271,7 +271,8 @@ def test_reused_projection_checks_authority_before_display_and_rechecks_context(
                            and window._v2_cloud_snapshot.scope == flow
                            and window._v2_cloud_loading_scope is None)
         assert checks and not any(checks)
-        assert rebuilds and not any(rebuilds)
+        assert not rebuilds
+        assert not any(row.is_group for row in window._v2_dyn_grid.grid_model().rows())
         assert window._v2_flow_display_projection is not retained
         assert window._v2_flow_display_projection["key"] != retained["key"]
         assert runtime.scopes == reads
@@ -439,6 +440,99 @@ def test_filter_only_revisit_retains_private_children_from_the_complete_generati
     for row, canonical in zip(children, base, strict=True):
         assert row is not canonical and row.raw_cells is not canonical.raw_cells
         assert window._v2_cloud_row_metadata[row.row_id] == window._v2_cloud_row_metadata[canonical.row_id]
+
+
+@pytest.mark.parametrize("protocol", ["shipping", "root"])
+@pytest.mark.parametrize("change", ["group", "hide", "both"])
+@pytest.mark.parametrize("money", [False, True], ids=["empty-amounts", "nonzero-amounts"])
+def test_presentation_change_reuses_only_complete_canonical_facts(
+    loaded_window, qapp, monkeypatch, protocol, change, money,
+):
+    window = loaded_window
+    envelope = None
+    if money:
+        from costflow.services.cloud_runtime import (
+            canonical_content_hash,
+            canonical_flow_content_hash,
+        )
+        from tests.test_cloud_view_authority import _Envelope, _hash
+
+        envelope = _envelope(_Scope("acct", "org", "project", "flow"), flow_row_count=3)
+        payload = envelope.payload
+        for row, (record, amount, split) in zip(payload["rows"], ((1, 100, 40), (1, 100, 60), (2, 25, 25)), strict=True):
+            row["record_id"] = record
+            row["values"].update(record_id=record, flow_amount=amount, split_amount=split,
+                                 recognized_cost_code_key="A")
+        full_hash = canonical_flow_content_hash(payload["rows"])
+        payload["paging"].update(full_content_hash=full_hash, result_content_hash=full_hash)
+        footer = dict(payload["presentation"]["metadata"]["authoritative_footer"])
+        footer.pop("content_hash")
+        footer.update(result_content_hash=full_hash, values={"flow_amount": 125.0, "split_amount": 125.0})
+        payload["presentation"]["metadata"]["authoritative_footer"] = {
+            **footer, "content_hash": canonical_content_hash(footer)}
+        envelope = _Envelope(replace(envelope.manifest, content_hash=_hash(payload)), payload)
+    flow, _supplier, runtime = _cached_views(window, qapp, monkeypatch, protocol, envelope=envelope)
+    retained = window._v2_flow_display_projection
+    canonical = list(retained["base_rows"])
+    retained["source_rows"] = canonical[:1]
+    reads = list(runtime.scopes)
+    if change in {"group", "both"}:
+        window._v2_flow_group_by_cost_code = not window._v2_flow_group_by_cost_code
+    if change in {"hide", "both"}:
+        window._v2_hide_split_rows = not window._v2_hide_split_rows
+    snapshot = window._v2_cloud_authority_state.current(flow)
+    context = cloud_authority._capture_cloud_grid_context(window, ViewMode.FLOW, candidate_fallback=False)
+    expected = cloud_authority._prepare_cloud_grid(context, snapshot)
+    conversions = []
+    original = cloud_authority.CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata
+
+    def convert(owner, value, mode, **kwargs):
+        if mode == ViewMode.FLOW:
+            conversions.append(QThread.currentThread() is qapp.thread())
+        return original(owner, value, mode, **kwargs)
+
+    monkeypatch.setattr(cloud_authority.CloudAuthorityMixin, "_v2_cloud_grid_rows_with_metadata", convert)
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is snapshot
+                       and window._v2_cloud_loading_scope is None)
+    assert not conversions, conversions
+    assert all(a is b for a, b in zip(window._v2_base_grid_rows, canonical, strict=True))
+    actual_rows = window._v2_dyn_grid.grid_model().rows()
+    assert [(r.row_id, dict(r.cells), dict(r.raw_cells)) for r in actual_rows] == [
+        (r.row_id, dict(r.cells), dict(r.raw_cells)) for r in expected.display.rows]
+    assert all(window._v2_cloud_row_metadata[r.row_id] == expected.display.metadata[r.row_id]
+               for r in actual_rows if not r.is_group)
+    headers = {r.row_id for r in actual_rows if r.is_group}
+    assert headers.isdisjoint(window._v2_cloud_row_metadata)
+    assert headers.isdisjoint(expected.display.metadata)
+    if money:
+        assert window._v2_cloud_financial_display.footer_raw_cells["flow_amount"] == 125
+        assert window._v2_cloud_financial_display.footer_raw_cells["split_amount"] == 125
+        for row in actual_rows:
+            if row.is_group:
+                assert row.raw_cells["flow_amount"] == 125
+                assert row.raw_cells["split_amount"] == 125
+                assert row.raw_cells["flow_count"] == 2
+    assert runtime.scopes == reads
+    # A later edit must still discard this projection, including its base facts.
+    leaf = next(row for row in actual_rows if not row.is_group)
+    window._v2_dyn_grid.grid_model().patch_cells({leaf.row_id: {"flow_detail": "private draft"}})
+    assert window._v2_flow_display_projection is None
+
+
+@pytest.mark.parametrize("field,value", [
+    ("language", "alternate-language"), ("is_admin", True),
+    ("hidden_keys", frozenset({"flow_detail"})),
+])
+def test_base_reuse_keeps_nonpresentation_context_identity(loaded_window, qapp, monkeypatch, field, value):
+    window = loaded_window
+    flow, _supplier, _runtime = _cached_views(window, qapp, monkeypatch)
+    snapshot = window._v2_cloud_authority_state.current(flow)
+    baseline = window._v2_flow_projection_reuse_key(snapshot, base_only=True)[:-1]
+    context = cloud_authority._capture_cloud_grid_context(window, ViewMode.FLOW, candidate_fallback=False)
+    assert getattr(context, field) != value
+    monkeypatch.setattr(cloud_authority, "_capture_cloud_grid_context", lambda *a, **k: replace(context, **{field: value}))
+    assert window._v2_flow_projection_reuse_key(snapshot, base_only=True)[:-1] != baseline
 
 
 def test_retained_private_children_preserve_money_dedup_and_nested_isolation(monkeypatch):
