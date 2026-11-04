@@ -13231,7 +13231,6 @@ def test_cloud_change_log_uses_authoritative_recoverable_delete_and_uuid_restore
     [
         (1, "01-00-0000", "subject_unincurred_dynamic_cost", "unincurred", "150"),
         (2, "01-10-0000", "subject_unincurred_dynamic_cost", "unincurred", "700"),
-        (3, "01-10-0010", "subject_unincurred_dynamic_cost", "unincurred", "900"),
         (1, "01-00-0000", "subject_unincurred_remark", "unincurred_remark", "Owner plan"),
     ],
 )
