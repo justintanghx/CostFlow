@@ -43,7 +43,9 @@ class HttpxRawImportTransport:
     ) -> tuple[int, bytes]:
         import httpx
 
-        with httpx.Client(verify=self._verify, timeout=timeout_seconds) as client:
+        # Use the same first-party direct route as login, heartbeat and the
+        # business API. Machine proxies must not redirect a raw import upload.
+        with httpx.Client(verify=self._verify, timeout=timeout_seconds, trust_env=False) as client:
             with self._active_lock:
                 self._active_client = client
             try:

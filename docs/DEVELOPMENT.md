@@ -42,6 +42,9 @@ encodings and malformed encoded names are rejected before reading the body.
 Deploy the compatible server decoder before distributing the updated client.
 This transport change does not replay failed imports or establish whether an
 earlier uncertain operation committed; recover its existing identity first.
+Raw uploads use the same direct first-party route as the business API, without
+inheriting machine proxy settings; the supplied TLS verification context is
+preserved.
 
 **Recommended read order**
 1. [`AGENTS.md`](../AGENTS.md) — placement rules, quality gate, frozen files

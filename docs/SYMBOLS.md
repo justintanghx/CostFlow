@@ -5981,43 +5981,43 @@ _Streaming raw-body client for the authorization-first import endpoint.._
 | class | `HttpxRawImportTransport` | 28 | Stream raw request chunks through the desktop's HTTPX runtime. |
 | method | `HttpxRawImportTransport.__init__ `(private)`` | 31 |  |
 | method | `HttpxRawImportTransport.__call__ `(private)`` | 36 |  |
-| method | `HttpxRawImportTransport.cancel_active` | 62 | Interrupt the current socket wait without retrying the preview POST. |
-| class | `ImportCancelled` | 71 |  |
-| class | `RawImportFailed` | 75 |  |
-| method | `RawImportFailed.__init__ `(private)`` | 76 |  |
-| class | `RawImportRequest` | 95 |  |
-| class | `RawFileImportClient` | 111 | Send an import file as chunks without buffering or multipart encoding. |
-| method | `RawFileImportClient.__init__ `(private)`` | 114 |  |
-| method | `RawFileImportClient.upload` | 145 |  |
-| method | `RawFileImportClient.resume` | 176 | Recover one existing preview identity without uploading its file again. |
-| method | `RawFileImportClient.cancel_active` | 225 |  |
-| method | `RawFileImportClient.cancel_identity` | 230 |  |
-| method | `RawFileImportClient.confirm` | 238 |  |
-| method | `RawFileImportClient.cancel` | 269 |  |
-| method | `RawFileImportClient._send_json `(private)`` | 293 |  |
-| method | `RawFileImportClient._send `(private)`` | 316 |  |
-| method | `RawFileImportClient._validate_request `(private)`` | 455 |  |
-| method | `RawFileImportClient._headers `(private)`` | 466 |  |
-| method | `RawFileImportClient._notify_session_boundary `(private)`` | 510 |  |
-| method | `RawFileImportClient._auth_failure `(private)`` | 532 |  |
-| method | `RawFileImportClient._chunks `(private)`` | 541 |  |
-| function | `build_raw_file_import_client_from_cloud` | 562 | Build the accepted raw lifecycle client from desktop cloud context. |
-| class | `RawFileImportWorker` | 614 | Cooperative worker facade for callers that need cancel/progress state. |
-| method | `RawFileImportWorker.__init__ `(private)`` | 617 |  |
-| method | `RawFileImportWorker.cancel` | 630 |  |
-| method | `RawFileImportWorker.run` | 634 |  |
-| method | `RawFileImportWorker.preview` | 637 |  |
-| method | `RawFileImportWorker.confirm` | 676 |  |
-| method | `RawFileImportWorker.cancel_preview` | 696 |  |
-| method | `RawFileImportWorker._require_preview `(private)`` | 700 |  |
-| function | `_decode_response `(private)`` | 709 |  |
-| function | `_validate_preview `(private)`` | 719 |  |
-| function | `_response_failure `(private)`` | 737 |  |
-| function | `_error_payload `(private)`` | 758 |  |
-| function | `_request_ids `(private)`` | 773 |  |
-| function | `_json_body `(private)`` | 777 |  |
-| function | `_required_value `(private)`` | 781 |  |
-| function | `_retryable_status `(private)`` | 788 |  |
+| method | `HttpxRawImportTransport.cancel_active` | 64 | Interrupt the current socket wait without retrying the preview POST. |
+| class | `ImportCancelled` | 73 |  |
+| class | `RawImportFailed` | 77 |  |
+| method | `RawImportFailed.__init__ `(private)`` | 78 |  |
+| class | `RawImportRequest` | 97 |  |
+| class | `RawFileImportClient` | 113 | Send an import file as chunks without buffering or multipart encoding. |
+| method | `RawFileImportClient.__init__ `(private)`` | 116 |  |
+| method | `RawFileImportClient.upload` | 147 |  |
+| method | `RawFileImportClient.resume` | 178 | Recover one existing preview identity without uploading its file again. |
+| method | `RawFileImportClient.cancel_active` | 227 |  |
+| method | `RawFileImportClient.cancel_identity` | 232 |  |
+| method | `RawFileImportClient.confirm` | 240 |  |
+| method | `RawFileImportClient.cancel` | 271 |  |
+| method | `RawFileImportClient._send_json `(private)`` | 295 |  |
+| method | `RawFileImportClient._send `(private)`` | 318 |  |
+| method | `RawFileImportClient._validate_request `(private)`` | 457 |  |
+| method | `RawFileImportClient._headers `(private)`` | 468 |  |
+| method | `RawFileImportClient._notify_session_boundary `(private)`` | 512 |  |
+| method | `RawFileImportClient._auth_failure `(private)`` | 534 |  |
+| method | `RawFileImportClient._chunks `(private)`` | 543 |  |
+| function | `build_raw_file_import_client_from_cloud` | 564 | Build the accepted raw lifecycle client from desktop cloud context. |
+| class | `RawFileImportWorker` | 616 | Cooperative worker facade for callers that need cancel/progress state. |
+| method | `RawFileImportWorker.__init__ `(private)`` | 619 |  |
+| method | `RawFileImportWorker.cancel` | 632 |  |
+| method | `RawFileImportWorker.run` | 636 |  |
+| method | `RawFileImportWorker.preview` | 639 |  |
+| method | `RawFileImportWorker.confirm` | 678 |  |
+| method | `RawFileImportWorker.cancel_preview` | 698 |  |
+| method | `RawFileImportWorker._require_preview `(private)`` | 702 |  |
+| function | `_decode_response `(private)`` | 711 |  |
+| function | `_validate_preview `(private)`` | 721 |  |
+| function | `_response_failure `(private)`` | 739 |  |
+| function | `_error_payload `(private)`` | 760 |  |
+| function | `_request_ids `(private)`` | 775 |  |
+| function | `_json_body `(private)`` | 779 |  |
+| function | `_required_value `(private)`` | 783 |  |
+| function | `_retryable_status `(private)`` | 790 |  |
 
 ### `costflow/services/reconcile.py`
 
