@@ -514,10 +514,122 @@ def test_presentation_change_reuses_only_complete_canonical_facts(
                 assert row.raw_cells["split_amount"] == 125
                 assert row.raw_cells["flow_count"] == 2
     assert runtime.scopes == reads
-    # A later edit must still discard this projection, including its base facts.
+    # A later edit must still discard direct reuse of this display.
     leaf = next(row for row in actual_rows if not row.is_group)
     window._v2_dyn_grid.grid_model().patch_cells({leaf.row_id: {"flow_detail": "private draft"}})
     assert window._v2_flow_display_projection is None
+
+
+@pytest.mark.parametrize("protocol", ["shipping", "root"])
+@pytest.mark.parametrize("group,hide", [(True, True), (False, True), (False, False)])
+def test_private_cell_change_rebuilds_affected_rows_from_verified_facts(
+    loaded_window, qapp, monkeypatch, protocol, group, hide,
+):
+    from costflow.services.cloud_runtime import canonical_content_hash, canonical_flow_content_hash
+    from costflow.views.grid import GridRow
+    from tests.test_cloud_view_authority import _Envelope, _hash
+
+    envelope = _envelope(_Scope("acct", "org", "project", "flow"), flow_row_count=3)
+    payload = envelope.payload
+    for row, (record, amount, split) in zip(payload["rows"], ((1, 100, 40), (1, 100, 60), (2, 25, 25)), strict=True):
+        row["record_id"] = record
+        row["values"].update(record_id=record, flow_amount=amount, split_amount=split, recognized_cost_code_key="A")
+    content_hash = canonical_flow_content_hash(payload["rows"])
+    payload["paging"].update(full_content_hash=content_hash, result_content_hash=content_hash)
+    footer = dict(payload["presentation"]["metadata"]["authoritative_footer"])
+    footer.pop("content_hash")
+    footer.update(result_content_hash=content_hash, values={"flow_amount": 125.0, "split_amount": 125.0})
+    payload["presentation"]["metadata"]["authoritative_footer"] = {**footer, "content_hash": canonical_content_hash(footer)}
+    envelope = _Envelope(replace(envelope.manifest, content_hash=_hash(payload)), payload)
+    window = loaded_window
+    flow, supplier, runtime = _cached_views(window, qapp, monkeypatch, protocol, envelope=envelope)
+    window._v2_flow_group_by_cost_code, window._v2_hide_split_rows = group, hide
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope == flow and window._v2_cloud_loading_scope is None)
+    before = window._v2_flow_display_projection
+    leaves = [row for row in window._v2_dyn_grid.grid_model().rows() if not row.is_group]
+    expected = [dict(row.cells) for row in leaves]
+    dirty_id = str(leaves[0].raw_cells.get("_canonical_row_id") or leaves[0].row_id)
+    reads = list(runtime.scopes)
+    window._v2_dyn_grid.grid_model().patch_cells({leaves[0].row_id: {"flow_detail": "private draft", "flow_amount": "999"}})
+    assert window._v2_flow_display_projection is None
+    assert window._v2_flow_dirty_projection["dirty_row_ids"] == {dirty_id}
+    calls, copies = [], []
+    convert = cloud_authority.CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata
+    copy_row = GridRow.__deepcopy__
+
+    def convert_rows(owner, snapshot, mode, **kwargs):
+        if mode == ViewMode.FLOW:
+            calls.append(len(snapshot.rows))
+        return convert(owner, snapshot, mode, **kwargs)
+
+    def copy_child(row, memo):
+        copies.append(row.row_id)
+        return copy_row(row, memo)
+
+    monkeypatch.setattr(cloud_authority.CloudAuthorityMixin, "_v2_cloud_grid_rows_with_metadata", convert_rows)
+    monkeypatch.setattr(GridRow, "__deepcopy__", copy_child)
+    window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None and window._v2_cloud_snapshot.scope == supplier)
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope == flow and window._v2_cloud_loading_scope is None)
+    actual = [row for row in window._v2_dyn_grid.grid_model().rows() if not row.is_group]
+    assert [dict(row.cells) for row in actual] == expected
+    assert calls == [1]
+    if group:
+        assert copies == [dirty_id]
+        assert actual[0] is not leaves[0]
+        assert actual[1:] == leaves[1:]
+        assert all(row is old for row, old in zip(actual[1:], leaves[1:], strict=True))
+        header = next(row for row in window._v2_dyn_grid.grid_model().rows() if row.is_group)
+        assert header.raw_cells["flow_amount"] == 125
+        assert header.raw_cells["split_amount"] == 125
+        assert header.raw_cells["flow_count"] == 2
+    assert window._v2_cloud_financial_display.footer_raw_cells["flow_amount"] == 125
+    assert window._v2_cloud_financial_display.footer_raw_cells["split_amount"] == 125
+    assert runtime.scopes == reads
+    assert window._v2_flow_dirty_projection is None
+    assert window._v2_flow_display_projection["base_rows"][0] is not before["base_rows"][0]
+
+
+@pytest.mark.parametrize("change", ["reset", "header", "permission", "write_error"])
+def test_dirty_projection_falls_back_when_the_change_is_not_safe_to_reuse(loaded_window, qapp, monkeypatch, change):
+    window = loaded_window
+    flow, supplier, _runtime = _cached_views(window, qapp, monkeypatch)
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope == flow and window._v2_cloud_loading_scope is None)
+    model = window._v2_dyn_grid.grid_model()
+    leaf = next(row for row in model.rows() if not row.is_group)
+    model.patch_cells({leaf.row_id: {"flow_detail": "private draft"}})
+    assert window._v2_flow_dirty_projection is not None
+    if change == "reset":
+        window._v2_invalidate_flow_display_projection()
+    elif change == "header":
+        header_index = next(index for index, row in enumerate(model.rows()) if row.is_group)
+        model.dataChanged.emit(model.index(header_index, 0), model.index(header_index, 0))
+    elif change == "permission":
+        monkeypatch.setattr(window, "_v2_is_admin_user", lambda: True)
+    else:
+        window._v2_cloud_last_mutation_error = "Previous write remains unconfirmed"
+    calls = []
+    original = cloud_authority.CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata
+
+    def convert(owner, snapshot, mode, **kwargs):
+        if mode == ViewMode.FLOW:
+            calls.append(len(snapshot.rows))
+        return original(owner, snapshot, mode, **kwargs)
+
+    monkeypatch.setattr(cloud_authority.CloudAuthorityMixin, "_v2_cloud_grid_rows_with_metadata", convert)
+    window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None and window._v2_cloud_snapshot.scope == supplier)
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope == flow and window._v2_cloud_loading_scope is None)
+    assert calls == [3]
+    assert all(row.cells.get("flow_detail") != "private draft" for row in window._v2_dyn_grid.grid_model().rows())
 
 
 @pytest.mark.parametrize("field,value", [
@@ -533,6 +645,22 @@ def test_base_reuse_keeps_nonpresentation_context_identity(loaded_window, qapp, 
     assert getattr(context, field) != value
     monkeypatch.setattr(cloud_authority, "_capture_cloud_grid_context", lambda *a, **k: replace(context, **{field: value}))
     assert window._v2_flow_projection_reuse_key(snapshot, base_only=True)[:-1] != baseline
+
+
+def test_dirty_projection_discards_large_accumulated_changes(loaded_window, qapp, monkeypatch):
+    window = loaded_window
+    envelope = _envelope(_Scope("acct", "org", "project", "flow"), flow_row_count=257)
+    flow, _supplier, _runtime = _cached_views(window, qapp, monkeypatch, envelope=envelope)
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope == flow and window._v2_cloud_loading_scope is None)
+    model = window._v2_dyn_grid.grid_model()
+    leaves = [row for row in model.rows() if not row.is_group]
+    model.patch_cells({row.row_id: {"flow_detail": "private draft"} for row in leaves[:256]})
+    assert len(window._v2_flow_dirty_projection["dirty_row_ids"]) == 256
+    model.patch_cells({leaves[256].row_id: {"flow_detail": "private draft"}})
+    assert window._v2_flow_display_projection is None
+    assert window._v2_flow_dirty_projection is None
 
 
 @pytest.mark.parametrize("protocol", ["shipping", "root"])

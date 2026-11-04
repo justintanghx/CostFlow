@@ -227,3 +227,49 @@ Only directly relevant checks were repeated for this follow-up: 16 conversion,
 alias, link/cache-bound and copy cases, plus 12 existing authority/context fences.
 The retained product Gate on the preceding commit is recorded separately; its
 results cannot qualify this newer source, and no duplicate full Gate was started.
+
+## Bounded row invalidation
+
+A single `dataChanged` repaint previously discarded both the display and the
+complete canonical preparation. FLOW now still discards direct display reuse,
+but can retain one same-snapshot preparation with at most 256 explicitly affected
+canonical row identities. Before use, the existing complete-row, scope, session,
+runtime-currentness, metadata and presentation-context checks still apply.
+Queued/unconfirmed writes and errors continue to disallow reuse. A snapshot or
+canonical-context change, model reset, group-header/unknown change or a larger
+batch takes the full reconstruction path.
+
+Affected rows are reconstructed from the verified snapshot on the existing
+worker, including cases where the visible model shared a canonical row object.
+Their old private display children are discarded. Untouched children from this
+same generation can be reused; grouping and monetary summaries are recalculated
+from the reconstructed canonical rows. The invalidated display is never shown as
+current. This is a same-snapshot repaint optimization; it does not reuse old
+facts after a server revision change or preserve unsubmitted private cell values
+across navigation. Existing pending-write preservation remains separate.
+
+The two cache/authorization modules passed 105 cases, including ten new cases
+covering both protocols, grouped/flat models, nonzero deduplicated totals and
+unsafe-change fallbacks. A separate 257-row case passed the 256-row bound. Only
+these directly related regressions and the existing navigation case were run;
+the broad suite and active full Gate were not restarted.
+
+The unchanged 40,003-row navigation test now passed both original initial
+readiness checks: private-cell invalidation completed in 2.907s and grouping in
+1.885s. The affected-row conversion handled one row; the preceding 6.902s sample
+reconverted all rows. After the test's injected financial failure, other private
+children were no longer retained, so the repaired path conservatively copied
+them again instead of reviving a failed financial surface. Normal reopen was
+365ms, established filtered revisits 338/78ms, and changed filtering 3.185s.
+As before, readiness-helper event processing can overrun its deadline; one
+passing run is not a latency distribution or proof of every data-path budget.
+
+A separate read-only offline comparison used the same 50,223-row encrypted
+cache and a non-authoritative dataclass carrier, never admitted to application
+state or displayed in a client. Both the edited canonical and display row were
+restored correctly, all grouping totals and metadata matched, and 50,222
+untouched display children retained their identity. One row was converted and
+one private child copied: preparation took 617ms versus 10.07s for a complete
+preparation in that process. Those numbers exclude live authorization and GUI
+publication. Installed-client acceptance and full-product qualification remain
+separate; this change does not claim that the entire incident is resolved.
