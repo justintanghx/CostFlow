@@ -153,3 +153,49 @@ the repaired GUI/authority suite passed80 cases. Twelve final presentation cases
 also verify nonzero deduplicated totals, group counts, metadata, no new snapshot
 reads and edit invalidation. These results do not qualify the overall performance
 targets or an installed client.
+
+## Full rebuild follow-up
+
+FLOW conversion now prepares schema-dependent alias routes once per Grid rather
+than testing absent alias columns for every row. The bounded plans retain the
+column layout and overlay field/deletion shape, never field values or authority.
+The resolver supplies the exact source overrides directly to `FlowDisplayCells`,
+including nonreflexive values, while the ordinary display-value API retains its
+previous behavior. Compatibility dictionaries use the existing immutable column
+packing and lazy display classes, so copying display rows can share verified
+facts while edits remain private. Unknown layouts retain the ordinary resolver.
+The 256-layout bounds, scope/version checks and edit invalidation remain intact.
+
+The deferred worker cleanup checks the canonical worker type independently of
+an instrumented constructor factory. Financial failure coverage changes the
+working selection before injecting a footer failure: an unchanged selection can
+legitimately reuse its verified footer. Failure visibility, snapshot preservation
+and recovery assertions remain enforced.
+
+A read-only replay used the previously identified 50,223-row encrypted local
+cache scope. Existing DPAPI decoding and bucket/order validation ran in memory;
+the live SQLite connection was read-only and closed before preparation. No
+business values were exported. All actual source values were already immutable
+columns, so eager formatting of compatibility dictionaries does not explain that
+real dataset. Profiles instead identified repeated alias resolution, candidate
+binding and display-row copying. The candidate matched all 50,223 reference
+display-value maps and exact alias overrides, all grouped headers/totals and
+private-overlay isolation. This is an offline all-column Chinese, non-admin
+reference context, not authenticated installed-client acceptance.
+
+Two prior ABBA replays showed lower raw-conversion times. The final exact-source
+replay was noisy: baseline raw conversion was 19.12/18.41s and candidate was
+16.09/19.90s; display preparation was 6.57/6.98s and 6.59/8.16s respectively.
+These samples do not establish a stable latency improvement or a display-copy
+gain. A separate generic-copy optimization was rejected after its real-data
+comparison failed to establish a benefit; the original copy semantics remain.
+
+The final 40,003-row synthetic shipping-path measurement completed an unchanged
+revisit in 891ms, existing filtered revisits in 756/148ms, and a changed-filter
+revisit in 6.18s. A deliberate cell-patch invalidation still required a complete
+rebuild, completing in 14.19s versus the preceding 17.51s measurement. Changing
+grouping completed in 4.33s with zero raw conversions. Both rebuild/grouping
+stages exceeded the original initial readiness check, so the test remains RED.
+All later original value, grouping, snapshot-read and invalidation assertions
+passed. No readiness threshold was raised. These observations leave both the
+performance budgets and the original installed-client stall unqualified.

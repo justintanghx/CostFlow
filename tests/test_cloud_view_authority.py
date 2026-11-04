@@ -4602,7 +4602,9 @@ def test_local_presentation_failure_keeps_verified_rows_and_snapshot(
     original_binding = window._v2_cloud_financial_binding
     monkeypatch.setattr(window, "_v2_cloud_financial_binding", fail_local_presentation)
 
-    assert window._v2_apply_current_cloud_rows_locally() is True
+    # A changed selection requires fresh totals; an identical selection may
+    # legitimately keep its already-verified footer without rebinding.
+    assert window._v2_apply_current_cloud_rows_locally(row_ids=set()) is True
     qapp.processEvents()
 
     assert window._v2_cloud_snapshot is snapshot

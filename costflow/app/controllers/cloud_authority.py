@@ -7481,6 +7481,7 @@ class CloudAuthorityMixin:
         prepared_context=None,
         cancelled=None,
     ) -> tuple[list[GridRow], bool, dict[str, dict[str, Any]]]:
+        from costflow.services.flow_column_values import pack_flow_values
         from costflow.services.flow_row_store import FlowEditBindings, FlowValueDict
 
         context = prepared_context or _capture_cloud_grid_context(self, mode, hidden_keys=hidden_keys)
@@ -7500,6 +7501,8 @@ class CloudAuthorityMixin:
 
         display_cache = FlowDisplayCache(format_flow_cell)
         field_profiles = {}
+        alias_profiles = {}
+        value_layouts = {}
         presentation = getattr(snapshot, "presentation", {}) or {}
         contract = presentation.get("contract") if isinstance(presentation, dict) else {}
         raw_aliases = contract.get("field_aliases") if isinstance(contract, dict) else {}
@@ -7550,12 +7553,19 @@ class CloudAuthorityMixin:
                 }
             elif mode != ViewMode.FLOW or isinstance(source_values, dict):
                 source_values = dict(source_values)
-            display_values = _cloud_display_values(
-                source_values,
-                visible_keys=display_keys,
-                contract_aliases=contract_aliases,
-                column_fields_only=mode == ViewMode.FLOW,
-            )
+                if mode == ViewMode.FLOW:
+                    # Normalize compatibility rows just like verified cached
+                    # rows. Private display copies can share immutable facts.
+                    source_values = pack_flow_values(source_values, value_layouts)
+            if mode == ViewMode.FLOW:
+                plan = _flow_display_alias_plan(source_values, display_keys, contract_aliases, alias_profiles)
+                display_values, display_aliases = _resolve_cloud_display_values(
+                    source_values, visible_keys=display_keys, contract_aliases=contract_aliases,
+                    column_fields_only=True, alias_plan=plan)
+            else:
+                display_values = _cloud_display_values(source_values, visible_keys=display_keys,
+                    contract_aliases=contract_aliases)
+                display_aliases = None
             if mode == ViewMode.SUPPLIER:
                 # The column is a business number, as in the local presenter.
                 # Keep the source UID untouched for raw cells and mutations.
@@ -7593,8 +7603,8 @@ class CloudAuthorityMixin:
                     shared_source = _shared_candidate_payload(candidate_sources, source_key)
                     parsed_candidate_sources[source_key] = shared_source
                 dropdown_sources[str(field_key)] = shared_source
-            cells = (FlowDisplayCells(source_values, display_values, display_cache)
-                     if mode == ViewMode.FLOW and isinstance(source_values, (FlowColumnValues, FlowCellOverlay)) else {
+            cells = (FlowDisplayCells(source_values, display_values, display_cache, aliases=display_aliases)
+                     if mode == ViewMode.FLOW else {
                 str(key): _display_value(
                     value,
                     field_key=str(key),
@@ -9600,7 +9610,9 @@ class CloudAuthorityMixin:
             workers.remove(worker)
         except ValueError:
             pass
-        if isinstance(worker, CloudSnapshotWorker):
+        from costflow.workers.cloud_runtime_worker import CloudSnapshotWorker as SnapshotWorkerType
+
+        if isinstance(worker, SnapshotWorkerType):
             # The online worker no longer needs its optional old preview after
             # its terminal signal; do not retain an extra previous revision.
             worker._preview_snapshot = None
@@ -9635,18 +9647,59 @@ def _cloud_display_values(
 ) -> dict[str, Any]:
     """Resolve canonical visible fields without translating business values."""
 
+    return _resolve_cloud_display_values(source_values, visible_keys=visible_keys,
+        contract_aliases=contract_aliases, column_fields_only=column_fields_only,
+        resolve_aliases=False)[0]
+
+
+def _flow_display_alias_plan(source, visible_keys, contract_aliases, profiles):
+    """Compile only schema-dependent alias routes within one prepared Grid."""
+    if isinstance(source, FlowCellOverlay):
+        layout = source.base.layout
+        key = (id(layout), tuple(source.changes), frozenset(source.deleted))
+    elif isinstance(source, FlowColumnValues):
+        layout = source.layout
+        key = (id(layout), (), frozenset())
+    else:
+        return None
+    cached = profiles.get(key)
+    if cached is not None and cached[0] is layout:
+        return cached[1]
+    if len(profiles) >= 256:
+        return None  # Unknown layouts retain the ordinary resolver.
+    plan = {}
+    for name, aliases in contract_aliases.items():
+        if name not in visible_keys or not aliases:
+            continue
+        available = tuple(str(alias) for alias in aliases
+                          if str(alias) != name and str(alias) in source)
+        if available:
+            plan[name] = available
+    profiles[key] = (layout, plan)  # Keep the layout alive; do not cache values.
+    return plan
+
+
+def _resolve_cloud_display_values(source_values, *, visible_keys, contract_aliases,
+                                  column_fields_only=False, alias_plan=None, resolve_aliases=True):
+    """Return visible values and their exact source overrides together."""
+
     display_values = ({key: source_values[key] for key in visible_keys if key in source_values}
                       if column_fields_only else dict(source_values))
-    for visible_key in visible_keys:
+    # Preserve the ordinary cell constructor's override semantics for values
+    # such as NaN, without repeating source lookups for every visible field.
+    resolved_aliases = ({key: value for key, value in display_values.items() if value != value}
+                        if resolve_aliases else {})
+    for visible_key in visible_keys if alias_plan is None else alias_plan:
         current = display_values.get(visible_key)
         if not _missing_presentation_value(current):
             continue
-        aliases = contract_aliases.get(visible_key) or ()
+        aliases = (contract_aliases if alias_plan is None else alias_plan).get(visible_key) or ()
         for alias in aliases:
             alias_value = source_values.get(str(alias))
             if _missing_presentation_value(alias_value):
                 continue
             display_values[visible_key] = alias_value
+            resolved_aliases[visible_key] = alias_value
             break
     visible_key = "flow_detail"
     if visible_key in visible_keys and _missing_presentation_value(
@@ -9655,6 +9708,7 @@ def _cloud_display_values(
         stable_key = standard_field_key_for_grid_key(visible_key) or visible_key
         if not _missing_presentation_value(source_values.get(stable_key)):
             display_values[visible_key] = source_values[stable_key]
+            resolved_aliases[visible_key] = source_values[stable_key]
         else:
             definition = maybe_field(stable_key)
             if definition is not None:
@@ -9662,8 +9716,9 @@ def _cloud_display_values(
                     if _missing_presentation_value(source_values.get(source_column)):
                         continue
                     display_values[visible_key] = source_values[source_column]
+                    resolved_aliases[visible_key] = source_values[source_column]
                     break
-    return display_values
+    return display_values, resolved_aliases
 
 
 def _display_value(

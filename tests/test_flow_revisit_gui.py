@@ -535,6 +535,191 @@ def test_base_reuse_keeps_nonpresentation_context_identity(loaded_window, qapp, 
     assert window._v2_flow_projection_reuse_key(snapshot, base_only=True)[:-1] != baseline
 
 
+@pytest.mark.parametrize("protocol", ["shipping", "root"])
+def test_flow_conversion_defers_formatting_and_keeps_private_edits(loaded_window, qapp, monkeypatch, protocol):
+    import copy
+
+    from costflow.services.flow_column_values import FlowColumnValues, FlowDisplayCells
+
+    window = loaded_window
+    flow, _supplier, _runtime = _cached_views(window, qapp, monkeypatch, protocol)
+    snapshot = window._v2_cloud_authority_state.current(flow)
+    context = cloud_authority._capture_cloud_grid_context(window, ViewMode.FLOW, candidate_fallback=False)
+    convert = cloud_authority.CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata
+    reference, _flat, metadata = convert(None, snapshot, ViewMode.FLOW, prepared_context=context)
+    expected = [dict(row.cells) for row in reference]
+    calls = []
+    original = cloud_authority._display_value
+
+    def display(*args, **kwargs):
+        calls.append(kwargs.get("field_key"))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(cloud_authority, "_display_value", display)
+    rows, _flat, actual_metadata = convert(None, snapshot, ViewMode.FLOW, prepared_context=context)
+    assert not calls, calls
+    assert all(isinstance(row.cells, FlowDisplayCells) for row in rows)
+    assert [dict(row.cells) for row in rows] == expected
+    assert actual_metadata == metadata
+    private = copy.deepcopy(rows[0])
+    private.cells["flow_detail"] = "private draft"
+    assert rows[0].cells["flow_detail"] == "cloud"
+    assert snapshot.rows[0]["values"]["flow_detail"] == "cloud"
+    assert isinstance(rows[0].cells.source, FlowColumnValues)
+    assert private.cells.source is rows[0].cells.source
+    with pytest.raises(TypeError):
+        private.cells.source["flow_detail"] = "must remain immutable"
+
+
+@pytest.mark.gate_b
+@pytest.mark.parametrize("language", ["zh", "en"])
+def test_dict_lazy_cells_match_eager_contextual_formatting_and_nested_copy(language):
+    import copy
+
+    from costflow.services.flow_column_values import FlowDisplayCache, FlowDisplayCells
+
+    source = {"flow_detail": "", "memo": "Aliased detail", "flow_amount": 125.5,
+              "include_in_dynamic": False, "attachment": "", "attachment_count": 2,
+              "split_row_type": "", "level": 2, "cc_code": "", "cost_code_key": "unknown",
+              "csd_total": None, "lineage": {"notes": ["original"]}}
+    keys = {"flow_detail", "flow_amount", "include_in_dynamic", "attachment",
+            "split_row_type", "cc_code", "csd_total"}
+    values = cloud_authority._cloud_display_values(source, visible_keys=keys,
+        contract_aliases={"flow_detail": ["memo"]}, column_fields_only=True)
+
+    def formatter(key, value, current_source):
+        return cloud_authority._display_value(value, field_key=key, source_values=current_source,
+            language=language, is_amount=key in {"flow_amount", "csd_total"})
+
+    expected = {key: formatter(key, value, source) for key, value in values.items()}
+    cells = FlowDisplayCells(source, values, FlowDisplayCache(formatter))
+    assert dict(cells) == expected
+    private = copy.deepcopy(cells)
+    private.source["lineage"]["notes"].append("private")
+    private["flow_detail"] = "edited"
+    assert source["lineage"]["notes"] == ["original"]
+    assert cells["flow_detail"] == expected["flow_detail"]
+    assert dict(private)["flow_detail"] == "edited"
+
+
+@pytest.mark.gate_b
+def test_display_alias_resolution_does_not_scan_unaliased_columns(monkeypatch):
+    calls = []
+    original = cloud_authority._missing_presentation_value
+
+    def missing(value):
+        calls.append(True)
+        return original(value)
+
+    monkeypatch.setattr(cloud_authority, "_missing_presentation_value", missing)
+    source = {"a": None, "b": 0, "c": False}
+    assert cloud_authority._resolve_cloud_display_values(source, visible_keys=set(source),
+        contract_aliases={}, column_fields_only=True, alias_plan={}) == (source, {})
+    assert not calls
+    assert cloud_authority._resolve_cloud_display_values(source, visible_keys=set(source),
+        contract_aliases={"a": ["b"], "invisible": ["b"]}, column_fields_only=True,
+        alias_plan={"a": ("b",)}) == ({"a": 0, "b": 0, "c": False}, {"a": 0})
+
+
+@pytest.mark.gate_b
+def test_pre_resolved_lazy_cell_aliases_do_not_repeat_source_lookups():
+    from costflow.services.flow_column_values import FlowDisplayCache, FlowDisplayCells
+
+    class Counted(dict):
+        lookups = 0
+
+        def __contains__(self, key):
+            self.lookups += 1
+            return super().__contains__(key)
+
+        def __getitem__(self, key):
+            self.lookups += 1
+            return super().__getitem__(key)
+
+        def get(self, key, default=None):
+            self.lookups += 1
+            return super().get(key, default)
+
+    source = Counted(a=None, b=0, c=False, d="")
+    values = {"a": None, "b": 0, "c": False, "d": "", "missing": "alias"}
+    cells = FlowDisplayCells(source, values, FlowDisplayCache(lambda _key, value, _source: value),
+                             aliases={"missing": "alias"})
+    assert source.lookups == 0
+    assert dict(cells.aliases) == {"missing": "alias"}
+    assert dict(cells) == values
+
+
+@pytest.mark.gate_b
+def test_resolved_aliases_preserve_nonreflexive_source_values():
+    nan = float("nan")
+    source = {"nan": nan, "zero": 0, "flag": False}
+    values, aliases = cloud_authority._resolve_cloud_display_values(source,
+        visible_keys=set(source), contract_aliases={}, column_fields_only=True, alias_plan={})
+    assert values["nan"] is nan
+    assert set(aliases) == {"nan"}
+    assert aliases["nan"] is nan
+
+
+@pytest.mark.gate_b
+def test_ordinary_display_resolution_does_not_add_value_comparisons():
+    class Value:
+        def __ne__(self, other):
+            raise AssertionError("ordinary resolution must not compare this value")
+
+    value = Value()
+    result = cloud_authority._cloud_display_values({"field": value}, visible_keys={"field"},
+        contract_aliases={}, column_fields_only=True)
+    assert result["field"] is value
+
+
+@pytest.mark.gate_b
+def test_grid_copy_keeps_private_aliases_and_cycles():
+    import copy
+
+    from costflow.views.grid import GridRow
+
+    shared = {"label": "original", "number": 0, "flag": False, "none": None}
+    row = GridRow("r", 1, 0, cells=shared, tooltips=shared)
+    original = copy.deepcopy
+    private = original(row)
+    assert private.cells is private.tooltips and private.cells is not shared
+    private.cells["label"] = "private"
+    assert shared["label"] == "original"
+    nested = {"items": []}
+    row.raw_cells = nested
+    row.extra = nested
+    row.self_reference = row
+    private = original(row)
+    assert private.raw_cells is private.extra and private.raw_cells is not nested
+    assert private.self_reference is private
+    private.raw_cells["items"].append("private")
+    assert nested["items"] == []
+
+
+@pytest.mark.gate_b
+def test_alias_plan_binds_field_presence_without_caching_values():
+    from costflow.services.flow_column_values import FlowCellOverlay, pack_flow_values
+
+    layouts, profiles = {}, {}
+    source = pack_flow_values({"target": "", "alternate": "first"}, layouts)
+    visible = {"target"}
+    aliases = {"target": ["target", "absent", "alternate", "injected"]}
+    plan = cloud_authority._flow_display_alias_plan(source, visible, aliases, profiles)
+    assert plan == {"target": ("alternate",)}
+    changed = pack_flow_values({"target": "current", "alternate": "second"}, layouts)
+    assert cloud_authority._flow_display_alias_plan(changed, visible, aliases, profiles) is plan
+    assert cloud_authority._resolve_cloud_display_values(changed, visible_keys=visible,
+        contract_aliases=aliases, column_fields_only=True, alias_plan=plan) == ({"target": "current"}, {})
+    overlay = FlowCellOverlay(source, {"injected": "override"})
+    assert cloud_authority._flow_display_alias_plan(overlay, visible, aliases, profiles) == {
+        "target": ("alternate", "injected")}
+    del overlay["alternate"]
+    assert cloud_authority._flow_display_alias_plan(overlay, visible, aliases, profiles) == {"target": ("injected",)}
+    full = {index: object() for index in range(256)}
+    assert cloud_authority._flow_display_alias_plan(source, visible, aliases, full) is None
+    assert len(full) == 256
+
+
 def test_retained_private_children_preserve_money_dedup_and_nested_isolation(monkeypatch):
     from decimal import Decimal
 
