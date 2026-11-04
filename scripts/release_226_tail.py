@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Fail-closed, 2.4.6-only release-tail adapter for CostFlow.
+"""Fail-closed release-tail adapter for explicitly supported CostFlow versions.
 
 The module deliberately separates immutable local preparation from external
 effects.  Object-store writes are possible only through an injected adapter,
 only after a complete remote preflight, and only with an exact confirmation.
 Finalization consumes readback receipts; it never manufactures Git, tag, floor,
 or GitHub evidence.
+
+The 2.4.15 mode prepares, promotes and restores the client channel. It does
+not finalize main, tags, GitHub releases or a server version floor.
 """
 
 from __future__ import annotations
@@ -56,6 +59,17 @@ _PHASE_SCHEMAS = {
     "deploy": "costflow.product_recovery_deploy.v1",
     "smoke": "costflow.product_recovery_smoke.v1",
 }
+
+
+def select_release_version(version: str) -> None:
+    """Select one explicitly supported promotion; preserve the legacy default."""
+    previous = {"2.4.6": "2.4.5", "2.4.15": "2.4.9"}
+    if version not in previous:
+        raise ValueError("release promotion version is not explicitly supported")
+    global RELEASE_VERSION, PREVIOUS_VERSION, APPLY_CONFIRMATION, RESTORE_CONFIRMATION
+    RELEASE_VERSION, PREVIOUS_VERSION = version, previous[version]
+    APPLY_CONFIRMATION = f"PROMOTE COSTFLOW {RELEASE_VERSION} FEED LAST"
+    RESTORE_CONFIRMATION = f"RESTORE COSTFLOW {PREVIOUS_VERSION} FEED"
 
 
 class ObjectStore(Protocol):
@@ -323,12 +337,18 @@ def _validate_signed_build(
     _require_hex(payload.get("signer_thumbprint"), 40, field="signer_thumbprint")
 
     gate = _require_mapping(payload.get("full_gate"), field="full_gate")
-    if gate.get("status") == "passed":
+    scoped = gate.get("status") == "passed_standard_name_scope"
+    if gate.get("status") == "passed" or scoped:
         gate_path = Path(str(gate.get("path") or "")).resolve()
         gate_sha = _require_hex(gate.get("sha256"), 64, field="full_gate.sha256")
         if not gate_path.is_file() or _sha256(gate_path) != gate_sha:
             raise ValueError("signed build full Gate evidence changed or is missing")
-        full_gate = {"status": "passed", "path": str(gate_path), "sha256": gate_sha}
+        full_gate = {"status": gate["status"], "path": str(gate_path), "sha256": gate_sha}
+        if scoped:
+            if RELEASE_VERSION != "2.4.15":
+                raise ValueError("scoped Gate is not approved for this release")
+            _validate_standard_name_gate(gate, binding)
+            full_gate.update(validation_scope="standard-names", whole_product_qualified=False)
     elif gate.get("status") == "waived":
         reason = gate.get("reason")
         if (
@@ -443,6 +463,57 @@ def _validate_signed_build(
         "previous_full_nupkg": dict(previous_full),
     }
     return payload_descriptor, binding, assets, asset_set_sha256
+
+
+def _validate_standard_name_gate(gate: Mapping[str, Any], binding: Mapping[str, str]) -> None:
+    """Consume the approved Build scope without calling it whole-product passage."""
+    from scripts.phase7s_pytest_lanes import _junit_counts, _junit_scope, scope_definition_hash
+
+    def receipt(descriptor: Mapping[str, Any], label: str) -> dict[str, Any]:
+        normalized = _normalize_file_descriptor(descriptor, label=label)
+        return _load_json(Path(normalized["path"]), label=label)[1]
+
+    actual = _load_json(Path(gate["path"]), label="scoped Gate")[1]
+    sections = {item["name"]: item for item in actual.get("sections", ()) if item.get("gating") is True}
+    if (gate.get("validation_scope") != "standard-names" or gate.get("whole_product_qualified") is not False
+            or actual.get("schema") != "costflow.quality_gate.v2" or actual.get("terminal_status") != "passed"
+            or actual.get("aggregate_exit_code") != 0 or actual.get("tracked_worktree_clean") is not True
+            or actual.get("source_commit") != binding["commit"] or actual.get("source_tree") != binding["tree"]
+            or actual.get("validation_scope") != "standard-names" or actual.get("whole_product_qualified") is not False
+            or actual.get("postgres_required") is not True or actual.get("postgres_binding_mode") != "explicit_dsn"
+            or not {"compile", "pytest", "postgres_contract", "ruff", "generated_docs"}.issubset(sections)
+            or any(item.get("passed") is not True for item in sections.values())):
+        raise ValueError("scoped Gate is not passed for the exact signed source")
+    selection = receipt(actual["scope_selection"], "scoped selection")
+    summary = receipt(actual["pytest_summary"], "scoped lane summary")
+    definition = scope_definition_hash()
+    selection_hash = actual["scope_selection"]["sha256"]
+    if (actual.get("scope_definition_sha256") != definition or selection.get("definition_sha256") != definition
+            or selection.get("scope") != "standard-names" or summary.get("ready") is not True
+            or summary.get("validation_scope") != "standard-names" or summary.get("selected") != ["a", "b", "c"]
+            or summary.get("scope_definition_sha256") != definition
+            or summary.get("scope_selection_sha256") != selection_hash
+            or summary.get("postgres_binding_mode") != "explicit_dsn"):
+        raise ValueError("scoped selection or lane authority changed")
+    lanes = summary.get("lanes", ())
+    if len(lanes) != 3 or {item.get("lane") for item in lanes} != {"A", "B", "C"}:
+        raise ValueError("scoped Gate must retain all three lanes")
+    junit_files = [_normalize_file_descriptor(item, label="scoped JUnit") for item in actual.get("junit", ())]
+    lane_paths = {str(Path(lane["junit"]).resolve()) for lane in lanes}
+    if len(junit_files) != 3 or len(lane_paths) != 3 or {item["path"] for item in junit_files} != lane_paths:
+        raise ValueError("scoped Gate JUnit descriptors do not bind all three lane paths")
+    for lane in lanes:
+        junit = Path(lane["junit"])
+        counts = _junit_counts(junit)
+        matches, _ = _junit_scope(junit, selection["lanes"][lane["lane"].lower()]["selected"], counts)
+        if (lane.get("ready") is not True or lane.get("exit_code") != 0 or lane.get("execution_exit_code") != 0
+                or lane.get("counts") != counts or counts["tests"] <= 0 or not matches
+                or any(counts[key] != 0 for key in ("failures", "errors", "skipped"))):
+            raise ValueError("scoped lane has missing, failed, skipped or unexecuted checks")
+    ruff = receipt(actual["touched_source_ruff"], "touched-source Ruff")
+    if (ruff.get("schema") != "costflow.touched_ruff.v1" or ruff.get("ready") is not True
+            or ruff.get("head_commit") != binding["commit"] or ruff.get("new_diagnostic_count") != 0):
+        raise ValueError("scoped touched-source Ruff is not passed for this source")
 
 
 def _validate_phase(
@@ -1487,6 +1558,7 @@ def _add_finalize_arguments(parser: argparse.ArgumentParser) -> None:
 
 def main(argv: list[str] | None = None, *, object_store: ObjectStore | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release-version", choices=("2.4.6", "2.4.15"), default="2.4.6")
     commands = parser.add_subparsers(dest="command", required=True)
 
     prepare = commands.add_parser("prepare")
@@ -1511,6 +1583,9 @@ def main(argv: list[str] | None = None, *, object_store: ObjectStore | None = No
     _add_finalize_arguments(terminal)
 
     args = parser.parse_args(argv)
+    if args.release_version == "2.4.15" and args.command in {"finalize", "terminal"}:
+        raise ValueError("client promotion does not authorize version-floor, main, tag or GitHub finalization")
+    select_release_version(args.release_version)
     if args.command == "prepare":
         prepare_promotion(
             signed_build_path=args.signed_build,

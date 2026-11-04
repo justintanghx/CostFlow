@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tencent COS adapter for the fail-closed CostFlow 2.4.6 release tail."""
+"""Tencent COS adapter for the explicitly selected CostFlow release tail."""
 
 from __future__ import annotations
 
@@ -715,9 +715,10 @@ def _attach_public_readback_evidence(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the 2.4.6 promotion tail with an explicitly selected COS target."""
+    """Run a supported promotion with an explicitly selected COS target."""
 
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release-version", choices=("2.4.6", "2.4.15"), default="2.4.6")
     commands = parser.add_subparsers(dest="command", required=True)
 
     baseline = commands.add_parser("baseline")
@@ -744,6 +745,7 @@ def main(argv: list[str] | None = None) -> int:
     restore.add_argument("--confirm")
     restore.add_argument("--json-out", type=Path, required=True)
     args = parser.parse_args(argv)
+    release_226_tail.select_release_version(args.release_version)
 
     object_store = from_phase9_env(args.phase9_env, production=args.target == "prod")
     if args.command == "baseline":

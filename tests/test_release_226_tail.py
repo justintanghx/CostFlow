@@ -182,24 +182,24 @@ def _feed_row(
     }
 
 
-def _release_inputs(tmp_path: Path) -> dict[str, Any]:
-    source_archive = tmp_path / "CostFlow-2.4.6-source.zip"
-    source_archive.write_bytes(b"source archive 2.4.6")
+def _release_inputs(tmp_path: Path, *, version=VERSION, previous_version=PREVIOUS_VERSION) -> dict[str, Any]:
+    source_archive = tmp_path / f"CostFlow-{version}-source.zip"
+    source_archive.write_bytes(f"source archive {version}".encode())
     full_gate = tmp_path / "quality-gate.json"
     _write_json(full_gate, {"schema": "costflow.quality_gate.v2", "terminal_status": "passed"})
 
-    baseline_bytes = _package_bytes(b"baseline-full-2.4.5")
-    full_bytes = _package_bytes(b"full-2.4.6")
-    delta_bytes = b"delta-2.4.6"
+    baseline_bytes = _package_bytes(f"baseline-full-{previous_version}".encode())
+    full_bytes = _package_bytes(f"full-{version}".encode())
+    delta_bytes = f"delta-{version}".encode()
     remote_baseline_name = (
-        f"CostFlow-2.4.5-{_sha256_bytes(baseline_bytes)[:12]}-full.nupkg"
+        f"CostFlow-{previous_version}-{_sha256_bytes(baseline_bytes)[:12]}-full.nupkg"
     )
-    full_name = f"CostFlow-2.4.6-{_sha256_bytes(full_bytes)[:12]}-full.nupkg"
-    delta_name = f"CostFlow-2.4.6-{_sha256_bytes(delta_bytes)[:12]}-delta.nupkg"
+    full_name = f"CostFlow-{version}-{_sha256_bytes(full_bytes)[:12]}-full.nupkg"
+    delta_name = f"CostFlow-{version}-{_sha256_bytes(delta_bytes)[:12]}-delta.nupkg"
     previous_feed_payload = {
         "Assets": [
             _feed_row(
-                version=PREVIOUS_VERSION,
+                version=previous_version,
                 package_type="Full",
                 name=remote_baseline_name,
                 content=baseline_bytes,
@@ -214,13 +214,13 @@ def _release_inputs(tmp_path: Path) -> dict[str, Any]:
             {
                 "Assets": [
                     _feed_row(
-                        version=VERSION,
+                        version=version,
                         package_type="Full",
                         name=full_name,
                         content=full_bytes,
                     ),
                     _feed_row(
-                        version=VERSION,
+                        version=version,
                         package_type="Delta",
                         name=delta_name,
                         content=delta_bytes,
@@ -233,10 +233,10 @@ def _release_inputs(tmp_path: Path) -> dict[str, Any]:
         + "\n"
     ).encode()
     asset_specs = [
-        ("setup", "CostFlow-win-Setup-2.4.6.exe", b"setup-2.4.6"),
-        ("portable", "CostFlow-win-Portable-2.4.6.zip", b"portable-2.4.6"),
-        ("full_setup", "CostFlow-Full-Setup-2.4.6.exe", b"full-setup-2.4.6"),
-        ("baseline_full_nupkg", "CostFlow-2.4.5-full.nupkg", baseline_bytes),
+        ("setup", f"CostFlow-win-Setup-{version}.exe", f"setup-{version}".encode()),
+        ("portable", f"CostFlow-win-Portable-{version}.zip", f"portable-{version}".encode()),
+        ("full_setup", f"CostFlow-Full-Setup-{version}.exe", f"full-setup-{version}".encode()),
+        ("baseline_full_nupkg", f"CostFlow-{previous_version}-full.nupkg", baseline_bytes),
         ("full_nupkg", full_name, full_bytes),
         ("delta_nupkg", delta_name, delta_bytes),
         ("feed", "releases.win.json", feed_bytes),
@@ -258,11 +258,11 @@ def _release_inputs(tmp_path: Path) -> dict[str, Any]:
     previous_feed_path = tmp_path / "releases.win.previous.json"
     previous_feed_path.write_bytes(previous_feed)
     signed_build = _write_json(
-        tmp_path / "signed-build-2.4.6.json",
+        tmp_path / f"signed-build-{version}.json",
         {
             "schema": "costflow.product_recovery_signed_build.v1",
             "ready": True,
-            "release_version": VERSION,
+            "release_version": version,
             "binding": binding,
             "signer_thumbprint": SIGNER,
             "full_gate": {
@@ -287,7 +287,7 @@ def _release_inputs(tmp_path: Path) -> dict[str, Any]:
             "schema": f"costflow.product_recovery_{evidence_type}.v1",
             "ready": True,
             "terminal_status": "passed",
-            "release_version": VERSION,
+            "release_version": version,
             "binding": binding,
             "asset_set_sha256": asset_set_sha256,
         }
@@ -298,8 +298,8 @@ def _release_inputs(tmp_path: Path) -> dict[str, Any]:
             "schema": "costflow.product_recovery_feed_baseline.v1",
             "ready": True,
             "terminal_status": "passed",
-            "release_version": VERSION,
-            "previous_release_version": PREVIOUS_VERSION,
+            "release_version": version,
+            "previous_release_version": previous_version,
             "binding": binding,
             "asset_set_sha256": asset_set_sha256,
             "destination": DESTINATION,
@@ -430,6 +430,113 @@ def test_prepare_is_strictly_bound_to_226_and_feed_last(tmp_path: Path) -> None:
     assert "CostFlow-2.4.5-full.nupkg" not in manifest["upload_order"]
     assert manifest["remote_writes"] is False
     assert module.load_prepared_manifest(prepared_path) == manifest
+
+
+def test_explicit_2415_promotion_and_249_restore_keep_original_guards(tmp_path: Path) -> None:
+    module = _load_module()
+    module.select_release_version("2.4.15")
+    inputs = _release_inputs(tmp_path, version="2.4.15", previous_version="2.4.9")
+    prepared = tmp_path / "prepared-2415.json"
+    manifest = module.prepare_promotion(signed_build_path=inputs["signed_build"],
+        deploy_path=inputs["deploy"], smoke_path=inputs["smoke"],
+        feed_baseline_path=inputs["feed_baseline"], output_path=prepared)
+    feed_key = "costflow/velopack/releases.win.json"
+    baseline = json.loads(inputs["feed_baseline"].read_text())["baseline_full_nupkg"]
+    local_baseline = next(item for item in inputs["assets"] if item["label"] == "baseline_full_nupkg")
+    store = FakeObjectStore({feed_key: inputs["previous_feed"],
+                            baseline["remote_key"]: Path(local_baseline["path"]).read_bytes()})
+    with pytest.raises(ValueError, match="confirmation"):
+        module.promote_assets(prepared, object_store=store, apply=True,
+            confirmation="PROMOTE COSTFLOW 2.4.6 FEED LAST", output_path=tmp_path / "wrong.json")
+    assert not store.uploads and not store.locks
+    receipt = module.promote_assets(prepared, object_store=store, apply=True,
+        confirmation="PROMOTE COSTFLOW 2.4.15 FEED LAST", output_path=tmp_path / "promoted.json")
+    assert receipt["ready"] and receipt["release_version"] == "2.4.15"
+    assert store.uploads == ["costflow/velopack/" + name for name in manifest["upload_order"]]
+    assert store.uploads[-1] == feed_key and not store.locks
+    assert all("2.4.9" not in key for key in store.uploads)
+    restored = module.restore_previous_feed(prepared, object_store=store, apply=True,
+        confirmation="RESTORE COSTFLOW 2.4.9 FEED", output_path=tmp_path / "restored.json")
+    assert restored["ready"] and restored["restored_version"] == "2.4.9"
+    assert store.objects[feed_key] == inputs["previous_feed"] and not store.locks
+
+
+def test_current_client_promotion_version_is_explicit_and_does_not_finalize(tmp_path: Path) -> None:
+    module = _load_module()
+    with pytest.raises(ValueError, match="not explicitly supported"):
+        module.select_release_version("2.4.16")
+    args = ["--release-version", "2.4.15", "finalize"]
+    for flag in ("prepared-manifest", "feed-readback", "canary", "floor", "main-readback",
+                 "tag-readback", "github-release-readback", "json-out"):
+        args.extend(["--" + flag, str(tmp_path / (flag + ".json"))])
+    with pytest.raises(ValueError, match="does not authorize"):
+        module.main(args)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("invalid", [None, "source", "failure", "missing_node", "skip", "exit", "scope",
+                                     "junit_rewrite", "junit_descriptor_path", "missing_junit"])
+def test_2415_consumes_exact_scoped_gate_without_waiver(tmp_path: Path, invalid) -> None:
+    from scripts.phase7s_pytest_lanes import scope_definition_hash
+
+    module = _load_module()
+    module.select_release_version("2.4.15")
+    inputs = _release_inputs(tmp_path, version="2.4.15", previous_version="2.4.9")
+    selection = {"scope": "standard-names", "definition_sha256": scope_definition_hash(), "lanes": {}}
+    lanes = []
+    for letter in "abc":
+        node = f"tests/test_{letter}.py::test_original"
+        selection["lanes"][letter] = {"selected": [node]}
+        junit = tmp_path / f"{letter}.xml"
+        junit.write_text(f'<testsuite tests="1" failures="0" errors="0" skipped="0">'
+                         f'<testcase classname="tests.test_{letter}" name="test_original"/></testsuite>')
+        lanes.append({"lane": letter.upper(), "ready": True, "exit_code": 0, "execution_exit_code": 0,
+                      "counts": {"tests": 1, "failures": 0, "errors": 0, "skipped": 0}, "junit": str(junit)})
+    if invalid == "missing_node":
+        selection["lanes"]["c"]["selected"].append("tests/test_c.py::test_missing")
+    for key in ("failure", "skip"):
+        if invalid == key:
+            attribute = "failures" if key == "failure" else "skipped"
+            path = Path(lanes[-1]["junit"])
+            path.write_text(path.read_text().replace(f'{attribute}="0"', f'{attribute}="1"'))
+            lanes[-1]["counts"][attribute] = 1
+    if invalid == "exit":
+        lanes[-1]["execution_exit_code"] = 1
+    selection_path = _write_json(tmp_path / "selection.json", selection)
+    summary_path = _write_json(tmp_path / "lanes.json", {"ready": True, "validation_scope": "standard-names",
+        "selected": ["a", "b", "c"], "scope_definition_sha256": scope_definition_hash(),
+        "scope_selection_sha256": _sha256(selection_path), "postgres_binding_mode": "explicit_dsn", "lanes": lanes})
+    ruff_path = _write_json(tmp_path / "ruff.json", {"schema": "costflow.touched_ruff.v1", "ready": True,
+                                                  "head_commit": COMMIT, "new_diagnostic_count": 0})
+    actual = {"schema": "costflow.quality_gate.v2", "terminal_status": "passed", "aggregate_exit_code": 0,
+        "tracked_worktree_clean": True, "source_commit": "c" * 40 if invalid == "source" else COMMIT,
+        "source_tree": TREE, "validation_scope": "standard-names", "whole_product_qualified": False,
+        "postgres_required": True, "postgres_binding_mode": "explicit_dsn",
+        "sections": [{"name": name, "gating": True, "passed": True}
+                     for name in ("compile", "pytest", "postgres_contract", "ruff", "generated_docs")],
+        "scope_definition_sha256": scope_definition_hash(),
+        "scope_selection": module._file_descriptor(selection_path), "pytest_summary": module._file_descriptor(summary_path),
+        "touched_source_ruff": module._file_descriptor(ruff_path),
+        "junit": [module._file_descriptor(Path(lane["junit"])) for lane in lanes]}
+    if invalid == "junit_descriptor_path":
+        actual["junit"][-1] = actual["junit"][0]
+    elif invalid == "missing_junit":
+        actual.pop("junit")
+    path = _write_json(tmp_path / "quality-gate.json", actual)
+    signed = json.loads(inputs["signed_build"].read_text())
+    signed["full_gate"] = {"status": "passed_standard_name_scope", "validation_scope": "full" if invalid == "scope" else "standard-names",
+                           "whole_product_qualified": False, "path": str(path), "sha256": _sha256(path)}
+    _write_json(inputs["signed_build"], signed)
+    if invalid == "junit_rewrite":
+        junit = Path(lanes[-1]["junit"])
+        junit.write_text(junit.read_text() + "\n")  # Same nodes/counts; changed bound bytes.
+    if invalid:
+        with pytest.raises(ValueError):
+            module._validate_signed_build(inputs["signed_build"])
+    else:
+        descriptor, *_ = module._validate_signed_build(inputs["signed_build"])
+        assert descriptor["full_gate"]["status"] == "passed_standard_name_scope"
+        assert descriptor["full_gate"]["whole_product_qualified"] is False
 
 
 def test_prepare_rejects_a_staging_or_incomplete_destination(tmp_path: Path) -> None:
