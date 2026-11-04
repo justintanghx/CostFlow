@@ -25,8 +25,9 @@ import os
 import re
 import time
 import uuid
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional
 
 from . import amount_classifier as ac
 from . import ui_colors
@@ -247,7 +248,7 @@ class SplitEngine:
         all_rows: flat dict ``row_id -> SplitRow`` for O(1) lookup.
     """
 
-    def _unresolved_source_amount_rows(self, record: Record, total: float) -> List[SplitRow]:
+    def _unresolved_source_amount_rows(self, record: Record, total: float) -> list[SplitRow]:
         """Keep source money visible and unallocated until a user resolves its entries."""
         row = SplitRow(
             row_id=f"{record.record_id}-L1", record_id=record.record_id,
@@ -288,8 +289,8 @@ class SplitEngine:
         cost_code_index: CostCodeIndex,
         warn_callback: Optional[Callable[[str], None]] = None,
         *,
-        project_aliases: Optional[Dict[str, str]] = None,
-        project_alias_conflicts: Optional[Iterable[str]] = None,
+        project_aliases: dict[str, str] | None = None,
+        project_alias_conflicts: Iterable[str] | None = None,
     ):
         self.project_index = project_index
         self.cost_code_index = cost_code_index
