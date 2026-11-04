@@ -689,6 +689,16 @@ def postgres_dsn(request):
             f'grant usage, select on all sequences in schema "{schema}" to costflow_business'
         )
         admin.execute(f'grant execute on all functions in schema "{schema}" to costflow_business')
+        if migration_ceiling >= "077":
+            # Current projector source-owner compatibility is deployed separately
+            # from the numbered migrations. Keep earlier schema matrices intact.
+            import hashlib
+
+            owners = Path("tests/fixtures/project_directory_production.sql").read_bytes()
+            assert hashlib.sha256(owners).hexdigest() == (
+                "5dfe2b6a2fe28d37af3e19c5550f7c52d30ddff9989bf00b363f575e80694ac5"
+            )
+            admin.execute(owners.decode("utf-8").replace("public.", f'"{schema}".'))
         dsn = conninfo.make_conninfo(base_dsn, options=f"-c search_path={schema}")
         with Connection.connect(dsn) as runtime:
             if runtime.execute("select current_user").fetchone()[0] != "costflow_business":

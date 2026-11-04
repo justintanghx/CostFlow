@@ -8,8 +8,6 @@ same normalization and fail-closed validation.
 
 from __future__ import annotations
 
-import re
-import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -1006,6 +1004,10 @@ def normalize_runtime_presentation_row(
 
     clean_view = str(view_key or "").strip()
     normalized_values = dict(values)
+    if clean_view in {"flow", "cost_code"} and "recognized_cost_code" in normalized_values:
+        normalized_values.setdefault(
+            "_source_recognized_cost_code", normalized_values["recognized_cost_code"]
+        )
     if (
         clean_view == "supplier"
         and str(raw.get("group_key") or "").strip() == "empty:"
@@ -1207,10 +1209,6 @@ def normalize_runtime_presentation_row(
     return structure, normalized_values
 
 
-def _door_only_name(value: Any) -> bool:
-    return re.fullmatch(r"\d+[a-z]?", unicodedata.normalize("NFKC", _text(value)).casefold()) is not None
-
-
 def _runtime_style_defaults(
     view_key: str,
     *,
@@ -1272,9 +1270,6 @@ def _runtime_style_defaults(
             if project_state == "user":
                 backgrounds.setdefault("recognized_project_name", ui_colors.USER_MODIFIED)
                 tip("recognized_project_name", "grid.tooltip.project.user_confirmed")
-            elif project_state == "suggested" and not _door_only_name(value("project_name")):
-                backgrounds.setdefault("recognized_project_name", ui_colors.RECOGNITION_UNMATCHED)
-                tip("recognized_project_name", "grid.tooltip.project.suggested")
             elif not project_id and not project_name:
                 backgrounds.setdefault("recognized_project_name", ui_colors.RECOGNITION_EMPTY)
                 tip("recognized_project_name", "grid.tooltip.project.empty")
@@ -1309,9 +1304,6 @@ def _runtime_style_defaults(
             if vendor_state == "user":
                 backgrounds.setdefault("recognized_vendor_name", ui_colors.USER_MODIFIED)
                 tip("recognized_vendor_name", "grid.tooltip.vendor.user_confirmed")
-            elif vendor_state == "suggested":
-                backgrounds.setdefault("recognized_vendor_name", ui_colors.RECOGNITION_UNMATCHED)
-                tip("recognized_vendor_name", "grid.tooltip.vendor.suggested")
             elif not vendor_name and not payee:
                 backgrounds.setdefault("recognized_vendor_name", ui_colors.RECOGNITION_EMPTY)
                 tip("recognized_vendor_name", "grid.tooltip.vendor.empty")
@@ -1320,6 +1312,10 @@ def _runtime_style_defaults(
                 tip("recognized_vendor_name", "grid.tooltip.vendor.unmatched")
 
         warning_flags = _text(value("warning_flags")).casefold()
+        if "split_amount_mapping_unresolved" in warning_flags:
+            for field in ("split_amount", "recognized_cost_code"):
+                backgrounds[field] = ui_colors.WARN
+                tips[field] = {"message_key": "grid.tooltip.split.mapping_unresolved", "params": {}}
         if "legacy_manual_amount_unknown" in warning_flags:
             backgrounds["split_amount"] = ui_colors.WARN
             tips.setdefault("split_amount", {"message_key": "grid.tooltip.cell.user_modified",
@@ -1487,9 +1483,6 @@ def _runtime_style_defaults(
             if vendor_state == "user":
                 backgrounds.setdefault("led_recognized_vendor", ui_colors.USER_MODIFIED)
                 tip("led_recognized_vendor", "grid.tooltip.vendor.user_confirmed")
-            elif vendor_state == "suggested":
-                backgrounds.setdefault("led_recognized_vendor", ui_colors.RECOGNITION_UNMATCHED)
-                tip("led_recognized_vendor", "grid.tooltip.vendor.suggested")
             elif not vendor_name:
                 backgrounds.setdefault("led_recognized_vendor", ui_colors.RECOGNITION_EMPTY)
                 tip("led_recognized_vendor", "grid.tooltip.vendor.empty")
@@ -1522,15 +1515,6 @@ def flow_display_aliases(
         _flow_only=True,
     )
     return {field: aliases[field] for field in COST_CODE_DISPLAY_FIELDS[17:] if field != "flow_ledger_comparison"}
-
-
-def _recognized_vendor_display(values: Mapping[str, Any]) -> str:
-    name = _text(values.get("recognized_vendor_name") or values.get("vendor_name"))
-    state = _text(values.get("recognized_vendor_state") or values.get("vendor_state"))
-    if state != "user" and not (values.get("recognized_vendor_id") or values.get("vendor_id")):
-        if "raw_payee" in values or "payee" in values:
-            return _text(values.get("raw_payee") or values.get("payee"))
-    return name or _text(values.get("payee"))
 
 
 def _effective_in_dynamic_token(values: Mapping[str, Any]) -> str:
@@ -1730,20 +1714,30 @@ def cost_code_display_aliases(
 ) -> dict[str, Any]:
     """Return the complete Cost Code desktop display contract."""
 
-    if (
-        _presentation_contract_version(presentation_contract_version)
-        == LEGACY_PRESENTATION_CONTRACT_VERSION
-    ):
-        return _legacy_cost_code_display_aliases(values)
-
     recognized_authority = values.get(
         "recognized_cost_code_key",
         values.get("_source_recognized_cost_code", values.get("recognized_cost_code")),
     )
-    explicitly_cleared = (
-        values.get("recognized_cost_code_state") in {"user", "manual_override"}
-        and not _text(recognized_authority)
+    manual_code = values.get("recognized_cost_code_state") in {"user", "manual_override"}
+    unresolved = "split_amount_mapping_unresolved" in (values.get("warning_flags") or ())
+    suppress_code_fallback = (
+        (manual_code and not _text(recognized_authority))
+        or (unresolved and not manual_code)
     )
+    if (
+        _presentation_contract_version(presentation_contract_version)
+        == LEGACY_PRESENTATION_CONTRACT_VERSION
+    ):
+        aliases = _legacy_cost_code_display_aliases(values)
+        if suppress_code_fallback:
+            aliases["recognized_cost_code"] = ""
+        elif unresolved and manual_code:
+            aliases["recognized_cost_code"] = _cost_code_with_english(
+                _text(recognized_authority),
+                _text(values.get("recognized_cost_code_description")),
+            )
+        return aliases
+
     if values.get("_exact_p1_display") is True:
         aliases = {field: values.get(field, "") for field in (COST_CODE_DISPLAY_FIELDS[17:] if _flow_only else COST_CODE_DISPLAY_FIELDS)}
         if "contract_ids" in values:
@@ -1769,7 +1763,7 @@ def cost_code_display_aliases(
                 values.get("recognized_cost_code_description")
             )
             aliases["sw_cost_code"] = flow_code
-            if explicitly_cleared:
+            if suppress_code_fallback:
                 aliases["recognized_cost_code"] = ""
             elif recognized_code:
                 aliases["recognized_cost_code"] = _cost_code_with_english(
@@ -1807,9 +1801,13 @@ def cost_code_display_aliases(
     flow_project = _text(values.get("flow_project") or values.get("desc_project"))
     flow_code = raw_flow_cost_code(values)
     recognized_code = (
-        _text(values.get("recognized_cost_code"))
-        if "recognized_cost_code" in values
-        else _text(values.get("flow_cost_code") or values.get("scope_cost_code"))
+        _text(recognized_authority)
+        if unresolved and manual_code
+        else (
+            _text(values.get("recognized_cost_code"))
+            if "recognized_cost_code" in values
+            else _text(values.get("flow_cost_code") or values.get("scope_cost_code"))
+        )
     )
     recognized_description = _text(
         values.get("recognized_cost_code_description")
@@ -1817,7 +1815,7 @@ def cost_code_display_aliases(
     )
     flow_code_display = flow_code
     recognized_code_display = (
-        "" if explicitly_cleared else (
+        "" if suppress_code_fallback else (
             _cost_code_with_english(recognized_code, recognized_description)
             if recognized_code
             else flow_code_display
@@ -1865,7 +1863,8 @@ def cost_code_display_aliases(
         ),
         "payer": values.get("payer", ""),
         "payee": values.get("payee") or values.get("vendor_name", ""),
-        "recognized_vendor_name": _recognized_vendor_display(values),
+        "recognized_vendor_name": values.get("recognized_vendor_name")
+        or values.get("vendor_name", ""),
         "project_name": values.get("project_name", ""),
         "recognized_project_name": values.get("recognized_project_name")
         or values.get("project_name", ""),
@@ -2024,7 +2023,8 @@ def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, An
         ),
         "payer": values.get("payer", ""),
         "payee": values.get("payee") or values.get("vendor_name", ""),
-        "recognized_vendor_name": _recognized_vendor_display(values),
+        "recognized_vendor_name": values.get("recognized_vendor_name")
+        or values.get("vendor_name", ""),
         "project_name": values.get("project_name", ""),
         "recognized_project_name": values.get("recognized_project_name")
         or values.get("project_name", ""),

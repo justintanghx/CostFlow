@@ -29,5 +29,7 @@ def effective_recognized_code_sql(alias: str = "leaf") -> str:
     if not alias.isidentifier():
         raise ValueError("invalid leaf alias")
     return (f"case when {alias}.recognized_cost_code_state in ('user','manual_override') "
-            f"then coalesce({alias}.recognized_cost_code,'') else "
+            f"then coalesce({alias}.recognized_cost_code,'') "
+            f"when cast({alias}.warning_flags as text) like "
+            "'%%\"split\\_amount\\_mapping\\_unresolved\"%%' escape '\\' then '' else "
             f"coalesce(nullif({alias}.recognized_cost_code,''),{alias}.cost_code,'') end")

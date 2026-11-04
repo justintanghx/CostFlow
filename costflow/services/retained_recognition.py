@@ -26,7 +26,9 @@ def apply_retained_recognition(source, rows, *, cost_code_index):
     result = []
     for row in rows:
         pin = pins.get(row.row_id)
-        if (not pin or not row.is_leaf or row.recognized_cost_code or row.recognized_cost_code_state == "user"
+        if (not pin or not row.is_leaf or row.recognized_cost_code
+                or row.recognized_cost_code_state in {"user", "manual_override"}
+                or "split_amount_mapping_unresolved" in row.warning_flags
                 or pin["input_hash"] != basis or pin["project_id"] != row.recognized_project_id):
             result.append(row)
             continue

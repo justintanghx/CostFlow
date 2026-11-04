@@ -422,6 +422,8 @@ def _cost_code_source_values(flow: Mapping[str, Any]) -> dict[str, Any]:
         "flow_cost_code_description": _text(flow.get("flow_cost_code_description")),
         "flow_cost_code_all_matched": bool(flow.get("flow_cost_code_all_matched")),
         "recognized_cost_code": _text(flow.get("recognized_cost_code")),
+        "recognized_cost_code_state": _text(flow.get("recognized_cost_code_state")),
+        "warning_flags": _string_values(flow.get("warning_flags")),
         "recognized_cost_code_desc": _text(flow.get("recognized_cost_code_desc")),
         "recognized_cost_code_description": _text(
             flow.get("recognized_cost_code_description")
@@ -1347,7 +1349,7 @@ def _fmt_amount(value: Any) -> str:
 def _fmt_optional_amount(value: Any) -> str:
     return "" if value is None else _fmt_amount(value)
 
-def _supplier_row(row: Mapping[str, Any]) -> dict[str, Any]:
+def _supplier_row(row: Mapping[str, Any], *, preserve_empty_amount: bool = False) -> dict[str, Any]:
     group_key = _text(row.get("group_key"))
     try:
         split_amount = Decimal(str(row.get("split_amount") or 0)).quantize(
@@ -1369,7 +1371,7 @@ def _supplier_row(row: Mapping[str, Any]) -> dict[str, Any]:
             "vendor_scope_cost_codes": _text(row.get("vendor_scope_cost_codes")),
             "retirement_notes": row.get("retirement_notes") or [],
             "flow_count": _int(row.get("flow_count")),
-            "split_amount": float(split_amount),
+            "split_amount": None if preserve_empty_amount and row.get("split_amount") is None else float(split_amount),
         },
     }
 

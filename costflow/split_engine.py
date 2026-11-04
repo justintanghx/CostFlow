@@ -20,12 +20,13 @@ Row id convention:
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import amount_classifier as ac
 from . import ui_colors
@@ -246,17 +247,57 @@ class SplitEngine:
         all_rows: flat dict ``row_id -> SplitRow`` for O(1) lookup.
     """
 
+    def _unresolved_source_amount_rows(self, record: Record, total: float) -> List[SplitRow]:
+        """Keep source money visible and unallocated until a user resolves its entries."""
+        row = SplitRow(
+            row_id=f"{record.record_id}-L1", record_id=record.record_id,
+            parent_row_id=None, level=0, sort_order=0,
+            project_name=str(record.get("sw_project_addr") or ""),
+            cost_code=str(record.get("sw_cost_code") or ""),
+            split_amount=total, warning_flags=["split_amount_mapping_unresolved"],
+            recognized_cost_code_state="unmatched", is_synthetic=True, split_dim="none",
+        )
+        if len(set(split_multi_token(row.project_name))) <= 1:
+            self._recognize_row(row)
+        self._install(record.record_id, [row])
+        return [row]
+
+
+    def _source_code_display_entries(self, value, amount_count):
+        """Read complete dictionary-code/display pairs without inventing entries."""
+        from .services.cost_code_utils import explicit_cost_code
+
+        tokens = str(value or "").split("|")
+        if amount_count < 1 or len(tokens) != 2 * amount_count:
+            return None
+        result = []
+        for offset in range(0, len(tokens), 2):
+            code_text, description = (part.strip() for part in tokens[offset:offset + 2])
+            code = explicit_cost_code(code_text)
+            if (not code or self.cost_code_index.get(code) is None or not description
+                    or re.search(r"\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{1,4}", description)
+                    or re.search(r"\b\d{3}\s*-\s*\d{4}\b", description)):
+                return None
+            result.append(f"{code_text} | {description}")
+        return result
+
+
     def __init__(
         self,
         project_index: ProjectIndex,
         cost_code_index: CostCodeIndex,
         warn_callback: Optional[Callable[[str], None]] = None,
+        *,
+        project_aliases: Optional[Dict[str, str]] = None,
+        project_alias_conflicts: Optional[Iterable[str]] = None,
     ):
         self.project_index = project_index
         self.cost_code_index = cost_code_index
         self.rows_by_record: Dict[int, List[SplitRow]] = {}
         self.all_rows: Dict[str, SplitRow] = {}
         self.warn_callback = warn_callback or (lambda msg: None)
+        self._project_aliases = dict(project_aliases) if project_aliases else None
+        self._project_alias_conflicts = frozenset(project_alias_conflicts or ())
         self._project_resolver = None  # lazily built ProjectResolver (item 1C-2)
         # 合同口径(owner 2026-06-20): 已签合同索引。非 None 时, 识别叶子码后按「同二级 + 识别供应商名称
         # 匹配」向合同对齐(_align_to_contract)。None ⇒ 识别行为与本批落地前完全一致(零改变)。
@@ -269,9 +310,16 @@ class SplitEngine:
     # ---- recognition (item 1C-2) ------------------------------------------
     def _ensure_project_resolver(self):
         if self._project_resolver is None:
-            from .project_map import ProjectResolver
+            from .project_map import ProjectResolver, _name_key
 
-            self._project_resolver = ProjectResolver(self.project_index)
+            self._project_resolver = ProjectResolver(
+                self.project_index, aliases=self._project_aliases)
+            # Preserve explicit directory collisions with the current resolver's
+            # normalized conflict set; never discard this legacy safety input.
+            self._project_resolver._alias_conflicts = frozenset(
+                self._project_resolver._alias_conflicts
+                | {_name_key(value) for value in self._project_alias_conflicts}
+            )
         return self._project_resolver
 
     def _recognize_row(self, row: SplitRow) -> None:
@@ -303,7 +351,13 @@ class SplitEngine:
         # 路径)都不得就地重识别覆盖。re_recognize_flows 已在外层守(356), 此为入口兜底。per-cell: 仅认
         # state=='user'(不认 is_user_modified——改金额没碰成本码 cell)。_restamp 的行是重构新建(state 空)→
         # 不命中本闸 → 照常识别后再按 user_codes 盖章, 行为不变。
-        if (getattr(row, "recognized_cost_code_state", "") or "") == "user":
+        if (getattr(row, "recognized_cost_code_state", "") or "") in {"user", "manual_override"}:
+            return
+        if "split_amount_mapping_unresolved" in (row.warning_flags or []):
+            # An unallocated total must never be assigned to one guessed code.
+            row.recognized_cost_code = ""
+            row.recognized_cost_code_desc = ""
+            row.recognized_cost_code_state = "unmatched"
             return
         from .services.budget_recognition import recognize_split_cost_code
 
@@ -318,6 +372,10 @@ class SplitEngine:
                 # re-recognition. Never use the parent description for an item.
                 suffix = str(row.row_id).rsplit("-L3-", 1)[-1]
                 entry_index = int(suffix) if suffix.isdecimal() else -1
+                if self._source_code_display_entries(record.get("sw_cost_code"), len(entry_amounts)):
+                    # Keep the original numeric-token row identity when a
+                    # display-only token no longer creates its own leaf.
+                    entry_index = entry_index // 2 if entry_index % 2 == 0 else -1
                 descriptions = str(record.get("desc_details") or "").split("|")
                 if (len(descriptions) != len(entry_amounts)
                         and str(record.get("flow_type") or "").startswith("Payment")):
@@ -331,9 +389,12 @@ class SplitEngine:
                     and 0 <= entry_index < len(descriptions)
                     else ""
                 )
-        code, desc_zh, state = recognize_split_cost_code(
-            row.cost_code, detail, self.cost_code_index
-        )
+        raw_code = row.cost_code
+        if self._source_code_display_entries(raw_code, 1):
+            from .services.cost_code_utils import explicit_cost_code
+
+            raw_code = explicit_cost_code(raw_code.split("|", 1)[0])
+        code, desc_zh, state = recognize_split_cost_code(raw_code, detail, self.cost_code_index)
         row.recognized_cost_code = code
         row.recognized_cost_code_desc = desc_zh
         row.recognized_cost_code_state = state
@@ -1259,6 +1320,7 @@ class SplitEngine:
         """
         proj_raw = split_multi_token(record.get("sw_project_addr"))
         code_raw = split_multi_token(record.get("sw_cost_code"))
+        code_source_positions = None
         projects = list(dict.fromkeys(proj_raw))
         codes = list(dict.fromkeys(code_raw))
         # 卡顿·修#17(2026-06-24): amount 原读两次(_to_float + amount_blank), record.get 是纯字典取值
@@ -1266,21 +1328,60 @@ class SplitEngine:
         amount_raw = record.get("amount")
         total = ac._to_float(amount_raw)
         flow_split_amt = record.get("flow_split_amount", "")
-        amt_raw = split_multi_token(flow_split_amt)
+        amt_raw = ([value.strip() for value in str(flow_split_amt).split("|")]
+                   if str(flow_split_amt or "").strip() else [])
         detail_projects = split_multi_token(record.get("desc_details"))
-        parsed_amts = [ac._to_float(a) for a in amt_raw]
+        try:
+            parsed_amts = [float(value.replace(",", "").replace("$", "").strip())
+                           for value in amt_raw]
+            invalid_amounts = any(not math.isfinite(value) for value in parsed_amts)
+        except ValueError:
+            parsed_amts = []
+            invalid_amounts = True
         amount_blank = not (amount_raw or "").strip()
+        if invalid_amounts:
+            return self._unresolved_source_amount_rows(record, total)
+        if amount_blank and amt_raw:
+            total = sum(parsed_amts)
 
         # 流程拆分金额给出每个分项金额时 → 一项一行、保留重复成本码 (决策Q1)。
         has_entry_amounts = len(amt_raw) >= 2
-        if has_entry_amounts:
+        if amt_raw:
             # An explicit empty slot still belongs to its amount entry. The
             # generic multi-value parser drops empty slots and shifts identity.
             positional_codes = str(record.get("sw_cost_code") or "").split("|")
             if len(positional_codes) == len(amt_raw):
                 code_raw = [value.strip() for value in positional_codes]
+            elif len(positional_codes) == 2 * len(amt_raw):
+                # Some source exports flatten each dropdown entry as
+                # ``code | dictionary description``. Its display separator is
+                # not another money entry. Require a dictionary code in every
+                # pair and a non-code display label. Code-first recognition
+                # remains authoritative; source labels may contain the whole
+                # category path or an older spelling. Never fuzzy-match a
+                # label, discard an unknown code, or consume a second code.
+                paired_codes = self._source_code_display_entries(
+                    record.get("sw_cost_code"), len(amt_raw)
+                )
+                if paired_codes:
+                    code_raw = paired_codes
+                    code_source_positions = list(range(0, len(positional_codes), 2))
+            codes = list(dict.fromkeys(code_raw))
         multi_project = len(projects) > 1
         multi_code = len(codes) > 1 or has_entry_amounts
+
+        reason_allocations = None
+        if multi_project and not amt_raw:
+            reason_allocations = ac.reason_project_amounts(
+                record.get("desc_reason"), record.get("desc_details"), proj_raw, total,
+            )
+            if reason_allocations is not None and (
+                amount_blank or multi_code or any(row.note == ac.NOTE_AMOUNT_MAPPING_UNRESOLVED
+                                  for row in reason_allocations)
+            ):
+                # Project amounts alone do not prove a project-to-cost-code
+                # mapping. Keep the total visible instead of guessing one.
+                return self._unresolved_source_amount_rows(record, total)
 
         # If neither dimension needs splitting, this row is a single row.
         if not multi_project and not multi_code:
@@ -1315,6 +1416,8 @@ class SplitEngine:
                     is_synthetic=True,
                     split_dim="none",
                 )
+                if len(amt_raw) == 1 and abs(round(parsed_amts[0], 2) - round(total, 2)) > 0.005:
+                    row.warning_flags.append("split_amount_total_mismatch")
                 self._mark_unknown_cost_codes(row)
             self._recognize_row(row)  # 无需拆分行(level 0) 也要识别项目 (item 1C-2)
             self._recognize_cost_code_row(row, record)  # 动态成本大改造 M1: 识别Cost Code
@@ -1334,14 +1437,21 @@ class SplitEngine:
             split_basis="",
         )
         children: List[SplitRow] = [l1]
+        allocation_unresolved = False
 
         def _amounts_for(tokens):
             """Allocate amounts to ``tokens``. When 流程拆分金额 supplies exactly one
-            value per row, honour it by position (决策Q1/Q2: 按位置/按流程详情顺序,
-            包含 0 元分项); otherwise fall back to the heuristic classifier."""
+            value per row, honour it by position. Explicit source entries must
+            never fall through to a heuristic when their positions disagree."""
+            nonlocal allocation_unresolved
             n = len(tokens)
             if n >= 1 and len(amt_raw) == n:
-                return [(parsed_amts[i], ac.BASIS_FLOW, "") for i in range(n)]
+                note = ("sum_mismatch" if not amount_blank
+                        and abs(round(sum(parsed_amts), 2) - round(total, 2)) > 0.005 else "")
+                return [(parsed_amts[i], ac.BASIS_FLOW, note) for i in range(n)]
+            if amt_raw:
+                allocation_unresolved = True
+                return [(0.0, "", "") for _ in tokens]
             res = ac.classify_and_split(
                 record.get("desc_reason"),
                 record.get("desc_details"),
@@ -1350,6 +1460,8 @@ class SplitEngine:
                 total,
                 record.get("desc_project"),
             )
+            if any(row.note == ac.NOTE_AMOUNT_MAPPING_UNRESOLVED for row in res):
+                allocation_unresolved = True
             return [
                 (
                     res[i].amount if i < len(res) else 0.0,
@@ -1367,8 +1479,11 @@ class SplitEngine:
                 flags.append("split_amount_total_mismatch")
             if basis == ac.BASIS_AVERAGE:
                 flags.append("amount_assumed_average")
+            position = len(children) - 1
+            if code_source_positions is not None and position < len(code_source_positions):
+                position = code_source_positions[position]
             leaf = SplitRow(
-                row_id=f"{record.record_id}-L3-{len(children) - 1}",
+                row_id=f"{record.record_id}-L3-{position}",
                 record_id=record.record_id,
                 parent_row_id=l1.row_id,
                 level=3,
@@ -1394,6 +1509,21 @@ class SplitEngine:
                 or (len(code_raw) <= 1 and len(detail_projects) == len(proj_raw))
             )
             row_projects = detail_projects if order_source_ok else proj_raw
+            if code_source_positions is not None and len(row_projects) != len(amt_raw):
+                # Complete code/money entries have no matching project
+                # positions. Keep every amount visibly unassigned; never
+                # average across a different count or guess repeated projects.
+                raw_projects = " | ".join(proj_raw)
+                for code, amount in zip(code_raw, parsed_amts, strict=True):
+                    leaf = _add_leaf(raw_projects, code, amount, ac.BASIS_FLOW,
+                                     extra_flags=("project_count_mismatch", "project_order_unconfirmed"))
+                    leaf.recognized_project_id = ""
+                    leaf.recognized_project_state = "ambiguous"
+                    leaf.recognized_project_name = raw_projects
+                l1.split_amount = round(sum(row.split_amount for row in children[1:]), 2)
+                l1.split_basis = ac.BASIS_FLOW
+                self._install(record.record_id, children)
+                return children
             # 二级行名字一律显示 L1(sw_project_addr) 的干净项目名 (item 1C)。当
             # row_projects 取自 desc_details 时，其文本带 "N days at <项目>" 措辞，
             # 这里把每段映射回对应的 L1 token；金额/成本码仍按 row_projects 顺序配对
@@ -1404,6 +1534,10 @@ class SplitEngine:
                 if order_source_ok
                 else row_projects
             )
+            if reason_allocations is not None:
+                # Dollar-decorated details are allocation evidence, not new
+                # project identities. Use the original complete source tokens.
+                row_projects = display_projects = proj_raw
 
             if len(codes) <= 1 and not (
                 has_entry_amounts and len(code_raw) == len(row_projects)
@@ -1456,6 +1590,10 @@ class SplitEngine:
                 _add_leaf(shared_proj, c, amt, basis, note)
 
         # 聚合(两层): 流程行 = Σ其直接拆分科目行(叶子)。
+        if allocation_unresolved:
+            return self._unresolved_source_amount_rows(
+                record, sum(parsed_amts) if amount_blank else total
+            )
         leaves = [c for c in children if c.level == 3]
         l1.split_amount = round(sum(c.split_amount for c in leaves), 2)
         l1.split_basis = next((c.split_basis for c in leaves), "")
@@ -1779,6 +1917,8 @@ class SplitEngine:
             self.all_rows[r.row_id] = r
 
     def _mark_unknown_cost_codes(self, row: SplitRow) -> None:
+        if self._source_code_display_entries(row.cost_code, 1):
+            return
         codes = split_multi_token(row.cost_code)
         if not codes:
             return

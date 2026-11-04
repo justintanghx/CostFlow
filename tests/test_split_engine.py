@@ -62,6 +62,160 @@ def test_payment_entry_amounts_keep_empty_cost_code_positions():
                 ("01-00-0000", 10), ("", 20), (last_code, 30)]
 
 
+def test_source_code_description_pairs_are_four_amount_entries_not_eight_leaves():
+    pairs = [
+        ("09-02-0020", "Finishes - Interior Finishes - Interior Finishes Materials"),
+        ("22-05-0020", "Plumbing - Rough Plumbing - Rough Plumbing Materials"),
+        ("09-90-0020", "Finishes - Total Finish W/Touch-Up - Painting Materials"),
+        ("07-10-0020", "Thermal and Moisture Protection - Waterproofing - Waterproofing Material"),
+    ]
+    raw = "|".join(f"{code} | {description}" for code, description in pairs)
+    record = make_record(sw_project_addr="Project A", sw_cost_code=raw,
+                         flow_split_amount="8824.80|372.60|1957.79|307.42", amount="11462.61")
+    dictionary_labels = ["Interior Finishes Materials", "Rough Plumbing Materials",
+                         "Painting Materials", "Waterproofing Materials"]
+    engine = SplitEngine(ProjectIndex([]), CostCodeIndex([
+        CostCodeEntry(code=code, description=label)
+        for (code, _), label in zip(pairs, dictionary_labels, strict=True)]))
+    leaves = _leaves(engine.auto_split(record))
+    assert len(leaves) == 4
+    assert [row.row_id for row in leaves] == [f"1-L3-{i}" for i in (0, 2, 4, 6)]
+    assert [row.split_amount for row in leaves] == [8824.80, 372.60, 1957.79, 307.42]
+    assert [row.recognized_cost_code for row in leaves] == [code for code, _ in pairs]
+    assert all(row.recognized_cost_code_state == "confirmed" for row in leaves)
+    assert all("unknown_cost_code" not in row.warning_flags for row in leaves)
+    assert [row.cost_code for row in leaves] == [
+        f"{code} | {description}" for code, description in pairs]
+    assert round(sum(row.split_amount for row in leaves), 2) == 11462.61
+    assert record.get("sw_cost_code") == raw
+
+
+def test_source_code_description_pairs_keep_repeated_codes_and_zero_negative_amounts():
+    engine = SplitEngine(ProjectIndex([]), CostCodeIndex([
+        CostCodeEntry(code="01-00-0000", description="General Conditions")]))
+    record = make_record(sw_project_addr="A", sw_cost_code=(
+        "01-00-0000 | General Conditions|01-00-0000 | General Conditions|"
+        "01-00-0000 | General Conditions"), flow_split_amount="100|0|-20", amount="80")
+    leaves = _leaves(engine.auto_split(record))
+    assert len(leaves) == 3
+    assert [row.split_amount for row in leaves] == [100, 0, -20]
+    assert [row.recognized_cost_code for row in leaves] == ["01-00-0000"] * 3
+
+
+def test_source_display_pair_ids_keep_their_own_detail_position(monkeypatch):
+    from costflow.services import budget_recognition
+
+    seen = []
+    monkeypatch.setattr(budget_recognition, "recognize_split_cost_code",
+                        lambda raw, detail, index: (seen.append(detail) or ("", "", "unmatched")))
+    engine = SplitEngine(ProjectIndex([]), CostCodeIndex([
+        CostCodeEntry(code="01-00-0000", description="General Conditions")]))
+    engine.auto_split(make_record(sw_project_addr="A", sw_cost_code=(
+        "01-00-0000 | General Conditions|01-00-0000 | General Conditions"),
+        flow_split_amount="40|60", amount="100", desc_details="first item|second item"))
+    assert seen == ["first item", "second item"]
+
+
+def test_source_pair_known_normalized_code_precedes_display_text_without_rewriting_raw():
+    for raw_code in ("０１－００－００００", "001-0000"):
+        raw_entry = f"{raw_code} | Source display label"
+        record = make_record(sw_project_addr="A", sw_cost_code=f"{raw_entry}|{raw_entry}",
+                             flow_split_amount="10|20", amount="30")
+        leaves = _leaves(make_engine(["01-00-0000"]).auto_split(record))
+        assert [row.split_amount for row in leaves] == [10, 20]
+        assert all(row.cost_code == raw_entry for row in leaves)
+        assert all(row.recognized_cost_code == "01-00-0000"
+                   and row.recognized_cost_code_state == "confirmed" for row in leaves)
+
+
+def test_source_display_pairs_with_unproved_project_positions_keep_all_amounts_unassigned():
+    record = make_record(sw_project_addr="A|B|C", sw_cost_code=(
+        "01-00-0000 | General Conditions|01-00-0000 | General Conditions|"
+        "01-00-0000 | General Conditions|01-00-0000 | General Conditions"),
+        flow_split_amount="10|20|30|40", amount="100")
+    rows = make_engine(["01-00-0000"]).auto_split(record)
+    leaves = _leaves(rows)
+    assert [row.split_amount for row in leaves] == [10, 20, 30, 40]
+    assert all(row.recognized_project_id == "" and row.recognized_project_state == "ambiguous"
+               for row in leaves)
+    assert all("project_count_mismatch" in row.warning_flags for row in leaves)
+    assert all(row.recognized_cost_code == "01-00-0000" for row in leaves)
+    assert rows[0].project_name == "A | B | C"
+    assert rows[0].split_amount == 100
+    assert record.get("sw_project_addr") == "A|B|C"
+
+
+def test_source_pair_parser_does_not_discard_unknown_or_conflicting_entries():
+    for second_code, second_label in (
+        ("99-99-9999", "Unknown"),
+        ("01-00-0000", "02-00-0000"),
+    ):
+        raw = f"01-00-0000 | General Conditions|{second_code} | {second_label}"
+        record = make_record(sw_project_addr="A", sw_cost_code=raw,
+                             flow_split_amount="40|60", amount="100")
+        engine = SplitEngine(ProjectIndex([]), CostCodeIndex([
+            CostCodeEntry(code="01-00-0000", description="General Conditions"),
+            CostCodeEntry(code="02-00-0000", description="Site Construction"),
+        ]))
+        leaves = _leaves(engine.auto_split(record))
+        assert len(leaves) == 1
+        assert leaves[0].cost_code == raw
+        assert "split_amount_mapping_unresolved" in leaves[0].warning_flags
+        assert round(sum(row.split_amount for row in leaves), 2) == 100
+        assert record.get("sw_cost_code") == raw
+
+
+def test_source_pair_history_plan_preserves_manual_project_and_numeric_leaf_ids():
+    from copy import deepcopy
+    from dataclasses import asdict
+
+    import pytest
+
+    from business_api.repository import MutationRejected
+    from business_api.split_edit_inputs import source_code_display_repair_plan
+
+    record = make_record(sw_project_addr="Source project", sw_cost_code=(
+        "01-00-0000 | General Conditions|02-00-0000 | Site Construction"),
+        flow_split_amount="40|60", amount="100")
+    previous_engine = SplitEngine(ProjectIndex([]), CostCodeIndex([
+        CostCodeEntry(code="01-00-0000", description="General Conditions"),
+        CostCodeEntry(code="02-00-0000", description="Site Construction")]))
+    # Reproduce the proven historical four-row, equally allocated shape.
+    # The candidate must no longer synthesize this shape from two source amounts.
+    previous_record = make_record(**dict(record.raw, flow_split_amount="25|25|25|25"))
+    previous = previous_engine.auto_split(previous_record)
+    replacement = make_engine(["01-00-0000", "02-00-0000"]).auto_split(record)
+    persisted = [dict(asdict(row), revision=7, is_deleted=0, has_manual_contract_override=False,
+                      raw_json={"materialized_from": "flow_projection"},
+                      leaf_overrides_json={"__amount_origin_v1": "auto"} if row.level == 3 else {})
+                 for row in previous]
+    for row in persisted[1:]:
+        row.update(recognized_project_id="manual-project", recognized_project_name="Manual project",
+                   recognized_project_state="user", is_user_modified=1)
+    before = deepcopy(persisted)
+    plan = source_code_display_repair_plan(persisted, previous, replacement)
+    assert [row["row_id"] for row in plan["updates"]] == ["1-L3-0", "1-L3-2"]
+    assert [row["changes"]["split_amount"] for row in plan["updates"]] == [40, 60]
+    assert [row["row_id"] for row in plan["retirements"]] == ["1-L3-1", "1-L3-3"]
+    assert all(not any(key.startswith("recognized_project") for key in row["changes"])
+               for row in plan["updates"])
+    assert persisted == before
+    for key, value in (
+        ("leaf_overrides_json", {"__amount_origin_v1": "manual"}),
+        ("leaf_overrides_json", {}),
+        ("leaf_overrides_json", {"__amount_origin_v1": "auto", "remark": "retain"}),
+        ("recognized_project_id", "other-manual-project"),
+        ("recognized_cost_code_state", "user"),
+        ("has_manual_contract_override", True),
+        ("split_amount", 24),
+        ("raw_json", {}),
+    ):
+        conflict = deepcopy(before)
+        conflict[2][key] = value
+        with pytest.raises(MutationRejected):
+            source_code_display_repair_plan(conflict, previous, replacement)
+
+
 def test_payment_item_reason_fallback_never_borrows_parent_or_shifts_empty_positions(monkeypatch):
     from costflow.services import budget_recognition
 
@@ -247,10 +401,9 @@ class SplitEngineTest(unittest.TestCase):
         )
         self.assertEqual(rows[0].split_amount, 300.0)  # 流程行=Σ叶子
 
-    def test_multi_project_repeated_single_code_is_case_a_flat(self):
-        # 真实 bug(流程 202602270128): 3 项目共用 1 个成本码, 源里把同码按金额段重复列了
-        # 2 次(flow_split 只 2 段)。两层: 按"去重后单科目"走 Case A → 流程行 + 3 条拆分科目行
-        # (共享码), 不再每项目两行(原三层 bug 的核心)。
+    def test_multi_project_repeated_single_code_requires_amount_pairing(self):
+        # Three projects but only two explicit money entries cannot be paired.
+        # Preserve the total and source fields; do not invent three equal shares.
         record = make_record(
             sw_project_addr="940 Altschul | 2 | 4",
             sw_cost_code="08-10-0020|08-10-0020",
@@ -258,12 +411,11 @@ class SplitEngineTest(unittest.TestCase):
             amount="270.73",
         )
         rows = make_engine(["08-10-0020"]).auto_split(record)
-        self.assertEqual(rows[0].split_dim, "project")  # Case A(共享单码), 非 mismatch
-        self.assertEqual([r.level for r in rows], [1, 3, 3, 3])
-        leaves = _leaves(rows)
-        self.assertEqual(len(leaves), 3)  # 3 条拆分科目行
-        self.assertTrue(all(r.cost_code == "08-10-0020" for r in leaves))
-        self.assertEqual(rows[0].split_amount, round(sum(r.split_amount for r in leaves), 2))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].split_amount, 270.73)
+        self.assertEqual(rows[0].cost_code, record.get("sw_cost_code"))
+        self.assertEqual(rows[0].recognized_cost_code, "")
+        self.assertIn("split_amount_mapping_unresolved", rows[0].warning_flags)
 
     def test_auto_split_warns_when_cost_code_counts_do_not_match_projects(self):
         record = make_record(

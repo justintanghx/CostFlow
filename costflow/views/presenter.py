@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Set, Tuple
 
 from costflow.services.i18n import t as _ui_t
 from costflow.services.runtime_presentation import (
-    _door_only_name,
     contract_award_status_translation_key,
 )
 
@@ -777,9 +776,6 @@ def build_contract_ledger_rows(
             first.tooltips["led_recognized_vendor"] = _tooltip(
                 "grid.tooltip.vendor.user_confirmed"
             )
-        elif recognized_vendor_state == "suggested":
-            first.cell_backgrounds["led_recognized_vendor"] = ui_colors.RECOGNITION_UNMATCHED
-            first.tooltips["led_recognized_vendor"] = _tooltip("grid.tooltip.vendor.suggested")
         elif recognized_vendor_state == "empty":
             first.cell_backgrounds["led_recognized_vendor"] = ui_colors.RECOGNITION_EMPTY
             first.tooltips["led_recognized_vendor"] = _tooltip(
@@ -1570,9 +1566,6 @@ def _populate(
             grow.tooltips["recognized_project_name"] = _tooltip(
                 "grid.tooltip.project.user_confirmed"
             )
-        elif _pstate == "suggested" and not _door_only_name(sr.project_name):
-            grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_UNMATCHED
-            grow.tooltips["recognized_project_name"] = _tooltip("grid.tooltip.project.suggested")
         elif _proj_empty:
             grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_EMPTY
             grow.tooltips["recognized_project_name"] = _tooltip(
@@ -1588,8 +1581,6 @@ def _populate(
         _vname = str(_vd.get("recognized_vendor_name") or "").strip()
         _vstate = str(_vd.get("recognized_vendor_state") or "")
         _vid = str(_vd.get("recognized_vendor_id") or "").strip()
-        if not _vid and _vstate != "user":
-            _vname = ""
         if _vname:
             cells["recognized_vendor_name"] = _vname
         else:
@@ -1604,9 +1595,6 @@ def _populate(
             grow.tooltips["recognized_vendor_name"] = _tooltip(
                 "grid.tooltip.vendor.user_confirmed"
             )
-        elif _vstate == "suggested":
-            grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.RECOGNITION_UNMATCHED
-            grow.tooltips["recognized_vendor_name"] = _tooltip("grid.tooltip.vendor.suggested")
         elif _vendor_empty:
             grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.RECOGNITION_EMPTY
             grow.tooltips["recognized_vendor_name"] = _tooltip(
@@ -1729,6 +1717,14 @@ def _populate(
         grow.merge_group = f"rec-{rec.record_id}"
 
     # Per-bullet warnings ----------------------------------------------------
+    if "split_amount_mapping_unresolved" in (sr.warning_flags or []):
+        if (sr.recognized_cost_code_state not in {"user", "manual_override"}
+                or not sr.recognized_cost_code):
+            cells["recognized_cost_code"] = ""
+            grow.raw_cells["recognized_cost_code"] = ""
+        for field in ("split_amount", "recognized_cost_code"):
+            grow.cell_backgrounds[field] = COLOR_WARN
+            grow.tooltips[field] = _tooltip("grid.tooltip.split.mapping_unresolved")
     if "cost_code_count_mismatch" in (sr.warning_flags or []):
         grow.cell_backgrounds["recognized_cost_code"] = COLOR_WARN
         grow.tooltips["recognized_cost_code"] = _tooltip("grid.tooltip.split.cost_code_count_mismatch")

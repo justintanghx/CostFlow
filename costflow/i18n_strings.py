@@ -9,31 +9,10 @@ from __future__ import annotations
 
 # 视角名(常用视角栏 + 视角切换)。key 用既有 action_id 同名后缀, 便于查找。
 VIEW_NAMES: dict[str, dict[str, str]] = {
-    "grid.tooltip.vendor.suggested": {"zh": "候选供应商，尚未经人工确认；请对照原收款单位核对。", "en": "Suggested supplier; review it against the original payee before confirming."},
-    "grid.tooltip.project.suggested": {"zh": "候选项目，尚未经人工确认；请核对原项目名称和门牌号。", "en": "Suggested project; check the original project name and address before confirming."},
-    "project_review.state.source_missing": {"zh": "来源已移除，历史项已失效无需确认", "en": "Source removed; this historical entry is invalid and needs no confirmation."},
-    "project_review.state.source_changed": {"zh": "来源已变化，此旧项已失效，请按当前记录核对", "en": "Source changed; this old entry is invalid. Review the current record instead."},
-    "project_review.state.pending": {"zh": "待核对", "en": "Pending review"},
-    "project_review.title": {"zh": "API名称待核对", "en": "Review API project names"},
-    "project_review.existing": {"zh": "选择已有项目", "en": "Choose existing project"},
-    "project_review.new": {"zh": "确认为真正新增项目", "en": "Confirm a genuinely new project"},
-    "project_review.leave": {"zh": "保留待核对", "en": "Leave pending"},
-    "project_review.preview": {"zh": "预览所选决定", "en": "Preview selected decisions"},
-    "project_review.standard": {"zh": "标准来源完整名称", "en": "Full standard source name"},
-    "project_review.previous": {"zh": "原名称", "en": "Previous name"},
-    "project_review.parent": {"zh": "标准来源父项名称", "en": "Standard source parent name"},
-    "project_review.reason": {"zh": "待核原因 / 状态", "en": "Review reason / state"},
-    "project_review.candidates": {"zh": "已有候选（业务编号 | 完整名称）", "en": "Suggested existing projects (number | full name)"},
-    "project_review.decision": {"zh": "本次决定", "en": "Selected decision"},
-    "project_review.explanation": {"zh": "未选择的项目保留待核。候选不是自动确认；可在全部已有项目中查找。预览及提交时服务器会复验来源、权限和项目版本。", "en": "Unselected entries remain pending. Suggestions are not confirmations; search all existing projects. The server rechecks source, permissions and project revisions at preview and confirmation."},
-    "project_review.new_confirm": {"zh": "确定“{name}”是真正新增的项目，而不是已有项目的改名或重复项？", "en": "Confirm that “{name}” is genuinely new, rather than an existing project renamed or duplicated?"},
-    "project_review.loading": {"zh": "正在读取待核名称和现有项目…", "en": "Loading pending names and existing projects…"},
-    "project_review.empty": {"zh": "当前没有待核名称。", "en": "No project names are pending review."},
-    "project_review.saved": {"zh": "所选决定已保存；未选择项继续待核。计算和视图将按原后台任务更新，尚不代表财务已完成。", "en": "Selected decisions were saved; unselected entries remain pending. Original background jobs update calculations and views; financial completion has not been asserted."},
     "contract.allocation.choice": {"zh": "科目 {code}｜本行分配 {amount}｜合同总额减全部分配 {difference}", "en": "Code {code} | Line allocation {amount} | Contract total less all allocations {difference}"},
     "contract.allocation.unclassified": {"zh": "未分类", "en": "Unclassified"},
     "budget.diagnostics.title": {"zh": "查看预算贡献与差异", "en": "Inspect budget contributions and differences"},
-    "budget.diagnostics.summary": {"zh": "来源总额 {declared:,.2f}；明细检查值 {calculated:,.2f}；差额 {difference:+,.2f}。父项、子项和总额均保留原值，差异不自动平账。展开查看明细，双击来源跳转。", "en": "Source total {declared:,.2f}; detail check {calculated:,.2f}; difference {difference:+,.2f}. Parent, child and project values are preserved without balancing. Expand details; double-click a source to locate it."},
+    "budget.diagnostics.summary": {"zh": "来源权威总额 {declared:,.2f}；明细检查值 {calculated:,.2f}；差额 {difference:+,.2f}。父项、子项和总额均保留原值，差异不自动平账。展开查看明细，双击来源跳转。", "en": "Authoritative source total {declared:,.2f}; detail check {calculated:,.2f}; difference {difference:+,.2f}. Parent, child and project values are preserved without balancing. Expand details; double-click a source to locate it."},
     "budget.diagnostics.source": {"zh": "版本、工作表与源行", "en": "Version, sheet and source row"},
     "budget.diagnostics.amount": {"zh": "原金额", "en": "Source amount"},
     "budget.diagnostics.detail": {"zh": "子项金额 / 贡献状态", "en": "Detail amount / contribution"},
@@ -1518,10 +1497,6 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
     "status.loaded_rows_subtotal": {
         "zh": "已加载行暂计",
         "en": "Loaded rows subtotal",
-    },
-    "status.cloud.pending_write_readonly": {
-        "zh": "当前视图只读：先前写入的结果尚未确认，原请求已保留。",
-        "en": "Read-only view: a previous write result is unconfirmed. The original request is retained.",
     },
     "status.cloud.loading_snapshot": {
         "zh": "正在准备数据，优先读取本地缓存（只读）…",
@@ -4370,6 +4345,7 @@ APP_CHROME: dict[str, dict[str, str]] = {
     "grid.tooltip.split.total_mismatch": {"zh": "明细项目金额合计与流程金额不一致，请复核。", "en": "The detail-project total does not match the flow amount. Review it."},
     "grid.tooltip.split.average_assumed": {"zh": "源数据未提供各项目工天或金额，已按项目数平均分配；请确认或修改。", "en": "The source did not provide project workdays or amounts, so the amount was divided evenly. Review or edit it."},
     "grid.tooltip.split.amount_required": {"zh": "新增项目行，请填写金额。", "en": "Enter an amount for the new project row."},
+    "grid.tooltip.split.mapping_unresolved": {"zh": "明细金额缺失、无效或无法与项目/科目逐项对应。已保留流程总额，尚未分配到科目，请核对来源或手动拆分。", "en": "Detail amounts are missing, invalid, or cannot be paired with project/Cost Code entries. The flow total is retained without a Cost Code allocation. Review the source or split it manually."},
     "grid.tooltip.split.flow_total_mismatch": {"zh": "流程行拆分金额合计 {split_total} 与流程金额 {flow_amount} 不一致，请复核。", "en": "The flow split total {split_total} does not match the flow amount {flow_amount}. Review it."},
     "grid.tooltip.vendor.create": {"zh": "在此行输入新的 Vendor ID 以新增标准供应商；随后补充名称和承包范围。", "en": "Enter a new Vendor ID in this row to add a standard vendor; then complete its name and scope."},
     "grid.tooltip.metric.denominator.area": {"zh": "面积", "en": "Area"},
@@ -4730,7 +4706,6 @@ DYNAMIC_UI_TEMPLATES: dict[str, dict[str, str]] = {
     "scope_file.open_failed.message": {"zh": "无法打开文件:\n{error}", "en": "Unable to open the file:\n{error}"},
     "search.no_matches": {"zh": "没有找到匹配内容。", "en": "No matching content was found."},
     "status.cloud.not_refreshed": {"zh": "尚未刷新云端数据", "en": "Cloud data has not been refreshed"},
-    "status.cloud.current_view_verified": {"zh": "当前视图的云端数据已核验", "en": "Cloud data for the current view is verified"},
     "status.download.manual_link_sent": {"zh": "已手动发送下载链接，程序继续操作", "en": "Download link sent manually; CostFlow is continuing"},
     "status.source.timestamp_unavailable": {"zh": "暂时无法获取服务器刷新时间，保留上次成功记录", "en": "Server refresh time unavailable; last successful time retained"},
     "status.source.conflict": {"zh": "存在来源冲突", "en": "Source conflicts retained"},
@@ -5787,4 +5762,3 @@ def install() -> None:
 
 
 install()
-

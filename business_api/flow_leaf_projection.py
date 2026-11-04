@@ -122,6 +122,8 @@ _PACKED_MANUAL_ROW_FIELDS = (
     "is_user_modified",
     "is_deleted",
     "leaf_overrides_json",
+    "raw_json",
+    "has_manual_contract_override",
 )
 PackedManualProjectionRow = tuple[Any, ...]
 
@@ -1728,7 +1730,11 @@ async def _project_authority_rows(cur: Any) -> list[dict[str, Any]]:
         order by coalesce(nullif(project_number,''),project_id),project_name""",
         (ORG_ID,),
     )
-    return [dict(row) for row in await cur.fetchall()]
+    rows = [dict(row) for row in await cur.fetchall()]
+    from .legacy_project_owners import effective_master_rows, load_source_owners
+
+    owners = await load_source_owners(cur, org_id=ORG_ID)
+    return effective_master_rows(rows, owners)
 
 
 def _project_authority_from_rows(
@@ -1940,6 +1946,47 @@ def _contract_index_from_rows(
     )
 
 
+def project_source_alias_owners(rows: list[dict[str, Any]], *, ambiguous_aliases: set[str] | None = None) -> dict[str, str]:
+    """Validate source aliases against current internal UIDs, without matching IDs or numbers."""
+    canonical_owners: dict[str, set[str]] = {}
+    for row in rows:
+        key = _text(row.get("project_name")).casefold()
+        uid = _text(row.get("project_id"))
+        if key and uid:
+            canonical_owners.setdefault(key, set()).add(uid)
+    aliases: dict[str, str] = {}
+    for row in rows:
+        raw = _json_dict(row.get("raw_json"))
+        if "_api_name_aliases" not in raw:
+            continue
+        values = raw["_api_name_aliases"]
+        uid = _text(row.get("project_id"))
+        canonical = _text(row.get("project_name")).casefold()
+        if not isinstance(values, list) or not uid:
+            raise ValueError("project_source_aliases_invalid")
+        for value in values:
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError("project_source_aliases_invalid")
+            alias = value.strip().casefold()
+            # Current names keep the original name index's ambiguity semantics.
+            if alias == canonical:
+                continue
+            # These old child captions have no address authority on their own.
+            # Keep their historical alias metadata, but do not assign an
+            # unqualified LOT/HORIZONTAL token to either parent's child.
+            import re
+            if re.fullmatch(r"(?:horizontal|lot\s*[0-9]+)", alias):
+                if ambiguous_aliases is not None:
+                    ambiguous_aliases.add(alias)
+                continue
+            if canonical_owners.get(alias, set()) - {uid}:
+                raise ValueError("project_source_alias_conflict")
+            if alias in aliases and aliases[alias] != uid:
+                raise ValueError("project_source_alias_conflict")
+            aliases[alias] = uid
+    return aliases
+
+
 def _projection_engine_from_rows(
     *,
     project_rows: list[dict[str, Any]],
@@ -1950,7 +1997,19 @@ def _projection_engine_from_rows(
     project_index, _project_identities = _project_recognition_authority_from_rows(project_rows)
     cost_code_index = _cost_code_index_from_rows(cost_code_rows)
     vendor_resolver = _vendor_resolver_from_rows(vendor_rows)
-    engine = SplitEngine(project_index, cost_code_index)
+    compatibility_ids = {
+        identity["project_id"]: compatibility_id
+        for compatibility_id, identity in _project_identities.items()
+    }
+    ambiguous_aliases: set[str] = set()
+    project_aliases = {
+        alias: compatibility_ids[uid]
+        for alias, uid in project_source_alias_owners(
+            project_rows, ambiguous_aliases=ambiguous_aliases).items()
+    }
+    engine = SplitEngine(
+        project_index, cost_code_index, project_aliases=project_aliases,
+        project_alias_conflicts=ambiguous_aliases)
     engine.set_contract_index(
         _contract_index_from_rows(
             rows=contract_rows,
@@ -2141,8 +2200,12 @@ def _manual_projection_rows(
     output_revision: int,
 ) -> list[FlowLeafProjectionRow]:
     from .manual_source_amounts import amount_origin
+    from .single_pair_projection_guard import quarantine_single_pair_source
 
     retained_rows = [_unpack_manual_projection_row(packed) for packed in manual_rows]
+    guarded_rows = quarantine_single_pair_source(source, retained_rows)
+    if guarded_rows is not None:
+        retained_rows = guarded_rows
     unpacked_rows = [row for row in retained_rows if not _int(row.get("is_deleted"))]
     # Deleting the last child leaves an empty group, not a resurrected expense.
     # Tombstones retain the parent relationship needed to preserve that meaning.
@@ -2242,7 +2305,7 @@ def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProject
         "user",
         "manual_override",
     }
-    cost_code_is_manual = manual.recognized_cost_code_state == "user"
+    cost_code_is_manual = manual.recognized_cost_code_state in {"user", "manual_override"}
     return replace(
         manual,
         split_amount=effective_amount(automatic.split_amount, manual.split_amount, manual.amount_origin)
@@ -2292,6 +2355,12 @@ def _merge_manual_projection_rows(
     tree.  That topology must be preserved, but it must not freeze stale
     recognition on the unchanged automatic siblings in the same record.
     """
+    from .single_pair_projection_guard import quarantined_single_pair_projection
+
+    guarded_rows = quarantined_single_pair_projection(manual_rows)
+    if guarded_rows is not None:
+        return guarded_rows
+
     # An explicitly removed automatic row must not return during recognition
     # refresh. Use retained manual parentage before finding descendants: a row
     # moved out of the deleted subtree must survive. Automatic parentage fills
@@ -2312,6 +2381,23 @@ def _merge_manual_projection_rows(
     manual_rows = [row for row in manual_rows if row.row_id not in blocked]
     manual_ids = {row.row_id for row in manual_rows}
     automatic_ids = {row.row_id for row in automatic_rows}
+    extra_manual_leaves = [row for row in manual_rows if row.is_leaf and row.row_id not in automatic_ids]
+    automatic_leaves = [row for row in automatic_rows if row.is_leaf]
+    if extra_manual_leaves and automatic_leaves:
+        from costflow.services.cost_code_utils import explicit_cost_code
+
+        pairs = [row.cost_code.split("|") for row in automatic_leaves]
+        if all(len(parts) == 2 and explicit_cost_code(parts[0]) for parts in pairs):
+            labels = {parts[1].strip() for parts in pairs}
+            if (any(row.cost_code.strip() in labels for row in extra_manual_leaves)
+                    or any("project_count_mismatch" in row.warning_flags for row in automatic_leaves)):
+                # New pair parsing cannot refresh only the numeric half of
+                # an old persisted tree: that would add corrected money to
+                # the retained display-token expenses. Keep all old inputs
+                # until the guarded structural correction is committed.
+                return sorted((replace(row, warning_flags=tuple(dict.fromkeys((
+                    *row.warning_flags, "source_code_pair_review_required", "amount_needs_user"))))
+                    for row in manual_rows), key=lambda row: (row.sort_order, row.row_id))
     if any(row.level not in {0, 1, 2, 3} for row in manual_rows):
         return manual_rows
     automatic_by_id = {row.row_id: row for row in automatic_rows}

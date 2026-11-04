@@ -72,12 +72,23 @@ async def claim_flow_job(
     return dict(row) if row else None
 
 
-async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjectionResult:
+async def rebuild_flow_projection(cur: Any, job: dict[str, Any], *, leaf_builder=None) -> FlowProjectionResult:
     """Persist recognized flow detail and project rollups in one transaction."""
+    if (job.get("request_scope") or {}).get("single_pair_restore") is not None:
+        from .single_pair_restore_runtime import single_pair_restore_builder_matches
+        if not single_pair_restore_builder_matches(leaf_builder, job):
+            raise ValueError("single_pair_restore_requires_pinned_leaf_builder")
     guard = await lock_projection_scope(cur, job)
+    from .automatic_projection_repair import validate_worker_repair
+
+    await validate_worker_repair(cur, job)
     exact_write_projects = projection_write_projects(job)
     source_key = str(job.get("source_key") or "").strip()
     source_records = source_record_scope(job)
+    if (job.get("request_scope") or {}).get("project_name_refresh") is not None:
+        if leaf_builder is not None:
+            raise ValueError("project_name_refresh_builder_conflict")
+        return await _refresh_project_names(cur, job, guard)
     financial_before = None
     await checkpoint_job(job, stage="flow_projection_prepare", current=0, total=3)
     if source_records == ():
@@ -149,12 +160,13 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
     if source_records is not None:
         source_keys = [item[0] for item in source_records]
         record_keys = [item[1] for item in source_records]
-    leaf_rows = await rebuild_flow_leaf_projection(
+    leaf_rows = await (leaf_builder or rebuild_flow_leaf_projection)(
         cur,
         source_key=source_key,
         output_revision=output_revision,
         job=job,
     )
+    await validate_worker_repair(cur, job, after=True)
     if source_records is not None and exact_write_projects is None:
         await cur.execute(
             """with scoped(source_key,record_key) as (
@@ -230,6 +242,126 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
         # This input delta is not yet final vendor/contract output scope.
         job["_financial_leaf_input_difference"] = difference
     return FlowProjectionResult(output_revision, detail_rows, rollup_rows, leaf_rows, empty_sources)
+
+
+async def _refresh_project_names(cur, job, guard) -> FlowProjectionResult:
+    """Publish current UID labels without recognizing or editing source facts.
+
+    This is not a source rebuild. Existing source-batch coverage, manual edits,
+    fingerprints and pending input jobs remain authoritative for the original
+    financial-readiness checks. No empty-source coverage is manufactured here.
+    """
+    if (not isinstance(guard, ScopeGuard) or not guard.scope.global_write
+            or guard.scope.org_id != "local"
+            or job.get("job_type") != "rebuild_project_resolution"
+            or job.get("source_key") or job.get("source_batch_id")
+            or job.get("project_ids") or source_record_scope(job) is not None
+            or (job.get("request_scope") or {}).get("project_name_refresh") is not True
+            or (job.get("source_detail") != "api_dependency_batch" and not str(job.get("source_detail") or "").startswith("lark-project-json:"))):
+        raise ValueError("project_name_refresh_scope_invalid")
+    # Request flags alone never authorize a different compute operation. Bind
+    # this mode to the original directory publisher's persisted mutation.
+    if job.get("source_detail") == "api_dependency_batch":
+        await cur.execute(
+            "select payload from business_mutations where operation_id=%s "
+            "and audit_id=%s and entity_type='api_dependency_batch' "
+            "and entity_id=%s and operation='import'",
+            (str(job.get("operation_id") or ""),str(job.get("audit_id") or ""),
+             str(job.get("operation_id") or "")))
+    else:
+        await cur.execute(
+            "select payload from business_mutations where operation_id=%s "
+            "and audit_id=%s and operation='import' "
+            "and entity_type='project_master' and entity_id='project_master' and exists("
+            "select 1 from file_import_runs run where run.org_id=%s "
+            "and run.import_type='project_master' and run.status='succeeded' "
+            "and run.parsed_state->>'source_kind'='project_directory_json' "
+            "and run.result->>'audit_id'=business_mutations.audit_id "
+            "and run.result->>'operation_id'=business_mutations.operation_id "
+            "and run.result->'queued_jobs' @> %s::jsonb)",
+            (str(job.get("operation_id") or ""),str(job.get("audit_id") or ""),
+             guard.scope.org_id,json.dumps([{"job_id":str(job.get("job_id") or "")}])))
+    saved = await cur.fetchone()
+    payload = (saved or {}).get("payload") or {}
+    if (not isinstance(payload, dict)
+            or payload.get("changed_types") != ["project_master"]
+            or payload.get("project_name_refresh") is not True):
+        raise ValueError("project_name_refresh_origin_invalid")
+    await lock_running_flow_job(cur, job)
+    await validate_projection_scope(cur, guard)
+    from .compute_projection_jobs import _coalesced_dependency_sql
+
+    # A failed/exhausted manual or source rebuild is still an unconsumed
+    # input. A new label generation must not make it look current. Unlike the
+    # ordinary runnable-job predicate this includes terminal failures; only a
+    # transaction-coalesced job with its original successful replacement is
+    # known to have been consumed. Do not infer recovery from timestamps.
+    await cur.execute(
+        "select exists(select 1 from business_compute_jobs pending "
+        "where pending.job_id<>%s and pending.job_type in "
+        "('fingerprint_source_rows','rebuild_split_rows','rebuild_project_resolution') "
+        "and pending.status not in ('succeeded','done') "
+        "and exists(select 1 from business_mutations input_write "
+        "where input_write.audit_id=pending.audit_id "
+        "and input_write.operation_id=pending.operation_id "
+        "and (input_write.entity_type in "
+        "('source_rows','split_row','split_tree','cell_state','contract_row_override',"
+        "'flow_amount_override','project_mapping','contract_vendor_resolution_override',"
+        "'project_master') "
+        "and not (input_write.entity_type='project_master' "
+        "and input_write.payload->'changed_types'='[\"project_master\"]'::jsonb "
+        "and input_write.payload->>'project_name_refresh'='true' "
+        "and exists(select 1 from file_import_runs native_run "
+        "where native_run.org_id='local' and native_run.import_type='project_master' "
+        "and native_run.status='succeeded' "
+        "and native_run.parsed_state->>'source_kind'='project_directory_json' "
+        "and native_run.result->>'audit_id'=input_write.audit_id "
+        "and native_run.result->>'operation_id'=input_write.operation_id "
+        "and native_run.result->'queued_jobs' @> jsonb_build_array("
+        "jsonb_build_object('job_id',pending.job_id)))) "
+        "or (input_write.entity_type='api_dependency_batch' "
+        "and input_write.payload->'changed_types' ? 'source_rows'))) "
+        f"and not {_coalesced_dependency_sql(require_success=True, dependency_alias='pending')}) "
+        "as unconsumed_inputs", (str(job.get("job_id") or ""),))
+    pending = await cur.fetchone()
+    if pending is None or pending.get("unconsumed_inputs") is not False:
+        raise RuntimeError("project name refresh has unconsumed FLOW inputs")
+    await cur.execute("select revision from business_projection_revisions where projection_key='flow'")
+    previous = int((await cur.fetchone() or {}).get("revision") or 0)
+    await cur.execute("select output_revision from business_flow_projection_outputs where output_revision=%s",
+                      (previous,))
+    if previous <= 0 or await cur.fetchone() is None:
+        raise RuntimeError("project name refresh requires an existing FLOW output")
+    output_revision = await _next_flow_revision(cur)
+    # Keep every other column byte-for-byte: UID/state, source lineage, row
+    # identity/topology, cost code, split amount and manual overrides. Missing
+    # or deleted master IDs retain their previous label and attribution.
+    await cur.execute(
+        """update business_flow_projection_leaf_rows leaf
+        set recognized_project_name=project.project_name
+        from cloud_project_master project
+        where leaf.org_id=%s and project.org_id=leaf.org_id
+          and project.project_id=leaf.recognized_project_id
+          and coalesce(project.is_deleted,0)=0
+          and nullif(btrim(project.project_name),'') is not null
+          and leaf.recognized_project_name is distinct from project.project_name""",
+        (guard.scope.org_id,))
+    await cur.execute(
+        "update business_flow_projection_leaf_rows set output_revision=%s where org_id=%s",
+        (output_revision, guard.scope.org_id))
+    await cur.execute(
+        """select count(*) as leaf_rows,
+          count(distinct (source_key,record_key)) as detail_rows,
+          count(distinct (source_key,recognized_project_id)) filter(where is_leaf=true) as rollup_rows
+        from business_flow_projection_leaf_rows where org_id=%s""", (guard.scope.org_id,))
+    counts = dict(await cur.fetchone() or {})
+    result = FlowProjectionResult(output_revision, int(counts.get("detail_rows") or 0),
+                                  int(counts.get("rollup_rows") or 0), int(counts.get("leaf_rows") or 0))
+    await validate_projection_scope(cur, guard)
+    await _publish_flow_output(cur, output_revision=output_revision, source_key="",
+        source_batch_id="", detail_rows=result.detail_rows, rollup_rows=result.rollup_rows,
+        leaf_rows=result.leaf_rows)
+    return result
 
 
 async def _publish_flow_output(cur, *, output_revision, source_key, source_batch_id,

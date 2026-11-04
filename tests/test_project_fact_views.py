@@ -1204,6 +1204,52 @@ def test_unknown_cost_leaf_groups_once_before_presenting_financial_facts():
     assert scope["flows"][0] == original
 
 
+@pytest.mark.parametrize(("state", "authority", "expected"), [
+    ("unmatched", "", ""),
+    ("confirmed", "01-10-0010", ""),
+    ("user", "", ""),
+    ("manual_override", "", ""),
+    ("user", "01-10-0010", "01-10-0010"),
+    ("manual_override", "01-10-0010", "01-10-0010"),
+])
+def test_cost_code_builder_keeps_unresolved_and_manual_authority_through_normalization(state, authority, expected):
+    from costflow.services.project_fact_views import _build_cost_code_rows
+    from costflow.services.runtime_presentation import normalize_runtime_presentation_row
+    from tests.test_contract_financial_rollup import _flow, _load
+
+    scope, _ = _fixture()
+    raw_code = "01-10-0010 | 02-10-0010"
+    original = dict(scope["flows"][0])
+    original.update(cost_code=authority, recognized_cost_code=authority,
+                    recognized_cost_code_state=state, flow_cost_code=raw_code,
+                    flow_cost_code_description="", recognized_cost_code_description="",
+                    split_amount=100, flow_amount=100,
+                    warning_flags=["split_amount_mapping_unresolved"])
+    scope["flows"] = [original]
+    facts = _load(flows=[_flow(100, code=authority)])
+    scope["facts"] = {row["cost_code"]: row for row in facts.cost_codes}
+    scope["entries"] = {code: {"code": code, "level": level, "description": "Scope"}
+                        for code, level in (("01-00-0000", 1), ("01-10-0000", 2),
+                                            ("01-10-0010", 3))}
+    scope["cost_code_rows"] = list(scope["entries"].values())
+    before = deepcopy(scope)
+    details = [row for row in _build_cost_code_rows(scope) if not row["values"]["is_group"]]
+    assert len(details) == 1
+    detail = details[0]
+    values = detail["values"]
+    assert values["warning_flags"] == ["split_amount_mapping_unresolved"]
+    assert values["recognized_cost_code_state"] == state
+    _, shown = normalize_runtime_presentation_row(
+        "cost_code", row_key=detail["row_key"], raw=values, values=values,
+    )
+    assert shown["recognized_cost_code"] == expected
+    assert shown["recognized_cost_code_key"] == authority
+    assert shown["flow_cost_code"] == raw_code
+    assert shown["sw_cost_code"] == raw_code
+    assert float(shown["split_amount"]) == 100
+    assert scope == before
+
+
 @pytest.mark.parametrize("canonical", [False, True])
 def test_project_fact_byte_decode_keeps_full_validation_and_legacy_hash_fallback(monkeypatch, canonical):
     import hashlib

@@ -21,6 +21,7 @@ All return one entry per project token (in the order the user gave).
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -620,6 +621,113 @@ def _positional_amounts(
     return None
 
 
+_RE_EXPLICIT_MONEY = re.compile(
+    r"(?P<before>[+-]?)\s*\$\s*(?P<after>[+-]?)"
+    r"(?P<number>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)\s*"
+)
+_RE_EXPLICIT_RATE = re.compile(
+    r"\$\s*[+-]?\s*[\d,.]+\s*(?:/\s*(?:hours?|hrs?|h|days?|d)\b"
+    r"|per\s+(?:hours?|days?)\b"
+    r"|[xX*×]\s*[\d,.]+\s*(?:days?|hours?|hrs?)\b)",
+    re.IGNORECASE,
+)
+NOTE_AMOUNT_MAPPING_UNRESOLVED = "split_amount_mapping_unresolved"
+
+
+def reason_project_amounts(
+    reason: str, details: str, project_tokens: Sequence[str], total_amount: float,
+) -> list[AmountSplit] | None:
+    """Resolve explicit reason allocations without a positional fallback.
+
+    None means no anchored non-rate money evidence. An unresolved note means
+    evidence exists but its ownership, completeness or total is unproved.
+    Only a standalone project label and signed, cent-exact dollar amount per
+    pipe/newline fragment is accepted. This deliberately leaves the existing
+    salary/time parsers and the older details-only parser unchanged.
+    """
+    unique = list(dict.fromkeys(project_tokens))
+    aliases = {p: _project_alias_tuple(p) for p in unique}
+
+    def fragments(text):
+        return [part.strip() for part in re.split(r"[|\r\n]", text or "") if part.strip()]
+
+    def anchored(part):
+        # Money may precede the project. Even unsupported layouts must block
+        # position guessing; mask money digits so $940 is not project 940.
+        labels = re.sub(r"[+-]?\s*\$\s*[+-]?\s*[\d,.]+", " ", part)
+        return any(_project_alias_boundary_pattern(alias).search(labels)
+                   for values in aliases.values() for alias in values)
+
+    def rate_only(part):
+        return part.count("$") == 1 and _RE_EXPLICIT_RATE.search(part)
+
+    reason_parts = fragments(reason)
+    if not any("$" in part and anchored(part) and not rate_only(part)
+               for part in reason_parts):
+        return None
+
+    def unresolved():
+        return [AmountSplit(p, 0.0, "", NOTE_AMOUNT_MAPPING_UNRESOLVED)
+                for p in project_tokens]
+
+    def parse(parts):
+        result = {p: [] for p in unique}
+        for part in parts:
+            if "$" not in part:
+                continue
+            if part.count("$") != 1 or _RE_EXPLICIT_RATE.search(part):
+                return None
+            marker = part.index("$")
+            start = marker
+            # A sign belongs to the amount, never to the project label.
+            prefix = part[:start].rstrip()
+            if prefix.endswith(("-", "+")):
+                start = len(prefix) - 1
+            money = _RE_EXPLICIT_MONEY.fullmatch(part[start:])
+            if not money or (money["before"] and money["after"]):
+                return None
+            label = part[:start].strip().rstrip(":").strip().casefold()
+            owners = [p for p, values in aliases.items()
+                      if label in {alias.casefold() for alias in values}]
+            if len(owners) != 1:
+                return None
+            value = Decimal(money["number"].replace(",", ""))
+            if (money["before"] or money["after"]) == "-":
+                value = -value
+            if not math.isfinite(float(value)):
+                return None
+            result[owners[0]].append(value)
+        return result if all(result.values()) else None
+
+    allocations = parse(reason_parts)
+    if allocations is None:
+        return unresolved()
+    if "$" in (details or ""):
+        other = parse(fragments(details))
+        # Compare facts by project and value, never the extraction order.
+        if other is None or any(sorted(other[p]) != sorted(allocations[p]) for p in unique):
+            return unresolved()
+    try:
+        total = Decimal(str(total_amount))
+        allocated = sum((sum(values, Decimal()) for values in allocations.values()), Decimal())
+        if not total.is_finite() or total != allocated:
+            return unresolved()
+    except (ValueError, ArithmeticError):
+        return unresolved()
+
+    counts = {p: project_tokens.count(p) for p in unique}
+    if any(counts[p] > 1 and counts[p] != len(allocations[p]) for p in unique):
+        return unresolved()
+    positions = {p: 0 for p in unique}
+    result = []
+    for project in project_tokens:
+        values = allocations[project]
+        amount = sum(values, Decimal()) if counts[project] == 1 else values[positions[project]]
+        positions[project] += 1
+        result.append(AmountSplit(project, float(amount), BASIS_CALC))
+    return result
+
+
 def classify_and_split(
     reason: str,
     details: str,
@@ -647,6 +755,13 @@ def classify_and_split(
         project_text: ``流程描述PROJECT`` (app【归属】列) — often carries the
             percentage breakdown; see [[data-model-columns]].
     """
+    # The explicit reason path must run before any by-position heuristic and
+    # must see the real zero total (not a dollar amount borrowed from reason).
+    reason_explicit = (reason_project_amounts(reason, details, project_tokens, total_amount)
+                       if not str(sw_split_amount or "").strip() else None)
+    if reason_explicit is not None:
+        return reason_explicit
+
     n = max(1, len(project_tokens))
     total = float(total_amount or 0.0) or _parse_total(reason) or _parse_total(details)
 

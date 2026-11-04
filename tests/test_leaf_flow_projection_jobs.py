@@ -102,6 +102,7 @@ class _Cursor:
         mature_roots: list[dict[str, Any]] | None = None,
         vendors: list[dict[str, Any]] | None = None,
         contracts: list[dict[str, Any]] | None = None,
+        source_owners: list[dict[str, Any]] | None = None,
     ) -> None:
         self.sources = sources
         self.projects = projects
@@ -111,6 +112,7 @@ class _Cursor:
         self.mature_roots = list(mature_roots or [])
         self.vendors = list(vendors or [])
         self.contracts = list(contracts or [])
+        self.source_owners = list(source_owners or [])
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
         self.current_sql = ""
         self.rowcount = 1
@@ -148,6 +150,8 @@ class _Cursor:
             return self.sources
         if "from cloud_project_master" in normalized:
             return self.projects
+        if "from business_project_source_owners" in normalized:
+            return self.source_owners
         if "from cloud_cost_code_dict" in normalized:
             return self.cost_codes
         if "from cloud_vendor_master" in normalized:
