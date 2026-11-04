@@ -63,6 +63,12 @@ other fields retain the original queue and independent revision checks, and
 failed leaf inputs remain available through the original retry path.
 The retained Gate and signed build/install qualification remain separate.
 
+The 2.4.14 candidate restores conservative name matching and confidence hints.
+Unconfirmed supplier candidates do not become effective owner IDs; imports keep
+their retained identity index and manual ownership remains authoritative. The
+policy-only recovery candidate is version-bound; isolated evidence does not
+establish production deployment or installed-client acceptance.
+
 The staged, disabled-by-default international Lark sign-in contract is documented
 in [LARK_LOGIN.md](LARK_LOGIN.md). It separates verified employee identity from
 department business authorization, preserves password login and existing session
