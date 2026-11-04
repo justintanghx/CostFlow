@@ -34,7 +34,7 @@ Table of contents
 ---
 ## 0.5 AI and contributor onboarding
 
-The 2.4.16 manual-import candidate sends filenames in an ASCII-safe UTF-8
+The 2.4.16 candidate sends manual-import filenames in an ASCII-safe UTF-8
 percent-encoded header with an explicit `percent-utf-8` encoding marker. The
 server decodes marked names and preserves unmarked legacy filenames; unsupported
 encodings and malformed encoded names are rejected before reading the body.

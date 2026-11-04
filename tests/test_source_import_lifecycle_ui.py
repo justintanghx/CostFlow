@@ -1769,4 +1769,6 @@ def test_httpx_raw_transport_streams_the_original_iterable(monkeypatch) -> None:
     )
     assert seen["content"] is chunks
     assert seen["body"] == [b"ab", b"cd"]
-    assert seen["client_kwargs"] == {"verify": "pinned-ca", "timeout": 7.5}
+    assert seen["client_kwargs"] == {
+        "verify": "pinned-ca", "timeout": 7.5, "trust_env": False,
+    }
