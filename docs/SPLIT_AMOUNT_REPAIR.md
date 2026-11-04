@@ -135,3 +135,10 @@ fixture; no additional production schema migration is introduced. Workflow
 display changes explain unresolved amounts and suppress guessed code aliases on
 the current image baseline, preserving the separate standard-name release's
 ownership.
+
+Keep the published client source as the canonical presentation baseline. If the
+server still uses an earlier presentation implementation, prepare its narrow
+amount backport against that exact immutable image and record the source/file
+hashes separately. Do not replace canonical client files with older server
+copies. Retain intervening server changes outside the reviewed overlay, and
+verify the built image before a coordinated production write window.
