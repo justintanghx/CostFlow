@@ -82,7 +82,11 @@ class PersonalEditHistory(QObject):
     def blocks_new_edits(self):
         return self.blocks_command(None)
 
-    def blocks_command(self, command):
+    def blocks_project_scope(self, project_ids):
+        """Fence unknown project writes only where the verified read scope overlaps."""
+        return self.blocks_command(None, project_ids=frozenset(project_ids))
+
+    def blocks_command(self, command, *, project_ids=None):
         """Keep history moves ordered without making old forward uncertainty a global edit lock."""
         self.block_reason = None
         scope = self._scope()
@@ -98,6 +102,27 @@ class PersonalEditHistory(QObject):
             self.block_reason = {"message_key": "undo_history.load_failed", "code": "pending_store_unavailable"}
             return True
         pending = tuple(request for request in requests if not self._owns_active_forward_edit(request))
+        if project_ids:
+            from costflow.services.pending_edit import edit_commands
+
+            def affects_scope(request):
+                if request.get("kind") not in FORWARD_EDIT_KINDS:
+                    return True
+                try:
+                    commands = edit_commands(request)
+                except (TypeError, ValueError):
+                    return True
+                for item in commands:
+                    if item.entity_type not in {"cost_code_override", "project_profile"}:
+                        return True
+                    project = item.payload.get("project_id")
+                    if not project and item.entity_type == "project_profile":
+                        project = item.entity_id
+                    if not isinstance(project, str) or not project or project in project_ids:
+                        return True
+                return False
+
+            pending = tuple(request for request in pending if affects_scope(request))
         if pending:
             self.pending = pending[0]
             self.request_refresh()

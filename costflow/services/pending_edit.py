@@ -96,7 +96,7 @@ def submit_pending_edit(runtime, request, store, identity):
                    else submit(commands, expected_user_id=identity[1]))
     except Exception as error:
         if getattr(error, "status_code", None) in DEFINITIVE_REJECTION_STATUSES:
-            store.clear(identity, request)
+            store.reject(identity, request, error)
         raise
     store.clear(identity, request)
     return results

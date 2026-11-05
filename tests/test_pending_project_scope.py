@@ -1,0 +1,105 @@
+"""Unknown writes keep their original project fence without locking other projects."""
+
+from types import MethodType
+
+import pytest
+
+from costflow.app.controllers.cloud_authority import (
+    CloudAuthorityMixin,
+    _project_owner_history_pending,
+)
+from costflow.services.cloud_runtime import MutationCommand
+from costflow.services.pending_edit import pending_edit_request
+from costflow.views.grid_columns import ViewMode
+from tests.test_personal_edit_history_ui import HistoryServer, _window
+
+
+def _pending(project="project-a"):
+    return pending_edit_request((MutationCommand(
+        operation="upsert", entity_type="cost_code_override", entity_id=f"{project}:01-01-0001:unincurred",
+        field_key="subject_unincurred_dynamic_cost", expected_revision="0", revision_scope="row",
+        payload={"project_id": project, "cost_code": "01-01-0001", "cost_code_level": 3,
+                 "field_key": "unincurred", "new_value": "0"},
+        idempotency_key="original-unknown", client_mutation_id="original-unknown",
+    ),))
+
+
+def _setup(qtbot, tmp_path, monkeypatch, request):
+    window, history = _window(qtbot, tmp_path, HistoryServer())
+    window._v2_undo_stack = history
+    window._v2_cloud_project_owner_context = ("alice", "org", 1)
+    window._v2_cloud_project_owner_aliases = {"legacy-a": "project-a"}
+    window._v2_cloud_project_owner_binding = "new-binding"
+    window._v2_cloud_active_owner_binding = "old-binding"
+    window._v2_cloud_project_id = "project-b"
+    window._v2_discard_authoritative_candidate = lambda mode: None
+    window._v2_resume_project_owner_scope = lambda: None
+    window._v2_follow_project_owner_scope = MethodType(CloudAuthorityMixin._v2_follow_project_owner_scope, window)
+    history.store.claim(("org", "alice"), request)
+    monkeypatch.setattr(history, "request_refresh", lambda: None)
+    return window, history
+
+
+def test_unknown_project_does_not_fence_unrelated_project_or_rebind_original(qtbot, tmp_path, monkeypatch):
+    request = _pending()
+    window, history = _setup(qtbot, tmp_path, monkeypatch, request)
+    original = history.store.path.read_bytes()
+    assert window._v2_follow_project_owner_scope(ViewMode.COST_CODE) is False
+    assert not window._v2_cloud_project_owner_waiting_history
+    assert window._v2_cloud_active_owner_binding == "new-binding"
+    assert history.store.read_all(("org", "alice")) == (request,)
+    assert history.store.path.read_bytes() == original
+    # Returning to the affected project stays protected even though the other
+    # project has already accepted the new verified directory binding.
+    window._v2_cloud_project_id = "project-a"
+    assert window._v2_follow_project_owner_scope(ViewMode.COST_CODE) is False
+    assert _project_owner_history_pending(window)
+    window._v2_cloud_project_id = "legacy-a"
+    assert window._v2_follow_project_owner_scope(ViewMode.COST_CODE) is True
+    assert window._v2_cloud_project_id == "legacy-a"
+    assert history.store.read_all(("org", "alice")) == (request,)
+
+
+@pytest.mark.parametrize("project,selected", [("__org__", ()), ("__org__", ("project-a", "project-b"))])
+def test_scope_containing_unknown_project_remains_protected(qtbot, tmp_path, monkeypatch, project, selected):
+    window, history = _setup(qtbot, tmp_path, monkeypatch, _pending())
+    window._v2_cloud_project_id = project
+    window._v2_cloud_selected_project_ids = selected
+    assert window._v2_follow_project_owner_scope(ViewMode.COST_CODE) is False
+    assert _project_owner_history_pending(window)
+    assert window._v2_cloud_active_owner_binding == "old-binding"
+
+
+@pytest.mark.parametrize("project,selected", [
+    ("project-a", ()),
+    ("__org__", ("project-a", "project-b")),
+])
+def test_canonical_scope_keeps_unknown_request_under_verified_legacy_alias_fenced(
+    qtbot, tmp_path, monkeypatch, project, selected,
+):
+    request = _pending("legacy-a")
+    window, history = _setup(qtbot, tmp_path, monkeypatch, request)
+    window._v2_cloud_project_id = project
+    window._v2_cloud_selected_project_ids = selected
+    original = history.store.path.read_bytes()
+
+    window._v2_follow_project_owner_scope(ViewMode.COST_CODE)
+
+    assert _project_owner_history_pending(window)
+    assert window._v2_cloud_active_owner_binding == "old-binding"
+    assert history.store.read_all(("org", "alice")) == (request,)
+    assert history.store.path.read_bytes() == original
+
+
+@pytest.mark.parametrize("kind", ["history", "unscoped", "store_failure"])
+def test_unprovable_or_history_scope_cannot_unlock_another_project(qtbot, tmp_path, monkeypatch, kind):
+    request = _pending("") if kind == "unscoped" else _pending()
+    if kind == "history":
+        request = {"direction": "undo", "target_action_id": "action", "expected_revision": 1,
+                   "idempotency_key": "history-unknown"}
+    window, history = _setup(qtbot, tmp_path, monkeypatch, request)
+    if kind == "store_failure":
+        monkeypatch.setattr(history.store, "read_all", lambda identity: (_ for _ in ()).throw(OSError("unreadable")))
+    window._v2_follow_project_owner_scope(ViewMode.COST_CODE)
+    assert window._v2_cloud_project_owner_waiting_history
+    assert window._v2_cloud_active_owner_binding == "old-binding"

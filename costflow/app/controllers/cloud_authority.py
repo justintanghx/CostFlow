@@ -2061,7 +2061,19 @@ class CloudAuthorityMixin:
                    or metrics_target != metrics)
         binding = self.__dict__.get("_v2_cloud_project_owner_binding") or ""
         binding_changed = self.__dict__.get("_v2_cloud_active_owner_binding", "") != binding
-        if not changed and not binding_changed:
+        history = self.__dict__.get("_v2_undo_stack")
+        history_gate = getattr(history, "blocks_project_scope", None)
+        projects = () if current in {"", "__org__"} and not selected else (
+            set(selected) | set(selected_target) if current == "__org__" else {current, target}
+        )
+        if mode == ViewMode.METRICS:
+            projects = () if metrics is None else set(metrics) | set(metrics_target or ())
+        if projects:
+            projects = set(projects) | {source for source, owner in aliases.items() if owner in projects}
+        history_blocked = (history_gate(projects) if callable(history_gate) else
+                           callable(getattr(history, "blocks_new_edits", None)) and history.blocks_new_edits())
+        if not changed and not binding_changed and not history_blocked:
+            self._v2_cloud_project_owner_waiting_history = False
             return False
         if self.__dict__.get("_v2_cloud_project_owner_follow_running"):
             return True
@@ -2079,8 +2091,7 @@ class CloudAuthorityMixin:
                     or callable(getattr(worker, "isRunning", None)) and worker.isRunning()
                     or (self.__dict__.get("_v2_cloud_mutation_context") or {}).get("retain_leaf_input")):
                 return True
-            history = self.__dict__.get("_v2_undo_stack")
-            if callable(getattr(history, "blocks_new_edits", None)) and history.blocks_new_edits():
+            if history_blocked:
                 self._v2_cloud_project_owner_waiting_history = True
                 signal = getattr(history, "changed", None)
                 if (self.__dict__.get("_v2_cloud_project_owner_history") is not history
@@ -7550,6 +7561,18 @@ class CloudAuthorityMixin:
                             raw_code = source_values[source_field]
                             row.cells["sw_cost_code"] = "" if raw_code is None else str(raw_code)
                             break
+            if mode == ViewMode.COST_CODE:
+                pending_field = "subject_unincurred_dynamic_cost"
+                if not row.is_group or cost_code_level not in {1, 2}:
+                    # A retained/older snapshot must not advertise a write that
+                    # the authoritative mutation contract explicitly rejects.
+                    row.editable_override.discard(pending_field)
+                    row.readonly_override.add(pending_field)
+                    field_mutations.pop(pending_field, None)
+                    if row.is_group and cost_code_level == 3:
+                        row.tooltips[pending_field] = t_for_language(
+                            "ui.edit.pending.level_required", context.language
+                        )
             if isinstance(contract_ids, list) and len(contract_ids) > 1:
                 row.tooltips["attributed_contract"] = t_for_language("contract.attribution.multiple", context.language).format(count=len(contract_ids))
             if cost_code_level or row.parent_row_key or row.level:
@@ -7866,6 +7889,26 @@ class CloudAuthorityMixin:
             else descriptor_field_key
         )
         base_payload = descriptor.get("payload")
+        if (entity_type == "cost_code_override" and isinstance(base_payload, dict)
+                and base_payload.get("field_key") == "unincurred"
+                and _safe_int(base_payload.get("cost_code_level"), default=0) not in {1, 2}):
+            # Cover programmatic/paste paths too; do not reserve a pending key
+            # or submit a forbidden L3 value even with an old descriptor.
+            if commands_out is not None:
+                return False
+            if refresh_dialog is None:
+                self._v2_patch_cloud_grid_field(
+                    row_id, col_key, self._v2_cloud_raw_cell_value(row_id, col_key, old_value),
+                    semantic_value=old_value,
+                )
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(t("ui.edit.pending.level_required"))
+            if refresh_dialog is not None:
+                refresh_dialog.set_authority_unavailable(
+                    {"message_key": "ui.edit.pending.level_required"}
+                )
+            return True
         if (
             not operation
             or operation == "field.update"

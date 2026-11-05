@@ -45,14 +45,11 @@ class GridOutlineWidgetTest(unittest.TestCase):
 
     def test_toggle_mirrors_frozen_view_when_flag_off(self):
         # 修#10 回退验证: COSTFLOW_DROP_FROZEN_VIEW_MIRROR=0 时老镜像行为完整保留
-        import importlib
-        import os
+        from unittest.mock import patch
 
         import costflow.views.grid as grid_mod
 
-        os.environ["COSTFLOW_DROP_FROZEN_VIEW_MIRROR"] = "0"
-        try:
-            importlib.reload(grid_mod)
+        with patch.object(grid_mod, "_FROZEN_VIEW_MIRROR_OFF", False):
             g = grid_mod.Grid()
             self.addCleanup(g.deleteLater)
             g.set_rows(
@@ -66,9 +63,6 @@ class GridOutlineWidgetTest(unittest.TestCase):
             g._on_outline_toggle(0)
             # flag OFF → 镜像应生效
             self.assertTrue(g._frozen_view.isRowHidden(1))
-        finally:
-            os.environ.pop("COSTFLOW_DROP_FROZEN_VIEW_MIRROR", None)
-            importlib.reload(grid_mod)
 
     def test_nested_collapse_independent(self):
         g = Grid()
