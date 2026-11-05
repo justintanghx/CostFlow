@@ -1681,7 +1681,18 @@ class HttpCloudRuntime:
         content hash and event sequence still match.
         """
 
-        self._mark_scope_invalidated(scope)
+        with self._authority_lock:
+            previous_epoch = self._scope_epoch(scope)
+            next_epoch = self._mark_scope_invalidated(scope)
+            cycle = getattr(self._snapshot_load_local, "cycle", None)
+            preview = cycle.get("preview") if cycle is not None else None
+            if (preview is not None and preview[0] == previous_epoch
+                    and preview[3].manifest.scope == scope):
+                # Carry only this worker's unchanged candidate across the fence
+                # created by this explicit online recheck. An earlier event
+                # makes previous_epoch differ; a later event still fails the
+                # normal epoch checks around the online manifest request.
+                cycle["preview"] = (next_epoch, *preview[1:])
         return self.load_authoritative_snapshot(scope)
 
     def load_authoritative_snapshot(self, scope: CloudScope) -> SnapshotEnvelope:
@@ -1801,7 +1812,23 @@ class HttpCloudRuntime:
                     payload["preferences"] = deepcopy(manifest.preferences)
                 cached = SnapshotEnvelope(manifest=manifest, payload=payload)
                 _verify_snapshot(cached, expected=manifest)
-        if scope.view_key == "flow" and manifest.content_hash_schema != "flow_bucket_root.v1":
+        complete_cached_flow = False
+        if cached is not None and scope.view_key == "flow":
+            from .flow_row_store import FlowRowStore
+
+            paging = cached.payload.get("paging") or {}
+            rows = cached.payload.get("rows")
+            complete_cached_flow = (
+                isinstance(rows, FlowRowStore) and cached.payload.get("complete") is True
+                and len(rows) == manifest.total_count and not paging.get("cursor")
+                and not paging.get("has_more") and not paging.get("next_cursor")
+                and not cached.payload.get("query_hash") and not paging.get("query_hash")
+            )
+            if (complete_cached_flow and manifest.content_hash_schema != "flow_bucket_root.v1"
+                    and canonical_flow_content_hash(rows) != manifest.full_content_hash):
+                raise SnapshotVerificationError("complete FLOW content hash is invalid")
+        if (scope.view_key == "flow" and manifest.content_hash_schema != "flow_bucket_root.v1"
+                and not complete_cached_flow):
             cached_page = self._cache.load_page(
                 scope,
                 cursor="",
@@ -1822,7 +1849,8 @@ class HttpCloudRuntime:
             if scope.view_key != "project_facts" and cached.payload.get("complete") is not True:
                 self._cache.clear_scope(scope)
                 raise SnapshotVerificationError("cloud UI snapshot is incomplete")
-            if scope.view_key == "flow" and manifest.content_hash_schema != "flow_bucket_root.v1":
+            if (scope.view_key == "flow" and manifest.content_hash_schema != "flow_bucket_root.v1"
+                    and not complete_cached_flow):
                 complete = self._cache.load_complete_flow_delta(
                     manifest
                 ) or self._cache.load_complete_flow(manifest)
@@ -2119,6 +2147,23 @@ class HttpCloudRuntime:
                         and str(current.manifest.revision) == str(manifest.revision)
                         and current.manifest.content_hash == manifest.content_hash)
 
+    def ensure_cached_view_authorized(self, snapshot) -> SessionReady:
+        """Check cache-use authority on a worker; this does not grant freshness."""
+        ready = self.ensure_session_ready()
+        _validate_requested_scope(
+            snapshot.scope, ready_user_id=ready.user_id,
+            authorized_project_ids=self._authorized_project_ids,
+        )
+        metadata = snapshot.presentation.get("metadata")
+        if not isinstance(metadata, dict):
+            raise SnapshotVerificationError("cloud UI snapshot authority metadata is malformed")
+        _validate_presentation_project_identity(
+            snapshot.scope, metadata, authorized_project_ids=self._authorized_project_ids,
+        )
+        if not self.is_view_snapshot_current(snapshot):
+            raise SnapshotVerificationError("cached view authority is no longer current")
+        return ready
+
     def load_last_known_snapshot(self, scope: CloudScope) -> SnapshotEnvelope | None:
         """Read complete verified bytes for display only, without granting freshness.
 
@@ -2148,7 +2193,22 @@ class HttpCloudRuntime:
                 except SnapshotVerificationError:
                     self.discard_candidate(scope)
                     raise
-        envelope = self._cache.load_current(scope)
+        if scope.view_key == "flow":
+            from .flow_row_store import FlowRowStore
+
+            key = _scope_key(scope)
+            with self._authority_lock:
+                candidate = self._memory_snapshots.get(key)
+                candidate_epoch = self._scope_validation_versions.get(key)
+            if (candidate is not None and candidate_epoch == preview_epoch
+                    and candidate.manifest.state in {"ready", "verified_empty"}
+                    and isinstance(candidate.payload.get("rows"), FlowRowStore)):
+                # This remains a read-only preview. Only the subsequent exact
+                # online manifest comparison can validate the new load cycle.
+                _verify_snapshot(candidate, expected=candidate.manifest)
+                envelope = candidate
+        if envelope is None:
+            envelope = self._cache.load_current(scope)
         if envelope is None:
             return None
         paging = envelope.payload.get("paging") or {}

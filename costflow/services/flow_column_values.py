@@ -154,7 +154,7 @@ class FlowDisplayCells(MutableMapping):
 
     __slots__ = ("source", "fields", "aliases", "overrides", "deleted", "cache")
 
-    def __init__(self, source, display_values, cache):
+    def __init__(self, source, display_values, cache, *, aliases=None):
         self.source = source
         keys = tuple(display_values)
         fields = cache.layouts.get(keys)
@@ -163,8 +163,9 @@ class FlowDisplayCells(MutableMapping):
             if len(cache.layouts) < 256:
                 cache.layouts[keys] = fields
         self.fields = fields
-        self.aliases = ({key: value for key, value in display_values.items()
-                        if key not in source or value != source[key]} or _EMPTY_CELL_ALIASES)
+        self.aliases = ((dict(aliases) or _EMPTY_CELL_ALIASES) if aliases is not None else
+                        ({key: value for key, value in display_values.items()
+                          if key not in source or value != source[key]} or _EMPTY_CELL_ALIASES))
         self.overrides = {}
         self.deleted = _EMPTY_DELETED_FIELDS
         self.cache = cache

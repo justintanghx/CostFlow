@@ -125,6 +125,11 @@ def test_detached_close_hides_only_child_while_its_request_finishes(loaded_windo
     assert _wait_until(qapp, lambda: owner._v2_cloud_snapshot is not None)
     owner._v2_top_toolbar.btn_open_independent.click()
     child = owner._v2_independent_views[0]
+    assert _wait_until(qapp, lambda: child.isVisible()
+        and child._v2_cloud_snapshot is not None
+        and child._v2_cloud_snapshot is owner._v2_cloud_snapshot
+        and child._v2_cloud_snapshot.scope == scope
+        and child.__dict__.get("_v2_cloud_loading_scope") is None, timeout=3.0)
     assert child._v2_submit_authoritative_cell_edit("flow-1", "project_name", "Old", "New")
     assert _wait_until(qapp, runtime.first_mutation_started.is_set)
     try:

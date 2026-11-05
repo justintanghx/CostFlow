@@ -1,0 +1,30 @@
+{
+  "version": "2.4.17",
+  "highlights": {
+    "en": [
+      "Reopening a Workflow view for the same validated snapshot reuses cached data to reduce repeated preparation.",
+      "Required Workflow table preparation runs in the background; local filtering and grouping reuse eligible row data while recalculating totals.",
+      "Small row refreshes within one snapshot can rebuild affected rows; permission, pending-write, error and revision changes continue to restrict reuse."
+    ],
+    "zh-CN": [
+      "重新打开同一已校验数据快照的工作流视图时复用缓存，减少重复的数据准备。",
+      "必要的工作流表格准备移至后台；本地筛选和分组复用符合条件的行数据，并重新计算汇总。",
+      "同一快照内的小范围行刷新可只重建受影响行；权限、待提交写入、错误及数据版本变化仍会限制复用。"
+    ]
+  },
+  "source_paths": [
+    "costflow/app/controllers/cloud_authority.py",
+    "costflow/services/cloud_runtime.py",
+    "costflow/services/flow_column_values.py",
+    "costflow/workers/cloud_runtime_worker.py"
+  ],
+  "review_sha256": {
+    "README.md": "512a65287691a00e555115838ec35b0e2e7e6f1b12fcd3277e80161c08d4a06c",
+    "README.zh-CN.md": "ed7922c8ed20123161d9e4ee78805a15aca646c023a3f33aa4dc0393ed728467",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
+    "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
+    "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
+    "docs/assets/costflow-architecture-en.svg": "e3f32a306143579e3f0aef804bc22a1fa56c3a81106ae860f0a2dee4713eb857",
+    "docs/assets/costflow-architecture-zh.svg": "9ab738593b74235b40f376fc0daa0fc3a53326e23b9739fb094798e69c54f233"
+  }
+}
