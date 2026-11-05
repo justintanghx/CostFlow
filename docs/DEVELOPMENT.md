@@ -84,8 +84,15 @@ The retained Gate and signed build/install qualification remain separate.
 The 2.4.15 candidate retains conservative name matching and confidence hints,
 and permits verified same-identity Workflow and cost-code reads while an earlier
 request remains unconfirmed. The original request and write fence remain intact.
-Cost Summary also permits this verified same-identity read without deleting or
-replaying the retained request; pending writes still block editing and owner changes.
+The 2.4.19 recovery also permits the verified Cost Summary read. An uncertain
+forward edit no longer makes a current canonical view globally read-only: its
+original project or verified legacy alias must belong to the current catalog,
+and each new explicit edit retains its own server-checked revision and request
+identity. A lost write response refreshes authoritative data and resumes other
+explicit queued commands without rebasing them over the unknown request.
+The durable original is neither deleted nor replayed. Actual owner transitions,
+unknown/unreadable scopes, history moves, session and snapshot failures retain
+their existing fences; a server receipt alone can confirm the old request.
 Unconfirmed supplier candidates do not become effective owner IDs; imports keep
 their retained identity index and manual ownership remains authoritative. The
 policy-only recovery candidate is version-bound; isolated evidence does not
@@ -97,8 +104,9 @@ the original request and a bounded rejection identity in the encrypted draft
 store in the same transaction that releases that request's pending fence. Lost
 responses retain their original pending request. A verified project scope can
 proceed independently of an unknown cost-code or project-profile write in
-another project; overlapping scopes, catalog aliases, unscoped requests and
-history moves remain protected. No legacy request is cancelled or replayed.
+another project. The 2.4.19 canonical-view policy above also permits fresh
+explicit edits in the same verified project while keeping unknown/unreadable
+scopes and history moves protected. No legacy request is cancelled or replayed.
 The optional deferred-tracking experiment is excluded from this repair.
 
 The staged, disabled-by-default international Lark sign-in contract is documented
