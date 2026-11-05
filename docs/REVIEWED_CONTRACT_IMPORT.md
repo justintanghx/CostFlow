@@ -80,6 +80,11 @@ register that unassigned head. Scoped users still require a real authorized
 project. A supplier may retain its source name without a vendor-master ID.
 Linked masters still require unique ownership and current revisions. The
 import does not create placeholder masters or infer a composite address split.
+Project recognition uses the native `ProjectIndex` and `ProjectResolver` with
+all active parent and child projects and verified aliases. Only confirmed
+evidence resolving to one UID creates a link. Suggested, ambiguous and unmatched
+names remain unassigned; ambiguous candidates can identify historical contracts
+requiring review when supplier and scope/code evidence also match.
 
 A missing or unresolved final amount is NULL, never zero. A bid remains in the
 original source record and is not promoted to a final contract amount. A known
@@ -95,6 +100,17 @@ supplier and allocation evidence, is a review candidate rather than an automatic
 merge. Equal amounts alone do not establish identity. Source award/rejection
 contradictions remain explicit conflicts. Operator-held historical candidates
 must remain visible in the review rather than silently becoming new records.
+The optional `review_source_reason` records a reviewed source-specific
+contradiction, cancellation or unresolved document/parent relationship. The
+Change Order checkbox alone does not exclude a contract header. Shared contract
+documents require scope review before repeating their amounts across records.
+
+V2 stores the full source identity, original record, hashes and stable provider
+key in the native contract `raw_json`. Its transaction receipt records the
+created source-to-contract mapping and `source_binding_mode` is
+`contract_raw_and_mutation_audit`. It does not insert contracts into the deployed
+project-only master binding table or change that table's constraints. Legacy
+contract bindings remain read-only evidence where a schema already has them.
 
 Preview and confirmation distinguish newly created contracts, preserved existing
 contracts and unresolved conflicts. Created IDs and imported/skipped counts come

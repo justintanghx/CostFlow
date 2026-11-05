@@ -29,6 +29,10 @@ REGISTRATION_ROW_KEYS = frozenset({
     "vendor_id", "vendor_name", "vendor_revision", "contract_amount", "amount_field",
     "vendor_field", "currency", "allocations", "expected_target_ledger_hash",
 })
+SOURCE_REVIEW_REASONS = frozenset({
+    "", "source_project_document_identity_conflict", "source_change_order_parent_unconfirmed",
+    "source_quote_signed_relationship_requires_review", "source_explicit_cancellation",
+})
 
 
 def _require(value, message):
@@ -221,9 +225,11 @@ def _parse_registration_manifest(payload):
     _require(isinstance(payload["rows"], list) and 1 <= len(payload["rows"]) <= 6000, "row_count")
     rows, identities, snapshots = [], set(), set()
     for item in payload["rows"]:
-        _require(isinstance(item, dict) and set(item) in
-                 (REGISTRATION_ROW_KEYS, REGISTRATION_ROW_KEYS | {"review_target_ids"}), "row_shape")
+        _require(isinstance(item, dict) and REGISTRATION_ROW_KEYS <= set(item)
+                 and set(item) <= REGISTRATION_ROW_KEYS | {"review_target_ids", "review_source_reason"}, "row_shape")
         row = dict(item)
+        source_reason = row.setdefault("review_source_reason", "")
+        _require(isinstance(source_reason, str) and source_reason in SOURCE_REVIEW_REASONS, "review_source_reason")
         review_targets = row.setdefault("review_target_ids", [])
         _require(isinstance(review_targets, list) and len(review_targets) <= 100
                  and all(isinstance(target, str) and target == target.strip() and 0 < len(target) <= 500
@@ -468,7 +474,49 @@ def _shared_source_document_records(rows):
     return {record_id for records in documents.values() if len(records) > 1 for record_id in records}
 
 
-def _legacy_overlap_ids(row, heads, projects, vendors, line_codes):
+def _registration_project_index(projects):
+    """Use the native project resolver with every active parent and child intact."""
+    from costflow.project_map import ProjectIndex, ProjectResolver, _name_key, make_project
+
+    native, owners = [], {}
+    for master in projects:
+        raw = _json_object(master.get("raw_json"))
+        native.append(make_project(master["project_id"], master["project_name"], raw.get("parent_id"),
+                                   project_number=master.get("project_number") or master["project_id"]))
+        for alias in _project_aliases(master):
+            if _name_key(alias):
+                owners.setdefault(_name_key(alias), set()).add(master["project_id"])
+    aliases = {name: next(iter(ids)) for name, ids in owners.items() if len(ids) == 1}
+    return ProjectResolver(ProjectIndex(native), aliases=aliases), owners
+
+
+def _registration_project_match(name, project_index):
+    """Only native confirmed, single-UID evidence binds a header to a project."""
+    from costflow.project_map import _name_key
+
+    resolver, exact_owners = project_index
+    resolutions = resolver.resolve_text(name)
+    possible, confirmed = set(), set()
+    states = []
+    for result in resolutions:
+        exact = exact_owners.get(_name_key(result.raw_token), set())
+        if len(exact) > 1:
+            possible.update(exact)
+            states.append("ambiguous")
+            continue
+        states.append(result.state)
+        if result.state == "confirmed" and result.project_id:
+            confirmed.add(result.project_id)
+            possible.add(result.project_id)
+        elif result.state == "ambiguous":
+            possible.update(candidate.project_id for candidate in result.candidates if candidate.project_id)
+    linked = next(iter(confirmed)) if states and all(state == "confirmed" for state in states) and len(confirmed) == 1 else ""
+    return {"project_id": linked, "possible_project_ids": possible,
+            "state": "confirmed" if linked else "ambiguous" if "ambiguous" in states or len(confirmed) > 1
+            else "suggested" if "suggested" in states else "unmatched"}
+
+
+def _legacy_overlap_ids(row, heads, projects, vendors, line_codes, project_index=None):
     """Evidence for review, never a same-vendor/amount deduplication rule."""
     from costflow.project_map import _name_key
 
@@ -484,6 +532,9 @@ def _legacy_overlap_ids(row, heads, projects, vendors, line_codes):
     name = _name_key(row["contract_name"])
     source_codes = set(re.findall(r"(?<!\d)\d{2}-\d{2}-\d{4}(?!\d)", _text(fields.get("Cost Code"))))
     source_projects = {_name_key(_text(fields.get("PROJECT"))), _name_key(row["project_name"])} - {""}
+    project_match = _registration_project_match(_text(fields.get("PROJECT")),
+                                               project_index or _registration_project_index(projects))
+    possible_projects = project_match["possible_project_ids"]
     if row["project_id"]:
         owner = next((master for master in projects if master["project_id"] == row["project_id"]), None)
         if owner:
@@ -497,6 +548,7 @@ def _legacy_overlap_ids(row, heads, projects, vendors, line_codes):
         if isinstance(raw.get("project_ids"), list):
             historical_names.extend(value for value in raw["project_ids"] if isinstance(value, str))
         same_project = ((row["project_id"] and row["project_id"] == head.get("project_id"))
+                        or head.get("project_id") in possible_projects
                         or bool(source_projects & {_name_key(value) for value in historical_names if value}))
         document_match = bool(documents & {str(head.get(key) or "").strip() for key in ("preview_url", "download_url")})
         same_vendor = _name_key(head.get("vendor_name") or "") in vendor_names
@@ -507,21 +559,14 @@ def _legacy_overlap_ids(row, heads, projects, vendors, line_codes):
     return result
 
 
-def _verify_registration_owners(row, projects, vendors):
+def _verify_registration_owners(row, projects, vendors, project_index=None):
     from costflow.project_map import _name_key
 
     fields = row["source_record"]["fields"]
     if row["project_id"]:
-        source_name = _text(fields.get("PROJECT"))
-        exact = {master["project_id"] for master in projects if _name_key(source_name) in
-                 {_name_key(alias) for alias in _project_aliases(master)}}
-        if not exact:
-            core = _complete_address_core(source_name)
-            location = " ".join(_name_key(source_name).partition(",")[2].replace(",", " ").split())
-            exact = {master["project_id"] for master in projects for alias in _project_aliases(master)
-                     if core and _complete_address_core(alias) == core and (not location or location ==
-                         " ".join(_name_key(alias).partition(",")[2].replace(",", " ").split()))}
-        _require(exact == {row["project_id"]}, "source_project_owner_not_unique")
+        matched = _registration_project_match(_text(fields.get("PROJECT")),
+                                               project_index or _registration_project_index(projects))
+        _require(matched["project_id"] == row["project_id"], "source_project_owner_not_unique")
     if row["vendor_id"]:
         name = _name_key(_text(fields.get(row["vendor_field"])))
         exact = {master["vendor_id"] for master in vendors if name in {_name_key(alias) for alias in
@@ -533,13 +578,15 @@ async def _review_registrations(cur, rows, *, org_id):
     reparsed = parse_reviewed_contract_manifest({"schema": SCHEMA_V2,
         "source_snapshot_sha256": rows[0]["source_snapshot_sha256"],
         "rows": [{**{key: row[key] for key in REGISTRATION_ROW_KEYS},
-                  "review_target_ids": row["review_target_ids"]} for row in rows]})
+                  "review_target_ids": row["review_target_ids"],
+                  "review_source_reason": row["review_source_reason"]} for row in rows]})
     _require(rows == reparsed, "parsed_state_changed")
     snapshot = await load_ledger_snapshot(cur, org_id=org_id)
     _require(target_project_hash(snapshot) == rows[0]["expected_target_ledger_hash"], "target_changed")
     await cur.execute("select project_id,project_name,raw_json,revision from cloud_project_master "
                       "where org_id=%s and coalesce(is_deleted,0)=0", (org_id,))
     projects = [dict(master) for master in await cur.fetchall()]
+    project_index = _registration_project_index(projects)
     await cur.execute("select vendor_id,vendor_name,recognition_aliases,revision from cloud_vendor_master "
                       "where org_id=%s and coalesce(is_deleted,0)=0", (org_id,))
     vendors = [dict(master) for master in await cur.fetchall()]
@@ -566,7 +613,7 @@ async def _review_registrations(cur, rows, *, org_id):
     contracts, new_ids, existing, conflicts = [], [], [], []
     for row in rows:
         _require(set(row["review_target_ids"]).issubset(heads), "review_target_missing")
-        _verify_registration_owners(row, projects, vendors)
+        _verify_registration_owners(row, projects, vendors, project_index)
         for masters, key, name_key in ((projects, "project", "project_name"), (vendors, "vendor", "vendor_name")):
             if row[key + "_id"]:
                 master = next((item for item in masters if item[key + "_id"] == row[key + "_id"]), None)
@@ -599,7 +646,7 @@ async def _review_registrations(cur, rows, *, org_id):
             status, reason = "conflict", "identity_or_history_exists_without_source_proof"
         legacy_ids = []
         if status == "new":
-            legacy_ids = _legacy_overlap_ids(row, snapshot["heads"], projects, vendors, line_codes)
+            legacy_ids = _legacy_overlap_ids(row, snapshot["heads"], projects, vendors, line_codes, project_index)
             if legacy_ids:
                 status, reason = "conflict", "existing_document_or_project_vendor_scope_or_code_requires_review"
             if row["review_target_ids"]:
@@ -610,13 +657,14 @@ async def _review_registrations(cur, rows, *, org_id):
                 status, reason = "conflict", "source_award_checkbox_and_winner_disagree"
         if status == "new" and row["source_identity"][4] in shared_document_records:
             status, reason = "conflict", "source_shared_contract_document_grain_requires_review"
-        if status == "new" and row["source_record"]["fields"].get("Change Order") is True:
-            status, reason = "conflict", "source_change_order_contract_identity_requires_review"
+        if status == "new" and row["review_source_reason"]:
+            status, reason = "conflict", row["review_source_reason"]
         detail = {"source_record_id": row["source_identity"][4], "contract_id": row["contract_id"],
             "existing_contract_id": existing_id, "project_name": row["project_name"],
             "source_project_name": _text(row["source_record"]["fields"].get("PROJECT")),
             "vendor_name": row["vendor_name"], "cost_code": row["cost_code"],
             "final_amount": row["contract_amount"], "registration_state": status, "reason": reason,
+            "review_source_reason": row["review_source_reason"],
             "possible_existing_contract_ids": legacy_ids}
         contracts.append(detail)
         if status == "new":
@@ -625,7 +673,8 @@ async def _review_registrations(cur, rows, *, org_id):
             existing.append(detail)
         else:
             conflicts.append(detail)
-    return {"schema": SCHEMA_V2, "confirm_allowed": True, "new_count": len(new_ids), "update_count": 0,
+    return {"schema": SCHEMA_V2, "source_binding_mode": "contract_raw_and_mutation_audit",
+        "confirm_allowed": True, "new_count": len(new_ids), "update_count": 0,
         "restore_count": 0, "already_present_count": len(existing), "conflict_count": len(conflicts),
         "currency": "USD", "total_amount": format(sum((Decimal(row["contract_amount"]) for row in rows
             if row["contract_amount"] is not None), Decimal(0)), ".2f"),
@@ -638,10 +687,11 @@ async def _review_registrations(cur, rows, *, org_id):
 
 
 async def append_reviewed_contracts(cur, rows, *, user):
-    """Insert all heads, lines and bindings atomically; never update an existing entity.
+    """Append contracts atomically, retaining native source identity and audit.
 
-    Same-run replay belongs to the durable lifecycle. Any existing binding in a
-    different run is a conflict and zero business rows are intentionally written.
+    V2 stores identity on the contract itself: the deployed master binding table
+    accepts projects only. Existing source identities are preserved by review;
+    same-run replay belongs to the durable transaction receipt.
     """
     from psycopg.types.json import Jsonb
 
@@ -690,6 +740,8 @@ async def append_reviewed_contracts(cur, rows, *, user):
             "reviewed_import_schema": SCHEMA_V2 if registration else SCHEMA, "user_edited": False}
         if registration:
             raw.update({"source_project_name": _text(row["source_record"]["fields"].get("PROJECT")),
+                        "source_binding_mode": "contract_raw_and_mutation_audit",
+                        "source_provider_key": row["provider_key"],
                         "source_vendor_field": row["vendor_field"], "source_amount_field": row["amount_field"],
                         "allocation_state": "allocated" if row["line_id"] else "unallocated"})
             if row["contract_amount"] is None and row["source_record"]["fields"].get("Negotiated / Final Amount") not in (None, ""):
@@ -707,20 +759,25 @@ async def append_reviewed_contracts(cur, rows, *, user):
                 "values(%s,%s,%s,%s,%s,%s,%s,%s,1,0,null,%s)",
                 (row["line_id"], user.org_id, row["contract_id"], row["cost_code"], row["final_amount"],
                  row["project_id"], now, now, json.dumps({"source_identity": row["source_identity"], "user_edited": False})))
-        # Keep source values normalized as the established binding helper does.
-        values["contract_amount"] = (format(Decimal(row["final_amount"]).normalize(), "f")
-                                     if row["final_amount"] is not None else None)
-        await cur.execute("insert into business_api_entity_bindings(org_id,entity_type,provider_key,provider_identity,"
-            "entity_id,source_values,effective_values,manual_values,aliases,revision,api_created,source_active,source_origin) "
-            "values(%s,'contract_ledger',%s,%s,%s,%s,%s,%s,%s,1,true,true,%s)",
-            (user.org_id, row["provider_key"], Jsonb(row["source_identity"]), row["contract_id"],
-             Jsonb(values), Jsonb(values), Jsonb({}), Jsonb([]), Jsonb({"source": "sfh_contracts",
-             "hash": row["source_snapshot_sha256"], "record_hash": row["source_record_sha256"],
-             "mode": "source_contract_registration" if registration else "reviewed_subset"})))
+        if not registration:
+            # Retain the original v1 binding contract for schemas supporting it.
+            values["contract_amount"] = (format(Decimal(row["final_amount"]).normalize(), "f")
+                                         if row["final_amount"] is not None else None)
+            await cur.execute("insert into business_api_entity_bindings(org_id,entity_type,provider_key,provider_identity,"
+                "entity_id,source_values,effective_values,manual_values,aliases,revision,api_created,source_active,source_origin) "
+                "values(%s,'contract_ledger',%s,%s,%s,%s,%s,%s,%s,1,true,true,%s)",
+                (user.org_id, row["provider_key"], Jsonb(row["source_identity"]), row["contract_id"],
+                 Jsonb(values), Jsonb(values), Jsonb({}), Jsonb([]), Jsonb({"source": "sfh_contracts",
+                 "hash": row["source_snapshot_sha256"], "record_hash": row["source_record_sha256"],
+                 "mode": "reviewed_subset"})))
     await publish_cascade_line_revisions(cur, [{"id": row["contract_id"], "revision": 1} for row in rows], entity_type="contract_ledger")
     await publish_cascade_line_revisions(cur, [{"id": row["line_id"], "revision": 1} for row in rows if row["line_id"]], entity_type="contract_ledger_line")
     if registration:
         return {"rows_imported": len(rows), "created_contract_ids": [row["contract_id"] for row in rows],
+                "source_binding_mode": "contract_raw_and_mutation_audit",
+                "created_source_contracts": [{"source_record_id": row["source_identity"][4],
+                    "contract_id": row["contract_id"], "provider_key": row["provider_key"],
+                    "source_record_sha256": row["source_record_sha256"]} for row in rows],
                 "created_line_ids": [row["line_id"] for row in rows if row["line_id"]],
                 "already_present": review["already_present"], "conflicts": review["conflicts"],
                 "unknown_amount_count": sum(row["final_amount"] is None for row in rows),

@@ -264,8 +264,9 @@ def test_real_pg_shared_document_holds_total_and_imports_different_document(revi
     assert result["rows_imported"] == 1 and result["created_contract_ids"] == [parsed[2]["contract_id"]]
     assert len(result["conflicts"]) == 2 and result["created_line_ids"] == []
     head, = state["cloud_contract_ledger"]
-    binding, = state["business_api_entity_bindings"]
-    assert head["id"] == binding["entity_id"] == parsed[2]["contract_id"]
+    assert not state["business_api_entity_bindings"]
+    assert head["id"] == parsed[2]["contract_id"]
+    assert json.loads(head["raw_json"])["source_identity"] == parsed[2]["source_identity"]
     assert Decimal(str(head["contract_amount"])) == Decimal("100.00")
     assert len(state["business_mutations"]) == 1 and len(state["business_compute_jobs"]) == 2
 

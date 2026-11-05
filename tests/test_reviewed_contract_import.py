@@ -459,9 +459,49 @@ def test_shared_source_document_requires_grain_review_without_amount_deduplicati
     assert {item["reason"] for item in report["conflicts"]} == {"source_shared_contract_document_grain_requires_review"}
 
 
-def test_change_order_without_confirmed_contract_identity_is_held():
+def test_change_order_flag_alone_does_not_reject_contract_registration():
     data = registration_manifest()
     data["rows"][0]["source_record"]["fields"]["Change Order"] = True
     report = run(module.review_contract_targets(TargetCursor(), module.parse_reviewed_contract_manifest(data), org_id="local"))
-    assert report["new_count"] == 0 and report["conflict_count"] == 1
-    assert report["conflicts"][0]["reason"] == "source_change_order_contract_identity_requires_review"
+    assert report["new_count"] == 1 and report["conflict_count"] == 0
+
+
+def test_registration_native_unique_lot_match_and_ambiguous_parent_children():
+    data = registration_manifest()
+    row = data["rows"][0]
+    cursor = TargetCursor()
+    cursor.project.update(project_name="123 Test Street")
+    row["source_record"]["fields"]["PROJECT"] = "123 Test Street Lot 2"
+    row.update(project_id="P1", project_name="123 Test Street", project_revision=2)
+    assert run(module.review_contract_targets(cursor, module.parse_reviewed_contract_manifest(data),
+                                              org_id="local"))["new_count"] == 1
+    cursor.other_projects.append({"project_id": "P2", "project_name": "123 Test Street Lot 3",
+                                  "revision": 2, "raw_json": {"parent_id": "P1"}})
+    with pytest.raises(ValueError, match="source_project_owner_not_unique"):
+        run(module.review_contract_targets(cursor, module.parse_reviewed_contract_manifest(data), org_id="local"))
+    row.update(project_id="", project_name="123 Test Street Lot 2", project_revision=None)
+    cursor.heads = [{"id": "old-lot-contract", "project_id": "P2", "vendor_name": "Test Vendor",
+                     "contract_name": "Original different wording", "is_deleted": 0, "raw_json": {}}]
+    cursor.lines = [{"id": "old-lot-line", "contract_id": "old-lot-contract", "scope_cost_code": "06-11-0000"}]
+    row["expected_target_ledger_hash"] = module.target_project_hash({
+        "heads": cursor.heads, "lines": cursor.lines, "overrides": []})
+    review = run(module.review_contract_targets(cursor, module.parse_reviewed_contract_manifest(data), org_id="local"))
+    assert review["conflicts"][0]["possible_existing_contract_ids"] == ["old-lot-contract"]
+
+
+def test_registration_native_multiple_confirmed_projects_do_not_select_first():
+    projects = [{"project_id": "P1", "project_name": "123 Test Street"},
+                {"project_id": "P2", "project_name": "456 Other Street"}]
+    matched = module._registration_project_match("123 Test Street | 456 Other Street",
+                                                module._registration_project_index(projects))
+    assert matched["project_id"] == "" and matched["possible_project_ids"] == {"P1", "P2"}
+
+
+def test_source_review_reason_withholds_only_selected_source_and_rejects_unknown_reason():
+    data = registration_manifest()
+    data["rows"][0]["review_source_reason"] = "source_explicit_cancellation"
+    report = run(module.review_contract_targets(TargetCursor(), module.parse_reviewed_contract_manifest(data), org_id="local"))
+    assert report["new_count"] == 0 and report["conflicts"][0]["reason"] == "source_explicit_cancellation"
+    data["rows"][0]["review_source_reason"] = "invented_reason"
+    with pytest.raises(ValueError, match="review_source_reason"):
+        module.parse_reviewed_contract_manifest(data)

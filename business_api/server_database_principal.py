@@ -20,7 +20,7 @@ _PRIVILEGES = {
     "cloud_project_master": ("SELECT", "UPDATE"),
     "cloud_vendor_master": ("SELECT", "UPDATE"),
     "cloud_cost_code_dict": ("SELECT", "UPDATE"),
-    "business_api_entity_bindings": ("SELECT", "INSERT"),
+    "business_api_entity_bindings": ("SELECT",),
     "business_revisions": ("SELECT", "INSERT", "UPDATE"),
     "business_dependency_revisions": ("SELECT", "INSERT", "UPDATE"),
     "business_mutations": ("SELECT", "INSERT", "UPDATE"),
@@ -55,7 +55,8 @@ def _manifest_scope(rows):
     reparsed = parse_reviewed_contract_manifest({
         "schema": SCHEMA_V2, "source_snapshot_sha256": rows[0]["source_snapshot_sha256"],
         "rows": [{**{key: row[key] for key in REGISTRATION_ROW_KEYS},
-                  "review_target_ids": row["review_target_ids"]} for row in rows],
+                  "review_target_ids": row["review_target_ids"],
+                  "review_source_reason": row["review_source_reason"]} for row in rows],
     })
     _require(reparsed == rows, "manifest_changed")
     return _digest(rows), tuple(sorted({row["project_id"] for row in rows if row["project_id"]}))

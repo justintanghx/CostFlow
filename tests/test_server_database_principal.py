@@ -135,14 +135,14 @@ def test_database_principal_rechecks_revoked_insert_grant_in_isolated_schema(pri
                 with Connection.connect(_admin_dsn(principal_dsn)) as admin:
                     admin.execute("set lock_timeout='2s'")
                     admin.execute("set statement_timeout='5s'")
-                    admin.execute(sql.SQL("revoke insert on {}.business_api_entity_bindings from costflow_business")
+                    admin.execute(sql.SQL("revoke insert on {}.cloud_contract_ledger from costflow_business")
                                   .format(sql.Identifier(schema)))
                 for operation in (
                     lambda: verify_server_database_principal(cur, principal, rows),
                     lambda: authenticate_server_database_principal(cur, rows),
                 ):
                     with pytest.raises(ValueError, match=(
-                        "server_database_principal_grant_missing:business_api_entity_bindings:INSERT"
+                        "server_database_principal_grant_missing:cloud_contract_ledger:INSERT"
                     )):
                         await operation()
 
