@@ -661,6 +661,12 @@ class AuthorityAccessMixin:
                     error=False,
                 )
                 return False
+            if (
+                self._v2_business_api_mode()
+                and self.__dict__.get("_v2_permission_snapshot_state") == "unavailable"
+            ):
+                QMessageBox.warning(self, title, _ui_t("permission.check_failed.message"))
+                return False
             QMessageBox.warning(self, title, _ui_permission_detail(decision.reason, context='authority_access._v2_guard_import'))
             return False
         return True

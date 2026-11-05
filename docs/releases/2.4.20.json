@@ -1,0 +1,36 @@
+{
+  "version": "2.4.20",
+  "highlights": {
+    "en": [
+      "Project FLOW can load the verified current project after restoring a legacy project ID; earlier unconfirmed requests remain intact and are never replayed.",
+      "Cost Summary uses the current Project Info name and display number while preserving internal project identities and financial values.",
+      "File imports distinguish failed permission verification from an explicit permission denial; neither case starts the import."
+    ],
+    "zh-CN": [
+      "项目流程恢复旧项目标识后，可读取目录确认的当前项目；原未确认请求完整保留，不自动重放。",
+      "成本汇总采用 Project Info 当前项目名称和显示编号，内部项目身份及财务值保持不变。",
+      "文件导入区分权限验证失败与明确拒绝；两种情况均不会开始导入。"
+    ]
+  },
+  "source_paths": [
+    "costflow/app/controllers/cloud_authority.py",
+    "costflow/app/controllers/authority_access.py",
+    "costflow/views/presenter.py",
+    "business_api/postgres_read_models.py",
+    "tests/test_pending_project_scope.py",
+    "tests/test_cloud_view_authority.py",
+    "tests/test_cost_summary_project_display.py",
+    "tests/test_business_api_read_models.py",
+    "tests/test_permission_refresh_lifecycle.py",
+    "docs/DEVELOPMENT.md"
+  ],
+  "review_sha256": {
+    "README.md": "512a65287691a00e555115838ec35b0e2e7e6f1b12fcd3277e80161c08d4a06c",
+    "README.zh-CN.md": "ed7922c8ed20123161d9e4ee78805a15aca646c023a3f33aa4dc0393ed728467",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
+    "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
+    "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
+    "docs/assets/costflow-architecture-en.svg": "e3f32a306143579e3f0aef804bc22a1fa56c3a81106ae860f0a2dee4713eb857",
+    "docs/assets/costflow-architecture-zh.svg": "9ab738593b74235b40f376fc0daa0fc3a53326e23b9739fb094798e69c54f233"
+  }
+}

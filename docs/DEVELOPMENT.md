@@ -4634,3 +4634,13 @@ in its existing consistent read transaction. The new read-only `summary_project_
 controls visible labels and ordering in both current cloud and legacy presenters.
 `summary_project_id`, row keys, profile OCC and persisted financial values remain
 unchanged; display-label updates do not require a financial recomputation.
+
+After startup restores a legacy project ID, a verified project directory may follow
+its canonical ID and load an independent current view even when an earlier forward
+write remains unconfirmed. The original request is retained without replay; active,
+queued and history operations still keep their existing fences. New explicit edits
+use the newly verified view's identity and conflict checks.
+
+File import distinguishes unavailable online permission verification from an
+explicit server denial. Both stop the import; a network failure or timeout does
+not claim that the account lacks permission.

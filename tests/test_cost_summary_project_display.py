@@ -1,7 +1,9 @@
 from copy import deepcopy
+
 import pytest
-from business_api.postgres_read_models import PostgresReadModelProvider
+
 from business_api.models import UserContext
+from business_api.postgres_read_models import PostgresReadModelProvider
 from business_api.runtime_snapshots import normalize_runtime_snapshot
 from costflow.services.project_views import PresentedRow, PresentedView
 from costflow.views.presenter import build_cost_summary_rows
@@ -152,18 +154,18 @@ def test_missing_old_wire_field_is_compatible_and_known_empty_does_not_invent_nu
 def test_actual_cloud_grid_uses_display_number_and_preserves_edit_metadata(
     loaded_window, qapp
 ):
-    from tests.test_cloud_view_authority import (
-        _Scope,
-        _Runtime,
-        _payload,
-        _row,
-        _Envelope,
-        _Manifest,
-        _hash,
-        _wait_until,
-    )
     from costflow.services.cloud_runtime import MutationCommand
     from costflow.views.grid_columns import ViewMode
+    from tests.test_cloud_view_authority import (
+        _Envelope,
+        _hash,
+        _Manifest,
+        _payload,
+        _row,
+        _Runtime,
+        _Scope,
+        _wait_until,
+    )
 
     scope = _Scope("acct", "org", "__org__", "cost_summary")
     payload = _payload(

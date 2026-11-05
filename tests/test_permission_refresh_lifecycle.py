@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import inspect
 import sys
 import unittest
 from pathlib import Path
@@ -19,7 +20,10 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from costflow.services.i18n import t
-from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
+from costflow.services.permission_contract import (
+    ACTION_EDIT_BUSINESS,
+    ACTION_IMPORT_CONTRACT_LEDGER,
+)
 from costflow.views.grid import Grid, GridRow
 from costflow.views.grid_columns import ViewMode
 
@@ -69,6 +73,7 @@ class Window(AuthorityAccessMixin, QWidget):
         self._costflow_db = object()
         self.status = ""
         self.deleted = 0
+        self.uploads = []
 
     def _current_user_id(self):
         return self.user
@@ -88,6 +93,9 @@ class Window(AuthorityAccessMixin, QWidget):
     def _v2_ledger_delete_selected(self):
         self.deleted += 1
 
+    def _v2_upload_import_file_to_cloud(self, **options):
+        self.uploads.append(options)
+
     def _v2_scoped_auth_failure(self, error):
         return isinstance(error, PermissionError)
 
@@ -101,6 +109,11 @@ delete_entry = next(node for node in ast.walk(tree) if isinstance(node, ast.Func
 entry_globals = {}
 exec(compile(ast.Module(body=[delete_entry], type_ignores=[]), "analysis.py", "exec"), entry_globals)
 Window._v2_master_delete_selected = entry_globals["_v2_master_delete_selected"]
+entry_globals["inspect"] = inspect
+for name in ("_v2_run_guarded_cloud_file_import", "_v2_import_contract_ledger"):
+    entry = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == name)
+    exec(compile(ast.Module(body=[entry], type_ignores=[]), "analysis.py", "exec"), entry_globals)
+    setattr(Window, name, entry_globals[name])
 
 
 class PermissionRefreshLifecycleTests(unittest.TestCase):
@@ -133,7 +146,9 @@ class PermissionRefreshLifecycleTests(unittest.TestCase):
         w = self.window
         result = SimpleNamespace(
             user_id=w.user, project_uids=projects, source="api_live",
-            decisions={(p, ACTION_EDIT_BUSINESS): SimpleNamespace(allowed=allowed, reason="server decision") for p in ("", *projects)},
+            decisions={(p, action): SimpleNamespace(allowed=allowed, reason="server decision")
+                       for p in ("", *projects)
+                       for action in (ACTION_EDIT_BUSINESS, ACTION_IMPORT_CONTRACT_LEDGER)},
             snapshot_versions={p: revision for p in ("", *projects)},
         )
         w._v2_on_permission_snapshot_loaded(
@@ -308,6 +323,44 @@ class PermissionRefreshLifecycleTests(unittest.TestCase):
         w._v2_on_permission_snapshot_failed(w._v2_permission_snapshot_guard.generation, PermissionError("expired"))
         self.assertIsNone(w._v2_permission_snapshot)
         self.assertFalse(w._v2_guard_edit("delete"))
+
+    def test_contract_import_after_failed_verification_is_not_reported_as_denied(self):
+        for error in (RuntimeError("offline"), TimeoutError("permission request timed out")):
+            with self.subTest(error=type(error).__name__):
+                w = self.window
+                w._v2_prefetch_business_permissions(force=True)
+                w._v2_on_permission_snapshot_failed(w._v2_permission_snapshot_guard.generation, error)
+                self.assertEqual(w._v2_permission_snapshot_state, "unavailable")
+                w._v2_import_contract_ledger()
+                self.assertEqual(self.warnings[-1][1], t("permission.check_failed.message"))
+                self.assertEqual(w.uploads, [])
+
+    def test_contract_import_queued_verification_failure_does_not_upload(self):
+        w = self.window
+        w._v2_import_contract_ledger()
+        self.assertEqual(self.warnings, [])
+        self.assertEqual(w.uploads, [])
+        w._v2_on_permission_snapshot_failed(
+            w._v2_permission_snapshot_guard.generation, TimeoutError("offline"),
+        )
+        self.assertEqual(self.warnings[-1][1], t("permission.check_failed.message"))
+        self.assertEqual(w.uploads, [])
+
+    def test_contract_import_explicit_deny_keeps_denial_and_never_uploads(self):
+        self.window._v2_prefetch_business_permissions()
+        self.complete(allowed=False)
+        with patch.object(authority_access, "_ui_permission_detail", return_value="explicit server denial") as detail:
+            self.window._v2_import_contract_ledger()
+        detail.assert_called_once_with("server decision", context="authority_access._v2_guard_import")
+        self.assertEqual(self.warnings[-1][1], "explicit server denial")
+        self.assertEqual(self.window.uploads, [])
+
+    def test_contract_import_verified_allow_still_uploads_once(self):
+        self.login()
+        self.window._v2_import_contract_ledger()
+        self.assertEqual(self.warnings, [])
+        self.assertEqual(len(self.window.uploads), 1)
+        self.assertEqual(self.window.uploads[0]["import_type"], "contract_ledger")
 
     def test_old_client_version_still_blocks_an_allowed_session(self):
         self.login()
