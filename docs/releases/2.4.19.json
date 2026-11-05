@@ -3,16 +3,20 @@
   "highlights": {
     "en": [
       "Cost Summary can fetch verified server data while an earlier write remains unconfirmed.",
-      "Earlier unconfirmed edits no longer lock a verified current view. Lost responses refresh server data; new explicit edits keep independent conflict checks, and no original request is deleted or replayed."
+      "Earlier unconfirmed edits no longer lock a verified current view. Lost responses refresh server data; new explicit edits keep independent conflict checks, and no original request is deleted or replayed.",
+      "An unconfirmed Ctrl+F replacement releases the dialog; late receipts cannot complete a later replacement."
     ],
     "zh-CN": [
       "存在历史未确认写入时，成本汇总仍可读取经验证的服务器数据。",
-      "旧待确认编辑不再锁住已验证的当前视图；响应丢失后刷新服务器数据，新编辑独立检查冲突，不删除或重放原请求。"
+      "旧待确认编辑不再锁住已验证的当前视图；响应丢失后刷新服务器数据，新编辑独立检查冲突，不删除或重放原请求。",
+      "Ctrl+F 替换结果未确认时释放替换框；旧回执不会误把后续替换标记为完成。"
     ]
   },
   "source_paths": [
     "costflow/app/controllers/cloud_authority.py",
     "costflow/app/controllers/edit_history.py",
+    "costflow/i18n_strings.py",
+    "costflow/views/app_widgets.py",
     "tests/test_cloud_view_authority.py",
     "docs/DEVELOPMENT.md"
   ],

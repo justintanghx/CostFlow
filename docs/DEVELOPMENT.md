@@ -93,6 +93,9 @@ explicit queued commands without rebasing them over the unknown request.
 The durable original is neither deleted nor replayed. Actual owner transitions,
 unknown/unreadable scopes, history moves, session and snapshot failures retain
 their existing fences; a server receipt alone can confirm the old request.
+An unconfirmed Ctrl+F replacement releases its dialog for another explicit edit
+without claiming success. Operation generations prevent an earlier late receipt
+from completing a later replacement.
 Unconfirmed supplier candidates do not become effective owner IDs; imports keep
 their retained identity index and manual ownership remains authoritative. The
 policy-only recovery candidate is version-bound; isolated evidence does not

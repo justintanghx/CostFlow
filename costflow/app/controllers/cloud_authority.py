@@ -8335,6 +8335,7 @@ class CloudAuthorityMixin:
             import weakref
 
             self._v2_cloud_mutation_context["mutation_dialog"] = weakref.ref(mutation_dialog)
+            self._v2_cloud_mutation_context["mutation_dialog_generation"] = getattr(mutation_dialog, "_replacement_generation", None)
         return self._v2_dispatch_authoritative_mutation(tuple(commands))
 
     def _v2_submit_scoped_authoritative_cell_edit(
@@ -9536,6 +9537,9 @@ class CloudAuthorityMixin:
         reference = dict(entry.get("context") or {}).get("mutation_dialog")
         dialog = reference() if reference is not None else None
         if dialog is not None and not sip.isdeleted(dialog):
+            generation = dict(entry.get("context") or {}).get("mutation_dialog_generation")
+            if generation is not None and generation != getattr(dialog, "_replacement_generation", None):
+                return
             dialog.mutation_state_changed(state, message)
 
     def _v2_refresh_scoped_dialog_after_mutation(self, entry) -> None:
