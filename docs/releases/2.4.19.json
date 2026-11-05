@@ -3,15 +3,19 @@
   "highlights": {
     "en": [
       "Cost Summary can fetch verified server data while an earlier write remains unconfirmed.",
-      "The original request, read-only protection and project ownership checks remain intact; no pending edit is deleted or replayed."
+      "A retained unconfirmed write no longer locks the verified grid or blocks Ctrl+F replacement; new edits retain server conflict checks.",
+      "Original requests and project ownership checks remain intact; no pending edit is deleted or replayed."
     ],
     "zh-CN": [
       "存在历史未确认写入时，成本汇总仍可读取经验证的服务器数据。",
-      "保留原请求、只读保护和项目归属检查，不删除或重放待确认编辑。"
+      "保留的未确认写入不再锁住已验证页面或阻止 Ctrl+F 替换；新编辑仍由服务器检查冲突。",
+      "保留原请求和项目归属检查，不删除或重放待确认编辑。"
     ]
   },
   "source_paths": [
     "costflow/app/controllers/cloud_authority.py",
+    "costflow/views/app_widgets.py",
+    "costflow/i18n_strings.py",
     "tests/test_cloud_view_authority.py",
     "docs/DEVELOPMENT.md"
   ],

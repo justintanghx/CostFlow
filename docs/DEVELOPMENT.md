@@ -85,7 +85,13 @@ The 2.4.15 candidate retains conservative name matching and confidence hints,
 and permits verified same-identity Workflow and cost-code reads while an earlier
 request remains unconfirmed. The original request and write fence remain intact.
 Cost Summary also permits this verified same-identity read without deleting or
-replaying the retained request; pending writes still block editing and owner changes.
+replaying the retained request. A retained forward write no longer locks the
+whole verified grid or the Ctrl+F replacement entry. New edits keep their own
+OCC tokens, and server conflicts remain visible; the original request and real
+project-owner transitions remain protected.
+An unconfirmed replacement releases the search dialog for another explicit edit
+without claiming success; operation generations keep late receipts from
+completing a later replacement.
 Unconfirmed supplier candidates do not become effective owner IDs; imports keep
 their retained identity index and manual ownership remains authoritative. The
 policy-only recovery candidate is version-bound; isolated evidence does not

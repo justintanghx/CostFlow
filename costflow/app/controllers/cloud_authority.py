@@ -949,7 +949,6 @@ class CloudAuthorityMixin:
         grid = getattr(self, "_v2_dyn_grid", None)
         model = grid.grid_model() if grid is not None else None
         setter = getattr(model, "set_business_read_only", None)
-        owner_history_pending = _project_owner_history_pending(self)
         context = self.__dict__.get("_v2_cloud_mutation_context") or {}
         retained = context.get("retain_leaf_input") and context.get("leaf_edit_binding") == self._v2_leaf_edit_binding()
         active = self.__dict__.get("_v2_cloud_active_mutation")
@@ -987,23 +986,22 @@ class CloudAuthorityMixin:
                 or self.__dict__.get("_v2_cloud_publication_error")
                 or self.__dict__.get("_v2_cloud_session_loss_applied")
                 or self.__dict__.get("_v2_cloud_fail_closed_reason")
-                or owner_history_pending
                 or retained
                 or leaf_read_only
             ))
         exceptions = getattr(model, "set_pending_editable_cells", None)
         if callable(exceptions):
             cells = self._v2_pending_leaf_edit_cells(model)
-            if leaf_fenced or owner_history_pending:
+            if leaf_fenced:
                 cells = set()
-            if plain_remark_queue and not owner_history_pending and model is not None:
+            if plain_remark_queue and model is not None:
                 # Keep the global fence; only verified leaf remark cells may queue.
                 for row in model.rows():
                     if self._v2_leaf_edit_contract(row, "remark") is not None:
                         cells.add((row.row_id, "remark"))
             pending_context = (active or {}).get("context") or {}
             pending_contract = pending_context.get("leaf_edit_contract")
-            if (model is not None and pending_contract and not owner_history_pending
+            if (model is not None and pending_contract
                     and not pending_context.get("unconfirmed_operation")
                     and pending_context.get("leaf_edit_observed_event") is not None
                     and pending_context.get("leaf_edit_binding") == self._v2_leaf_edit_binding()
@@ -2140,9 +2138,9 @@ class CloudAuthorityMixin:
                     signal.connect(self._v2_resume_project_owner_scope)
                     self._v2_cloud_project_owner_history = history
                 # These verified reads do not follow an alias or commit the new
-                # owner binding. Keep the original write/history scope fenced;
-                # an unrelated uncertain write must not suppress current reads
-                # of the same project identities.
+                # owner binding. The old request keeps its original identity;
+                # new edits retain their own OCC tokens instead of an unrelated
+                # uncertain write locking the same verified project identities.
                 return not (
                     not changed
                     and mode in {ViewMode.SUPPLIER, ViewMode.PROJECT_INFO,
@@ -4175,7 +4173,7 @@ class CloudAuthorityMixin:
             self._v2_set_cloud_view_footer_status("status.cloud.current_view_verified")
             self._v2_ensure_cloud_change_listener(scope, snapshot)
             if _project_owner_history_pending(self):
-                self._v2_set_cloud_view_footer_status("status.cloud.pending_write_readonly")
+                self._v2_set_cloud_view_footer_status("status.cloud.pending_write_scoped")
 
     def _v2_on_cached_authoritative_view_failed(self, generation, scope, error) -> None:
         """A display error must end preparation without discarding pending edits."""
@@ -4915,10 +4913,10 @@ class CloudAuthorityMixin:
         self._v2_overlay_leaf_edit_values()
         self._v2_update_cloud_grid_editability()
         if not incomplete_message and _project_owner_history_pending(self):
-            # The completed read is still validated normally. Retain the write
-            # warning after the ordinary transient/loading banner is retired.
-            self._v2_set_cloud_view_footer_status("status.cloud.pending_write_readonly")
-            self._v2_set_data_state_banner(t("status.cloud.pending_write_readonly"), tone="warning")
+            # Keep the original request. New commands retain server OCC instead
+            # of a retained forward request locking this verified view.
+            self._v2_set_cloud_view_footer_status("status.cloud.pending_write_scoped")
+            self._v2_set_data_state_banner(t("status.cloud.pending_write_scoped"), tone="warning")
         navigation_displayed = getattr(self, "_nav_complete_authoritative_navigation", None)
         if callable(navigation_displayed):
             navigation_displayed(snapshot)
@@ -8332,6 +8330,7 @@ class CloudAuthorityMixin:
             import weakref
 
             self._v2_cloud_mutation_context["mutation_dialog"] = weakref.ref(mutation_dialog)
+            self._v2_cloud_mutation_context["mutation_dialog_generation"] = getattr(mutation_dialog, "_replacement_generation", None)
         return self._v2_dispatch_authoritative_mutation(tuple(commands))
 
     def _v2_submit_scoped_authoritative_cell_edit(
@@ -8668,8 +8667,8 @@ class CloudAuthorityMixin:
         personal_history = self.__dict__.get("_v2_undo_stack")
         history_gate = getattr(personal_history, "blocks_new_edits", None)
         scoped_history_gate = getattr(personal_history, "blocks_command", None)
-        blocked = _project_owner_history_pending(self) or (scoped_history_gate(command) if callable(scoped_history_gate) else (
-            callable(history_gate) and history_gate() or getattr(personal_history, "pending", None)))
+        blocked = scoped_history_gate(command) if callable(scoped_history_gate) else (
+            callable(history_gate) and history_gate() or getattr(personal_history, "pending", None))
         if blocked:
             reason = getattr(personal_history, "block_reason", None) or {"message_key": "undo_history.resolve_pending"}
             self._v2_cloud_last_mutation_error = dict(reason)
@@ -9529,6 +9528,9 @@ class CloudAuthorityMixin:
         reference = dict(entry.get("context") or {}).get("mutation_dialog")
         dialog = reference() if reference is not None else None
         if dialog is not None and not sip.isdeleted(dialog):
+            generation = dict(entry.get("context") or {}).get("mutation_dialog_generation")
+            if generation is not None and generation != getattr(dialog, "_replacement_generation", None):
+                return
             dialog.mutation_state_changed(state, message)
 
     def _v2_refresh_scoped_dialog_after_mutation(self, entry) -> None:
