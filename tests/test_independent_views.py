@@ -41,6 +41,11 @@ def test_independent_window_preserves_edit_path_without_closing_login(loaded_win
     window._v2_top_toolbar.btn_open_independent.click()
     assert not errors
     child = window._v2_independent_views[0]
+    assert _wait_until(qapp, lambda: child.isVisible()
+        and child._v2_cloud_snapshot is not None
+        and child._v2_cloud_snapshot is window._v2_cloud_snapshot
+        and child._v2_cloud_snapshot.scope == scope
+        and child.__dict__.get("_v2_cloud_loading_scope") is None)
     assert child.isVisible() and child._v2_cloud_snapshot is window._v2_cloud_snapshot
     assert len(_business_scopes(runtime)) == reads  # Existing verified current scope is reused.
     assert len(runtime.boundaries) == 1
@@ -82,6 +87,11 @@ def test_independent_entry_opens_every_published_view(loaded_window, qapp, monke
         window._v2_top_toolbar.btn_open_independent.click()
         assert not errors, (mode, errors)
         child = window._v2_independent_views[0]
+        assert _wait_until(qapp, lambda child=child: child.isVisible()
+            and child._v2_cloud_snapshot is not None
+            and child._v2_cloud_snapshot is window._v2_cloud_snapshot
+            and child._v2_cloud_snapshot.scope == window._v2_cloud_snapshot.scope
+            and child.__dict__.get("_v2_cloud_loading_scope") is None), mode
         assert child.isVisible() and child._v2_view_mode == mode
         assert child._v2_cloud_snapshot.scope == window._v2_cloud_snapshot.scope
         assert child._v2_center_stack.currentIndex() == window._v2_center_stack.currentIndex()
@@ -152,6 +162,11 @@ def test_child_close_waits_for_its_pending_request_without_closing_shared_transp
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
     window._v2_top_toolbar.btn_open_independent.click()
     child = window._v2_independent_views[0]
+    assert _wait_until(qapp, lambda: child.isVisible()
+        and child._v2_cloud_snapshot is not None
+        and child._v2_cloud_snapshot is window._v2_cloud_snapshot
+        and child._v2_cloud_snapshot.scope == scope
+        and child.__dict__.get("_v2_cloud_loading_scope") is None)
     assert child._v2_submit_authoritative_cell_edit("flow-1", "project_name", "Old", "New")
     assert _wait_until(qapp, runtime.first_mutation_started.is_set)
     try:
