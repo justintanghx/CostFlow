@@ -103,3 +103,51 @@ def test_unprovable_or_history_scope_cannot_unlock_another_project(qtbot, tmp_pa
     window._v2_follow_project_owner_scope(ViewMode.COST_CODE)
     assert window._v2_cloud_project_owner_waiting_history
     assert window._v2_cloud_active_owner_binding == "old-binding"
+
+
+@pytest.mark.parametrize("busy", ["active", "queue", "worker", "retained"])
+def test_verified_alias_still_waits_for_live_or_unsent_edit(qtbot, tmp_path, monkeypatch, busy):
+    from types import SimpleNamespace
+    request = _pending("legacy-a")
+    window, history = _setup(qtbot, tmp_path, monkeypatch, request)
+    window._v2_cloud_project_id = "legacy-a"
+    window._nav_cloud_project_catalog = {"project-a": {}}
+    calls = []
+    window._v2_set_cloud_project_scope = calls.append
+    if busy == "active":
+        window._v2_cloud_active_mutation = {"command": "still-running"}
+    elif busy == "queue":
+        window._v2_cloud_mutation_queue = ["not-sent"]
+    elif busy == "worker":
+        window._v2_cloud_mutation_worker = SimpleNamespace(isRunning=lambda: True)
+    else:
+        window._v2_cloud_mutation_context = {"retain_leaf_input": True}
+    before = history.store.path.read_bytes()
+    assert window._v2_follow_project_owner_scope(ViewMode.FLOW)
+    assert calls == []
+    assert window._v2_cloud_project_id == "legacy-a"
+    assert window._v2_cloud_active_owner_binding == "old-binding"
+    assert history.store.read_all(("org", "alice")) == (request,)
+    assert history.store.path.read_bytes() == before
+
+
+@pytest.mark.parametrize("kind", ["history", "unscoped", "store_failure"])
+def test_verified_catalog_does_not_unlock_unprovable_or_history_alias(qtbot, tmp_path, monkeypatch, kind):
+    request = _pending("") if kind == "unscoped" else _pending("legacy-a")
+    if kind == "history":
+        request = {"direction": "undo", "target_action_id": "action", "expected_revision": 1,
+                   "idempotency_key": "history-unknown"}
+    window, history = _setup(qtbot, tmp_path, monkeypatch, request)
+    window._v2_cloud_project_id = "legacy-a"
+    window._nav_cloud_project_catalog = {"project-a": {}}
+    calls = []
+    window._v2_set_cloud_project_scope = calls.append
+    before = history.store.path.read_bytes()
+    if kind == "store_failure":
+        monkeypatch.setattr(history.store, "read_all", lambda _: (_ for _ in ()).throw(OSError("unreadable")))
+    assert window._v2_follow_project_owner_scope(ViewMode.FLOW)
+    assert calls == []
+    assert window._v2_cloud_project_owner_waiting_history
+    assert window._v2_cloud_project_id == "legacy-a"
+    assert window._v2_cloud_active_owner_binding == "old-binding"
+    assert history.store.path.read_bytes() == before

@@ -5768,12 +5768,16 @@ def test_supplier_read_with_pending_history_keeps_original_command_and_write_fen
     assert runtime.mutations == []
     assert (window.__dict__.get("_v2_cloud_active_owner_binding", "")
             != window._v2_cloud_project_owner_binding) == (pending_kind == "history")
-    # A real owner transition remains blocked; only unchanged identities may
-    # be read. No pending command or write binding is rebound to a new owner.
+    # A verified alias may advance the next read for an unknown forward edit.
+    # History moves still fence scope changes; neither request is rebound.
     window._v2_cloud_project_id = "old-project"
     original_scope = window._v2_cloud_scope_for_mode(ViewMode.SUPPLIER)
     assert window._v2_follow_project_owner_scope(ViewMode.SUPPLIER)
-    assert window._v2_cloud_scope_for_mode(ViewMode.SUPPLIER) == original_scope
+    if pending_kind == "history":
+        assert window._v2_cloud_scope_for_mode(ViewMode.SUPPLIER) == original_scope
+    else:
+        assert window._v2_cloud_project_id == "project"
+        assert not window._v2_cloud_project_owner_waiting_history
     assert history.store.read(("org", "acct")) == pending
     print("synthetic_owner_follow_trace", trace)
 
@@ -5803,9 +5807,10 @@ def test_pending_owner_read_exception_requires_current_identity_and_context(mism
     assert not _project_owner_history_pending(window)
 
 
+@pytest.mark.parametrize("startup_project", ["__org__", "old-project"])
 @pytest.mark.parametrize("stored_project", ["project", "old-project"])
 def test_restart_with_unknown_classification_allows_a_new_verified_edit_without_replay(
-    loaded_window, qapp, stored_project,
+    loaded_window, qapp, stored_project, startup_project,
 ):
     """A durable old request must not turn a fresh canonical view into a global edit lock."""
     from costflow.services.cloud_runtime import MutationResult, canonical_content_hash
@@ -5868,18 +5873,26 @@ def test_restart_with_unknown_classification_allows_a_new_verified_edit_without_
     runtime.get_mutation_receipt = receipt
     runtime.submit_mutation = submit
     window._v2_configure_cloud_runtime(
-        runtime, account_id="acct", org_id="org", project_id="__org__",
+        runtime, account_id="acct", org_id="org", project_id=startup_project,
         authorized_project_ids=("project",), scope_factory=_Scope, mutation_factory=MutationCommand,
     )
-    window._nav_apply(None, "project_info")
-    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
-                       and window._v2_cloud_snapshot.scope == directory)
+    if startup_project == "old-project":
+        # Restore the saved scope before the independent directory response.
+        window._v2_view_mode = ViewMode.FLOW
+        window._nav_scope = Scope("project_id", startup_project)
+        assert window._v2_request_navigation_project_catalog(force=True)
+        assert _wait_until(qapp, lambda: bool(window.__dict__.get("_nav_cloud_project_catalog_revision")))
+    else:
+        window._nav_apply(None, "project_info")
+        assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                           and window._v2_cloud_snapshot.scope == directory)
     history = window._v2_undo_stack
     history.request_refresh()
     assert _wait_until(qapp, lambda: history.identity == history._scope() and history.worker is None)
     assert store.read_all(("org", "acct")) == (request,)
     original_bytes = store.path.read_bytes()
-    window._nav_apply_scoped(Scope("project_id", "project"), "flow")
+    if startup_project != "old-project":
+        window._nav_apply_scoped(Scope("project_id", "project"), "flow")
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
                        and window._v2_cloud_snapshot.scope == flow)
     model = window._v2_dyn_grid.grid_model()
@@ -5909,10 +5922,15 @@ def test_restart_with_unknown_classification_allows_a_new_verified_edit_without_
     index = model.index(model.row_for_id("flow-1"), next(
         i for i, column in enumerate(model.columns()) if column.key == "recognized_cost_code"))
     assert model.data(index, Qt.ItemDataRole.DisplayRole) == "02-00-0000"
-    # A real identity transition still cannot relabel the unresolved original.
+    # A verified catalog alias advances only the fresh view, never the old request.
     window._v2_cloud_project_id = "old-project"
     assert window._v2_follow_project_owner_scope(ViewMode.FLOW)
-    assert window._v2_cloud_project_id == "old-project"
+    assert _wait_until(qapp, lambda: window._v2_cloud_project_id == "project"
+                       and window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == flow
+                       and window.__dict__.get("_v2_cloud_loading_scope") is None
+                       and not window._v2_dyn_grid.grid_model()._business_read_only)
+    assert not window._v2_dyn_grid.grid_model()._business_read_only
     assert store.read_all(("org", "acct")) == (request,)
 
 

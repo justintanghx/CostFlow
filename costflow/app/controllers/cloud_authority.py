@@ -2113,7 +2113,10 @@ class CloudAuthorityMixin:
             projects = set(projects) | {source for source, owner in aliases.items() if owner in projects}
         independent_projects = set(self.__dict__.get("_nav_cloud_project_catalog") or {})
         independent_projects.update(source for source, owner in aliases.items() if owner in independent_projects)
-        history_blocked = (history_gate(projects, independent_project_ids=independent_projects if not changed else ())
+        # Catalog aliases change the next read scope, never the saved command.
+        # Require its projects to be verified even when following a legacy ID;
+        # otherwise an unknown old request permanently strands that navigation.
+        history_blocked = (history_gate(projects, independent_project_ids=independent_projects)
                            if callable(history_gate) else
                            callable(getattr(history, "blocks_new_edits", None)) and history.blocks_new_edits())
         if not changed and not binding_changed and not history_blocked:
