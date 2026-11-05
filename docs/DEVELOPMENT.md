@@ -1584,6 +1584,12 @@ metadata and user exports may be allowlisted. `translation_cache` and
 `downloads_index` are allowed only after field-level proof that they contain no
 shared business content; otherwise their persistent use is disabled.
 
+The pre-login device-settings open propagates its original exception to the
+startup gate's sanitized diagnostic path. SQLite lock, path, permission and
+format failures must not be replaced with a generic database-unavailable error.
+An unsuccessful open does not admit login or reset the existing database/WAL;
+after a transient lock is released, a subsequent normal start reuses that file.
+
 `field_catalog.FIELD_CATALOG` is the shared field dictionary for the redesign.
 It registers the frozen `flow`, `source`, `recognized`, `project`, `vendor`,
 `scope`, `budget`, `contract`, `labor`, `report`, `override` and `audit`

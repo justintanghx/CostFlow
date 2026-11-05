@@ -41,6 +41,9 @@ class WorkbookMixin:
                     device_settings_only=device_settings_only,
                 )
             except Exception as e:
+                if device_settings_only:
+                    # Let the startup gate record the original open failure.
+                    raise
                 print(f"costflow db open warning: {e}")
         if self._costflow_db is not None and self._costflow_cloud is None:
             try:

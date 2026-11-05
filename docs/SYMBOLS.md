@@ -2412,38 +2412,38 @@ _Workbook loading and v2-state initialization for the main window.._
 | --- | --- | --- | --- |
 | class | `WorkbookMixin` | 25 | Default/selected workbook load, v2 pipeline wiring and split precompute. |
 | method | `WorkbookMixin.ensure_db_only` | 28 | Open just the SQLite DB + build the cloud client — no heavy warm-up. |
-| method | `WorkbookMixin.ensure_costflow` | 59 | Initialise the costflow package state on first use (item 10 + 14). |
-| method | `WorkbookMixin._schedule_presenter_cache_warm `(private)`` | 244 |  |
-| method | `WorkbookMixin._warm_presenter_caches_async `(private)`` | 251 |  |
-| method | `WorkbookMixin.load_default_excel` | 282 |  |
-| method | `WorkbookMixin._set_business_api_source_unavailable `(private)`` | 306 | Expose a fail-closed source state without consulting local authority. |
-| method | `WorkbookMixin._v2_business_api_source_rows_available_for_runtime `(private)`` | 328 | Fail closed when a mapping preview has no authoritative source rows. |
-| method | `WorkbookMixin._set_business_api_source_validation_pending `(private)`` | 337 | Clear business rows until the encrypted cache is validated online. |
-| method | `WorkbookMixin._load_business_api_flow_projection_snapshot `(private)`` | 359 | Hide business rows until the cached projection is validated online. |
-| method | `WorkbookMixin._start_business_api_flow_projection_refresh `(private)`` | 388 |  |
-| method | `WorkbookMixin._on_business_api_flow_projection_loaded `(private)`` | 430 |  |
-| method | `WorkbookMixin._on_business_api_flow_projection_failed `(private)`` | 436 |  |
-| method | `WorkbookMixin._set_business_api_flow_projection_unavailable `(private)`` | 449 |  |
-| method | `WorkbookMixin._v2_cloud_projection_rows_for_runtime `(private)`` | 464 | Return the current authoritative projection or a visible unavailable state. |
-| method | `WorkbookMixin._apply_business_api_flow_projection_result `(private)`` | 483 |  |
-| method | `WorkbookMixin._render_business_api_flow_projection_status `(private)`` | 509 |  |
-| method | `WorkbookMixin._load_business_api_default_source_snapshot `(private)`` | 527 |  |
-| method | `WorkbookMixin._start_business_api_source_refresh `(private)`` | 548 | Validate the current source scope off the UI thread. |
-| method | `WorkbookMixin._on_business_api_source_read_loaded `(private)`` | 587 |  |
-| method | `WorkbookMixin._on_business_api_source_read_failed `(private)`` | 613 |  |
-| method | `WorkbookMixin._apply_business_api_source_result `(private)`` | 625 |  |
-| method | `WorkbookMixin.set_loading_state` | 668 |  |
-| method | `WorkbookMixin._on_v2_loaded `(private)`` | 679 | Apply an already-authorized cloud/in-memory source snapshot to the UI. |
-| method | `WorkbookMixin._v2_startup_apply_filters `(private)`` | 842 | First grid paint after load — skip heavy scan when no project is selected. |
-| method | `WorkbookMixin._maybe_start_split_precompute `(private)`` | 853 | Hydrate persisted splits, then background-precompute only missing records. |
-| method | `WorkbookMixin._v2_scope_resplit_to_synced_sources `(private)`` | 968 | C3+ Stage B(信息数据网络): 把后台重拆窄化到「同步刚变化的来源」的记录。 |
-| method | `WorkbookMixin._show_split_precompute_status `(private)`` | 1018 |  |
-| method | `WorkbookMixin._v2_store_recompute_version `(private)`` | 1033 | 记下「已用当前版本完整重算过」—— 供下次启动判断软件是否又更新了(则再强制重算)。 |
-| method | `WorkbookMixin._v2_run_pending_source_reload `(private)`` | 1047 | 完整重算结束后, 补做期间被推迟的「同步拉到新源」的重导(见 _on_background_sync_finished)。 |
-| method | `WorkbookMixin._on_split_precompute_progress `(private)`` | 1063 |  |
-| method | `WorkbookMixin._on_split_precompute_finished `(private)`` | 1076 |  |
-| method | `WorkbookMixin._on_split_precompute_failed `(private)`` | 1118 |  |
-| method | `WorkbookMixin._on_v2_load_failed `(private)`` | 1144 |  |
+| method | `WorkbookMixin.ensure_costflow` | 62 | Initialise the costflow package state on first use (item 10 + 14). |
+| method | `WorkbookMixin._schedule_presenter_cache_warm `(private)`` | 247 |  |
+| method | `WorkbookMixin._warm_presenter_caches_async `(private)`` | 254 |  |
+| method | `WorkbookMixin.load_default_excel` | 285 |  |
+| method | `WorkbookMixin._set_business_api_source_unavailable `(private)`` | 309 | Expose a fail-closed source state without consulting local authority. |
+| method | `WorkbookMixin._v2_business_api_source_rows_available_for_runtime `(private)`` | 331 | Fail closed when a mapping preview has no authoritative source rows. |
+| method | `WorkbookMixin._set_business_api_source_validation_pending `(private)`` | 340 | Clear business rows until the encrypted cache is validated online. |
+| method | `WorkbookMixin._load_business_api_flow_projection_snapshot `(private)`` | 362 | Hide business rows until the cached projection is validated online. |
+| method | `WorkbookMixin._start_business_api_flow_projection_refresh `(private)`` | 391 |  |
+| method | `WorkbookMixin._on_business_api_flow_projection_loaded `(private)`` | 433 |  |
+| method | `WorkbookMixin._on_business_api_flow_projection_failed `(private)`` | 439 |  |
+| method | `WorkbookMixin._set_business_api_flow_projection_unavailable `(private)`` | 452 |  |
+| method | `WorkbookMixin._v2_cloud_projection_rows_for_runtime `(private)`` | 467 | Return the current authoritative projection or a visible unavailable state. |
+| method | `WorkbookMixin._apply_business_api_flow_projection_result `(private)`` | 486 |  |
+| method | `WorkbookMixin._render_business_api_flow_projection_status `(private)`` | 512 |  |
+| method | `WorkbookMixin._load_business_api_default_source_snapshot `(private)`` | 530 |  |
+| method | `WorkbookMixin._start_business_api_source_refresh `(private)`` | 551 | Validate the current source scope off the UI thread. |
+| method | `WorkbookMixin._on_business_api_source_read_loaded `(private)`` | 590 |  |
+| method | `WorkbookMixin._on_business_api_source_read_failed `(private)`` | 616 |  |
+| method | `WorkbookMixin._apply_business_api_source_result `(private)`` | 628 |  |
+| method | `WorkbookMixin.set_loading_state` | 671 |  |
+| method | `WorkbookMixin._on_v2_loaded `(private)`` | 682 | Apply an already-authorized cloud/in-memory source snapshot to the UI. |
+| method | `WorkbookMixin._v2_startup_apply_filters `(private)`` | 845 | First grid paint after load — skip heavy scan when no project is selected. |
+| method | `WorkbookMixin._maybe_start_split_precompute `(private)`` | 856 | Hydrate persisted splits, then background-precompute only missing records. |
+| method | `WorkbookMixin._v2_scope_resplit_to_synced_sources `(private)`` | 971 | C3+ Stage B(信息数据网络): 把后台重拆窄化到「同步刚变化的来源」的记录。 |
+| method | `WorkbookMixin._show_split_precompute_status `(private)`` | 1021 |  |
+| method | `WorkbookMixin._v2_store_recompute_version `(private)`` | 1036 | 记下「已用当前版本完整重算过」—— 供下次启动判断软件是否又更新了(则再强制重算)。 |
+| method | `WorkbookMixin._v2_run_pending_source_reload `(private)`` | 1050 | 完整重算结束后, 补做期间被推迟的「同步拉到新源」的重导(见 _on_background_sync_finished)。 |
+| method | `WorkbookMixin._on_split_precompute_progress `(private)`` | 1066 |  |
+| method | `WorkbookMixin._on_split_precompute_finished `(private)`` | 1079 |  |
+| method | `WorkbookMixin._on_split_precompute_failed `(private)`` | 1121 |  |
+| method | `WorkbookMixin._on_v2_load_failed `(private)`` | 1147 |  |
 
 ## Cluster: `costflow/integrations` {#cluster-costflow-integrations}
 

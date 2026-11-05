@@ -22,7 +22,9 @@
     "tests/test_cost_summary_project_display.py",
     "tests/test_business_api_read_models.py",
     "tests/test_permission_refresh_lifecycle.py",
-    "docs/DEVELOPMENT.md"
+    "docs/DEVELOPMENT.md",
+    "costflow/app/controllers/workbook.py",
+    "tests/test_device_database_startup.py"
   ],
   "review_sha256": {
     "README.md": "512a65287691a00e555115838ec35b0e2e7e6f1b12fcd3277e80161c08d4a06c",
