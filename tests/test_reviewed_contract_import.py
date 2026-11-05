@@ -565,3 +565,69 @@ def test_reviewed_independent_scope_keeps_same_document_units_visible_without_by
     data["rows"][0]["reviewed_independent_scope"]["label"] = "Unit 3"
     with pytest.raises(ValueError, match="independent_scope_not_in_source"):
         module.parse_reviewed_contract_manifest(data)
+
+
+def test_native_parent_child_codes_and_verified_scope_only_request_existing_contract_review():
+    data = registration_manifest()
+    row = data["rows"][0]
+    row["project_name"] = row["source_record"]["fields"]["PROJECT"] = "123 Test Street"
+    row["vendor_name"] = row["source_record"]["fields"]["Awarded Bidder"] = "Lams Drywall Inc."
+    row["source_record"]["fields"].update({"Cost Code": [{"text": "09-29-0000"}], "SOW": "Main house drywall"})
+    row["reviewed_independent_scope"] = {"source_field": "SOW", "label": "Main house"}
+    cursor = TargetCursor()
+    cursor.project["raw_json"] = {"_api_name_aliases": ["Woodland historical title"]}
+    cursor.heads = [{"id": "existing-main", "project_id": "Woodland historical title", "vendor_name": "Lam's Drywall",
+                     "contract_name": "Drywall/Sheetrock", "is_deleted": 0, "raw_json": {"user_edited": True}}]
+    cursor.lines = [{"id": "manual-zero", "contract_id": "existing-main", "scope_cost_code": "09-29-0030",
+                     "split_amount": 0, "raw_json": {"user_edited": True}}]
+
+    def review():
+        row["expected_target_ledger_hash"] = module.target_project_hash({
+            "heads": cursor.heads, "lines": cursor.lines, "overrides": []})
+        return run(module.review_contract_targets(cursor, module.parse_reviewed_contract_manifest(data), org_id="local"))
+
+    original_lines = deepcopy(cursor.lines)
+    report = review()
+    assert report["conflicts"][0]["possible_existing_contract_ids"] == ["existing-main"]
+    assert report["new_count"] == report["already_present_count"] == 0
+    assert cursor.lines == original_lines  # The stored zero is not an invitation to fill an amount.
+    cursor.lines[0]["scope_cost_code"] = "09-30-0030"
+    assert review()["new_count"] == 1
+    cursor.heads[0]["contract_name"] = "Main house agreed scope"
+    assert review()["conflict_count"] == 1
+    cursor.heads[0]["vendor_name"] = "Different Drywall Company"
+    assert review()["new_count"] == 1
+    assert module._native_cost_code_candidate_match("09-29-0030", "09-29-0000")
+    assert not module._native_cost_code_candidate_match("09-29-0030", "09-29-0010")
+    assert not any(query.startswith(("insert", "update", "delete")) for query, _ in cursor.statements)
+
+
+def test_independent_scope_field_type_rejects_invalid_json_shape_cleanly():
+    data = registration_manifest()
+    data["rows"][0]["reviewed_independent_scope"] = {"source_field": [], "label": "Unit 1"}
+    with pytest.raises(ValueError, match="independent_scope_evidence"):
+        module.parse_reviewed_contract_manifest(data)
+
+
+def test_native_suggested_project_only_withholds_collision_never_assigns_or_fills_zero():
+    data = registration_manifest()
+    row = data["rows"][0]
+    row["project_name"] = row["source_record"]["fields"]["PROJECT"] = "2316 Loma Prieta"
+    row["vendor_name"] = row["source_record"]["fields"]["Awarded Bidder"] = "Golden Gate Group"
+    row["source_record"]["fields"]["Cost Code"] = "23-00-0000"
+    cursor = TargetCursor()
+    cursor.project.update(project_id="S0010", project_name="2316 Loma Prieta Ln Menlo Park CA 94025")
+    cursor.heads = [{"id": "existing-mechanical", "project_id": "S0010", "vendor_name": "Golden Gate Group",
+                     "contract_name": "Mechanical / HVAC", "is_deleted": 0, "raw_json": {"user_edited": True}}]
+    cursor.lines = [{"id": "manual-zero", "contract_id": "existing-mechanical", "scope_cost_code": "23-70-0030",
+                     "split_amount": 0}]
+    row["expected_target_ledger_hash"] = module.target_project_hash({
+        "heads": cursor.heads, "lines": cursor.lines, "overrides": []})
+    index = module._registration_project_index([cursor.project])
+    assert module._registration_project_match(row["project_name"], index)["project_id"] == ""
+    assert module._legacy_project_candidate_ids(row["project_name"], index) == {"S0010"}
+    parsed = module.parse_reviewed_contract_manifest(data)
+    report = run(module.review_contract_targets(cursor, parsed, org_id="local"))
+    assert report["conflicts"][0]["possible_existing_contract_ids"] == ["existing-mechanical"]
+    assert parsed[0]["project_id"] == "" and cursor.lines[0]["split_amount"] == 0
+    assert not any(query.startswith(("insert", "update", "delete")) for query, _ in cursor.statements)

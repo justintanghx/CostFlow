@@ -280,6 +280,7 @@ def _parse_registration_manifest(payload):
         if "reviewed_independent_scope" in row:
             evidence = row["reviewed_independent_scope"]
             _require(isinstance(evidence, dict) and set(evidence) == {"source_field", "label"}
+                     and isinstance(evidence["source_field"], str)
                      and evidence["source_field"] in {"SOW", "Scope of Work", "Description", "Trade/Materials Needed"},
                      "independent_scope_evidence")
             label = evidence["label"]
@@ -598,7 +599,27 @@ def _native_vendor_candidate_match(first, second):
         and not VendorIndex._legal_conflict(left, right)))
 
 
-def _legacy_overlap_ids(row, heads, projects, vendors, line_codes, project_index=None):
+def _native_cost_code_candidate_match(first, second):
+    """Native parent/child evidence requests review; it never reallocates money."""
+    from costflow.cost_rollup import code_ancestors
+    from costflow.services.cost_code_utils import explicit_cost_code
+
+    left, right = explicit_cost_code(first), explicit_cost_code(second)
+    return bool(left and right and (left == right or left in code_ancestors(right) or right in code_ancestors(left)))
+
+
+def _legacy_project_candidate_ids(name, project_index):
+    """Suggestions can withhold a possible duplicate, never assign a project."""
+    candidates = set(_registration_project_match(name, project_index)["possible_project_ids"])
+    for resolution in project_index[0].resolve_text(name):
+        if resolution.state == "suggested":
+            if resolution.project_id:
+                candidates.add(resolution.project_id)
+            candidates.update(candidate.project_id for candidate in resolution.candidates if candidate.project_id)
+    return candidates
+
+
+def _legacy_overlap_ids(row, heads, projects, vendors, line_codes, project_index=None, project_matches=None):
     """Evidence for review, never a same-vendor/amount deduplication rule."""
     from costflow.project_map import _name_key
 
@@ -614,9 +635,11 @@ def _legacy_overlap_ids(row, heads, projects, vendors, line_codes, project_index
              _name_key((_text(fields.get("Cost Code")) + " " + _text(fields.get("Description"))).strip())} - {""}
     source_codes = set(re.findall(r"(?<!\d)\d{2}-\d{2}-\d{4}(?!\d)", _text(fields.get("Cost Code"))))
     source_projects = {_name_key(_text(fields.get("PROJECT"))), _name_key(row["project_name"])} - {""}
-    project_match = _registration_project_match(_text(fields.get("PROJECT")),
-                                               project_index or _registration_project_index(projects))
-    possible_projects = project_match["possible_project_ids"]
+    project_index = project_index or _registration_project_index(projects)
+    project_matches = {} if project_matches is None else project_matches
+    possible_projects = _legacy_project_candidate_ids(_text(fields.get("PROJECT")), project_index)
+    if row["project_id"]:
+        possible_projects = possible_projects | {row["project_id"]}
     if row["project_id"]:
         owner = next((master for master in projects if master["project_id"] == row["project_id"]), None)
         if owner:
@@ -632,10 +655,25 @@ def _legacy_overlap_ids(row, heads, projects, vendors, line_codes, project_index
         same_project = ((row["project_id"] and row["project_id"] == head.get("project_id"))
                         or head.get("project_id") in possible_projects
                         or bool(source_projects & {_name_key(value) for value in historical_names if value}))
+        if not same_project and possible_projects:
+            for name in historical_names:
+                if name and name not in project_matches:
+                    project_matches[name] = _legacy_project_candidate_ids(name, project_index)
+                if possible_projects & project_matches.get(name, set()):
+                    same_project = True
+                    break
         document_match = bool(documents & {str(head.get(key) or "").strip() for key in ("preview_url", "download_url")})
         same_vendor = any(_native_vendor_candidate_match(head.get("vendor_name") or "", name) for name in vendor_names)
         same_scope = _name_key(head.get("contract_name") or "") in names
-        same_code = bool(source_codes & line_codes.get(head["id"], set()))
+        scope = row.get("reviewed_independent_scope")
+        if scope:
+            historical_scope = " ".join(_name_key(value) for value in (
+                head.get("contract_name") or "", head.get("remark") or "",
+                _text(_json_object(source_record.get("fields")).get(scope["source_field"]))))
+            same_scope = same_scope or bool(re.search(r"(?<!\w)" + re.escape(_name_key(scope["label"])) + r"(?!\w)", historical_scope))
+        historical_codes = line_codes.get(head["id"], set()) | set(re.findall(
+            r"(?<!\d)\d{2}-\d{2}-\d{4}(?!\d)", str(head.get("contract_name") or "")))
+        same_code = any(_native_cost_code_candidate_match(source, old) for source in source_codes for old in historical_codes)
         if document_match or (same_project and same_vendor and (same_scope or same_code)):
             result.append(head["id"])
     return result
@@ -706,6 +744,7 @@ async def _review_registrations(cur, rows, *, org_id):
     for line in snapshot["lines"]:
         line_codes.setdefault(line["contract_id"], set()).add(str(line.get("scope_cost_code") or "").strip())
     shared_document_records = _shared_source_document_records(rows)
+    historical_project_matches = {}
     contracts, new_ids, existing, conflicts = [], [], [], []
     for row in rows:
         _require(set(row["review_target_ids"]).issubset(heads), "review_target_missing")
@@ -751,7 +790,8 @@ async def _review_registrations(cur, rows, *, org_id):
             status, reason = "conflict", "identity_or_history_exists_without_source_proof"
         legacy_ids = []
         if status == "new":
-            legacy_ids = _legacy_overlap_ids(row, snapshot["heads"], projects, vendors, line_codes, project_index)
+            legacy_ids = _legacy_overlap_ids(row, snapshot["heads"], projects, vendors, line_codes, project_index,
+                                             historical_project_matches)
             if legacy_ids:
                 status, reason = "conflict", "existing_document_or_project_vendor_scope_or_code_requires_review"
             if row["review_target_ids"]:

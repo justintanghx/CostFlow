@@ -101,6 +101,12 @@ merge. Equal amounts alone do not establish identity. Collision checks use
 native vendor normalization for candidate names, including punctuation
 variants, while retaining the native legal-entity conflict check. They never
 automatically merge companies or relax the project and scope/code conditions.
+Historical project names use the same native resolver's candidate identities,
+including suggestions only for withholding a possible duplicate, never for
+assigning a project. Native cost-code parent/child relationships and exact
+reviewed scope labels also identify records for review; sibling codes alone do
+not. These checks include deleted lines and stored zero amounts and never fill
+or change them.
 Source award/rejection
 contradictions remain explicit conflicts. Operator-held historical candidates
 must remain visible in the review rather than silently becoming new records.
