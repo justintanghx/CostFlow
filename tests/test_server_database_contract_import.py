@@ -35,7 +35,7 @@ principal_dsn = _principal_dsn
 pytestmark = [pytest.mark.gate_c, pytest.mark.parametrize("postgres_dsn", ["086"], indirect=True)]
 
 
-def _registration(dsn, monkeypatch, *, include_source_hold=False, include_source_alias=False):
+def _registration(dsn, monkeypatch, *, include_source_hold=False, include_source_alias=False, include_independent_scopes=False):
     old, _ = _seed_manifest(dsn, monkeypatch)
     row = old["rows"][0]
     selected = {key: row[key] for key in (
@@ -62,6 +62,16 @@ def _registration(dsn, monkeypatch, *, include_source_hold=False, include_source
         held["source_record"]["record_id"] = "recReviewedSourceHold"
         held["review_source_reason"] = "source_change_order_parent_unconfirmed"
         selected_rows.append(held)
+    if include_independent_scopes:
+        selected["contract_amount"] = selected["allocations"][0]["split_amount"] = "14000.00"
+        selected["source_record"]["fields"].update({"Negotiated / Final Amount": 14000,
+            "SOW": "Framing Unit 1", "Signed Contract Attachment": {"link": "https://drive.google.com/file/d/SharedUnits/view"}})
+        selected["reviewed_independent_scope"] = {"source_field": "SOW", "label": "Unit 1"}
+        other = deepcopy(selected)
+        other["source_identity"][-1] = other["source_record"]["record_id"] = "recIndependentUnit2"
+        other["source_record"]["fields"]["SOW"] = "Framing Unit 2"
+        other["reviewed_independent_scope"]["label"] = "Unit 2"
+        selected_rows.append(other)
     source = {"calls": 0, "records": sorted([deepcopy(record) for row in selected_rows
         for record in [row["source_record"], *row.get("reviewed_source_alias_records", [])]], key=lambda record: record["record_id"])}
 
@@ -195,6 +205,39 @@ def test_one_signed_contract_preserves_two_sources_without_double_amount_or_reim
     audit, = state["business_mutations"]
     assert audit["payload"]["reviewed_contract_result"] == receipt
     assert len(state["business_compute_jobs"]) == 2
+
+
+def test_independent_units_keep_source_final_scope_names_and_native_financial_grain(principal_dsn, monkeypatch):
+    from costflow.services.contract_index import _dedup_ledger_contracts
+    from costflow.services.contract_matching import LedgerContract
+
+    _project_only_binding_schema(principal_dsn)
+    parsed, _source = _registration(principal_dsn, monkeypatch, include_independent_scopes=True)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(principal_dsn)
+        try:
+            return await _apply(repository, parsed)
+        finally:
+            await repository._pool.close()
+
+    receipt = _run_async(scenario())
+    state = _state(principal_dsn)
+    assert receipt["rows_imported"] == receipt["source_records_covered"] == 2
+    assert len(state["cloud_contract_ledger"]) == len(state["cloud_contract_ledger_lines"]) == 2
+    assert not state["business_api_entity_bindings"]
+    native = []
+    for head in state["cloud_contract_ledger"]:
+        raw = json.loads(head["raw_json"])
+        assert head["contract_amount"] == 14000
+        assert raw["reviewed_independent_scope"]["label"] in head["contract_name"]
+        assert raw["reviewed_independent_scope"]["label"] in raw["source_record"]["fields"]["SOW"]
+        line, = [line for line in state["cloud_contract_ledger_lines"] if line["contract_id"] == head["id"]]
+        assert line["split_amount"] == 14000 and line["project_id"] == head["project_id"]
+        native.append(LedgerContract(contract_id=head["id"], name=head["contract_name"], vendor=head["vendor_name"],
+            project=head["project_id"], amount=head["contract_amount"], lines=[(line["scope_cost_code"], line["split_amount"])]))
+    assert len(_dedup_ledger_contracts(native)) == 2
+    assert sum(contract.amount for contract in _dedup_ledger_contracts(native)) == 28000
 
 
 @pytest.mark.parametrize("stage", ["validate", "finalize"])

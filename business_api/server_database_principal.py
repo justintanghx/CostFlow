@@ -58,7 +58,9 @@ def _manifest_scope(rows):
                   "review_target_ids": row["review_target_ids"],
                   "review_source_reason": row["review_source_reason"],
                   **({"reviewed_source_alias_records": row["reviewed_source_alias_records"]}
-                     if row.get("reviewed_source_alias_records") else {})} for row in rows],
+                     if row.get("reviewed_source_alias_records") else {}),
+                  **({"reviewed_independent_scope": row["reviewed_independent_scope"]}
+                     if row.get("reviewed_independent_scope") else {})} for row in rows],
     })
     _require(reparsed == rows, "manifest_changed")
     return _digest(rows), tuple(sorted({row["project_id"] for row in rows if row["project_id"]}))

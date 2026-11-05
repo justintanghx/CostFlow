@@ -109,6 +109,15 @@ contradiction, cancellation or unresolved document/parent relationship. The
 Change Order checkbox alone does not exclude a contract header. Shared contract
 documents require scope review before repeating their amounts across records.
 
+An explicitly reviewed `reviewed_independent_scope` identifies a distinct scope
+using an exact label from the source SOW, Scope of Work, Description or
+Trade/Materials Needed field. It releases only the shared-document review hold;
+existing-contract, source identity, history and status checks still apply. The
+label is appended to the visible contract name so native financial deduplication
+retains distinct units or components even when their amounts coincide. Each head
+keeps its source Final amount (including an unknown amount); this evidence does
+not infer an allocation, divide a total, or authorize changing an existing head.
+
 V2 stores the full source identity, original record, hashes and stable provider
 key in the native contract `raw_json`. Its transaction receipt records the
 created source-to-contract mapping and `source_binding_mode` is

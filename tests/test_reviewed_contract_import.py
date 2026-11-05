@@ -530,3 +530,38 @@ def test_native_vendor_punctuation_expands_collision_review_without_merging_comp
     cursor.heads[0]["vendor_name"] = "E. Rivas LLC"
     assert review()["new_count"] == 1
     assert not any(query.startswith(("insert", "update", "delete")) for query, _ in cursor.statements)
+
+
+def test_reviewed_independent_scope_keeps_same_document_units_visible_without_bypassing_old_contracts():
+    from costflow.services.contract_index import _dedup_ledger_contracts
+    from costflow.services.contract_matching import LedgerContract
+
+    data = registration_manifest()
+    original = data["rows"][0]
+    data["rows"] = []
+    for number in (1, 2):
+        row = deepcopy(original)
+        row["source_identity"][-1] = row["source_record"]["record_id"] = f"recIndependent{number}"
+        row.update(contract_amount="14000.00", amount_field="Negotiated / Final Amount",
+                   reviewed_independent_scope={"source_field": "SOW", "label": f"Unit {number}"})
+        row["source_record"]["fields"].update({"SOW": f"Framing Unit {number}", "Negotiated / Final Amount": 14000,
+            "Signed Contract Attachment": {"link": "https://drive.google.com/file/d/SharedUnits/view"}})
+        data["rows"].append(row)
+    parsed = module.parse_reviewed_contract_manifest(data)
+    cursor = TargetCursor()
+    review = run(module.review_contract_targets(cursor, parsed, org_id="local"))
+    assert review["new_count"] == 2 and review["conflict_count"] == 0
+    native = [LedgerContract(contract_id=row["contract_id"], name=row["contract_name"],
+        project=row["project_name"], vendor=row["vendor_name"], amount=float(row["contract_amount"])) for row in parsed]
+    assert len(_dedup_ledger_contracts(native)) == 2
+    assert sum(contract.amount for contract in _dedup_ledger_contracts(native)) == 28000
+    cursor.heads = [{"id": "existing-base-scope", "project_id": parsed[0]["project_name"],
+        "vendor_name": parsed[0]["vendor_name"], "contract_name": parsed[0]["contract_name"].rsplit(" | ", 1)[0],
+        "is_deleted": 0, "raw_json": {}}]
+    for row in data["rows"]:
+        row["expected_target_ledger_hash"] = module.target_project_hash({"heads": cursor.heads, "lines": [], "overrides": []})
+    review = run(module.review_contract_targets(cursor, module.parse_reviewed_contract_manifest(data), org_id="local"))
+    assert review["new_count"] == 0 and review["conflict_count"] == 2
+    data["rows"][0]["reviewed_independent_scope"]["label"] = "Unit 3"
+    with pytest.raises(ValueError, match="independent_scope_not_in_source"):
+        module.parse_reviewed_contract_manifest(data)

@@ -257,7 +257,8 @@ def _parse_registration_manifest(payload):
     for item in payload["rows"]:
         _require(isinstance(item, dict) and REGISTRATION_ROW_KEYS <= set(item)
                  and set(item) <= REGISTRATION_ROW_KEYS | {
-                     "review_target_ids", "review_source_reason", "reviewed_source_alias_records"}, "row_shape")
+                     "review_target_ids", "review_source_reason", "reviewed_source_alias_records",
+                     "reviewed_independent_scope"}, "row_shape")
         row = dict(item)
         source_reason = row.setdefault("review_source_reason", "")
         _require(isinstance(source_reason, str) and source_reason in SOURCE_REVIEW_REASONS, "review_source_reason")
@@ -276,6 +277,17 @@ def _parse_registration_manifest(payload):
                  and record["record_id"] == identity[4] and isinstance(record["fields"], dict), "source_record")
         fields = record["fields"]
         _require(fields.get("Awarded") is True, "source_not_awarded")
+        if "reviewed_independent_scope" in row:
+            evidence = row["reviewed_independent_scope"]
+            _require(isinstance(evidence, dict) and set(evidence) == {"source_field", "label"}
+                     and evidence["source_field"] in {"SOW", "Scope of Work", "Description", "Trade/Materials Needed"},
+                     "independent_scope_evidence")
+            label = evidence["label"]
+            value = fields.get(evidence["source_field"])
+            scope_text = (" / ".join(value) if isinstance(value, list) and all(isinstance(part, str) for part in value)
+                          else _text(value))
+            _require(isinstance(label, str) and label == label.strip() and 1 <= len(label) <= 300
+                     and re.search(r"(?<!\w)" + re.escape(label) + r"(?!\w)", scope_text), "independent_scope_not_in_source")
         aliases = row.get("reviewed_source_alias_records", [])
         _require(isinstance(aliases, list) and len(aliases) <= 100, "source_alias_records")
         documents = _signed_drive_document_ids(fields)
@@ -360,6 +372,10 @@ def _parse_registration_manifest(payload):
                     "source_record_sha256": digest(record), "provider_key": digest(identity),
                     "contract_name": (_text(fields.get("Cost Code")) + " " + _text(fields.get("Description"))).strip(),
                     "final_amount": row["contract_amount"]})
+        if row.get("reviewed_independent_scope"):
+            # Native financial deduplication includes contract_name, not raw/SOW.
+            # Keep explicitly reviewed component scope visible and distinguishable.
+            row["contract_name"] += " | " + row["reviewed_independent_scope"]["label"]
         row["contract_id"] = _contract_id_for_source(identity)
         if allocations:
             row["line_id"] = str(uuid.uuid5(uuid.NAMESPACE_URL, "costflow:local:contract_ledger_line:" + row["provider_key"]))
@@ -594,7 +610,8 @@ def _legacy_overlap_ids(row, heads, projects, vendors, line_codes, project_index
     if len(vendor_owners) == 1:
         vendor_names.update(alias for alias in [vendor_owners[0].get("vendor_name") or "",
                             *_aliases(vendor_owners[0].get("recognition_aliases"))] if alias)
-    name = _name_key(row["contract_name"])
+    names = {_name_key(row["contract_name"]),
+             _name_key((_text(fields.get("Cost Code")) + " " + _text(fields.get("Description"))).strip())} - {""}
     source_codes = set(re.findall(r"(?<!\d)\d{2}-\d{2}-\d{4}(?!\d)", _text(fields.get("Cost Code"))))
     source_projects = {_name_key(_text(fields.get("PROJECT"))), _name_key(row["project_name"])} - {""}
     project_match = _registration_project_match(_text(fields.get("PROJECT")),
@@ -617,7 +634,7 @@ def _legacy_overlap_ids(row, heads, projects, vendors, line_codes, project_index
                         or bool(source_projects & {_name_key(value) for value in historical_names if value}))
         document_match = bool(documents & {str(head.get(key) or "").strip() for key in ("preview_url", "download_url")})
         same_vendor = any(_native_vendor_candidate_match(head.get("vendor_name") or "", name) for name in vendor_names)
-        same_scope = bool(name and name == _name_key(head.get("contract_name") or ""))
+        same_scope = _name_key(head.get("contract_name") or "") in names
         same_code = bool(source_codes & line_codes.get(head["id"], set()))
         if document_match or (same_project and same_vendor and (same_scope or same_code)):
             result.append(head["id"])
@@ -646,7 +663,9 @@ async def _review_registrations(cur, rows, *, org_id):
                   "review_target_ids": row["review_target_ids"],
                   "review_source_reason": row["review_source_reason"],
                   **({"reviewed_source_alias_records": row["reviewed_source_alias_records"]}
-                     if row.get("reviewed_source_alias_records") else {})} for row in rows]})
+                     if row.get("reviewed_source_alias_records") else {}),
+                  **({"reviewed_independent_scope": row["reviewed_independent_scope"]}
+                     if row.get("reviewed_independent_scope") else {})} for row in rows]})
     _require(rows == reparsed, "parsed_state_changed")
     snapshot = await load_ledger_snapshot(cur, org_id=org_id)
     _require(target_project_hash(snapshot) == rows[0]["expected_target_ledger_hash"], "target_changed")
@@ -741,7 +760,8 @@ async def _review_registrations(cur, rows, *, org_id):
             source_winner = _text(row["source_record"]["fields"].get("Awarded Bidder")).casefold()
             if source_winner in {"rejected", "cancel", "cancelled", "canceled"}:
                 status, reason = "conflict", "source_award_checkbox_and_winner_disagree"
-        if status == "new" and row["source_identity"][4] in shared_document_records:
+        if (status == "new" and row["source_identity"][4] in shared_document_records
+                and not row.get("reviewed_independent_scope")):
             status, reason = "conflict", "source_shared_contract_document_grain_requires_review"
         if status == "new" and row["review_source_reason"]:
             status, reason = "conflict", row["review_source_reason"]
@@ -754,6 +774,8 @@ async def _review_registrations(cur, rows, *, org_id):
             "possible_existing_contract_ids": legacy_ids}
         if row.get("reviewed_source_alias_records"):
             detail["source_record_ids"] = [record["record_id"] for record in _registration_source_records(row)]
+        if row.get("reviewed_independent_scope"):
+            detail.update(contract_name=row["contract_name"], reviewed_independent_scope=row["reviewed_independent_scope"])
         contracts.append(detail)
         if status == "new":
             new_ids.append(row["contract_id"])
@@ -837,6 +859,8 @@ async def append_reviewed_contracts(cur, rows, *, user):
                 raw.update({"source_identity_aliases": row["source_identity_aliases"],
                             "source_alias_records": row["reviewed_source_alias_records"],
                             "source_alias_record_sha256": row["source_alias_record_sha256"]})
+            if row.get("reviewed_independent_scope"):
+                raw["reviewed_independent_scope"] = row["reviewed_independent_scope"]
             if row["contract_amount"] is None and row["source_record"]["fields"].get("Negotiated / Final Amount") not in (None, ""):
                 raw["source_amount_review_required"] = True
                 values["remark"] = "source_amount_review_required: 原始最终金额需核实合同范围，暂未计入合同金额。"
