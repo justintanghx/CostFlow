@@ -16,6 +16,7 @@ from PyQt6.QtCore import (
     QEvent,
     QModelIndex,
     Qt,
+    QTimer,
     pyqtSignal,
 )
 from PyQt6.QtGui import (
@@ -485,6 +486,11 @@ class SearchDialog(QDialog):
         self.matches = []
         self.match_index = -1
         self._matches_context = None
+        self._replacement_pending = False
+        self._replacement_committed = False
+        self._replacement_refresh_timer = QTimer(self)
+        self._replacement_refresh_timer.setInterval(100)
+        self._replacement_refresh_timer.timeout.connect(self._refresh_replacement_results)
         self.setWindowTitle(_ui_t("tb.search_window"))
         self.resize(520, 360)
         self.setWindowModality(Qt.WindowModality.NonModal)
@@ -510,6 +516,9 @@ class SearchDialog(QDialog):
         replace_controls.addWidget(self.btn_replace)
         replace_controls.addWidget(self.btn_replace_all)
         layout.addLayout(replace_controls)
+        self.status_label = QLabel()
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
         self.lst_results = QListWidget()
         layout.addWidget(self.lst_results)
 
@@ -724,18 +733,36 @@ class SearchDialog(QDialog):
         self.lst_results.setCurrentRow(self.match_index)
 
     def replace_current(self):
+        if self._replacement_pending:
+            return
+        if self._matches_context != self._current_result_context():
+            self.search_all()
+            self.status_label.setText(_ui_t("status.cloud.snapshot_edit_rejected"))
+            return
         if not self.matches:
             self.search_all()
         if not self.matches:
             return
         if self.match_index < 0:
             self.match_index = 0
-        if self._replace_match(self.matches[self.match_index]):
+        pos = self.matches[self.match_index]
+        if isinstance(pos, tuple) and pos and pos[0] == "v2":
+            self._replace_grid_matches([pos])
+        elif self._replace_match(pos):
             self.search_all()
 
     def replace_all(self):
+        if self._replacement_pending:
+            return
+        if self._matches_context != self._current_result_context():
+            self.search_all()
+            self.status_label.setText(_ui_t("status.cloud.snapshot_edit_rejected"))
+            return
         if not self.matches:
             self.search_all()
+        if self._resolve_target_grid() is not None:
+            self._replace_grid_matches(list(self.matches))
+            return
         count = 0
         for pos in list(self.matches):
             if self._replace_match(pos):
@@ -743,27 +770,109 @@ class SearchDialog(QDialog):
         QMessageBox.information(self, _ui_t("ui.chrome.replacement_complete"), _ui_t("ui.view.app_widgets.replace_all.message").format(count=count))
         self.search_all()
 
+    def _replace_grid_matches(self, positions):
+        """Use the same validated, atomic write boundary as grid paste."""
+        grid = self._resolve_target_grid()
+        model = grid.grid_model()
+        columns = {column.key: index for index, column in enumerate(model.columns())}
+        rows = {row.row_id: (index, row) for index, row in enumerate(model.rows())}
+        edits, changes = [], []
+        query, replacement = self.txt_query.text(), self.txt_replace.text()
+        if not query:
+            return
+        for kind, row_id, key in positions:
+            if kind != "v2" or row_id not in rows or key not in columns:
+                continue
+            row_index, row = rows[row_id]
+            index = model.index(row_index, columns[key])
+            if not model.flags(index) & Qt.ItemFlag.ItemIsEditable:
+                continue
+            old = str(row.cells.get(key, ""))
+            new = old.replace(query, replacement)
+            if new != old:
+                edits.append((index, new))
+                changes.append((row_id, key, old, new))
+        owner = self._authority_owner
+        cloud = callable(getattr(owner, "_v2_cloud_authority_active", None)) and owner._v2_cloud_authority_active()
+        if cloud:
+            if not changes:
+                self.status_label.setText(_ui_t("search.replace.no_editable_matches"))
+                return
+            self._replacement_snapshot = getattr(owner, "_v2_cloud_snapshot", None)
+            self._replacement_values = tuple(changes)
+            self._replacement_pending = True
+            self._replacement_committed = False
+            source_model = owner._v2_dyn_grid.grid_model()
+            if getattr(self, "_replacement_source_model", None) is not source_model:
+                source_model.modelReset.connect(self._schedule_replacement_refresh)
+                source_model.dataChanged.connect(self._schedule_replacement_refresh)
+                self._replacement_source_model = source_model
+            self.mutation_state_changed("waiting")
+            if not owner._v2_submit_authoritative_cell_edits(changes, mutation_dialog=self):
+                self.mutation_state_changed("failed", _ui_t("status.cloud.snapshot_edit_rejected"))
+            return
+        # A cloud row can never fall back to a disconnected local writer.
+        if any(rows[row_id][1].raw_cells.get("__cloud_authoritative") for row_id, *_ in changes):
+            self.status_label.setText(_ui_t("status.cloud.snapshot_edit_rejected"))
+            return
+        count = grid.apply_cell_edits(edits)
+        QMessageBox.information(self, _ui_t("ui.chrome.replacement_complete"),
+            _ui_t("ui.view.app_widgets.replace_all.message").format(count=count))
+        self.search_all()
+
+    def mutation_state_changed(self, state, message=""):
+        """A dispatched or uncertain request is never a replacement success."""
+        failed = state in {"failed", "conflict"}
+        if state == "completed":
+            self._replacement_committed = True
+            self._replacement_refresh_timer.start()
+            message = _ui_t("status.cloud.saved_awaiting_results")
+            self._schedule_replacement_refresh()
+        elif failed:
+            self._replacement_pending = False
+            self._replacement_refresh_timer.stop()
+        else:
+            message = _ui_t("search.replace.awaiting_save")
+        self.status_label.setText(message)
+        self.btn_replace.setEnabled(failed)
+        self.btn_replace_all.setEnabled(failed)
+
+    def _schedule_replacement_refresh(self, *_args):
+        if self._replacement_pending and self._replacement_committed:
+            QTimer.singleShot(0, self._refresh_replacement_results)
+
+    def _refresh_replacement_results(self):
+        owner = self._authority_owner
+        snapshot = getattr(owner, "_v2_cloud_snapshot", None)
+        if (not self._replacement_pending or not self._replacement_committed
+                or snapshot is self._replacement_snapshot
+                or getattr(owner, "_v2_cloud_loading_scope", None) is not None
+                or getattr(owner, "_v2_cloud_showing_last_known", False)
+                or getattr(owner, "_v2_cloud_publication_error", None)):
+            return
+        if getattr(snapshot, "scope", None) != getattr(self._replacement_snapshot, "scope", None):
+            self.mutation_state_changed("failed", _ui_t("status.cloud.snapshot_edit_rejected"))
+            self.rebind_to_current_grid()
+            return
+        source_rows = {row.row_id: row for row in owner._v2_dyn_grid.grid_model().rows()}
+        if any(row_id not in source_rows or str(source_rows[row_id].cells.get(key, "")) != new
+               for row_id, key, _old, new in self._replacement_values):
+            return
+        self._replacement_pending = False
+        self._replacement_refresh_timer.stop()
+        self.btn_replace.setEnabled(True)
+        self.btn_replace_all.setEnabled(True)
+        self.search_all()
+        self.status_label.setText(_ui_t("search.replace.results_refreshed"))
+
     def _replace_match(self, pos) -> bool:
         query = self.txt_query.text()
         replacement = self.txt_replace.text()
         if not query:
             return False
         if isinstance(pos, tuple) and pos and pos[0] == "v2":
-            _, row_id, col_key = pos
-            grid = self._resolve_target_grid()
-            if grid is None:
-                return False
-            model = grid.grid_model()
-            row = next((r for r in model.rows() if r.row_id == row_id), None)
-            if row is None:
-                return False
-            old = str(row.cells.get(col_key, ""))
-            new = old.replace(query, replacement)
-            if new == old:
-                return False
-            record_id = self.parent_window._v2_row_id_to_record_id(row_id)
-            self.parent_window._v2_write_cell(record_id, col_key, new, row_id=row_id, old_value=old)
-            return True
+            self._replace_grid_matches([pos])
+            return False
         row, col = pos
         model = self.parent_window.table_model
         if not (0 <= row < len(model.records)):

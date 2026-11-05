@@ -14420,3 +14420,110 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(
     assert window._v2_base_grid_rows[0].raw_cells["flow_detail"] == "filter-measurement"
     assert window._v2_cloud_snapshot is snapshot
     assert len(runtime.scopes) == downloads
+
+@pytest.mark.parametrize("replace_all, outcome", [
+    (False, "saved"), (True, "saved"), (True, "readonly"),
+    (True, "stale"), (True, "rejected"), (True, "uncertain"),
+])
+def test_search_replace_uses_cloud_batch_and_waits_for_verified_readback(
+    loaded_window, qapp, monkeypatch, replace_all, outcome,
+):
+    from costflow.views.app_widgets import SearchDialog
+
+    window = loaded_window
+    row_count = 66 if replace_all else 1
+    projects = tuple(f"P{i}" for i in range(1, row_count + 1))
+    scope = _Scope("acct", "org", "__org__", "project_info")
+    key = "project_info_cost_owner"
+
+    def envelope(requested_scope, owner, sequence):
+        payload = _payload(requested_scope, rows=[_row(
+            f"project:{project}", entity_type="project_profile", entity_id=project,
+            values={"project_uid": project, "project_info_project_id": project,
+                    "project_info_project_name": project, key: owner},
+            editable_fields=(key,), field_mutations={key: {
+                "operation": "upsert", "entity_type": "project_profile", "entity_id": project,
+                "field_key": key, "revision_scope": "field", "payload": {"field_key": "cost_owner"},
+            }},
+        ) for project in projects], presentation={"metadata": {"project_ids": list(projects)}})
+        return _Envelope(_Manifest(requested_scope, f"project-info:r{sequence}", _hash(payload), sequence), payload)
+
+    class PersistingRuntime(_Runtime):
+        owner = "Owner"
+        sequence = 7
+        attempts = 0
+
+        def _check(self):
+            self.attempts += 1
+            if outcome in {"rejected", "uncertain"}:
+                error = RuntimeError("synthetic replacement save failure")
+                error.status_code = 403 if outcome == "rejected" else None
+                raise error
+
+        def load_authoritative_snapshot(self, requested_scope):
+            self.scopes.append(requested_scope)
+            result = envelope(requested_scope, self.owner, self.sequence)
+            self.envelopes["project_info"] = result
+            return result
+
+        def _persist(self):
+            self.owner, self.sequence = "Changed", 8
+
+        def submit_mutation(self, command):
+            self._check()
+            result = super().submit_mutation(command)
+            self._persist()
+            return result
+
+        def submit_mutations(self, commands):
+            self._check()
+            result = super().submit_mutations(commands)
+            self._persist()
+            return result
+
+    runtime = PersistingRuntime({"project_info": envelope(scope, "Owner", 7)})
+    window._v2_configure_cloud_runtime(
+        runtime, account_id="acct", org_id="org", project_id="__org__",
+        authorized_project_ids=projects, scope_factory=_Scope, mutation_factory=MutationCommand,
+    )
+    window._v2_view_mode = ViewMode.PROJECT_INFO
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None), window.lbl_table_hint.text()
+    grid = window._v2_dyn_grid
+    monkeypatch.setattr(window, "_v2_write_cell", lambda *a, **k: pytest.fail("search used local persistence"))
+    messages = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: messages.append(args[-1]))
+    dialog = SearchDialog(window)
+    dialog.txt_query.setText("Owner")
+    dialog.txt_replace.setText("Changed")
+    if outcome == "readonly":
+        for row in grid.grid_model().rows():
+            row.readonly_override = {key}
+    dialog.search_all()
+    assert len(dialog.matches) == row_count
+    if outcome == "stale":
+        window._v2_cloud_snapshot = replace(window._v2_cloud_snapshot, revision="newer-scope-revision")
+    (dialog.replace_all if replace_all else dialog.replace_current)()
+    if outcome != "saved":
+        assert _wait_until(qapp, lambda: not dialog._replacement_pending)
+        assert runtime.attempts == int(outcome in {"rejected", "uncertain"})
+        assert runtime.owner == "Owner"
+        assert messages == []
+        assert dialog.status_label.text()
+        assert dialog.status_label.text() != t("search.replace.results_refreshed")
+        assert _wait_until(qapp, lambda: not any(w.isRunning() for w in window._v2_cloud_workers))
+        dialog.close()
+        return
+    assert _wait_until(qapp, lambda: len(runtime.mutations) == row_count), dialog.status_label.text()
+    assert len(runtime.mutation_batches) == int(replace_all)
+    assert all(command.payload["new_value"] == "Changed" for command in runtime.mutations)
+    assert messages == []
+    assert _wait_until(qapp, lambda: not dialog._replacement_pending), dialog.status_label.text()
+    assert dialog.matches == []
+    assert all(row.cells.get(key) == "Changed" for row in grid.grid_model().rows())
+    assert all(row["values"][key] == "Changed" for row in runtime.envelopes["project_info"].payload["rows"])
+    dialog.txt_query.setText("Changed")
+    dialog.search_all()
+    assert len(dialog.matches) == row_count
+    assert _wait_until(qapp, lambda: not any(w.isRunning() for w in window._v2_cloud_workers))
+    dialog.close()
