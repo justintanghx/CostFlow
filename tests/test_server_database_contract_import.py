@@ -14,8 +14,11 @@ from business_api.file_imports import (
 from business_api.impact import ImpactGraph
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.reviewed_contract_import import (
+    REGISTRATION_ROW_KEYS,
     SCHEMA_V2,
+    load_ledger_snapshot,
     parse_reviewed_contract_manifest,
+    review_contract_targets,
     target_project_hash,
 )
 from business_api.reviewed_contract_source import source_digest
@@ -32,7 +35,7 @@ principal_dsn = _principal_dsn
 pytestmark = [pytest.mark.gate_c, pytest.mark.parametrize("postgres_dsn", ["086"], indirect=True)]
 
 
-def _registration(dsn, monkeypatch, *, include_source_hold=False):
+def _registration(dsn, monkeypatch, *, include_source_hold=False, include_source_alias=False):
     old, _ = _seed_manifest(dsn, monkeypatch)
     row = old["rows"][0]
     selected = {key: row[key] for key in (
@@ -44,13 +47,23 @@ def _registration(dsn, monkeypatch, *, include_source_hold=False):
                         "split_amount": row["final_amount"]}],
                     expected_target_ledger_hash=target_project_hash({"heads": [], "lines": [], "overrides": []}))
     selected_rows = [selected]
+    if include_source_alias:
+        selected["contract_amount"] = selected["allocations"][0]["split_amount"] = "14000.00"
+        selected["source_record"]["fields"].update({"Negotiated / Final Amount": 14000,
+            "Signed Contract Attachment": {"link": "https://drive.google.com/file/d/SignedContractFixture/view"}})
+        alias = deepcopy(selected["source_record"])
+        alias["record_id"] = "recAliasSameSignedContract"
+        alias["fields"].update({"Bid Amount": 15500, "Contract": [{"file_token": "synthetic-upload"}],
+                                "Proposals": [{"file_token": "synthetic-proposal"}]})
+        selected["reviewed_source_alias_records"] = [alias]
     if include_source_hold:
         held = deepcopy(selected)
         held["source_identity"][-1] = "recReviewedSourceHold"
         held["source_record"]["record_id"] = "recReviewedSourceHold"
         held["review_source_reason"] = "source_change_order_parent_unconfirmed"
         selected_rows.append(held)
-    source = {"calls": 0, "records": [deepcopy(row["source_record"]) for row in selected_rows]}
+    source = {"calls": 0, "records": sorted([deepcopy(record) for row in selected_rows
+        for record in [row["source_record"], *row.get("reviewed_source_alias_records", [])]], key=lambda record: record["record_id"])}
 
     async def capture(*, complete=False):
         assert complete is True
@@ -71,15 +84,19 @@ async def _apply(repository, parsed, **hooks):
         idempotency_key="server-db-test-idempotency", server_run_id="server-db-test-run", **hooks)
 
 
-def test_database_import_has_truthful_audit_and_replays_committed_receipt(principal_dsn, monkeypatch):
+def _project_only_binding_schema(dsn):
     # Reproduce the observed deployed constraint; do not widen its accepted
     # entity types or require write permission to this project-only table.
-    with Connection.connect(_admin_dsn(principal_dsn)) as admin:
+    with Connection.connect(_admin_dsn(dsn)) as admin:
         admin.execute("alter table business_api_entity_bindings "
                       "drop constraint business_api_entity_bindings_entity_type_check")
         admin.execute("alter table business_api_entity_bindings add constraint "
                       "business_api_entity_bindings_entity_type_check check(entity_type='project_master')")
         admin.execute("revoke insert,update on business_api_entity_bindings from costflow_business")
+
+
+def test_database_import_has_truthful_audit_and_replays_committed_receipt(principal_dsn, monkeypatch):
+    _project_only_binding_schema(principal_dsn)
     parsed, source = _registration(principal_dsn, monkeypatch, include_source_hold=True)
 
     async def scenario():
@@ -129,6 +146,55 @@ def test_database_import_has_truthful_audit_and_replays_committed_receipt(princi
     assert receipt["created_source_contracts"] == [{
         "source_record_id": row["source_identity"][4], "contract_id": head["id"],
         "provider_key": row["provider_key"], "source_record_sha256": row["source_record_sha256"]}]
+
+
+def test_one_signed_contract_preserves_two_sources_without_double_amount_or_reimport(principal_dsn, monkeypatch):
+    _project_only_binding_schema(principal_dsn)
+    parsed, source = _registration(principal_dsn, monkeypatch, include_source_alias=True)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(principal_dsn)
+        try:
+            receipt = await _apply(repository, parsed)
+            after = _state(principal_dsn)
+            assert await _apply(repository, parsed) == receipt
+            assert _state(principal_dsn) == after and source["calls"] == 1
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    snapshot = await load_ledger_snapshot(cur, org_id="local")
+                    original = parsed.rows[0]
+                    alias_row = {key: deepcopy(original[key]) for key in REGISTRATION_ROW_KEYS}
+                    alias = original["reviewed_source_alias_records"][0]
+                    alias_row["source_record"] = alias
+                    alias_row["source_identity"][-1] = alias["record_id"]
+                    alias_row["expected_target_ledger_hash"] = target_project_hash(snapshot)
+                    reparsed = parse_reviewed_contract_manifest({"schema": SCHEMA_V2,
+                        "source_snapshot_sha256": original["source_snapshot_sha256"], "rows": [alias_row]})
+                    review = await review_contract_targets(cur, reparsed, org_id="local")
+                    assert review["new_count"] == 0 and review["already_present_count"] == 1
+                    assert review["already_present"][0]["existing_contract_id"] == original["contract_id"]
+            return receipt, after
+        finally:
+            await repository._pool.close()
+
+    receipt, state = _run_async(scenario())
+    assert receipt["rows_imported"] == 1 and receipt["source_records_covered"] == 2
+    assert not state["business_api_entity_bindings"]
+    head, = state["cloud_contract_ledger"]
+    line, = state["cloud_contract_ledger_lines"]
+    assert head["contract_amount"] == line["split_amount"] == 14000
+    row = parsed.rows[0]
+    raw = json.loads(head["raw_json"])
+    assert raw["source_identity_aliases"] == row["source_identity_aliases"]
+    assert raw["source_alias_records"] == row["reviewed_source_alias_records"]
+    assert raw["source_alias_record_sha256"] == row["source_alias_record_sha256"]
+    assert len(receipt["created_source_contracts"]) == 2
+    assert {item["contract_id"] for item in receipt["created_source_contracts"]} == {head["id"]}
+    assert {item["source_record_id"] for item in receipt["created_source_contracts"]} == {
+        row["source_record"]["record_id"], row["reviewed_source_alias_records"][0]["record_id"]}
+    audit, = state["business_mutations"]
+    assert audit["payload"]["reviewed_contract_result"] == receipt
+    assert len(state["business_compute_jobs"]) == 2
 
 
 @pytest.mark.parametrize("stage", ["validate", "finalize"])

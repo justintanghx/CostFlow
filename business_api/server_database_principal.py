@@ -56,7 +56,9 @@ def _manifest_scope(rows):
         "schema": SCHEMA_V2, "source_snapshot_sha256": rows[0]["source_snapshot_sha256"],
         "rows": [{**{key: row[key] for key in REGISTRATION_ROW_KEYS},
                   "review_target_ids": row["review_target_ids"],
-                  "review_source_reason": row["review_source_reason"]} for row in rows],
+                  "review_source_reason": row["review_source_reason"],
+                  **({"reviewed_source_alias_records": row["reviewed_source_alias_records"]}
+                     if row.get("reviewed_source_alias_records") else {})} for row in rows],
     })
     _require(reparsed == rows, "manifest_changed")
     return _digest(rows), tuple(sorted({row["project_id"] for row in rows if row["project_id"]}))

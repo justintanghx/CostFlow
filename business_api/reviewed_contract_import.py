@@ -218,6 +218,36 @@ def _registration_money(value):
     return format(result, ".2f")
 
 
+def _signed_drive_document_ids(fields):
+    result = set()
+    for key in ("Signed Contract Attachment", "Signed Contract Attachment (1)"):
+        value = fields.get(key)
+        link = value.get("link") if isinstance(value, dict) else value
+        if not isinstance(link, str):
+            continue
+        try:
+            parsed = urlsplit(link)
+        except ValueError:
+            continue
+        if parsed.scheme != "https" or parsed.hostname != "drive.google.com":
+            continue
+        match = re.fullmatch(r"/file/d/([^/]+)(?:/.*)?", parsed.path)
+        file_id = (match.group(1) if match else
+                   (parse_qs(parsed.query).get("id") or [None])[0]
+                   if parsed.path in {"/open", "/uc"} else None)
+        if file_id:
+            result.add(file_id)
+    return result
+
+
+def _registration_source_records(row):
+    return [row["source_record"], *row.get("reviewed_source_alias_records", [])]
+
+
+def _contract_id_for_source(identity):
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, "costflow:local:contract_ledger:" + digest(identity)))
+
+
 def _parse_registration_manifest(payload):
     """Register source contracts without inventing master links or allocations."""
     _require(set(payload) == {"schema", "source_snapshot_sha256", "rows"}
@@ -226,7 +256,8 @@ def _parse_registration_manifest(payload):
     rows, identities, snapshots = [], set(), set()
     for item in payload["rows"]:
         _require(isinstance(item, dict) and REGISTRATION_ROW_KEYS <= set(item)
-                 and set(item) <= REGISTRATION_ROW_KEYS | {"review_target_ids", "review_source_reason"}, "row_shape")
+                 and set(item) <= REGISTRATION_ROW_KEYS | {
+                     "review_target_ids", "review_source_reason", "reviewed_source_alias_records"}, "row_shape")
         row = dict(item)
         source_reason = row.setdefault("review_source_reason", "")
         _require(isinstance(source_reason, str) and source_reason in SOURCE_REVIEW_REASONS, "review_source_reason")
@@ -245,6 +276,29 @@ def _parse_registration_manifest(payload):
                  and record["record_id"] == identity[4] and isinstance(record["fields"], dict), "source_record")
         fields = record["fields"]
         _require(fields.get("Awarded") is True, "source_not_awarded")
+        aliases = row.get("reviewed_source_alias_records", [])
+        _require(isinstance(aliases, list) and len(aliases) <= 100, "source_alias_records")
+        documents = _signed_drive_document_ids(fields)
+        ignored = {"Bid Amount", "Contract", "Proposals"}
+        business_fields = {key: value for key, value in fields.items() if key not in ignored}
+        for alias in aliases:
+            _require(isinstance(alias, dict) and set(alias) == {"record_id", "fields"}
+                     and isinstance(alias["record_id"], str) and re.fullmatch(r"rec[A-Za-z0-9]+", alias["record_id"])
+                     and isinstance(alias["fields"], dict), "source_alias_records")
+            _require(alias["record_id"] not in identities, "duplicate_source")
+            identities.add(alias["record_id"])
+            _require(alias["fields"].get("Awarded") is True, "source_not_awarded")
+            _require(documents and _signed_drive_document_ids(alias["fields"]) == documents,
+                     "source_alias_signed_document_differs")
+            _require({key: value for key, value in alias["fields"].items() if key not in ignored} == business_fields,
+                     "source_alias_business_fields_differ")
+        if aliases:
+            row["source_identity_aliases"] = [[*SOURCE_SCOPE, alias["record_id"]] for alias in aliases]
+            row["source_alias_record_sha256"] = {alias["record_id"]: digest(alias) for alias in aliases}
+        else:
+            # Keep older v2 normalized rows and committed receipt fingerprints
+            # byte-for-byte compatible when no source aliases are supplied.
+            row.pop("reviewed_source_alias_records", None)
         for key in ("project_id", "project_name", "vendor_id", "vendor_name"):
             _require(isinstance(row[key], str) and row[key] == row[key].strip() and len(row[key]) <= 2000,
                      "master_identity")
@@ -306,11 +360,12 @@ def _parse_registration_manifest(payload):
                     "source_record_sha256": digest(record), "provider_key": digest(identity),
                     "contract_name": (_text(fields.get("Cost Code")) + " " + _text(fields.get("Description"))).strip(),
                     "final_amount": row["contract_amount"]})
-        row["contract_id"] = str(uuid.uuid5(uuid.NAMESPACE_URL, "costflow:local:contract_ledger:" + row["provider_key"]))
+        row["contract_id"] = _contract_id_for_source(identity)
         if allocations:
             row["line_id"] = str(uuid.uuid5(uuid.NAMESPACE_URL, "costflow:local:contract_ledger_line:" + row["provider_key"]))
         rows.append(row)
     _require(len(snapshots) == 1, "mixed_ledger_snapshot")
+    _require(len(identities) <= 6000, "source_record_count")
     return rows
 
 
@@ -579,7 +634,9 @@ async def _review_registrations(cur, rows, *, org_id):
         "source_snapshot_sha256": rows[0]["source_snapshot_sha256"],
         "rows": [{**{key: row[key] for key in REGISTRATION_ROW_KEYS},
                   "review_target_ids": row["review_target_ids"],
-                  "review_source_reason": row["review_source_reason"]} for row in rows]})
+                  "review_source_reason": row["review_source_reason"],
+                  **({"reviewed_source_alias_records": row["reviewed_source_alias_records"]}
+                     if row.get("reviewed_source_alias_records") else {})} for row in rows]})
     _require(rows == reparsed, "parsed_state_changed")
     snapshot = await load_ledger_snapshot(cur, org_id=org_id)
     _require(target_project_hash(snapshot) == rows[0]["expected_target_ledger_hash"], "target_changed")
@@ -597,13 +654,23 @@ async def _review_registrations(cur, rows, *, org_id):
     source_heads = {}
     for head in snapshot["heads"]:
         raw = _json_object(head.get("raw_json"))
-        identity = raw.get("source_identity")
-        if isinstance(identity, list) and len(identity) == 5 and tuple(identity[:4]) == SOURCE_SCOPE:
-            source_heads.setdefault(digest(identity), set()).add(head["id"])
+        for identity in [raw.get("source_identity"), *(raw.get("source_identity_aliases") or [])]:
+            if isinstance(identity, list) and len(identity) == 5 and tuple(identity[:4]) == SOURCE_SCOPE:
+                source_heads.setdefault(digest(identity), set()).add(head["id"])
     # Revision histories are retained identities even if their current row was removed.
+    source_entity_ids = {}
+    for row in rows:
+        identities = [row["source_identity"], *row.get("source_identity_aliases", [])]
+        contracts = {_contract_id_for_source(identity) for identity in identities}
+        lines = {str(uuid.uuid5(uuid.NAMESPACE_URL, "costflow:local:contract_ledger_line:" + digest(identity)))
+                 for identity in identities[1:]}
+        if row["line_id"]:
+            lines.add(row["line_id"])
+        source_entity_ids[row["contract_id"]] = (contracts, lines)
     await cur.execute("select entity_key from business_revisions where entity_key=any(%s::text[])",
-                      ([prefix + row[key] for row in rows for prefix, key in
-                        (("contract_ledger:", "contract_id"), ("contract_ledger_line:", "line_id")) if row[key]],))
+                      ([prefix + identity for contracts, lines in source_entity_ids.values()
+                        for prefix, ids in (("contract_ledger:", contracts), ("contract_ledger_line:", lines))
+                        for identity in sorted(ids)],))
     history = {item["entity_key"] for item in await cur.fetchall()}
     line_ids = {line["id"] for line in snapshot["lines"]}
     line_codes = {}
@@ -624,25 +691,34 @@ async def _review_registrations(cur, rows, *, org_id):
                               (org_id, row["cost_code"]))
             master = await cur.fetchone()
             _require(master and not master["is_deleted"] and master["revision"] == row["cost_code_revision"], "master_changed")
-        matched = set(source_heads.get(row["provider_key"], set()))
-        binding = binding_keys.get(row["provider_key"])
-        if binding:
-            identity = binding["provider_identity"]
-            if isinstance(identity, str):
-                identity = json.loads(identity)
-            _require(identity == row["source_identity"], "provider_identity_conflict")
-            matched.add(binding["entity_id"])
+        identities = [row["source_identity"], *row.get("source_identity_aliases", [])]
+        targets_by_source = []
+        for source_identity in identities:
+            provider_key = digest(source_identity)
+            targets = set(source_heads.get(provider_key, set()))
+            binding = binding_keys.get(provider_key)
+            if binding:
+                identity = binding["provider_identity"]
+                if isinstance(identity, str):
+                    identity = json.loads(identity)
+                _require(identity == source_identity, "provider_identity_conflict")
+                targets.add(binding["entity_id"])
+            targets_by_source.append(targets)
+        matched = set().union(*targets_by_source)
         status, reason, existing_id = "new", "", None
         if matched:
             if len(matched) != 1 or not matched.issubset(heads):
                 status, reason = "conflict", "source_identity_has_multiple_or_missing_targets"
+            elif not all(targets == matched for targets in targets_by_source):
+                status, reason = "conflict", "source_aliases_not_all_bound_to_same_existing_contract"
             else:
                 existing_id = next(iter(matched))
                 status = "preserved_deleted" if heads[existing_id].get("is_deleted") else "already_present"
                 reason = "existing_source_contract_preserved"
-        elif (row["contract_id"] in heads or row["line_id"] in line_ids
-              or "contract_ledger:" + row["contract_id"] in history
-              or row["line_id"] and "contract_ledger_line:" + row["line_id"] in history):
+        elif (source_entity_ids[row["contract_id"]][0] & heads.keys()
+              or source_entity_ids[row["contract_id"]][1] & line_ids
+              or any(prefix + identity in history for prefix, ids in zip(
+                  ("contract_ledger:", "contract_ledger_line:"), source_entity_ids[row["contract_id"]], strict=True) for identity in ids)):
             status, reason = "conflict", "identity_or_history_exists_without_source_proof"
         legacy_ids = []
         if status == "new":
@@ -666,6 +742,8 @@ async def _review_registrations(cur, rows, *, org_id):
             "final_amount": row["contract_amount"], "registration_state": status, "reason": reason,
             "review_source_reason": row["review_source_reason"],
             "possible_existing_contract_ids": legacy_ids}
+        if row.get("reviewed_source_alias_records"):
+            detail["source_record_ids"] = [record["record_id"] for record in _registration_source_records(row)]
         contracts.append(detail)
         if status == "new":
             new_ids.append(row["contract_id"])
@@ -680,7 +758,8 @@ async def _review_registrations(cur, rows, *, org_id):
             if row["contract_amount"] is not None), Decimal(0)), ".2f"),
         "unknown_amount_count": sum(row["contract_amount"] is None for row in rows),
         "unassigned_project_count": sum(not row["project_id"] for row in rows),
-        "source_record_ids": [row["source_identity"][4] for row in rows],
+        "source_record_ids": [record["record_id"] for row in rows for record in _registration_source_records(row)],
+        "source_records_covered": sum(len(_registration_source_records(row)) for row in rows if row["contract_id"] in new_ids),
         "contract_ids": [row["contract_id"] for row in rows], "created_contract_ids": new_ids,
         "created_line_ids": [row["line_id"] for row in rows if row["contract_id"] in new_ids and row["line_id"]],
         "already_present": existing, "conflicts": conflicts, "contracts": contracts}
@@ -744,6 +823,10 @@ async def append_reviewed_contracts(cur, rows, *, user):
                         "source_provider_key": row["provider_key"],
                         "source_vendor_field": row["vendor_field"], "source_amount_field": row["amount_field"],
                         "allocation_state": "allocated" if row["line_id"] else "unallocated"})
+            if row.get("reviewed_source_alias_records"):
+                raw.update({"source_identity_aliases": row["source_identity_aliases"],
+                            "source_alias_records": row["reviewed_source_alias_records"],
+                            "source_alias_record_sha256": row["source_alias_record_sha256"]})
             if row["contract_amount"] is None and row["source_record"]["fields"].get("Negotiated / Final Amount") not in (None, ""):
                 raw["source_amount_review_required"] = True
                 values["remark"] = "source_amount_review_required: 原始最终金额需核实合同范围，暂未计入合同金额。"
@@ -775,9 +858,11 @@ async def append_reviewed_contracts(cur, rows, *, user):
     if registration:
         return {"rows_imported": len(rows), "created_contract_ids": [row["contract_id"] for row in rows],
                 "source_binding_mode": "contract_raw_and_mutation_audit",
-                "created_source_contracts": [{"source_record_id": row["source_identity"][4],
-                    "contract_id": row["contract_id"], "provider_key": row["provider_key"],
-                    "source_record_sha256": row["source_record_sha256"]} for row in rows],
+                "source_records_covered": sum(len(_registration_source_records(row)) for row in rows),
+                "source_record_ids": review["source_record_ids"],
+                "created_source_contracts": [{"source_record_id": record["record_id"],
+                    "contract_id": row["contract_id"], "provider_key": digest([*SOURCE_SCOPE, record["record_id"]]),
+                    "source_record_sha256": digest(record)} for row in rows for record in _registration_source_records(row)],
                 "created_line_ids": [row["line_id"] for row in rows if row["line_id"]],
                 "already_present": review["already_present"], "conflicts": review["conflicts"],
                 "unknown_amount_count": sum(row["final_amount"] is None for row in rows),

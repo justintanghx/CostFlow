@@ -112,6 +112,16 @@ created source-to-contract mapping and `source_binding_mode` is
 project-only master binding table or change that table's constraints. Legacy
 contract bindings remain read-only evidence where a schema already has them.
 
+An explicitly reviewed `reviewed_source_alias_records` list can attach duplicate
+source rows to one new contract. Each alias must be awarded, reference the same
+specific signed Drive file, and have identical business fields except `Bid
+Amount`, `Contract` upload metadata and `Proposals`. Differences in final amount,
+SOW, unit or project are rejected. The official full capture verifies every
+canonical and alias record. Source identities and full alias records are retained
+on the head and in the audit mapping; `rows_imported` counts physical contracts
+while `source_records_covered` counts their source rows. Future imports recognize
+aliases without duplicating or modifying the existing contract.
+
 Preview and confirmation distinguish newly created contracts, preserved existing
 contracts and unresolved conflicts. Created IDs and imported/skipped counts come
 from the actual transaction. A batch with no new contracts queues no duplicate
