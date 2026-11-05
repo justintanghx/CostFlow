@@ -170,6 +170,11 @@ def _contains_identity(value, identities):
         return any(key in identities or _contains_identity(item, identities) for key, item in value.items())
     if isinstance(value, list):
         return any(_contains_identity(item, identities) for item in value)
+    if isinstance(value, str) and value.lstrip().startswith(("[", "{")):
+        try:
+            return _contains_identity(json.loads(value), identities)
+        except json.JSONDecodeError:
+            pass
     return isinstance(value, str) and value in identities
 
 
@@ -297,15 +302,17 @@ async def _check_no_manual_or_foreign_changes(cur, ids):
     await cur.execute("select count(*) as n from cloud_custom_cell_values where org_id='local' and row_key=any(%s::text[])",
                       (ids,))
     _require((await cur.fetchone())["n"] == 0, "custom_cell_present")
-    # Full UUID strings in retained JSON, not names or amounts. A reference by
-    # another mutation is conservatively held, including a manual edit undone.
-    await cur.execute("""select count(*) as n from business_mutations mutation
-        where mutation.audit_id<>%s and exists (select 1 from unnest(%s::text[]) selected(id)
-        where mutation.entity_id=selected.id
-           or position('"' || selected.id || '"' in coalesce(mutation.payload::text,''))>0
-           or position('"' || selected.id || '"' in coalesce(mutation.authoritative_result::text,''))>0)""",
-                      (ORIGINAL_AUDIT_ID, ids))
-    _require((await cur.fetchone())["n"] == 0, "foreign_mutation_present")
+    # Scan each audit once on the server, not 92 repeated SQL JSON
+    # serializations per audit. Keep older timestamps too: now() can reflect a
+    # transaction started before import but acquiring the writer gate later.
+    await cur.execute("""select entity_id,payload,authoritative_result from business_mutations
+        where audit_id<>%s order by created_at,audit_id""", (ORIGINAL_AUDIT_ID,))
+    selected = set(ids)
+    while audits := await cur.fetchmany(128):
+        for audit in audits:
+            # Include nested serialized JSON and undo/history payloads. Do not
+            # export raw audits, persist this scan, or match names/amounts.
+            _require(not _contains_identity(dict(audit), selected), "foreign_mutation_present")
     keys = ["contract_ledger:" + identity for identity in ids]
     keys += ["contract_ledger_line:" + identity for identity in ids]
     await cur.execute("select entity_key,revision from business_revisions where entity_key=any(%s::text[]) for update", (keys,))
