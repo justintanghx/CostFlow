@@ -82,11 +82,12 @@ class PersonalEditHistory(QObject):
     def blocks_new_edits(self):
         return self.blocks_command(None)
 
-    def blocks_project_scope(self, project_ids):
-        """Fence unknown project writes only where the verified read scope overlaps."""
-        return self.blocks_command(None, project_ids=frozenset(project_ids))
+    def blocks_project_scope(self, project_ids, *, independent_project_ids=()):
+        """Keep old requests intact while a verified canonical scope accepts new edits."""
+        return self.blocks_command(None, project_ids=frozenset(project_ids),
+                                   independent_project_ids=frozenset(independent_project_ids))
 
-    def blocks_command(self, command, *, project_ids=None):
+    def blocks_command(self, command, *, project_ids=None, independent_project_ids=()):
         """Keep history moves ordered without making old forward uncertainty a global edit lock."""
         self.block_reason = None
         scope = self._scope()
@@ -102,30 +103,38 @@ class PersonalEditHistory(QObject):
             self.block_reason = {"message_key": "undo_history.load_failed", "code": "pending_store_unavailable"}
             return True
         pending = tuple(request for request in requests if not self._owns_active_forward_edit(request))
+        from costflow.services.pending_edit import edit_commands
+
+        def request_projects(request):
+            try:
+                commands = edit_commands(request)
+            except (TypeError, ValueError):
+                return None
+            projects = set()
+            for item in commands:
+                if item.entity_type not in {"cost_code_override", "project_profile", "split_row"}:
+                    return None
+                project = item.payload.get("project_id")
+                if not project and item.entity_type == "project_profile":
+                    project = item.entity_id
+                if not isinstance(project, str) or not project:
+                    return None
+                projects.add(project)
+            return projects
+
         if project_ids:
-            from costflow.services.pending_edit import edit_commands
-
-            def affects_scope(request):
-                if request.get("kind") not in FORWARD_EDIT_KINDS:
-                    return True
-                try:
-                    commands = edit_commands(request)
-                except (TypeError, ValueError):
-                    return True
-                for item in commands:
-                    if item.entity_type not in {"cost_code_override", "project_profile"}:
-                        return True
-                    project = item.payload.get("project_id")
-                    if not project and item.entity_type == "project_profile":
-                        project = item.entity_id
-                    if not isinstance(project, str) or not project or project in project_ids:
-                        return True
-                return False
-
-            pending = tuple(request for request in pending if affects_scope(request))
+            pending = tuple(request for request in pending
+                            if request_projects(request) is None or request_projects(request) & project_ids)
         if pending:
             self.pending = pending[0]
             self.request_refresh()
+            if independent_project_ids and all(
+                (projects := request_projects(request)) is not None and projects <= independent_project_ids
+                for request in pending
+            ):
+                # Only the new verified view advances. The durable original,
+                # its idempotency key and OCC tokens are never changed/replayed.
+                return False
             if command is not None:
                 from costflow.services.pending_edit import pending_requests_conflict
 

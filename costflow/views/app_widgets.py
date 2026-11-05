@@ -487,6 +487,7 @@ class SearchDialog(QDialog):
         self.match_index = -1
         self._matches_context = None
         self._replacement_pending = False
+        self._replacement_generation = 0
         self._replacement_committed = False
         self._replacement_refresh_timer = QTimer(self)
         self._replacement_refresh_timer.setInterval(100)
@@ -800,6 +801,7 @@ class SearchDialog(QDialog):
                 return
             self._replacement_snapshot = getattr(owner, "_v2_cloud_snapshot", None)
             self._replacement_values = tuple(changes)
+            self._replacement_generation += 1
             self._replacement_pending = True
             self._replacement_committed = False
             source_model = owner._v2_dyn_grid.grid_model()
@@ -809,7 +811,9 @@ class SearchDialog(QDialog):
                 self._replacement_source_model = source_model
             self.mutation_state_changed("waiting")
             if not owner._v2_submit_authoritative_cell_edits(changes, mutation_dialog=self):
-                self.mutation_state_changed("failed", _ui_t("status.cloud.snapshot_edit_rejected"))
+                error = getattr(owner, "_v2_cloud_last_mutation_error", None)
+                message_key = error.get("message_key") if isinstance(error, dict) else None
+                self.mutation_state_changed("failed", _ui_t(message_key or "status.cloud.snapshot_edit_rejected"))
             return
         # A cloud row can never fall back to a disconnected local writer.
         if any(rows[row_id][1].raw_cells.get("__cloud_authoritative") for row_id, *_ in changes):
@@ -822,8 +826,9 @@ class SearchDialog(QDialog):
 
     def mutation_state_changed(self, state, message=""):
         """A dispatched or uncertain request is never a replacement success."""
-        failed = state in {"failed", "conflict"}
+        failed = state in {"failed", "conflict", "pending"}
         if state == "completed":
+            self._replacement_pending = True
             self._replacement_committed = True
             self._replacement_refresh_timer.start()
             message = _ui_t("status.cloud.saved_awaiting_results")
@@ -831,6 +836,8 @@ class SearchDialog(QDialog):
         elif failed:
             self._replacement_pending = False
             self._replacement_refresh_timer.stop()
+            if state == "pending":
+                message = _ui_t("search.replace.unconfirmed")
         else:
             message = _ui_t("search.replace.awaiting_save")
         self.status_label.setText(message)

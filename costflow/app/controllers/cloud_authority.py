@@ -2111,7 +2111,10 @@ class CloudAuthorityMixin:
             projects = () if metrics is None else set(metrics) | set(metrics_target or ())
         if projects:
             projects = set(projects) | {source for source, owner in aliases.items() if owner in projects}
-        history_blocked = (history_gate(projects) if callable(history_gate) else
+        independent_projects = set(self.__dict__.get("_nav_cloud_project_catalog") or {})
+        independent_projects.update(source for source, owner in aliases.items() if owner in independent_projects)
+        history_blocked = (history_gate(projects, independent_project_ids=independent_projects if not changed else ())
+                           if callable(history_gate) else
                            callable(getattr(history, "blocks_new_edits", None)) and history.blocks_new_edits())
         if not changed and not binding_changed and not history_blocked:
             self._v2_cloud_project_owner_waiting_history = False
@@ -2146,7 +2149,7 @@ class CloudAuthorityMixin:
                 return not (
                     not changed
                     and mode in {ViewMode.SUPPLIER, ViewMode.PROJECT_INFO,
-                                 ViewMode.FLOW, ViewMode.COST_CODE}
+                                 ViewMode.FLOW, ViewMode.COST_CODE, ViewMode.COST_SUMMARY}
                     and _project_owner_history_pending(self)
                 )
             self._v2_cloud_project_owner_waiting_history = False
@@ -8332,6 +8335,7 @@ class CloudAuthorityMixin:
             import weakref
 
             self._v2_cloud_mutation_context["mutation_dialog"] = weakref.ref(mutation_dialog)
+            self._v2_cloud_mutation_context["mutation_dialog_generation"] = getattr(mutation_dialog, "_replacement_generation", None)
         return self._v2_dispatch_authoritative_mutation(tuple(commands))
 
     def _v2_submit_scoped_authoritative_cell_edit(
@@ -9430,8 +9434,12 @@ class CloudAuthorityMixin:
             self._v2_notify_mutation_dialog(entry, "pending")
             personal_history.request_refresh()
             self._v2_cloud_last_mutation_error = ""
-            # The shared encrypted request is the retry authority. Do not call
-            # this a failed/restored edit or dispatch later queued edits yet.
+            # Retain this exact uncertain request, but retire its busy surface
+            # with a fresh read. Other explicit commands keep their own OCC;
+            # none is rebased over or substituted for the unknown original.
+            self._v2_request_authoritative_view(preserve_verified_surface=True)
+            if self.__dict__.get("_v2_cloud_mutation_queue"):
+                self._v2_start_next_authoritative_mutation()
             return
         retry_entry = None
         use_cloud = False
@@ -9529,6 +9537,9 @@ class CloudAuthorityMixin:
         reference = dict(entry.get("context") or {}).get("mutation_dialog")
         dialog = reference() if reference is not None else None
         if dialog is not None and not sip.isdeleted(dialog):
+            generation = dict(entry.get("context") or {}).get("mutation_dialog_generation")
+            if generation is not None and generation != getattr(dialog, "_replacement_generation", None):
+                return
             dialog.mutation_state_changed(state, message)
 
     def _v2_refresh_scoped_dialog_after_mutation(self, entry) -> None:

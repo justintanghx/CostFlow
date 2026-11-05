@@ -1523,6 +1523,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "当前视图只读：先前写入的结果尚未确认，原请求已保留。",
         "en": "Read-only view: a previous write result is unconfirmed. The original request is retained.",
     },
+    "search.replace.unconfirmed": {
+        "zh": "本次替换结果尚未确认，原请求已保留。可以继续其他编辑；新的提交仍由服务器检查冲突。",
+        "en": "This replacement is unconfirmed and its original request is retained. You can continue editing; the server still checks conflicts for new submissions.",
+    },
     "status.cloud.loading_snapshot": {
         "zh": "正在准备数据，优先读取本地缓存（只读）…",
         "en": "Preparing data, checking the local cache first (read-only)…",

@@ -5672,11 +5672,13 @@ def test_supplier_cloud_number_display_preserves_raw_uid_and_mutation_binding(
     assert choices == [number]
 
 
+@pytest.mark.parametrize("pending_kind", ["forward", "history"])
 @pytest.mark.parametrize("read_mode,read_project", [
     ("supplier", "__org__"), ("flow", "__org__"), ("cost_code", "project"),
+    ("cost_summary", "__org__"),
 ])
 def test_supplier_read_with_pending_history_keeps_original_command_and_write_fence(
-    loaded_window, qapp, monkeypatch, read_mode, read_project,
+    loaded_window, qapp, monkeypatch, read_mode, read_project, pending_kind,
 ):
     """An unresolved write must not suppress a verified read of unchanged identities."""
     from costflow.services.pending_edit import pending_edit_request
@@ -5696,6 +5698,8 @@ def test_supplier_read_with_pending_history_keeps_original_command_and_write_fen
         read_mode: read_envelope,
     })
     runtime.get_edit_history = lambda **_kwargs: {"revision": 1, "undo": [], "redo": []}
+    submit = runtime.submit_mutation
+    runtime.submit_mutation = lambda command, **_kwargs: submit(command)
     window._v2_configure_cloud_runtime(
         runtime, account_id="acct", org_id="org", project_id="__org__",
         authorized_project_ids=("project",), scope_factory=_Scope, mutation_factory=MutationCommand,
@@ -5714,6 +5718,9 @@ def test_supplier_read_with_pending_history_keeps_original_command_and_write_fen
         idempotency_key="synthetic-unresolved-original", client_mutation_id="synthetic-unresolved-original",
     )
     pending = pending_edit_request((command,))
+    if pending_kind == "history":
+        pending = {"direction": "undo", "target_action_id": "original-action", "expected_revision": 1,
+                   "idempotency_key": "synthetic-unresolved-history"}
     history.store.claim(("org", "acct"), pending)
     monkeypatch.setattr(history, "request_refresh", lambda: None)
     before = history.store.path.read_bytes()
@@ -5751,14 +5758,16 @@ def test_supplier_read_with_pending_history_keeps_original_command_and_write_fen
     assert history.store.path.read_bytes() == before
     assert history.store.read(("org", "acct")) == pending
     assert history.blocks_new_edits()
-    assert window._v2_dyn_grid.grid_model()._business_read_only
-    assert window._v2_data_state_banner.text() == t("status.cloud.pending_write_readonly")
+    assert window._v2_dyn_grid.grid_model()._business_read_only == (pending_kind == "history")
+    assert (window._v2_data_state_banner.text() == t("status.cloud.pending_write_readonly")) == (pending_kind == "history")
     assert not window._v2_dispatch_authoritative_mutation(command)
-    unrelated = replace(command, entity_id="another-project:01-01-0002:unincurred",
-                        idempotency_key="unsent-independent", client_mutation_id="unsent-independent")
-    assert not window._v2_dispatch_authoritative_mutation(unrelated)
+    independent = replace(command, idempotency_key="unsent-independent", client_mutation_id="unsent-independent")
+    monkeypatch.setattr(window, "_v2_start_next_authoritative_mutation", lambda: None)
+    assert window._v2_dispatch_authoritative_mutation(independent) == (pending_kind == "forward")
+    window._v2_cloud_mutation_queue = []
     assert runtime.mutations == []
-    assert window.__dict__.get("_v2_cloud_active_owner_binding", "") != window._v2_cloud_project_owner_binding
+    assert (window.__dict__.get("_v2_cloud_active_owner_binding", "")
+            != window._v2_cloud_project_owner_binding) == (pending_kind == "history")
     # A real owner transition remains blocked; only unchanged identities may
     # be read. No pending command or write binding is rebound to a new owner.
     window._v2_cloud_project_id = "old-project"
@@ -5792,6 +5801,159 @@ def test_pending_owner_read_exception_requires_current_identity_and_context(mism
     else:
         history.pending = None
     assert not _project_owner_history_pending(window)
+
+
+@pytest.mark.parametrize("stored_project", ["project", "old-project"])
+def test_restart_with_unknown_classification_allows_a_new_verified_edit_without_replay(
+    loaded_window, qapp, stored_project,
+):
+    """A durable old request must not turn a fresh canonical view into a global edit lock."""
+    from costflow.services.cloud_runtime import MutationResult, canonical_content_hash
+    from costflow.services.edit_history_pending import PendingHistoryStore
+    from costflow.services.pending_edit import pending_edit_request
+    from costflow.services.scoped_views import Scope
+
+    window = loaded_window
+    window._v2_flow_group_by_cost_code = False
+    directory = _Scope("acct", "org", "__org__", "project_info")
+    flow = _Scope("acct", "org", "project", "flow")
+    catalog = _payload(directory, rows=[_row("project-row", values={
+        "project_uid": "project", "project_info_project_id": "B001",
+        "project_info_project_name": "Project One", "legacy_project_uids": ["old-project"],
+        "owner_binding_hash": "a" * 64,
+    })], presentation={"metadata": {"project_ids": ["project"]}})
+    original = MutationCommand(
+        operation="update", entity_type="split_row", entity_id="flow-1",
+        field_key="recognized_cost_code", expected_revision="1", revision_scope="row",
+        payload={"row_id": "flow-1", "project_id": stored_project, "field_key": "recognized_cost_code",
+                 "new_value": "03-00-0000"},
+        idempotency_key="original-before-restart", client_mutation_id="original-before-restart",
+    )
+    request = pending_edit_request((original,))
+    store = PendingHistoryStore(window.script_dir())
+    store.claim(("org", "acct"), request)
+    runtime = _Runtime({
+        "project_info": _Envelope(_Manifest(directory, "r1", _hash(catalog), 7), catalog),
+        "flow": _editable_recognized_project_envelope(flow, details=[{
+            "row_id": "flow-1", "record_id": 7, "recognized_project_id": "project",
+            "project_ids": ["project"], "recognized_cost_code": "01-00-0000", "row_revision": 1,
+            "row_kind": "detail", "level": 3, "source_key": "speed_lark", "record_key": "record-7",
+        }]),
+    })
+    runtime.get_edit_history = lambda **_kwargs: {"revision": 1, "undo": [], "redo": []}
+    receipt_reads = []
+
+    def receipt(pending, *, expected_user_id=""):
+        assert expected_user_id == "acct"
+        receipt_reads.append(copy.deepcopy(pending))
+        return {"state": "unknown", "results": ()}
+
+    def submit(command, *, expected_user_id=""):
+        assert expected_user_id == "acct"
+        assert command.idempotency_key != original.idempotency_key
+        runtime.mutations.append(command)
+        runtime.envelopes["flow"] = _editable_recognized_project_envelope(flow, details=[{
+            "row_id": "flow-1", "record_id": 7, "recognized_project_id": "project",
+            "project_ids": ["project"], "recognized_cost_code": command.payload["new_value"], "row_revision": 2,
+            "row_kind": "detail", "level": 3, "source_key": "speed_lark", "record_key": "record-7",
+            "is_user_modified": True,
+        }], revision="r2", sequence=8)
+        acknowledgement = {"org_id": "org", "revision": 2, "is_deleted": 0,
+                           "row_id": "flow-1", "record_id": 7, "record_key": "record-7",
+                           "recognized_cost_code": command.payload["new_value"], "is_user_modified": 1,
+                           "invalidation": {"global": False, "project_ids": ["project"]}}
+        return MutationResult(revision="2", content_hash=canonical_content_hash(acknowledgement),
+                              event_sequence=8, payload=acknowledgement)
+
+    runtime.get_mutation_receipt = receipt
+    runtime.submit_mutation = submit
+    window._v2_configure_cloud_runtime(
+        runtime, account_id="acct", org_id="org", project_id="__org__",
+        authorized_project_ids=("project",), scope_factory=_Scope, mutation_factory=MutationCommand,
+    )
+    window._nav_apply(None, "project_info")
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == directory)
+    history = window._v2_undo_stack
+    history.request_refresh()
+    assert _wait_until(qapp, lambda: history.identity == history._scope() and history.worker is None)
+    assert store.read_all(("org", "acct")) == (request,)
+    original_bytes = store.path.read_bytes()
+    window._nav_apply_scoped(Scope("project_id", "project"), "flow")
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == flow)
+    model = window._v2_dyn_grid.grid_model()
+    index = model.index(model.row_for_id("flow-1"), next(
+        i for i, column in enumerate(model.columns()) if column.key == "recognized_cost_code"))
+    assert not model._business_read_only, "the saved unknown request still globally fences the restarted client"
+    assert model.flags(index) & Qt.ItemFlag.ItemIsEditable
+    assert window._v2_data_state_banner.text() != t("status.cloud.pending_write_readonly")
+    assert store.path.read_bytes() == original_bytes
+    assert store.read_all(("org", "acct")) == (request,)
+    assert receipt_reads and all(item == request for item in receipt_reads)
+    assert runtime.mutations == []
+
+    assert model.setData(index, "02-00-0000", Qt.ItemDataRole.EditRole)
+    assert _wait_until(qapp, lambda: len(runtime.mutations) == 1
+                       and window.__dict__.get("_v2_cloud_active_mutation") is None
+                       and window.__dict__.get("_v2_cloud_loading_scope") is None)
+    sent = runtime.mutations[0]
+    assert sent.entity_id == original.entity_id and sent.expected_revision == "1"
+    assert sent.payload["project_id"] == "project"
+    assert sent.payload["new_value"] == "02-00-0000"
+    assert sent.idempotency_key != original.idempotency_key
+    assert store.read_all(("org", "acct")) == (request,)
+    assert window._v2_cloud_snapshot.revision == "flow:r2", (
+        window.lbl_table_hint.text(), window.__dict__.get("_v2_cloud_last_mutation_error"))
+    model = window._v2_dyn_grid.grid_model()
+    index = model.index(model.row_for_id("flow-1"), next(
+        i for i, column in enumerate(model.columns()) if column.key == "recognized_cost_code"))
+    assert model.data(index, Qt.ItemDataRole.DisplayRole) == "02-00-0000"
+    # A real identity transition still cannot relabel the unresolved original.
+    window._v2_cloud_project_id = "old-project"
+    assert window._v2_follow_project_owner_scope(ViewMode.FLOW)
+    assert window._v2_cloud_project_id == "old-project"
+    assert store.read_all(("org", "acct")) == (request,)
+
+
+def test_lost_write_response_refreshes_and_allows_another_explicit_edit(loaded_window, qapp):
+    """A live unknown response must retire its busy UI without replaying the original."""
+    from costflow.services.pending_edit import pending_edit_request
+
+    window = loaded_window
+    runtime, _scope, model, cell, _wait_pending = _pending_leaf_edit_window(window, qapp)
+    runtime.get_edit_history = lambda **_kwargs: {"revision": 1, "undo": [], "redo": []}
+    runtime.get_mutation_receipt = lambda *_args, **_kwargs: {"state": "unknown", "results": ()}
+    submit = runtime.submit_mutation
+
+    def submit_for_user(command, *, expected_user_id=""):
+        assert expected_user_id == "acct"
+        return submit(command)
+
+    runtime.submit_mutation = submit_for_user
+    runtime.fresh = runtime.envelopes["flow"]
+    runtime.failure = TimeoutError("synthetic lost write response")
+    history = window._v2_undo_stack
+    history.request_refresh()
+    assert _wait_until(qapp, lambda: history.identity == history._scope() and history.worker is None)
+    assert model.setData(cell("leaf-a", "recognized_cost_code"), "02-00-0000")
+    assert _wait_until(qapp, lambda: len(runtime.mutations) == 1
+                       and window.__dict__.get("_v2_cloud_active_mutation") is None
+                       and history.pending is not None)
+    original = runtime.mutations[0]
+    request = pending_edit_request((original,))
+    assert history.store.read_all(("org", "acct")) == (request,)
+    assert _wait_until(qapp, lambda: not window._v2_dyn_grid.grid_model()._business_read_only), (
+        "a lost response left the whole grid busy instead of refreshing verified data")
+    assert len(runtime.mutations) == 1, "refresh must only read the receipt and never replay the original"
+    runtime.failure = None
+    assert model.setData(cell("leaf-b", "recognized_cost_code"), "03-00-0000")
+    assert _wait_until(qapp, lambda: len(runtime.mutations) == 2
+                       and window.__dict__.get("_v2_cloud_active_mutation") is None)
+    assert runtime.mutations[1].entity_id == "leaf-b"
+    assert runtime.mutations[1].expected_revision == "1"
+    assert runtime.mutations[1].idempotency_key != original.idempotency_key
+    assert history.store.read_all(("org", "acct")) == (request,)
 
 
 @pytest.mark.parametrize("deferred", ["normal", "history", "draft", "setup-error", "early-setup-error"])
@@ -14424,6 +14586,7 @@ def test_complete_cloud_flow_filter_isolates_display_through_paint(
 @pytest.mark.parametrize("replace_all, outcome", [
     (False, "saved"), (True, "saved"), (True, "readonly"),
     (True, "stale"), (True, "rejected"), (True, "uncertain"),
+    (True, "unrelated_pending"), (True, "conflicting_pending"),
 ])
 def test_search_replace_uses_cloud_batch_and_waits_for_verified_readback(
     loaded_window, qapp, monkeypatch, replace_all, outcome,
@@ -14455,9 +14618,9 @@ def test_search_replace_uses_cloud_batch_and_waits_for_verified_readback(
 
         def _check(self):
             self.attempts += 1
-            if outcome in {"rejected", "uncertain"}:
+            if outcome in {"rejected", "uncertain", "conflicting_pending"}:
                 error = RuntimeError("synthetic replacement save failure")
-                error.status_code = 403 if outcome == "rejected" else None
+                error.status_code = {"rejected": 403, "conflicting_pending": 409}.get(outcome)
                 raise error
 
         def load_authoritative_snapshot(self, requested_scope):
@@ -14469,19 +14632,23 @@ def test_search_replace_uses_cloud_batch_and_waits_for_verified_readback(
         def _persist(self):
             self.owner, self.sequence = "Changed", 8
 
-        def submit_mutation(self, command):
+        def submit_mutation(self, command, *, expected_user_id=None):
             self._check()
+            assert expected_user_id == "acct"
             result = super().submit_mutation(command)
             self._persist()
             return result
 
-        def submit_mutations(self, commands):
+        def submit_mutations(self, commands, *, expected_user_id=None):
             self._check()
+            assert expected_user_id == "acct"
             result = super().submit_mutations(commands)
             self._persist()
             return result
 
     runtime = PersistingRuntime({"project_info": envelope(scope, "Owner", 7)})
+    runtime.get_edit_history = lambda **_kwargs: {"revision": 1, "undo": [], "redo": []}
+    runtime.get_mutation_receipt = lambda *_args, **_kwargs: {"state": "unknown", "results": []}
     window._v2_configure_cloud_runtime(
         runtime, account_id="acct", org_id="org", project_id="__org__",
         authorized_project_ids=projects, scope_factory=_Scope, mutation_factory=MutationCommand,
@@ -14490,6 +14657,33 @@ def test_search_replace_uses_cloud_batch_and_waits_for_verified_readback(
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None), window.lbl_table_hint.text()
     grid = window._v2_dyn_grid
+    pending = None
+    if outcome in {"unrelated_pending", "conflicting_pending"}:
+        from costflow.services.pending_edit import pending_edit_request
+
+        history = window._v2_undo_stack
+        monkeypatch.setattr(history, "request_refresh", lambda: None)
+        history.timer.stop()
+        command = MutationCommand(
+            operation="upsert", entity_type="project_profile", entity_id="P1",
+            field_key=key if outcome == "conflicting_pending" else "project_info_latest_progress",
+            expected_revision="0", revision_scope="field",
+            payload={"field_key": "cost_owner" if outcome == "conflicting_pending" else "latest_progress",
+                     "new_value": "Uncertain original"},
+            idempotency_key="retained-original", client_mutation_id="retained-original",
+        )
+        pending = pending_edit_request((command,))
+        history.store.claim(("org", "acct"), pending)
+        history.identity = history._scope()
+        history.pending = pending
+        history.block_reason = {"message_key": "undo_history.resolve_pending", "code": "pending_request"}
+        window._v2_cloud_project_owner_history = history
+        window._v2_cloud_project_owner_waiting_history = True
+        window._v2_cloud_project_owner_context = ("acct", "org", window._v2_cloud_transport_epoch)
+        assert window._v2_request_authoritative_view(preserve_verified_surface=True)
+        assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None)
+        assert history.store.read(("org", "acct")) == pending
+        assert not grid.grid_model()._business_read_only
     monkeypatch.setattr(window, "_v2_write_cell", lambda *a, **k: pytest.fail("search used local persistence"))
     messages = []
     monkeypatch.setattr(QMessageBox, "information", lambda *args: messages.append(args[-1]))
@@ -14504,19 +14698,43 @@ def test_search_replace_uses_cloud_batch_and_waits_for_verified_readback(
     if outcome == "stale":
         window._v2_cloud_snapshot = replace(window._v2_cloud_snapshot, revision="newer-scope-revision")
     (dialog.replace_all if replace_all else dialog.replace_current)()
-    if outcome != "saved":
+    if outcome not in {"saved", "unrelated_pending"}:
         assert _wait_until(qapp, lambda: not dialog._replacement_pending)
-        assert runtime.attempts == int(outcome in {"rejected", "uncertain"})
+        assert runtime.attempts == int(outcome in {"rejected", "uncertain", "conflicting_pending"})
         assert runtime.owner == "Owner"
         assert messages == []
         assert dialog.status_label.text()
         assert dialog.status_label.text() != t("search.replace.results_refreshed")
+        if outcome == "conflicting_pending":
+            assert history.store.read(("org", "acct")) == pending
+        if outcome == "uncertain":
+            history = window._v2_undo_stack
+            first = window._v2_cloud_pending_retry_entry
+            original = history.store.read(("org", "acct"))
+            assert original is not None
+            assert dialog.status_label.text() == t("search.replace.unconfirmed")
+            assert dialog.btn_replace.isEnabled() and dialog.btn_replace_all.isEnabled()
+            assert _wait_until(qapp, lambda: window._v2_cloud_loading_scope is None
+                               and not grid.grid_model()._business_read_only)
+            dialog.search_all()
+            assert len(dialog.matches) == row_count
+            dialog.txt_replace.setText("Another explicit edit")
+            dialog.replace_all()
+            assert _wait_until(qapp, lambda: runtime.attempts == 2 and not dialog._replacement_pending)
+            assert history.store.read(("org", "acct")) == original
+            assert len(history.store.read_all(("org", "acct"))) == 2
+            window._v2_notify_mutation_dialog(first, "completed")
+            assert not dialog._replacement_committed
+            assert dialog.status_label.text() == t("search.replace.unconfirmed")
         assert _wait_until(qapp, lambda: not any(w.isRunning() for w in window._v2_cloud_workers))
         dialog.close()
         return
     assert _wait_until(qapp, lambda: len(runtime.mutations) == row_count), dialog.status_label.text()
     assert len(runtime.mutation_batches) == int(replace_all)
     assert all(command.payload["new_value"] == "Changed" for command in runtime.mutations)
+    if pending is not None:
+        assert history.store.read(("org", "acct")) == pending
+        assert all(command.client_mutation_id != "retained-original" for command in runtime.mutations)
     assert messages == []
     assert _wait_until(qapp, lambda: not dialog._replacement_pending), dialog.status_label.text()
     assert dialog.matches == []
