@@ -431,3 +431,29 @@ def test_registration_operator_candidate_only_holds_known_target_and_never_adopt
     data["rows"][0]["review_target_ids"] = ["nonexistent-target"]
     with pytest.raises(ValueError, match="review_target_missing"):
         run(module.review_contract_targets(cursor, module.parse_reviewed_contract_manifest(data), org_id="local"))
+
+
+@pytest.mark.parametrize("document_kind", ["attachment", "drive"])
+def test_shared_source_document_requires_grain_review_without_amount_deduplication(document_kind):
+    data = registration_manifest()
+    original = data["rows"][0]
+    data["rows"] = []
+    for number, amount in enumerate(("100.00", "200.00", "100.00"), 1):
+        row = deepcopy(original)
+        row["source_identity"][-1] = row["source_record"]["record_id"] = f"recDocument{number}"
+        row.update(contract_amount=amount, amount_field="Negotiated / Final Amount")
+        fields = row["source_record"]["fields"]
+        fields["Negotiated / Final Amount"] = float(amount)
+        file_id = "shared-file" if number < 3 else "different-file"
+        if document_kind == "attachment":
+            fields["Contract"] = [{"file_token": file_id}]
+        elif number == 1:
+            fields["Signed Contract Attachment"] = {"link": f"https://drive.google.com/file/d/{file_id}/view"}
+        else:
+            fields["Signed Contract Attachment (1)"] = f"https://drive.google.com/open?id={file_id}"
+        data["rows"].append(row)
+    parsed = module.parse_reviewed_contract_manifest(data)
+    report = run(module.review_contract_targets(TargetCursor(), parsed, org_id="local"))
+    assert report["created_contract_ids"] == [parsed[2]["contract_id"]]
+    assert report["conflict_count"] == 2
+    assert {item["reason"] for item in report["conflicts"]} == {"source_shared_contract_document_grain_requires_review"}

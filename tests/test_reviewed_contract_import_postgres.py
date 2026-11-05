@@ -226,6 +226,50 @@ async def _service(dsn, manifest, *, key="reviewed-contract-test"):
         await repository._pool.close()
 
 
+def test_real_pg_shared_document_holds_total_and_imports_different_document(reviewed_dsn, monkeypatch):
+    manifest, source = _seed_manifest(reviewed_dsn, monkeypatch, count=3)
+    manifest["schema"] = reviewed.SCHEMA_V2
+    for number, row in enumerate(manifest["rows"], 1):
+        amount = "100.00" if number != 2 else "200.00"
+        row["source_record"]["fields"]["Negotiated / Final Amount"] = float(amount)
+        document = "shared-contract" if number < 3 else "different-contract"
+        row["source_record"]["fields"]["Contract"] = [{"file_token": document}]
+        row.update(contract_amount=amount, amount_field="Negotiated / Final Amount", vendor_field="Awarded Bidder",
+                   allocations=[], expected_target_ledger_hash=reviewed.target_project_hash({
+                       "heads": [], "lines": [], "overrides": []}))
+        for key in ("final_amount", "cost_code", "cost_code_revision", "expected_target_project_hash"):
+            row.pop(key)
+    source["records"] = [deepcopy(row["source_record"]) for row in manifest["rows"]]
+    manifest["source_snapshot_sha256"] = source_digest(source["records"])
+
+    async def capture(*, complete=False):
+        assert complete is True
+        return deepcopy(source["records"]), {"provider_total": 3, "unique_count": 3, "duplicate_count": 0,
+                                            "awarded_count": 3, "synthetic_test_capture": True}
+
+    monkeypatch.setattr("business_api.reviewed_contract_source._capture_current_source", capture)
+
+    async def scenario():
+        async with _service(reviewed_dsn, manifest) as (preview, confirm, _repository, _user):
+            previewed = await preview()
+            review = previewed["report"]["reviewed_contract_import"]
+            assert (review["new_count"], review["conflict_count"]) == (1, 2)
+            assert {item["reason"] for item in review["conflicts"]} == {
+                "source_shared_contract_document_grain_requires_review"}
+            return await confirm(previewed)
+
+    result = _run_async(scenario())
+    state = _state(reviewed_dsn)
+    parsed = reviewed.parse_reviewed_contract_manifest(manifest)
+    assert result["rows_imported"] == 1 and result["created_contract_ids"] == [parsed[2]["contract_id"]]
+    assert len(result["conflicts"]) == 2 and result["created_line_ids"] == []
+    head, = state["cloud_contract_ledger"]
+    binding, = state["business_api_entity_bindings"]
+    assert head["id"] == binding["entity_id"] == parsed[2]["contract_id"]
+    assert Decimal(str(head["contract_amount"])) == Decimal("100.00")
+    assert len(state["business_mutations"]) == 1 and len(state["business_compute_jobs"]) == 2
+
+
 def test_real_pg_preview_confirm_inserts_one_head_line_and_binding(reviewed_dsn, monkeypatch):
     manifest, source = _seed_manifest(reviewed_dsn, monkeypatch)
     initial = _state(reviewed_dsn)

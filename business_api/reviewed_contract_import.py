@@ -14,6 +14,7 @@ import re
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from urllib.parse import parse_qs, urlsplit
 
 SCHEMA = "costflow.reviewed-lark-contracts.v1"
 SCHEMA_V2 = "costflow.reviewed-lark-contracts.v2"
@@ -432,6 +433,41 @@ def _document_links(fields):
     return result
 
 
+def _shared_source_document_records(rows):
+    """A shared observed document requires grain review, never amount deduplication."""
+    documents = {}
+    for row in rows:
+        fields = row["source_record"]["fields"]
+        identities = set()
+        attachments = fields.get("Contract")
+        for attachment in attachments if isinstance(attachments, list) else []:
+            token = attachment.get("file_token") if isinstance(attachment, dict) else None
+            if isinstance(token, str) and token:
+                identities.add("lark:contract-file:" + token)
+        for field in ("Signed Contract Attachment", "Signed Contract Attachment (1)"):
+            value = fields.get(field)
+            link = value.get("link") if isinstance(value, dict) else value
+            if not isinstance(link, str) or not link:
+                continue
+            try:
+                parsed = urlsplit(link)
+            except ValueError:
+                continue
+            if parsed.hostname == "drive.google.com":
+                match = re.match(r"/file/d/([^/]+)", parsed.path)
+                file_id = (match.group(1) if match else
+                           (parse_qs(parsed.query).get("id") or [None])[0]
+                           if parsed.path in {"/open", "/uc"} else None)
+                if file_id:
+                    identities.add("gdrive:file:" + file_id)
+                # Drive folders are not a contract document identity.
+            elif parsed.scheme == "https":
+                identities.add("signed-url:" + link)
+        for identity in identities:
+            documents.setdefault(identity, set()).add(row["source_identity"][4])
+    return {record_id for records in documents.values() if len(records) > 1 for record_id in records}
+
+
 def _legacy_overlap_ids(row, heads, projects, vendors, line_codes):
     """Evidence for review, never a same-vendor/amount deduplication rule."""
     from costflow.project_map import _name_key
@@ -526,6 +562,7 @@ async def _review_registrations(cur, rows, *, org_id):
     line_codes = {}
     for line in snapshot["lines"]:
         line_codes.setdefault(line["contract_id"], set()).add(str(line.get("scope_cost_code") or "").strip())
+    shared_document_records = _shared_source_document_records(rows)
     contracts, new_ids, existing, conflicts = [], [], [], []
     for row in rows:
         _require(set(row["review_target_ids"]).issubset(heads), "review_target_missing")
@@ -571,6 +608,8 @@ async def _review_registrations(cur, rows, *, org_id):
             source_winner = _text(row["source_record"]["fields"].get("Awarded Bidder")).casefold()
             if source_winner in {"rejected", "cancel", "cancelled", "canceled"}:
                 status, reason = "conflict", "source_award_checkbox_and_winner_disagree"
+        if status == "new" and row["source_identity"][4] in shared_document_records:
+            status, reason = "conflict", "source_shared_contract_document_grain_requires_review"
         detail = {"source_record_id": row["source_identity"][4], "contract_id": row["contract_id"],
             "existing_contract_id": existing_id, "project_name": row["project_name"],
             "source_project_name": _text(row["source_record"]["fields"].get("PROJECT")),
