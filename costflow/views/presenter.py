@@ -854,7 +854,7 @@ def build_cost_summary_rows(
         key=lambda row: (
             str(row.values.get("summary_cost_owner") or "").casefold(),
             str(row.values.get("summary_project_type") or "").casefold(),
-            str(row.values.get("summary_project_id") or "").casefold(),
+            str(row.values.get("summary_project_number", row.values.get("summary_project_id")) or "").casefold(),
             str(row.values.get("summary_project_name") or "").casefold(),
         ),
     )
@@ -895,6 +895,8 @@ def build_cost_summary_rows(
                 row.cells[key] = _fmt_amount(value)
             else:
                 row.cells[key] = "" if value is None else str(value)
+        if "summary_project_number" in values:
+            row.cells["summary_project_id"] = str(values["summary_project_number"] or "")
         for custom_col in custom_columns:
             column_key = str(custom_col.get("column_key") or "")
             if not column_key:

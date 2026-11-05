@@ -983,11 +983,15 @@ class PostgresReadModelProvider:
         # token in this read transaction; never rebase a stale display silently.
         profiles = {row["project_id"]: row for row in self._fetchall(
             """select ids.project_id,coalesce(r.revision,pp.revision,0) as revision,
-                      pp.project_type,pp.cost_owner,pp.latest_progress,pp.area_type,pp.is_deleted
+                      pp.project_type,pp.cost_owner,pp.latest_progress,pp.area_type,pp.is_deleted,
+                      pm.project_id as display_project_uid,pm.project_number as display_project_number,
+                      pm.project_name as display_project_name
                from unnest(%s::text[]) as ids(project_id)
                left join cloud_project_profile pp on pp.org_id=%s and pp.project_id=ids.project_id
+               left join cloud_project_master pm on pm.org_id=%s and pm.project_id=ids.project_id
+                    and coalesce(pm.is_deleted,0)=0
                left join business_revisions r on r.entity_key='project_profile:' || ids.project_id""",
-            ([row["project_id"] for row in snapshot["rows"]], self._org_id),
+            ([row["project_id"] for row in snapshot["rows"]], self._org_id, self._org_id),
         )}
         active_custom_columns = self._custom_columns("cost_summary")
         all_custom_columns = self._custom_columns("cost_summary", include_deleted=True)
@@ -1014,6 +1018,10 @@ class PostgresReadModelProvider:
             profile = profiles.get(project_id)
             if profile is None:
                 raise ReadModelUnavailable("cost summary profile edit authority is missing")
+            # Read-only master presentation; financial identity and OCC stay unchanged.
+            values["summary_project_number"] = _text(profile.get("display_project_number"))
+            if profile.get("display_project_uid") is not None:
+                values["summary_project_name"] = _text(profile.get("display_project_name"))
             for field in ("project_type", "cost_owner", "latest_progress", "area_type"):
                 raw = profile.get(field) if not profile.get("is_deleted") else None
                 displayed = _normalize_area_type(raw or "building_area") if field == "area_type" else _text(raw)

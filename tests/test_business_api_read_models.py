@@ -1985,7 +1985,9 @@ def test_postgres_cost_summary_reads_one_complete_immutable_projection(profile_t
         lowered = " ".join(query.casefold().split())
         observed.append(lowered)
         if "from unnest" in lowered and "left join cloud_project_profile" in lowered:
-            return [{"project_id": pid, "project_type": profile_type, "cost_owner": "Owner A", "revision": 3} for pid in params[0]]
+            return [{"project_id": pid, "project_type": profile_type, "cost_owner": "Owner A", "revision": 3,
+                     "display_project_uid": pid, "display_project_number": "P-001",
+                     "display_project_name": "Current Alpha"} for pid in params[0]]
         if "business_project_financial_snapshot_read" in lowered:
             return [
                 {
@@ -2042,7 +2044,8 @@ def test_postgres_cost_summary_reads_one_complete_immutable_projection(profile_t
 
     assert view["projection_revision"] == "cost_summary:19"
     assert view["content_hash"] == content_hash
-    assert view["rows"][0]["values"] == values
+    assert view["rows"][0]["values"] == {**values, "summary_project_number": "P-001",
+                                           "summary_project_name": "Current Alpha"}
     assert view["eligible_project_ids"] == ["project-1"]
     assert view["rows"][0]["project_revision"] == 19
     assert view["rows"][0]["profile_revision"] == 3

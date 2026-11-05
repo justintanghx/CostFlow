@@ -7637,6 +7637,8 @@ class CloudAuthorityMixin:
                 display_values = _cloud_display_values(source_values, visible_keys=display_keys,
                     contract_aliases=contract_aliases)
                 display_aliases = None
+            if mode == ViewMode.COST_SUMMARY and "summary_project_number" in source_values:
+                display_values["summary_project_id"] = source_values.get("summary_project_number") or ""
             if mode == ViewMode.SUPPLIER:
                 # The column is a business number, as in the local presenter.
                 # Keep the source UID untouched for raw cells and mutations.
@@ -7827,6 +7829,13 @@ class CloudAuthorityMixin:
                 "source_row_id": row.source_row_id,
                 "parent_row_key": row.parent_row_key,
             }
+        if mode == ViewMode.COST_SUMMARY and any("summary_project_number" in row.raw_cells for row in rows):
+            rows.sort(key=lambda row: (
+                str(row.raw_cells.get("summary_cost_owner") or "").casefold(),
+                str(row.raw_cells.get("summary_project_type") or "").casefold(),
+                str(row.cells.get("summary_project_id") or "").casefold(),
+                str(row.cells.get("summary_project_name") or "").casefold(),
+            ))
         return rows, flat_layout, metadata
 
     def _v2_retranslate_loaded_cloud_rows(self) -> None:

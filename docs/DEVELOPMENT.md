@@ -4628,3 +4628,9 @@ explicitly request the same scope and validate its hash-bound selection. This sc
 is not a waiver or whole-product qualification, and does not authorize installation,
 publication, server deployment or production writes. Signing and upgrade/rollback
 checks remain separate mandatory artifact stages after validation results are reported.
+
+Cost Summary overlays the current active Project Info master name and display number
+in its existing consistent read transaction. The new read-only `summary_project_number`
+controls visible labels and ordering in both current cloud and legacy presenters.
+`summary_project_id`, row keys, profile OCC and persisted financial values remain
+unchanged; display-label updates do not require a financial recomputation.
