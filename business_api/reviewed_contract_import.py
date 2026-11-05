@@ -649,6 +649,49 @@ def _legacy_project_candidate_ids(name, project_index):
     return candidates
 
 
+def _source_scope_text(value):
+    return " / ".join(value) if isinstance(value, list) and all(isinstance(part, str) for part in value) else _text(value)
+
+
+def _source_document_identities(fields):
+    identities = {"drive:" + value for value in _signed_drive_document_ids(fields)}
+    identities.update("url:" + value for value in _document_links(fields))
+    for field in ("Contract", "Proposals"):
+        attachments = fields.get(field)
+        for item in attachments if isinstance(attachments, list) else []:
+            token = item.get("file_token") if isinstance(item, dict) else None
+            if isinstance(token, str) and token:
+                identities.add("lark:" + token)
+    return identities
+
+
+def _distinct_source_trade_at_address(row, head, raw, historical_fields):
+    """Do not mistake a bare address caption for equal, explicitly distinct work."""
+    from costflow.project_map import _name_key
+
+    if not row.get("reviewed_independent_scope") or raw.get("user_edited") is not False:
+        return False
+    record = raw.get("source_record")
+    if not isinstance(record, dict) or raw.get("source_record_sha256") != digest(record) or raw.get("source_alias_records"):
+        return False
+    address = _text(historical_fields.get("PROJECT"))
+    if (_name_key(head.get("contract_name") or "") != _name_key(address)
+            or not _unqualified_address_alias_core(address)):
+        return False
+    fields = row["source_record"]["fields"]
+    trades = []
+    for source in (fields, historical_fields):
+        trade = source.get("Trade/Materials Needed")
+        if isinstance(trade, list) and len(trade) != 1:
+            return False
+        trades.append(_name_key(_source_scope_text(trade)))
+    if not all(trades) or any(re.search(r"(?<!\w)" + re.escape(first) + r"(?!\w)", second)
+                             for first, second in (trades, trades[::-1])):
+        return False
+    current_documents, old_documents = _source_document_identities(fields), _source_document_identities(historical_fields)
+    return bool(current_documents and old_documents and not current_documents & old_documents)
+
+
 def _legacy_overlap_ids(row, heads, projects, vendors, line_codes, project_index=None, project_matches=None):
     """Evidence for review, never a same-vendor/amount deduplication rule."""
     from costflow.project_map import _name_key
@@ -678,8 +721,9 @@ def _legacy_overlap_ids(row, heads, projects, vendors, line_codes, project_index
     for head in heads:
         raw = _json_object(head.get("raw_json"))
         source_record = _json_object(raw.get("source_record"))
+        historical_fields = _json_object(source_record.get("fields"))
         historical_names = [head.get("project_id") or "", raw.get("source_project_name") or "",
-                            _text(_json_object(source_record.get("fields")).get("PROJECT"))]
+                            _text(historical_fields.get("PROJECT"))]
         if isinstance(raw.get("project_ids"), list):
             historical_names.extend(value for value in raw["project_ids"] if isinstance(value, str))
         same_project = ((row["project_id"] and row["project_id"] == head.get("project_id"))
@@ -697,9 +741,12 @@ def _legacy_overlap_ids(row, heads, projects, vendors, line_codes, project_index
         same_scope = _name_key(head.get("contract_name") or "") in names
         scope = row.get("reviewed_independent_scope")
         if scope:
+            if same_scope and _distinct_source_trade_at_address(row, head, raw, historical_fields):
+                same_scope = False
             historical_scope = " ".join(_name_key(value) for value in (
                 head.get("contract_name") or "", head.get("remark") or "",
-                _text(_json_object(source_record.get("fields")).get(scope["source_field"]))))
+                *(_source_scope_text(historical_fields.get(key)) for key in
+                  {scope["source_field"], "Trade/Materials Needed", "SOW", "Scope of Work"})))
             same_scope = same_scope or bool(re.search(r"(?<!\w)" + re.escape(_name_key(scope["label"])) + r"(?!\w)", historical_scope))
         historical_codes = line_codes.get(head["id"], set()) | set(re.findall(
             r"(?<!\d)\d{2}-\d{2}-\d{4}(?!\d)", str(head.get("contract_name") or "")))

@@ -654,6 +654,52 @@ def test_independent_scope_field_type_rejects_invalid_json_shape_cleanly():
         module.parse_reviewed_contract_manifest(data)
 
 
+@pytest.mark.parametrize("old_evidence, expected_new", [
+    ("different_trade", 3), ("same_trade", 0), ("unknown_trade", 0),
+    ("shared_proposal", 0), ("same_code", 0), ("old_scope_matches", 0), ("manual_edit", 0),
+])
+def test_generic_address_caption_preserves_real_scope_and_document_collisions(old_evidence, expected_new):
+    data = registration_manifest()
+    original = data["rows"][0]
+    original["project_name"] = "20860 McClellan Rd"
+    original["source_record"]["fields"].update({"PROJECT": original["project_name"],
+        "Description": original["project_name"], "Cost Code": "", "Trade/Materials Needed": ["Exterior Glass Railing"]})
+    old_record = {"record_id": "recOldStair", "fields": {"PROJECT": original["project_name"],
+        "Trade/Materials Needed": ["Stair Railing"], "Proposals": [{"file_token": "stair-document"}]}}
+    if old_evidence == "same_trade":
+        old_record["fields"]["Trade/Materials Needed"] = ["Exterior Glass Railing"]
+    elif old_evidence == "unknown_trade":
+        old_record["fields"].pop("Trade/Materials Needed")
+    elif old_evidence == "shared_proposal":
+        old_record["fields"]["Proposals"] = [{"file_token": "exterior-document"}]
+    elif old_evidence == "old_scope_matches":
+        old_record["fields"]["SOW"] = "Lot 2 / Lot 3 / Lot 4"
+    cursor = TargetCursor()
+    cursor.heads = [{"id": "existing-stair", "project_id": original["project_name"], "vendor_name": "Test Vendor",
+        "contract_name": original["project_name"], "is_deleted": 0,
+        "raw_json": {"source_record": old_record, "source_record_sha256": module.digest(old_record),
+                     "user_edited": old_evidence == "manual_edit"}}]
+    data["rows"] = []
+    for lot, amount in ((2, 12873), (3, 13373), (4, 12873)):
+        row = deepcopy(original)
+        row["source_identity"][-1] = row["source_record"]["record_id"] = f"recExteriorLot{lot}"
+        row.update(contract_amount=f"{amount}.00", amount_field="Negotiated / Final Amount",
+                   reviewed_independent_scope={"source_field": "SOW", "label": f"Lot {lot}"})
+        row["source_record"]["fields"].update({"SOW": f"Exterior Glass Railing Post System Lot {lot}",
+            "Negotiated / Final Amount": amount, "Contract": [{"file_token": "exterior-document"}]})
+        if old_evidence == "same_code":
+            row["source_record"]["fields"]["Cost Code"] = "05-00-0000"
+            cursor.heads[0]["contract_name"] = "05-00-0000 " + original["project_name"]
+            cursor.lines = [{"id": "old-stair-line", "contract_id": "existing-stair", "scope_cost_code": "05-00-0000"}]
+        row["expected_target_ledger_hash"] = module.target_project_hash({
+            "heads": cursor.heads, "lines": cursor.lines, "overrides": []})
+        data["rows"].append(row)
+    report = run(module.review_contract_targets(cursor, module.parse_reviewed_contract_manifest(data), org_id="local"))
+    assert report["new_count"] == expected_new and report["conflict_count"] == 3 - expected_new
+    assert all(item["possible_existing_contract_ids"] == ["existing-stair"] for item in report["conflicts"])
+    assert not any(query.startswith(("insert", "update", "delete")) for query, _ in cursor.statements)
+
+
 def test_native_suggested_project_only_withholds_collision_never_assigns_or_fills_zero():
     data = registration_manifest()
     row = data["rows"][0]

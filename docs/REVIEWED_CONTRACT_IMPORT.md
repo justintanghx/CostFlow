@@ -111,6 +111,11 @@ assigning a project. Native cost-code parent/child relationships and exact
 reviewed scope labels also identify records for review; sibling codes alone do
 not. These checks include deleted lines and stored zero amounts and never fill
 or change them.
+An address-only caption is not equal scope when an independently reviewed row
+and an unedited source-backed old head have explicitly different trades and
+nonoverlapping known contract/proposal identities. Original source scopes,
+document and code matches still protect existing contracts; missing source
+evidence retains the conservative caption match.
 Source award/rejection
 contradictions remain explicit conflicts. Operator-held historical candidates
 must remain visible in the review rather than silently becoming new records.
