@@ -192,4 +192,6 @@ def test_cloud_selection_download_uses_only_verified_row_links(
 
     assert loaded_window.worker is None
     assert loaded_window.download_active is False
-    assert any("下载已完成" in message for message in messages)
+    from costflow.services.i18n import t
+
+    assert t("ui.controller.download_controller.v2_on_authoritative_download_finished.message") in messages

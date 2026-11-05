@@ -1,11 +1,11 @@
 """Financial contract guards for overlapping Cost Code scope facts.
 
-Pending defaults to ``max(scope budget - scope incurred, 0)`` and is editable
-on L1/L2/L3.  Child edits cascade through unlocked ancestors; manual ancestors
-remain locked. Every level exposes its own net overrun/surplus; only L1 owns
-project footer totals so overlapping levels are not counted again. Blank
-values already present in legacy calculation input are ignored; every new UI
-clear is normalized to an explicit numeric-zero lock before this calculator.
+Pending defaults to ``max(scope budget - scope incurred, 0)`` on L1/L2.
+Current L3 pending, overrun and surplus display blank under the existing rule
+in docs/FORECAST_LEVELS.md; historical L3 locks do not enter live forecasts.
+L2 locks cascade only to unlocked L1; a manual L1 remains locked. Only L1
+owns project footer totals, so overlapping levels are not counted again.
+This file does not redefine editing permissions or historical write behavior.
 """
 
 from __future__ import annotations
@@ -99,7 +99,7 @@ class SumThreeColsTest(unittest.TestCase):
 
 
 class LevelRollupTest(unittest.TestCase):
-    """Every subject level owns a scope forecast and net variance."""
+    """L1/L2 own scope forecasts; L3 keeps incurred without forecast values."""
 
     def test_screenshot_leaf_shows_400_overrun_and_parent_uses_net_balance(self):
         result = three_cols_by_level(
@@ -107,21 +107,21 @@ class LevelRollupTest(unittest.TestCase):
             {"01-45-0020": 24360.00},
             unincurred_override_by_code={"01-45-0020": 7317.70},
         )
-        self.assertEqual(result["01-45-0020"], (7317.70, 400.00, None, 24760.00))
+        self.assertEqual(result["01-45-0020"], (None, None, None, 17442.30))
         result = three_cols_by_level(
             {"01-45-0020": 1400, "01-45-0030": 700, "01-45-0000": 2100},
             {"01-45-0020": 1000, "01-45-0030": 1000, "01-45-0000": 2000},
             unincurred_override_by_code={"01-45-0030": 0},
         )
-        self.assertEqual(result["01-45-0020"][1:3], (400, None))
-        self.assertEqual(result["01-45-0030"][1:3], (None, 300))
+        self.assertEqual(result["01-45-0020"][1:3], (None, None))
+        self.assertEqual(result["01-45-0030"][1:3], (None, None))
         self.assertEqual(result["01-45-0000"][1:3], (100, None))
 
     def test_same_budget_envelope_is_not_recounted_across_levels(self):
         # One approved 2,000 budget envelope is displayed at every hierarchy
         # scope.  Direct costs at L2/L1 consume that same envelope; they must
-        # never be added on top of a child row that has already been filled to
-        # budget by its pending amount.
+        # never be added together. L3 retains its incurred cost without a
+        # pending-cost forecast.
         out = three_cols_by_level(
             {
                 "01-10-0010": 1200.0,
@@ -135,7 +135,7 @@ class LevelRollupTest(unittest.TestCase):
             },
         )
 
-        self.assertEqual(out["01-10-0010"], (800.0, None, None, 2000.0))
+        self.assertEqual(out["01-10-0010"], (None, None, None, 1200.0))
         self.assertEqual(out["01-10-0000"], (500.0, None, None, 2000.0))
         self.assertEqual(out["01-00-0000"], (100.0, None, None, 2000.0))
 
@@ -152,9 +152,10 @@ class LevelRollupTest(unittest.TestCase):
             budget,
             unincurred_override_by_code={"01-10-0010": "900"},
         )
-        self.assertEqual(leaf_edit["01-10-0010"][0], 900.0)
-        self.assertEqual(leaf_edit["01-10-0000"][0], 600.0)
-        self.assertEqual(leaf_edit["01-00-0000"][0], 200.0)
+        # Old L3 history must not change its parent or the project forecast.
+        self.assertIsNone(leaf_edit["01-10-0010"][0])
+        self.assertEqual(leaf_edit["01-10-0000"][0], 500.0)
+        self.assertEqual(leaf_edit["01-00-0000"][0], 100.0)
 
         middle_lock = three_cols_by_level(
             incurred,
@@ -164,7 +165,7 @@ class LevelRollupTest(unittest.TestCase):
                 "01-10-0000": "700",
             },
         )
-        self.assertEqual(middle_lock["01-10-0010"][0], 900.0)
+        self.assertIsNone(middle_lock["01-10-0010"][0])
         self.assertEqual(middle_lock["01-10-0000"][0], 700.0)
         self.assertEqual(middle_lock["01-00-0000"][0], 300.0)
 
@@ -177,7 +178,7 @@ class LevelRollupTest(unittest.TestCase):
                 "01-00-0000": "150",
             },
         )
-        self.assertEqual(root_lock["01-10-0010"][0], 900.0)
+        self.assertIsNone(root_lock["01-10-0010"][0])
         self.assertEqual(root_lock["01-10-0000"][0], 700.0)
         self.assertEqual(root_lock["01-00-0000"][0], 150.0)
 
@@ -212,7 +213,7 @@ class LevelRollupTest(unittest.TestCase):
 
         self.assertEqual(out["01-00-0000"], (25.0, None, 35.0, 65.0))
         self.assertEqual(out["01-10-0000"], (25.0, None, 35.0, 65.0))
-        self.assertEqual(out["01-10-0010"], (60.0, None, None, 100.0))
+        self.assertEqual(out["01-10-0010"], (None, None, None, 40.0))
 
     def test_each_standard_level_computes_its_scope_pending(self):
         out = three_cols_by_level(
@@ -222,7 +223,7 @@ class LevelRollupTest(unittest.TestCase):
         )
         self.assertEqual(out["03-32-0000"], (13054.35, None, None, 115480.0))
         self.assertEqual(out["03-00-0000"], (32094.35, None, None, 250000.0))
-        self.assertEqual(out["03-32-0010"], (0.0, None, None, 0.0))
+        self.assertEqual(out["03-32-0010"], (None, None, None, 0.0))
 
     def test_overrun_surfaces_at_each_subject_level(self):
         out = three_cols_by_level(
@@ -308,7 +309,7 @@ class LevelRollupTest(unittest.TestCase):
         )
         self.assertEqual(out["07-24-0000"], (700.0, None, None, 1000.0))
         self.assertEqual(out["07-00-0000"], (700.0, None, None, 1000.0))
-        self.assertEqual(out["07-24-0010"], (0.0, None, None, 0.0))
+        self.assertEqual(out["07-24-0010"], (None, None, None, 0.0))
 
     def test_l1_override_locks_only_l1_and_does_not_push_down(self):
         # 一级手改待发生只锁定一级；二级仍显示自己的范围公式，绝不向下反推。
@@ -416,7 +417,7 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(snap["schema"], SNAPSHOT_SCHEMA)
         by = {c["code"]: c for c in snap["codes"]}
         self.assertEqual(by["09-02-0000"]["unincurred"], 700.0)
-        self.assertIsNone(by["09-29-0000"]["overrun"])
+        self.assertEqual(by["09-29-0000"]["overrun"], 50.0)
         self.assertIsNone(by["09-00-0000"]["overrun"])
         self.assertEqual(snap["totals"]["unincurred"], 650.0)
         self.assertEqual(snap["totals"]["overrun"], 0.0)
@@ -446,7 +447,9 @@ class SnapshotTest(unittest.TestCase):
         }
         upgraded = upgrade_snapshot_in_place(legacy)
         self.assertTrue(upgraded.get("schema_upgraded_at_read"))
-        self.assertEqual(upgraded["schema"], SNAPSHOT_SCHEMA)
+        # Pre-v4 history retains its former formula in schema5, rather than
+        # being relabelled as a new schema7 snapshot (BUDGET_SOURCE_AUTHORITY).
+        self.assertEqual(upgraded["schema"], 5)
         by = {c["code"]: c for c in upgraded["codes"]}
         self.assertEqual(by["09-00-0000"]["unincurred"], 700.0)
         self.assertEqual(by["09-02-0000"]["unincurred"], 700.0)

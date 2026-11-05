@@ -225,10 +225,12 @@ def test_project_info_toolbar_import_preserves_project_and_area_choice(
         "zh": {
             "project_info_import_project": "导入项目",
             "project_info_import_area": "导入面积",
+            "project_info_import_api_review": "API名称待核对",
         },
         "en": {
             "project_info_import_project": "Import Project",
             "project_info_import_area": "Import Area",
+            "project_info_import_api_review": "Review API project names",
         },
     }
     try:
@@ -262,6 +264,54 @@ def test_project_info_toolbar_import_preserves_project_and_area_choice(
                 assert routed.pop() == expected_type
     finally:
         i18n.set_language(original_language)
+
+
+def test_project_review_uses_original_file_adapter_context_and_lifecycle(
+    main_window, monkeypatch,
+) -> None:
+    from costflow.services import business_api_source_imports as imports
+
+    window = main_window
+    window._v2_cloud_org_id = "local"
+    calls = []
+
+    class Client:
+        def is_available(self):
+            return True
+
+        def _actor_session(self):
+            return "synthetic-session"
+
+        def preview_project_directory_review(self, origin, **kwargs):
+            calls.append(("preview", origin, kwargs))
+            return {"status": "awaiting_confirmation", "run_id": "review-run",
+                    "preview_token": "synthetic-preview", "base_revision": 7}
+
+        def confirm_project_directory_review(self, run_id, **kwargs):
+            calls.append(("confirm", run_id, kwargs))
+            return {"status": "succeeded"}
+
+    client = Client()
+
+    def build_client(db, cloud):
+        assert db is window._costflow_db
+        assert cloud is window._costflow_cloud
+        return client
+
+    monkeypatch.setattr(imports, "build_business_api_client_from_cloud", build_client)
+    adapter = window._v2_business_file_import_adapter()
+    entries = [{"source_id": "source-1", "adoption": {"entity_id": "existing-uid"}}]
+    lifecycle = adapter.begin_project_directory_review(
+        client=adapter.project_directory_review_client(), origin_run_id="original-run", entries=entries,
+    )
+    assert lifecycle.preview()["base_revision"] == 7
+    assert lifecycle.confirm() == {"status": "succeeded"}
+    assert calls[0][0:2] == ("preview", "original-run")
+    assert calls[0][2]["entries"] == entries
+    assert calls[0][2]["request_id"]
+    assert calls[1] == ("confirm", "review-run", {
+        "preview_token": "synthetic-preview", "base_revision": 7,
+    })
 
 
 def test_business_import_ui_entries_share_explicit_background_lifecycle(

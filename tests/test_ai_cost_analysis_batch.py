@@ -10,10 +10,24 @@
 
 from __future__ import annotations
 
+import pytest
+
 import costflow.cost_code as cc
 import costflow.services.ai_cost_analysis as aca
 from costflow.services.cloud_ai import GatewayQuotaError
 from costflow.workers.ai_cost_worker import AICostBatchWorker
+
+
+@pytest.fixture(autouse=True)
+def _explicit_chinese_dialog_labels():
+    from costflow.services.i18n import current_language, set_language
+
+    previous = current_language()
+    set_language("zh")
+    try:
+        yield
+    finally:
+        set_language(previous)
 
 # ---------------------------------------------------------------------------
 # 公共夹具: 最小字典 index + 假 chat_fn(按段一/段二内容分流)

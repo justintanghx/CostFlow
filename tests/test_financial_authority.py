@@ -237,12 +237,12 @@ def test_p1_project_balance_sums_l1_overrun_and_surplus_separately() -> None:
     )
 
     # Pending fills the under-budget L1 to its budget, while the other L1
-    # remains over budget.  L2/L3 rows do not publish either balance column.
+    # remains over budget. L2 exposes its scope; L3 has no variance.
     assert facts.overrun == Decimal("50")
     assert facts.surplus == Decimal("0")
     by_code = {row["cost_code"]: row for row in facts.cost_codes}
     assert by_code["01-00-0000"]["budget_overrun"] == 50.0
-    assert by_code["01-10-0000"]["budget_overrun"] is None
+    assert by_code["01-10-0000"]["budget_overrun"] == 50.0
     assert by_code["01-10-0010"]["budget_overrun"] is None
 
 
@@ -316,7 +316,9 @@ def test_p1_cost_code_facts_separate_own_values_from_hierarchy_rollups() -> None
 
     by_code = {str(row["cost_code"]): row for row in facts.cost_codes}
     assert by_code["01-00-0000"]["own_budget_amount"] == 0.0
-    assert by_code["01-00-0000"]["budget_amount"] == 100.0
+    # Explicit source zero is preserved; the child remains 100 separately.
+    assert by_code["01-00-0000"]["budget_amount"] == 0.0
+    assert by_code["01-10-0010"]["budget_amount"] == 100.0
     assert by_code["01-00-0000"]["own_incurred_amount"] == 0.0
     assert by_code["01-00-0000"]["incurred_amount"] == 80.0
     assert by_code["01-00-0000"]["own_contract_amount"] == 0.0

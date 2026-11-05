@@ -32,6 +32,7 @@ from .project_budget_import import (
     _read_workbook_frames,
     detect_budget_header,
 )
+from .project_budget_projection import budget_footer_row_roles
 from .project_budget_projection import field_index_map as _projection_field_index_map
 
 # ---------------------------------------------------------------------------
@@ -702,6 +703,7 @@ def recompute_recognition(
     desc_i = f2i.get("description")
     summary_idx = int(summary_row_index) if summary_row_index is not None else -1
     prior = prior or {}
+    footer_roles = budget_footer_row_roles(values, f2i, data_start, summary_idx)
     recognized: dict[str, dict] = {}
     recog_merges: list[list[int]] = []
     cur: dict | None = None
@@ -724,6 +726,11 @@ def recompute_recognition(
         row = values[r]
         has_content = any(str(x).strip() for x in row)
         prev = prior.get(str(r)) or {}
+        if r in footer_roles:
+            _flush()
+            if prev.get("override"):
+                recognized[str(r)] = dict(prev)
+            continue
         if prev.get("override"):  # 用户手动选/清 → 保留, 不重算 (并作为继承锚点)
             _flush()
             cc = str(prev.get("cost_code", ""))
@@ -773,7 +780,7 @@ def summary_amount(grid: dict, column_label_map: dict, summary_row_index) -> flo
 
 def build_version_payload(
     scan: dict, project_id: str, project_name: str, index: CostCodeIndex, *,
-    imported_by: str = "local",
+    imported_by: str = "local", validated_summary_row: int | None = None,
 ) -> dict:
     """Assemble a version payload (sans version_id/tab_alias) from a confirmed scan.
 
@@ -801,6 +808,10 @@ def build_version_payload(
     label_map = scan.get("column_label_map") or {}
     amt_i = field_index_map(label_map).get("budget")
     summary_idx = auto_summary_row(values, amt_i, header_row)
+    if validated_summary_row is not None:
+        if type(validated_summary_row) is not int or not header_row <= validated_summary_row < len(values):
+            raise ValueError("validated_budget_summary_invalid")
+        summary_idx = validated_summary_row
 
     recognized, recog_merges = recompute_recognition(
         grid, label_map, header_row, summary_idx, index
@@ -814,8 +825,96 @@ def build_version_payload(
         "source_sheet_name": scan.get("sheet_name", ""),
         "header_row_number": header_row,
         "summary_row_index": summary_idx,
+        "summary_row_manual": int(validated_summary_row is not None),
         "original_columns": scan.get("original_columns") or [],
         "snapshot": grid,
         "column_label_map": label_map,
         "recognized": recognized,
     }
+
+
+def build_provider_budget_payload(
+    rows: list[list],
+    *,
+    column_label_map: dict,
+    header_row_number: int,
+    summary_row_index: int,
+    project_id: str,
+    project_name: str,
+    index: CostCodeIndex,
+    currency: str,
+    merges: list[list[int]] | None = None,
+    source_file_name: str = "",
+    source_sheet_name: str = "",
+) -> dict:
+    """Adapt a qualified provider grid into the existing manual budget core.
+
+    The caller qualifies source/sheet, columns and the explicit summary row.
+    All rows are retained, including coded children omitted by a source total
+    formula and zero-valued observations. Recognition, breakdown treatment and
+    canonical hierarchy use the shared manual rules. A qualified source footer
+    remains the authoritative project total; detail differences are diagnostic.
+    Raw provider values/formulas stay in the caller's source snapshot. This
+    function evaluates no formula, applies no manual overlay and writes no DB.
+    """
+    from .source_values import money_cell
+
+    if (
+        type(header_row_number) is not int
+        or type(summary_row_index) is not int
+        or not 1 <= header_row_number <= summary_row_index < len(rows) <= 100_000
+        or sum(len(row) for row in rows) > 1_000_000
+        or max((len(row) for row in rows), default=0) > 256
+        or len(rows) * max((len(row) for row in rows), default=0) > 1_000_000
+    ):
+        raise ValueError("provider_budget_grid_bounds")
+    labels = list(column_label_map.values())
+    if labels.count("cost_code") != 1 or labels.count("budget") != 1:
+        raise ValueError("provider_budget_column_mapping_unqualified")
+    indexes = field_index_map(column_label_map)
+    columns = [int(key) for key in column_label_map]
+    if any(not 0 <= column < 256 for column in columns):
+        raise ValueError("provider_budget_column_mapping_unqualified")
+    amount_column = indexes["budget"]
+    summary = rows[summary_row_index]
+    raw_summary = summary[amount_column] if amount_column < len(summary) else None
+    if money_cell({"amount": raw_summary}, "amount", currency=currency).presence != "value":
+        raise ValueError("provider_budget_summary_missing")
+    for row in rows[header_row_number : summary_row_index + 1]:
+        raw = row[amount_column] if amount_column < len(row) else None
+        if money_cell({"amount": raw}, "amount", currency=currency).presence == "unreadable":
+            raise ValueError("provider_budget_amount_unreadable")
+    byte_count = 0
+    for row in rows:
+        for value in row:
+            if value is not None and not isinstance(value, (str, int, float)):
+                raise ValueError("provider_budget_cell_unreadable")
+            byte_count += len(str(value).encode("utf-8"))
+            if byte_count > 8 * 1024**2:
+                raise ValueError("provider_budget_grid_byte_bound")
+    grid = _plain_grid([[_fmt_cell_value(value, "") for value in row] for row in rows])
+    for merged in merges or []:
+        if (
+            len(merged) != 4
+            or any(type(value) is not int for value in merged)
+            or not 0 <= merged[0] <= merged[2] < len(rows)
+            or not 0 <= merged[1] <= merged[3] < grid["n_cols"]
+        ):
+            raise ValueError("provider_budget_merge_bounds")
+    grid["merges"] = [list(merged) for merged in merges or []]
+    return build_version_payload(
+        {
+            "grid": grid,
+            "values_only": False,
+            "header_row_number": header_row_number,
+            "column_label_map": dict(column_label_map),
+            "original_columns": grid["values"][header_row_number - 1],
+            "file_name": source_file_name,
+            "sheet_name": source_sheet_name,
+        },
+        project_id,
+        project_name,
+        index,
+        imported_by="api",
+        validated_summary_row=summary_row_index,
+    )

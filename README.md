@@ -86,6 +86,12 @@ Published source: [`557ee9015ce0`](https://github.com/justintanghx/CostFlow/comm
 
 The homepage version is generated from the official update feed, checked against its Git tag and tagged source version. Each release requires an English/Chinese feature review and a review of these diagrams. See [README release maintenance](docs/README_RELEASE_MAINTENANCE.md).
 
+## Source guide: standard project names (2.4.10 client)
+
+In Project Info, choose Import → Review API project names. Review complete previous and standard names, source parents, and existing-project candidates. Leave unselected entries pending; historical entries whose source changed or disappeared cannot be submitted. Keep the existing project identity when the match is explicit, and choose a new project only when it is genuinely new. Review the original import preview before confirmation.
+
+The existing server collects and imports source data. After a review decision is saved, the background task updates calculations and views; a saved decision and completed calculations are shown separately. A software upgrade does not confirm pending projects for the user.
+
 ## For contributors
 
 Start with [AGENTS.md](AGENTS.md), [Development](docs/DEVELOPMENT.md), and [Storage lifecycle](docs/STORAGE_LIFECYCLE_RUNBOOK.md). [CHANGELOG.md](CHANGELOG.md) contains development history, including candidate entries; the published block above identifies the homepage release.

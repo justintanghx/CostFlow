@@ -496,6 +496,42 @@ def test_scoped_vendor_freshness_does_not_relax_master_or_unknown_project_covera
         assert not any("insert into business_vendor_resolution_outputs" in sql for sql, _params in cursor.calls)
 
 
+def test_standard_preference_keeps_suggested_owner_out_of_financial_rollup() -> None:
+    from decimal import Decimal
+
+    from business_api.flow_leaf_projection import _vendor_resolver_from_rows
+    from business_api.vendor_supplier_jobs import _resolve_row, _supplier_rollup_rows
+    from costflow.services.supplier_identity import supplier_resolver
+
+    masters = [
+        {"vendor_id": "standard-A", "vendor_number": "STD-A", "vendor_name": "Example State Lumber"},
+        {"vendor_id": "supplement-B", "vendor_name": "Example State Lumer", "is_supplemental": True,
+         "recognition_aliases": ["The Example State Lumer"]},
+    ]
+    source = {"source_key": "speed_lark", "record_key": "suggested-owner",
+              "payee": "Example State Lumer", "flow_output_revision": 1}
+    by_id = {m["vendor_id"]: m for m in masters}
+    resolver = supplier_resolver(masters, prefer_standard=True)
+    assert resolver.resolve("The Example State Lumer").vendor_id == ""
+    assert _vendor_resolver_from_rows(masters).resolve(source["payee"]).vendor_id == ""
+    resolved = _resolve_row(source, resolver=resolver, master_by_id=by_id, overrides={})
+    assert (resolved.state, resolved.method, resolved.vendor_id) == ("suggested", "fuzzy_token", "")
+    assert resolved.vendor_name == "Example State Lumber"  # Candidate remains available for review.
+    leaf = {"project_id": "project", "raw_payee": source["payee"],
+            "recognized_vendor_id": resolved.vendor_id, "split_amount": "100.00"}
+    rows = _supplier_rollup_rows(masters=masters, leaf_rows=[leaf])
+    assert [(r.group_key, r.split_amount) for r in rows if r.split_amount] == [
+        ("unmatched:Example State Lumer", Decimal("100.00"))]
+    manual = _resolve_row(source, resolver=resolver, master_by_id=by_id, overrides={
+        record_id_for_key(source["record_key"]): {"recognized_vendor_id": "supplement-B",
+                                                 "recognized_vendor_name": "Manual B"}})
+    assert (manual.state, manual.vendor_id, manual.vendor_name) == ("user", "supplement-B", "Manual B")
+    manual_rows = _supplier_rollup_rows(masters=masters, leaf_rows=[{**leaf,
+        "recognized_vendor_id": manual.vendor_id}])
+    assert [(r.group_key, r.split_amount) for r in manual_rows if r.split_amount] == [
+        ("master:supplement-B", Decimal("100.00"))]
+
+
 def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_rows() -> None:
     cursor = _VendorCursor()
     job = {

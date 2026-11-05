@@ -53,7 +53,7 @@ class _Controller(AnalysisMixin):
         return "editor-1"
 
 
-def test_local_controller_writes_or_clears_only_the_target_l1_l2_l3_lock() -> None:
+def test_local_controller_writes_or_clears_only_the_target_l1_l2_lock() -> None:
     service = _SingleTargetOverrideService()
     controller = _Controller(service)
 
@@ -71,12 +71,12 @@ def test_local_controller_writes_or_clears_only_the_target_l1_l2_l3_lock() -> No
     assert controller._v2_save_cost_code_override(
         "cc-01-10-0000", "subject_unincurred_dynamic_cost", "500"
     )
-    assert controller._v2_save_cost_code_override(
+    assert not controller._v2_save_cost_code_override(
         "cc-01-10-0010", "subject_unincurred_dynamic_cost", ""
     )
+    assert controller._v2_last_cost_code_override_error == "level_required"
 
     assert service.calls == [
         ("project-1", "01-00-0000", "unincurred", "100", "editor-1"),
         ("project-1", "01-10-0000", "unincurred", "500", "editor-1"),
-        ("project-1", "01-10-0010", "unincurred", "", "editor-1"),
     ]

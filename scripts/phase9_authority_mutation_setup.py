@@ -25,7 +25,7 @@ SCHEMA = "costflow.authority_mutation_prepare.v1"
 ORG = "local"
 PROJECT = "authority-project"
 TARGET_PROJECT = "authority-project-renamed"
-OFF_ROW = "authority-off-process-cost"
+OFF_ROW = "22222222-2222-5222-8222-222222222222"
 OFF_UUID = "22222222-2222-5222-8222-222222222222"
 PAYMENT_UUID = "11111111-1111-5111-8111-111111111111"
 
@@ -203,7 +203,7 @@ def _domain(cur: Any, fixture: dict[str, Any], user_id: str) -> None:
             'Authority Vendor',now(),1,%s,case when %s then now() else null end)""", (ORG, int(deleted), deleted))
     elif entity_type == "project_cost_override":
         _project(cur)
-        cur.execute("delete from cloud_project_cost_overrides where org_id=%s and project_id=%s and field_key='override_pending_cost'", (ORG, PROJECT))
+        cur.execute("delete from cloud_project_cost_overrides where org_id=%s and project_id=%s and field_key='override_pending_cost_note'", (ORG, PROJECT))
     elif entity_type == "cost_code_override":
         _project(cur)
         cur.execute(
@@ -302,8 +302,12 @@ def _domain(cur: Any, fixture: dict[str, Any], user_id: str) -> None:
         %s,%s,'Authority snapshot',now(),1,%s,case when %s then now() else null end)""", (ORG, PROJECT, int(deleted), deleted))
     elif entity_type == "contract_row_override":
         _contract(cur)
+        _flow_leaf(cur)
+        cur.execute("update business_flow_projection_leaf_rows set row_id='920001-L3-authority' "
+                    "where org_id=%s and row_id='authority-leaf-920001'", (ORG,))
         cur.execute("delete from cloud_contract_row_overrides where org_id=%s and row_id='920001-L3-authority'", (ORG,))
     elif entity_type == "off_process_cost":
+        _project(cur)
         cur.execute("delete from cloud_off_process_payments where org_id=%s and off_process_cost_id=%s", (ORG, OFF_UUID))
         cur.execute("delete from cloud_off_process_cost where org_id=%s and id=%s", (ORG, OFF_ROW))
         if operation != "upsert":
@@ -320,7 +324,7 @@ def _domain(cur: Any, fixture: dict[str, Any], user_id: str) -> None:
             values(%s,%s,%s,1200,date '2026-07-15','authority-payment-fixed',1,%s,
             case when %s then now() else null end)""", (PAYMENT_UUID, ORG, OFF_UUID, int(deleted), deleted))
     elif entity_type == "split_row":
-        _project(cur)
+        _flow_leaf(cur)
         cur.execute("delete from split_rows where org_id=%s and row_id='920001-L3-authority'", (ORG,))
         if operation != "insert":
             cur.execute("""insert into split_rows(org_id,row_id,record_id,level,sort_order,
@@ -328,6 +332,7 @@ def _domain(cur: Any, fixture: dict[str, Any], user_id: str) -> None:
             deleted_at) values(%s,'920001-L3-authority',920001,3,1,'Authority Project',
             '01-00-0010',100,%s,1,%s,case when %s then now() else null end)""", (ORG, PROJECT, int(deleted), deleted))
     elif entity_type == "contract_ledger":
+        _project(cur)
         cur.execute("delete from cloud_contract_ledger_lines where org_id=%s and contract_id='authority-contract'", (ORG,))
         cur.execute("delete from cloud_contract_ledger where org_id=%s and id='authority-contract'", (ORG,))
         if operation != "upsert":
@@ -343,6 +348,8 @@ def _domain(cur: Any, fixture: dict[str, Any], user_id: str) -> None:
             values('authority-contract-line',%s,'authority-contract',%s,'01-00-0010',
             6000,now(),1,%s,case when %s then now() else null end)""", (ORG, PROJECT, int(deleted), deleted))
     elif entity_type in {"cost_code_dict", "knowledge_base_entry", "reconciliation_result", "ai_cost_analysis", "source_version_record"}:
+        if entity_type == "ai_cost_analysis":
+            _project(cur)
         _simple(cur, entity_type, operation)
     elif entity_type == "project_budget_version":
         _project(cur)

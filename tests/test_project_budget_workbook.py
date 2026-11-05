@@ -261,7 +261,9 @@ def test_workbook_widget_builds(qapp, db):
     wb = ProjectBudgetWorkbookWidget(window=window)
     try:
         assert wb.tabs.count() == 2  # 预算汇总表 + 1 project
-        assert wb.tabs.tabText(0) == "预算汇总表"
+        from costflow.services.i18n import t
+
+        assert wb.tabs.tabText(0) == t("wd.budget.summary_tab")
         assert wb.select_project_tab("P1") is True
     finally:
         wb.deleteLater()
@@ -1123,10 +1125,10 @@ def test_model_edit_data_cell_resignals_and_rerecognizes(qapp):
     m = BudgetSheetModel(_parsed_from_grid(idx), index=idx, editable=True)
     seen = []
     m.edited.connect(lambda rc: seen.append(rc))
-    # edit a NON-recognition data cell (Qty = original col 2 = model col 4)
+    # Quantity also participates in footer/breakdown classification.
     assert m.setData(m.index(1, 4), "99") is True
     assert m.data(m.index(1, 4)) == "99"
-    assert seen[-1] is False  # qty isn't a recognition-source column
+    assert seen[-1] is True
     # edit the Cost Code source column (original col 0 = model col 2) on row 2 → re-recognise
     assert m.setData(m.index(2, 2), "04-42-0010") is True
     assert seen[-1] is True

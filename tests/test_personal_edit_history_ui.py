@@ -112,9 +112,13 @@ def _window(qtbot, tmp_path, server):
     window.lbl_table_hint = QLabel(window)
     window.refreshes = []
     window._v2_request_authoritative_view = lambda **kwargs: window.refreshes.append(kwargs)
+    from types import MethodType
+
     from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
 
     window._v2_notify_mutation_dialog = lambda *args: CloudAuthorityMixin._v2_notify_mutation_dialog(window, *args)
+    window._v2_save_edit_draft = MethodType(CloudAuthorityMixin._v2_save_edit_draft, window)
+    window._v2_update_cloud_grid_editability = MethodType(CloudAuthorityMixin._v2_update_cloud_grid_editability, window)
     controller = PersonalEditHistory(window)
     controller.refresh()
     qtbot.waitUntil(lambda: controller.worker is None and controller.identity is not None)

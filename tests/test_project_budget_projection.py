@@ -143,7 +143,7 @@ def test_outline_child_rows_do_not_double_count_the_same_code_parent_total() -> 
 
     rows = by_project["P1"]["26-05-0000"]
     assert [row["is_shadowed_by_outline_detail"] for row in rows] == [
-        True,
+        False,
         False,
         False,
     ]
@@ -188,7 +188,7 @@ def test_auto_summary_row_never_contributes_to_a_cost_code_budget() -> None:
     assert code_budget_amount(by_project["P1"]["12-30-0020"]) == 7378.82
 
 
-def test_outline_detail_replaces_different_code_parent_even_when_totals_disagree() -> None:
+def test_outline_detail_does_not_replace_different_code_source_parent() -> None:
     version = _version(budget_amount=1000)
     version["summary_row_index"] = -1
     version["summary_row_manual"] = 0
@@ -212,8 +212,9 @@ def test_outline_detail_replaces_different_code_parent_even_when_totals_disagree
         resolve_cost_code=lambda value: value.split()[0],
     )
 
-    assert code_budget_amount(by_project["P1"]["11-31-0010"]) == 0.0
-    assert code_budget_amount(by_project["P1"]["11-31-0020"]) == 1000.0
+    assert code_budget_amount(by_project["P1"]["11-31-0010"]) == 1200.0
+    assert code_budget_amount(by_project["P1"]["11-31-0020"]) == 600.0
+    assert [row["budget"] for row in by_project["P1"]["11-31-0020"]] == ["600", "400"]
 
 
 def test_manual_cutoff_does_not_assign_an_earlier_uncoded_grand_total() -> None:
@@ -243,7 +244,7 @@ def test_manual_cutoff_does_not_assign_an_earlier_uncoded_grand_total() -> None:
     assert code_budget_amount(by_project["P1"]["33-10-0000"]) == 1000.0
 
 
-def test_budget_allocation_uses_finest_detail_when_parent_and_total_disagree() -> None:
+def test_budget_allocation_preserves_parent_child_and_source_total() -> None:
     version = _version(budget_amount=1000)
     version["summary_row_index"] = -1
     version["summary_row_manual"] = 0
@@ -273,16 +274,19 @@ def test_budget_allocation_uses_finest_detail_when_parent_and_total_disagree() -
     )
 
     assert allocation.state == "verified"
-    assert allocation.strategy == "detail_bottom_up"
+    assert allocation.strategy == "source_preserved"
     assert allocation.amounts == {
+        "01-10-0000": 400.0,
         "01-10-0010": 450.0,
+        "02-10-0000": 600.0,
         "02-10-0010": 570.0,
     }
     assert allocation.source_declared_total == 1000.0
-    assert allocation.allocated_total == allocation.authoritative_total == 1020.0
+    assert allocation.allocated_total == 1020.0  # diagnostic only
+    assert allocation.authoritative_total == 1000.0
 
 
-def test_budget_allocation_replaces_mismatched_declared_total_with_detail_sum() -> None:
+def test_budget_allocation_keeps_mismatched_source_total() -> None:
     version = _version(budget_amount=1000)
     version["summary_row_index"] = -1
     version["summary_row_manual"] = 0
@@ -297,16 +301,17 @@ def test_budget_allocation_replaces_mismatched_declared_total_with_detail_sum() 
     )
 
     assert allocation.state == "verified"
-    assert allocation.strategy == "detail_bottom_up"
+    assert allocation.strategy == "source_preserved"
     assert allocation.source_declared_total == 1000.0
-    assert allocation.authoritative_total == 1700.0
+    assert allocation.authoritative_total == 1000.0
+    assert allocation.allocated_total == 1700.0  # diagnostic only
     assert allocation.amounts == {
         "12-30-0020": 1200.0,
         "99-99-9999": 500.0,
     }
 
 
-def test_zero_detail_rows_remain_authoritative_over_stale_declared_total() -> None:
+def test_zero_detail_rows_do_not_replace_source_project_total() -> None:
     version = _version(budget_amount=1000)
     version["summary_row_index"] = -1
     version["summary_row_manual"] = 0
@@ -330,14 +335,14 @@ def test_zero_detail_rows_remain_authoritative_over_stale_declared_total() -> No
     )
 
     assert allocation.state == "verified"
-    assert allocation.strategy == "detail_bottom_up_zero"
+    assert allocation.strategy == "source_preserved"
     assert allocation.amounts == {"01-10-0010": 0.0}
     assert allocation.source_declared_total == 1000.0
-    assert allocation.authoritative_total == 0.0
+    assert allocation.authoritative_total == 1000.0
     assert allocation.allocated_total == 0.0
 
 
-def test_explicit_zero_outline_detail_replaces_stale_parent_but_blank_does_not() -> None:
+def test_explicit_zero_and_blank_details_both_preserve_source_parent() -> None:
     def allocation_for(child_budget: str):
         version = _version(budget_amount=1000)
         version["summary_row_index"] = -1
@@ -363,10 +368,10 @@ def test_explicit_zero_outline_detail_replaces_stale_parent_but_blank_does_not()
         )
 
     zero_rows, zero_allocation = allocation_for("0")
-    assert zero_rows["01-10-0000"][0]["is_shadowed_by_outline_detail"] is True
-    assert zero_allocation.amounts == {"01-10-0010": 0.0}
-    assert zero_allocation.authoritative_total == 0.0
-    assert zero_allocation.strategy == "detail_bottom_up_zero"
+    assert zero_rows["01-10-0000"][0]["is_shadowed_by_outline_detail"] is False
+    assert zero_allocation.amounts == {"01-10-0000": 1000.0, "01-10-0010": 0.0}
+    assert zero_allocation.authoritative_total == 1000.0
+    assert zero_allocation.strategy == "source_preserved"
 
     blank_rows, blank_allocation = allocation_for("")
     assert blank_rows["01-10-0000"][0]["is_shadowed_by_outline_detail"] is False

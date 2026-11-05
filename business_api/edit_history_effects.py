@@ -91,7 +91,7 @@ def targets_for(body):
                  "fields": ["contract_ids_json", "is_deleted"], "value_field": "contract_ids_json"}]
     if body.entity_type == "split_row" and body.operation == "update" and field in SPLIT_EDIT_FIELDS:
         targets = [{"table": "split_rows", "keys": {"row_id": body.entity_id},
-                 "fields": [*SPLIT_INPUT_FIELDS, *(["leaf_overrides_json"] if field in LEAF_EDIT_FIELDS else [])],
+                 "fields": [*SPLIT_INPUT_FIELDS, "leaf_overrides_json"],
                  "value_field": field}]
         if field == "attributed_contract":
             targets.append({"table": "cloud_contract_row_overrides", "keys": {"row_id": body.entity_id},

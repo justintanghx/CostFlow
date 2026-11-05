@@ -92,7 +92,7 @@ def select_version(rows):
     return candidates[0]
 
 
-def source_versions(row):
+def source_versions(row, *, strict_batch=False):
     """Carry original candidates for the server's independent continuity check."""
     versions = raw_values(row).get(VERSIONS)
     if versions is None:
@@ -105,6 +105,12 @@ def source_versions(row):
                 or version.get("source_key") != row.get("source_key")
                 or VERSIONS in raw_values(version)):
             raise ValueError("Lark source version identity mismatch")
+    contradictory = strict_batch and len({business_signature(item) for item in versions}) > 1
+    if contradictory:
+        if not any(business_signature(item) == business_signature(row)
+                   and raw_values(item).get(TIMES) == raw_values(row).get(TIMES) for item in versions):
+            raise ValueError("Lark selected content does not match its source versions")
+        return versions
     selected = select_version(versions)
     if selected is not None and (business_signature(selected) != business_signature(row)
             or raw_values(selected).get(TIMES) != raw_values(row).get(TIMES)):
@@ -112,16 +118,17 @@ def source_versions(row):
     return versions
 
 
-def coalesce_lark_parents(rows, *, canonical_keys=True):
+def coalesce_lark_parents(rows, *, canonical_keys=True, strict_batch=False):
     groups, others = defaultdict(list), []
     for row in rows:
         number = request_number(row.get("request_no"))
         if row.get("source_key") in LARK_SOURCES and number:
-            groups[(row["source_key"], number)].extend(source_versions(row))
+            groups[(row["source_key"], number)].extend(source_versions(row, strict_batch=strict_batch))
         else:
             others.append(row)
     for (source, number), members in groups.items():
-        winner = select_version(members)
+        contradictory = strict_batch and len({business_signature(item) for item in members}) > 1
+        winner = None if contradictory else select_version(members)
         # The server keeps an already unique input's physical identity and wire
         # representation. Parent continuity is checked independently by number.
         if not canonical_keys and len(members) == 1 and winner is not None:

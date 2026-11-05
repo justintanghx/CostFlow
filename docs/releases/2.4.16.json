@@ -1,0 +1,32 @@
+{
+  "version": "2.4.16",
+  "highlights": {
+    "en": [
+      "Manual contract imports preserve non-ASCII filenames on the verified first-party upload route.",
+      "Rejected edits retain their input for retry, while uncertain writes keep their recovery and identity guards.",
+      "Project-name review preserves explicit existing/new decisions and separates saved decisions from completed calculations."
+    ],
+    "zh-CN": [
+      "手动合同导入通过已验证的第一方上传路径保留非 ASCII 文件名。",
+      "编辑被拒绝后保留输入以供重试；结果不确定的写入继续保留恢复及身份保护。",
+      "项目名称核对保留明确的已有／新增决定，并区分决定已保存与计算已完成。"
+    ]
+  },
+  "source_paths": [
+    "costflow/services/raw_file_import_client.py",
+    "costflow/services/business_api_source_imports.py",
+    "costflow/services/pending_edit.py",
+    "costflow/app/controllers/cloud_authority.py",
+    "costflow/app/controllers/editing.py",
+    "costflow/project_map.py"
+  ],
+  "review_sha256": {
+    "README.md": "512a65287691a00e555115838ec35b0e2e7e6f1b12fcd3277e80161c08d4a06c",
+    "README.zh-CN.md": "ed7922c8ed20123161d9e4ee78805a15aca646c023a3f33aa4dc0393ed728467",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
+    "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
+    "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
+    "docs/assets/costflow-architecture-en.svg": "e3f32a306143579e3f0aef804bc22a1fa56c3a81106ae860f0a2dee4713eb857",
+    "docs/assets/costflow-architecture-zh.svg": "9ab738593b74235b40f376fc0daa0fc3a53326e23b9739fb094798e69c54f233"
+  }
+}

@@ -18,6 +18,13 @@ Resolution pipeline for an arbitrary text token (item 5):
 
 `rapidfuzz` is preferred; if not installed we fall back to
 ``difflib.SequenceMatcher``.
+
+Recognition retains the acbea800 identity boundaries: normalized spelling is
+distinct from a substring or fuzzy candidate. Project candidates keep their
+actual score and require confirmation except for the established unique-door
+rule. Strict supplier recognition does not give a suggestion an effective owner
+UID. Explicit unique aliases can confirm an identity; string similarity cannot
+prove a company merge. Master-import lookup keeps its separate full index.
 """
 
 from __future__ import annotations
@@ -25,7 +32,8 @@ from __future__ import annotations
 import os
 import re
 import threading
-from dataclasses import dataclass, field
+import unicodedata
+from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -77,6 +85,10 @@ _STREET_SUFFIX_MAP = {
     "pkwy": "pkwy",
 }
 _STREET_SUFFIX_VALUES = frozenset(_STREET_SUFFIX_MAP.values())
+_ADDRESS_DOOR_RE = re.compile(
+    r"(?<!\w)(\d+[a-z]?)\s+(?:(?:[^\W\d_]+|\d+(?:st|nd|rd|th))\.?\s+){1,8}(?:"
+    + "|".join(sorted(_STREET_SUFFIX_MAP, key=len, reverse=True)) + r")\b"
+)
 _DOOR_RE = re.compile(r"^(\d+[a-z]?)\b", re.IGNORECASE)
 
 # 卡顿·修#13(2026-06-24): _normalized_core_hits 原对每个 token 全量扫 _norm_core_choices(真库 469 条)
@@ -169,15 +181,88 @@ class VendorResolution:
 # ---------------------------------------------------------------------------
 
 
+def _name_text(value) -> str:
+    """Keep literal names (including 'nan'); only actual missing scalars are empty."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        try:
+            if bool(pd.isna(value)):
+                return ""
+        except (TypeError, ValueError):
+            pass
+    return str(value).strip()
+
+def _name_key(value) -> str:
+    return " ".join(unicodedata.normalize("NFKC", _name_text(value)).casefold().split())
+
+def _name_fragment_in(text: str, fragment: str) -> bool:
+    return bool(fragment and fragment in text
+                and re.search(r"(?<!\w)" + re.escape(fragment) + r"(?!\w)", text))
+
+def _name_aliases(aliases):
+    candidates = {}
+    for label, identity in (aliases or {}).items():
+        key, target = _name_key(label), _name_text(identity).upper()
+        if key and target:
+            candidates.setdefault(key, set()).add(target)
+    return ({key: next(iter(values)) for key, values in candidates.items() if len(values) == 1},
+            frozenset(key for key, values in candidates.items() if len(values) > 1))
+
+def _street_suffix_compatible(first: str, second: str) -> bool:
+    left = normalize_address_core(first).rsplit(" ", 1)[-1]
+    right = normalize_address_core(second).rsplit(" ", 1)[-1]
+    return left not in _STREET_SUFFIX_VALUES or right not in _STREET_SUFFIX_VALUES or left == right
+
+def _streets_compatible(first: str, second: str) -> bool:
+    if not _street_suffix_compatible(first, second):
+        return False
+    ignored = _STREET_SUFFIX_VALUES | {"n", "s", "e", "w", "ne", "nw", "se", "sw",
+        "north", "south", "east", "west", "san", "santa", "saint", "mt", "mount", "&"}
+
+    def words(value):
+        return [token for token in _address_tokens(normalize_address_core(value))
+                if token not in ignored and not re.fullmatch(r"\d+[a-z]?", token)]
+
+    left, right = words(first), words(second)
+    if not left or not right:
+        return False
+
+    if set(left) & set(right):
+        return True
+
+    def compound_head(head, parts):
+        # Only the street's opening words can form a compound. Do not search
+        # a city tail, build all word spans, or accept a partial-word prefix.
+        if len(head) < 6 or len(parts) < 2:
+            return False
+        joined = ""
+        for index, part in enumerate(parts[:4]):
+            joined += part
+            if not head.startswith(joined):
+                return False
+            if joined == head:
+                return index > 0
+        return False
+
+    return (compound_head(left[0], right) or compound_head(right[0], left)
+            or SequenceMatcher(None, "".join(left), "".join(right)).ratio() >= 0.86)
+
+def _project_name_doors(name: str) -> set[str]:
+    doors = {_door_number(core) for core in expanded_address_cores(name)} - {""}
+    doors.update(match.group(1) for match in _ADDRESS_DOOR_RE.finditer(_name_key(name)))
+    return doors
+
+
 def _leading_number(text: str) -> str:
-    m = re.match(r"^\s*(\d+[A-Za-z]?)\b", text or "")
+    m = re.match(r"^\s*(\d+[A-Za-z]?)\b", _name_key(text))
     return m.group(1) if m else ""
 
 
 def _tokenize_address(text: str) -> List[str]:
     if not text:
         return []
-    tokens = re.split(r"[\s,，\.;/\\\-_#]+", text.lower())
+    tokens = re.split(r"[\s,，\.;/\\\-_#]+", _name_key(text))
     return [t for t in tokens if t and t not in {"st", "ave", "rd", "blvd", "ln", "dr"}]
 
 
@@ -190,13 +275,13 @@ def _address_tokens(text: str) -> List[str]:
     """Split an address string into normalized tokens."""
     if not text:
         return []
-    cleaned = re.sub(r"[,，\.;#/\\\-_#]+", " ", text.lower())
+    cleaned = re.sub(r"[,，\.;#/\\\-_#]+", " ", _name_key(text)).replace("&", " & ")
     raw = re.split(r"\s+", cleaned.strip())
     return [_normalize_token(t) for t in raw if t]
 
 
 def _door_number(text: str) -> str:
-    m = _DOOR_RE.match((text or "").strip())
+    m = _DOOR_RE.match(_name_key(text))
     return m.group(1).lower() if m else ""
 
 
@@ -245,12 +330,13 @@ def expanded_address_cores(text: str) -> List[str]:
     back to the same parent project.
     """
     core = normalize_address_core(text)
+    embedded = [normalize_address_core(match.group(0)) for match in _ADDRESS_DOOR_RE.finditer(_name_key(text))]
     if not core:
-        return []
+        return list(dict.fromkeys(embedded))
     out: List[str] = [core]
     tokens = core.split()
     if len(tokens) < 3:
-        return out
+        return list(dict.fromkeys(out + embedded))
     suffix_idx = next(
         (
             i
@@ -260,7 +346,7 @@ def expanded_address_cores(text: str) -> List[str]:
         -1,
     )
     if suffix_idx < 1:
-        return out
+        return list(dict.fromkeys(out + embedded))
     street_tail = tokens[suffix_idx - 1 : suffix_idx + 1]
     leading = tokens[: suffix_idx - 1]
     doors = [tok for tok in leading if re.fullmatch(r"\d+[a-z]?", tok, re.IGNORECASE)]
@@ -268,7 +354,7 @@ def expanded_address_cores(text: str) -> List[str]:
         variant = " ".join([door] + street_tail).strip()
         if variant and variant not in out:
             out.append(variant)
-    return out
+    return list(dict.fromkeys(out + embedded))
 
 
 def address_prefix_core(text: str) -> str:
@@ -302,8 +388,7 @@ def _doors_compatible_multi(input_str: str, project: "Project") -> bool:
     input_door = _door_number(input_str)
     if not input_door:
         return True
-    project_doors = {_door_number(c) for c in expanded_address_cores(project.name)}
-    project_doors.discard("")
+    project_doors = _project_name_doors(project.name)
     if not project_doors:
         return True
     return input_door in project_doors
@@ -324,19 +409,19 @@ class ProjectIndex:
         self.by_number: Dict[str, Project] = {
             p.project_number.upper(): p for p in self.all if p.project_number
         }
-        self.by_name_lower: Dict[str, Project] = {p.name.lower(): p for p in self.all if p.name}
+        self.by_name_lower: dict[str, Project] = {_name_key(p.name): p for p in self.all if p.name}
         self.by_name_lower_all: Dict[str, List[Project]] = {}
         for project in self.all:
             if project.name:
-                self.by_name_lower_all.setdefault(project.name.lower(), []).append(project)
+                self.by_name_lower_all.setdefault(_name_key(project.name), []).append(project)
         # Door-number -> every project name sharing that leading number.
         self.by_door: Dict[str, List[Project]] = {}
+        self._project_doors: dict[int, frozenset[str]] = {}
         for p in self.all:
-            doors = {
-                _door_number(core) for core in expanded_address_cores(p.name) if _door_number(core)
-            }
+            doors = _project_name_doors(p.name)
             if p.door_number:
-                doors.add(p.door_number.lower())
+                doors.add(_name_key(p.door_number))
+            self._project_doors[id(p)] = frozenset(doors)
             for door in doors:
                 self.by_door.setdefault(door, []).append(p)
         # Explicit hierarchy is presentation metadata only.  It may never
@@ -347,15 +432,21 @@ class ProjectIndex:
                 self.child_to_parent[p.project_id.upper()] = self.by_id[p.parent_id.upper()]
         # Cache the fuzzy choice list once (full label + normalized street core).
         self._fuzzy_choices: List[Tuple[str, Project]] = [
-            (p.name.lower(), p)
+            (_name_key(p.name), p)
             for p in self.all
-            if p.name
+            if sum(character.isalnum() for character in _name_key(p.name)) >= 3
         ]
         self._fuzzy_choice_labels = [choice for choice, _project in self._fuzzy_choices]
         self._norm_core_choices: List[Tuple[str, Project]] = [
-            (core, p) for p in self.all if p.name for core in expanded_address_cores(p.name)
+            (core, p) for p in self.all if sum(character.isalnum() for character in _name_key(p.name)) >= 3
+            for core in expanded_address_cores(p.name)
         ]
         self._norm_core_choice_labels = [choice for choice, _project in self._norm_core_choices]
+        self._exact_core_projects: dict[str, list[Project]] = {}
+        for core, project in self._norm_core_choices:
+            hits = self._exact_core_projects.setdefault(core, [])
+            if not any(existing is project for existing in hits):
+                hits.append(project)
         self._prefix_core_choices: List[Tuple[str, Project]] = [
             (address_prefix_core(core), p)
             for core, p in self._norm_core_choices
@@ -374,12 +465,12 @@ class ProjectIndex:
 
     # ---- single-token resolution ---------------------------------------
     def resolve_one(self, token: str) -> ProjectMatch:
-        token = (token or "").strip()
+        token = _name_text(token)
         if not token:
             return ProjectMatch(token="", matched=None, method="none")
 
         # 2) exact Name (case insensitive) — direct dict, then substring
-        low = token.lower()
+        low = _name_key(token)
         if low in self.by_name_lower:
             exact_name_hits = self.by_name_lower_all.get(low, [])
             if len(exact_name_hits) > 1:
@@ -387,8 +478,29 @@ class ProjectIndex:
                 match.ambiguous = exact_name_hits
                 return match
             return self._wrap(token, self.by_name_lower[low], "exact_name", 1.0)
-        door_token = re.fullmatch(r"\d+[A-Za-z]?", token) is not None
-        substring_hits = [] if door_token else [p for p in self.all if low in p.name.lower()]
+        if len({_name_key(part) for part in token.split("|") if part.strip()}) > 1:
+            return ProjectMatch(token=token, matched=None, method="multiple_names")
+        door_token = re.fullmatch(r"\d+[a-z]?", low) is not None
+        if door_token:
+            candidates = self.by_door.get(low, [])
+            if len(candidates) == 1:
+                return self._wrap(token, candidates[0], "door", 0.95)
+            if len(candidates) > 1:
+                match = ProjectMatch(token=token, matched=None, method="door")
+                match.ambiguous = candidates
+                return match
+            return ProjectMatch(token=token, matched=None, method="none")
+        if not door_token and sum(character.isalnum() for character in low) < 3:
+            return ProjectMatch(token=token, matched=None, method="none")
+        if _door_number(token):
+            exact_cores = self._exact_core_projects.get(normalize_address_core(token), [])
+            if len(exact_cores) == 1:
+                return self._wrap(token, exact_cores[0], "norm_core", 0.92)
+            if len(exact_cores) > 1:
+                match = ProjectMatch(token=token, matched=None, method="norm_core", score=0.92)
+                match.ambiguous = exact_cores
+                return match
+        substring_hits = [] if door_token else [p for name, p in self._fuzzy_choices if _name_fragment_in(name, low)]
         # ★Owner 2026-06-24 铁律(项目名称识别·门牌号严格匹配): substring 路径也扛门牌号闸。
         # input "1234 X St" 不能因为它是 "12345 X St"/"X1234 St" 的子串就匹配上(门牌号 1234≠12345)。
         # a67de51 D5 只修了 fuzzy 路径, 漏了 substring。多门牌号项目 "1334 & 1348 Miller Ave" 用
@@ -400,18 +512,6 @@ class ProjectIndex:
             match = ProjectMatch(token=token, matched=None, method="exact_name", score=0.9)
             match.ambiguous = substring_hits
             return match
-
-        # Pure door tokens are an explicit project-name recognition form.  Do
-        # not let the generic normalized-core path reinterpret them first: a
-        # shared door number must remain visibly ambiguous across families.
-        if door_token:
-            candidates = self.by_door.get(token.lower(), [])
-            if len(candidates) == 1:
-                return self._wrap(token, candidates[0], "door", 0.95)
-            if len(candidates) > 1:
-                m = ProjectMatch(token=token, matched=None, method="door")
-                m.ambiguous = candidates
-                return m
 
         # 2.5) normalized street-core match (Drive↔Dr, strip city/state/zip)
         norm_hits = self._normalized_core_hits(token)
@@ -471,9 +571,16 @@ class ProjectIndex:
         else:
             candidates = self._norm_core_choices
         for norm_name, project in candidates:
+            if not _street_suffix_compatible(core, norm_name):
+                continue
+            project_doors = self._project_doors[id(project)]
+            if project_doors and _door_number(core) and _door_number(core) not in project_doors:
+                continue
+            if _door_number(core) and not _streets_compatible(core, norm_name):
+                continue
             if not norm_name or not _doors_compatible(core, norm_name):
                 continue
-            if core == norm_name or core in norm_name or norm_name in core:
+            if core == norm_name or _name_fragment_in(norm_name, core) or _name_fragment_in(core, norm_name):
                 pid = project.project_id.upper()
                 if pid not in seen:
                     seen.add(pid)
@@ -482,20 +589,6 @@ class ProjectIndex:
             return hits
         if len(hits) > 1:
             return hits
-        # Fuzzy on normalized cores only (higher cutoff for accuracy).
-        match = self._fuzzy_lookup(core, threshold=82.0, choices=self._norm_core_choices)
-        if match:
-            projects = match[0]
-            # ★Owner 2026-06-24 铁律(项目名称识别·门牌号严格匹配): 模糊回退也要扛门牌号闸。
-            # a67de51 D5 修了 Step 4 fuzzy(全名 fuzzy) 与 Step 2.5 主循环, 漏了这一处 fallback →
-            # 11893 走这里被 rapidfuzz WRatio("11893 berlyn dove ct", "11891 berlyn dove ct") 极高
-            # 串到 11891 项目(差一位数字, 门牌号实际是不同项目)。用多门牌号版闸: input 门牌号必须
-            # 在项目所有 expanded cores 的门牌号集里(允许多门牌号项目"1334 & 1348 Miller"); 否则拒。
-            return [
-                project
-                for project in projects
-                if _doors_compatible_multi(core, project)
-            ]
         return []
 
     def _prefix_core_hits(self, token: str) -> List[Project]:
@@ -506,6 +599,8 @@ class ProjectIndex:
         seen: Set[str] = set()
         for candidate_prefix, project in self._prefix_core_choices:
             if not candidate_prefix or candidate_prefix != prefix:
+                continue
+            if not any(_streets_compatible(token, core) for core in expanded_address_cores(project.name)):
                 continue
             pid = project.project_id.upper()
             if pid not in seen:
@@ -519,10 +614,16 @@ class ProjectIndex:
         threshold: float = 75.0,
         choices: Optional[Sequence[Tuple[str, Project]]] = None,
     ) -> tuple[list[Project], float] | None:
-        pool = choices or self._fuzzy_choices
+        door = _door_number(token)
+        pool = (self._norm_core_choices if door else self._fuzzy_choices) if choices is None else choices
+        if door:
+            pool = [(label, project) for label, project in pool
+                    if door in self._project_doors[id(project)] and _streets_compatible(token, label)]
+        else:
+            pool = [(label, project) for label, project in pool if _street_suffix_compatible(token, label)]
         if not pool:
             return None
-        query = token.lower()
+        query = normalize_address_core(token) if door else _name_key(token)
         if _HAS_RAPIDFUZZ:
             labels = (
                 self._norm_core_choice_labels
@@ -616,24 +717,24 @@ class ProjectResolver:
         ignores: Optional[Iterable[str]] = None,
     ):
         self.index = index or ProjectIndex([])
-        self.aliases = {
-            str(k or "").strip().casefold(): str(v or "").strip()
-            for k, v in (aliases or {}).items()
-        }
-        self.ignores = {str(v or "").strip().casefold() for v in (ignores or [])}
+        self.aliases, self._alias_conflicts = _name_aliases(aliases)
+        self.ignores = {_name_key(v) for v in (ignores or [])}
         self._cache: Dict[str, ProjectResolution] = {}
 
     def resolve_token(self, token: str) -> ProjectResolution:
-        raw = str(token or "").strip()
-        cache_key = raw.casefold()
+        raw = _name_text(token)
+        cache_key = _name_key(raw)
         if not raw:
             return ProjectResolution(raw_token="")
         if cache_key in self._cache:
-            return self._cache[cache_key]
+            cached = self._cache[cache_key]
+            return cached if cached.raw_token == raw else replace(cached, raw_token=raw)
         if cache_key in self.ignores:
             res = ProjectResolution(raw_token=raw, state="ignored", method="user_ignore")
             self._cache[cache_key] = res
             return res
+        if cache_key in self._alias_conflicts:
+            return ProjectResolution(raw_token=raw, state="ambiguous", method="alias")
         alias_pid = self.aliases.get(cache_key)
         if alias_pid:
             project = self.index.by_id.get(alias_pid.upper())
@@ -662,7 +763,7 @@ class ProjectResolver:
         return res
 
     def resolve_text(self, text: str) -> List[ProjectResolution]:
-        tokens = [t.strip() for t in (text or "").split("|") if t.strip()]
+        tokens = [t.strip() for t in _name_text(text).split("|") if t.strip()]
         return [self.resolve_token(t) for t in tokens]
 
     def _from_project(
@@ -680,14 +781,14 @@ class ProjectResolver:
     def _state_for_match(self, raw: str, match: ProjectMatch) -> str:
         if not match.is_matched:
             return "ambiguous" if match.ambiguous else "unmatched"
-        if match.method in {"exact_name", "norm_core"}:
-            return "confirmed"
+        if match.method == "exact_name":
+            return "confirmed" if _name_key(raw) == _name_key(match.matched.name) else "suggested"
+        if match.method == "norm_core":
+            return "confirmed" if normalize_address_core(raw) in expanded_address_cores(match.matched.name) else "suggested"
         if match.method == "prefix_core":
             return "suggested"
         if match.method == "door":
             return "suggested"
-        if match.method == "fuzzy" and match.score >= 0.90:
-            return "confirmed"
         return "suggested"
 
 
@@ -720,10 +821,10 @@ def recognize_split_project(
 
     The 二级行 already carries the clean split project name, so we recognize that
     string directly — no re-splitting the 一级 ``|`` address (that would redo work
-    and is unnecessary; item 1C-2, owner 2026-06-06). Yellow 待确认 only for 多义
-    (ambiguous) / 识别不出 (unmatched)."""
+    and is unnecessary; item 1C-2, owner 2026-06-06). Weak name evidence is a
+    candidate hint in 3.0; unique door-only recognition keeps its established rule."""
     res = resolver.resolve_token(project_name)
-    needs_confirm = res.state in {"ambiguous", "unmatched"}
+    needs_confirm = res.state in {"ambiguous", "unmatched"} or res.state == "suggested" and res.method != "door"
     return SplitProjectRecognition(
         project_id=res.project_id or "",
         project_name=res.project_name or "",
@@ -767,12 +868,14 @@ _VENDOR_TRADE_WORDS = {
 def _near_token_overlap(words_a: set, words_b: set) -> int:
     """近似 token 重叠数（条11 后续·owner 2026-06-15「加强识别机制」）。
 
-    取较短的一组词, 每个 token 在另一组里找**精确命中**或**高相似**(SequenceMatcher ≥ 0.86 且
-    两边长度都 ≥ 4)的对应(每个长名 token 最多用一次)。用于容忍单 token 的拼写小误差
+    取较短的一组词，每个 token 找精确命中、至少三字母的完整词前缀，或高相似拼写
+    (SequenceMatcher ≥ 0.86 且两边长度都 ≥ 4)。每个长名 token 最多用一次。
+    前缀/拼写证据只供候选提示，调用方仍检查其它识别词及双侧覆盖率。用于容忍单 token 的拼写小误差
     (如 ``alcanje`` ↔ ``alcaje``), 而**不会**把姓氏不同的人凑成一对(如 ``guzman`` ↔ ``alcaje``
     相似度远低于 0.86 → 不算)。短 token(<4) 不做模糊, 避免 ``li``↔``lu`` 这类误配。
     """
     short, long = (words_a, words_b) if len(words_a) <= len(words_b) else (words_b, words_a)
+    prefix_allowed = len(words_a & words_b) >= 2
     used: set = set()
     count = 0
     for t in short:
@@ -784,6 +887,11 @@ def _near_token_overlap(words_a: set, words_b: set) -> int:
             for u in long:
                 if u in used:
                     continue
+                # A truncated whole token is only evidence for a suggestion;
+                # callers still require other identifying words and coverage.
+                if prefix_allowed and min(len(t), len(u)) >= 3 and (t.startswith(u) or u.startswith(t)):
+                    match = u
+                    break
                 if len(t) < 4 or len(u) < 4:
                     continue
                 matcher = SequenceMatcher(None, t, u)
@@ -800,14 +908,19 @@ def _near_token_overlap(words_a: set, words_b: set) -> int:
     return count
 
 
-def _vendor_profile(name: str) -> dict:
-    raw = str(name or "").strip()
-    folded = raw.casefold().replace("&", " and ")
-    words = [_VENDOR_TRADE_WORDS.get(w, w) for w in re.split(r"[^0-9a-z]+", folded)
-             if w and w not in _VENDOR_STOP_WORDS]
-    compact = "".join(words) or re.sub(r"[^0-9a-z]+", "", folded)
+def _vendor_profile(name: str, *, strict: bool = False) -> dict:
+    raw = _name_text(name)
+    folded = _name_key(raw).replace("&", " and ")
+    stop_words = _VENDOR_STOP_WORDS - {"service", "services", "group"} if strict else _VENDOR_STOP_WORDS
+    legal_forms = {"inc": "inc", "incorporated": "inc", "llc": "llc",
+                   "corp": "corp", "corporation": "corp", "ltd": "ltd", "limited": "ltd"}
+    forms = frozenset(legal_forms[word] for word in re.findall(r"[^\W_]+", folded) if word in legal_forms)
+    words = [_VENDOR_TRADE_WORDS.get(w, w) for w in re.findall(r"[^\W_]+", folded)
+             if w and w not in stop_words]
+    compact = "".join(words) or "".join(re.findall(r"[^\W_]+", folded))
     return {
         "raw": raw,
+        "legal_forms": forms,
         "key": compact,
         "words": set(words),
         "word_count": len(words),
@@ -817,7 +930,10 @@ def _vendor_profile(name: str) -> dict:
 
 
 class VendorIndex:
-    def __init__(self, vendors: Sequence[Vendor]):
+    """Recognition-safe by default; legacy weak lookup requires explicit opt-in."""
+
+    def __init__(self, vendors: Sequence[Vendor], *, strict_contains: bool = True):
+        self.strict_contains = strict_contains
         self.all: List[Vendor] = list(vendors)
         self.by_id: Dict[str, Vendor] = {v.vendor_id.upper(): v for v in self.all if v.vendor_id}
         self.by_number: Dict[str, Vendor] = {
@@ -827,34 +943,60 @@ class VendorIndex:
         self._name_candidates: dict[str, dict[str, Vendor]] = {}
         for vendor in self.all:
             if vendor.name:
-                self._name_candidates.setdefault(vendor.name.casefold(), {})[vendor.vendor_id] = vendor
+                self._name_candidates.setdefault(_name_key(vendor.name), {})[vendor.vendor_id] = vendor
         self._profiles: List[Tuple[dict, Vendor]] = [
-            (_vendor_profile(v.name), v) for v in self.all if v.name
+            (_vendor_profile(v.name, strict=strict_contains), v) for v in self.all if v.name
         ]
+        self._name_choices = [(_name_key(v.name), re.compile(r"(?<!\w)" + re.escape(_name_key(v.name)) + r"(?!\w)"), v)
+                              for v in self.all if sum(character.isalnum() for character in _name_key(v.name)) >= 3]
+        self._normalized_candidates: dict[str, dict[str, Vendor]] = {}
+        for profile, vendor in self._profiles:
+            if len(profile["key"]) >= 3:
+                self._normalized_candidates.setdefault(profile["key"], {})[vendor.vendor_id] = vendor
 
     def resolve_one(self, raw_name: str) -> VendorResolution:
-        raw = str(raw_name or "").strip()
+        raw = _name_text(raw_name)
         if not raw:
             return VendorResolution(raw_name="")
-        folded = raw.casefold()
+        folded = _name_key(raw)
         exact = self._name_candidates.get(folded, {})
         if len(exact) > 1:
             return VendorResolution(raw_name=raw, state="ambiguous", method="exact_name", score=1.0)
         if exact:
             return self._wrap(raw, next(iter(exact.values())), "exact_name", 1.0, "confirmed")
-        substring_hits = [
-            v
-            for v in self.all
-            if folded and (folded in v.name.casefold() or v.name.casefold() in folded)
-        ]
-        if len(substring_hits) == 1:
-            return self._wrap(raw, substring_hits[0], "contains", 0.92, "confirmed")
-        profile = _vendor_profile(raw)
-        scored: List[Tuple[float, Vendor, str]] = []
+        if not self.strict_contains:
+            legacy_hits = [v for v in self.all if folded in _name_key(v.name) or _name_key(v.name) in folded]
+            if len(legacy_hits) == 1:
+                return self._wrap(raw, legacy_hits[0], "contains", 0.92, "confirmed")
+        if sum(character.isalnum() for character in folded) < 3:
+            return VendorResolution(raw_name=raw, state="unmatched")
+        profile = _vendor_profile(raw, strict=self.strict_contains)
+        normalized = self._normalized_candidates.get(profile["key"], {})
+        if self.strict_contains:
+            normalized = {key: vendor for key, vendor in normalized.items()
+                          if not self._legal_conflict(profile, _vendor_profile(vendor.name, strict=True))}
+        if len(normalized) > 1:
+            return VendorResolution(raw_name=raw, state="ambiguous", method="normalized", score=1.0)
+        if normalized:
+            return self._wrap(raw, next(iter(normalized.values())), "normalized", 1.0, "confirmed")
+        pattern = re.compile(r"(?<!\w)" + re.escape(folded) + r"(?!\w)")
+        # Both raw and indexed names already passed the three-character gate.
+        scored_by_vendor = {
+            id(vendor): (0.86, vendor, "contains")
+            for name, candidate_pattern, vendor in self._name_choices
+            if (folded in name or name in folded)
+            and (pattern.search(name) or candidate_pattern.search(folded))
+        }
+        # Rank all whole-word hints: a partial-word neighbor must not suppress a
+        # valid hint, and competing whole-word identities must remain ambiguous.
+        # Removing partial-word hits is not positive identity evidence. In
+        # particular, a lone first name must not become confirmed merely because
+        # other longer names were filtered out. Keep the existing scoring gates.
         for vendor_profile, vendor in self._profiles:
             score, method = self._profile_score(profile, vendor_profile)
-            if score >= 0.86:
-                scored.append((score, vendor, method))
+            if score >= 0.86 and score >= scored_by_vendor.get(id(vendor), (0.0,))[0]:
+                scored_by_vendor[id(vendor)] = (score, vendor, method)
+        scored = list(scored_by_vendor.values())
         scored.sort(key=lambda item: item[0], reverse=True)
         if not scored:
             return VendorResolution(raw_name=raw, state="unmatched")
@@ -863,11 +1005,17 @@ class VendorIndex:
                 raw_name=raw, state="ambiguous", method=scored[0][2], score=scored[0][0]
             )
         score, vendor, method = scored[0]
-        state = "confirmed" if score >= 0.93 else "suggested"
+        state = "confirmed" if not self.strict_contains and score >= 0.93 else "suggested"
         return self._wrap(raw, vendor, method, score, state)
 
     @staticmethod
     def _profile_score(a: dict, b: dict) -> Tuple[float, str]:
+        # Short literal names remain available to exact/alias recognition only;
+        # neither side may expand a one-letter identity through an acronym.
+        if min(len(a.get("key", "")), len(b.get("key", ""))) < 3:
+            return 0.0, ""
+        if VendorIndex._legal_conflict(a, b):
+            return 0.86, "legal_form_conflict"
         if a.get("key") and a["key"] == b.get("key"):
             return 1.0, "normalized"
         if a.get("key") and b.get("acronym") and a["key"] == b["acronym"]:
@@ -879,8 +1027,8 @@ class VendorIndex:
         if words_a and words_b:
             overlap = len(words_a & words_b)
             ratio = overlap / max(1, min(len(words_a), len(words_b)))
-            if ratio >= 0.8 and min(len(words_a), len(words_b)) >= 2:
-                return ratio, "tokens"
+            if overlap == len(words_a) == len(words_b) and overlap >= 2:
+                return 1.0, "tokens"
             # 加强识别(条11 后续·owner): 容忍单 token 拼写小误差 → 把"近似 token"也算进重叠。
             # 成立条件(都满足才算, 标 0.90=suggested 黄底待复核, 不自动 confirmed):
             #   ① 近似重叠 > 精确重叠(确实靠模糊才多认出来的);
@@ -892,6 +1040,9 @@ class VendorIndex:
                 near = _near_token_overlap(words_a, words_b)
                 if near > overlap and near / lo >= 0.8 and near / hi >= 0.6:
                     return 0.90, "fuzzy_token"
+            if ratio >= 0.8 and min(len(words_a), len(words_b)) >= 2:
+                # A generic subset must not outrank a more complete near name.
+                return 0.86, "tokens"
         token_a = a.get("token_key", "")
         token_b = b.get("token_key", "")
         if token_a and token_b:
@@ -902,6 +1053,11 @@ class VendorIndex:
                 return 0.0, "fuzzy"
             return matcher.ratio(), "fuzzy"
         return 0.0, ""
+
+    @staticmethod
+    def _legal_conflict(a: dict, b: dict) -> bool:
+        left, right = a.get("legal_forms", frozenset()), b.get("legal_forms", frozenset())
+        return bool(left and right and left != right)
 
     @staticmethod
     def _wrap(raw: str, vendor: Vendor, method: str, score: float, state: str) -> VendorResolution:
@@ -956,6 +1112,7 @@ def _shared_vendor_resolve_memo(index, aliases, fuzzy_block_tokens) -> "Dict[str
                 ),
                 tuple(sorted((aliases or {}).items())),
                 tuple(sorted(fuzzy_block_tokens or ())),
+                bool(getattr(index, "strict_contains", False)),
             )
         )
         fp = hashlib.sha1(sig.encode("utf-8")).hexdigest()
@@ -978,12 +1135,13 @@ class VendorResolver:
         *,
         aliases: Optional[Dict[str, str]] = None,
         fuzzy_block_tokens: Optional[set] = None,
+        unconfirmed_names: set[str] | None = None,
+        standard_resolver: VendorResolver | None = None,
     ):
         self.index = index or VendorIndex([])
-        self.aliases = {
-            str(k or "").strip().casefold(): str(v or "").strip()
-            for k, v in (aliases or {}).items()
-        }
+        self._unconfirmed_names = {_name_key(name) for name in (unconfirmed_names or ())}
+        self._standard_resolver = standard_resolver
+        self.aliases, self._alias_conflicts = _name_aliases(aliases)
         # 代码内置默认 + 调用方(设置)增量, 都小写。
         self.fuzzy_block_tokens = set(DEFAULT_FUZZY_BLOCK_TOKENS) | {
             str(t or "").strip().casefold()
@@ -999,11 +1157,34 @@ class VendorResolver:
         """raw 名(已 casefold)含任一排除标记 token → 不接受模糊命中。"""
         return any(tok in key for tok in self.fuzzy_block_tokens)
 
+    def _effective_resolution(self, result: VendorResolution, key: str) -> VendorResolution:
+        # Recognition must not reassign an existing supplier from a spelling
+        # score or initials alone (for example, "n" versus "NEOBITS INC").
+        # Identity imports choose stable IDs separately; explicit unique aliases
+        # have already been confirmed before this candidate-only boundary.
+        if self.index.strict_contains and result.state != "confirmed":
+            return replace(result, vendor_id="")
+        if key in self._unconfirmed_names and result.state != "confirmed":
+            return replace(result, vendor_id="")
+        return result
+
     def resolve(self, raw_name: str) -> VendorResolution:
-        raw = str(raw_name or "").strip()
-        key = raw.casefold()
+        raw = _name_text(raw_name)
+        key = _name_key(raw)
+        if key in self._alias_conflicts:
+            return VendorResolution(raw_name=raw, state="ambiguous", method="alias")
+        if self._standard_resolver is not None:
+            standard = self._standard_resolver.resolve(raw)
+            if standard.state != "unmatched":
+                # A suggestion/ambiguity cannot fall through into a different
+                # supplemental identity. Keep the complete original fallback
+                # index for names with no standard candidate.
+                return standard if standard.state == "confirmed" else replace(standard, vendor_id="")
         if key in self._cache:
-            return self._cache[key]
+            cached = self._cache[key]
+            if cached.raw_name != raw:
+                cached = replace(cached, raw_name=raw)
+            return self._effective_resolution(cached, key)
         alias = self.aliases.get(key)
         if alias:
             vendor = self.index.by_id.get(alias.upper())
@@ -1016,7 +1197,9 @@ class VendorResolver:
         if getattr(res, "method", "") == "fuzzy_token" and self._fuzzy_blocked(key):
             res = VendorResolution(raw_name=raw, state="unmatched")
         self._cache[key] = res
-        return res
+        # Retain the candidate name/method/score for review, without giving a
+        # suggestion an effective owner. Never alter the shared raw memo.
+        return self._effective_resolution(res, key)
 
 
 # ---------------------------------------------------------------------------
@@ -1065,7 +1248,7 @@ def make_project(
     """
     pid = str(project_id or "").strip()
     number = str(pid if project_number is None else project_number or "").strip()
-    nm = str(name or "").strip()
+    nm = _name_text(name)
     eff_parent = str(parent_id or "").strip()
     eff_parent = eff_parent or None
     return Project(
@@ -1083,7 +1266,7 @@ def make_vendor(vendor_id: str, name: str, *, vendor_number: Optional[str] = Non
     """Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders)."""
     vid = str(vendor_id or "").strip()
     number = str(vid if vendor_number is None else vendor_number or "").strip()
-    return Vendor(vendor_id=vid, name=str(name or "").strip(), vendor_number=number)
+    return Vendor(vendor_id=vid, name=_name_text(name), vendor_number=number)
 
 
 def load_projects(excel_path: str, script_dir: Optional[str] = None) -> ProjectIndex:
@@ -1098,7 +1281,7 @@ def load_projects(excel_path: str, script_dir: Optional[str] = None) -> ProjectI
         return ProjectIndex([])
 
     try:
-        df = pd.read_excel(source_path, sheet_name=PROJECT_SHEET_NAME, engine="openpyxl")
+        df = pd.read_excel(source_path, sheet_name=PROJECT_SHEET_NAME, engine="openpyxl", keep_default_na=False)
     except Exception:
         return ProjectIndex([])
 
@@ -1141,7 +1324,7 @@ def load_vendors(excel_path: str, script_dir: Optional[str] = None) -> VendorInd
     if not os.path.isfile(source_path):
         return VendorIndex([])
     try:
-        df = pd.read_excel(source_path, sheet_name=VENDOR_SHEET_NAME, engine="openpyxl")
+        df = pd.read_excel(source_path, sheet_name=VENDOR_SHEET_NAME, engine="openpyxl", keep_default_na=False)
     except Exception:
         return VendorIndex([])
     if df.empty:
@@ -1174,8 +1357,8 @@ def load_vendors(excel_path: str, script_dir: Optional[str] = None) -> VendorInd
     vendors: List[Vendor] = []
     seen = set()
     for _, row in df.iterrows():
-        vendor_id = str(row.get(col_id, "") or "").strip() if col_id is not None else ""
-        name = str(row.get(col_name, "") or "").strip() if col_name is not None else ""
+        vendor_id = _name_text(row.get(col_id, "")) if col_id is not None else ""
+        name = _name_text(row.get(col_name, "")) if col_name is not None else ""
         if not vendor_id and not name:
             continue
         key = (vendor_id.casefold(), name.casefold())

@@ -1965,13 +1965,13 @@ def _proj_level_three(
     """Return one project's pending and independent L1 overrun/surplus totals.
 
     待发生、预算超支和预算结余都汇总一级科目结果。同一项目可以同时存在
-    超支的一级科目和结余的一级科目，两列互不抵销。own 预算经 budget_leaf 去重后卷；
+    超支的一级科目和结余的一级科目，两列互不抵销。来源各级预算保留，不以子项替换父项；
     无逐码预算且没有人工锁时返回 ``None``，由调用方走项目总额回退。若存在
     任一级人工锁，仍用共享计算器把子级 delta 向未锁祖先传播；调用方保留项目
     总预算边界来计算超支/结余，不虚构科目预算分配。
     """
     from costflow.cost_rollup import (
-        budget_leaf_codes,
+        budget_scope_values,
         code_level,
         hierarchy_rollup,
         sum_three_cols,
@@ -1981,7 +1981,7 @@ def _proj_level_three(
     effective_overrides = {
         str(code): value
         for code, value in (pending_overrides or {}).items()
-        if code_level(str(code)) in {1, 2, 3}
+        if code_level(str(code)) in {1, 2}
         and value is not None
         and str(value).strip()
     }
@@ -1991,35 +1991,21 @@ def _proj_level_three(
     if not own_bud and not effective_overrides:
         return None
     all_codes = set(own_inc or {}) | set(own_bud or {}) | set(effective_overrides)
-    leaves = budget_leaf_codes(
-        own_bud or {},
-        declared_codes=(own_bud or {}).keys(),
-    )
     ri = hierarchy_rollup(
         {c: {"i": _to_float((own_inc or {}).get(c, 0.0))} for c in all_codes},
         target_codes=all_codes,
     )
-    rb = hierarchy_rollup(
-        {
-            c: {"b": (_to_float((own_bud or {}).get(c, 0.0)) if c in leaves else 0.0)}
-            for c in all_codes
-        },
-        target_codes=all_codes,
-    )
-    rp = hierarchy_rollup(
-        {
-            c: {"present": 1.0 if c in leaves else 0.0}
-            for c in all_codes
-        },
+    rb = budget_scope_values(
+        own_bud or {},
         target_codes=all_codes,
     )
     rinc = {c: ri.get(c, {}).get("i", 0.0) for c in ri}
-    rbud = {c: rb.get(c, {}).get("b", 0.0) for c in rb}
+    rbud = {c: rb.get(c, {}).get("budget", 0.0) for c in rb}
     three = three_cols_by_level(
         rinc,
         rbud,
         budget_presence_by_code={
-            c: bool(values.get("present")) for c, values in rp.items()
+            c: bool(values.get("present")) for c, values in rb.items()
         },
         unincurred_override_by_code=effective_overrides,
         target_codes=set(rinc) | set(rbud),

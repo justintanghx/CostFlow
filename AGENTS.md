@@ -49,7 +49,9 @@ and machine-replacement rules live in
 4. User actions must not fail silently. Failures and stale/no-op branches need
    visible state plus sanitized identifiers and counts.
 5. During implementation run focused checks only. Run the retained full product
-   gate once on the final candidate.
+   gate once on the final candidate. The explicitly approved standard-name
+   release may instead use the fixed standard-names scope in the same scripts;
+   it includes unresolved relevant cases and never claims whole-product passage.
 6. Before a planned shutdown or overnight boundary, commit and push completed
    work to its task branch; never leave the only copy dirty on C or D.
 
@@ -115,6 +117,10 @@ rollback, update, or user-entry assertions merely to make a gate pass.
   hash, imports reviewed copy from the release tag, then fast-forwards `main`
   with a documentation commit or opens a draft PR if protected; see
   [`docs/README_RELEASE_MAINTENANCE.md`](docs/README_RELEASE_MAINTENANCE.md).
+  The explicitly coordinated 2.4.16 release may instead bind post-signing
+  editorial review to its exact normal merge with `--review-commit` and the
+  coordinator-approved resolution; signed source and publication checks remain
+  unchanged, and its documentation successor contains only three generated files.
 
 ## 7. Completion report
 

@@ -216,7 +216,7 @@ class SnapshotOverrunTest(unittest.TestCase):
 
 
 class PendingOverrideCascadeSnapshotTest(unittest.TestCase):
-    def test_child_override_cascades_until_a_locked_parent(self):
+    def test_l2_override_cascades_until_a_locked_parent_and_l3_is_inert(self):
         base = {
             "01-00-0000": {
                 "budget": 0.0,
@@ -227,6 +227,7 @@ class PendingOverrideCascadeSnapshotTest(unittest.TestCase):
                 "budget": 0.0,
                 "incurred": 300.0,
                 "has_budget": False,
+                "override": "600",
             },
             "01-10-0010": {
                 "budget": 2000.0,
@@ -238,7 +239,7 @@ class PendingOverrideCascadeSnapshotTest(unittest.TestCase):
         cascaded = build_cost_snapshot("P1", "x", base)
         by_code = {row["code"]: row for row in cascaded["codes"]}
 
-        self.assertEqual(by_code["01-10-0010"]["unincurred"], 900.0)
+        self.assertIsNone(by_code["01-10-0010"]["unincurred"])
         self.assertEqual(by_code["01-10-0000"]["unincurred"], 600.0)
         self.assertEqual(by_code["01-00-0000"]["unincurred"], 200.0)
         self.assertEqual(cascaded["totals"]["dynamic"], 2100.0)
@@ -248,7 +249,7 @@ class PendingOverrideCascadeSnapshotTest(unittest.TestCase):
         frozen_parent = build_cost_snapshot("P1", "x", locked)
         frozen_by_code = {row["code"]: row for row in frozen_parent["codes"]}
 
-        self.assertEqual(frozen_by_code["01-10-0010"]["unincurred"], 900.0)
+        self.assertIsNone(frozen_by_code["01-10-0010"]["unincurred"])
         self.assertEqual(frozen_by_code["01-10-0000"]["unincurred"], 600.0)
         self.assertEqual(frozen_by_code["01-00-0000"]["unincurred"], 150.0)
         self.assertEqual(frozen_parent["totals"]["dynamic"], 2050.0)

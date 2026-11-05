@@ -2996,7 +2996,12 @@ def test_cost_code_financial_headers_do_not_leak_summary_values_into_details() -
     )
 
 
-def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
+def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end(request) -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    previous = current_language()
+    set_language("zh")
+    request.addfinalizer(lambda: set_language(previous))
     runner = _AnalysisRunner()
     runner.project_financial_rows["project-1"]["values"]["financial_by_cost_code"][-1][
         "cost_code"

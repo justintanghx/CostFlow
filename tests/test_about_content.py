@@ -21,25 +21,23 @@ def test_zh_en_same_structure():
 
 
 def test_html_zh_is_compact_product_information():
-    html = ac.about_html(is_english=False, version_label="V26")
-    assert "CostFlow_X" in html
-    assert "汤怀鑫" in html
-    assert "V26" in html
-    assert "整理、分析和查看项目成本" in html
-    assert "开发者：汤怀鑫" in html
-    assert "版本演进" not in html
+    html = ac.about_html(is_english=False, version_label="next-version")
+    for text in ("CostFlow X", "版本 next-version",
+                 "专注于美国加州住宅开发与建造的项目成本管理。",
+                 "整合项目预算、合同、审批及付款数据，支持动态成本追踪、多维度分析与成本核对。",
+                 "© 2026 汤怀鑫 · Cost工作室。保留所有权利。"):
+        assert text in html
     assert "<table" not in html
 
 
 def test_html_en_is_compact_product_information():
-    html = ac.about_html(is_english=True, version_label="V26")
-    assert "CostFlow_X" in html
-    assert "汤怀鑫" in html  # 创建人不翻译
-    assert "Organize, analyze, and review project costs" in html
-    assert "Developer: 汤怀鑫" in html
-    assert "All rights reserved." in html
-    assert "保留所有权利" not in html
-    assert "Version History" not in html
+    html = ac.about_html(is_english=True, version_label="next-version")
+    for text in ("CostFlow X", "Version next-version",
+                 "Cost management for California residential development and construction.",
+                 "Integrates project budgets, contracts, approvals, and payments to support cost tracking, multidimensional analysis, and reconciliation.",
+                 "© 2026 Huaixin Tang · Cost Studio. All rights reserved."):
+        assert text in html
+    assert "<table" not in html
 
 
 def test_html_zh_and_en_differ():

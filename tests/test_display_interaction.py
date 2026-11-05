@@ -6,7 +6,9 @@ import pytest
 
 
 def test_default_view_header_uses_registered_translation_key(main_window):
-    assert main_window._v2_content_title.text() == "成本汇总"
+    from costflow.services.i18n import t
+
+    assert main_window._v2_content_title.text() == t("view.cost_summary")
 
 
 def test_d1_project_scope_subtitle_shows_project_name(main_window):

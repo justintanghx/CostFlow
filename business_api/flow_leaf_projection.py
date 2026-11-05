@@ -90,6 +90,7 @@ class FlowLeafProjectionRow:
     is_user_modified: bool
     source_batch_id: str
     output_revision: int
+    amount_origin: str = "legacy_unknown"
 
 
 @dataclass(frozen=True)
@@ -120,6 +121,7 @@ _PACKED_MANUAL_ROW_FIELDS = (
     "warning_flags",
     "is_user_modified",
     "is_deleted",
+    "leaf_overrides_json",
 )
 PackedManualProjectionRow = tuple[Any, ...]
 
@@ -267,6 +269,8 @@ async def rebuild_flow_leaf_projection(
                         manual_rows,
                         deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[index]),
                     )
+                    manual_projection_by_index[index] = annotate_manual_source_amounts(
+                        manual_projection_by_index[index], source.get("amount"))
         if copy_batch_queue is not None:
             for batch in manual_copy_batches:
                 await copy_batch_queue.put(batch)
@@ -1119,6 +1123,7 @@ def _project_initialized_copy_lane(
                 )
             else:
                 completed_rows = manual_rows
+        completed_rows = annotate_manual_source_amounts(completed_rows, source.get("amount"))
         if source.get("_retained_recognition"):
             completed_rows = apply_retained_recognition(
                 source, completed_rows, cost_code_index=_WORKER_ENGINE.cost_code_index,
@@ -1330,6 +1335,7 @@ def _project_manual_copy_chunk(
                 deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[source_index]))
         else:
             completed_rows = manual_rows
+        completed_rows = annotate_manual_source_amounts(completed_rows, source.get("amount"))
         for row in completed_rows:
             encoded = _copy_line(row)
             if buffer and len(buffer) + len(encoded) > COPY_BUFFER_BYTES:
@@ -1822,7 +1828,7 @@ async def _cost_code_rows(cur: Any) -> list[dict[str, Any]]:
 
 async def _vendor_authority_rows(cur: Any) -> list[dict[str, Any]]:
     await cur.execute(
-        """select vendor_id,vendor_number,vendor_name,recognition_aliases
+        """select vendor_id,vendor_number,vendor_name,recognition_aliases,is_supplemental
         from cloud_vendor_master
         where org_id=%s and coalesce(is_deleted,0)=0
         order by vendor_id""",
@@ -1876,7 +1882,7 @@ async def _contract_authority_rows(cur: Any) -> list[dict[str, Any]]:
 def _vendor_resolver_from_rows(rows: list[dict[str, Any]]) -> VendorResolver:
     from costflow.services.supplier_identity import supplier_resolver
 
-    return supplier_resolver(rows)
+    return supplier_resolver(rows, prefer_standard=True)
 
 
 
@@ -2010,7 +2016,9 @@ def _record_from_source(source: dict[str, Any]) -> Record:
 
 
 def _stamp_record_vendor(record: Record, resolver: VendorResolver) -> None:
-    raw_payee = str(record.get("payee") or "").strip()
+    from costflow.project_map import _name_text
+
+    raw_payee = _name_text(record.get("payee"))
     resolution = resolver.resolve(raw_payee)
     if resolution.state not in {"confirmed", "suggested"} or not resolution.vendor_id:
         return
@@ -2055,6 +2063,7 @@ def _automatic_projection_rows(
             split_basis=_text(row.split_basis),
             warning_flags=tuple(_text(value) for value in row.warning_flags if _text(value)),
             is_user_modified=False,
+            amount_origin="auto",
             source_batch_id=_text(source.get("source_batch_id")),
             output_revision=output_revision,
         )
@@ -2131,6 +2140,8 @@ def _manual_projection_rows(
     manual_rows: list[dict[str, Any]] | tuple[PackedManualProjectionRow, ...],
     output_revision: int,
 ) -> list[FlowLeafProjectionRow]:
+    from .manual_source_amounts import amount_origin
+
     retained_rows = [_unpack_manual_projection_row(packed) for packed in manual_rows]
     unpacked_rows = [row for row in retained_rows if not _int(row.get("is_deleted"))]
     # Deleting the last child leaves an empty group, not a resurrected expense.
@@ -2163,6 +2174,7 @@ def _manual_projection_rows(
             split_basis=_text(row.get("split_basis")),
             warning_flags=_warning_flags(row.get("warning_flags")),
             is_user_modified=bool(_int(row.get("is_user_modified"))),
+            amount_origin=amount_origin(row),
             source_batch_id=_text(source.get("source_batch_id")),
             output_revision=output_revision,
         )
@@ -2195,11 +2207,37 @@ def project_manual_leaf_update(current: FlowLeafProjectionRow, manual: FlowLeafP
     return replace(_merge_manual_leaf(current, manual), output_revision=output_revision)
 
 
+def annotate_manual_source_amounts(rows, source_amount):
+    """Keep manual splits intact, publishing their difference with the new total."""
+    from .manual_source_amounts import enabled, split_difference
+
+    if not enabled():
+        return [replace(row, warning_flags=tuple(flag for flag in row.warning_flags
+                if not flag.startswith("manual_split_total_mismatch:") and flag != "legacy_manual_amount_unknown"))
+                for row in rows]
+
+    leaves = [row for row in rows if row.is_leaf]
+    protected = any(row.is_user_modified and row.amount_origin != "auto" for row in leaves)
+    difference = split_difference(source_amount, [row.split_amount for row in leaves]) if protected else None
+    result = []
+    for row in rows:
+        previous = any(flag.startswith("manual_split_total_mismatch:") for flag in row.warning_flags)
+        flags = [flag for flag in row.warning_flags if not flag.startswith("manual_split_total_mismatch:")
+                 and not (previous and flag == "split_amount_total_mismatch")
+                 and flag != "legacy_manual_amount_unknown"]
+        if row.is_user_modified and row.amount_origin == "legacy_unknown":
+            flags.append("legacy_manual_amount_unknown")
+        if difference:
+            flags.extend(["split_amount_total_mismatch", "manual_split_total_mismatch:" + ":".join(difference)])
+        result.append(replace(row, warning_flags=tuple(dict.fromkeys(flags))))
+    return result
+
+
 def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProjectionRow) -> FlowLeafProjectionRow:
-    # ``is_user_modified`` is deliberately row-scoped because it also
-    # protects user-entered topology and split amounts.  It is not
-    # recognition provenance: editing only an amount must still allow a
-    # later project/cost master refresh to update automatic recognition.
+    from .manual_source_amounts import effective_amount
+
+    # A note/project edit does not own the amount. Preserve topology and each
+    # explicitly manual field, without freezing unrelated automatic values.
     project_is_manual = manual.recognized_project_state in {
         "user",
         "manual_override",
@@ -2207,7 +2245,8 @@ def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProject
     cost_code_is_manual = manual.recognized_cost_code_state == "user"
     return replace(
         manual,
-        split_amount=manual.split_amount if manual.is_user_modified else automatic.split_amount,
+        split_amount=effective_amount(automatic.split_amount, manual.split_amount, manual.amount_origin)
+            if manual.is_user_modified else automatic.split_amount,
         recognized_project_id=(
             manual.recognized_project_id
             if project_is_manual

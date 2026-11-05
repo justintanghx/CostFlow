@@ -1424,7 +1424,9 @@ def _validate_candidate_profile(profile: str | None, release_version: str) -> No
     if profile is not None and (
         profile != CANDIDATE_059_PROFILE or release_version != release_226_tail.RELEASE_VERSION
     ):
-        raise ValueError("candidate migration profile requires the signed 2.4.0 deployment path")
+        raise ValueError(
+            f"candidate migration profile requires the signed {release_226_tail.RELEASE_VERSION} deployment path"
+        )
 
 
 def _validate_publication_mode_migrations(
@@ -2797,6 +2799,10 @@ def _migration_contracts(
     release_version: str = "2.2.2", *, candidate_migration_profile: str | None = None,
 ) -> tuple[dict[str, str], ...]:
     _validate_candidate_profile(candidate_migration_profile, release_version)
+    # This is the server deployment chain (currently 2.4.6), not the desktop
+    # client's version. A client-only update grants no new database migration.
+    if release_version not in {"2.2.2", "2.3.4", release_226_tail.RELEASE_VERSION}:
+        raise ValueError("unsupported release migration version")
     contracts: list[dict[str, str]] = []
     paths = MIGRATION_PATHS
     if candidate_migration_profile is not None:

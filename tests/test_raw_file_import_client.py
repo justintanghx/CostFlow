@@ -7,6 +7,7 @@ import pytest
 
 from costflow.db import open_db
 from costflow.services.raw_file_import_client import (
+    HttpxRawImportTransport,
     ImportCancelled,
     RawFileImportClient,
     RawFileImportWorker,
@@ -38,6 +39,53 @@ def _preview_body(*, run_id: str = "run-1", token: str = "preview-token") -> byt
             "report": {"rows": 3},
         }
     ).encode()
+
+
+def test_raw_contract_import_uses_first_party_route_not_inherited_proxy(monkeypatch, tmp_path):
+    import httpx
+    import httpx._client
+
+    # Exercise HTTPX's real environment-proxy routing, but replace its socket
+    # transports. No external or loopback server and no machine proxy changes.
+    proxy_lookups = []
+    captured = []
+    verify = ssl.create_default_context()
+
+    def environment_proxies():
+        proxy_lookups.append(True)
+        return {"all://": "http://synthetic-proxy.invalid:8080"}
+
+    class NoNetworkTransport(httpx.BaseTransport):
+        def __init__(self, *args, proxy=None, **kwargs):
+            self.proxy = proxy
+            assert kwargs["verify"] is verify
+
+        def handle_request(self, request):
+            if self.proxy is not None:
+                raise httpx.ProxyError("synthetic inherited proxy is unavailable")
+            captured.append((request.method, str(request.url), dict(request.headers), request.read()))
+            return httpx.Response(200, content=_preview_body(), request=request)
+
+    monkeypatch.setattr(httpx._client, "get_environment_proxies", environment_proxies)
+    monkeypatch.setattr(httpx._client, "HTTPTransport", NoNetworkTransport)
+    path = tmp_path / "synthetic-contract.csv"
+    path.write_bytes(b"synthetic-contract-only")
+    request = RawImportRequest(**{**_request(str(path)).__dict__, "import_type": "contract_ledger"})
+    client = RawFileImportClient(
+        base_url="https://api.test", token_provider=lambda: "synthetic-token",
+        transport=HttpxRawImportTransport(verify=verify), chunk_bytes=3,
+    )
+
+    assert client.upload(request)["status"] == "awaiting_confirmation"
+    assert proxy_lookups == []
+    assert len(captured) == 1
+    method, url, headers, body = captured[0]
+    assert (method, url, body) == (
+        "POST", "https://api.test/imports/files", b"synthetic-contract-only")
+    assert headers["authorization"] == "Bearer synthetic-token"
+    assert headers["idempotency-key"] == "idem-1"
+    assert headers["x-costflow-actor-session-id"] == "session-1"
+    assert headers["x-costflow-import-type"] == "contract_ledger"
 
 
 def test_raw_import_sends_chunked_body_and_required_headers(tmp_path) -> None:
@@ -78,6 +126,42 @@ def test_raw_import_sends_chunked_body_and_required_headers(tmp_path) -> None:
     assert seen["headers"]["X-CostFlow-Import-Mode"] == "incremental"
     assert seen["timeout"] == 30.0
     assert progress[-1] == (10, 10)
+
+
+@pytest.mark.parametrize("filename", ["中标合同台账 100%+2026.xlsx", "café.xlsx", "literal%20+name.xlsx"])
+def test_raw_import_filename_survives_httpx_and_server_headers(tmp_path, monkeypatch, filename):
+    import httpx
+    from starlette.requests import Request
+
+    from business_api.secure_file_import_router import _import_request_from_headers
+    from costflow.services.raw_file_import_client import HttpxRawImportTransport
+
+    path = tmp_path / filename
+    path.write_bytes(b"contract-upload")
+    received = []
+
+    def handle(request):
+        metadata = _import_request_from_headers(Request({
+            "type": "http", "headers": [(key.lower(), value) for key, value in request.headers.raw],
+        }))
+        received.append((metadata.filename, request.read()))
+        return httpx.Response(200, content=_preview_body())
+
+    original_client = httpx.Client
+
+    def isolated_client(**kwargs):
+        assert kwargs["trust_env"] is False
+        return original_client(**kwargs, transport=httpx.MockTransport(handle))
+
+    monkeypatch.setattr(httpx, "Client", isolated_client)
+    client = RawFileImportClient(
+        base_url="https://isolated.invalid", token_provider=lambda: "token",
+        transport=HttpxRawImportTransport(),
+    )
+    request = RawImportRequest(**{**_request(str(path)).__dict__, "import_type": "contract_ledger"})
+
+    assert client.upload(request)["status"] == "awaiting_confirmation"
+    assert received == [(filename, b"contract-upload")]
 
 
 def test_raw_import_sends_explicit_snapshot_mode(tmp_path) -> None:

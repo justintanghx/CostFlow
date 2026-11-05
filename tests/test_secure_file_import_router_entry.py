@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from io import BytesIO
 from typing import Any
 
+import pytest
 from fastapi import FastAPI, HTTPException, Request
 from openpyxl import Workbook
 
@@ -170,6 +171,38 @@ def test_invalid_base_revision_is_400_without_reading_body() -> None:
     assert status == 400
     assert payload["detail"]["code"] == "invalid_import_file"
     assert reads == 0
+
+
+@pytest.mark.parametrize("filename", ["contract.xlsx", "literal%20+name.xlsx"])
+def test_unmarked_legacy_filename_is_not_decoded(filename) -> None:
+    from business_api.secure_file_import_router import _import_request_from_headers
+
+    headers = _headers(**{"X-CostFlow-Filename": filename})
+    request = Request({
+        "type": "http",
+        "headers": [(key.lower().encode(), value.encode()) for key, value in headers.items()],
+    })
+    assert _import_request_from_headers(request).filename == filename
+
+
+@pytest.mark.parametrize("encoding, filename", [
+    ("unknown", "contract.xlsx"),
+    ("percent-utf-8", "%FF.xlsx"),
+    ("percent-utf-8", "%broken.xlsx"),
+])
+def test_invalid_filename_encoding_rejected_before_body(encoding, filename) -> None:
+    async def user(_request: Request) -> UserContext:
+        return UserContext(user_id="u1", role="admin")
+
+    app, applied = _app(resolve_user=user)
+    status, payload, reads = asyncio.run(_request(app, headers=_headers(**{
+        "X-CostFlow-Filename": filename,
+        "X-CostFlow-Filename-Encoding": encoding,
+    })))
+    assert status == 400
+    assert payload["detail"]["code"] == "invalid_import_file"
+    assert reads == 0
+    assert applied == []
 
 
 def test_ramp_contract_is_validated_before_body_and_reaches_parser(monkeypatch) -> None:

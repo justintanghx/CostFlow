@@ -2,6 +2,8 @@
 
 import unittest
 
+import pytest
+
 from costflow.services.cost_report_html import (
     render_dynamic_report_html,
     render_post_eval_html,
@@ -9,6 +11,18 @@ from costflow.services.cost_report_html import (
 )
 from costflow.services.cost_snapshot import build_cost_snapshot
 from costflow.services.i18n import set_language
+
+
+@pytest.fixture(autouse=True)
+def _explicit_chinese_report_labels():
+    from costflow.services.i18n import current_language
+
+    previous = current_language()
+    set_language("zh")
+    try:
+        yield
+    finally:
+        set_language(previous)
 
 
 def _snap():

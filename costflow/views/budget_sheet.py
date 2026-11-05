@@ -198,11 +198,32 @@ class BudgetSheetModel(QAbstractTableModel):
         # (owner Q2, Step 1b)。自动 / 旧库 → 0, 其下明细照计(向后兼容)。
         self._summary_manual = bool(parsed.get("summary_row_manual", 0))
         self._label_map = {str(k): v for k, v in (parsed.get("column_label_map") or {}).items()}
+        self._current_version = bool(parsed.get("is_current"))
+        self._refresh_recognition_layout()
+        self._collapsed: set[int] = set()
+        self.endResetModel()
+
+    def _refresh_recognition_layout(self) -> None:
+        """Rebuild current derived roles/groups after any classification edit."""
+        self._footer_roles = {}
+        if self._current_version:
+            from costflow.services.project_budget_projection import (
+                budget_footer_row_roles,
+                field_index_map,
+            )
+
+            self._footer_roles = budget_footer_row_roles(
+                self._values, field_index_map(self._label_map), self._header_row, self._summary_row,
+            )
+            self._recognized = {k: v for k, v in self._recognized.items()
+                                if not (str(k).isdigit() and int(k) in self._footer_roles)
+                                or v.get("override")}
+            self.recog_merges = [span for span in self.recog_merges
+                                 if not any(r in self._footer_roles for r in range(span[0], span[1] + 1))]
         self._levels = self._compute_levels()
         # 折叠分组优先按"科目层级"(每个有子项的分节都可折叠, 像预算大纲); 无科目码时回退 Excel 大纲。
         self._groups = self._compute_groups(self._levels) or self._compute_groups(self._outline)
-        self._collapsed: set[int] = set()
-        self.endResetModel()
+        self._collapsed = set(getattr(self, "_collapsed", ())) & set(self._groups)
 
     def _cost_code_col(self) -> int | None:
         for k, f in self._label_map.items():
@@ -222,6 +243,10 @@ class BudgetSheetModel(QAbstractTableModel):
         last = 0
         prev = 0
         for r in range(self._n_rows):
+            if r in self._footer_roles:
+                levels[r] = 0
+                last = prev = 0
+                continue
             row = self._values[r] if r < len(self._values) else []
             raw = row[cc_i] if (cc_i is not None and cc_i < len(row)) else ""
             lvl_code = classify_cost_code_level(raw)
@@ -353,8 +378,7 @@ class BudgetSheetModel(QAbstractTableModel):
         row[oc] = text
         self.dataChanged.emit(index, index)
         recog_changed = False
-        overridden = bool((self._recognized.get(str(r)) or {}).get("override"))
-        if not overridden and oc in self._recog_source_cols():
+        if oc in self._recog_source_cols():
             self._recompute()  # 改了 Cost Code/名称/描述 列 → 该行重识别
             recog_changed = True
         self.cellEdited.emit(r, c, _old_text, text)
@@ -369,7 +393,7 @@ class BudgetSheetModel(QAbstractTableModel):
 
     def _recog_source_cols(self) -> set[int]:
         f2i = self._field_index_map()
-        return {f2i[k] for k in ("cost_code", "item", "description") if k in f2i}
+        return {f2i[k] for k in ("cost_code", "item", "description", "quantity", "unit", "unit_price", "budget") if k in f2i}
 
     def _recompute(self) -> None:
         """Full recognition re-run (manual overrides kept); repaint the recognition cols."""
@@ -385,6 +409,7 @@ class BudgetSheetModel(QAbstractTableModel):
         )
         self._recognized = recognized
         self.recog_merges = recog_merges
+        self._refresh_recognition_layout()
         if self._n_rows:
             self.dataChanged.emit(self.index(0, 0), self.index(self._n_rows - 1, 1))
 

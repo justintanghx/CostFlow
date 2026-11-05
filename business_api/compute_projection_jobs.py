@@ -854,6 +854,29 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     if not repair_sources and not global_job_types:
         return ()
 
+    policy_upgrade = False
+    if not repair_sources and bool(state.get("vendor_missing")):
+        await cur.execute("""with active as (
+          select leaf.org_id,leaf.source_key,leaf.record_key,max(leaf.output_revision) as flow_revision,
+                 source.source_batch_id
+          from business_flow_projection_leaf_rows leaf join source_transactions source
+            on source.org_id=leaf.org_id and source.source_key=leaf.source_key
+           and source.record_key=leaf.record_key and coalesce(source.is_deleted,0)=0
+          where leaf.org_id='local' and leaf.is_leaf
+          group by leaf.org_id,leaf.source_key,leaf.record_key,source.source_batch_id)
+        select count(*) as active_count,
+          (select count(*) from business_vendor_resolution_rows where org_id='local') as retained_count,
+          count(*) filter(where resolution.source_batch_id is not distinct from active.source_batch_id
+            and resolution.flow_output_revision=active.flow_revision
+            and resolution.effective_match_key is not null) as input_current_count,
+          count(*) filter(where resolution.recognition_schema_version is distinct from %s) as old_policy_count
+        from active left join business_vendor_resolution_rows resolution
+          using(org_id,source_key,record_key)""", (VENDOR_RECOGNITION_SCHEMA_VERSION,))
+        policy = await cur.fetchone()
+        policy_upgrade = bool(policy and policy["active_count"] > 0
+            and policy["active_count"] == policy["retained_count"] == policy["input_current_count"]
+            and policy["old_policy_count"] > 0)
+
     await cur.execute(
         """select project_id from cloud_project_master
         where org_id='local' and coalesce(is_deleted,0)=0
@@ -957,9 +980,12 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
                 diagnostics_id,
                 job_type,
                 Jsonb(["global"]),
-                Jsonb([] if job_type == CONTRACT_ROLLUP_JOB_TYPE else project_ids),
+                # A policy upgrade changes the organization-wide resolver;
+                # its dependent financial proof must retain the global fence.
+                Jsonb([] if policy_upgrade or job_type == CONTRACT_ROLLUP_JOB_TYPE else project_ids),
                 f"{operation_id}:{job_type}",
-                Jsonb(publication_request_scope(job_type, {"bootstrap": True, "required_output": job_type})),
+                Jsonb(publication_request_scope(job_type, {"bootstrap": True, "required_output": job_type,
+                    **({"recognition_policy_upgrade": True} if policy_upgrade else {})})),
                 Jsonb({"reason": "missing_required_projection_output"}),
             ),
         )
@@ -1049,6 +1075,8 @@ async def claim_compute_job(
                 and inputs.status in ('queued','failed','leased','running')
                 and {_compute_job_scopes_overlap_sql("inputs", "candidate_job")}))
             {target_clause}
+            and (candidate_job.request_scope->>'recognition_runtime_policy' is null
+              or candidate_job.request_scope->>'recognition_runtime_policy'='{VENDOR_RECOGNITION_SCHEMA_VERSION}')
             and (
               (
                 candidate_job.status in ('queued','failed')

@@ -74,6 +74,30 @@ python scripts/publish_release_readme.py --expected-version <published-version>
 python scripts/publish_release_readme.py --apply --expected-version <published-version>
 ```
 
+For the explicitly coordinated 2.4.16 release, the signed source remains
+`cc807a5581891547afd709455a06a7b79814067d`. Its homepage review was reconciled
+after signing in the normal merge of prior `main` and that signed source; it is
+not claimed to have been part of the frozen signed source. The coordinator must
+review the exact merge and all 17 documentation/tooling paths in a separate
+`costflow.reviewed_main_resolution.v1` descriptor. Use the existing publisher
+with `--review-commit <full-merge-sha> --review-resolution <reviewed-json>` after
+the product terminal independently confirms `main` at that merge and the tag,
+feed and signed package at the accepted source. This option verifies both merge
+parents and every reviewed blob; all other shipping content must equal the
+signed source. It reads editorial content already present in that exact merge
+instead of requiring those later-reviewed files in the immutable signed tag.
+The existing feed, tag, installer and full-package checks still apply.
+
+This mode creates a normal single-parent documentation successor containing
+only both README files and `docs/releases/published.json`; it cannot replace the
+product terminal receipt or advance the homepage before remote publication.
+The previous 2.4.9 review and published metadata remain historical evidence in
+the merge. The new 2.4.16 review binds candidate copy and diagrams; it does not
+claim that a package has already been published. A default offline check of the
+old release's body hashes may therefore report drift during this deliberate
+candidate state. Use `sync_release_readme.py --check --review-version 2.4.16`
+to validate the candidate body alongside the retained old generated blocks.
+
 The first command is a remote read-only dry run (apart from a local Git fetch);
 the second performs the bounded documentation publication. `release.ps1`
 `Documentation` delegates to the same apply path where script execution is

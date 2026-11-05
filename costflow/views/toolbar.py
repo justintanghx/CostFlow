@@ -47,9 +47,6 @@ class TopToolbar(QWidget):
                 None,
                 ("export.selected.xlsx", "Export selected projects (Excel)", "tb.export.selected.xlsx"),
                 ("export.selected.csv", "Export selected projects (CSV)", "tb.export.selected.csv"),
-                None,
-                ("export.all.xlsx", "Export all projects (Excel)", "tb.export.all.xlsx"),
-                ("export.all.csv", "Export all projects (CSV)", "tb.export.all.csv"),
             ],
         )
         layout.addWidget(self.btn_export)

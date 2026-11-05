@@ -53,11 +53,16 @@ def scalar_edit_enabled(body):
     """Staged server rollout; old clients/protocols remain available at cutover."""
     import os
 
+    from .manual_source_amounts import enabled as manual_amounts_enabled
     from .postgres_mutations import _descriptor_field_key
 
+    # Amount changes also change record-wide split-difference warnings. The
+    # single-leaf delta cannot publish siblings, so use the existing queued
+    # record publication until that protocol can carry the complete group.
     return (os.environ.get("BUSINESS_SCALAR_EDIT_MODE") == "atomic_v1"
             and body.entity_type == "split_row" and body.operation == "update"
-            and _descriptor_field_key(body) in _FIELDS)
+            and _descriptor_field_key(body) in _FIELDS
+            and not (manual_amounts_enabled() and _descriptor_field_key(body) == "split_amount"))
 
 
 def scalar_committed_delta(prepared, publication, *, client_mutation_id):
@@ -182,6 +187,10 @@ async def prepare_scalar_edit(cur, body, user, *, operation_id):
     from .read_models import ReadModelUnavailable
 
     field = _descriptor_field_key(body)
+    from .manual_source_amounts import enabled as manual_amounts_enabled
+
+    if manual_amounts_enabled() and field == "split_amount":
+        raise ValueError("manual amount warnings require record publication")
     if (body.entity_type != "split_row" or body.operation != "update" or field not in _FIELDS
             or user.org_id != "local" or not operation_id):
         raise ValueError("scalar preparation requires a supported deployment leaf edit")
@@ -636,6 +645,10 @@ async def write_projected_leaf_edit(cur, *, before: dict, field: str, expected_m
         _warning_flags,
         project_manual_leaf_update,
     )
+    from .manual_source_amounts import enabled as manual_amounts_enabled
+
+    if manual_amounts_enabled() and field == "split_amount":
+        raise ValueError("manual amount warnings require record publication")
 
     record = before["source_key"], before["record_key"]
     held = getattr(cur.connection, "_costflow_dependency_scope", None)
@@ -650,7 +663,9 @@ async def write_projected_leaf_edit(cur, *, before: dict, field: str, expected_m
     persisted = await cur.fetchone()
     if not persisted or persisted["output_revision"] != before["output_revision"]:
         raise ValueError("projected edit before version changed")
-    current = FlowLeafProjectionRow(**{key: persisted[key] for key in FlowLeafProjectionRow.__dataclass_fields__})
+    # amount_origin is derived from the manual overlay, not a projection column.
+    current = FlowLeafProjectionRow(**{key: persisted[key] for key in FlowLeafProjectionRow.__dataclass_fields__
+                                      if key != "amount_origin"})
     current = replace(current, warning_flags=_warning_flags(current.warning_flags))
     await cur.execute("select * from split_rows where org_id=%s and row_id=%s for update",
                       (before["org_id"], before["row_id"]))
@@ -661,7 +676,9 @@ async def write_projected_leaf_edit(cur, *, before: dict, field: str, expected_m
     fields = ("row_id", "parent_row_id", "level", "sort_order", "project_name", "cost_code",
               "recognized_project_id", "recognized_project_state", "recognized_project_name",
               "recognized_cost_code", "recognized_cost_code_state", "recognized_cost_code_desc")
-    candidate = replace(current, **{key: manual[key] for key in fields},
+    from .manual_source_amounts import amount_origin
+
+    candidate = replace(current, **{key: manual[key] for key in fields}, amount_origin=amount_origin(manual),
                         split_amount=_amount(manual["split_amount"]), is_user_modified=bool(manual["is_user_modified"]))
     after = project_manual_leaf_update(current, candidate, output_revision=output_revision)
     if field != "remark" and not guard.scope.global_write:

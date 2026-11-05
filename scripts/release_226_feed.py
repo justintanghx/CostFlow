@@ -121,15 +121,16 @@ def _require_matching_row(
 
 
 def validate_release_baseline(
-    *, previous_feed_path: Path, baseline_full_nupkg_path: Path
+    *, previous_feed_path: Path, baseline_full_nupkg_path: Path,
+    previous_version: str = PREVIOUS_VERSION,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Validate the prior public feed before generating or signing release bytes."""
     previous = _load_feed(previous_feed_path, label="previous public feed")
-    if max(_version_key(row["Version"]) for row in previous) != _version_key(PREVIOUS_VERSION):
-        raise ValueError(f"previous public feed latest version must equal {PREVIOUS_VERSION}")
+    if max(_version_key(row["Version"]) for row in previous) != _version_key(previous_version):
+        raise ValueError(f"previous public feed latest version must equal {previous_version}")
     baseline = _local_identity(baseline_full_nupkg_path)
     _require_matching_row(
-        previous, version=PREVIOUS_VERSION, package_type="Full", local=baseline
+        previous, version=previous_version, package_type="Full", local=baseline
     )
     return previous, baseline
 
@@ -141,26 +142,31 @@ def prepare_release_feed(
     baseline_full_nupkg_path: Path,
     full_nupkg_path: Path,
     delta_nupkg_path: Path,
+    release_version: str = RELEASE_VERSION,
+    previous_version: str = PREVIOUS_VERSION,
 ) -> dict[str, Path]:
     """Preserve history and content-address only the newly generated packages."""
 
+    if _version_key(release_version) <= _version_key(previous_version):
+        raise ValueError("release version must be newer than the previous version")
     previous, baseline = validate_release_baseline(
         previous_feed_path=previous_feed_path,
         baseline_full_nupkg_path=baseline_full_nupkg_path,
+        previous_version=previous_version,
     )
     generated = _load_feed(generated_feed_path, label="generated feed")
     full = _local_identity(full_nupkg_path)
     delta = _local_identity(delta_nupkg_path)
     _require_matching_row(
         generated,
-        version=PREVIOUS_VERSION,
+        version=previous_version,
         package_type="Full",
         local=baseline,
         expected_name=Path(baseline_full_nupkg_path).name,
     )
     current_full = _require_matching_row(
         generated,
-        version=RELEASE_VERSION,
+        version=release_version,
         package_type="Full",
         local=full,
         expected_name=Path(full_nupkg_path).name,
@@ -170,19 +176,19 @@ def prepare_release_feed(
     current_full["ContentDigest"] = package_content_digest(full_nupkg_path)
     current_delta = _require_matching_row(
         generated,
-        version=RELEASE_VERSION,
+        version=release_version,
         package_type="Delta",
         local=delta,
         expected_name=Path(delta_nupkg_path).name,
     )
-    if any(row["Version"] not in {PREVIOUS_VERSION, RELEASE_VERSION} for row in generated):
+    if any(row["Version"] not in {previous_version, release_version} for row in generated):
         raise ValueError("generated feed contains an unexpected version")
 
     full_target = full["path"].with_name(
-        f"CostFlow-{RELEASE_VERSION}-{str(full['SHA256']).lower()[:12]}-full.nupkg"
+        f"CostFlow-{release_version}-{str(full['SHA256']).lower()[:12]}-full.nupkg"
     )
     delta_target = delta["path"].with_name(
-        f"CostFlow-{RELEASE_VERSION}-{str(delta['SHA256']).lower()[:12]}-delta.nupkg"
+        f"CostFlow-{release_version}-{str(delta['SHA256']).lower()[:12]}-delta.nupkg"
     )
     for target in (full_target, delta_target):
         if target.exists():
@@ -211,16 +217,21 @@ def prepare_release_feed(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--validate-baseline-only", action="store_true")
+    parser.add_argument("--release-version", default=RELEASE_VERSION)
+    parser.add_argument("--previous-version", default=PREVIOUS_VERSION)
     parser.add_argument("--previous-feed", type=Path, required=True)
     parser.add_argument("--generated-feed", type=Path)
     parser.add_argument("--baseline-full-nupkg", type=Path, required=True)
     parser.add_argument("--full-nupkg", type=Path)
     parser.add_argument("--delta-nupkg", type=Path)
     args = parser.parse_args(argv)
+    if _version_key(args.release_version) <= _version_key(args.previous_version):
+        raise ValueError("release version must be newer than the previous version")
     if args.validate_baseline_only:
         validate_release_baseline(
             previous_feed_path=args.previous_feed,
             baseline_full_nupkg_path=args.baseline_full_nupkg,
+            previous_version=args.previous_version,
         )
         print("RELEASE_BASELINE_OK")
         return 0
@@ -232,6 +243,8 @@ def main(argv: list[str] | None = None) -> int:
         baseline_full_nupkg_path=args.baseline_full_nupkg,
         full_nupkg_path=args.full_nupkg,
         delta_nupkg_path=args.delta_nupkg,
+        release_version=args.release_version,
+        previous_version=args.previous_version,
     )
     print(result["feed"])
     return 0

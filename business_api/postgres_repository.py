@@ -726,6 +726,9 @@ async def _append_change_event(
     from psycopg.types.json import Jsonb
 
     event_id = uuid.uuid4().hex
+    # Scope/redact only the event envelope. The original snapshot has already
+    # been persisted for idempotent replay and must also remain the first ACK.
+    authoritative = dict(authoritative)
     invalidation = dict(authoritative.get("invalidation") or {})
     if body.entity_type == "financial_ledger":
         # SSE carries a revision signal, never imported bank/payment details.
@@ -1129,6 +1132,11 @@ class PostgresBusinessRepository:
 
         result = await commit_batch(self, body, user=user, operation_id=operation_id, diagnostics_id=diagnostics_id)
         return await delivered_mutation_result(self._pool, result)
+
+    async def mutation_receipt(self, request, *, user):
+        from .mutation_receipts import read_mutation_receipt
+
+        return await read_mutation_receipt(self, request, user=user)
 
     async def _commit_mutation_in_transaction(
         self,
@@ -2631,6 +2639,14 @@ class PostgresBusinessRepository:
                 from .dependency_scopes import lock_global_scope, lock_source_import_inputs
 
                 await lock_source_import_inputs(cur, org_id=user.org_id)
+                refresh_store = getattr(self, "source_refresh", None)
+                refresh_context = None
+                if source_key in {"speed_lark", "payment_lark"}:
+                    if refresh_store is not None:
+                        refresh_context = await refresh_store.validate(cur, body, user=user,
+                            session_id=body.actor_session_id)
+                    elif body.capture is not None:
+                        raise MutationRejected(409, "source_refresh_unavailable", "Collection coordination is unavailable")
                 await cur.execute(
                     """
                     insert into business_revisions(entity_key, revision)
@@ -2665,7 +2681,7 @@ class PostgresBusinessRepository:
                 from .lark_source_reconciliation import reconcile_lark_import
 
                 changes, source_conflicts, source_identity_mappings = await reconcile_lark_import(
-                    cur, body, changes, org_id=user.org_id)
+                    cur, body, changes, org_id=user.org_id, refresh_context=refresh_context)
                 if delta_import and body.preview_hash:
                     from .source_import_changes import source_delta_preview
 
@@ -3208,6 +3224,9 @@ class PostgresBusinessRepository:
                     where audit_id=%s""",
                     (Jsonb(payload), audit_id),
                 )
+                if refresh_context is not None:
+                    await refresh_store.finish(cur, refresh_context, user=user,
+                        session_id=body.actor_session_id, audit_id=audit_id, source_batch_id=source_batch_id)
         return response
 
     async def source_delta_result(self, body, *, user):
@@ -3242,18 +3261,37 @@ class PostgresBusinessRepository:
         async with conn:
             async with conn.cursor() as cur:
                 await cur.execute("set transaction isolation level repeatable read read only")
+                refresh_context = None
+                store = getattr(self, "source_refresh", None)
+                if body.capture is not None and store is None:
+                    raise MutationRejected(409, "source_refresh_unavailable", "Collection coordination is unavailable")
+                if store is not None and body.source_key in {"speed_lark", "payment_lark"}:
+                    refresh_context = await store.validate(cur, body, user=user,
+                        session_id=body.actor_session_id, lock=False)
                 changes = await plan_source_delta_changes(cur, body, org_id=user.org_id)
                 changes, conflicts, mappings = await reconcile_lark_import(
-                    cur, body, changes, org_id=user.org_id, lock_rows=False)
+                    cur, body, changes, org_id=user.org_id, lock_rows=False, refresh_context=refresh_context)
                 return source_delta_preview(body, changes, conflicts, mappings)
 
-    async def compare_source_inventory(self, body, *, user):
+    async def compare_source_inventory(self, body, *, user, actor_session_id=""):
         from .source_import_changes import compare_source_inventory
 
         conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
-                await cur.execute("set transaction isolation level repeatable read read only")
+                if body.capture is not None:
+                    from .dependency_scopes import lock_source_import_inputs
+
+                    store = getattr(self, "source_refresh", None)
+                    if store is None:
+                        raise MutationRejected(409, "source_refresh_unavailable", "Collection coordination is unavailable")
+                    await lock_source_import_inputs(cur, org_id=user.org_id)
+                    await store.validate(cur, body, user=user, session_id=actor_session_id, seal=True)
+                else:
+                    await cur.execute("set transaction isolation level repeatable read read only")
+                    store = getattr(self, "source_refresh", None)
+                    if store is not None and body.source_key in {"speed_lark", "payment_lark"}:
+                        await store.validate(cur, body, user=user, session_id=actor_session_id, lock=False)
                 return await compare_source_inventory(cur, body, org_id=user.org_id)
 
     async def source_revision(self, *, source_kind: str, source_key: str) -> int:
@@ -3483,7 +3521,8 @@ class PostgresBusinessRepository:
         if {"mutation_entity_type", "dependency_global", "candidate_change", "financial_change",
             "requires_supplier_rollup", "scope_version", "scope_kind", "write_project_ids",
             "comparison_project_ids", "global_reason", "financial_scope_pending", "vendor_input_repair",
-            "financial_changed_leaf_rows", "work_counts_version"} & body.scope.keys():
+            "financial_changed_leaf_rows", "work_counts_version", "recognition_policy_upgrade",
+            "recognition_compensates_job_id", "recognition_runtime_policy"} & body.scope.keys():
             raise MutationRejected(400, "invalid_compute_scope", "dependency classification is server-owned")
         project_ids = _trusted_compute_job_project_ids(body, user)
         if clean_job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE:
@@ -3502,11 +3541,19 @@ class PostgresBusinessRepository:
         idempotency_key = str(body.idempotency_key or "").strip()
         source_key = body.resolved_source_key()
         source_batch_id = body.resolved_source_batch_id()
+        compensation = "recognition_compensates_job_id" in body.payload
+        if compensation and (clean_job_type != "rebuild_vendor_resolution" or project_ids
+                or source_key or source_batch_id or body.scope):
+            raise MutationRejected(400, "invalid_recognition_compensation", "compensation requires the global vendor job")
         entity_key = f"job:{clean_job_type}:{','.join(project_ids) or source_key or '__org__'}"
         request_payload = body.model_dump(mode="python")
         conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
+                if compensation:
+                    from .vendor_supplier_jobs import authorize_recognition_compensation
+
+                    await authorize_recognition_compensation(cur, user)
                 await self._lock_mutation_idempotency_key(cur, idempotency_key)
                 existing_mutation = await self._mutation_by_idempotency_key(
                     cur, idempotency_key
@@ -3522,8 +3569,8 @@ class PostgresBusinessRepository:
                         payload=request_payload,
                     )
                     await cur.execute(
-                        "select * from business_compute_jobs where audit_id=%s",
-                        (str(existing_mutation.get("audit_id") or ""),),
+                        "select * from business_compute_jobs where audit_id=%s and job_type=%s",
+                        (str(existing_mutation.get("audit_id") or ""), clean_job_type),
                     )
                     existing = await cur.fetchone()
                     if existing is None:
@@ -3548,6 +3595,13 @@ class PostgresBusinessRepository:
                         )
                 audit_id = uuid.uuid4().hex
                 job_id = uuid.uuid4().hex
+                request_scope = body.scope
+                if compensation:
+                    from .vendor_supplier_jobs import prepare_recognition_compensation
+
+                    request_scope = await prepare_recognition_compensation(cur,
+                        target=body.payload["recognition_compensates_job_id"],
+                        expected_revision=body.payload.get("expected_revision"))
                 await cur.execute(
                     """insert into business_mutations(
                         audit_id,operation_id,diagnostics_id,user_id,entity_key,
@@ -3588,12 +3642,21 @@ class PostgresBusinessRepository:
                         source_key,
                         source_batch_id,
                         idempotency_key,
-                        Jsonb(publication_request_scope(clean_job_type, body.scope)),
+                        Jsonb(publication_request_scope(clean_job_type, request_scope)),
                         Jsonb(body.payload),
                         str(body.client_job_id or "").strip(),
                     ),
                 )
                 row = await cur.fetchone()
+                if compensation:
+                    from .file_imports import _queue_jobs
+                    from .impact import ImpactGraph
+
+                    impact = ImpactGraph().resolve("upsert", "vendor_master").model_copy(update={
+                        "compute_jobs": ["recalculate_supplier_rollups", "recalculate_project_rollups"]})
+                    await _queue_jobs(cur, impact, audit_id=audit_id, operation_id=operation_id,
+                        diagnostics_id=diagnostics_id, source_detail="recognition policy compensation",
+                        rows_imported=0, rows_skipped=0, request_scope=request_scope)
         if row is None:
             raise RuntimeError("compute job insert returned no row")
         return ComputeJobResponse(**_compute_job_summary(row).model_dump())

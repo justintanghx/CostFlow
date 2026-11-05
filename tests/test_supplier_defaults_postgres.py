@@ -177,6 +177,64 @@ async def _identities(dsn):
         await repository._pool.close()
 
 
+def test_supplier_import_does_not_replace_supplement_uid_with_standard_match(postgres_dsn):
+    _run_async(_supplement_identity_import(postgres_dsn))
+
+
+def test_supplier_import_weak_name_requires_confirmation_before_write(postgres_dsn):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_number,vendor_name) "
+                                      "values('local','existing','VEN-1','Cedar Supply East')")
+                    await cur.execute("select * from cloud_vendor_master order by vendor_id")
+                    before = await cur.fetchall()
+                    with pytest.raises(ValueError, match="supplier_name_requires_confirmation"):
+                        await _apply_vendor_master(cur, [{"vendor_name": "Cedar Supply"}])
+                    await cur.execute("select * from cloud_vendor_master order by vendor_id")
+                    assert await cur.fetchall() == before
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+async def _supplement_identity_import(dsn):
+    from business_api.supplier_master import supplier_import_identities
+
+    repository = PostgresBusinessRepository(dsn)
+    try:
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_number,vendor_name,"
+                                  "is_supplemental,scope_of_work,scope_codes_manual) values"
+                                  "('local','standard-A','STD-A','Example State Lumber',false,'Standard scope',true),"
+                                  "('local','supplement-B','SUP-B','Example State Lumber + Showroom',true,'Manual B scope',true)")
+                incoming = [{"vendor_name": "Example State Lumber + Showroom"}]
+                await cur.execute("select vendor_id from cloud_vendor_master order by vendor_id")
+                identities_before = await cur.fetchall()
+                assert await supplier_import_identities(cur, incoming) == [
+                    ("supplement-B", "SUP-B", "Example State Lumber + Showroom")]
+                await cur.execute("select * from cloud_vendor_master where vendor_id='standard-A'")
+                standard_before = dict(await cur.fetchone())
+                changed = []
+                assert await _apply_vendor_master(cur, incoming, changed_rows=changed) == 1
+                assert changed == ["supplement-B"]
+                await cur.execute("select * from cloud_vendor_master where vendor_id='standard-A'")
+                assert dict(await cur.fetchone()) == standard_before
+                await cur.execute("select vendor_id,vendor_number,vendor_name,scope_of_work,scope_codes_manual "
+                                  "from cloud_vendor_master where vendor_id='supplement-B'")
+                assert dict(await cur.fetchone()) == {
+                    "vendor_id": "supplement-B", "vendor_number": "SUP-B",
+                    "vendor_name": "Example State Lumber + Showroom", "scope_of_work": "Manual B scope",
+                    "scope_codes_manual": True}
+                await cur.execute("select vendor_id from cloud_vendor_master order by vendor_id")
+                assert await cur.fetchall() == identities_before
+    finally:
+        await repository._pool.close()
+
+
 def test_supplier_scope_only_alias_does_not_rename_standard_name(postgres_dsn):
     _run_async(_alias_import(postgres_dsn))
 

@@ -41,6 +41,9 @@ from .config import Settings
 from .file_imports import ORG_ID, SOURCE_IMPORT_TYPES, apply_business_file_import
 from .impact import ImpactGraph
 from .import_lifecycle import PostgresImportLifecycleStore
+from .lark_login import LARK_TOKEN_PREFIX, LarkLoginService, create_lark_router
+from .lark_login_store import PostgresLarkStore
+from .lark_provider import PENDING_ROLE, LarkProvider, LarkSettings
 from .models import (
     ApiError,
     ClientDiagnosticListResponse,
@@ -58,6 +61,7 @@ from .models import (
     MutationCommitResponse,
     MutationDryRunRequest,
     MutationDryRunResponse,
+    MutationReceiptRequest,
     PasswordChangeRequest,
     ProjectMappingsBatchRequest,
     QueueStatus,
@@ -161,7 +165,7 @@ from .security import LoginLockoutStore
 from .sessions import NoopSessionChecker, PostgresSessionChecker, SessionChecker, SessionCheckError
 from .source_data_read import PostgresSourceDataProvider, create_source_data_router
 
-VERSION_EXEMPT_PATHS = {"/health", "/ready", "/meta/version", "/docs", "/redoc", "/openapi.json"}
+VERSION_EXEMPT_PATHS = {"/health", "/ready", "/meta/version", "/docs", "/redoc", "/openapi.json", "/auth/lark/callback"}
 FORCED_PASSWORD_CHANGE_PATHS = {"/auth/logout", "/auth/password"}
 VERSION_RE = re.compile(r"\d+")
 
@@ -1096,18 +1100,28 @@ async def _require_user(
         )
     backend: AuthBackend = request.app.state.auth_backend
     token = authorization.split(" ", 1)[1].strip()
-    try:
-        user = await backend.user_from_bearer(token)
-    except AuthBackendUnavailable as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={"code": "auth_backend_unavailable", "message": str(exc)},
-        ) from exc
-    except AuthError as exc:
-        raise HTTPException(
-            status_code=401,
-            detail={"code": "invalid_token", "message": str(exc)},
-        ) from exc
+    if token.startswith(LARK_TOKEN_PREFIX):
+        lark = request.app.state.lark_login
+        if lark is None:
+            raise HTTPException(status_code=401, detail={"code": "lark_login_disabled", "message": "Lark login is disabled"})
+        try:
+            user = await lark.authenticate(token, actor_session_id)
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from None
+        request.state.lark_authenticated = True
+    else:
+        try:
+            user = await backend.user_from_bearer(token)
+        except AuthBackendUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "auth_backend_unavailable", "message": str(exc)},
+            ) from exc
+        except AuthError as exc:
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "invalid_token", "message": str(exc)},
+            ) from exc
     expected_user = str(request.headers.get("X-CostFlow-Expected-User-Id") or "").strip()
     if expected_user and expected_user != user.user_id:
         raise HTTPException(status_code=401, detail={"code": "account_changed", "message": "request belongs to a different signed-in account"})
@@ -1119,6 +1133,22 @@ async def _require_user(
             status_code=401,
             detail={"code": exc.code, "message": exc.message},
         ) from exc
+    if getattr(request.state, "lark_authenticated", False):
+        if not await lark.store.touch_session(actor_session_id, user.user_id, lark.clock()):
+            raise HTTPException(status_code=401, detail={"code": "session_revoked", "message": "Lark session is no longer active"})
+        if user.role == PENDING_ROLE and request.url.path not in {"/auth/me", "/auth/logout"}:
+            raise HTTPException(status_code=403, detail={"code": "lark_permissions_pending", "message": "Signed in; business permissions await configuration"})
+        if (
+            user.role == "guest"
+            and request.method not in {"GET", "HEAD", "OPTIONS"}
+            and (request.method, request.url.path) not in {
+                ("POST", "/auth/logout"),
+                ("POST", "/read-models/project-mappings/batch"),
+                ("POST", "/diagnostics/client-errors"),
+            }
+        ):
+            # Lark guests stay read-only even if a legacy per-user rule permits a write.
+            raise HTTPException(status_code=403, detail={"code": "lark_read_only", "message": "This department has read-only business access"})
     security: AccountSecurityStore = request.app.state.account_security
     forced = await security.requires_password_change(
         user_id=user.user_id,
@@ -1149,6 +1179,7 @@ def create_app(
     change_event_store: ChangeEventStore | None = None,
     import_lifecycle_store: PostgresImportLifecycleStore | None = None,
     secure_import_apply: Callable[[Any, Any, str], Awaitable[dict[str, Any]]] | None = None,
+    lark_login: LarkLoginService | None = None,
 ) -> FastAPI:
     from .deferred_project_publication import deferred_publication_enabled
 
@@ -1178,10 +1209,34 @@ def create_app(
         if settings.business_db_dsn
         else None
     )
+    app.state.lark_login = None
+    if settings.lark_login_enabled:
+        if lark_login is not None:
+            if settings.is_production:
+                raise RuntimeError("production Lark login requires the default persistent server wiring")
+            app.state.lark_login = lark_login
+        else:
+            if app.state.async_postgres_pool is None:
+                raise RuntimeError("Lark login requires PostgreSQL persistence")
+            app.state.lark_login = LarkLoginService(
+                LarkProvider(LarkSettings.from_env()), PostgresLarkStore(app.state.async_postgres_pool)
+            )
+        app.include_router(create_lark_router(app.state.lark_login))
+        app.router.add_event_handler("shutdown", app.state.lark_login.close)
     app.state.repository = repository or _default_repository(
         settings,
         connection_pool=app.state.async_postgres_pool,
     )
+    from .source_refresh import FEATURE as REFRESH_FEATURE
+    from .source_refresh import PostgresSourceRefresh, RefreshRejected
+
+    app.state.source_refresh = None
+    if settings.lark_refresh_generations_enabled or REFRESH_FEATURE in settings.features:
+        app.state.source_refresh = getattr(app.state.repository, "source_refresh", None)
+        if app.state.source_refresh is None and app.state.async_postgres_pool is not None:
+            app.state.source_refresh = PostgresSourceRefresh(app.state.async_postgres_pool)
+    if app.state.source_refresh is not None or hasattr(app.state.repository, "source_refresh"):
+        app.state.repository.source_refresh = app.state.source_refresh
     app.state.read_model_provider = read_model_provider or _default_read_model_provider(settings)
     app.state.session_checker = session_checker or _default_session_checker(
         settings,
@@ -1424,13 +1479,18 @@ def create_app(
 
     @app.exception_handler(Exception)
     async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
-        return _json_error(
+        response = _json_error(
             request,
             500,
             code="internal_error",
             message="internal server error",
             retryable=True,
         )
+        # Starlette reraises after sending this response; Uvicorn closes HTTP/1.
+        # Declare that before clients return the socket to a keep-alive pool.
+        if request.scope.get("http_version") in {"1.0", "1.1"}:
+            response.headers["Connection"] = "close"
+        return response
 
     @app.get("/health", response_model=HealthInfo)
     async def health() -> HealthInfo:
@@ -1451,6 +1511,10 @@ def create_app(
                     status_code=503,
                     detail={"code": "production_database_not_ready", "message": str(exc)},
                 ) from exc
+        if settings.lark_refresh_generations_enabled or REFRESH_FEATURE in settings.features:
+            store = app.state.source_refresh
+            if store is None or not await store.available():
+                raise HTTPException(503, detail={"code": "source_refresh_schema_not_ready"})
         return HealthInfo(
             ok=True,
             service=settings.service_name,
@@ -1460,11 +1524,22 @@ def create_app(
 
     @app.get("/meta/version", response_model=VersionInfo)
     async def version() -> VersionInfo:
+        features = list(settings.features)
+        if settings.lark_refresh_generations_enabled and REFRESH_FEATURE not in features:
+            features.append(REFRESH_FEATURE)
+        if REFRESH_FEATURE in features:
+            store = app.state.source_refresh
+            try:
+                ready = store is not None and await store.available()
+            except Exception:
+                ready = False
+            if not ready:
+                features.remove(REFRESH_FEATURE)
         return VersionInfo(
             service=settings.service_name,
             api_version=settings.api_version,
             min_client_version=settings.min_client_version,
-            features=list(settings.features),
+            features=features,
         )
 
     @app.get("/admin/read-model-metrics")
@@ -1707,6 +1782,8 @@ def create_app(
         actor_session_id: str = Header(default="", alias="X-CostFlow-Actor-Session-Id"),
         user: UserContext = Depends(_require_user),
     ) -> dict[str, bool]:
+        if getattr(request.state, "lark_authenticated", False):
+            await request.app.state.lark_login.store.end_session(actor_session_id, user.user_id)
         checker: SessionChecker = request.app.state.session_checker
         try:
             await checker.end_session(user=user, session_id=actor_session_id)
@@ -2113,6 +2190,13 @@ def create_app(
                 }
             }
 
+        async def check_stream_authority() -> bool:
+            try:
+                await _require_user(request, authorization=request.headers.get("Authorization", ""), actor_session_id=request.headers.get("X-CostFlow-Actor-Session-Id", ""))
+            except HTTPException:
+                return False
+            return True
+
         return StreamingResponse(
             sse_event_stream(
                 store,
@@ -2120,6 +2204,7 @@ def create_app(
                 authorized_project_ids=(authorized_project_ids if scope == ORG_SCOPE_KEY else ()),
                 after_event_id=cursor,
                 event_enricher=enrich_flow_event,
+                authorization_check=check_stream_authority if getattr(request.state, "lark_authenticated", False) else None,
             ),
             media_type="text/event-stream",
             headers={
@@ -2287,6 +2372,23 @@ def create_app(
         except RevisionConflict as exc:
             raise HTTPException(409, detail={"code": "edit_history_conflict",
                                             "message": "a selected record changed; nothing was restored"}) from exc
+
+    @app.post("/mutations/receipt")
+    async def read_mutation_receipt(
+        body: MutationReceiptRequest, user: UserContext = Depends(_require_user),
+    ) -> dict:
+        # This endpoint does not enter the mutation, permission-write, history,
+        # event publication, or job queues. Same-user receipt identity survives
+        # a new device/session; current project read scope still applies.
+        for command in body.commands:
+            _require_project_access(list(_job_project_ids(command)), user)
+        read = getattr(app.state.repository, "mutation_receipt", None)
+        if not callable(read):
+            raise HTTPException(503, detail={"code": "mutation_receipt_unavailable"})
+        try:
+            return await read(body, user=user)
+        except MutationRejected as exc:
+            raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
 
     @app.post("/mutations/batch")
     async def commit_mutation_batch(
@@ -3166,17 +3268,38 @@ def create_app(
                 detail={"code": exc.code, "message": exc.message},
             ) from exc
 
+    def bind_manual_lark_intent(body, request):
+        # A header is ignored by old servers: manual compatibility does not
+        # depend on sending new fields to their extra=forbid inventory model.
+        intent = request.headers.get("X-CostFlow-Lark-Import-Intent", "")
+        if intent and (intent != "manual_file" or body.capture is not None
+                       or body.source_key not in {"speed_lark", "payment_lark"}):
+            raise HTTPException(400, detail={"code": "invalid_lark_import_intent"})
+        update = {"lark_import_intent": intent or None}
+        if hasattr(body, "inventory"):
+            update["inventory"] = body.inventory.model_copy(update=update)
+        return body.model_copy(update=update)
+
     @app.post("/source/inventory", response_model=SourceInventoryResponse)
     async def compare_source_inventory(
-        body: SourceInventoryRequest, user: UserContext = Depends(_require_user),
+        body: SourceInventoryRequest, request: Request, user: UserContext = Depends(_require_user),
     ) -> SourceInventoryResponse:
         repository = app.state.repository
         await _require_business_permission(repository, user, action=ACTION_IMPORT_SOURCE_DATA, project_ids=[])
+        body = bind_manual_lark_intent(body, request)
         compare = getattr(repository, "compare_source_inventory", None)
         if not callable(compare):
             raise HTTPException(status_code=501, detail={"code": "source_delta_unavailable"})
         try:
+            if body.capture is not None:
+                store = app.state.source_refresh
+                if store is None:
+                    raise HTTPException(409, detail={"code": "source_refresh_unavailable"})
+                return await compare(body, user=user, actor_session_id=request.headers.get(
+                    "X-CostFlow-Actor-Session-Id", ""))
             return await compare(body, user=user)
+        except RefreshRejected as exc:
+            raise HTTPException(409, detail={"code": exc.code}) from exc
         except RevisionConflict as exc:
             raise HTTPException(status_code=409, detail={"code": "revision_conflict",
                 "current_revision": exc.current_revision}) from exc
@@ -3219,6 +3342,7 @@ def create_app(
             except ValueError as exc:
                 raise HTTPException(400, detail={"code": "invalid_source_delta",
                     "message": "invalid compressed source delta"}) from exc
+        body = bind_manual_lark_intent(body, request)
         # Old servers reject this unknown body field instead of accidentally
         # committing a preview if a rollback occurs after capability discovery.
         if preview != body.preview_only:
@@ -3244,6 +3368,8 @@ def create_app(
             raise HTTPException(409, detail={"code": "revision_conflict", "current_revision": exc.current_revision}) from exc
         except MutationRejected as exc:
             raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+        except RefreshRejected as exc:
+            raise HTTPException(409, detail={"code": exc.code}) from exc
         except ValueError as exc:
             raise HTTPException(400, detail={"code": "invalid_source_delta", "message": str(exc)}) from exc
 
@@ -3294,6 +3420,22 @@ def create_app(
             authorization=request.headers.get("Authorization", ""),
             actor_session_id=request.headers.get("X-CostFlow-Actor-Session-Id", ""),
         )
+
+    async def source_refresh_authority(request):
+        user = await resolve_secure_import_user(request)
+        await _require_business_permission(app.state.repository, user,
+                                          action=ACTION_IMPORT_SOURCE_DATA, project_ids=[])
+        store = app.state.source_refresh
+        if store is None or not await store.available():
+            raise HTTPException(503, detail={"code": "source_refresh_unavailable"})
+        session = request.headers.get("X-CostFlow-Actor-Session-Id", "").strip()
+        if not session:
+            raise HTTPException(401, detail={"code": "actor_session_required"})
+        return store, user, session
+
+    from .source_refresh_router import create_source_refresh_router
+
+    app.include_router(create_source_refresh_router(source_refresh_authority))
 
     async def require_secure_import_session(user: UserContext, session_id: str) -> None:
         checker: SessionChecker = app.state.session_checker

@@ -46,7 +46,10 @@ async def read_structure_rows(cur, targets, user, *, lock=False):
             continue
         fields = sorted({"row_id", "revision"} | {field for target in selected for field in target["fields"]})
         if table == "split_rows":
-            fields = sorted(set(fields) | {"record_id", "record_key", "parent_row_id", "level", "sort_order"})
+            # Field-edit history also guards the persisted override inputs when
+            # rebasing through our own structural delete/restore operations.
+            fields = sorted(set(fields) | {"record_id", "record_key", "parent_row_id", "level", "sort_order",
+                                          "leaf_overrides_json"})
         await cur.execute(sql.SQL("select {} from {} where org_id=%s and row_id=any(%s::text[]) order by row_id{}").format(
             sql.SQL(",").join(map(sql.Identifier, fields)), sql.Identifier(table), sql.SQL(" for update" if lock else "")),
             (user.org_id, [target["keys"]["row_id"] for target in selected]))

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-SNAPSHOT_SCHEMA = 5  # v5: raw financial facts + explicit pending overrides; formulas rebuilt once
+SNAPSHOT_SCHEMA = 7  # v7: forecast/variance active only on L1/L2; history remains frozen
 # 旧 v2 schema 读取时回填(_legacy_backfill): unincurred=max(0,budget-incurred), surplus=max(0,budget-dynamic)
 
 
@@ -79,11 +79,13 @@ def _ensure_hierarchy_rows(codes: list[dict]) -> list[dict]:
     return codes
 
 
-def _snapshot_rollup(codes: list[dict]):
-    """Return bottom-up budget/incurred displays and all scope forecasts."""
+def _snapshot_rollup(codes: list[dict], *, source_preserved: bool = True):
+    """Return source-preserving budget displays and incurred scope forecasts."""
 
     from costflow.cost_rollup import (
+        budget_frontier_codes,
         budget_leaf_codes,
+        budget_scope_values,
         hierarchy_rollup,
         three_cols_by_level,
     )
@@ -103,18 +105,19 @@ def _snapshot_rollup(codes: list[dict]):
         for row in codes
         if str(row.get("code") or "") and bool(row.get("has_budget"))
     }
-    budget_leaves = budget_leaf_codes(
-        own_budget,
-        declared_codes=declared_budget_codes,
-    )
-    rolled_budget = hierarchy_rollup(
-        {code: {"budget": own_budget.get(code, 0.0)} for code in budget_leaves},
+    budget_leaves = budget_frontier_codes(declared_budget_codes)
+    rolled_budget = budget_scope_values(
+        own_budget, declared_codes=declared_budget_codes,
         target_codes=targets,
     )
-    rolled_presence = hierarchy_rollup(
-        {code: {"present": 1.0} for code in budget_leaves},
-        target_codes=targets,
-    )
+    if not source_preserved:
+        # Compatibility only for pre-v4 frozen report normalization. Live
+        # ingestion and new snapshots always use source authority.
+        budget_leaves = budget_leaf_codes(own_budget, declared_codes=declared_budget_codes)
+        rolled_budget = hierarchy_rollup(
+            {code: {"budget": own_budget.get(code, 0.0), "present": 1.0}
+             for code in budget_leaves}, target_codes=targets,
+        )
     rolled_incurred = hierarchy_rollup(
         {
             str(row.get("code") or ""): {"incurred": _f(row.get("incurred"))}
@@ -133,7 +136,7 @@ def _snapshot_rollup(codes: list[dict]):
     }
     budget_presence = {
         code: bool(values.get("present"))
-        for code, values in rolled_presence.items()
+        for code, values in rolled_budget.items()
     }
     pending_overrides = {
         str(row.get("code") or ""): row.get("pending_override")
@@ -147,6 +150,7 @@ def _snapshot_rollup(codes: list[dict]):
         budget_presence_by_code=budget_presence,
         unincurred_override_by_code=pending_overrides,
         target_codes=targets,
+        legacy_third_level=not source_preserved,
     )
     return (
         budget_leaves,
@@ -156,10 +160,10 @@ def _snapshot_rollup(codes: list[dict]):
     )
 
 
-def _apply_current_financial_contract(codes: list[dict]) -> set[str]:
+def _apply_current_financial_contract(codes: list[dict], *, source_preserved: bool = True) -> set[str]:
     """Rebuild every derived financial field from frozen raw facts.
 
-    ``budget`` and ``incurred`` are non-overlapping own facts.  Pending and
+    ``budget`` retains entered source scopes; ``incurred`` is non-overlapping. Pending and
     ``dynamic_display`` are overlapping scope facts on every standard level;
     explicit pending overrides are sticky locks whose deltas cascade through
     unlocked ancestors.  Raw ``dynamic`` keeps only the L1 pending ownership
@@ -169,7 +173,9 @@ def _apply_current_financial_contract(codes: list[dict]) -> set[str]:
     from costflow.cost_rollup import code_level
 
     _ensure_hierarchy_rows(codes)
-    budget_leaves, budget_display, budget_presence, three = _snapshot_rollup(codes)
+    budget_leaves, budget_display, budget_presence, three = _snapshot_rollup(
+        codes, source_preserved=source_preserved,
+    )
     for row in codes:
         code = str(row.get("code") or "")
         level = code_level(code)
@@ -184,8 +190,9 @@ def _apply_current_financial_contract(codes: list[dict]) -> set[str]:
         row["has_budget_display"] = budget_presence.get(code, False)
         row["dynamic_display"] = _f(dynamic_display)
         row["unincurred"] = pending
-        row["overrun"] = overrun if level == 1 else None
-        row["surplus"] = surplus if level == 1 else None
+        variance_levels = {1, 2} if source_preserved else {1}
+        row["overrun"] = overrun if level in variance_levels else None
+        row["surplus"] = surplus if level in variance_levels else None
 
         # Scope-level pending values overlap across the hierarchy.  Only L1 is
         # the project-total owner for the additive raw dynamic value; summing
@@ -199,7 +206,7 @@ def _apply_current_financial_contract(codes: list[dict]) -> set[str]:
     return budget_leaves
 
 
-def _snapshot_totals(codes: list[dict], budget_leaves: set[str]) -> dict:
+def _snapshot_totals(codes: list[dict], budget_leaves: set[str], source_budget_total=None) -> dict:
     """Calculate totals once, with L1 as the only pending/variance owner."""
 
     from costflow.cost_rollup import code_level
@@ -212,6 +219,8 @@ def _snapshot_totals(codes: list[dict], budget_leaves: set[str]) -> dict:
         ),
         2,
     )
+    if source_budget_total is not None:
+        budget = _f(source_budget_total)
     incurred = round(sum(_f(row.get("incurred")) for row in codes), 2)
     l1_rows = [
         row
@@ -239,16 +248,18 @@ def build_cost_snapshot(
     budget_version_id: str = "",
     author: str = "",
     captured_at: str = "",
+    *,
+    source_budget_total: float | None = None,
 ) -> dict:
     """组装一条完整定格的成本快照 dict。
 
-    ``code_amounts`` = ``presenter.subject_amounts_by_code`` 的输出。只冻结每码 own
+    ``code_amounts`` = ``presenter.subject_amounts_by_code`` 的输出。只冻结每码来源
     预算/已发生、各标准层级明确的待发生覆盖与标签；待发生/动态/超支/结余统一重建，
     不信任调用方传入的旧公式字段。返回:
-    ``{schema=5, project_id, project_name, captured_at, author, budget_version_id, project_info,
+    ``{schema=7, project_id, project_name, captured_at, author, budget_version_id, project_info,
     codes:[{code, desc, budget, incurred, dynamic, unincurred, overrun, surplus, has_budget,
     fee_category}], totals:{budget, incurred, dynamic, unincurred, overrun, surplus}}``。
-    codes 按 Cost Code 升序; totals = Σ 叶子 own (None 当 0 加)。
+    codes 按 Cost Code 升序；预算合计优先 source_budget_total，无来源总额时才显示非重叠范围检查和。
     """
     codes: list = []
     for code in sorted((code_amounts or {}).keys()):
@@ -268,8 +279,8 @@ def build_cost_snapshot(
             row["pending_override"] = _f(a.get("override"))
         codes.append(row)
     budget_leaves = _apply_current_financial_contract(codes)
-    totals = _snapshot_totals(codes, budget_leaves)
-    return {
+    totals = _snapshot_totals(codes, budget_leaves, source_budget_total)
+    snapshot = {
         "schema": SNAPSHOT_SCHEMA,
         "project_id": str(project_id or ""),
         "project_name": str(project_name or ""),
@@ -280,34 +291,37 @@ def build_cost_snapshot(
         "codes": codes,
         "totals": totals,
     }
+    if source_budget_total is not None:
+        snapshot["source_budget_total"] = _f(source_budget_total)
+    return snapshot
 
 
 def upgrade_snapshot_in_place(snapshot: dict) -> dict:
-    """Normalize pre-v4 snapshots; preserve v4 history byte-for-byte.
+    """Normalize pre-v4 with its old rule; freeze v4/v5 history byte-for-byte.
 
     Schema 4 encoded the former forecast formula but did not distinguish a
     manual pending override from a derived value.  Recomputing it at read time
     would rewrite historical business evidence, so v4 remains frozen.  New
-    snapshots and newly patched budget comparisons use schema 5.
+    snapshots and newly patched budget comparisons use schema 7.
     """
     if not isinstance(snapshot, dict):
         return snapshot
     schema = int(snapshot.get("schema") or 0)
-    if schema == 4 or schema >= SNAPSHOT_SCHEMA:
+    if schema >= 4:
         return snapshot
     codes = list(snapshot.get("codes") or [])
     for c in codes:
         if schema < 3:
             _backfill_three_cols_legacy(c)
-    budget_leaves = _apply_current_financial_contract(codes)
+    budget_leaves = _apply_current_financial_contract(codes, source_preserved=False)
     snapshot["codes"] = codes
     snapshot["totals"] = _snapshot_totals(codes, budget_leaves)
-    snapshot["schema"] = SNAPSHOT_SCHEMA
+    snapshot["schema"] = 5  # Historical normalizer retains its former formula.
     snapshot["schema_upgraded_at_read"] = True
     return snapshot
 
 
-def patch_snapshot_budget(snapshot: dict, budget_amounts: dict) -> dict:
+def patch_snapshot_budget(snapshot: dict, budget_amounts: dict, *, source_budget_total=None) -> dict:
     """成本后评估「独立选预算版本」(全量上云批 2026-06-17): 用所选预算版本的逐码预算替换快照里
     定格的预算。已发生保持拍照时金额；各标准层级待发生/动态成本和一级超支/结余按所选预算重新计算。
     返回新 dict(不改原快照)。
@@ -334,12 +348,16 @@ def patch_snapshot_budget(snapshot: dict, budget_amounts: dict) -> dict:
         # v4 did not identify which pending value was manually entered.  Do
         # not reinterpret a historical formula as an override when producing
         # a new-budget comparison.
-        if source_schema < SNAPSHOT_SCHEMA:
+        if source_schema < 5:
             c.pop("pending_override", None)
         codes_out.append(c)
     budget_leaves = _apply_current_financial_contract(codes_out)
     snap["codes"] = codes_out
-    snap["totals"] = _snapshot_totals(codes_out, budget_leaves)
+    snap["totals"] = _snapshot_totals(codes_out, budget_leaves, source_budget_total)
+    if source_budget_total is None:
+        snap.pop("source_budget_total", None)
+    else:
+        snap["source_budget_total"] = _f(source_budget_total)
     snap["schema"] = SNAPSHOT_SCHEMA
     snap.pop("schema_upgraded_at_read", None)
     return snap

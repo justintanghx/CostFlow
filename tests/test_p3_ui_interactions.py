@@ -117,9 +117,13 @@ def test_freeze_button_routing_by_view(main_window):
 
 
 # ── #16a 指标分析「筛选范围」按钮(默认全部, 可缩) ────────────────────────
-def test_metrics_scope_button_visibility_and_text(main_window):
+def test_metrics_scope_button_visibility_and_text(main_window, request):
+    from costflow.services.i18n import current_language, set_language
     from costflow.views.grid_columns import ViewMode
 
+    previous = current_language()
+    set_language("zh")
+    request.addfinalizer(lambda: set_language(previous))
     win = main_window
     assert win._v2_metrics_scope_pids is None  # 默认全部
     # 非指标视图 → 按钮隐藏。

@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from costflow.project_map import (
     Project,
@@ -245,6 +246,15 @@ class ProjectFamilyCollapseTest(unittest.TestCase):
 
 
 class ProjectMapTest(unittest.TestCase):
+    def test_core_fuzzy_preserves_actual_score_and_does_not_claim_normalization(self):
+        project = Project("uuid-1", "12 Cedar Street", door_number="12", is_parent=True)
+        index = ProjectIndex([project])
+        with patch.object(index, "_fuzzy_lookup", return_value=([project], 84.0)):
+            match = index.resolve_one("12 Ceder St")
+            resolution = ProjectResolver(index).resolve_token("12 Ceder St")
+        self.assertEqual((match.method, match.score), ("fuzzy", 0.84))
+        self.assertEqual((resolution.method, resolution.score, resolution.state), ("fuzzy", 0.84, "suggested"))
+
     def test_normalize_address_core_compacts_to_door_street_suffix(self):
         self.assertEqual(normalize_address_core("2 Lowery Drive, Atherton CA 94027"), "2 lowery dr")
         self.assertEqual(normalize_address_core("2 Lowery Dr. Unit B"), "2 lowery dr")

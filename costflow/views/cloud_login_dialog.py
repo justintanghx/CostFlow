@@ -370,7 +370,18 @@ class LoginForm(QWidget):
         self.setStyleSheet(_GATE_QSS)
         self.setMinimumWidth(360)
         self.setMaximumWidth(460)
+        from costflow.services.ui_language_preferences import apply_saved_language
+
+        try:
+            apply_saved_language(getattr(client, "db", None))
+        except Exception as error:
+            log_exception(error, context="login.language_preferences")
         self._build_ui()
+        from costflow.services.i18n import add_listener, remove_listener
+
+        self._language_listener = self.retranslate
+        add_listener(self._language_listener)
+        self.destroyed.connect(lambda *_: remove_listener(self._language_listener))
 
     def _pill(self, icon: str, placeholder: str, *, password: bool = False):
         frame = QFrame(self)
@@ -410,10 +421,14 @@ class LoginForm(QWidget):
                 header.addWidget(logo)
         except Exception:
             pass
-        brand = QLabel("CostFlow_X", self)
+        brand = QLabel("CostFlow X", self)
         brand.setObjectName("Brand")
         header.addWidget(brand)
         header.addStretch(1)
+        self.btn_language = QPushButton("中文 / EN", self)
+        self.btn_language.setAutoDefault(False)
+        self.btn_language.clicked.connect(self._toggle_language)
+        header.addWidget(self.btn_language)
         outer.addLayout(header)
 
         from costflow.views.login_update_panel import (
@@ -461,6 +476,39 @@ class LoginForm(QWidget):
         self._update_login_availability()
 
         self._prefill_remembered()
+
+    def _toggle_language(self):
+        from costflow.services.i18n import current_language
+        from costflow.services.ui_language_preferences import save_language
+
+        language = "zh" if current_language() == "en" else "en"
+        try:
+            save_language(getattr(self._client, "db", None), language)
+        except Exception as error:
+            self._error(_ui_error_message("common.error", error, context="login.save_language"))
+
+    def retranslate(self):
+        from costflow.views.login_update_panel import installed_application_version
+
+        self.btn_language.setToolTip(_ui_t("common.lang_toggle_tip"))
+        for widget, key in ((self.lbl_heading, "ui.chrome.log_in"), (self.lbl_sub, "login.welcome.subtitle"),
+                (self.lbl_login_progress, "login.progress.authenticating"),
+                (self.chk_remember, "login.remember_username"), (self.chk_remember_pw, "login.remember_password"),
+                (self.btn_forgot, "login.forgot_password"), (self.btn_login, "login.submit"),
+                (self.btn_lark, "login.lark.submit")):
+            widget.setText(_ui_t(key))
+        self.lbl_version.setText(_ui_t("login.current_version").format(version=installed_application_version()))
+        self.edt_username.setPlaceholderText(_ui_t("dlg.account_requests.col_username"))
+        self.edt_password.setPlaceholderText(_ui_t("login.password.placeholder"))
+        for button in self.findChildren(QPushButton, "password_visibility"):
+            button.setText(_ui_t("login.hide_password" if button.isChecked() else "login.show_password"))
+        self.update_panel.retranslate()
+        if getattr(self, "_login_failure_reason", ""):
+            if self._login_failure_reason == "client_version_unsupported":
+                self._error(_ui_t("login.update.server_required"))
+            else:
+                self._login_failure_base = _login_failure_message(self._login_failure_reason, self._login_failure_diagnostic)
+                self._refresh_login_failure()
 
     def _prefill_remembered(self) -> None:
         """Pre-fill the username when a prior online login was remembered.
@@ -539,6 +587,19 @@ class LoginForm(QWidget):
         self.btn_login.clicked.connect(self._on_login)
         v.addWidget(self.btn_login)
 
+        from costflow.views.lark_login_dialog import LarkPermissionsPendingDialog
+
+        self._lark_pending_dialog_type = LarkPermissionsPendingDialog
+
+        self.btn_lark = QPushButton(_ui_t("login.lark.submit"), page)
+        try:
+            lark_enabled = self._client._setting("cloud.lark_login_enabled") in (None, "1")
+        except (AttributeError, TypeError):
+            lark_enabled = False
+        self.btn_lark.setVisible(lark_enabled)
+        self.btn_lark.clicked.connect(self._on_lark_login)
+        v.addWidget(self.btn_lark)
+
         # Compatibility-only widget.  Full-cloud production never exposes it.
         self.btn_offline = QPushButton("", page)
         self.btn_offline.setObjectName("Forgot")
@@ -566,12 +627,49 @@ class LoginForm(QWidget):
         self.lbl_login_progress.setVisible(active)
         self.login_progress.setVisible(active)
         if active:
+            self._login_failure_reason = ""
             self.lbl_error.setVisible(False)
         self.adjustSize()
 
     def _update_login_availability(self, *_args) -> None:
         self.btn_login.setEnabled(not self._login_busy and self.update_panel.login_allowed
                                   and time.monotonic() >= self._login_retry_deadline)
+        self.btn_lark.setEnabled(self.btn_login.isEnabled())
+
+    def _on_lark_login(self) -> None:
+        if self._login_worker is not None or not self.btn_lark.isEnabled() or not self.btn_lark.isVisible():
+            return
+        from costflow.workers.lark_login import LarkLoginWorker
+
+        self._submit_after_worker_finished = False
+        self._lark_pending_receipt = None
+        self._set_login_busy(True)
+        worker = LarkLoginWorker(self._client, parent=self)
+        self._login_worker = worker
+        worker.browser_requested.connect(lambda url, worker=worker: self._open_lark_browser(worker, url))
+        worker.ready.connect(lambda result, worker=worker: self._lark_login_ready(worker, result))
+        worker.failed.connect(lambda code, diagnostic, worker=worker: self._login_failed(worker, code, diagnostic))
+        worker.finished.connect(lambda worker=worker: self._login_worker_finished(worker))
+        worker.start()
+
+    def _open_lark_browser(self, worker, url: str) -> None:
+        if worker is not self._login_worker:
+            return
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+
+        if not QDesktopServices.openUrl(QUrl(url)):
+            worker.cancel_attempt()
+            self._login_failed(worker, "lark_login_failed", "")
+
+    def _lark_login_ready(self, worker, result: dict) -> None:
+        if worker is not self._login_worker:
+            return
+        worker._receipt = None
+        if result.get("permissions_pending") is True:
+            self._lark_pending_receipt = result["receipt"]
+        else:
+            self._login_ready(worker, result, "")
 
     def _refresh_login_failure(self):
         message = self._login_failure_base
@@ -669,6 +767,7 @@ class LoginForm(QWidget):
             return
         self._submit_after_worker_finished = False
         self._set_login_busy(False)
+        self._login_failure_reason, self._login_failure_diagnostic = reason_code, diagnostics_id
         if reason_code == "client_version_unsupported":
             self.update_panel.require_update()
             self._error(_ui_t("login.update.server_required"))
@@ -696,11 +795,24 @@ class LoginForm(QWidget):
         except RuntimeError:
             pass
         self._set_login_busy(False)
+        pending = getattr(self, "_lark_pending_receipt", None)
+        if pending is not None:
+            self._lark_pending_receipt = None
+            worker.complete_attempt()
+            self._lark_pending_dialog_type(getattr(self._client, "db", None), pending, self).exec()
         if should_submit:
             self.submitted.emit()
 
     def cancel_login(self) -> None:
         self._login_retry_timer.stop()
+        pending = getattr(self, "_lark_pending_receipt", None)
+        if pending is not None:
+            self._lark_pending_receipt = None
+            import threading
+
+            from costflow.workers.lark_login import revoke_lark_receipt
+
+            threading.Thread(target=revoke_lark_receipt, args=(getattr(self._client, "db", None), pending), daemon=True).start()
         _cancel_login_worker(self)
         self.update_panel.cancel()
         self._set_login_busy(False)

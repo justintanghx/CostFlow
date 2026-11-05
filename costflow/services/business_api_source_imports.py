@@ -136,10 +136,22 @@ class BusinessApiSourceImportLifecycle:
         *,
         invalidate_caches,
         clear_pending_identity=lambda: None,
+        capture=None,
     ) -> None:
         self._worker = worker
         self._invalidate_caches = invalidate_caches
         self._clear_pending_identity = clear_pending_identity
+        self._capture = capture
+
+    def _finish_capture(self, status="", *, uncertain=False):
+        if self._capture is not None:
+            try:
+                if uncertain:
+                    self._capture.stop_heartbeat()
+                else:
+                    self._capture.close(status)
+            except Exception:
+                self._capture.stop_heartbeat()
 
     def preview(self, *, progress=None) -> dict[str, Any]:
         try:
@@ -151,8 +163,11 @@ class BusinessApiSourceImportLifecycle:
                 if response.get("business_changed") is not False:
                     self._invalidate_caches()
                 self._clear_pending_identity()
+                self._finish_capture()
             return response
         except Exception as exc:
+            self._finish_capture("cancelled" if isinstance(exc, ImportCancelled) else "failed",
+                                 uncertain=bool(getattr(exc, "retryable", False)))
             if not isinstance(exc, ImportCancelled) and not bool(
                 getattr(exc, "retryable", False)
             ):
@@ -164,9 +179,12 @@ class BusinessApiSourceImportLifecycle:
         *,
         ramp_resolutions: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        response = dict(
-            self._worker.confirm(ramp_resolutions=ramp_resolutions)
-        )
+        try:
+            response = dict(self._worker.confirm(ramp_resolutions=ramp_resolutions))
+        except Exception as exc:
+            self._finish_capture("cancelled" if isinstance(exc, ImportCancelled) else "failed",
+                                 uncertain=bool(getattr(exc, "retryable", False)))
+            raise
         if (
             str(response.get("status") or "").strip().casefold()
             == "succeeded"
@@ -179,10 +197,12 @@ class BusinessApiSourceImportLifecycle:
             if response.get("business_changed") is not False:
                 self._invalidate_caches()
             self._clear_pending_identity()
+            self._finish_capture()
         return response
 
     def cancel_preview(self) -> dict[str, Any]:
         response = self._worker.cancel_preview()
+        self._finish_capture("cancelled")
         self._clear_pending_identity()
         return response
 
@@ -203,6 +223,17 @@ class BusinessApiFlowSourceImportAdapter:
         if not self._org_id:
             raise ValueError("business API source import requires an explicit org_id")
         self._pending_import_identities: dict[str, str] = {}
+
+    def begin_capture(self, *, source_key, download_root):
+        from costflow.paths import downloads_dir
+
+        from .source_refresh import AutomaticSourceCapture
+
+        if self._cloud is None or not self._cloud.session_id():
+            raise BusinessApiUnavailable("automatic collection requires an active session")
+        client = build_business_api_client_from_cloud(self._db, self._cloud)
+        return AutomaticSourceCapture(client, source_key=source_key,
+            session_id=str(self._cloud.session_id()), download_root=downloads_dir(download_root)).start()
 
     def import_file(
         self,
@@ -239,6 +270,7 @@ class BusinessApiFlowSourceImportAdapter:
         source_detail: str = "",
         import_mode: str = "incremental",
         form_key: str = "",
+        capture=None,
     ) -> BusinessApiSourceImportLifecycle:
         """Create an explicit preview/confirm/cancel lifecycle for one source file."""
         clean_source_key = str(source_key or "").strip()
@@ -252,6 +284,10 @@ class BusinessApiFlowSourceImportAdapter:
         actor_session_id = str(self._cloud.session_id() or "").strip()
         if not actor_session_id:
             raise BusinessApiUnavailable("business api import requires an active cloud session")
+        if capture is not None:
+            capture.verify_file(file_path)
+            if capture.source_key != clean_source_key or capture.session_id != actor_session_id:
+                raise ValueError("collection session or source changed")
         from costflow import __version__
 
         if clean_source_key == SOURCE_RAMP:
@@ -277,13 +313,16 @@ class BusinessApiFlowSourceImportAdapter:
             snapshot_mode=snapshot_mode,
             identity_version=identity_version,
         )
-        base_revision = self._source_base_revision(clean_source_key)
+        base_revision = (capture.info["base_revision"] if capture is not None
+                         else self._source_base_revision(clean_source_key))
         identity_slot = self._identity_slot(
             import_type=import_type,
             file_path=file_path,
             import_mode=normalized_import_mode,
             form_key=normalized_form_key,
         )
+        if capture is not None:
+            identity_slot += "." + capture.info["run_id"]
         pending = self._load_pending_identity(identity_slot)
         pending_key = str(pending.get("idempotency_key") or "").strip()
         request_revision = int(pending.get("base_revision", base_revision))
@@ -292,13 +331,17 @@ class BusinessApiFlowSourceImportAdapter:
             file_path=str(file_path),
             org_id=self._org_id,
             actor_session_id=actor_session_id,
-            idempotency_key=pending_key or f"{import_type}-{uuid.uuid4().hex}",
+            idempotency_key=(capture.info["commit_idempotency_key"] if capture is not None
+                             else pending_key or f"{import_type}-{uuid.uuid4().hex}"),
             base_revision=request_revision,
             client_version=str(__version__),
             import_mode=normalized_import_mode,
             form_key=normalized_form_key,
             snapshot_mode=normalized_snapshot_mode,
             identity_version=normalized_identity_version,
+            capture=capture,
+            lark_import_intent="manual_file" if capture is None and clean_source_key in {
+                "speed_lark", "payment_lark"} else "",
         )
         operation_timeout = (
             SOURCE_IMPORT_CONFIRM_TIMEOUT_SECONDS
@@ -311,7 +354,7 @@ class BusinessApiFlowSourceImportAdapter:
             timeout_seconds=operation_timeout,
             confirm_timeout_seconds=operation_timeout,
         )
-        use_delta = clean_source_key != SOURCE_RAMP and (
+        use_delta = capture is not None or clean_source_key != SOURCE_RAMP and (
             not pending_key or pending.get("protocol") == "source.delta.v1")
         if not pending_key:
             self._save_pending_identity(
@@ -327,12 +370,15 @@ class BusinessApiFlowSourceImportAdapter:
 
             raw_worker = SourceDeltaWorker(raw_client, request, source_key=clean_source_key,
                                           resume_existing=bool(pending_key))
+        elif clean_source_key in {"speed_lark", "payment_lark"}:
+            raw_worker = RawFileImportWorker(raw_client, request, resume_existing=True, resume_only=True)
         else:
             raw_worker = RawFileImportWorker(raw_client, request, resume_existing=bool(pending_key))
         return BusinessApiSourceImportLifecycle(
             raw_worker,
             invalidate_caches=self._invalidate_caches,
             clear_pending_identity=lambda: self._clear_pending_identity(identity_slot),
+            capture=capture,
         )
 
     def _identity_slot(
@@ -404,6 +450,17 @@ class BusinessApiFileImportAdapter:
         if not self._org_id:
             raise ValueError("business API file import requires an explicit org_id")
         self._pending_import_identities: dict[str, str] = {}
+
+    def project_directory_review_client(self):
+        client = build_business_api_client_from_cloud(self._db, self._cloud)
+        if not client.is_available():
+            raise BusinessApiUnavailable("business API is unavailable")
+        return client
+
+    def begin_project_directory_review(self, *, client, origin_run_id: str, entries: list[dict]):
+        return BusinessApiProjectDirectoryReview(
+            self._db, client, origin_run_id=origin_run_id, entries=entries,
+        )
 
     def import_file(
         self,
@@ -514,3 +571,66 @@ class BusinessApiFileImportAdapter:
             invalidate_all_read_model_caches(self._db)
         except Exception as exc:
             print(f"business api file-import cache invalidate warning: {exc}")
+
+
+class BusinessApiProjectDirectoryReview:
+    """Use the original durable import lifecycle for explicit directory decisions."""
+
+    def __init__(self, db, client, *, origin_run_id: str, entries: list[dict]):
+        import threading
+
+        self._db, self._client = db, client
+        self._origin = str(origin_run_id)
+        self._entries = json.loads(json.dumps(entries))
+        binding = json.dumps([self._origin, self._entries, client._actor_session()],
+                             sort_keys=True, ensure_ascii=True)
+        self._slot = "imports.project_directory_review." + hashlib.sha256(binding.encode()).hexdigest()
+        self._fallback = {}
+        pending = _load_pending_identity(db, self._fallback, self._slot)
+        self._request_id = str(pending.get("request_id") or uuid.uuid4())
+        # No preview token or account secret is stored in desktop settings.
+        _save_pending_identity(db, self._fallback, self._slot, {"request_id": self._request_id})
+        self._cancelled = threading.Event()
+        self._preview = {}
+
+    def request_cancel(self) -> None:
+        self._cancelled.set()
+
+    def preview(self, *, progress=None) -> dict:
+        if self._cancelled.is_set():
+            raise ImportCancelled("project review cancelled")
+        response = self._client.preview_project_directory_review(
+            self._origin, request_id=self._request_id, entries=self._entries)
+        self._preview = dict(response)
+        if response.get("status") == "succeeded":
+            _clear_pending_identity(self._db, self._fallback, self._slot)
+        elif (response.get("status") != "awaiting_confirmation"
+              or not response.get("run_id") or not response.get("preview_token")
+              or type(response.get("base_revision")) is not int):
+            raise BusinessApiError("invalid project review preview")
+        return response
+
+    def confirm(self, *, ramp_resolutions=None) -> dict:
+        if ramp_resolutions:
+            raise ValueError("project review does not accept flow resolutions")
+        if self._cancelled.is_set():
+            return self.cancel_preview()
+        response = self._client.confirm_project_directory_review(
+            self._preview["run_id"], preview_token=self._preview["preview_token"],
+            base_revision=self._preview["base_revision"])
+        if response.get("status") != "succeeded":
+            raise BusinessApiError("project review result is not confirmed; reopen to check its result")
+        _clear_pending_identity(self._db, self._fallback, self._slot)
+        return response
+
+    def cancel_preview(self) -> dict:
+        if not self._preview or self._preview.get("status") == "succeeded":
+            return dict(self._preview or {"status": "cancelled"})
+        response = self._client.cancel_project_directory_review(
+            self._preview["run_id"], request_id=self._request_id,
+            base_revision=self._preview["base_revision"])
+        if response.get("status") != "cancelled":
+            raise BusinessApiError("project review cancellation is unverified")
+        _clear_pending_identity(self._db, self._fallback, self._slot)
+        return response
+

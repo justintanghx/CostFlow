@@ -75,7 +75,10 @@ param(
     [string]$BusinessScenarioEvidence = "",
     [string]$BusinessGateEvidence = "",
     [string]$ReleaseWorkspace = "",
+    [string]$ReadmeReviewCommit = "",
+    [string]$ReadmeReviewResolution = "",
     [string]$DeltaBaselineNupkgPath = "",
+    [string]$PreviousVersion = "",
     [string]$PreviousFeedPath = "",
     [string]$FullGateEvidence = "",
     [string]$BusinessTerminalEvidence = "",
@@ -105,6 +108,9 @@ param(
     [string]$SignerThumbprint = "",
     [string]$CaCerPath = "C:\CostFlowSigningCerts\costflow_ca.cer",
     [string]$CosPrefix = "costflow/velopack",
+    [ValidateSet("full", "standard-names")]
+    [string]$ValidationScope = "full",
+
     [switch]$ProductOwnerGateWaiver,
     [switch]$ControlledProductRecovery,
     [switch]$ControlledDeltaRecovery,
@@ -121,7 +127,14 @@ Set-Location $repoRoot
 # Documentation runs in its own worktree after publication; never alter signed
 # bytes or the frozen source candidate to update a homepage version.
 if ($ReleasePhase -eq "Documentation") {
-    python scripts\publish_release_readme.py --apply --expected-version $Version
+    $readmeArguments = @("--apply", "--expected-version", $Version)
+    if ($ReadmeReviewCommit -or $ReadmeReviewResolution) {
+        if (-not $ReadmeReviewCommit -or -not $ReadmeReviewResolution) {
+            throw "README review commit and reviewed resolution must be supplied together"
+        }
+        $readmeArguments += @("--review-commit", $ReadmeReviewCommit, "--review-resolution", $ReadmeReviewResolution)
+    }
+    python scripts\publish_release_readme.py @readmeArguments
     if ($LASTEXITCODE -ne 0) { throw "published README publication failed" }
     return
 }
@@ -271,6 +284,23 @@ function Invoke-ProductRecoveryBuild {
     }
     if (-not $ProductOwnerGateWaiver) {
         $gate = Get-Content -LiteralPath $FullGateEvidence -Raw | ConvertFrom-Json
+        $actualScope = if ($gate.validation_scope) { [string]$gate.validation_scope } else { "full" }
+        if ($actualScope -ne $ValidationScope) { throw "Gate scope does not match explicit Build scope" }
+        if ($ValidationScope -eq "standard-names") {
+            $expectedScopeHash = (& python scripts/phase7s_pytest_lanes.py --scope-definition-hash).Trim()
+            if ($LASTEXITCODE -ne 0 -or $gate.scope_definition_sha256 -ne $expectedScopeHash) {
+                throw "standard-name scope definition mismatch"
+            }
+            $selectionPath = [string]$gate.scope_selection.path
+            if (-not (Test-Path -LiteralPath $selectionPath -PathType Leaf) -or
+                (Get-Sha256 $selectionPath).ToLower() -ne ([string]$gate.scope_selection.sha256).ToLower()) {
+                throw "standard-name scope selection is missing or changed"
+            }
+            $selection = Get-Content -LiteralPath $selectionPath -Raw | ConvertFrom-Json
+            if ($selection.scope -ne "standard-names" -or $selection.definition_sha256 -ne $expectedScopeHash) {
+                throw "standard-name selection authority mismatch"
+            }
+        }
         $gatingSections = @($gate.sections | Where-Object { $_.gating -eq $true })
         if (
             $gate.schema -ne "costflow.quality_gate.v2" -or
@@ -305,6 +335,16 @@ function Invoke-ProductRecoveryBuild {
             throw "retained quality Gate PostgreSQL summary is missing or changed"
         }
         $pytestSummary = Get-Content -LiteralPath $pytestSummaryPath -Raw | ConvertFrom-Json
+        if ($ValidationScope -eq "standard-names") {
+            $buildEnvironmentHash = (& python scripts/phase7s_pytest_lanes.py --environment-hash).Trim()
+            if ($LASTEXITCODE -ne 0 -or $pytestSummary.environment_sha256 -ne $buildEnvironmentHash -or
+                $pytestSummary.validation_scope -ne "standard-names" -or
+                $pytestSummary.scope_definition_sha256 -ne $expectedScopeHash -or
+                $pytestSummary.scope_selection_sha256 -ne $gate.scope_selection.sha256 -or
+                (@($pytestSummary.selected) -join ",") -ne "a,b,c") {
+                throw "standard-name lane receipt does not bind the complete approved selection"
+            }
+        }
         $laneC = @($pytestSummary.lanes | Where-Object { $_.lane -eq "C" })
         if (
             $pytestSummary.postgres_binding_mode -ne "explicit_dsn" -or
@@ -368,9 +408,9 @@ function Invoke-ProductRecoveryBuild {
     }
     $previousFeedSha256 = Get-Sha256 $previousFeed
     $baseline = [System.IO.Path]::GetFullPath($DeltaBaselineNupkgPath)
-    $releaseVersions = @(python -c "from scripts.release_226_feed import RELEASE_VERSION, PREVIOUS_VERSION; print(RELEASE_VERSION); print(PREVIOUS_VERSION)")
+    $releaseVersions = @(python -c "import sys; from costflow import __version__; from scripts.release_226_feed import PREVIOUS_VERSION; print(__version__); print(sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else PREVIOUS_VERSION)" $PreviousVersion)
     if ($LASTEXITCODE -ne 0 -or $releaseVersions.Count -ne 2 -or $Version -ne [string]$releaseVersions[0]) {
-        throw "release version must match the current release tooling"
+        throw "release version must match the committed application version"
     }
     $baselineVersion = $releaseVersions[1]
     if ([version]$baselineVersion -ge $requestedReleaseVersion) {
@@ -387,7 +427,8 @@ function Invoke-ProductRecoveryBuild {
     }
 
     python scripts\release_226_feed.py --validate-baseline-only `
-        --previous-feed $previousFeed --baseline-full-nupkg $baselineCopy
+        --previous-feed $previousFeed --baseline-full-nupkg $baselineCopy `
+        --release-version $Version --previous-version $baselineVersion
     if ($LASTEXITCODE -ne 0) { throw "release baseline preflight failed rc=$LASTEXITCODE" }
 
     Step "1/4" "Build immutable desktop bytes"
@@ -416,8 +457,8 @@ function Invoke-ProductRecoveryBuild {
     python scripts\release_226_feed.py `
         --previous-feed $previousFeed --generated-feed $feedPath `
         --baseline-full-nupkg $baselineCopy --full-nupkg $fullNupkg `
-        --delta-nupkg $deltaNupkg
-    if ($LASTEXITCODE -ne 0) { throw "2.4.6 immutable feed preparation failed rc=$LASTEXITCODE" }
+        --delta-nupkg $deltaNupkg --release-version $Version --previous-version $baselineVersion
+    if ($LASTEXITCODE -ne 0) { throw "immutable feed preparation failed rc=$LASTEXITCODE" }
     $fullNupkg = Join-Path $releaseDir.FullName $fullContentName
     $deltaNupkg = Join-Path $releaseDir.FullName $deltaContentName
     foreach ($asset in @($fullNupkg, $deltaNupkg, $feedPath)) {
@@ -533,7 +574,9 @@ function Invoke-ProductRecoveryBuild {
             }
         } else {
             [ordered]@{
-                status = "passed"
+                status = if ($ValidationScope -eq "full") { "passed" } else { "passed_standard_name_scope" }
+                validation_scope = $ValidationScope
+                whole_product_qualified = ($ValidationScope -eq "full")
                 path = [System.IO.Path]::GetFullPath($FullGateEvidence)
                 sha256 = Get-Sha256 $FullGateEvidence
             }

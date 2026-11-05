@@ -271,6 +271,7 @@ class CloudNavAuthorityTest(unittest.TestCase):
             revision=revision,
             state=state,
             total_count=total_count,
+            presentation={"metadata": {"project_ids": ["P1", "P2"]}},
             scope=SimpleNamespace(
                 view_key="project_info",
                 project_id=project_id,
@@ -283,7 +284,8 @@ class CloudNavAuthorityTest(unittest.TestCase):
         first = GridRow(row_id="P1", record_id=-1, level=0)
         first.raw_cells.update(
             {
-                "project_info_project_id": "P1",
+                "project_uid": "P1",
+                "project_info_project_id": "BUSINESS-101",
                 "project_info_project_name": "Project One",
                 "project_info_project_type": "SFH",
                 "project_info_cost_owner": "Owner A",
@@ -292,7 +294,8 @@ class CloudNavAuthorityTest(unittest.TestCase):
         second = GridRow(row_id="P2", record_id=-1, level=0)
         second.raw_cells.update(
             {
-                "project_info_project_id": "P2",
+                "project_uid": "P2",
+                "project_info_project_id": "BUSINESS-202",
                 "project_info_project_name": "Project Two",
                 "project_info_project_type": "ADU",
                 "project_info_cost_owner": "Owner B",

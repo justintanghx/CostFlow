@@ -76,6 +76,10 @@ async def compare_source_inventory(cur, body, *, org_id):
     identity = {"protocol": body.protocol, "org_id": org_id, "source_key": body.source_key,
                 "base_revision": revision, "import_mode": body.import_mode,
                 "items": [[key, incoming[key]] for key in keys]}
+    if body.capture is not None:
+        identity["capture"] = body.capture.model_dump()
+    if body.lark_import_intent is not None:
+        identity["lark_import_intent"] = body.lark_import_intent
     return SourceInventoryResponse(source_key=body.source_key, base_revision=revision,
         inventory_hash=canonical_content_hash(identity), upload_record_keys=sorted(set(keys) - matched),
         removed_record_keys=removed, unchanged_count=len(matched), preview_supported=body.source_key != "ramp")

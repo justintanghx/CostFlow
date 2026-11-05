@@ -743,4 +743,6 @@ def _first_text(row: Mapping[str, object], keys: Iterable[str]) -> str:
 
 
 def _clean(value: object) -> str:
-    return "" if value is None else str(value).strip()
+    from costflow.project_map import _name_text
+
+    return _name_text(value)

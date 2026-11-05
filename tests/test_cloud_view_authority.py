@@ -115,6 +115,11 @@ def _business_scopes(runtime):
     return [scope for scope in runtime.scopes if scope.view_key != "source_metadata"]
 
 
+def _assert_exact_recalc_flow_loads(runtime, scope):
+    flow_loads = [request for request in runtime.scopes if request.view_key == "flow"]
+    assert flow_loads == [scope, scope], f"flow_loads={flow_loads!r}"
+
+
 class _Runtime:
     def __init__(self, envelopes: dict[str, _Envelope]) -> None:
         self.envelopes = envelopes
@@ -1095,10 +1100,11 @@ def test_budget_source_mismatch_is_preserved_and_localized_for_the_ui() -> None:
     try:
         set_language("zh")
         assert "源表总计 1,000.00" in _budget_allocation_warning_message(display)
-        assert "明细合计 1,200.00" in _budget_allocation_warning_message(display)
+        assert "明细检查值 1,200.00" in _budget_allocation_warning_message(display)
         set_language("en")
         assert "source total 1,000.00" in _budget_allocation_warning_message(display)
-        assert "detail-row total 1,200.00" in _budget_allocation_warning_message(display)
+        assert "detail check 1,200.00" in _budget_allocation_warning_message(display)
+        assert "parent and child values remain unchanged without balancing" in _budget_allocation_warning_message(display)
     finally:
         set_language(previous)
 
@@ -1635,7 +1641,13 @@ def test_cost_code_footer_prefers_numeric_own_fact_over_x_slash_y_display() -> N
 def test_cloud_header_filter_binds_cards_to_filtered_rows_and_keeps_fixed_scope_summary(
     loaded_window,
     qapp,
+    request,
 ) -> None:
+    from costflow.services import i18n
+
+    test_language_before = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(test_language_before))
+    i18n.set_language("zh")
     window = loaded_window
     scope = _Scope("acct", "org", "project", "cost_summary")
     financial_contract = _financial_contract(
@@ -5453,6 +5465,44 @@ def _wait_until(qapp, predicate, timeout: float = 3.0) -> bool:
     return bool(predicate())
 
 
+@pytest.mark.parametrize("view_key", ["flow", "supplier", "project_info"])
+def test_authoritative_view_updates_initial_footer_without_claiming_source_refresh(
+    loaded_window, qapp, view_key,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", view_key)
+    runtime = _BlockingSnapshotRuntime({view_key: _envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project",), scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode(view_key)
+    window.__dict__.pop("_v2_refresh_overall_ui_state", None)
+    window.lbl_excel_status.setText(t("status.cloud.not_refreshed"))
+    try:
+        assert window._v2_request_authoritative_view()
+        assert runtime.snapshot_started.wait(1.0)
+        assert window.lbl_excel_status.text() == t("status.cloud.loading_snapshot")
+    finally:
+        runtime.release_snapshot.set()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None, timeout=8.0)
+    assert window.lbl_excel_status.text() == t("status.cloud.current_view_verified")
+    assert not runtime.mutations and not runtime.jobs
+
+    # A stale prior generation must not overwrite the currently visible status.
+    generation = window._v2_cloud_authority_state.current_generation(scope)
+    window._v2_on_authoritative_view_failed(generation - 1, scope, RuntimeError("retired"))
+    assert window.lbl_excel_status.text() == t("status.cloud.current_view_verified")
+    window._v2_publish_cloud_candidate_error(ViewMode(view_key), "candidate rejected")
+    assert window.lbl_excel_status.text() == t("status.cloud.data_unavailable_generic")
+
+    # Preserve an actual source-refresh failure; view readiness is not source success.
+    window._v2_refresh_overall_ui_state = {"kind": "failed"}
+    window.lbl_excel_status.setText(t("refresh.sources.failed"))
+    window._v2_publish_cloud_empty_state(ViewMode(view_key), "waiting", tone="loading")
+    assert window.lbl_excel_status.text() == t("refresh.sources.failed")
+
+
 def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_window, qapp) -> None:
     window = loaded_window
     window._v2_flow_group_by_cost_code = False
@@ -5569,9 +5619,288 @@ def test_returning_to_verified_scope_keeps_its_rows_during_manifest_revalidation
     )
 
 
-def test_real_view_switch_entry_routes_all_modes_without_local_presenter(
-    loaded_window, qapp, monkeypatch
+@pytest.mark.parametrize("uid,number", [
+    ("supplier-internal", "VEN-1074"), ("supplier-auto-internal", ""), ("", ""),
+])
+def test_supplier_cloud_number_display_preserves_raw_uid_and_mutation_binding(
+    loaded_window, monkeypatch, uid, number
 ) -> None:
+    values = {"vendor_id": uid, "vendor_number": number, "supplier_name": "Supplier",
+              "split_amount": 123.45, "vendor_scope_of_work": "Retained scope"}
+    binding = {"vendor_id": {"entity_type": "vendor_master", "entity_id": uid,
+                              "field_key": "vendor_number"}}
+    item = _row("supplier-row", entity_type="vendor_master", entity_id=uid or "unmatched",
+                values=values, editable_fields=("vendor_id",) if uid else (),
+                field_mutations=binding if uid else {})
+    before = copy.deepcopy(item)
+    rows, _flat, metadata = loaded_window._v2_cloud_grid_rows_with_metadata(
+        SimpleNamespace(rows=[item], presentation={}, payload={}, revision="vendors-r1"),
+        ViewMode.SUPPLIER,
+    )
+    assert rows[0].cells["vendor_id"] == number
+    assert rows[0].raw_cells["vendor_id"] == uid
+    assert rows[0].raw_cells["vendor_number"] == number
+    assert rows[0].raw_cells["split_amount"] == 123.45
+    assert rows[0].raw_cells["vendor_scope_of_work"] == "Retained scope"
+    assert metadata["supplier-row"]["entity_id"] == (uid or "unmatched")
+    assert metadata["supplier-row"]["field_mutations"] == (binding if uid else {})
+    assert item == before
+    from costflow.views import excel_header_menu
+
+    choices = []
+
+    def menu(_key, _label, values, **_kwargs):
+        choices.extend(values)
+        return SimpleNamespace(position_at=lambda _point: None, exec=lambda: 0)
+
+    monkeypatch.setattr(excel_header_menu, "ExcelHeaderMenu", menu)
+    monkeypatch.setattr(loaded_window, "_v2_owner_base_rows", lambda _owner, _grid: rows)
+    monkeypatch.setattr(loaded_window, "_v2_require_complete_flow", lambda _callback: False)
+    loaded_window._v2_show_grid_header_menu("vendor_id", QPoint(0, 0))
+    assert choices == [number]
+
+
+@pytest.mark.parametrize("read_mode,read_project", [
+    ("supplier", "__org__"), ("flow", "__org__"), ("cost_code", "project"),
+])
+def test_supplier_read_with_pending_history_keeps_original_command_and_write_fence(
+    loaded_window, qapp, monkeypatch, read_mode, read_project,
+):
+    """An unresolved write must not suppress a verified read of unchanged identities."""
+    from costflow.services.pending_edit import pending_edit_request
+
+    window = loaded_window
+    project = _Scope("acct", "org", "__org__", "project_info")
+    supplier = _Scope("acct", "org", read_project, read_mode)
+    payload = _payload(project, rows=[_row("project-row", values={
+        "project_uid": "project", "project_info_project_id": "B001",
+        "project_info_project_name": "Project One", "legacy_project_uids": ["old-project"],
+        "owner_binding_hash": "a" * 64,
+    })], presentation={"metadata": {"project_ids": ["project"]}})
+    read_envelope = (_editable_cost_code_split_envelope(supplier) if read_mode == "cost_code"
+                     else _envelope(supplier, marker="supplier-table"))
+    runtime = _Runtime({
+        "project_info": _Envelope(_Manifest(project, "r1", _hash(payload), 7), payload),
+        read_mode: read_envelope,
+    })
+    runtime.get_edit_history = lambda **_kwargs: {"revision": 1, "undo": [], "redo": []}
+    window._v2_configure_cloud_runtime(
+        runtime, account_id="acct", org_id="org", project_id="__org__",
+        authorized_project_ids=("project",), scope_factory=_Scope, mutation_factory=MutationCommand,
+    )
+    window._nav_apply(None, "project_info")
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == project)
+    history = window._v2_undo_stack
+    history.request_refresh()
+    assert _wait_until(qapp, lambda: history.identity == history._scope() and history.worker is None)
+    command = MutationCommand(
+        operation="upsert", entity_type="cost_code_override", entity_id="project:01-01-0001:unincurred",
+        field_key="subject_unincurred_dynamic_cost", expected_revision="0", revision_scope="row",
+        payload={"project_id": "project", "cost_code": "01-01-0001", "cost_code_level": 3,
+                 "field_key": "unincurred", "new_value": "0"},
+        idempotency_key="synthetic-unresolved-original", client_mutation_id="synthetic-unresolved-original",
+    )
+    pending = pending_edit_request((command,))
+    history.store.claim(("org", "acct"), pending)
+    monkeypatch.setattr(history, "request_refresh", lambda: None)
+    before = history.store.path.read_bytes()
+    trace = []
+    follow = window._v2_follow_project_owner_scope
+
+    def observed_follow(mode):
+        result = follow(mode)
+        trace.append({"deferred": result,
+                      "waiting_history": bool(window.__dict__.get("_v2_cloud_project_owner_waiting_history")),
+                      "reason": (history.block_reason or {}).get("code"),
+                      "owner_context_matches": window._v2_cloud_project_owner_context == (
+                          window._v2_cloud_account_id, window._v2_cloud_org_id,
+                          window._v2_cloud_transport_epoch),
+                      "binding_changed": window.__dict__.get("_v2_cloud_active_owner_binding", "")
+                          != window._v2_cloud_project_owner_binding})
+        return result
+
+    monkeypatch.setattr(window, "_v2_follow_project_owner_scope", observed_follow)
+    from costflow.services.scoped_views import Scope
+
+    selection = Scope("project_id", read_project) if read_project != "__org__" else None
+    if selection is None:
+        window._nav_apply(None, read_mode)
+    else:
+        window._nav_apply_scoped(selection, read_mode)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == supplier, timeout=1.0), trace
+    visible = window._v2_dyn_grid.grid_model().rows()
+    if read_mode == "cost_code":
+        assert any(row.raw_cells.get("row_id") == "split-row-1"
+                   and row.raw_cells.get("split_amount") == 0 for row in visible)
+    else:
+        assert any(row.raw_cells.get("marker") == "supplier-table" for row in visible)
+    assert history.store.path.read_bytes() == before
+    assert history.store.read(("org", "acct")) == pending
+    assert history.blocks_new_edits()
+    assert window._v2_dyn_grid.grid_model()._business_read_only
+    assert window._v2_data_state_banner.text() == t("status.cloud.pending_write_readonly")
+    assert not window._v2_dispatch_authoritative_mutation(command)
+    unrelated = replace(command, entity_id="another-project:01-01-0002:unincurred",
+                        idempotency_key="unsent-independent", client_mutation_id="unsent-independent")
+    assert not window._v2_dispatch_authoritative_mutation(unrelated)
+    assert runtime.mutations == []
+    assert window.__dict__.get("_v2_cloud_active_owner_binding", "") != window._v2_cloud_project_owner_binding
+    # A real owner transition remains blocked; only unchanged identities may
+    # be read. No pending command or write binding is rebound to a new owner.
+    window._v2_cloud_project_id = "old-project"
+    original_scope = window._v2_cloud_scope_for_mode(ViewMode.SUPPLIER)
+    assert window._v2_follow_project_owner_scope(ViewMode.SUPPLIER)
+    assert window._v2_cloud_scope_for_mode(ViewMode.SUPPLIER) == original_scope
+    assert history.store.read(("org", "acct")) == pending
+    print("synthetic_owner_follow_trace", trace)
+
+
+@pytest.mark.parametrize("mismatch", ["account", "org", "epoch", "owner-context", "history", "no-pending"])
+def test_pending_owner_read_exception_requires_current_identity_and_context(mismatch):
+    from costflow.app.controllers.cloud_authority import _project_owner_history_pending
+
+    history = SimpleNamespace(identity=("org", "acct", 7), pending={"kind": "mutation_single"},
+                              block_reason={"code": "pending_request"})
+    window = SimpleNamespace(_v2_undo_stack=history, _v2_cloud_project_owner_history=history,
+                             _v2_cloud_project_owner_waiting_history=True,
+                             _v2_cloud_account_id="acct", _v2_cloud_org_id="org",
+                             _v2_cloud_transport_epoch=7,
+                             _v2_cloud_project_owner_context=("acct", "org", 7))
+    assert _project_owner_history_pending(window)
+    if mismatch in {"account", "org", "epoch"}:
+        field = {"account": "_v2_cloud_account_id", "org": "_v2_cloud_org_id",
+                 "epoch": "_v2_cloud_transport_epoch"}[mismatch]
+        setattr(window, field, 8 if mismatch == "epoch" else "other")
+    elif mismatch == "owner-context":
+        window._v2_cloud_project_owner_context = ("other", "org", 7)
+    elif mismatch == "history":
+        window._v2_cloud_project_owner_history = SimpleNamespace()
+    else:
+        history.pending = None
+    assert not _project_owner_history_pending(window)
+
+
+@pytest.mark.parametrize("deferred", ["normal", "history", "draft", "setup-error", "early-setup-error"])
+def test_supplier_navigation_replaces_project_info_table_with_supplier_columns(
+    loaded_window, qapp, monkeypatch, deferred
+) -> None:
+    """The real global navigation must switch the table as well as its title."""
+    window = loaded_window
+    fixture_script_dir = window.script_dir()
+    project = _Scope("acct", "org", "__org__", "project_info")
+    supplier = _Scope("acct", "org", "__org__", "supplier")
+    project_payload = _payload(project, rows=[_row("project-row", values={
+        "project_uid": "project", "project_info_project_id": "B001",
+        "project_info_project_name": "Project One", "marker": "project-table",
+        "legacy_project_uids": ["old-project"], "owner_binding_hash": "a" * 64,
+    })], presentation={"metadata": {"project_ids": ["project"]}})
+    runtime = _Runtime({
+        "project_info": _Envelope(_Manifest(project, "project:r1", _hash(project_payload), 7), project_payload),
+        "supplier": _envelope(supplier, marker="supplier-table"),
+    })
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="__org__",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=MutationCommand,
+    )
+    window._costflow_db.enable_cloud_authority_write_guard()
+    window._nav_apply(None, "project_info")
+    assert _wait_until(qapp, lambda: (
+        window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope == project
+    )), (window._v2_view_mode, runtime.scopes, window.lbl_table_hint.text(),
+         window.__dict__.get("_v2_cloud_publication_error"),
+         getattr(window._v2_cloud_snapshot, "scope", None))
+    assert window._v2_dyn_grid.grid_model()._mode == ViewMode.PROJECT_INFO
+
+    original_loader = window._v2_load_header_state_for_mode
+    original_remember = window._v2_remember_header_state_for_mode
+    history = window._v2_undo_stack
+    original_history_block = history.blocks_new_edits
+    if deferred == "history":
+        runtime.get_edit_history = lambda **_kwargs: {"revision": 1, "undo": [], "redo": []}
+        history.request_refresh()
+        assert _wait_until(qapp, lambda: history.identity == history._scope()
+                           and history.worker is None)
+        monkeypatch.setattr(history, "blocks_new_edits", lambda: True)
+    elif deferred == "draft":
+        window._v2_cloud_mutation_context = {"retain_leaf_input": True}
+    elif deferred in {"setup-error", "early-setup-error"}:
+        def fail_header(*_args):
+            raise RuntimeError("synthetic view setup failure")
+        method = ("_v2_load_header_state_for_mode" if deferred == "setup-error"
+                  else "_v2_remember_header_state_for_mode")
+        monkeypatch.setattr(window, method, fail_header)
+
+    window._nav_apply(None, "supplier")
+
+    if deferred != "normal":
+        model = window._v2_dyn_grid.grid_model()
+        assert window._v2_view_mode == ViewMode.SUPPLIER
+        assert model._mode == ViewMode.SUPPLIER
+        assert model.rows() == []
+        assert [column.key for column in model.columns()] == [
+            "vendor_id", "supplier_name", "vendor_scope_of_work",
+            "vendor_scope_cost_codes", "split_amount",
+        ]
+        assert window._v2_cloud_snapshot is None
+        assert window._v2_content_title.text() == t("view.supplier")
+        if deferred in {"setup-error", "early-setup-error"}:
+            assert window.lbl_table_hint.text()
+            assert "synthetic view setup failure" not in window.lbl_table_hint.text()
+        assert runtime.mutations == []
+        if deferred == "history":
+            assert window._v2_undo_stack is history
+            monkeypatch.setattr(history, "blocks_new_edits", original_history_block)
+            assert window.script_dir() == fixture_script_dir
+            history.changed.emit()
+        elif deferred == "draft":
+            assert window._v2_cloud_mutation_context == {"retain_leaf_input": True}
+            window._v2_cloud_mutation_context = {}
+        else:
+            monkeypatch.setattr(window, "_v2_load_header_state_for_mode", original_loader)
+            monkeypatch.setattr(window, "_v2_remember_header_state_for_mode", original_remember)
+        if deferred != "history":
+            window._v2_refresh_grid()
+
+    assert _wait_until(qapp, lambda: (
+        window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope == supplier
+    )), (window._v2_view_mode, window._v2_dyn_grid.grid_model()._mode)
+    model = window._v2_dyn_grid.grid_model()
+    assert window._v2_content_title.text() == t("view.supplier")
+    assert model._mode == ViewMode.SUPPLIER
+    assert [column.key for column in model.columns()] == [
+        "vendor_id", "supplier_name", "vendor_scope_of_work",
+        "vendor_scope_cost_codes", "split_amount",
+    ]
+    assert model.rows()[0].raw_cells["marker"] == "supplier-table"
+    assert runtime.mutations == []
+    window._nav_apply(None, "project_info")
+    assert _wait_until(qapp, lambda: (
+        window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope == project
+    ))
+    model = window._v2_dyn_grid.grid_model()
+    assert model._mode == ViewMode.PROJECT_INFO
+    assert model.rows()[0].raw_cells["project_uid"] == "project"
+    assert window._v2_content_title.text() == t("view.project_info")
+
+
+def test_real_view_switch_entry_routes_all_modes_without_local_presenter(
+    loaded_window, qapp, monkeypatch, request
+) -> None:
+    from costflow.services import i18n
+
+    test_language_before = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(test_language_before))
+    i18n.set_language("zh")
     window = loaded_window
     window._v2_flow_group_by_cost_code = False
     scopes = [_Scope("acct", "org", "project", mode.value) for mode in ViewMode]
@@ -6565,8 +6894,13 @@ def test_cloud_flow_local_grouping_counts_multi_code_rows_once(
 
 
 def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_business_state(
-    loaded_window, qapp, monkeypatch
+    loaded_window, qapp, monkeypatch, request
 ) -> None:
+    from costflow.services import i18n
+
+    previous_language = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(previous_language))
+    i18n.set_language("zh")
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _Runtime({"flow": _editable_flow_envelope(scope)})
@@ -7101,6 +7435,14 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         }
     }
     row["editable_fields"] = ["flow_amount"]
+    if root_delta in {"ack_after_sse", "ack_after_sse_error"}:
+        row["editable_fields"].append("remark")
+        row["field_revisions"]["remark"] = 1
+        row["field_mutations"]["remark"] = {
+            "operation": "update", "entity_type": "split_row", "entity_id": "split-row-1",
+            "field_key": "remark", "revision_scope": "row", "expected_revision": 1,
+            "payload": {"row_id": "split-row-1", "project_id": "project", "field_key": "remark"},
+        }
     initial_hash = canonical_flow_content_hash(payload["rows"])
     logical_hash = canonical_content_hash(
         {
@@ -7325,7 +7667,13 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
                 _generation=old_generation, cancel=lambda: cancelled.append(True))
             window._v2_cloud_loading_scope = scope
     if root_delta in {"ack_after_sse", "ack_after_sse_error"}:
-        window._v2_cloud_active_mutation = {"generation": 23, "context": {"leaf_edit_contract": {"field_key": "remark"}}}
+        leaf = model.rows()[model.row_for_id("split-row-1")]
+        contract = window._v2_leaf_edit_contract(leaf, "remark")
+        assert contract is not None
+        assert contract["identity"] == ("split_row", "split-row-1", "remark")
+        assert contract["source"] == ("speed_lark", "record-1")
+        assert contract["record_id"] == 7 and contract["revision"] == 1
+        window._v2_cloud_active_mutation = {"generation": 23, "context": {"leaf_edit_contract": contract}}
         window._v2_update_cloud_grid_editability()
         assert model._pending_leaf_edit_busy and model._business_read_only
         window._v2_on_cloud_scope_changed(17, scope, event)
@@ -9972,10 +10320,13 @@ def test_cloud_flow_summary_omits_totals_when_verified_contract_is_missing() -> 
 
 
 def test_incomplete_authoritative_view_clears_stale_rows_and_explains_reason(
-    loaded_window, qapp
+    loaded_window, qapp, request
 ) -> None:
     from costflow.services.i18n import current_language, set_language
 
+    test_language_before = current_language()
+    request.addfinalizer(lambda: set_language(test_language_before))
+    set_language("zh")
     window = loaded_window
     scope = _Scope("acct", "org", "project", "project_info")
     runtime = _Runtime({"project_info": _envelope(scope)})
@@ -10089,8 +10440,13 @@ def test_language_toggle_retranslates_empty_nonterminal_authoritative_state(
 
 
 def test_verified_empty_authoritative_view_is_distinct_from_incomplete(
-    loaded_window, qapp
+    loaded_window, qapp, request
 ) -> None:
+    from costflow.services import i18n
+
+    test_language_before = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(test_language_before))
+    i18n.set_language("zh")
     window = loaded_window
     scope = _Scope("acct", "org", "project", "off_process_cost")
     payload = _payload(scope, rows=[])
@@ -10250,9 +10606,58 @@ def test_language_toggle_retranslates_loaded_contract_status_without_reload(
 def test_cloud_recalc_retains_verified_bytes_while_reloading_online(
     loaded_window, qapp
 ) -> None:
+    from business_api.runtime_snapshots import normalize_runtime_snapshot
+    from costflow.constants import SOURCE_RAMP
+    from costflow.services.cloud_runtime import CloudScope
+
+    class RecalcRuntime(_Runtime):
+        def __init__(self, envelopes):
+            super().__init__(envelopes)
+            self.refresh_started = threading.Event()
+            self.release_refresh = threading.Event()
+
+        def ensure_session_ready(self):
+            self.session_calls += 1
+            return SimpleNamespace(active=True, user_id="acct", session_id="session")
+
+        def load_authoritative_snapshot(self, requested_scope):
+            self.scopes.append(requested_scope)
+            if requested_scope.view_key == "flow" and len(_business_scopes(self)) == 2:
+                self.refresh_started.set()
+                if not self.release_refresh.wait(5.0):
+                    raise RuntimeError("timed out waiting to release recalculated snapshot")
+            return self.envelopes[requested_scope.view_key]
+
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
-    runtime = _Runtime({"flow": _editable_flow_envelope(scope)})
+    metadata_scope = CloudScope("acct", "org", "__org__", "source_metadata")
+    metadata_payload = normalize_runtime_snapshot(
+        "source_metadata",
+        {
+            "rows": [
+                {
+                    "source_key": SOURCE_RAMP,
+                    "status": "success",
+                    "updated_at": 1788656400,
+                    "revision": 1,
+                    "cursor_key": SOURCE_RAMP,
+                }
+            ],
+            "complete": True,
+            "revision": "1",
+            "has_more": False,
+            "total_count": 1,
+        },
+    )
+    runtime = RecalcRuntime(
+        {
+            "flow": _editable_flow_envelope(scope),
+            "source_metadata": _Envelope(
+                _Manifest(metadata_scope, "1", _hash(metadata_payload), 1),
+                metadata_payload,
+            ),
+        }
+    )
     window._v2_configure_cloud_runtime(
         runtime,
         account_id="acct",
@@ -10262,13 +10667,62 @@ def test_cloud_recalc_retains_verified_bytes_while_reloading_online(
         scope_factory=_Scope,
     )
     window._v2_view_mode = ViewMode.FLOW
+    assert _wait_until(
+        qapp,
+        lambda: window.source_meta.get(SOURCE_RAMP, {}).get("updated_at")
+        == 1788656400,
+    )
+    assert [
+        request for request in runtime.scopes if request.view_key == "source_metadata"
+    ] == [metadata_scope]
+    assert _wait_until(qapp, lambda: window._v2_source_status_worker is None)
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    verified_snapshot = window._v2_cloud_snapshot
+    verified_payload = copy.deepcopy(verified_snapshot.payload)
+    verified_rows = tuple(
+        (row.row_id, dict(row.raw_cells))
+        for row in window._v2_dyn_grid.grid_model().rows()
+    )
 
-    window._v2_recalc_and_refresh()
+    try:
+        window._v2_recalc_and_refresh()
+        assert _wait_until(qapp, runtime.refresh_started.is_set)
+        assert runtime.discarded == []
+        assert window._v2_cloud_snapshot is verified_snapshot
+        assert window._v2_cloud_snapshot.payload == verified_payload
+        assert tuple(
+            (row.row_id, dict(row.raw_cells))
+            for row in window._v2_dyn_grid.grid_model().rows()
+        ) == verified_rows
+        _assert_exact_recalc_flow_loads(runtime, scope)
+    finally:
+        runtime.release_refresh.set()
 
+    assert _wait_until(
+        qapp,
+        lambda: (
+            window.__dict__.get("_v2_cloud_loading_scope") is None
+            and not any(worker.isRunning() for worker in window._v2_cloud_workers)
+        ),
+    )
     assert runtime.discarded == []
-    assert _wait_until(qapp, lambda: len(runtime.scopes) == 2)
+    _assert_exact_recalc_flow_loads(runtime, scope)
+    assert window._v2_cloud_snapshot.payload == verified_payload
+    assert window.source_meta[SOURCE_RAMP]["updated_at"] == 1788656400
+
+
+@pytest.mark.gate_b
+def test_recalc_flow_request_contract_rejects_extra_flow_load() -> None:
+    scope = _Scope("acct", "org", "project", "flow")
+    metadata_scope = _Scope("acct", "org", "__org__", "source_metadata")
+    runtime = _Runtime({})
+    runtime.scopes = [metadata_scope, scope, scope]
+    _assert_exact_recalc_flow_loads(runtime, scope)
+
+    runtime.scopes.append(scope)
+    with pytest.raises(AssertionError, match="flow_loads="):
+        _assert_exact_recalc_flow_loads(runtime, scope)
 
 
 def test_failed_cross_view_load_clears_old_rows_and_rejects_create(loaded_window, qapp) -> None:
@@ -10586,6 +11040,7 @@ def test_publication_wait_and_connection_failure_have_distinct_readonly_copy(
     from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter
 
     window = loaded_window
+    window.__dict__.pop("_v2_refresh_overall_ui_state", None)
     window._v2_flow_group_by_cost_code = False
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _Runtime({"flow": _envelope(scope, marker="verified-cache")})
@@ -10608,6 +11063,7 @@ def test_publication_wait_and_connection_failure_have_distinct_readonly_copy(
         timer = window._v2_cloud_read_recovery_timer
         assert timer.isActive()
         timer.stop()
+        assert window.lbl_excel_status.text() == t("status.cloud.last_known_readonly")
     assert window._v2_cloud_snapshot is cached
     assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "verified-cache"
     assert window._v2_dyn_grid.grid_model()._business_read_only
@@ -10624,6 +11080,37 @@ def test_publication_wait_and_connection_failure_have_distinct_readonly_copy(
     assert _wait_until(qapp, lambda: window.__dict__.get("_v2_cloud_loading_scope") is None)
     assert not window._v2_cloud_showing_last_known
     assert not window._v2_dyn_grid.grid_model()._business_read_only
+    assert window.lbl_excel_status.text() == t("status.cloud.current_view_verified")
+
+
+@pytest.mark.parametrize("code", ["runtime_snapshot_pending", "runtime_transfer_pending"])
+def test_first_uncached_publication_wait_recovers_when_snapshot_becomes_ready(
+    loaded_window, qapp, code,
+) -> None:
+    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="published")})
+    window._v2_configure_cloud_runtime(
+        runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project",), scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    generation = window._v2_cloud_authority_state.begin(scope)
+    error = HttpxCloudRuntimeAdapter._error_from_response(
+        503, {"code": code, "message": "publication pending"},
+    )
+
+    window._v2_on_authoritative_view_failed(generation, scope, error)
+    assert window._v2_cloud_snapshot is None
+    assert not window._v2_dyn_grid.grid_model().rows()
+    timer = window._v2_cloud_read_recovery_timer
+    assert timer is not None and timer.isActive()
+    timer.stop()
+    timer.timeout.emit()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert window._v2_cloud_snapshot.rows[0]["values"]["marker"] == "published"
 
 
 @pytest.mark.parametrize("same_revision_recovery", [False, True])
@@ -11222,6 +11709,49 @@ def test_clipboard_entry_collects_cells_before_one_cloud_commit(loaded_window, q
     assert _wait_until(qapp, lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers))
 
 
+def test_project_catalog_identity_failure_preserves_owner_state_and_rejects_surface(
+    loaded_window, qapp,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "__org__", "project_info")
+    payload = _payload(
+        scope,
+        rows=[_row("project:P1", entity_type="project_profile", entity_id="P1",
+                   values={"project_uid": "P1", "project_id": "P1",
+                           "project_info_project_id": "BUSINESS-101",
+                           "project_info_project_name": "Project One"})],
+        presentation={"metadata": {"project_ids": ["P1"]}},
+    )
+    runtime = _Runtime({"project_info": _Envelope(
+        _Manifest(scope, "catalog:valid", _hash(payload), 10), payload)})
+    window._v2_configure_cloud_runtime(
+        runtime, account_id="acct", org_id="org", project_id="__org__",
+        authorized_project_ids=("P1", "P2"), scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.PROJECT_INFO
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    owner_keys = (
+        "_v2_cloud_project_catalog_ids", "_v2_cloud_project_owner_aliases",
+        "_v2_cloud_project_owner_binding", "_v2_cloud_project_owner_context",
+        "_nav_cloud_project_catalog", "_nav_cloud_project_catalog_revision",
+    )
+    previous = {key: copy.deepcopy(window.__dict__.get(key)) for key in owner_keys}
+    invalid = copy.deepcopy(payload)
+    invalid["presentation"]["metadata"]["project_ids"] = ["P2"]
+    runtime.envelopes["project_info"] = _Envelope(
+        _Manifest(scope, "catalog:invalid", _hash(invalid), 11), invalid)
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window.__dict__.get(
+        "_v2_cloud_snapshot_state_descriptor", {}).get("state") == "semantic_error")
+    assert {key: window.__dict__.get(key) for key in owner_keys} == previous
+    assert window._v2_cloud_snapshot is None
+    assert not window._v2_dyn_grid.grid_model().rows()
+    assert window._v2_cloud_publication_error
+    assert not runtime.mutations
+
+
 def test_cloud_project_delete_uses_project_master_revision(loaded_window, qapp) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "__org__", "project_info")
@@ -11246,6 +11776,7 @@ def test_cloud_project_delete_uses_project_master_revision(loaded_window, qapp) 
                 },
             )
         ],
+        presentation={"metadata": {"project_ids": ["P1"]}},
     )
     runtime = _Runtime(
         {"project_info": _Envelope(_Manifest(scope, "projects-r1", _hash(payload), 10), payload)}
@@ -11552,6 +12083,7 @@ def test_cloud_collector_completions_queue_while_import_dialog_is_active(
             SOURCE_PAYMENT_LARK,
             "business_api:source_transactions",
             r"C:\\tmp\\payment.xlsx",
+            None,
         )
     ]
     assert SOURCE_PAYMENT_LARK in window.refresh_pending
@@ -11715,8 +12247,13 @@ def test_authoritative_user_entry_repaints_published_rows_after_event_loop_turn(
 
 
 def test_rapid_cloud_edits_are_serial_exactly_once_and_refresh_after_queue_drain(
-    loaded_window, qapp
+    loaded_window, qapp, request
 ) -> None:
+    from costflow.services import i18n
+
+    test_language_before = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(test_language_before))
+    i18n.set_language("zh")
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _BlockingMutationRuntime({"flow": _editable_flow_envelope(scope)})
@@ -12585,8 +13122,13 @@ def test_exact_value_cloud_edit_is_visible_noop_without_mutation(
 
 
 def test_cloud_mutation_failure_remains_visible_after_authoritative_refresh(
-    loaded_window, qapp
+    loaded_window, qapp, request
 ) -> None:
+    from costflow.services import i18n
+
+    previous_language = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(previous_language))
+    i18n.set_language("zh")
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _FailingMutationRuntime({"flow": _editable_flow_envelope(scope)})
@@ -12689,7 +13231,6 @@ def test_cloud_change_log_uses_authoritative_recoverable_delete_and_uuid_restore
     [
         (1, "01-00-0000", "subject_unincurred_dynamic_cost", "unincurred", "150"),
         (2, "01-10-0000", "subject_unincurred_dynamic_cost", "unincurred", "700"),
-        (3, "01-10-0010", "subject_unincurred_dynamic_cost", "unincurred", "900"),
         (1, "01-00-0000", "subject_unincurred_remark", "unincurred_remark", "Owner plan"),
     ],
 )
@@ -13154,6 +13695,7 @@ def test_navigation_catalog_load_is_background_atomic_and_reopens_pending_picker
                 entity_type="project_profile",
                 entity_id="P1",
                 values={
+                    "project_uid": "P1",
                     "project_info_project_id": "P1",
                     "project_info_project_name": "Project One",
                     "project_info_project_type": "SFH",
@@ -13270,7 +13812,12 @@ def test_navigation_catalog_failure_preserves_verified_catalog_and_current_scope
     assert tuple(row.row_id for row in window._v2_dyn_grid.grid_model().rows()) == original_rows
 
 
-def test_listener_gap_revalidates_once_without_infinite_resubscribe(loaded_window, qapp) -> None:
+def test_listener_gap_revalidates_once_without_infinite_resubscribe(loaded_window, qapp, request) -> None:
+    from costflow.services import i18n
+
+    test_language_before = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(test_language_before))
+    i18n.set_language("zh")
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _FailingOnceStreamingRuntime({"flow": _envelope(scope)})

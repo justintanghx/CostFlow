@@ -2215,7 +2215,7 @@ def _canonical_cost_report_snapshot(row: Mapping[str, Any]) -> dict[str, Any]:
         )
         totals = {
             "budget": _decimal_text(
-                sum(
+                rollup["summary_budget_amount"] if "summary_budget_amount" in rollup else sum(
                     (Decimal(str(item.get("own_budget_amount") or 0)) for item in facts),
                     Decimal(),
                 )

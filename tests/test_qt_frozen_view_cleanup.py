@@ -9,34 +9,36 @@ flag COSTFLOW_DROP_FROZEN_VIEW_MIRROR (默认 1) 跳过镜像, =0 退回老镜�
 
 from __future__ import annotations
 
-import importlib
 import os
+import subprocess
+import sys
+from pathlib import Path
 from unittest.mock import MagicMock
 
 
-def _reload_grid_module():
-    """Reload costflow.views.grid so the module-level flag reads current env."""
-    import costflow.views.grid as grid_mod
-
-    return importlib.reload(grid_mod)
+def _flag_in_fresh_process(value):
+    """Exercise startup configuration without replacing collected Qt class identities."""
+    environment = dict(os.environ)
+    if value is None:
+        environment.pop("COSTFLOW_DROP_FROZEN_VIEW_MIRROR", None)
+    else:
+        environment["COSTFLOW_DROP_FROZEN_VIEW_MIRROR"] = value
+    result = subprocess.run(
+        [sys.executable, "-c", "from costflow.views.grid import _FROZEN_VIEW_MIRROR_OFF; print(_FROZEN_VIEW_MIRROR_OFF)"],
+        cwd=Path(__file__).resolve().parents[1], env=environment,
+        capture_output=True, text=True, check=True, timeout=60,
+    )
+    return result.stdout.strip()
 
 
 def test_flag_on_by_default():
     """默认 (无 env var) flag 是 ON (跳过镜像)。"""
-    os.environ.pop("COSTFLOW_DROP_FROZEN_VIEW_MIRROR", None)
-    mod = _reload_grid_module()
-    assert mod._FROZEN_VIEW_MIRROR_OFF is True
+    assert _flag_in_fresh_process(None) == "True"
 
 
 def test_flag_off_when_env_zero():
     """COSTFLOW_DROP_FROZEN_VIEW_MIRROR=0 退回老镜像行为。"""
-    os.environ["COSTFLOW_DROP_FROZEN_VIEW_MIRROR"] = "0"
-    try:
-        mod = _reload_grid_module()
-        assert mod._FROZEN_VIEW_MIRROR_OFF is False
-    finally:
-        os.environ.pop("COSTFLOW_DROP_FROZEN_VIEW_MIRROR", None)
-        _reload_grid_module()  # restore default state for other tests
+    assert _flag_in_fresh_process("0") == "False"
 
 
 def _make_test_grid():
@@ -72,10 +74,9 @@ def _make_test_grid():
     return grid
 
 
-def test_apply_spans_skips_frozen_mirror_when_flag_on(qapp):
+def test_apply_spans_skips_frozen_mirror_when_flag_on(qapp, monkeypatch):
     """flag ON 时 _apply_spans 不调 _frozen_view.clearSpans / setSpan; flag OFF 时调。"""
-    os.environ.pop("COSTFLOW_DROP_FROZEN_VIEW_MIRROR", None)
-    _reload_grid_module()
+    monkeypatch.setattr("costflow.views.grid._FROZEN_VIEW_MIRROR_OFF", True)
     grid = _make_test_grid()
     # Spy on _frozen_view.clearSpans + setSpan
     grid._frozen_view.clearSpans = MagicMock()
@@ -88,29 +89,23 @@ def test_apply_spans_skips_frozen_mirror_when_flag_on(qapp):
     assert grid._frozen_view.setSpan.call_count == 0, "flag ON 应跳过 _frozen_view.setSpan"
 
 
-def test_apply_spans_mirrors_frozen_when_flag_off(qapp):
+def test_apply_spans_mirrors_frozen_when_flag_off(qapp, monkeypatch):
     """flag=0 时 _apply_spans 仍调 _frozen_view.clearSpans + setSpan (老行为完整保留)。"""
-    os.environ["COSTFLOW_DROP_FROZEN_VIEW_MIRROR"] = "0"
-    try:
-        _reload_grid_module()
-        grid = _make_test_grid()
-        grid._frozen_view.clearSpans = MagicMock()
-        grid._frozen_view.setSpan = MagicMock()
+    monkeypatch.setattr("costflow.views.grid._FROZEN_VIEW_MIRROR_OFF", False)
+    grid = _make_test_grid()
+    grid._frozen_view.clearSpans = MagicMock()
+    grid._frozen_view.setSpan = MagicMock()
 
-        grid._apply_spans()
+    grid._apply_spans()
 
-        # flag OFF → 老行为应仍调镜像
-        assert grid._frozen_view.clearSpans.call_count >= 1
-        assert grid._frozen_view.setSpan.call_count >= 1
-    finally:
-        os.environ.pop("COSTFLOW_DROP_FROZEN_VIEW_MIRROR", None)
-        _reload_grid_module()
+    # flag OFF → 老行为应仍调镜像
+    assert grid._frozen_view.clearSpans.call_count >= 1
+    assert grid._frozen_view.setSpan.call_count >= 1
 
 
-def test_apply_spans_main_view_still_gets_spans(qapp):
+def test_apply_spans_main_view_still_gets_spans(qapp, monkeypatch):
     """无论 flag 状态, 主视图的 setSpan 都应正常调用 (修复不能影响主视图行为)。"""
-    os.environ.pop("COSTFLOW_DROP_FROZEN_VIEW_MIRROR", None)
-    _reload_grid_module()
+    monkeypatch.setattr("costflow.views.grid._FROZEN_VIEW_MIRROR_OFF", True)
     grid = _make_test_grid()
 
     # Spy on main view's setSpan

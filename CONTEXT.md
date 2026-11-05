@@ -4,6 +4,17 @@
 
 ## Language
 
+Automatic Lark refresh has a server-issued collection generation, acquired
+before browser collection and fenced through the atomic source commit. Only
+this coordinated automatic path uses collection order instead of event times
+between exports; manual file import remains strict. Same-batch contradictions
+remain conflicts. Source facts update independently of field-level manual
+overlays, and retained manual splits expose differences from a new total without
+redistribution when the independently gated money unit is enabled. Unknown
+historical ownership may retain an old automatic amount; it is not proof of a
+manual edit. Enabled coordination rejects old uncaptured Lark writes outside
+the explicit updated manual entry. See [the protocol and rollout contract](docs/LARK_REFRESH_GENERATIONS.md).
+
 **总流程**：
 全部 Speed Lark、Payment Lark 和 Ramp 流程的完整集合；即使流程被打回、撤回、未识别项目或默认不计入动态成本，仍属于总流程。
 _Avoid_: 全项目汇总表、项目流程合并表
@@ -64,7 +75,7 @@ _Avoid_: 实际支付金额、隐式启用历史覆盖
 _Avoid_: 用合同显示文字关联、用供应商名称代替合同归属
 
 **待发生成本**：
-一级、二级、三级科目范围的可编辑成本预期；初始值为该级去重预算减去该级完整范围已发生成本且最低为零。人工值是该科目范围的锁定值：子级人工调整只向上影响尚未锁定的父级，已人工修改的父级保持不变；清空编辑单元格表示人工锁定值为零，界面显示为空，不等于解除锁定或恢复默认值。父级修改不向子级反向分摊。
+成本预期的既有编辑、保存和审计权限保持不变；当前仅一级、二级科目计算、显示和允许编辑待发生成本，三级显示为空且禁止输入、粘贴和提交，历史三级覆盖值不参与当前计算。初始值为该级去重预算减去该级完整范围已发生成本且最低为零。人工值是该科目范围的锁定值：子级人工调整只向上影响尚未锁定的父级，已人工修改的父级保持不变；清空编辑单元格表示人工锁定值为零，界面显示为空，不等于解除锁定或恢复默认值。父级修改不向子级反向分摊。
 _Avoid_: 自动动态成本、负数预算余额
 
 **动态成本**：
@@ -72,7 +83,7 @@ _Avoid_: 自动动态成本、负数预算余额
 _Avoid_: 人工动态成本
 
 **超支与结余**：
-由本级科目的预算与动态成本比较得到，一级、二级、三级均按本级净额显示；与待发生、动态、已发生一样按科目合并显示，不逐流程重复计数，也不接受人工修改。父级不分别累加子级超支和结余，项目页脚只取一级范围一次。
+由本级科目的预算与动态成本比较得到，一级、二级按本级净额显示，三级显示为空；与待发生、动态、已发生一样按科目合并显示，不逐流程重复计数，也不接受人工修改。父级不分别累加子级超支和结余，项目页脚只取一级范围一次。
 _Avoid_: 跨层超支求和、人工超支金额
 
 **筛选范围汇总**：

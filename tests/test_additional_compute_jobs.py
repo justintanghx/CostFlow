@@ -1429,6 +1429,7 @@ def test_report_capture_persists_cloud_snapshot_and_output_manifest() -> None:
                     "summary_dynamic_cost": 400,
                     "financial_authority_profile": "calculation_2_2_0_p1",
                     "budget_version_id": "budget-current",
+                    "financial_by_cost_code_schema_version": COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
                     "financial_by_cost_code": [
                         {
                             "cost_code": "01-100",
@@ -1507,6 +1508,7 @@ def test_report_capture_rejects_non_authoritative_rollup_facts(
     values: dict[str, Any],
     message: str,
 ) -> None:
+    values = {**values, "financial_by_cost_code_schema_version": COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION}
     cursor = _Cursor(
         fetchones=[
             None,

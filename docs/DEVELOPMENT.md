@@ -33,6 +33,70 @@ Table of contents
 11. [Maintenance contract (read this first)](#11-maintenance-contract-read-this-first)
 ---
 ## 0.5 AI and contributor onboarding
+
+The 2.4.16 candidate sends manual-import filenames in an ASCII-safe UTF-8
+percent-encoded header with an explicit `percent-utf-8` encoding marker. The
+server decodes marked names and preserves unmarked legacy filenames; unsupported
+encodings and malformed encoded names are rejected before reading the body.
+Deploy the compatible server decoder before distributing the updated client.
+Raw uploads use the same direct first-party route as the business API without
+inheriting machine proxy settings, while preserving TLS verification. The fixed
+2.4.15 Lark intent and existing-request recovery guards remain in place. This
+change does not replay failed imports or establish whether an earlier uncertain
+operation committed; recover its existing identity first.
+
+The separately gated [Lark collection-generation protocol](LARK_REFRESH_GENERATIONS.md)
+coordinates browser collection before import and fences the original source
+transaction. It also records field-level amount protection and split-total
+differences. Focused isolated PostgreSQL/API concurrency checks passed on the
+source candidate; production migration and live two-device collection remain
+unverified. The 2.4.7 candidate retains the original login appearance and shows
+the international Lark entry by default, subject to server authorization.
+Product scope, version binding and the outstanding
+signed-build/install qualification are recorded in [RELEASE_2_4_7.md](RELEASE_2_4_7.md).
+
+The 2.4.8 candidate fixes the shared write/retry, permission-refresh selection,
+contract identity/revision, and active Lark-session paths described in
+[HOTFIX_WRITE_PATH_MATRIX.md](../HOTFIX_WRITE_PATH_MATRIX.md). Its targeted real
+Qt/HTTP/PostgreSQL evidence is separate from the historical 2.4.7 full Gate.
+Migration 089 and the new signed build/install checks remain release prerequisites;
+long-offline Lark device refresh is outside this patch.
+
+The 2.4.13 candidate adds API project-name review to the original Project Info
+import entry, follows verified effective project identities, and accepts the
+server's current Project Info presentation contract without replacing business
+numbers with internal identities. A rejected project catalog preserves the last
+verified directory and reports a visible failure; an unchanged background catalog
+does not reload the current view. The existing cloud footer follows the current
+view's verified/loading/unavailable state without asserting a source refresh.
+Pending leaf edits drive the existing Grid busy state through acknowledgement;
+other fields retain the original queue and independent revision checks, and
+failed leaf inputs remain available through the original retry path.
+The retained Gate and signed build/install qualification remain separate.
+
+The 2.4.15 candidate retains conservative name matching and confidence hints,
+and permits verified same-identity Workflow and cost-code reads while an earlier
+request remains unconfirmed. The original request and write fence remain intact.
+Unconfirmed supplier candidates do not become effective owner IDs; imports keep
+their retained identity index and manual ownership remains authoritative. The
+policy-only recovery candidate is version-bound; isolated evidence does not
+establish production deployment or installed-client acceptance.
+
+The pending-cost edit repair permits input only at cost-code levels 1 and 2,
+including retained snapshots and paste dispatch. Explicit HTTP rejections save
+the original request and a bounded rejection identity in the encrypted draft
+store in the same transaction that releases that request's pending fence. Lost
+responses retain their original pending request. A verified project scope can
+proceed independently of an unknown cost-code or project-profile write in
+another project; overlapping scopes, catalog aliases, unscoped requests and
+history moves remain protected. No legacy request is cancelled or replayed.
+The optional deferred-tracking experiment is excluded from this repair.
+
+The staged, disabled-by-default international Lark sign-in contract is documented
+in [LARK_LOGIN.md](LARK_LOGIN.md). It separates verified employee identity from
+department business authorization, preserves password login and existing session
+revocation, and requires separate approval before configuration or migration 087.
+
 **Recommended read order**
 1. [`AGENTS.md`](../AGENTS.md) — placement rules, quality gate, frozen files
 2. This document §0.5, §3, §7.5 — architecture and domain model
@@ -396,6 +460,10 @@ Cached view navigation checks runtime generation and content identity locally
 before reuse, including changes received while another view was visible. An
 explicit revision conflict clears the pending edit slot and retains normal OCC
 resolution; uncertain network outcomes retain the original retry identity.
+Unhandled HTTP/1 errors keep the uniform redacted 500 response and declare
+`Connection: close`, matching the server's subsequent socket closure. The client
+must not pool that failed connection. This adds no automatic write retry and does
+not clear pending edits; explicit recovery keeps the original idempotency key.
 
 The opt-in `BUSINESS_PROJECT_PUBLICATION_MODE=deferred_v1` path publishes complete
 financial values and input seals before generating requested project packets.
@@ -2144,6 +2212,32 @@ that state machine.
 These rows do not authorize local shared-business runtime reachability or a
 per-phase full quality gate. Current progress and acceptance are recorded only
 in the Phase 0–9 master plan and its bound evidence.
+### Supplier numbers and supplemented names
+
+The cloud Supplier grid displays `vendor_number`, leaving an absent business
+number blank. Its raw `vendor_id` and mutation entity remain the stable internal
+identity. In flow recognition, automatically supplemented names cannot override
+a standard supplier match, suggestion or ambiguity by matching themselves exactly. Unrelated
+supplements and retained rename aliases remain available; index selection does
+not merge, delete or rewrite master records or historical business ownership.
+Master-data imports retain the original exact-name/alias identity index, so
+recognition priority cannot transfer an existing supplemental UID to another master.
+If that preference displaces a supplemental self-match with only a suggestion,
+the candidate retains its review name and score without an effective owner UID.
+The original payee stays in the unconfirmed supplier group until an explicit
+alias or confirmation proves the identity. Manual owner overrides and unrelated
+recognition paths retain their existing behavior.
+
+### Pending write and name-directory reads
+
+An unconfirmed write remains bound to its original account, organization and
+idempotency key. A verified, unfiltered organization Project Info or Supplier
+List may still load read-only when no project scope changes. This does not
+advance the owner binding or resolve/replay the write. Actual owner transitions,
+active editors and queued writes keep their original guards. The directory
+continues to use normal snapshot validation and request-generation checks; a
+cached result is not relabelled as current.
+
 ## 8. Project structure (auto-generated)
 The block below is produced by `scripts/gen_docs.py` (run it after any code
 change). It lists every cluster, module, and the class/function/method counts.
@@ -2157,10 +2251,10 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 | --- | --- |
 | Clusters (top-level areas) | 8 |
 | Packages (dirs with `__init__.py`) | 11 |
-| Modules (`.py` files) | 331 |
-| Classes | 605 |
-| Module-level functions | 2041 |
-| Methods (functions inside classes) | 4052 |
+| Modules (`.py` files) | 339 |
+| Classes | 613 |
+| Module-level functions | 2069 |
+| Methods (functions inside classes) | 4131 |
 
 ### Cluster: `costflow (root)`
 
@@ -2177,18 +2271,18 @@ _Foundation / domain modules (package root)._
 | `costflow/cost_code.py` | 2 | 5 | 8 | Loader and resolver for ``Explanation of Scope 中英文.xlsx``. |
 | `costflow/cost_code_display.py` | 1 | 3 | 1 | Pure Cost Code display formatting shared by every presentation path. |
 | `costflow/cost_logic.py` | 1 | 16 | 1 | Shared cost-calculation rules for analysis views. |
-| `costflow/cost_rollup.py` | 1 | 18 | 0 | Shared cost rollup helpers for all v2 grid views. |
+| `costflow/cost_rollup.py` | 1 | 20 | 0 | Shared cost rollup helpers for all v2 grid views. |
 | `costflow/db.py` | 31 | 5 | 277 | Legacy/migration SQLite schema plus the device-private settings store. |
 | `costflow/dynamic_cost.py` | 0 | 7 | 0 | 「是否计入动态」(include-in-dynamic) 规则 —— 唯一口径, 供成本汇总/供应商求和与列展示共用。 |
 | `costflow/feature_map.py` | 1 | 1 | 1 | Canonical feature map for architecture refactors and handoff work. |
 | `costflow/field_catalog.py` | 2 | 6 | 0 | Shared field catalog for the CostFlow UI/data redesign. |
 | `costflow/filter_terms.py` | 0 | 4 | 0 | Shared parsing for user-entered filter terms. |
 | `costflow/i18n_strings.py` | 0 | 3 | 0 | 界面词条表(大改造III req#4, E 批) —— ``key → {"zh", "en"}``。 |
-| `costflow/loader.py` | 1 | 10 | 0 | Load ``Lark&Ramp_total`` into in-memory ``Record`` objects. |
+| `costflow/loader.py` | 1 | 11 | 0 | Load ``Lark&Ramp_total`` into in-memory ``Record`` objects. |
 | `costflow/locks.py` | 0 | 0 | 0 | Process-wide locks shared by the browser-automation / Excel-write workers. |
 | `costflow/master_data_sync.py` | 5 | 17 | 8 | Master-data mirror sync and flow recognition cache services. |
 | `costflow/paths.py` | 0 | 25 | 0 | Application-root path resolution and the standard project folders. |
-| `costflow/project_map.py` | 10 | 21 | 26 | Project sheet loader + fuzzy address-to-Name resolver. |
+| `costflow/project_map.py` | 10 | 28 | 28 | Project sheet loader + fuzzy address-to-Name resolver. |
 | `costflow/schema.py` | 1 | 14 | 7 | Canonical physical schema for ``Lark&Ramp_total``. |
 | `costflow/split_engine.py` | 6 | 3 | 62 | Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭). |
 | `costflow/text_utils.py` | 0 | 17 | 0 | Pure text / record parsing helpers. |
@@ -2214,11 +2308,11 @@ _MainWindow controller mixins (one responsibility each)._
 | Module | Classes | Funcs | Methods | Summary |
 | --- | --- | --- | --- | --- |
 | `costflow/app/controllers/__init__.py` | 0 | 0 | 0 | Application controllers extracted from the CostFlow main window. |
-| `costflow/app/controllers/analysis.py` | 1 | 0 | 165 | Summary views, data imports, AI analysis and UI language for the main window. |
-| `costflow/app/controllers/authority_access.py` | 1 | 0 | 35 | Qt-thread-safe orchestration for online permissions and scoped authority reads. |
-| `costflow/app/controllers/cloud_authority.py` | 6 | 52 | 178 | Main-window orchestration for fail-closed cloud business authority. |
+| `costflow/app/controllers/analysis.py` | 1 | 0 | 168 | Summary views, data imports, AI analysis and UI language for the main window. |
+| `costflow/app/controllers/authority_access.py` | 1 | 0 | 38 | Qt-thread-safe orchestration for online permissions and scoped authority reads. |
+| `costflow/app/controllers/cloud_authority.py` | 6 | 53 | 185 | Main-window orchestration for fail-closed cloud business authority. |
 | `costflow/app/controllers/download_controller.py` | 1 | 3 | 65 | Download workflow and row bridge for the main window. |
-| `costflow/app/controllers/edit_history.py` | 1 | 0 | 28 | One personal cloud history across projects and views, with a local draft stack. |
+| `costflow/app/controllers/edit_history.py` | 1 | 0 | 31 | One personal cloud history across projects and views, with a local draft stack. |
 | `costflow/app/controllers/edit_history_location.py` | 1 | 1 | 5 | Explicit history navigation without changing filters or replaying an edit. |
 | `costflow/app/controllers/editing.py` | 6 | 1 | 84 | Cell-editing, split-row, contract and undo behavior for the main window. |
 | `costflow/app/controllers/filtering.py` | 1 | 0 | 55 | Filtering, header-state and search behavior for the CostFlow main window. |
@@ -2226,7 +2320,7 @@ _MainWindow controller mixins (one responsibility each)._
 | `costflow/app/controllers/grid_controller.py` | 1 | 0 | 126 | Grid rendering, matrix mode and column-state behavior for the main window. |
 | `costflow/app/controllers/grid_interaction.py` | 1 | 0 | 19 | Unified grid context menu, sort/filter channel wiring for MainWindow. |
 | `costflow/app/controllers/independent_views.py` | 2 | 0 | 9 | Additional full workspaces with independent presentation and one login owner. |
-| `costflow/app/controllers/navigation.py` | 1 | 0 | 42 | 导航控制器（大改造 Part1 Phase3 起）。 |
+| `costflow/app/controllers/navigation.py` | 1 | 1 | 42 | 导航控制器（大改造 Part1 Phase3 起）。 |
 | `costflow/app/controllers/persistence.py` | 1 | 0 | 19 | Persistence, cache and local-save behavior for the CostFlow main window. |
 | `costflow/app/controllers/project_mapping.py` | 1 | 0 | 28 | Project-mapping editor orchestration with all authority reads off the Qt thread. |
 | `costflow/app/controllers/project_resolution.py` | 1 | 0 | 14 | Project- and vendor-resolution behavior for the CostFlow main window. |
@@ -2247,7 +2341,7 @@ _Browser-automation workers (Lark / Ramp / downloads)._
 | `costflow/integrations/download.py` | 1 | 2 | 30 | Attachment/document download worker (Playwright). |
 | `costflow/integrations/download_archive.py` | 0 | 2 | 0 | Copy one completed local download into its selected supplier directories. |
 | `costflow/integrations/lark_identity.py` | 0 | 8 | 0 | Desktop Lark parent/version wire contract; checked against server authority. |
-| `costflow/integrations/lark_refresh.py` | 7 | 0 | 51 | Lark bitable export workers (Speed Lark / Payment Lark). |
+| `costflow/integrations/lark_refresh.py` | 7 | 0 | 52 | Lark bitable export workers (Speed Lark / Payment Lark). |
 | `costflow/integrations/legacy_lark_ramp_transformer.py` | 0 | 9 | 0 |  |
 | `costflow/integrations/ramp_canonical.py` | 3 | 15 | 6 | Header-driven canonical Ramp row parsing and multiset identity. |
 | `costflow/integrations/ramp_refresh.py` | 1 | 0 | 73 | Ramp transactions export worker. |
@@ -2270,6 +2364,7 @@ _Background QThread workers (load / split / AI / ledger / recalc)._
 | `costflow/workers/financial_ledger_worker.py` | 1 | 0 | 3 | Cancellable ledger parsing/comparison and explicit accounting operations. |
 | `costflow/workers/grid_build_worker.py` | 1 | 0 | 4 | 网格行后台构建 worker(卡顿根治 P1·异步)。 |
 | `costflow/workers/import_worker.py` | 0 | 0 | 0 | Retired Phase 9 data-source import worker module. |
+| `costflow/workers/lark_login.py` | 1 | 1 | 3 | System-browser Lark login; only a transaction secret and CostFlow receipt reach Qt. |
 | `costflow/workers/permission_profile_worker.py` | 4 | 0 | 14 | Guarded Qt workers for cloud permission-profile administration. |
 | `costflow/workers/recalc_worker.py` | 0 | 0 | 0 | Retired workbook recalculation worker module. |
 | `costflow/workers/resource_retirement_worker.py` | 1 | 0 | 3 | Hash and retire old private bundle files outside the GUI thread. |
@@ -2293,17 +2388,17 @@ _Service layer (verified cache, AI, cloud, ledger, local preferences)._
 | `costflow/services/browser_runtime.py` | 0 | 5 | 0 | Playwright 浏览器内核解析 —— 让 Lark/Ramp 抓取在「打包件没带 chromium」时也能跑。 |
 | `costflow/services/budget_import.py` | 1 | 11 | 0 | Strict Budget CSV/Excel import. |
 | `costflow/services/budget_recognition.py` | 1 | 23 | 2 | Dictionary-based Cost Code recognition for project-budget rows (Feature 2). |
-| `costflow/services/business_api_client.py` | 8 | 11 | 52 | Desktop client for the CostFlow business API. |
+| `costflow/services/business_api_client.py` | 8 | 11 | 58 | Desktop client for the CostFlow business API. |
 | `costflow/services/business_api_master_mutations.py` | 11 | 3 | 76 | Desktop adapters for business-api-backed master-data mutations. |
 | `costflow/services/business_api_read_cache.py` | 6 | 4 | 20 | Encrypted, independent cache for Business API read-model payloads. |
 | `costflow/services/business_api_read_models.py` | 9 | 77 | 0 | Desktop-side helpers for business API read-model adoption. |
 | `costflow/services/business_api_reports.py` | 3 | 9 | 0 | Desktop helpers for storing generated reports in the business API. |
-| `costflow/services/business_api_source_imports.py` | 4 | 5 | 20 | Desktop adapters for business-api-backed source file imports. |
+| `costflow/services/business_api_source_imports.py` | 5 | 5 | 29 | Desktop adapters for business-api-backed source file imports. |
 | `costflow/services/business_edit_service.py` | 1 | 4 | 3 | Cloud-ready envelopes for explicit business edits. |
 | `costflow/services/cache.py` | 1 | 3 | 3 | Device presentation preferences; no business backups or recovery. |
 | `costflow/services/cache_coordinator.py` | 3 | 6 | 10 | Unified presenter / view cache with revision-based invalidation. |
 | `costflow/services/cert_installer.py` | 0 | 3 | 0 | 自签代码签名 CA 检测 + 安装到用户机信任库. |
-| `costflow/services/cloud.py` | 6 | 9 | 98 | Supabase cloud sync + auth (item 13). |
+| `costflow/services/cloud.py` | 6 | 9 | 99 | Supabase cloud sync + auth (item 13). |
 | `costflow/services/cloud_ai.py` | 6 | 8 | 19 | 客户端 → AI 网关 调用层(大改造III F·req1/5)。 |
 | `costflow/services/cloud_ai_result_authority.py` | 3 | 14 | 8 | Cloud-authoritative persistence for shared AI cost-analysis results. |
 | `costflow/services/cloud_diagnostics.py` | 0 | 29 | 0 | Best-effort cloud diagnostics for the Phase 9 business API client. |
@@ -2315,7 +2410,7 @@ _Service layer (verified cache, AI, cloud, ledger, local preferences)._
 | `costflow/services/cloud_migration_cutover_packet.py` | 1 | 3 | 1 | Build a final full-cloud cutover packet from repo artifacts plus operator evidence. |
 | `costflow/services/cloud_migration_export.py` | 2 | 5 | 1 | One-time SQLite export bundle for full-cloud migration. |
 | `costflow/services/cloud_migration_readiness.py` | 4 | 16 | 2 | Cloud-migration readiness diagnostics for the local SQLite cache. |
-| `costflow/services/cloud_runtime.py` | 22 | 39 | 131 | Single cloud-authority runtime used by every desktop business view. |
+| `costflow/services/cloud_runtime.py` | 23 | 39 | 135 | Single cloud-authority runtime used by every desktop business view. |
 | `costflow/services/cloud_view_authority.py` | 3 | 7 | 15 | Fail-closed desktop authority state for the fourteen business views. |
 | `costflow/services/conflict_resolution.py` | 0 | 5 | 0 | Explicit conflict resolution actions for cloud-authoritative sync. |
 | `costflow/services/contract_display.py` | 0 | 3 | 0 | Readable contract labels without changing the stored attribution identity. |
@@ -2339,7 +2434,7 @@ _Service layer (verified cache, AI, cloud, ledger, local preferences)._
 | `costflow/services/doc_intelligence/schema.py` | 4 | 5 | 0 | 文档智能 —— 统一结构化 schema + **代码做算术**校验(大改造III F)。 |
 | `costflow/services/doc_intelligence/vision_eye.py` | 1 | 4 | 3 | 云视觉"眼睛"(大改造III F·req1; 2026-06-24 瘦身)。 |
 | `costflow/services/download_selection.py` | 1 | 3 | 4 | Local visible-row selection and one-fetch/multiple-supplier download plans. |
-| `costflow/services/edit_history_pending.py` | 1 | 0 | 8 | Encrypted, account-scoped retry identity for an uncertain history request. |
+| `costflow/services/edit_history_pending.py` | 1 | 0 | 17 | Encrypted, account-scoped retry identity for an uncertain history request. |
 | `costflow/services/edit_history_protocol.py` | 0 | 1 | 0 | Validate the bounded public personal history response. |
 | `costflow/services/error_guard.py` | 1 | 11 | 1 | Global exception guard for the PyQt application. |
 | `costflow/services/excel_safe_read.py` | 0 | 6 | 0 | 健壮的 xlsx 读取(修复批·条3) —— openpyxl.load_workbook 的容错封装。 |
@@ -2382,7 +2477,7 @@ _Service layer (verified cache, AI, cloud, ledger, local preferences)._
 | `costflow/services/package_content.py` | 0 | 4 | 0 | Versioned Windows package content identity, independent of ZIP container bytes. |
 | `costflow/services/payment_timeline.py` | 1 | 10 | 0 | 付款视角(需求1)按月支付金额聚合 —— 大改造III Batch C 数据层。 |
 | `costflow/services/pdf_render.py` | 0 | 2 | 0 | PDF 栅格化 —— 从已删的 doc_intelligence/ocr.py 抢救出的纯 pymupdf 实现。 |
-| `costflow/services/pending_edit.py` | 1 | 4 | 0 | Durable identity for an uncertain interactive edit, shared with history moves. |
+| `costflow/services/pending_edit.py` | 1 | 6 | 0 | Durable identity for an uncertain interactive edit, shared with history moves. |
 | `costflow/services/perf_log.py` | 0 | 4 | 0 | 性能日志落盘(卡顿根治·真实条件取证)。 |
 | `costflow/services/permission_contract.py` | 0 | 1 | 0 | Cloud-safe CostFlow role and operation identifiers. |
 | `costflow/services/permissions.py` | 4 | 4 | 21 | Local Supabase Auth and permission abstractions for the UI redesign. |
@@ -2392,8 +2487,8 @@ _Service layer (verified cache, AI, cloud, ledger, local preferences)._
 | `costflow/services/project_block_cache.py` | 0 | 5 | 0 | Project content buckets written inside the existing cache transaction. |
 | `costflow/services/project_bucket_hash.py` | 2 | 17 | 4 | Stable project content nodes for complete and incremental publication. |
 | `costflow/services/project_budget_import.py` | 6 | 9 | 6 | Project-level budget import service for the UI redesign. |
-| `costflow/services/project_budget_projection.py` | 1 | 15 | 0 | Pure project-budget row normalization and contribution rules. |
-| `costflow/services/project_budget_workbook.py` | 1 | 22 | 11 | Thin service for the 项目预算 工作簿 import wizard + Excel-faithful render (Feature 2). |
+| `costflow/services/project_budget_projection.py` | 1 | 16 | 0 | Pure project-budget row normalization and contribution rules. |
+| `costflow/services/project_budget_workbook.py` | 1 | 23 | 11 | Thin service for the 项目预算 工作簿 import wizard + Excel-faithful render (Feature 2). |
 | `costflow/services/project_export.py` | 0 | 2 | 0 | #15 导出项目层级表(owner 2026-06-19): 每个选中项目 → 一个多-sheet Excel。 |
 | `costflow/services/project_fact_layout.py` | 0 | 2 | 0 | Lossless ordering metadata for canonical project content buckets. |
 | `costflow/services/project_fact_payment.py` | 0 | 18 | 0 | Desktop payment periods built only from published dated cost facts. |
@@ -2405,6 +2500,7 @@ _Service layer (verified cache, AI, cloud, ledger, local preferences)._
 | `costflow/services/project_restore.py` | 2 | 12 | 0 | 按项目数据恢复(救命功能·owner 第1问·计划 §5/§5.5)—— **只读预览**引擎。 |
 | `costflow/services/project_restore_apply.py` | 2 | 14 | 0 | 按项目数据恢复(救命功能·owner 第1问·计划 §5/§5.5)—— **写回**引擎(末步前向写)。 |
 | `costflow/services/project_views.py` | 12 | 39 | 37 | Project-level presenters and edit services for the UI redesign. |
+| `costflow/services/queued_edits.py` | 0 | 3 | 0 | Bounded local proposals; no authority to replay a stored edit. |
 | `costflow/services/raw_file_import_client.py` | 7 | 9 | 26 | Streaming raw-body client for the authorization-first import endpoint. |
 | `costflow/services/reconcile.py` | 2 | 9 | 4 | 同步对账 (硬化 C) —— 比对本机与云端每张镜像表的行数, 让「悄悄对不上」看得见。 |
 | `costflow/services/reimport_conflicts.py` | 1 | 6 | 0 | R2 重导取数正确性·缺口B —— 源改 vs 用户手改 冲突分诊(owner D6)。 |
@@ -2414,7 +2510,7 @@ _Service layer (verified cache, AI, cloud, ledger, local preferences)._
 | `costflow/services/retained_recognition.py` | 0 | 2 | 0 | Preserve pre-retirement codes while the original recognition inputs agree. |
 | `costflow/services/retired_translation_resources.py` | 1 | 6 | 0 | Retire only hash-bound files from CostFlow's former private translation bundle. |
 | `costflow/services/right_click_actions.py` | 11 | 14 | 13 | Unified right-click selection and action services for the UI redesign. |
-| `costflow/services/runtime_presentation.py` | 2 | 40 | 0 | Strict, transport-neutral presentation rows for cloud business snapshots. |
+| `costflow/services/runtime_presentation.py` | 2 | 42 | 0 | Strict, transport-neutral presentation rows for cloud business snapshots. |
 | `costflow/services/scalar_edit_delta.py` | 2 | 17 | 0 | Verify committed scalar patches without treating a partial view as complete. |
 | `costflow/services/scalar_flow_delta.py` | 1 | 5 | 0 | Verify and assemble scalar FLOW successors over a complete local baseline. |
 | `costflow/services/scope_status_summary.py` | 1 | 12 | 0 | Revision-bound fixed status summary identity for one runtime scope. |
@@ -2426,6 +2522,8 @@ _Service layer (verified cache, AI, cloud, ledger, local preferences)._
 | `costflow/services/source_delta_wire.py` | 1 | 2 | 0 | Lossless bounded transport for a single atomic source delta commit. |
 | `costflow/services/source_flow_delta.py` | 0 | 3 | 0 | Assemble source-import FLOW successors without downloading complete rows. |
 | `costflow/services/source_import_contract.py` | 0 | 1 | 0 | Pure validation for Ramp-only source import request fields. |
+| `costflow/services/source_refresh.py` | 2 | 1 | 9 | One automatic browser export, coordinated before collection through commit. |
+| `costflow/services/source_values.py` | 1 | 2 | 0 | Acquisition-independent value presence and explicit manual ownership. |
 | `costflow/services/source_versioning.py` | 0 | 4 | 0 |  |
 | `costflow/services/split_cache.py` | 2 | 24 | 18 | Persistent split-row cache (Phase 1.5). |
 | `costflow/services/supplier_identity.py` | 0 | 2 | 0 | Build one supplier resolver with unambiguous retained spelling aliases. |
@@ -2437,6 +2535,7 @@ _Service layer (verified cache, AI, cloud, ledger, local preferences)._
 | `costflow/services/sync_driver.py` | 1 | 0 | 9 | 已退休的 ``SyncEngine`` 驱动，仅供迁移、回滚和历史测试。 |
 | `costflow/services/sync_engine.py` | 2 | 1 | 30 | 已退休的本地同步引擎，仅保留给迁移、回滚和历史测试。 |
 | `costflow/services/time_format.py` | 0 | 2 | 0 | 全软件统一时间口径(owner 2026-06-23, bug D3)。 |
+| `costflow/services/ui_language_preferences.py` | 0 | 2 | 0 | One-time English default for new and upgraded device preferences. |
 | `costflow/services/ui_responsiveness.py` | 2 | 0 | 4 | Bounded event-loop responsiveness measurements for the cloud desktop runtime. |
 | `costflow/services/update_apply.py` | 1 | 13 | 1 | Phase 6 自动增量更新 —— 下载 / 解压 / 换码 / 重启(副作用层, 架在纯逻辑 ``updater.py`` 之上)。 |
 | `costflow/services/update_checker.py` | 2 | 4 | 8 | 硬化 A4 自动更新检查 —— 启动后台问一下服务器「有没有新版 / 本机还受不受支持」, 全程工作线程。 |
@@ -2465,13 +2564,14 @@ _Reusable PyQt widgets, dialogs and the data grid._
 | `costflow/views/app_widgets.py` | 8 | 1 | 66 | Widget, dialog and table-model classes used by the CostFlow app shell. |
 | `costflow/views/budget_detail_dialog.py` | 1 | 3 | 5 | 科目视角重做 Step 3(owner 2026-06-13): 右键「查看该码预算明细」只读弹窗。 |
 | `costflow/views/budget_diagnostics.py` | 1 | 0 | 3 | Source-bound budget contribution inspection; never guesses erroneous cells. |
-| `costflow/views/budget_sheet.py` | 3 | 4 | 66 | Per-project budget sheet widget for the 项目预算 工作簿 (Feature 2). |
+| `costflow/views/budget_sheet.py` | 3 | 4 | 67 | Per-project budget sheet widget for the 项目预算 工作簿 (Feature 2). |
 | `costflow/views/budget_workbook.py` | 7 | 3 | 56 | 项目预算 工作簿视角 (Feature 2). |
 | `costflow/views/cell_history_dialog.py` | 1 | 1 | 2 | 单元格历史查看对话框 (右键 →「查看单元格历史」)。 |
 | `costflow/views/change_log_dialog.py` | 1 | 3 | 7 | 条23 修改记录与恢复对话框 (主数据工具条「查看修改记录…」)。 |
 | `costflow/views/close_confirmation.py` | 0 | 1 | 0 | Language-complete application close confirmation dialog. |
+| `costflow/views/cloud_directory_columns.py` | 0 | 1 | 0 | Directory columns declared by a verified cloud snapshot, never local business cache. |
 | `costflow/views/cloud_jobs_dialog.py` | 1 | 2 | 10 | Admin dialog for staged business-api compute job inventory. |
-| `costflow/views/cloud_login_dialog.py` | 3 | 10 | 37 | Online cloud login gates that publish only active server sessions. |
+| `costflow/views/cloud_login_dialog.py` | 3 | 10 | 42 | Online cloud login gates that publish only active server sessions. |
 | `costflow/views/cloud_revision_conflict_dialog.py` | 2 | 2 | 4 | Explicit user resolution for authoritative cloud revision conflicts. |
 | `costflow/views/column_dialog.py` | 1 | 0 | 5 | Column show/hide dialog (Batch B4). |
 | `costflow/views/column_mapping_dialog.py` | 2 | 0 | 4 | Generic column-mapping dialog for ad-hoc Excel imports (Phase 6.2). |
@@ -2491,8 +2591,9 @@ _Reusable PyQt widgets, dialogs and the data grid._
 | `costflow/views/grid_delegates.py` | 0 | 4 | 0 | 数据表 premium 绘制：状态徽章 + 进度条（大改造 Part1 Phase6）。 |
 | `costflow/views/import_help_dialog.py` | 2 | 1 | 5 | User-facing format contract for the eleven formal cloud imports. |
 | `costflow/views/independent_view_window.py` | 1 | 0 | 12 | A full view window borrowing the main window's authenticated resources. |
+| `costflow/views/lark_login_dialog.py` | 1 | 0 | 5 | The identity-only landing page shown before department permissions are configured. |
 | `costflow/views/local_rescue_dialog.py` | 1 | 0 | 13 | Retired local-data rescue dialog retained for migration/test tooling only. |
-| `costflow/views/login_update_panel.py` | 1 | 2 | 15 | Version and update entry available before any cloud authentication. |
+| `costflow/views/login_update_panel.py` | 1 | 2 | 17 | Version and update entry available before any cloud authentication. |
 | `costflow/views/metrics_header.py` | 1 | 0 | 11 | 指标分析 建面/基准单方 的 Excel 式合并多级表头(大改造III owner 验收④ M2)。 |
 | `costflow/views/metrics_view.py` | 2 | 17 | 0 | 指标分析(需求3)三视角的列/行构建 —— 大改造III C2e。 |
 | `costflow/views/metrics_widget.py` | 2 | 2 | 36 | 指标分析复合控件 —— 大改造III C2f。 |
@@ -2507,6 +2608,7 @@ _Reusable PyQt widgets, dialogs and the data grid._
 | `costflow/views/presenter.py` | 0 | 81 | 0 | Build ``GridRow`` payloads for the grid (item 8). |
 | `costflow/views/project_filter.py` | 3 | 5 | 47 | Project filter widget (重构版). |
 | `costflow/views/project_picker_dialog.py` | 1 | 0 | 8 | 项目选择浮层对话框 —— 大改造III 反馈5。 |
+| `costflow/views/queued_edits_dialog.py` | 1 | 0 | 5 | Inspect preserved inputs without replaying rejected or uncertain commands. |
 | `costflow/views/reconcile_dialog.py` | 2 | 2 | 8 |  |
 | `costflow/views/report_version_dialog.py` | 1 | 0 | 2 | 报告版本选择弹窗 —— 大改造III 第二验收批 item1 + 全量上云批(2026-06-17)。 |
 | `costflow/views/restore_dialog.py` | 1 | 2 | 11 |  |
@@ -2527,7 +2629,7 @@ _Reusable PyQt widgets, dialogs and the data grid._
 | `costflow/views/shell/top_menu_bar.py` | 0 | 4 | 0 | Top menu bar for global CostFlow actions. |
 | `costflow/views/shell/view_zoom.py` | 2 | 3 | 6 | 视角内缩放(owner 2026-06-20, B-3): 给**独立 widget 视图**加 Ctrl+滚轮 Excel 式缩放。 |
 | `costflow/views/source_data_dialog.py` | 2 | 1 | 17 | Read-only row and project source-data dialogs. |
-| `costflow/views/source_import_preview_dialog.py` | 1 | 0 | 3 | Bounded source-import previews with an always-reachable decision row. |
+| `costflow/views/source_import_preview_dialog.py` | 1 | 0 | 4 | Bounded source-import previews with an always-reachable decision row. |
 | `costflow/views/startup_dialog.py` | 1 | 0 | 4 | Startup data-refresh dialog (item 7). |
 | `costflow/views/supplier_import_dialog.py` | 1 | 0 | 8 | Explicit worksheet, header and supplier column selection before uploading. |
 | `costflow/views/supplier_recode_dialog.py` | 1 | 0 | 4 | Explicit supplier selection and temporary project code proposals. |
@@ -4475,3 +4577,24 @@ publication fence, with zeroes for catalog projects without rows. Organization
 FLOW may also contain unrecognized-project rows, so the count map is not a
 replacement for its complete row count. Incremental and fresh snapshots must
 agree on their complete context and content root, including this evidence.
+
+
+### Approved standard-name release verification scope
+
+The default remains the full product Gate. For the explicitly approved standard-name
+release, use the existing check.ps1 with -ValidationScope standard-names. The original
+lane runner freezes exact selected and excluded cases before execution. Name import,
+identity/navigation, display, review, shared editing/permission/SSE, history, real
+PostgreSQL recovery and update compatibility remain required; unresolved relevant
+cases are retained. Reviewed fixed-value financial formula and legacy L3 admission
+branches that cannot enter the modified name/shared runtime path are excluded by
+case, including passing variants of the same pure function. Their original failed
+JUnit remains evidence; no financial rule or permission is changed. Supported
+editor parameters, source-money/manual-field protection and PG history/ABA remain
+required. An excluded case is not reported as passing or as a proven
+baseline failure. Compile, maintained-test Ruff, touched-source Ruff, generated-doc
+checks, exact clean commit/tree and real-PG no-skip requirements remain. Build must
+explicitly request the same scope and validate its hash-bound selection. This scope
+is not a waiver or whole-product qualification, and does not authorize installation,
+publication, server deployment or production writes. Signing and upgrade/rollback
+checks remain separate mandatory artifact stages after validation results are reported.

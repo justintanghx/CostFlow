@@ -736,6 +736,7 @@ class RefreshMixin(SourceStatusMixin):
         *,
         artifact_path: str = "",
         refresh_after: bool = True,
+        capture=None,
     ) -> bool:
         """Run the explicit server preview/confirm/cancel lifecycle for a source file."""
         from PyQt6.QtCore import QEventLoop, Qt
@@ -792,6 +793,8 @@ class RefreshMixin(SourceStatusMixin):
             "source_detail": os.path.basename(path),
             "import_mode": import_mode,
         }
+        if capture is not None:
+            begin_kwargs["capture"] = capture
 
         def build_lifecycle():
             return import_adapter.begin_import(**begin_kwargs)
@@ -807,6 +810,7 @@ class RefreshMixin(SourceStatusMixin):
         self._manual_source_import_worker = worker
         self._manual_source_import_label = label
         self._manual_source_import_source_key = source_key
+        self._manual_source_import_capture = capture
         self.__dict__.setdefault("_source_import_receipts_by_source", {}).pop(source_key, None)
         self._manual_source_import_result = False
         self._manual_source_import_preview_response = {}
@@ -1080,6 +1084,11 @@ class RefreshMixin(SourceStatusMixin):
         if worker is not getattr(self, "_manual_source_import_worker", None):
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
+            return
+        if getattr(self, "_manual_source_import_capture", None) is not None:
+            # The normal refresh button already requested this collection.
+            # Server preview remains mandatory; it is not a second user prompt.
+            worker.confirm_preview()
             return
         self._close_manual_source_import_progress()
         self._manual_source_import_preview_response = (
@@ -1492,7 +1501,9 @@ class RefreshMixin(SourceStatusMixin):
             lambda text, sk=source_key: self.on_lark_source_refresh_progress(sk, text)
         )
         worker.require_login_signal.connect(self.show_lark_refresh_login_warning)
-        worker.succeeded.connect(self.on_source_refresh_succeeded)
+        worker.succeeded.connect(lambda sk, target, artifact, owner=worker:
+            self.on_source_refresh_succeeded(sk, target, artifact,
+                capture=getattr(owner, "capture", None)))
         worker.failed.connect(self.on_source_refresh_failed)
         # ``failed``/``succeeded`` are emitted from ``run`` before QThread has
         # transitioned out of Running.  The immediate completion callback is
@@ -1515,12 +1526,16 @@ class RefreshMixin(SourceStatusMixin):
                 self.script_dir(),
                 import_adapter=None if business_api_mode else import_adapter,
                 defer_import=business_api_mode,
+                capture_factory=(lambda: import_adapter.begin_capture(
+                    source_key=source_key, download_root=self.script_dir())) if business_api_mode else None,
             )
         if source_key == SOURCE_PAYMENT_LARK:
             return PaymentLarkRefreshWorker(
                 self.script_dir(),
                 import_adapter=None if business_api_mode else import_adapter,
                 defer_import=business_api_mode,
+                capture_factory=(lambda: import_adapter.begin_capture(
+                    source_key=source_key, download_root=self.script_dir())) if business_api_mode else None,
             )
         if source_key == SOURCE_RAMP:
             return RampDataRefreshWorker(
@@ -1657,8 +1672,10 @@ class RefreshMixin(SourceStatusMixin):
             self.btn_ramp_manual_done.setEnabled(False)
             self.btn_ramp_manual_done.setVisible(False)
 
-    def on_source_refresh_succeeded(self, source_key, target_path, artifact_path):
+    def on_source_refresh_succeeded(self, source_key, target_path, artifact_path, *, capture=None):
         if self.__dict__.get("_v2_close_requested"):
+            if capture is not None:
+                capture.stop_heartbeat()
             return
         business_changed = True
         source_receipt = {}
@@ -1671,15 +1688,18 @@ class RefreshMixin(SourceStatusMixin):
             if business_api_read_models_enabled(db):
                 if getattr(self, "_manual_source_import_active", False):
                     self._source_import_artifact_queue.append(
-                        (source_key, target_path, artifact_path)
+                        (source_key, target_path, artifact_path, capture)
                     )
                     return
                 imported = self._import_source_artifact_manual(
                     source_key,
                     artifact_path=artifact_path,
                     refresh_after=False,
+                    **({"capture": capture} if capture is not None else {}),
                 )
                 if not imported:
+                    if capture is not None:
+                        capture.stop_heartbeat()
                     self.on_source_refresh_failed(
                         source_key,
                         "downloaded artifact was not confirmed for cloud import",
@@ -1746,6 +1766,9 @@ class RefreshMixin(SourceStatusMixin):
 
     def _start_next_collected_source_import(self) -> None:
         if self.__dict__.get("_v2_close_requested"):
+            for item in getattr(self, "_source_import_artifact_queue", ()):
+                if len(item) > 3 and item[3] is not None:
+                    item[3].stop_heartbeat()
             self._source_import_artifact_queue = []
             return
         if getattr(self, "_manual_source_import_active", False):
@@ -1753,8 +1776,10 @@ class RefreshMixin(SourceStatusMixin):
         queue = getattr(self, "_source_import_artifact_queue", None)
         if not queue:
             return
-        source_key, target_path, artifact_path = queue.pop(0)
-        self.on_source_refresh_succeeded(source_key, target_path, artifact_path)
+        item = queue.pop(0)
+        source_key, target_path, artifact_path = item[:3]
+        self.on_source_refresh_succeeded(source_key, target_path, artifact_path,
+            **({"capture": item[3]} if len(item) > 3 and item[3] is not None else {}))
 
     def on_source_refresh_failed(self, source_key, error):
         if self.__dict__.get("_v2_close_requested"):

@@ -74,7 +74,7 @@ async def protected_lark_keys(cur, rows, *, org_id):
     return protected
 
 
-async def reconcile_lark_import(cur, body, changes, *, org_id, lock_rows=True):
+async def reconcile_lark_import(cur, body, changes, *, org_id, lock_rows=True, refresh_context=None):
     if body.source_key not in LARK_SOURCES:
         return changes, [], []
     # The retained source schema/RLS is explicitly single-organization. Never
@@ -88,10 +88,18 @@ async def reconcile_lark_import(cur, body, changes, *, org_id, lock_rows=True):
         "raw_json": _flow_raw_json_payload(row.get("raw_json"), row)} for row in body.rows]
     from .currency import normalize_currency_mapping
 
+    generation_ordered = refresh_context is not None
+    if generation_ordered:
+        from .source_refresh import ValidatedRefresh
+
+        if (not isinstance(refresh_context, ValidatedRefresh)
+                or refresh_context.lease.source_key != body.source_key
+                or body.import_mode != "incremental"):
+            raise ValueError("invalid internal collection context")
     for row in submitted:
-        for version in source_versions(row):
+        for version in source_versions(row, strict_batch=generation_ordered):
             normalize_currency_mapping(version)
-    incoming = coalesce_lark_parents(submitted, canonical_keys=False)
+    incoming = coalesce_lark_parents(submitted, canonical_keys=False, strict_batch=generation_ordered)
     numbers = sorted({request_number(row.get("request_no")) for row in incoming} - {""})
     incoming_keys = {str(row.get("record_key") or "").strip() for row in incoming} - {""}
     # Set subqueries keep large membership probes hashable under this OR,
@@ -138,9 +146,13 @@ async def reconcile_lark_import(cur, body, changes, *, org_id, lock_rows=True):
             reason = "deleted_parent_requires_review"
         elif len(live_keys & protected) > 1:
             reason = "multiple_protected_parents"
-        versions = source_versions(candidate)
+        elif generation_ordered and old and not active:
+            reason = "deleted_parent_requires_review"
+        elif generation_ordered and len(old) > 1:
+            reason = "multiple_historical_parents_require_review"
+        versions = source_versions(candidate, strict_batch=generation_ordered)
         evidence = {business_signature(row) for row in versions}
-        if not reason:
+        if not reason and not generation_ordered:
             for prior in active or old:
                 prior_times, next_times = raw_values(prior).get(TIMES, {}), raw_values(candidate).get(TIMES, {})
                 if any(prior_times.values()) and any(next_times.values()):

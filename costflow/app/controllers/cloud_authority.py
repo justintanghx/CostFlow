@@ -52,6 +52,7 @@ from costflow.services.runtime_presentation import (
     contract_award_status_translation_key,
 )
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
+from costflow.views.cloud_directory_columns import directory_columns
 from costflow.views.grid import GridRow
 from costflow.views.grid_columns import ViewMode, visible_columns
 from costflow.workers.cloud_runtime_worker import (
@@ -461,6 +462,10 @@ def _budget_allocation_warning_message(display) -> str:
             count=len(warnings)
         )
     warning = warnings[0]
+    if abs(float(warning.get("difference") or 0.0)) <= 0.01 and warning.get("parent_difference_count"):
+        return t("status.cloud.budget_parent_mismatch").format(
+            count=warning["parent_difference_count"]
+        )
     return t("status.cloud.budget_detail_mismatch").format(
         declared=float(warning.get("source_declared_total") or 0.0),
         calculated=float(warning.get("calculated_detail_total") or 0.0),
@@ -672,6 +677,27 @@ def run_cloud_startup_gate(
         return False
 
 
+def _project_owner_history_pending(window) -> bool:
+    """An unresolved original write fences the current verified owner context."""
+    history = window.__dict__.get("_v2_undo_stack")
+    return bool(
+        window.__dict__.get("_v2_cloud_project_owner_waiting_history")
+        and history is window.__dict__.get("_v2_cloud_project_owner_history")
+        and getattr(history, "pending", None) is not None
+        and (getattr(history, "block_reason", None) or {}).get("code") == "pending_request"
+        and getattr(history, "identity", None) == (
+            str(window.__dict__.get("_v2_cloud_org_id") or ""),
+            str(window.__dict__.get("_v2_cloud_account_id") or ""),
+            int(window.__dict__.get("_v2_cloud_transport_epoch") or 0),
+        )
+        and window.__dict__.get("_v2_cloud_project_owner_context") == (
+            window.__dict__.get("_v2_cloud_account_id"),
+            window.__dict__.get("_v2_cloud_org_id"),
+            window.__dict__.get("_v2_cloud_transport_epoch"),
+        )
+    )
+
+
 class CloudAuthorityMixin:
     """Route business view loads and cell writes through ``CloudRuntime`` only."""
 
@@ -745,6 +771,11 @@ class CloudAuthorityMixin:
         if callable(update_metrics_button):
             update_metrics_button()
         self._v2_cloud_project_catalog_ids = frozenset()
+        self._v2_cloud_project_owner_aliases = {}
+        self._v2_cloud_project_owner_binding = ""
+        self._v2_cloud_project_owner_context = None
+        self._v2_cloud_project_owner_waiting_history = False
+        self._v2_cloud_project_owner_history = None
         self._nav_cloud_project_catalog = {}
         self._nav_cloud_project_catalog_revision = ""
         self._v2_cloud_authorized_project_ids = authorized
@@ -877,8 +908,37 @@ class CloudAuthorityMixin:
         grid = getattr(self, "_v2_dyn_grid", None)
         model = grid.grid_model() if grid is not None else None
         setter = getattr(model, "set_business_read_only", None)
+        owner_history_pending = _project_owner_history_pending(self)
         context = self.__dict__.get("_v2_cloud_mutation_context") or {}
         retained = context.get("retain_leaf_input") and context.get("leaf_edit_binding") == self._v2_leaf_edit_binding()
+        active = self.__dict__.get("_v2_cloud_active_mutation")
+        queued = self.__dict__.get("_v2_cloud_mutation_queue") or ()
+        entries = tuple(entry for entry in (active or {}, *queued) if entry)
+        history = self.__dict__.get("_v2_undo_stack")
+        history_gate = getattr(history, "blocks_new_edits", None)
+        # Preserve the original plain-remark proposal queue before server proof.
+        # Classification/amount commands and unconfirmed events keep the fence.
+        plain_remark_queue = bool(active) and all(
+            ((entry.get("context") or {}).get("leaf_edit_contract") or {}).get("field_key") == "remark"
+            and (entry.get("context") or {}).get("leaf_edit_binding") == self._v2_leaf_edit_binding()
+            and not (entry.get("context") or {}).get("unconfirmed_operation")
+            and (entry.get("context") or {}).get("leaf_edit_observed_event") is None
+            for entry in entries
+        ) and not any(self.__dict__.get(key) for key in (
+            "_v2_cloud_loading_scope", "_v2_cloud_showing_last_known",
+            "_v2_cloud_publication_error", "_v2_cloud_fail_closed_reason",
+            "_v2_cloud_session_loss_applied", "_v2_cloud_sse_unavailable_reason",
+            "_v2_presence_unavailable_reason",
+        )) and not getattr(history, "pending", None) and not (
+            callable(history_gate) and history_gate()
+        ) and not any(
+            ack.get("unconfirmed_operation")
+            for ack in (self.__dict__.get("_v2_cloud_leaf_edit_acks") or {}).values()
+        )
+        leaf_fenced = bool(entries)
+        leaf_read_only = leaf_fenced and any(
+            (entry.get("context") or {}).get("leaf_edit_contract") for entry in entries
+        )
         if callable(setter):
             setter(self._v2_cloud_authority_active() and bool(
                 self.__dict__.get("_v2_cloud_showing_last_known")
@@ -886,14 +946,61 @@ class CloudAuthorityMixin:
                 or self.__dict__.get("_v2_cloud_publication_error")
                 or self.__dict__.get("_v2_cloud_session_loss_applied")
                 or self.__dict__.get("_v2_cloud_fail_closed_reason")
+                or owner_history_pending
                 or retained
-                or dict((self.__dict__.get("_v2_cloud_active_mutation") or {}).get("context") or {}).get("leaf_edit_contract")
+                or leaf_read_only
             ))
         exceptions = getattr(model, "set_pending_editable_cells", None)
         if callable(exceptions):
             cells = self._v2_pending_leaf_edit_cells(model)
-            exceptions(cells, leaf_busy=self.__dict__.get("_v2_cloud_active_mutation") is not None,
-                       retry_cells=cells if retained else ())
+            if leaf_fenced or owner_history_pending:
+                cells = set()
+            if plain_remark_queue and not owner_history_pending and model is not None:
+                # Keep the global fence; only verified leaf remark cells may queue.
+                for row in model.rows():
+                    if self._v2_leaf_edit_contract(row, "remark") is not None:
+                        cells.add((row.row_id, "remark"))
+            pending_context = (active or {}).get("context") or {}
+            pending_contract = pending_context.get("leaf_edit_contract")
+            if (model is not None and pending_contract and not owner_history_pending
+                    and not pending_context.get("unconfirmed_operation")
+                    and pending_context.get("leaf_edit_observed_event") is not None
+                    and pending_context.get("leaf_edit_binding") == self._v2_leaf_edit_binding()
+                    and not any(self.__dict__.get(key) for key in (
+                        "_v2_cloud_loading_scope", "_v2_cloud_showing_last_known",
+                        "_v2_cloud_publication_error", "_v2_cloud_fail_closed_reason",
+                        "_v2_cloud_session_loss_applied", "_v2_cloud_sse_unavailable_reason",
+                        "_v2_presence_unavailable_reason"))):
+                # Only the exact leaf whose validated own SSE arrived may queue
+                # another field behind its held ACK. Other leaves stay fenced.
+                for row in model.rows():
+                    for field in ("recognized_cost_code", "remark"):
+                        contract = self._v2_leaf_edit_contract(row, field)
+                        if (contract and contract["identity"][:2] == pending_contract["identity"][:2]
+                                and (contract["source"], contract["record_id"])
+                                == (pending_contract["source"], pending_contract["record_id"])):
+                            cells.add((row.row_id, field))
+            exceptions(cells, leaf_busy=leaf_fenced, retry_cells=cells if retained else (),
+                       blocked_cells=self._v2_busy_automatic_sibling_cells(model))
+
+    def _v2_busy_automatic_sibling_cells(self, model):
+        """Only an automatic sibling needs a new published materialization revision."""
+        entries = [self.__dict__.get("_v2_cloud_active_mutation") or {},
+                   *(self.__dict__.get("_v2_cloud_mutation_queue") or ())]
+        contracts = [(entry.get("context") or {}).get("leaf_edit_contract") for entry in entries]
+        if self.__dict__.get("_v2_cloud_leaf_edit_binding") == self._v2_leaf_edit_binding():
+            contracts.extend((self.__dict__.get("_v2_cloud_leaf_edit_acks") or {}).values())
+        contracts = [contract for contract in contracts if contract and contract["automatic"]]
+        if not contracts:
+            return set()
+        blocked = set()
+        for row in model.rows() if model is not None else ():
+            for field in ("recognized_cost_code", "remark"):
+                contract = self._v2_leaf_edit_contract(row, field)
+                if contract and any((contract["source"], contract["record_id"]) == (busy["source"], busy["record_id"])
+                        and contract["identity"][:2] != busy["identity"][:2] for busy in contracts):
+                    blocked.add((row.row_id, field))
+        return blocked
 
     def _v2_leaf_edit_binding(self):
         snapshot = self.__dict__.get("_v2_cloud_snapshot")
@@ -981,7 +1088,7 @@ class CloudAuthorityMixin:
                 or self.__dict__.get("_v2_cloud_leaf_edit_pending_generation") != state.current_generation(snapshot.scope)
                 or not self.__dict__.get("_v2_cloud_showing_last_known")
                 or any(self.__dict__.get(key) for key in (
-                    "_v2_cloud_loading_scope", "_v2_cloud_active_mutation", "_v2_cloud_mutation_queue",
+                    "_v2_cloud_loading_scope",
                     "_v2_cloud_last_mutation_error", "_v2_cloud_fail_closed_reason", "_v2_cloud_session_loss_applied",
                     "_v2_cloud_sse_unavailable_reason", "_v2_presence_unavailable_reason"))
                 or getattr(history, "pending", None) or callable(history_gate) and history_gate()):
@@ -1091,11 +1198,12 @@ class CloudAuthorityMixin:
         if (contract is not None and getattr(event, "client_mutation_id", "")
                 and event.client_mutation_id == getattr(command, "client_mutation_id", None)
                 and (event.entity_type, event.entity_id, event.field_key) == contract["identity"]):
-            # Busy remains locked. The eventual ACK must confirm this event's
-            # exact revision and sequence before any operation is trusted. Its
+            # The eventual ACK must confirm this event's exact revision and
+            # sequence before its outcome/revision is trusted. Its
             # full-row hash differs from this verified privacy-restricted signal.
             context["leaf_edit_observed_event"] = event
             context.pop("unconfirmed_operation", None)
+            self._v2_update_cloud_grid_editability()
             return True
         return False
 
@@ -1167,7 +1275,11 @@ class CloudAuthorityMixin:
         context = active if active.get("leaf_edit_contract") else failed if failed.get("retain_leaf_input") else {}
         if context.get("leaf_edit_binding") != self._v2_leaf_edit_binding():
             context = {}
-        if not acks and not context:
+        contexts = [context, *((entry.get("context") or {}) for entry in self.__dict__.get("_v2_cloud_mutation_queue") or ())]
+        contexts = {item["leaf_edit_contract"]["identity"]: item for item in contexts
+                    if item.get("leaf_edit_contract") and item.get("leaf_edit_binding") == self._v2_leaf_edit_binding()}
+        if not acks and not contexts:
+            self._v2_overlay_queued_edit_values()
             return
         column_positions = {column.key: index for index, column in enumerate(model.columns())}
         covered = set()
@@ -1176,6 +1288,7 @@ class CloudAuthorityMixin:
                 contract = self._v2_leaf_edit_contract(row, field)
                 if contract is None:
                     continue
+                context = contexts.get(contract["identity"], {})
                 ack = acks.get(contract["identity"])
                 if ack is not None and (ack["source"], ack["record_id"]) != (contract["source"], contract["record_id"]):
                     ack = None
@@ -1210,6 +1323,103 @@ class CloudAuthorityMixin:
                             Qt.ItemDataRole.EditRole, model.SEMANTIC_EDIT_ROLE])
         for identity in covered:
             acks.pop(identity, None)
+        self._v2_overlay_queued_edit_values()
+
+    def _v2_overlay_queued_edit_values(self):
+        """A newer unsent value wins over receipts; match stable server identities."""
+        from PyQt6.QtCore import Qt
+
+        from costflow.services.queued_edits import command_identity
+
+        grid = getattr(self, "_v2_dyn_grid", None)
+        model = grid.grid_model() if grid is not None else None
+        if model is None:
+            return
+        metadata = self.__dict__.get("_v2_cloud_row_metadata") or {}
+        columns = {column.key: (position, column) for position, column in enumerate(model.columns())}
+        pending = {}
+        for entry in [self.__dict__.get("_v2_cloud_active_mutation") or {},
+                      *(self.__dict__.get("_v2_cloud_mutation_queue") or ())]:
+            command, context = entry.get("command"), entry.get("context") or {}
+            if command is None or isinstance(command, (tuple, list)) or not context.get("field_key"):
+                continue
+            pending[command_identity(command)] = context
+        if not pending:
+            return
+        for row_position, row in enumerate(model.rows()):
+            for field, descriptor in (metadata.get(row.row_id, {}).get("field_mutations") or {}).items():
+                key = (descriptor.get("entity_type"), descriptor.get("entity_id"), descriptor.get("field_key"))
+                context = pending.get(key)
+                if context is None:
+                    continue
+                # The row id is presentation-local; the mutation target is stable.
+                value = context.get("proposed_value")
+                if field not in columns:
+                    continue
+                column_position, column = columns[field]
+                display = _display_value(value, field_key=field, source_values=row.raw_cells, is_amount=column.is_amount)
+                source = (row.raw_cells.get("__cloud_dropdown_sources") or {}).get(field)
+                if isinstance(source, _SharedDropdownCandidatePayload):
+                    display = source.display_label(str(value))
+                if (row.cells.get(field), row.semantic_edit_values.get(field)) != (display, value):
+                    row.cells[field], row.semantic_edit_values[field] = display, value
+                    index = model.index(row_position, column_position)
+                    model.dataChanged.emit(index, index, [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole,
+                                                         model.SEMANTIC_EDIT_ROLE])
+
+    def _v2_save_edit_draft(self, entry, status, *, replaced=None, remove=False):
+        from costflow.services.queued_edits import draft_record
+
+        history = self.__dict__.get("_v2_undo_stack")
+        store = getattr(history, "store", None)
+        if not callable(getattr(store, "save_draft", None)):
+            return True
+        identity = (str(self.__dict__.get("_v2_cloud_org_id") or ""),
+                    str(self.__dict__.get("_v2_cloud_account_id") or ""))
+        try:
+            record = draft_record(entry, status)
+            if remove:
+                # A read-only reconciliation can confirm several original
+                # requests together. Batch drafts use their first command ID.
+                for command in record["commands"]:
+                    store.remove_draft(identity, command["idempotency_key"])
+            else:
+                store.save_draft(identity, record, replaced_id=draft_record(replaced, "queued")["id"] if replaced else None)
+                history.drafts_available = True
+            notify = getattr(history, "_notify", None)
+            if callable(notify):
+                notify()
+            return True
+        except Exception as error:
+            log_exception(error, context="cloud_authority.local_edit_draft")
+            self._v2_cloud_last_mutation_error = {"message_key": "status.cloud.draft_store_failed"}
+            self._v2_restore_cloud_mutation_failure_hint()
+            return False
+
+    def _v2_cancel_queued_edit(self, draft_id):
+        queue = self.__dict__.get("_v2_cloud_mutation_queue") or []
+        from costflow.services.queued_edits import command_identity, draft_record
+
+        entry = next((item for item in queue if draft_record(item, "queued")["id"] == draft_id), None)
+        if entry is None or isinstance(entry["command"], (tuple, list)):
+            return False
+        if not self._v2_save_edit_draft(entry, "cancelled", remove=True):
+            return False
+        queue.remove(entry)
+        context = entry.get("context") or {}
+        identity = command_identity(entry["command"])
+        grid = getattr(self, "_v2_dyn_grid", None)
+        model = grid.grid_model() if grid is not None else None
+        metadata = self.__dict__.get("_v2_cloud_row_metadata") or {}
+        for row in model.rows() if model is not None else ():
+            for field, descriptor in (metadata.get(row.row_id, {}).get("field_mutations") or {}).items():
+                if identity == (descriptor.get("entity_type"), descriptor.get("entity_id"), descriptor.get("field_key")):
+                    value = row.raw_cells.get(field, context.get("old_raw_value", context.get("old_value")))
+                    self._v2_patch_cloud_grid_field(row.row_id, field, value, semantic_value=value)
+        self._v2_overlay_leaf_edit_values()
+        self._v2_update_cloud_grid_editability()
+        self._v2_update_cloud_mutation_pending_hint()
+        return True
 
     def _v2_update_transient_read_only_state(self) -> str:
         """Keep freshness confirmation distinct from a failed cloud connection."""
@@ -1826,6 +2036,125 @@ class CloudAuthorityMixin:
             **kwargs,
         )
 
+    def _v2_follow_project_owner_scope(self, mode):
+        """Follow verified catalog identities before requesting any new scope."""
+        context = (
+            self.__dict__.get("_v2_cloud_account_id"),
+            self.__dict__.get("_v2_cloud_org_id"),
+            self.__dict__.get("_v2_cloud_transport_epoch"),
+        )
+        if self.__dict__.get("_v2_cloud_project_owner_context") != context:
+            return False
+        if self.__dict__.pop("_v2_cloud_project_owner_target_pending", False):
+            self._v2_discard_authoritative_candidate(mode)
+        aliases = self.__dict__.get("_v2_cloud_project_owner_aliases") or {}
+        current = str(self.__dict__.get("_v2_cloud_project_id") or "")
+        selected = tuple(self.__dict__.get("_v2_cloud_selected_project_ids") or ())
+        metrics = self.__dict__.get("_v2_metrics_scope_pids")
+        def resolve(values):
+            return tuple(sorted({aliases.get(value, value) for value in values}))
+
+        target = aliases.get(current, current)
+        selected_target = resolve(selected)
+        metrics_target = None if metrics is None else set(resolve(metrics))
+        changed = (target != current or set(selected_target) != set(selected)
+                   or metrics_target != metrics)
+        binding = self.__dict__.get("_v2_cloud_project_owner_binding") or ""
+        binding_changed = self.__dict__.get("_v2_cloud_active_owner_binding", "") != binding
+        history = self.__dict__.get("_v2_undo_stack")
+        history_gate = getattr(history, "blocks_project_scope", None)
+        projects = () if current in {"", "__org__"} and not selected else (
+            set(selected) | set(selected_target) if current == "__org__" else {current, target}
+        )
+        if mode == ViewMode.METRICS:
+            projects = () if metrics is None else set(metrics) | set(metrics_target or ())
+        if projects:
+            projects = set(projects) | {source for source, owner in aliases.items() if owner in projects}
+        history_blocked = (history_gate(projects) if callable(history_gate) else
+                           callable(getattr(history, "blocks_new_edits", None)) and history.blocks_new_edits())
+        if not changed and not binding_changed and not history_blocked:
+            self._v2_cloud_project_owner_waiting_history = False
+            return False
+        if self.__dict__.get("_v2_cloud_project_owner_follow_running"):
+            return True
+        self._v2_cloud_project_owner_follow_running = True
+        try:
+            # Commit with the ORIGINAL scope. Its normal mutation ACK re-enters
+            # this method; never clear a pending command, failed draft or history.
+            grid = getattr(self, "_v2_dyn_grid", None)
+            commit = getattr(grid, "commit_active_editor", None)
+            if callable(commit):
+                commit()
+            worker = self.__dict__.get("_v2_cloud_mutation_worker")
+            if (self.__dict__.get("_v2_cloud_active_mutation")
+                    or self.__dict__.get("_v2_cloud_mutation_queue")
+                    or callable(getattr(worker, "isRunning", None)) and worker.isRunning()
+                    or (self.__dict__.get("_v2_cloud_mutation_context") or {}).get("retain_leaf_input")):
+                return True
+            if history_blocked:
+                self._v2_cloud_project_owner_waiting_history = True
+                signal = getattr(history, "changed", None)
+                if (self.__dict__.get("_v2_cloud_project_owner_history") is not history
+                        and callable(getattr(signal, "connect", None))):
+                    signal.connect(self._v2_resume_project_owner_scope)
+                    self._v2_cloud_project_owner_history = history
+                # These verified reads do not follow an alias or commit the new
+                # owner binding. Keep the original write/history scope fenced;
+                # an unrelated uncertain write must not suppress current reads
+                # of the same project identities.
+                return not (
+                    not changed
+                    and mode in {ViewMode.SUPPLIER, ViewMode.PROJECT_INFO,
+                                 ViewMode.FLOW, ViewMode.COST_CODE}
+                    and _project_owner_history_pending(self)
+                )
+            self._v2_cloud_project_owner_waiting_history = False
+            self._v2_discard_authoritative_candidate(mode)
+            self._v2_cloud_active_owner_binding = binding
+            if changed:
+                from costflow.services.scoped_views import Scope
+
+                def resolved_scope(scope):
+                    if getattr(scope, "scope_type", "") != "project_id":
+                        return scope
+                    keys = resolve(scope.keys())
+                    return Scope("project_id", keys[0], scope_keys=keys) if keys else scope
+
+                self._nav_scope = resolved_scope(self.__dict__.get("_nav_scope"))
+                cascade = self.__dict__.get("_nav_active_cascade")
+                if isinstance(cascade, dict) and "scope" in cascade:
+                    self._nav_active_cascade = {**cascade, "scope": resolved_scope(cascade["scope"])}
+                self._v2_metrics_scope_pids = metrics_target
+                if target != current:
+                    # The original setter cancels the old request and starts a
+                    # request with the new, explicit identity. No wire mismatch
+                    # or old-project financial head is relabelled.
+                    self._v2_cloud_project_owner_target_pending = True
+                    self._v2_cloud_project_owner_follow_running = False
+                    self._v2_set_cloud_project_scope(target)
+                    return True
+                self._v2_cloud_selected_project_ids = selected_target
+                state = self.__dict__.get("_v2_cloud_authority_state")
+                if state is not None:
+                    state.cancel()
+            self._v2_discard_authoritative_candidate(mode)
+            return False
+        finally:
+            self._v2_cloud_project_owner_follow_running = False
+
+    def _v2_resume_project_owner_scope(self):
+        history = self.__dict__.get("_v2_undo_stack")
+        if (not self.__dict__.get("_v2_cloud_project_owner_waiting_history")
+                or history is not self.__dict__.get("_v2_cloud_project_owner_history")
+                or getattr(history, "pending", None) is not None
+                or getattr(history, "worker", None) is not None
+                or not callable(getattr(history, "_scope", None))
+                or getattr(history, "identity", None) is None
+                or history.identity != history._scope()):
+            return
+        self._v2_cloud_project_owner_waiting_history = False
+        self._v2_request_authoritative_view(restore_cached_surface=False)
+
     def _v2_discard_authoritative_candidate(self, mode: ViewMode | str) -> bool:
         """Invalidate one rejected or explicitly refreshed scope at both cache layers."""
 
@@ -1987,6 +2316,10 @@ class CloudAuthorityMixin:
         old_catalog_ids = frozenset(
             self.__dict__.get("_v2_cloud_project_catalog_ids") or ()
         )
+        owner_keys = ("_v2_cloud_project_owner_aliases", "_v2_cloud_project_owner_binding",
+                      "_v2_cloud_project_owner_context", "_nav_cloud_project_catalog",
+                      "_nav_cloud_project_catalog_revision")
+        old_owner_state = {key: self.__dict__.get(key) for key in owner_keys}
         try:
             snapshots = tuple(
                 result.get("snapshots") or () if isinstance(result, dict) else ()
@@ -2014,8 +2347,19 @@ class CloudAuthorityMixin:
             accept_catalog(rows, snapshot)
         except Exception as exc:  # noqa: BLE001 - reject the whole candidate
             self._v2_cloud_project_catalog_ids = old_catalog_ids
+            self.__dict__.update(old_owner_state)
             self._v2_finish_navigation_catalog_failure(exc)
             return
+        aliases = self.__dict__.get("_v2_cloud_project_owner_aliases") or {}
+        owner_binding = self.__dict__.get("_v2_cloud_project_owner_binding") or ""
+        current_ids = {
+            self.__dict__.get("_v2_cloud_project_id"),
+            *(self.__dict__.get("_v2_cloud_selected_project_ids") or ()),
+            *(self.__dict__.get("_v2_metrics_scope_pids") or ()),
+        }
+        if (owner_binding != (self.__dict__.get("_v2_cloud_active_owner_binding") or "")
+                or any(aliases.get(pid, pid) != pid for pid in current_ids)):
+            self._v2_request_authoritative_view(restore_cached_surface=False)
         complete_branch = getattr(self, "_nav_complete_pending_dynamic_branch", None)
         if callable(complete_branch):
             complete_branch()
@@ -2030,7 +2374,7 @@ class CloudAuthorityMixin:
             resume_navigation()
         metrics_ids = self.__dict__.get("_v2_metrics_scope_pids")
         catalog_ids = set(self.__dict__.get("_nav_cloud_project_catalog") or {})
-        if metrics_ids is not None:
+        if metrics_ids is not None and not (set(metrics_ids) & set(aliases)):
             self._v2_metrics_scope_pids = set(metrics_ids) & catalog_ids
             self._v2_update_metrics_scope_button()
         pending_metrics = self.__dict__.pop("_v2_pending_metrics_scope", None)
@@ -2715,7 +3059,9 @@ class CloudAuthorityMixin:
         if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
             return False
         loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
-        if self._v2_flow_base_is_complete():
+        if self._v2_flow_base_is_complete() and (
+            loading_scope is None or self.__dict__.get("_v2_cloud_showing_last_known")
+        ):
             return False
         self._v2_cloud_flow_complete_action = action if callable(action) else None
         self._v2_set_data_state_banner(
@@ -3320,6 +3666,18 @@ class CloudAuthorityMixin:
             QTimer.singleShot(0, dialog.search_all)
         return True
 
+    def _v2_set_cloud_view_footer_status(self, message_key: str) -> None:
+        """Describe this view without claiming that source data was recaptured."""
+        self._v2_cloud_view_footer_message_key = message_key
+        if self.__dict__.get("_v2_refresh_overall_ui_state"):
+            # The existing source-refresh lifecycle owns its progress/failures.
+            return
+        label = getattr(self, "lbl_excel_status", None)
+        if label is not None:
+            label.setText(t(message_key))
+            label.setToolTip("")
+            label.setStyleSheet("")
+
     def _v2_request_authoritative_view(
         self,
         mode: ViewMode | None = None,
@@ -3328,11 +3686,24 @@ class CloudAuthorityMixin:
         expected_project_root: str = "",
         restore_cached_surface: bool = True,
     ) -> bool:
+        mode = mode or getattr(self, "_v2_view_mode", None)
         runtime = self._v2_cloud_runtime_instance()
         grid = getattr(self, "_v2_dyn_grid", None)
-        mode = mode or getattr(self, "_v2_view_mode", None)
         if runtime is None or grid is None or mode is None:
             return False
+        if self._v2_follow_project_owner_scope(mode):
+            if grid.grid_model()._mode != mode:
+                # A pending edit/history can defer the new view's read. Its
+                # heading must never label the previous view's business rows.
+                # Keep pending commands and the verified per-scope cache;
+                # only remove the unrelated displayed surface while waiting.
+                self._v2_publish_cloud_empty_state(
+                    mode, t("status.cloud.pending_write_readonly")
+                    if _project_owner_history_pending(self)
+                    else t("status.cloud.loading_snapshot"),
+                    tone="warning" if _project_owner_history_pending(self) else "loading",
+                )
+            return True
         if mode != ViewMode.METRICS:
             self.__dict__.pop("_v2_pending_metrics_scope", None)
         elif self.__dict__.get("_v2_metrics_scope_pids") == set():
@@ -3458,6 +3829,7 @@ class CloudAuthorityMixin:
             and self.__dict__.get("_v2_cloud_flow_resume_load_all")
         )
         resume_action = self.__dict__.get("_v2_cloud_flow_resume_action")
+        self._v2_set_cloud_view_footer_status("status.cloud.loading_snapshot")
         if not preserve_verified_surface:
             self._v2_cloud_snapshot_state_descriptor = {
                 "state": "loading",
@@ -3792,6 +4164,7 @@ class CloudAuthorityMixin:
         self._v2_cloud_snapshot_worker = worker
         self._v2_cloud_loading_scope = scope
         self._v2_cloud_showing_last_known = True
+        self._v2_set_cloud_view_footer_status("status.cloud.last_known_readonly")
         self._v2_cloud_page_unavailable_reason = {"message_key": "status.cloud.last_known_readonly"}
         self._v2_update_transient_read_only_state()
         self._v2_set_data_state_banner(t("status.cloud.last_known_readonly"), tone="warning")
@@ -4053,7 +4426,25 @@ class CloudAuthorityMixin:
         ):
             accept_catalog = getattr(self, "_nav_accept_cloud_catalog", None)
             if callable(accept_catalog):
-                accept_catalog(rows, snapshot)
+                owner_keys = (
+                    "_v2_cloud_project_catalog_ids", "_v2_cloud_project_owner_aliases",
+                    "_v2_cloud_project_owner_binding", "_v2_cloud_project_owner_context",
+                    "_nav_cloud_project_catalog", "_nav_cloud_project_catalog_revision",
+                )
+                old_owner_state = {key: self.__dict__.get(key) for key in owner_keys}
+                try:
+                    accept_catalog(rows, snapshot)
+                except Exception as exc:  # noqa: BLE001 - reject the whole catalog candidate
+                    self.__dict__.update(old_owner_state)
+                    state.discard(scope, generation)
+                    self._v2_publish_cloud_candidate_error(
+                        mode,
+                        _ui_error_message(
+                            "status.cloud.data_unavailable", exc,
+                            context="cloud_authority.project_catalog.snapshot",
+                        ),
+                    )
+                    return
             refresh_scoped = getattr(
                 self,
                 "_v2_refresh_scoped_workbench_authority",
@@ -4144,6 +4535,7 @@ class CloudAuthorityMixin:
                 self._v2_dyn_grid.apply_authoritative_rows(
                     rows=display_rows,
                     mode=mode,
+                    columns=directory_columns(snapshot, mode, getattr(self, "_v2_hidden_keys", set())),
                     hidden_keys=getattr(self, "_v2_hidden_keys", set()),
                     flat_layout=display_flat_layout,
                     footer=footer,
@@ -4239,6 +4631,11 @@ class CloudAuthorityMixin:
                 == str(getattr(snapshot, "full_content_hash", "") or "")
             )
         self._v2_publish_cloud_financial_surfaces(display)
+        if not local_repaint:
+            self._v2_set_cloud_view_footer_status(
+                "status.cloud.data_unavailable_generic"
+                if incomplete_message else "status.cloud.current_view_verified"
+            )
         budget_warning_message = _budget_allocation_warning_message(display)
         budget_warning_identity = _budget_allocation_warning_identity(display, scope)
         budget_warning_dismissed = self._v2_data_state_warning_is_dismissed(
@@ -4301,6 +4698,11 @@ class CloudAuthorityMixin:
             reapply_local_filters(only_if_active=True)
         self._v2_overlay_leaf_edit_values()
         self._v2_update_cloud_grid_editability()
+        if not incomplete_message and _project_owner_history_pending(self):
+            # The completed read is still validated normally. Retain the write
+            # warning after the ordinary transient/loading banner is retired.
+            self._v2_set_cloud_view_footer_status("status.cloud.pending_write_readonly")
+            self._v2_set_data_state_banner(t("status.cloud.pending_write_readonly"), tone="warning")
         navigation_displayed = getattr(self, "_nav_complete_authoritative_navigation", None)
         if callable(navigation_displayed):
             navigation_displayed(snapshot)
@@ -5131,8 +5533,10 @@ class CloudAuthorityMixin:
                 if callable(refresh_source_status):
                     refresh_source_status(force=True)
         if str(getattr(event, "entity_type", "") or "") in {"source_metadata", "edit_history"}:
-            if any(ack.get("unconfirmed_operation") for ack in acks.values()):
+            unconfirmed_ack = any(ack.get("unconfirmed_operation") for ack in acks.values())
+            if unconfirmed_ack or (active.get("context") or {}).get("unconfirmed_operation"):
                 self._v2_update_cloud_grid_editability()
+            if unconfirmed_ack:
                 # An isolated history wake-up also converges through the
                 # existing verified snapshot retry; no indefinite input fence.
                 self._v2_schedule_cloud_read_recovery(scope, state.current_generation(scope))
@@ -6113,6 +6517,7 @@ class CloudAuthorityMixin:
             self._v2_cloud_snapshot_worker = None
             self._v2_cloud_loading_scope = None
             self._v2_cloud_showing_last_known = True
+            self._v2_set_cloud_view_footer_status("status.cloud.last_known_readonly")
             message_key = "status.cloud.last_known_readonly"
             if not _is_cloud_transport_failure(error) and getattr(error, "status_code", 0) >= 500:
                 pending = getattr(error, "code", "") in {"runtime_snapshot_pending", "runtime_transfer_pending"}
@@ -6176,10 +6581,20 @@ class CloudAuthorityMixin:
 
             QTimer.singleShot(1_000, resume_failed_cursor)
             return
+        publication_pending = (
+            isinstance(error, CloudRuntimeError)
+            and not isinstance(error, SnapshotVerificationError)
+            and getattr(error, "status_code", 0) == 503
+            and getattr(error, "code", "") in {"runtime_snapshot_pending", "runtime_transfer_pending"}
+        )
         state.invalidate(scope)
         self._v2_cloud_loading_scope = None
         error_state = {
-            "message_key": "status.cloud.project_repair_required" if repairable else "status.cloud.data_unavailable",
+            "message_key": (
+                "status.cloud.project_repair_required" if repairable else
+                "status.cloud.results_pending" if publication_pending else
+                "status.cloud.data_unavailable"
+            ),
             "diagnostics_id": record_error_diagnostic(
                 error,
                 context="cloud_authority._v2_on_authoritative_view_failed",
@@ -6192,9 +6607,9 @@ class CloudAuthorityMixin:
         )
         if repairable:
             self._v2_cloud_project_repair_token = self._v2_project_repair_binding(scope)
-        elif _is_cloud_transport_failure(error):
-            # A first load has no verified surface to retain, but a temporary
-            # transport failure must not strand it after connectivity returns.
+        elif _is_cloud_transport_failure(error) or publication_pending:
+            # A first load has no verified surface to retain. Retry a bounded
+            # transient read without making the unpublished candidate visible.
             self._v2_cloud_snapshot_worker = None
             self._v2_schedule_cloud_read_recovery(scope, state.begin(scope), False)
 
@@ -6317,6 +6732,11 @@ class CloudAuthorityMixin:
         *,
         tone: str = "error",
     ) -> None:
+        self._v2_set_cloud_view_footer_status(
+            "status.cloud.loading_snapshot" if tone == "loading"
+            else "status.cloud.current_view_verified" if tone == "empty"
+            else "status.cloud.data_unavailable_generic"
+        )
         if tone != "loading":
             self.__dict__.pop("_nav_pending_authoritative_cascade", None)
         self._v2_clear_cloud_publication_state(mode)
@@ -6873,6 +7293,7 @@ class CloudAuthorityMixin:
             grid.apply_authoritative_rows(
                 rows=display_rows,
                 mode=mode,
+                columns=directory_columns(snapshot, mode, getattr(self, "_v2_hidden_keys", set())),
                 hidden_keys=getattr(self, "_v2_hidden_keys", set()),
                 flat_layout=flat_layout,
                 footer=footer,
@@ -6915,6 +7336,9 @@ class CloudAuthorityMixin:
         from costflow.services.flow_row_store import FlowEditBindings, FlowValueDict
 
         context = prepared_context or _capture_cloud_grid_context(self, mode, hidden_keys=hidden_keys)
+        custom_columns = directory_columns(snapshot, mode, context.hidden_keys)
+        if custom_columns is not None:
+            context = replace(context, columns=tuple(custom_columns))
         columns = context.columns
         all_keys = {column.key for column in columns}
         display_keys = ({column.key for column in visible_columns(mode, set())}
@@ -6984,6 +7408,10 @@ class CloudAuthorityMixin:
                 contract_aliases=contract_aliases,
                 column_fields_only=mode == ViewMode.FLOW,
             )
+            if mode == ViewMode.SUPPLIER:
+                # The column is a business number, as in the local presenter.
+                # Keep the source UID untouched for raw cells and mutations.
+                display_values["vendor_id"] = source_values.get("vendor_number") or ""
             editable = {str(key) for key in item.get("editable_fields", ()) if str(key) in all_keys}
             if not is_admin_user:
                 editable.discard("flow_amount")
@@ -7133,6 +7561,18 @@ class CloudAuthorityMixin:
                             raw_code = source_values[source_field]
                             row.cells["sw_cost_code"] = "" if raw_code is None else str(raw_code)
                             break
+            if mode == ViewMode.COST_CODE:
+                pending_field = "subject_unincurred_dynamic_cost"
+                if not row.is_group or cost_code_level not in {1, 2}:
+                    # A retained/older snapshot must not advertise a write that
+                    # the authoritative mutation contract explicitly rejects.
+                    row.editable_override.discard(pending_field)
+                    row.readonly_override.add(pending_field)
+                    field_mutations.pop(pending_field, None)
+                    if row.is_group and cost_code_level == 3:
+                        row.tooltips[pending_field] = t_for_language(
+                            "ui.edit.pending.level_required", context.language
+                        )
             if isinstance(contract_ids, list) and len(contract_ids) > 1:
                 row.tooltips["attributed_contract"] = t_for_language("contract.attribution.multiple", context.language).format(count=len(contract_ids))
             if cost_code_level or row.parent_row_key or row.level:
@@ -7165,6 +7605,9 @@ class CloudAuthorityMixin:
         those values and repaint the current model only.
         """
 
+        footer_key = self.__dict__.get("_v2_cloud_view_footer_message_key")
+        if footer_key:
+            self._v2_set_cloud_view_footer_status(footer_key)
         mode = getattr(self, "_v2_view_mode", None)
         if not isinstance(mode, ViewMode):
             return
@@ -7446,6 +7889,26 @@ class CloudAuthorityMixin:
             else descriptor_field_key
         )
         base_payload = descriptor.get("payload")
+        if (entity_type == "cost_code_override" and isinstance(base_payload, dict)
+                and base_payload.get("field_key") == "unincurred"
+                and _safe_int(base_payload.get("cost_code_level"), default=0) not in {1, 2}):
+            # Cover programmatic/paste paths too; do not reserve a pending key
+            # or submit a forbidden L3 value even with an old descriptor.
+            if commands_out is not None:
+                return False
+            if refresh_dialog is None:
+                self._v2_patch_cloud_grid_field(
+                    row_id, col_key, self._v2_cloud_raw_cell_value(row_id, col_key, old_value),
+                    semantic_value=old_value,
+                )
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(t("ui.edit.pending.level_required"))
+            if refresh_dialog is not None:
+                refresh_dialog.set_authority_unavailable(
+                    {"message_key": "ui.edit.pending.level_required"}
+                )
+            return True
         if (
             not operation
             or operation == "field.update"
@@ -7597,7 +8060,20 @@ class CloudAuthorityMixin:
             "leaf_edit_contract": leaf_contract,
             "leaf_edit_binding": self._v2_leaf_edit_binding() if leaf_contract else None,
         }
-        self._v2_dispatch_authoritative_mutation(command)
+        if not self._v2_dispatch_authoritative_mutation(command):
+            # setData already painted the proposal. A pre-dispatch rejection
+            # sent nothing, so retire that optimistic value and its semantic
+            # edit token; otherwise an identical retry becomes a local no-op.
+            context = self._v2_cloud_mutation_context
+            if refresh_dialog is None:
+                self._v2_patch_cloud_grid_field(
+                    row_id, col_key, context["old_raw_value"],
+                    semantic_value=old_value,
+                )
+            else:
+                self._v2_refresh_scoped_dialog_after_mutation({"context": context})
+            self._v2_cloud_mutation_context = {}
+            self._v2_restore_cloud_mutation_failure_hint()
         return True
 
     def _v2_submit_authoritative_cell_edits(self, changes, *, dialog=None):
@@ -7809,12 +8285,17 @@ class CloudAuthorityMixin:
         metadata = self.__dict__.get("_v2_cloud_row_metadata") or {}
         row_meta = metadata.get(str(metadata_row_id or entity_id))
         needs_parent = entity_type == "split_row" and operation == "insert" and bool((payload or {}).get("parent_row_id"))
-        if (not create or needs_parent) and not row_meta:
-            self._v2_publish_cloud_empty_state(
-                getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                _semantic_cloud_message("status.cloud.row_version_missing"),
-            )
-            return True
+        if (not create or needs_parent) and (
+            not row_meta or row_meta.get("row_revision") in (None, "")
+        ):
+            message_key = "status.cloud.selected_row_version_missing"
+            self._v2_cloud_last_mutation_error = {"message_key": message_key}
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(_semantic_cloud_message(message_key))
+                hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+            # Reject before enqueueing, but retain the last verified rows.
+            return False
         factory = self.__dict__.get("_v2_cloud_mutation_factory")
         if factory is None:
             from costflow.services.cloud_runtime import MutationCommand
@@ -7839,8 +8320,7 @@ class CloudAuthorityMixin:
             "kwargs": kwargs,
             "proposed_value": dict(payload or {}),
         }
-        self._v2_dispatch_authoritative_mutation(factory(**kwargs))
-        return True
+        return self._v2_dispatch_authoritative_mutation(factory(**kwargs))
 
     def _v2_cloud_row_payload(self, row_id: str) -> dict[str, Any]:
         """Return raw values from the currently verified row, never a local DAO."""
@@ -7889,6 +8369,21 @@ class CloudAuthorityMixin:
             factory = MutationCommand
         metadata = self.__dict__.get("_v2_cloud_row_metadata") or {}
         commands = []
+
+        def reject_missing_version() -> bool:
+            message_key = "status.cloud.selected_row_version_missing"
+            self._v2_cloud_last_mutation_error = {"message_key": message_key}
+            message = _semantic_cloud_message(message_key)
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(message)
+                hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+            banner = getattr(self, "_v2_set_data_state_banner", None)
+            if callable(banner):
+                banner(message, tone="error")
+            # A stale row must not erase the verified grid or report success.
+            return False
+
         for action in actions:
             create = bool(action.get("create"))
             entity_id = str(action.get("entity_id") or "")
@@ -7897,11 +8392,7 @@ class CloudAuthorityMixin:
             if mutation_dialog is not None and not row_meta:
                 return False
             if not create and not row_meta:
-                self._v2_publish_cloud_empty_state(
-                    getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                    _semantic_cloud_message("status.cloud.selected_row_version_missing"),
-                )
-                return True
+                return reject_missing_version()
             expected_revision = (
                 "0"
                 if create
@@ -7910,11 +8401,7 @@ class CloudAuthorityMixin:
             if expected_revision in (None, ""):
                 if mutation_dialog is not None:
                     return False
-                self._v2_publish_cloud_empty_state(
-                    getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                    _semantic_cloud_message("status.cloud.selected_row_version_missing"),
-                )
-                return True
+                return reject_missing_version()
             operation_id = uuid.uuid4().hex
             commands.append(
                 factory(
@@ -7944,10 +8431,20 @@ class CloudAuthorityMixin:
             return False
         personal_history = self.__dict__.get("_v2_undo_stack")
         history_gate = getattr(personal_history, "blocks_new_edits", None)
-        if (callable(history_gate) and history_gate()) or getattr(personal_history, "pending", None):
+        scoped_history_gate = getattr(personal_history, "blocks_command", None)
+        blocked = _project_owner_history_pending(self) or (scoped_history_gate(command) if callable(scoped_history_gate) else (
+            callable(history_gate) and history_gate() or getattr(personal_history, "pending", None)))
+        if blocked:
+            reason = getattr(personal_history, "block_reason", None) or {"message_key": "undo_history.resolve_pending"}
+            self._v2_cloud_last_mutation_error = dict(reason)
+            message = t(reason["message_key"])
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
-                hint.setText(t("undo_history.resolve_pending"))
+                hint.setText(message)
+                hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+            banner = getattr(self, "_v2_set_data_state_banner", None)
+            if callable(banner):
+                banner(message, tone="error")
             return False
         mutation_context = dict(self.__dict__.get("_v2_cloud_mutation_context") or {})
         scoped_dialog = mutation_context.get("refresh_scoped_dialog")
@@ -7960,6 +8457,7 @@ class CloudAuthorityMixin:
             self.__dict__.get("_v2_cloud_loading_scope") is not None
             or str(self.__dict__.get("_v2_cloud_publication_error") or "")
         )):
+            self._v2_cloud_last_mutation_error = {"message_key": "status.cloud.edit_rejected_incomplete"}
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
                 hint.setText(t("status.cloud.edit_rejected_incomplete"))
@@ -7967,25 +8465,38 @@ class CloudAuthorityMixin:
             return False
         queue = self.__dict__.setdefault("_v2_cloud_mutation_queue", [])
         active = self.__dict__.get("_v2_cloud_active_mutation")
-        if mutation_context.get("leaf_edit_contract") and (active is not None or queue):
+        from costflow.services.queued_edits import MAX_WAITING_EDITS, replacement_index
+
+        entry = {"command": command, "context": mutation_context}
+        replacing = replacement_index(queue, entry)
+        if replacing is None and len(queue) >= MAX_WAITING_EDITS:
+            self._v2_cloud_last_mutation_error = {"message_key": "status.cloud.queue_full"}
+            return False
+        previous = queue[replacing] if replacing is not None else None
+        if previous:
+            for key in ("old_value", "old_raw_value"):
+                mutation_context[key] = previous.get("context", {}).get(key)
+        if not self._v2_save_edit_draft(entry, "queued", replaced=previous):
             return False
         if active is None and not queue:
             self._v2_cloud_last_mutation_error = ""
             self._v2_cloud_last_mutation_diagnostics_raw = ""
-        queue.append(
-            {
-                "command": command,
-                "context": mutation_context,
-            }
-        )
+        if replacing is None:
+            queue.append(entry)
+        else:
+            queue[replacing] = entry
         if active is None:
             self._v2_start_next_authoritative_mutation()
         else:
             self._v2_update_cloud_mutation_pending_hint()
+        self._v2_update_cloud_grid_editability()
         return True
 
     def _v2_start_next_authoritative_mutation(self) -> None:
         if self.__dict__.get("_v2_cloud_active_mutation") is not None:
+            return
+        if (self.__dict__.get("_v2_cloud_session_loss_applied")
+                or (self.__dict__.get("_v2_cloud_mutation_context") or {}).get("retain_leaf_input")):
             return
         runtime = self._v2_cloud_runtime_instance()
         queue = self.__dict__.setdefault("_v2_cloud_mutation_queue", [])
@@ -7993,9 +8504,14 @@ class CloudAuthorityMixin:
             return
         personal_history = self.__dict__.get("_v2_undo_stack")
         history_gate = getattr(personal_history, "blocks_new_edits", None)
-        if callable(history_gate) and history_gate():
+        scoped_history_gate = getattr(personal_history, "blocks_command", None)
+        if (scoped_history_gate(queue[0]["command"]) if callable(scoped_history_gate)
+                else callable(history_gate) and history_gate()):
             return
-        entry = queue.pop(0)
+        entry = queue[0]
+        if not self._v2_save_edit_draft(entry, "inflight"):
+            return
+        queue.pop(0)
         self._v2_cloud_mutation_generation = (
             int(self.__dict__.get("_v2_cloud_mutation_generation") or 0) + 1
         )
@@ -8056,6 +8572,7 @@ class CloudAuthorityMixin:
         refresh: bool = True,
         preserve_verified_surface: bool = False,
     ) -> None:
+        self._v2_overlay_queued_edit_values()
         if self.__dict__.get("_v2_cloud_mutation_queue"):
             self._v2_start_next_authoritative_mutation()
             return
@@ -8203,12 +8720,14 @@ class CloudAuthorityMixin:
         raw_value,
         *,
         related_row_ids=(),
+        semantic_value=None,
     ) -> bool:
         """Patch one confirmed grid field without changing projection identity."""
 
         grid = getattr(self, "_v2_dyn_grid", None)
         model = grid.grid_model() if grid is not None else None
         rows = model.rows() if model is not None else ()
+        amount_fields = {column.key for column in model.columns() if column.is_amount} if model is not None else set()
         targets = {str(row_id)} | {
             str(candidate) for candidate in related_row_ids if str(candidate)
         }
@@ -8221,10 +8740,11 @@ class CloudAuthorityMixin:
                     raw_value,
                     field_key=str(field_key),
                     source_values=raw_cells,
-                    is_amount=str(field_key) in {"split_amount", "flow_amount"},
+                    is_amount=str(field_key) in amount_fields,
                 ),
             }
-            semantic_values = {**row.semantic_edit_values, str(field_key): raw_value}
+            semantic_values = {**row.semantic_edit_values, str(field_key):
+                               raw_value if semantic_value is None else semantic_value}
             return replace(
                 row,
                 cells=cells,
@@ -8279,7 +8799,7 @@ class CloudAuthorityMixin:
                 ]
         return visible_patched or source_patched
 
-    def _v2_apply_completed_amount_mutation(self, entry, result) -> bool | None:
+    def _v2_apply_completed_amount_mutation(self, entry, result) -> bool | str | None:
         """Apply a verified supported amount receipt while projection catches up."""
 
         command = entry.get("command") if isinstance(entry, dict) else None
@@ -8311,9 +8831,24 @@ class CloudAuthorityMixin:
             else self.__dict__.get("_v2_cloud_snapshot")
         )
         current_scope = _cloud_scope_identity(getattr(current_snapshot, "scope", None))
+        target_scope = (
+            current_scope
+            if scoped_dialog is not None
+            else _cloud_scope_identity(self._v2_cloud_scope_for_mode(self._v2_view_mode))
+        )
+        retired = scoped_dialog is None and (
+            context.get("scope_identity") != current_scope
+            or context.get("scope_identity") != target_scope
+        )
+        if retired:
+            # Navigation can finish before this successful response arrives.
+            # Verify its original authority, without patching or granting
+            # editability to the newly visible view (or a still-loading scope).
+            current_snapshot = context.get("authority_snapshot")
+            current_scope = _cloud_scope_identity(getattr(current_snapshot, "scope", None))
         metadata_by_row = (
             {row_id: dict(context.get("authority_meta") or {})}
-            if scoped_dialog is not None
+            if scoped_dialog is not None or retired
             else self.__dict__.get("_v2_cloud_row_metadata") or {}
         )
         metadata = metadata_by_row.get(row_id)
@@ -8366,6 +8901,8 @@ class CloudAuthorityMixin:
             and edited_revision == expected_revision
         ):
             return False
+        if retired:
+            return "retired"
 
         metadata_updates = {}
         for candidate_row_id, candidate_metadata in metadata_by_row.items():
@@ -8471,6 +9008,7 @@ class CloudAuthorityMixin:
             )
         self._v2_cloud_mutation_queue = independent
         for candidate in (entry, *dependent):
+            self._v2_save_edit_draft(candidate, "review")
             context = (
                 dict(candidate.get("context") or {})
                 if isinstance(candidate, dict)
@@ -8571,26 +9109,36 @@ class CloudAuthorityMixin:
         )
         preference_mode = self._v2_apply_completed_cloud_preference(entry, result)
         if self._v2_apply_committed_flow_display(result) or self._v2_request_committed_project_display(result):
+            self._v2_save_edit_draft(entry, "accepted", remove=True)
             self._v2_rebase_queued_entity_mutations(entry, result)
             self._v2_refresh_scoped_dialog_after_mutation(entry)
             self._v2_continue_authoritative_mutations(refresh=False)
             return
         amount_applied = self._v2_apply_completed_amount_mutation(entry, result)
+        if amount_applied == "retired":
+            self._v2_save_edit_draft(entry, "accepted", remove=True)
+            self._v2_continue_authoritative_mutations(preserve_verified_surface=True)
+            return
         if amount_applied is not None:
             if amount_applied:
+                self._v2_save_edit_draft(entry, "accepted", remove=True)
                 self._v2_rebase_queued_entity_mutations(entry, result)
                 self._v2_refresh_scoped_dialog_after_mutation(entry)
             else:
+                self._v2_save_edit_draft(entry, "review")
                 self._v2_restore_invalid_amount_ack(entry)
             self._v2_continue_authoritative_mutations(refresh=False)
             return
         leaf_applied = self._v2_accept_leaf_edit_ack(entry, result)
         if leaf_applied == "retired":
+            self._v2_save_edit_draft(entry, "accepted", remove=True)
             self._v2_continue_authoritative_mutations(preserve_verified_surface=True)
             return
         if leaf_applied is False:
+            self._v2_save_edit_draft(entry, "review")
             self._v2_retain_failed_leaf_input(entry, {"message_key": "status.cloud.error.mutation_failed"})
             return
+        self._v2_save_edit_draft(entry, "accepted", remove=True)
         self._v2_rebase_queued_entity_mutations(entry, result)
         self._v2_refresh_scoped_dialog_after_mutation(entry)
         if is_preference_mutation:
@@ -8613,6 +9161,10 @@ class CloudAuthorityMixin:
         entry = self._v2_take_active_mutation(generation)
         if entry is None:
             return
+        from costflow.services.pending_edit import DEFINITIVE_REJECTION_STATUSES
+
+        self._v2_save_edit_draft(entry, "failed" if getattr(error, "status_code", None)
+                                 in DEFINITIVE_REJECTION_STATUSES else "uncertain")
         if (entry.get("context") or {}).get("leaf_edit_contract") is not None:
             self._v2_cloud_leaf_edit_acks = {}
             self._v2_cloud_leaf_edit_pending_generation = None
@@ -8635,7 +9187,9 @@ class CloudAuthorityMixin:
                 personal_history.request_refresh()
             self._v2_cloud_last_mutation_error = ""
             return
-        if callable(history_gate) and history_gate():
+        scoped_history_gate = getattr(personal_history, "blocks_command", None)
+        if (scoped_history_gate(entry.get("command")) if callable(scoped_history_gate)
+                else callable(history_gate) and history_gate()):
             self._v2_cloud_pending_retry_entry = entry
             self._v2_notify_mutation_dialog(entry, "pending")
             personal_history.request_refresh()
@@ -9765,6 +10319,11 @@ def _is_terminal_cloud_session_error(error: object) -> bool:
         "token_expired",
         "session_revoked",
         "session_expired",
+        "lark_login_disabled",
+        "lark_session_invalid_or_expired",
+        "lark_membership_or_permissions_changed",
+        "lark_employee_inactive_or_unknown",
+        "lark_tenant_or_identity_rejected",
     }
 
 
@@ -9803,3 +10362,4 @@ def _is_transient_cloud_read_failure(error: object) -> bool:
 
 
 __all__ = ["CloudAuthorityMixin"]
+

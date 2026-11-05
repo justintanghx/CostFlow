@@ -627,11 +627,11 @@ def test_cost_code_header_override_preserves_historical_descendant_rows() -> Non
     ("cost_code", "level", "new_value", "stored_value", "is_deleted"),
     [
         ("01-10-0000", 2, "25", "25", False),
-        ("01-10-0010", 3, "0", "0", False),
-        ("01-20-0010", 3, "", "0", False),
+        ("01-00-0000", 1, "0", "0", False),
+        ("01-20-0000", 2, "", "0", False),
     ],
 )
-def test_l2_l3_pending_override_mutations_persist_target_lock_state(
+def test_l1_l2_pending_override_mutations_persist_target_lock_state(
     cost_code: str,
     level: int,
     new_value: str,
@@ -680,23 +680,24 @@ def test_l2_l3_pending_override_mutations_persist_target_lock_state(
     assert "cost_code like" not in write_sql
 
 
-def test_non_header_pending_override_mutation_is_rejected() -> None:
+@pytest.mark.parametrize(("cost_code", "level"), [("detail-row", 4), ("01-10-0010", 3)])
+def test_non_forecast_level_pending_override_mutation_is_rejected(cost_code, level) -> None:
     body = _body(
         "upsert",
         "cost_code_override",
-        "p1:detail-row:unincurred",
+        f"p1:{cost_code}:unincurred",
         {
             "project_id": "p1",
-            "cost_code": "detail-row",
+            "cost_code": cost_code,
             "field_key": "unincurred",
-            "cost_code_level": 4,
+            "cost_code_level": level,
             "new_value": "25",
         },
     )
     cursor = _Cursor(
         fetchones=[
             {"exists": 1},
-            {"code": "detail-row", "description": "Flow detail", "level": 4},
+            {"code": cost_code, "description": "Flow detail", "level": level},
         ]
     )
 
@@ -1428,12 +1429,9 @@ def test_cost_code_header_override_descriptors_require_one_project_scope() -> No
     )["rows"][0]
     assert set(level_three["field_mutations"]) == {
         "subject_incurred_dynamic_cost",
-        "subject_unincurred_dynamic_cost",
         "subject_unincurred_remark",
     }
-    assert level_three["field_mutations"]["subject_unincurred_dynamic_cost"][
-        "payload"
-    ]["cost_code_level"] == 3
+    assert "subject_unincurred_dynamic_cost" not in level_three["editable_fields"]
 
 
 def test_cost_summary_does_not_expose_project_pending_amount_mutation() -> None:

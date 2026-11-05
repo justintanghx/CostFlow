@@ -1331,3 +1331,88 @@ def test_conditional_read_does_not_retry_repeated_session_unknown() -> None:
 
     assert registrations == ["register"]
     assert calls == ["request", "request"]
+
+
+def test_project_directory_review_methods_keep_the_original_authenticated_http_contract() -> None:
+    from costflow import __version__
+
+    origin = "00000000-0000-4000-8000-000000000001"
+    run = "00000000-0000-4000-8000-000000000002"
+    entries = [{"identity": {"source_id": "synthetic-project"},
+                "adoption": {"entity_id": "existing-project", "revision": 3}}]
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            seen.append((self.command, self.path, dict(self.headers),
+                         json.loads(raw) if raw else None))
+            payload = {"pending_review": []}
+            if self.path.endswith("/preview"):
+                payload = {"status": "awaiting_confirmation", "run_id": run,
+                           "preview_token": "synthetic-preview", "base_revision": 7}
+            elif self.path.endswith("/confirm"):
+                payload = {"status": "succeeded", "run_id": run}
+            elif self.path.endswith("/cancel"):
+                payload = {"status": "cancelled", "run_id": run}
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(payload).encode())
+
+        def do_POST(self) -> None:
+            self.do_GET()
+
+        def log_message(self, _format, *_args) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base_url = f"http://127.0.0.1:{server.server_address[1]}"
+        client = BusinessApiClient(
+            base_url=base_url, token_provider=lambda: "synthetic-token",
+            actor_session_id_provider=lambda: "synthetic-session",
+            version_provider=lambda: __version__, diagnostics_enabled=False,
+        )
+        assert client.read_project_directory_reviews() == {"pending_review": []}
+        preview = client.preview_project_directory_review(origin, request_id="request-1", entries=entries)
+        assert preview == {"status": "awaiting_confirmation", "run_id": run,
+                           "preview_token": "synthetic-preview", "base_revision": 7}
+        assert client.confirm_project_directory_review(
+            run, preview_token=preview["preview_token"], base_revision=preview["base_revision"],
+        ) == {"status": "succeeded", "run_id": run}
+        assert client.cancel_project_directory_review(
+            run, request_id="request-1", base_revision=7,
+        ) == {"status": "cancelled", "run_id": run}
+        assert [(method, path, body) for method, path, _, body in seen] == [
+            ("GET", "/api-sources/project-master/nightly", None),
+            ("POST", f"/api-sources/project-master/nightly/reviews/{origin}/preview",
+             {"request_id": "request-1", "entries": entries}),
+            ("POST", f"/api-sources/project-master/nightly/reviews/{run}/confirm",
+             {"preview_token": "synthetic-preview", "base_revision": 7}),
+            ("POST", f"/imports/files/{run}/cancel",
+             {"idempotency_key": "request-1", "base_revision": 7}),
+        ]
+        for _, _, headers, _ in seen:
+            headers = {key.casefold(): value for key, value in headers.items()}
+            assert headers["authorization"] == "Bearer synthetic-token"
+            assert headers["x-costflow-actor-session-id"] == "synthetic-session"
+            assert headers["x-costflow-client-version"] == __version__
+            assert headers["x-costflow-operation-id"]
+
+        unauthenticated = BusinessApiClient(base_url=base_url, diagnostics_enabled=False)
+        for call in (
+            unauthenticated.read_project_directory_reviews,
+            lambda: unauthenticated.preview_project_directory_review(origin, request_id="request-1", entries=entries),
+            lambda: unauthenticated.confirm_project_directory_review(run, preview_token="synthetic-preview", base_revision=7),
+            lambda: unauthenticated.cancel_project_directory_review(run, request_id="request-1", base_revision=7),
+        ):
+            with pytest.raises(BusinessApiAuthError):
+                call()
+        assert len(seen) == 4
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

@@ -243,17 +243,17 @@ _MUTATIONS: list[dict[str, Any]] = [
     _mutation(
         "upsert",
         "project_cost_override",
-        f"{_PROJECT}:override_pending_cost",
+        f"{_PROJECT}:override_pending_cost_note",
         {
             "project_id": _PROJECT,
-            "field_key": "override_pending_cost",
-            "new_value": "250.00",
+            "field_key": "override_pending_cost_note",
+            "new_value": "Authority pending note",
             "default_value_at_edit": "0",
             "reason": "authority fixture",
         },
         setup=("project:authority-project:active",),
         evidence=("tests/test_postgres_mutations_schema_compat.py",),
-        field_key="override_pending_cost",
+        field_key="override_pending_cost_note",
         revision_scope="field",
     ),
     _mutation(

@@ -1,5 +1,88 @@
 # CostFlow_X 版本演进
 
+## 2.4.16
+
+Source candidate; signed build and installed-client acceptance remain pending.
+
+- Encode non-ASCII import filenames as explicitly marked UTF-8 percent-encoded
+  headers so contract uploads reach the server with their original filenames.
+- Keep raw uploads on the same direct first-party route as the business API,
+  preserving TLS verification and existing Lark intent and recovery guards.
+- Deploy the compatible filename decoder before this client. An earlier import
+  with an uncertain result must be reconciled by its original identity first.
+
+## 2.4.15
+
+Local client repair candidate; not a formal channel release.
+
+- Allow verified Workflow and project cost-code reads while an earlier edit
+  remains unconfirmed, provided no project identity is being changed.
+- Preserve the original request, owner binding, account and revision checks,
+  and read-only write fences. Do not replay or discard uncertain edits.
+
+## 2.4.14
+
+Local candidate; fixed-source release verification and signed build are pending.
+No production recognition update or installed-client acceptance is implied.
+
+- Reuse the researched name normalization and conservative matching boundaries;
+  distinguish suggestions and ambiguities from confirmed supplier identities.
+- Preserve literal names such as "nan" and "None" while treating missing values
+  as empty; show the original payee when an automatic supplier match is unconfirmed.
+- Restore suggested-match hints in the client, preserve manual ownership, and
+  keep master-import identity decisions separate from flow-recognition priority.
+- Bind policy-only recognition changes and precise compensation to the actual
+  matcher bytes. Preserve source amounts and reject conflicting later edits.
+
+## 2.4.13
+
+Source candidate; release verification, signed build and installed-client acceptance remain pending.
+
+- Allow a validated, unfiltered organization name directory to load read-only while an earlier write result remains unconfirmed. Do not follow a changed project scope or commit the new owner binding until the original guard resolves.
+- Preserve the original pending request and idempotency key. Retain account, organization, request-generation, snapshot and write guards; show a specific read-only status instead of indefinite preparation.
+- This repair does not replay historical financial commands, change amounts or ownership, or prove the current cloud catalogue is complete.
+
+## 2.4.12
+
+Source candidate; release verification, signed build and installed-client acceptance remain pending.
+
+- Display the real supplier business number without exposing the internal UID in that cell; retain raw identities, mutation bindings, amounts and names.
+- Keep standard supplier candidates ahead of automatically supplemented self matches only in flow recognition. Preserve suggestions and ambiguities, unrelated supplements and retained aliases; master-data imports retain their original stable-identity index.
+- Keep a suggestion produced by that preference pending instead of assigning its candidate UID to financial rollups. Retain candidate review information, the original payee, manual ownership and the total amount.
+- Server rollout and real recognition changes require their own current-baseline integration and business preview. This source candidate does not merge suppliers or rewrite historical ownership.
+
+## 2.4.11
+
+Source candidate; release verification, signed build and installed-client acceptance remain pending.
+
+- Prevent a deferred Project Info-to-Suppliers switch from retaining the project table under the supplier heading. Preserve pending edits, history guards and the verified per-scope cache; load the supplier table after the original guard resolves.
+- Show a sanitized navigation setup error and keep its requested view identity consistent, including failures before normal view assignment, so old-view callbacks cannot repaint the wrong table.
+- Synchronize the existing current-client release fixtures and candidate documentation with 2.4.11; retain the independently frozen server release and historical upgrade examples.
+
+## 2.4.10
+
+Source candidate; signed build and installed-client acceptance remain unverified.
+
+- Add the original Project Info import entry for reviewing API project names, with complete previous/standard names, explicit existing/new decisions, and inactive historical entries shown without confirmation controls.
+- Preserve the original preview, confirmation, cancellation and background computation lifecycle. Follow verified effective project identities while retaining an open edit and account boundaries.
+- Parameterize the original local release build's current/previous versions; preserve historical defaults, exact baseline hashes, signing and quality-gate checks. Signed installation and real-client acceptance remain separate steps.
+- Match the original server's Project Info contract: display the business project number without substituting an internal identity, and accept an empty business number. Update the existing footer when the current cloud view is verified, loading or unavailable, without claiming that all source data was refreshed or hiding source-refresh failures.
+- Restore the original pending leaf-edit fence through cloud acknowledgement, while retaining queued non-leaf fields, independent revisions and failed-input retries.
+
+## 2.4.8
+
+- Preserve grid selection during unchanged permission renewal and bind contract deletion to the selected contract header and its current revision.
+- Keep rejected edits retryable and show pending-request recovery explicitly. Reuse the original idempotency key when the user retries an uncertain edit.
+- Keep the original mutation acknowledgement intact when publishing project-scoped SSE events, so first responses and idempotent replays agree.
+- Renew verified active Lark sessions within the existing short expiry and treat incomplete directory proofs as temporary failures. Confirmed revocation remains enforced; long-offline device refresh is not included.
+- Stage migration 089 for the missing runtime INSERT/UPDATE grants on cost-code overrides, restricted to local-organization RLS policies. Production execution and signed distribution remain separately verified release steps.
+
+## 2.4.7
+
+- Add feature-gated international Lark company-account sign-in to the original login window. Keep the existing password and update entries, layout, colors, fonts and green/black animated panel.
+- Open Lark authorization in the system browser and admit the desktop session only after server verification. Existing identity, permission, account-binding and session-revocation rules remain in force; the client does not assign roles.
+- This is a product-source candidate. Signed build, isolated installation and 2.4.6-to-2.4.7 upgrade acceptance remain separate release steps. No editing-performance or visual-redesign changes are included.
+
 ## 2.4.6
 
 - Commit an open cell editor through the existing save path before changing view or project scope. Clicking navigation no longer discards typed project type, cost owner or progress values; Escape still cancels without writing.

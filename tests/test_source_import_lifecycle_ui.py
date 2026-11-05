@@ -1546,7 +1546,8 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
         assert window._manual_import_refreshed is False
 
 
-def test_legacy_flow_source_lifecycle_invalidates_caches_only_after_confirm(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("legacy_status", ["succeeded", "awaiting_confirmation"])
+def test_legacy_flow_source_lifecycle_invalidates_caches_only_after_confirm(tmp_path, monkeypatch, legacy_status) -> None:
     from costflow.services.business_api_source_imports import (
         BusinessApiFlowSourceImportAdapter,
     )
@@ -1558,23 +1559,21 @@ def test_legacy_flow_source_lifecycle_invalidates_caches_only_after_confirm(tmp_
 
     class FakeRawClient:
         def resume(self, request, **kwargs):
-            return self.upload(request, **kwargs)
-
-        def upload(self, request, **_kwargs):
             requests.append(request)
-            events.append("preview")
+            events.append("resume")
             return {
                 "run_id": "run-1",
                 "preview_token": "token-1",
-                "status": "awaiting_confirmation",
+                "status": legacy_status,
+                "revision": 4,
                 "report": {"rows": 1},
             }
 
+        def upload(self, *_args, **_kwargs):
+            raise AssertionError("retired legacy recovery cannot upload again")
+
         def confirm(self, request, *, run_id, preview_token):
-            assert request is requests[-1]
-            assert (run_id, preview_token) == ("run-1", "token-1")
-            events.append("confirm")
-            return {"ok": True, "revision": 4}
+            raise AssertionError("retired legacy recovery cannot confirm again")
 
         def cancel(self, request, *, run_id):
             assert request is requests[-1]
@@ -1622,19 +1621,17 @@ def test_legacy_flow_source_lifecycle_invalidates_caches_only_after_confirm(tmp_
     )
 
     assert events == []
-    assert lifecycle.preview()["status"] == "awaiting_confirmation"
-    assert events == ["preview"]
-    assert lifecycle.confirm() == {
-        "ok": True,
-        "revision": 4,
-        "status": "succeeded",
-    }
-    assert events == [
-        "preview",
-        "confirm",
-        "invalidate_read_models",
-        "invalidate_split",
-    ]
+    if legacy_status == "succeeded":
+        # Only the durable, already committed result invalidates the cache.
+        assert lifecycle.preview()["status"] == "succeeded"
+        assert events == ["resume", "invalidate_read_models", "invalidate_split"]
+    else:
+        # The superseded protocol must retire an uncommitted preview without
+        # writing business data or claiming the cached data is now stale.
+        with pytest.raises(RawImportFailed) as failure:
+            lifecycle.preview()
+        assert failure.value.code == "legacy_lark_restart_required"
+        assert events == ["resume", "cancel"]
     request = requests[0]
     assert request.import_type == "source_speed_lark"
     assert request.org_id == "org-cloud"
@@ -1772,4 +1769,6 @@ def test_httpx_raw_transport_streams_the_original_iterable(monkeypatch) -> None:
     )
     assert seen["content"] is chunks
     assert seen["body"] == [b"ab", b"cd"]
-    assert seen["client_kwargs"] == {"verify": "pinned-ca", "timeout": 7.5}
+    assert seen["client_kwargs"] == {
+        "verify": "pinned-ca", "timeout": 7.5, "trust_env": False,
+    }

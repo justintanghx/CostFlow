@@ -32,6 +32,7 @@ from business_api.runtime_snapshots import (
 from business_api.sessions import PostgresSessionChecker, SessionCheckError
 from costflow import ui_colors
 from costflow.schema import record_id_for_key
+from costflow.services.project_facts import COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 
 postgres_dsn = _postgres_dsn
@@ -1375,7 +1376,14 @@ def test_blank_cost_code_pending_edit_persists_zero_lock_in_real_postgres(postgr
                         (cost_code, f"PG pending level {level} {token}", level, sort_index),
                     )
 
-                for cost_code, level, value in codes:
+                l3_code, _l3_level, l3_value = codes[2]
+                await cur.execute(
+                    """insert into cloud_cost_code_overrides(org_id,project_id,cost_code,
+                    field_key,override_value,revision,is_deleted)
+                    values('local',%s,%s,'unincurred',%s,1,0)""",
+                    (project_id, l3_code, l3_value),
+                )
+                for cost_code, level, value in codes[:2]:
                     await apply_typed_mutation(
                         cur,
                         _body(
@@ -1393,6 +1401,12 @@ def test_blank_cost_code_pending_edit_persists_zero_lock_in_real_postgres(postgr
                         user,
                     )
 
+                with pytest.raises(MutationRejected) as rejected:
+                    await apply_typed_mutation(cur, _body(
+                        "upsert", "cost_code_override", f"{project_id}:{l3_code}:unincurred",
+                        {"project_id": project_id, "cost_code": l3_code, "field_key": "unincurred",
+                         "cost_code_level": 3, "new_value": "99999"}), user)
+                assert rejected.value.code == "unsupported_cost_code_level"
                 cost_code_values = [cost_code for cost_code, _level, _value in codes]
                 await cur.execute(
                     """select cost_code,override_value,revision,is_deleted,deleted_at
@@ -1470,6 +1484,14 @@ def test_blank_cost_code_pending_edit_persists_zero_lock_in_real_postgres(postgr
                 assert after_clear[l2_code]["revision"] == 2
                 assert after_clear[l2_code]["is_deleted"] == 0
                 assert after_clear[l2_code]["deleted_at"] is None
+            await conn.commit()
+            # Read from another connection after commit, not the writer's cache.
+            async with await AsyncConnection.connect(_scoped_admin_dsn(postgres_dsn), row_factory=dict_row) as reader:
+                async with reader.cursor() as cur:
+                    await cur.execute("""select cost_code,override_value,revision,is_deleted,deleted_at
+                    from cloud_cost_code_overrides where org_id='local' and project_id=%s
+                    and field_key='unincurred' order by cost_code""", (project_id,))
+                    assert {row["cost_code"]: dict(row) for row in await cur.fetchall()} == after_clear
         finally:
             await conn.rollback()
             await conn.close()
@@ -1556,6 +1578,7 @@ def test_report_capture_job_persists_authoritative_snapshot_in_real_postgres(pos
                                 "summary_budget_amount": 1200,
                                 "summary_dynamic_cost": 450,
                                 "financial_authority_profile": ("calculation_2_2_0_p1"),
+                                "financial_by_cost_code_schema_version": COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
                                 "budget_version_id": "pg-budget-current",
                                 "financial_by_cost_code": [
                                     {

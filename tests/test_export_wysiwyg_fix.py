@@ -113,7 +113,13 @@ def test_cloud_export_waits_for_the_exact_authoritative_view_instead_of_async_re
 def test_current_cloud_export_stops_when_complete_authority_cannot_be_loaded(
     loaded_window,
     monkeypatch,
+    request,
 ):
+    from costflow.services import i18n
+
+    previous_language = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(previous_language))
+    i18n.set_language("zh")
     w = loaded_window
     messages = []
     monkeypatch.setattr(w, "_v2_cloud_authority_active", lambda: True)
@@ -138,7 +144,13 @@ def test_current_cloud_export_stops_when_complete_authority_cannot_be_loaded(
 def test_verified_empty_cloud_export_never_falls_back_to_legacy_rows(
     loaded_window,
     monkeypatch,
+    request,
 ):
+    from costflow.services import i18n
+
+    previous_language = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(previous_language))
+    i18n.set_language("zh")
     w = loaded_window
     messages = []
     w.filtered_records = [{"legacy": "must-not-export"}]

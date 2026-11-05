@@ -24,6 +24,13 @@ REPO = "justintanghx/CostFlow"
 GENERATED = ("README.md", "README.zh-CN.md", readme.STATE_PATH)
 EDITORIAL = (*readme.REVIEW_PATHS,)
 ALLOWED_EVENTS = {"push", "pull_request", "workflow_dispatch"}
+REVIEW_MERGE_PATHS = frozenset((
+    "AGENTS.md", *readme.REVIEW_PATHS, "docs/README_RELEASE_MAINTENANCE.md",
+    "docs/releases/2.4.9.json", readme.STATE_PATH, "docs/releases/2.4.16.json",
+    "scripts/publish_release_readme.py", "scripts/release.ps1",
+    "scripts/release_226_finalize.py", "scripts/sync_release_readme.py",
+    "tests/test_release_readme.py",
+))
 
 
 def command(root: Path, args: list[str], *, allow_failure: bool = False) -> subprocess.CompletedProcess[str]:
@@ -159,6 +166,54 @@ def readback_main(root: Path, commit: str) -> None:
             raise ValueError(f"GitHub main has not served the expected {path} blob")
 
 
+def verify_documentation_commit(root: Path, commit: str, review_commit: str) -> None:
+    parents = git(root, "show", "-s", "--format=%P", commit).stdout.split()
+    changed = set(git(root, "diff", "--name-only", review_commit, commit).stdout.splitlines())
+    if parents != [review_commit] or changed != set(GENERATED):
+        raise ValueError("documentation successor must have one reviewed parent and exactly three generated paths")
+
+
+def verify_review_commit(root: Path, state: dict, review_commit: str, resolution: Path) -> None:
+    """Accept only the coordinator's exact reviewed merge, never an arbitrary ancestor."""
+    if re.fullmatch(r"[0-9a-f]{40}", review_commit) is None:
+        raise ValueError("review commit must be a full immutable commit identity")
+    proof = json.loads(resolution.read_text(encoding="utf-8"))
+    if (
+        proof.get("schema") != "costflow.reviewed_main_resolution.v1"
+        or proof.get("reviewed") is not True
+        or proof.get("authority") != "explicit_release_coordinator_review"
+        or proof.get("merge_commit") != review_commit
+        or proof.get("signed_commit") != state["source_commit"]
+        or state["version"] != "2.4.16"
+    ):
+        raise ValueError("review commit requires the exact coordinator-approved release resolution")
+    prior = proof.get("prior_main")
+    parents = git(root, "show", "-s", "--format=%P", review_commit).stdout.split()
+    if parents != [prior, state["source_commit"]]:
+        raise ValueError("review merge parents must be prior main then the signed source")
+    files = proof.get("files", {})
+    changed = set(git(root, "diff", "--name-only", state["source_commit"], review_commit).stdout.splitlines())
+    if set(files) != REVIEW_MERGE_PATHS or changed - REVIEW_MERGE_PATHS:
+        raise ValueError("review merge changed shipping content or lacks the exact reviewed path set")
+    for path, item in files.items():
+        for field, commit in (("source_entry", state["source_commit"]), ("prior_entry", prior), ("resolved_entry", review_commit)):
+            entry = git(root, "ls-tree", commit, "--", path).stdout.strip()
+            if item.get(field) != entry:
+                raise ValueError(f"reviewed {field} differs from Git: {path}")
+        if not isinstance(item.get("review_basis"), str) or not item["review_basis"].strip():
+            raise ValueError(f"missing semantic review: {path}")
+    candidate = files["docs/releases/2.4.16.json"]
+    if candidate["source_entry"] or candidate["prior_entry"] or not candidate["resolved_entry"]:
+        raise ValueError("candidate review must be a new reviewed record")
+    for path in ("docs/releases/2.4.9.json", readme.STATE_PATH):
+        if files[path]["prior_entry"] != files[path]["resolved_entry"]:
+            raise ValueError("review merge cannot rewrite historical review or published state")
+    head = git(root, "rev-parse", "HEAD").stdout.strip()
+    if head != review_commit:
+        verify_documentation_commit(root, head, review_commit)
+    readme.load_review(root, state["version"])
+
+
 def protected_main(root: Path) -> bool:
     result = command(root, ["gh", "api", f"repos/{REPO}/branches/main", "--jq", ".protected"])
     if result.stdout.strip() not in {"true", "false"}:
@@ -204,8 +259,10 @@ def draft_pr(root: Path, version: str, commit: str) -> str:
     return url
 
 
-def publish(root: Path, version: str, *, apply: bool) -> str:
+def publish(root: Path, version: str, *, apply: bool, review_commit: str | None = None, review_resolution: Path | None = None) -> str:
     readme.version_key(version)
+    if (review_commit is None) != (review_resolution is None):
+        raise ValueError("--review-commit and --review-resolution must be supplied together")
     verified_origin(root)
     if git(root, "status", "--porcelain=v1").stdout.strip():
         raise ValueError("documentation worktree must be clean before publication")
@@ -225,6 +282,8 @@ def publish(root: Path, version: str, *, apply: bool) -> str:
     state = preview_state(root, feed, version)
     readme.verify_installer(version)
     check_remote_tag(root, state)
+    if review_commit is not None:
+        verify_review_commit(root, state, review_commit, review_resolution)
     current_state = root / readme.STATE_PATH
     if current_state.exists():
         existing = json.loads(current_state.read_text(encoding="utf-8"))
@@ -236,7 +295,7 @@ def publish(root: Path, version: str, *, apply: bool) -> str:
             else:
                 readback_main(root, git(root, "rev-parse", "HEAD").stdout.strip())
                 return "already_published" if apply else "dry_run:already_published"
-    editorial = stage_tagged_editorial(root, version, apply=apply)
+    editorial = [] if review_commit is not None else stage_tagged_editorial(root, version, apply=apply)
     if not apply:
         print(f"DRY RUN: official {version} matches feed/tag; reviewed files: {', '.join(editorial) or 'unchanged'}; full-package SHA-256 readback and publication pending")
         return "dry_run"
@@ -253,12 +312,14 @@ def publish(root: Path, version: str, *, apply: bool) -> str:
     changed = git(root, "diff", "--name-only", "HEAD").stdout.splitlines()
     status = git(root, "status", "--porcelain=v1", "--untracked-files=all").stdout.splitlines()
     changed.extend(line[3:] for line in status if line.startswith("?? "))
-    allowed = set((*GENERATED, *tagged_editorial_paths(version)))
+    allowed = set(GENERATED) if review_commit is not None else set((*GENERATED, *tagged_editorial_paths(version)))
     if not changed or set(changed) - allowed:
         raise ValueError("documentation worktree changed outside the reviewed release files")
     git(root, "add", "--", *sorted(set(changed)))
     git(root, "commit", "-m", f"docs: publish CostFlow X v{version} homepage [skip ci]")
     commit = git(root, "rev-parse", "HEAD").stdout.strip()
+    if review_commit is not None:
+        verify_documentation_commit(root, commit, review_commit)
     if remote_ref(root, "refs/heads/main") != remote_main:
         raise ValueError("main advanced before documentation push; no remote write occurred")
     pushed = git(root, "push", "origin", "HEAD:refs/heads/main", allow_failure=True)
@@ -283,9 +344,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-version", required=True)
     parser.add_argument("--apply", action="store_true", help="commit and publish after all readbacks")
+    parser.add_argument("--review-commit", help="exact coordinator-reviewed 2.4.16 merge; signed tag remains the product source")
+    parser.add_argument("--review-resolution", type=Path, help="coordinator-approved resolution binding every merge blob")
     args = parser.parse_args(argv)
     try:
-        result = publish(ROOT, args.expected_version, apply=args.apply)
+        result = publish(ROOT, args.expected_version, apply=args.apply,
+                         review_commit=args.review_commit, review_resolution=args.review_resolution)
         print(json.dumps({"version": args.expected_version, "result": result}))
         return 0
     except (ValueError, OSError, KeyError, TypeError) as exc:

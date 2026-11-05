@@ -2,6 +2,7 @@
 
 
 def test_switch_to_metrics_view_shows_widget(loaded_window):
+    from costflow.services.i18n import t
     from costflow.views.grid_columns import ViewMode
 
     win = loaded_window
@@ -11,9 +12,9 @@ def test_switch_to_metrics_view_shows_widget(loaded_window):
     assert win._v2_center_stack.currentWidget() is win._v2_metrics_widget
     # 固定三标签(有数据=矩阵/竖表; 无数据=占位), 不崩
     assert win._v2_metrics_widget.tab_labels() == [
-        win._v2_metrics_widget.TAB_BUILDING,
-        win._v2_metrics_widget.TAB_BENCHMARK,
-        win._v2_metrics_widget.TAB_CONTRACT,
+        t("wd.metrics.tab_building"),
+        t("wd.metrics.tab_benchmark"),
+        t("wd.metrics.tab_contract"),
     ]
     # 切回流程视角应正常切回单 Grid
     win._v2_on_view_mode_changed(ViewMode.FLOW)

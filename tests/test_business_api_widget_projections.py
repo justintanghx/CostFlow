@@ -264,7 +264,12 @@ def _fetchall(query: str, _params: tuple[Any, ...]) -> list[dict[str, Any]]:
     raise AssertionError(normalized)
 
 
-def test_payment_and_metrics_widgets_are_complete_cloud_payloads() -> None:
+def test_payment_and_metrics_widgets_are_complete_cloud_payloads(request) -> None:
+    from costflow.services import i18n
+
+    previous_language = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(previous_language))
+    i18n.set_language("zh")
     payment = payment_widget_payload(_fetchall, org_id="local", project_ids=("p1",))
     metrics = metrics_widget_payload(
         _fetchall,
@@ -286,7 +291,10 @@ def test_payment_and_metrics_widgets_are_complete_cloud_payloads() -> None:
 
     assert payment["schema_version"] == "payment_widget.v1"
     assert payment["amounts_by_project"]["p1"]["01-100"]["budget"] == 5000.0
-    assert payment["budget_total_by_project"] == {"p1": 5000.0}
+    assert payment["budget_total_by_project"] == {"p1": 5500.0}
+    assert payment["budget_total_by_project"]["p1"] - sum(
+        item["budget"] for item in payment["amounts_by_project"]["p1"].values()
+    ) == 500.0, "The source total and allocated code detail retain their distinct grains"
     assert set(payment["timelines_by_granularity"]) == {
         "month",
         "week",
@@ -592,10 +600,10 @@ def test_budget_and_report_widget_actions_are_in_normalized_contract() -> None:
     }
 
 
-def test_project_budget_widget_keeps_source_total_but_publishes_detail_authority() -> None:
+def test_project_budget_widget_preserves_source_authority_and_diagnostic_detail() -> None:
     financial = {
         "budget_diagnostics": {"p1": {"version_id": "v1", "rows": [{"row_index": 7}]}},
-        "metrics": {"budget_amount": 1200.0},
+        "metrics": {"budget_amount": 1000.0},
         "warnings": [
             {
                 "code": "budget.declared_total_mismatch",
@@ -626,14 +634,15 @@ def test_project_budget_widget_keeps_source_total_but_publishes_detail_authority
     )
 
     widget = normalized["presentation"]["widget_payload"]
-    assert widget["summary"]["budget_amount"] == 1200.0
+    assert widget["summary"]["budget_amount"] == 1000.0
     assert widget["summary"]["source_declared_budget_amount"] == 1000.0
     assert widget["summary"]["budget_total_difference"] == 200.0
     assert widget["summary"]["budget_warnings"] == financial["warnings"]
     current = widget["current_version"]
     assert current["budget_amount"] == 1000.0
     assert current["source_declared_budget_amount"] == 1000.0
-    assert current["authoritative_budget_amount"] == 1200.0
+    assert current["authoritative_budget_amount"] == 1000.0
+    assert current["calculated_detail_budget_amount"] == 1200.0
     assert current["budget_total_difference"] == 200.0
     assert current["budget_contribution_diagnostics"]["rows"] == [{"row_index": 7}]
 
@@ -642,7 +651,7 @@ def test_budget_widget_never_attaches_another_versions_diagnostics():
     from business_api.widget_projections import project_budget_widget_payload
 
     widget = project_budget_widget_payload({
-        "project_id": "p1", "versions": [{"project_id": "p1", "version_id": "v2"}],
+        "project_id": "p1", "versions": [{"project_id": "p1", "version_id": "v2", "is_current": 1}],
         "financial_contract": {"budget_diagnostics": {"p1": {"version_id": "v1", "rows": []}}},
     })
     assert "budget_contribution_diagnostics" not in widget["current_version"]
@@ -956,7 +965,12 @@ def test_other_unmatched_cost_code_cells_preserve_raw_identity_and_show_yellow(
     assert row["cell_backgrounds"][field] == ui_colors.RECOGNITION_UNMATCHED
 
 
-def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
+def test_remaining_editable_snapshots_publish_authoritative_ui_values(request) -> None:
+    from costflow.services import i18n
+
+    previous_language = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(previous_language))
+    i18n.set_language("zh")
     project_values = {
         "project_id": "project-1",
         "project_number": "P-001",

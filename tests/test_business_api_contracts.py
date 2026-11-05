@@ -491,8 +491,14 @@ def test_business_api_docs_can_be_enabled_for_local_debug_only() -> None:
     assert openapi.status_code == 200
 
 
-def test_business_api_unhandled_errors_use_uniform_redacted_response() -> None:
+@pytest.mark.parametrize("http_version", ["1.1", "2"])
+def test_business_api_unhandled_errors_use_uniform_redacted_response(http_version) -> None:
     app = _app()
+
+    @app.middleware("http")
+    async def negotiated_protocol(request, call_next):
+        request.scope["http_version"] = http_version
+        return await call_next(request)
 
     @app.get("/phase9-test-unhandled-error")
     async def _phase9_test_unhandled_error():
@@ -503,6 +509,7 @@ def test_business_api_unhandled_errors_use_uniform_redacted_response() -> None:
     response = client.get("/phase9-test-unhandled-error", headers=_headers())
 
     assert response.status_code == 500
+    assert response.headers.get("connection") == ("close" if http_version == "1.1" else None)
     body = response.json()
     assert body["code"] == "internal_error"
     assert body["message"] == "internal server error"

@@ -306,11 +306,9 @@ class CostCodeBudgetFromWorkbookTest(unittest.TestCase):
         self.assertEqual(h.cells.get("bg_qty"), "15.0")  # 同单位 m3 → 工程量求和
         self.assertEqual(h.cells.get("bg_unit"), "m3")
         self.assertEqual(h.cells.get("bg_price"), "100.00")  # 派生 1500/15, 非相加 200
-        # 三级和二级都展示各自完整范围；这里只有一条叶子，所以两级均为
+        # 三级待发生按既有显示规则为空；二级仍显示自身完整范围：
         # 预算1500 − 已发生(无合同→split 100) = 1400，不能跨层相加。
-        self.assertEqual(
-            float(h.cells["subject_unincurred_dynamic_cost"].replace(",", "")), 1400.0
-        )
+        self.assertEqual(h.cells["subject_unincurred_dynamic_cost"], "")
         h2 = headers["04-42-0000"]  # 二级行
         self.assertEqual(
             float(h2.cells["subject_unincurred_dynamic_cost"].replace(",", "")), 1400.0

@@ -9,6 +9,7 @@ selecting the authoritative version (normally the current, non-deleted row).
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -20,9 +21,86 @@ from costflow.services.cost_code_utils import normalise_cost_code
 CostCodeResolver = Callable[[str], str]
 
 
+def budget_footer_row_roles(values, indexes, data_start, summary_index) -> dict[int, str]:
+    """Identify non-detail rows in a qualified terminal project-fee block.
+
+    Require a selected summary and multiple explicit fee/reference labels after
+    the final trade row. Explicitly coded fees remain financial detail, including
+    those after an interim Total. Never select a final summary from amount size,
+    equality, color or a sheet title. Source/manual values remain untouched.
+    """
+    if not 0 <= summary_index < len(values):
+        return {}
+
+    def cell(row_index, field):
+        column = indexes.get(field)
+        row = values[row_index]
+        return str(row[column] if row[column] is not None else "").strip() if column is not None and 0 <= column < len(row) else ""
+
+    def label(row_index):
+        return " ".join(cell(row_index, field) for field in ("item", "description")).strip().casefold()
+
+    def quantified(row_index):
+        return any(cell(row_index, field) for field in ("quantity", "unit", "unit_price"))
+
+    labels = {}
+    for r in range(data_start, summary_index):
+        if quantified(r):
+            continue
+        compact = re.sub(r"\s+", "", label(r))
+        if re.fullmatch(
+            r"(?:indirectcost|contingency|constructioncontingency|managementfee|insurance|constructionadmin|contractoroverhead)"
+            r"(?:\([^)]*\)|\d+(?:\.\d+)?%(?:-\d+(?:\.\d+)?%)?)?", compact,
+        ):
+            labels[r] = "project_fee"
+        elif compact in {"frommaterialteam", "reference", "unclassifycostfromaccounting"}:
+            labels[r] = "project_reference"
+    coded = [r for r in range(data_start, summary_index) if cell(r, "cost_code")]
+    trades = [r for r in coded if labels.get(r) != "project_fee"]
+    if not trades:
+        return {}
+    start = trades[-1] + 1
+    labels = {r: role for r, role in labels.items() if r >= start}
+    if len(labels) < 2:
+        return {}
+    first = min(labels)
+    for r in range(first, summary_index):
+        if quantified(r) or (
+            label(r) and r not in labels and label(r) not in {"total", "subtotal", "grand total"}
+        ) or (
+            not label(r) and cell(r, "budget")
+        ):
+            return {}  # An unclassified trade line is not a project footer.
+    # A labelled intermediate subtotal immediately before the qualified block
+    # ends trade inheritance; it never ends reading subsequent coded fees.
+    if first > start and not cell(first - 1, "cost_code") and not quantified(first - 1) and (
+        label(first - 1) in {"total", "subtotal", "grand total"}
+    ):
+        first -= 1
+    # One adjacent amount-only trade subtotal can be qualified against the
+    # explicit L1 source summaries. Never swallow an unbounded run of uncoded
+    # detail rows, or infer subtotal identity from proximity/amount size alone.
+    if first - 1 == start and not any(cell(first - 1, f) for f in (
+        "item", "description", "quantity", "unit", "unit_price",
+    )):
+        l1 = [r for r in coded if re.fullmatch(r"\d+-00-0000", normalise_cost_code(cell(r, "cost_code")))]
+        subtotal = amount_value(cell(first - 1, "budget"))
+        l1_sum = round(sum(amount_value(cell(r, "budget")) for r in l1), 2)
+        if len(l1) >= 2 and subtotal and abs(subtotal - l1_sum) <= .01:
+            first -= 1
+    roles = {r: labels.get(r, "project_summary") for r in range(first, summary_index)
+             if not cell(r, "cost_code")}
+    roles[summary_index] = "grand_total"
+    return roles
+
+
 @dataclass(frozen=True)
 class BudgetAllocationResult:
-    """One cost-code allocation reconciled to the workbook project total."""
+    """Source amounts plus a diagnostic detail sum, never a balanced allocation.
+
+    ``authoritative_total`` is the source project summary. ``allocated_total``
+    is the non-overlapping detail check only; it must not replace that summary.
+    """
 
     amounts: dict[str, float]
     source_declared_total: float
@@ -76,9 +154,8 @@ def _cell(values: Sequence[Sequence[Any]], indexes: Mapping[str, int], row: int,
 def budget_value_present(value: Any) -> bool:
     """Return whether a workbook cell explicitly contains a budget value.
 
-    Blank and missing cells have different authority from an entered zero: a
-    zero-valued detail is still a real detail and must replace stale parent or
-    workbook totals.
+    Blank and missing cells have different authority from an entered zero.
+    An entered zero is preserved, as are independent parent and project totals.
     """
 
     return value is not None and not (
@@ -102,7 +179,7 @@ def _outline_shadowed_budget_rows(
     summary_index: int,
     summary_manual: bool,
 ) -> set[int]:
-    """Return Excel outline parent totals replaced by their finest detail."""
+    """Locate outline parents for diagnostics, without replacing their values."""
 
     shadowed: set[int] = set()
     for parent_index, row in enumerate(values):
@@ -147,10 +224,8 @@ def _outline_shadowed_budget_rows(
                 )
                 if budget_value_present(child_budget):
                     immediate_count += 1
-        # User authority: detail wins even when a workbook subtotal disagrees.
-        # Once an amount-bearing immediate child exists, the parent is display
-        # metadata only.  Deeper parents are evaluated independently so the
-        # final contribution always comes from the finest available rows.
+        # Outline establishes a comparison relationship, never permission to
+        # overwrite the amount entered on the parent.
         if immediate_count:
             shadowed.add(parent_index)
     return shadowed
@@ -199,6 +274,9 @@ def budget_rows_by_project_and_code(
             summary_index = int(_value(version, "summary_row_index", -1))
         except (TypeError, ValueError):
             summary_index = -1
+        footer_roles = budget_footer_row_roles(
+            values, indexes, int(_value(version, "header_row_number", 1) or 1), summary_index,
+        )
         outline_shadowed = _outline_shadowed_budget_rows(
             values,
             outline,
@@ -226,6 +304,10 @@ def budget_rows_by_project_and_code(
             if row_index == summary_index or (
                 summary_manual and 0 <= summary_index < row_index
             ):
+                continue
+            if row_index in footer_roles and not (recognition or {}).get("override"):
+                # Previously persisted automatic carry-forward is not business
+                # authority. Rebuild the derived rows without rewriting history.
                 continue
             combined = str((recognition or {}).get("cost_code") or "")
             if not combined:
@@ -256,8 +338,7 @@ def budget_rows_by_project_and_code(
                 continue
             shadowed_by_same_code_total = any(
                 anchor_code == code
-                and abs(anchor_amount) > 1e-9
-                and anchor_index not in outline_shadowed
+                and budget_value_present(_cell(values, indexes, anchor_index, "budget"))
                 for level, (
                     anchor_code,
                     anchor_amount,
@@ -297,7 +378,8 @@ def budget_rows_by_project_and_code(
                     "sheet_name": str(_value(version, "source_sheet_name", "") or ""),
                     "outline_level": outline_level,
                     "is_shadowed_by_same_code_total": shadowed_by_same_code_total,
-                    "is_shadowed_by_outline_detail": row_index in outline_shadowed,
+                    "is_shadowed_by_outline_detail": False,
+                    "has_outline_budget_detail": row_index in outline_shadowed,
                 }
             )
             if raw_code:
@@ -346,33 +428,10 @@ def budget_contribution_rows(rows: Iterable[Mapping[str, Any]]) -> list[Mapping[
         if anchor is None:
             contributions.extend(breakdowns)
             continue
-        anchor_amount = amount_value(anchor.get("budget"))
-        breakdown_amount = sum(
-            amount_value(row.get("budget")) for row in breakdowns
-        )
-        tolerance = max(0.01, abs(anchor_amount) * 1e-6)
-        if (
-            breakdowns
-            and _row_budget_value_present(anchor)
-            and abs(anchor_amount - breakdown_amount) <= tolerance
-        ):
-            # A number of production workbooks keep an amount-bearing coded
-            # subtotal directly above its uncoded detail lines. Quantity or
-            # unit-price cells may also be populated on that subtotal, so
-            # their presence is not a reliable signal that both shapes are
-            # additive. Equality proves that the detail already explains the
-            # parent total; count it once.
-            contributions.append(anchor)
-            continue
-        has_quantity_or_price = bool(str(anchor.get("quantity") or "").strip()) or bool(
-            str(anchor.get("unit_price") or "").strip()
-        )
-        if has_quantity_or_price:
-            contributions.append(anchor)
-            contributions.extend(breakdowns)
-        elif anchor_amount or (
-            not breakdowns and _row_budget_value_present(anchor)
-        ):
+        # An entered coded parent is authoritative even when breakdown differs
+        # or quantity/price is populated. Retain all raw rows for diagnostics;
+        # neither add the breakdown again nor replace an explicit zero.
+        if _row_budget_value_present(anchor):
             contributions.append(anchor)
         else:
             contributions.extend(breakdowns)
@@ -387,7 +446,6 @@ def code_budget_contribution_rows(
         row
         for row in rows
         if not row.get("is_shadowed_by_same_code_total")
-        and not row.get("is_shadowed_by_outline_detail")
     ]
     own = [row for row in visible_rows if not row.get("is_rolled")]
     own_contributions = budget_contribution_rows(own)
@@ -427,13 +485,10 @@ def reconciled_budget_allocation(
     *,
     authoritative_total: Any,
 ) -> BudgetAllocationResult:
-    """Build the authoritative budget bottom-up from the finest entered detail.
+    """Preserve source summary and per-code values; calculate differences only.
 
-    User authority: when a workbook total or parent subtotal disagrees with its
-    descendants, the descendants win.  L3 detail rolls to L2, L2 rolls to L1,
-    and the project budget is the sum of the resulting L1 hierarchy.  A parent
-    amount without any budgeted descendant remains an independent detail amount.
-    The workbook's declared total is retained only for diagnostics.
+    A child sum cannot replace a parent, including an explicit zero parent.
+    The non-overlapping finest-detail sum is diagnostic evidence, not authority.
     """
 
     from costflow.cost_rollup import budget_leaf_codes
@@ -458,13 +513,9 @@ def reconciled_budget_allocation(
         return BudgetAllocationResult(
             amounts=default_amounts,
             source_declared_total=declared_total,
-            authoritative_total=default_total,
+            authoritative_total=declared_total,
             allocated_total=default_total,
-            strategy=(
-                "detail_bottom_up"
-                if any(abs(amount) > 1e-9 for amount in default_amounts.values())
-                else "detail_bottom_up_zero"
-            ),
+            strategy="source_preserved",
             state="verified",
             diagnostics=budget_contribution_diagnostics(
                 rows_by_code, default_amounts, declared_total, default_total
@@ -512,12 +563,14 @@ def budget_contribution_diagnostics(
                 "amount": amount_value(row.get("budget")),
                 "contributes": code in leaf_codes and id(row) in selected,
                 "outline_level": row.get("outline_level", 0),
+                "is_breakdown": bool(row.get("is_breakdown")),
+                "has_outline_budget_detail": bool(row.get("has_outline_budget_detail")),
             })
     rows.sort(key=lambda row: (row["version_id"], row["sheet_name"],
                               -1 if row["row_index"] is None else row["row_index"]))
     differences = []
     for position, parent in enumerate(rows):
-        if parent["contributes"]:
+        if parent["is_breakdown"]:
             continue
         # Physical outline membership is authoritative when present. Otherwise
         # compare an explicit code subtotal with its contributing descendants.
@@ -527,7 +580,17 @@ def budget_contribution_diagnostics(
                 parent["version_id"], parent["sheet_name"]
             ) or child["outline_level"] <= parent["outline_level"]:
                 break
-            if child["contributes"]:
+            if child["outline_level"] == parent["outline_level"] + 1:
+                following.append(child)
+        # Uncoded details belong to the preceding coded source row. Their
+        # values are comparison evidence even when the parent is already the
+        # finest entered code used by the project-level detail check.
+        if not following:
+            for child in rows[position + 1:]:
+                if (child["version_id"], child["sheet_name"], child["cost_code"]) != (
+                    parent["version_id"], parent["sheet_name"], parent["cost_code"]
+                ) or not child["is_breakdown"]:
+                    break
                 following.append(child)
         children = following or [
             child for child in rows
@@ -541,7 +604,7 @@ def budget_contribution_diagnostics(
             continue
         detail = round(sum(child["amount"] for child in children), 2)
         difference = round(detail - parent["amount"], 2)
-        if abs(difference) > 0.01:
+        if abs(difference) >= 0.01:
             differences.append({"source": parent, "children": children,
                                 "calculated_total": detail, "difference": difference})
     return {"source_declared_total": declared_total,

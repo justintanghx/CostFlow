@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 
 from tests.test_business_api_postgres_roundtrip import _ADMIN_DSN_ENV, _schema_scoped_sql
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
-from tests.test_phase9_business_api_deploy import deploy
+from tests.test_phase9_business_api_deploy import RELEASE_VERSION, deploy
 
 postgres_dsn = _postgres_dsn
 
@@ -83,7 +83,7 @@ def _candidate_sql_in_schema(statement, schema):
 @pytest.mark.parametrize("postgres_dsn", ["058"], indirect=True)
 def test_candidate_059_requires_actual_baseline_ledger_before_any_schema_change(postgres_dsn):
     admin_dsn = make_conninfo(os.environ[_ADMIN_DSN_ENV], options=conninfo_to_dict(postgres_dsn)["options"])
-    contracts = deploy._migration_contracts("2.4.0", candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
+    contracts = deploy._migration_contracts(RELEASE_VERSION, candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
     with psycopg.connect(admin_dsn) as conn:
         schema = conn.execute("select current_schema()").fetchone()[0]
         conn.execute("create table phase9_shadow_migrations(migration_version text primary key, "
@@ -102,7 +102,7 @@ def test_candidate_059_requires_actual_baseline_ledger_before_any_schema_change(
 @pytest.mark.parametrize("postgres_dsn", ["058"], indirect=True)
 def test_candidate_059_readback_rejects_constraint_acl_and_index_drift(postgres_dsn):
     admin_dsn = make_conninfo(os.environ[_ADMIN_DSN_ENV], options=conninfo_to_dict(postgres_dsn)["options"])
-    contracts = deploy._migration_contracts("2.4.0", candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
+    contracts = deploy._migration_contracts(RELEASE_VERSION, candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
     with psycopg.connect(admin_dsn) as conn:
         schema = conn.execute("select current_schema()").fetchone()[0]
         # The generic API fixture grants UPDATE broadly. Restore this table's

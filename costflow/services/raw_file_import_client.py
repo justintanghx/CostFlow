@@ -43,7 +43,9 @@ class HttpxRawImportTransport:
     ) -> tuple[int, bytes]:
         import httpx
 
-        with httpx.Client(verify=self._verify, timeout=timeout_seconds) as client:
+        # Use the same first-party direct route as login, heartbeat and the
+        # business API. Machine proxies must not redirect a raw import upload.
+        with httpx.Client(verify=self._verify, timeout=timeout_seconds, trust_env=False) as client:
             with self._active_lock:
                 self._active_client = client
             try:
@@ -106,6 +108,8 @@ class RawImportRequest:
     snapshot_mode: str = ""
     identity_version: str = ""
     column_mapping: dict | None = None
+    capture: object | None = None
+    lark_import_intent: str = ""
 
 
 class RawFileImportClient:
@@ -488,7 +492,8 @@ class RawFileImportClient:
             "X-CostFlow-Actor-Session-Id": request.actor_session_id,
             "X-CostFlow-Org-Id": request.org_id,
             "X-CostFlow-Import-Type": request.import_type,
-            "X-CostFlow-Filename": os.path.basename(request.file_path),
+            "X-CostFlow-Filename": urllib.parse.quote(os.path.basename(request.file_path), safe=""),
+            "X-CostFlow-Filename-Encoding": "percent-utf-8",
             "X-CostFlow-Project-Ids": ",".join(request.project_ids),
             "X-CostFlow-Base-Revision": str(request.base_revision),
             "X-CostFlow-Client-Version": request.client_version,
@@ -504,6 +509,8 @@ class RawFileImportClient:
             headers["X-CostFlow-Identity-Version"] = request.identity_version
         if request.column_mapping is not None:
             headers["X-CostFlow-Column-Mapping"] = json.dumps(request.column_mapping, ensure_ascii=True, separators=(",", ":"))
+        if request.lark_import_intent:
+            headers["X-CostFlow-Lark-Import-Intent"] = request.lark_import_intent
         return headers
 
     def _notify_session_boundary(
@@ -619,12 +626,14 @@ class RawFileImportWorker:
         request: RawImportRequest,
         *,
         resume_existing: bool = False,
+        resume_only: bool = False,
     ) -> None:
         self._client = client
         self._request = request
         self._cancelled = threading.Event()
         self._preview: dict[str, Any] | None = None
         self._resume_existing = bool(resume_existing)
+        self._resume_only = bool(resume_only)
 
     def cancel(self) -> None:
         self._cancelled.set()
@@ -642,6 +651,16 @@ class RawFileImportWorker:
                     self._request,
                     cancelled=self._cancelled.is_set,
                 )
+                if self._resume_only and self._preview.get("status") != "succeeded":
+                    # Retire a known uncommitted legacy preview, never mutate
+                    # an uncertain/in-flight operation or upload/confirm again.
+                    try:
+                        self.cancel_preview()
+                    except Exception as exc:
+                        raise RawImportFailed("Legacy Lark operation outcome is uncertain; retry its result lookup",
+                            code="legacy_lark_result_pending", retryable=True) from exc
+                    raise RawImportFailed("Legacy Lark preview cancelled; select the file again to start a new delta import",
+                        code="legacy_lark_restart_required")
             except ImportCancelled:
                 try:
                     self._client.cancel_identity(self._request)
@@ -651,6 +670,9 @@ class RawFileImportWorker:
             except RawImportFailed as exc:
                 if exc.status != 404 or exc.code != "import_not_found":
                     raise
+                if self._resume_only:
+                    raise RawImportFailed("Legacy Lark import was not found; select the file again to start a new delta import",
+                        code="legacy_lark_restart_required") from exc
                 self._resume_existing = False
                 self._preview = self._client.upload(
                     self._request,
@@ -658,6 +680,8 @@ class RawFileImportWorker:
                     progress=progress,
                 )
         else:
+            if self._resume_only:
+                raise RawImportFailed("Legacy Lark recovery cannot create an upload", code="legacy_lark_restart_required")
             try:
                 self._preview = self._client.upload(
                     self._request,

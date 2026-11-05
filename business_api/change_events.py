@@ -452,6 +452,7 @@ async def sse_event_stream(
     after_event_id: int,
     heartbeat_seconds: float = 15.0,
     event_enricher: Callable[[ChangeEventItem], Awaitable[Mapping[str, Any]]] | None = None,
+    authorization_check: Callable[[], Awaitable[bool]] | None = None,
 ) -> AsyncIterator[str]:
     """Yield replayable SSE frames; comments keep proxies and clients alive."""
     cursor = max(0, int(after_event_id))
@@ -462,6 +463,8 @@ async def sse_event_stream(
         else _normalized_scope_keys(scope, (scope, ORG_SCOPE_KEY))
     )
     while True:
+        if authorization_check is not None and not await authorization_check():
+            return
         page = await store.list_events(
             scope_key=scope,
             scope_keys=scope_keys,
@@ -488,6 +491,8 @@ async def sse_event_stream(
                 if enriched:
                     payload["payload"] = {**payload["payload"], **enriched}
             payload["previous_content_hash"] = ""
+            if authorization_check is not None and not await authorization_check():
+                return
             yield (
                 f"id: {cursor}\n"
                 "event: business-change\n"
@@ -501,6 +506,8 @@ async def sse_event_stream(
             scope_keys=scope_keys,
         )
         if not changed:
+            if authorization_check is not None and not await authorization_check():
+                return
             yield ": heartbeat\n\n"
 
 

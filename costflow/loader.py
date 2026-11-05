@@ -42,6 +42,14 @@ _CLEAN_FASTPATH = os.environ.get("COSTFLOW_CLEAN_FASTPATH", "1") != "0"
 _FAST_PARSE_DATE = os.environ.get("FAST_PARSE_PAYMENT_DATE", "1") != "0"
 
 
+def _clean_column(key, value) -> str:
+    if key in {"payee", "payer", "desc_project", "desc_project_addr", "sw_project_addr"}:
+        from costflow.project_map import _name_text
+
+        return _name_text(value)
+    return _clean(value)
+
+
 def _clean(value) -> str:
     if value is None:
         return ""
@@ -162,6 +170,7 @@ def load_total_sheet(
         header=None,
         nrows=1,
         engine="openpyxl",
+        keep_default_na=False,
     )
     header_row = [_clean(v) for v in header_df.iloc[0].tolist()] if not header_df.empty else []
     warnings = validate_header(header_row)
@@ -179,6 +188,7 @@ def load_total_sheet(
             skiprows=skip_header_rows,
             usecols=range(0, len(COLUMN_KEYS)),
             engine="openpyxl",
+        keep_default_na=False,
             engine_kwargs={"read_only": True, "data_only": True},
         )
     except (TypeError, ValueError) as e:
@@ -191,6 +201,7 @@ def load_total_sheet(
             skiprows=skip_header_rows,
             usecols=range(0, len(COLUMN_KEYS)),
             engine="openpyxl",
+        keep_default_na=False,
         )
 
     overrides: Dict[Tuple[int, str], str] = {}
@@ -202,7 +213,7 @@ def load_total_sheet(
     for i, row in enumerate(df.itertuples(index=False, name=None)):
         raw: Dict[str, str] = {}
         for j, key in enumerate(COLUMN_KEYS):
-            raw[key] = _clean(row[j]) if j < len(row) else ""
+            raw[key] = _clean_column(key, row[j]) if j < len(row) else ""
 
         # Skip completely empty rows (defensive — pandas can pad below data).
         if not any(raw.values()):
@@ -315,7 +326,7 @@ def load_flow_transactions(
     for idx, row in enumerate(rows):
         raw: Dict[str, str] = {}
         for key in COLUMN_KEYS:
-            raw[key] = _clean(row.get(key))
+            raw[key] = _clean_column(key, row.get(key))
 
         effective = dict(raw)
         for src, dst in DESC_TO_SW_COPIES:

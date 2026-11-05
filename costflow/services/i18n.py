@@ -116,7 +116,7 @@ class Translator:
 
 
 # ---- 模块级全局单例(全软件共用一个语言状态) ----
-_translator = Translator()
+_translator = Translator(language=LANG_EN)
 _strings_installed = False
 
 

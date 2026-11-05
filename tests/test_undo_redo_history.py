@@ -113,9 +113,13 @@ def test_undo_jumps_to_owning_view_and_highlights(loaded_window):
     assert model._highlight_cell == ("supplier-V1", "supplier_name")
 
 
-def test_undo_history_menu_lists_recent_steps_newest_first(loaded_window):
+def test_undo_history_menu_lists_recent_steps_newest_first(loaded_window, request):
+    from costflow.services.i18n import current_language, set_language
     from costflow.views.undo_history_menu import UndoHistoryMenu
 
+    previous = current_language()
+    set_language("zh")
+    request.addfinalizer(lambda: set_language(previous))
     window = loaded_window
     _seed_vendor(window)
     prev = "Acme Co"
@@ -144,9 +148,13 @@ def test_undo_history_menu_lists_recent_steps_newest_first(loaded_window):
     assert redo_menu._content._footer.text() == "重做 1 步"
 
 
-def test_undo_history_menu_cumulative_highlight_count(loaded_window):
+def test_undo_history_menu_cumulative_highlight_count(loaded_window, request):
+    from costflow.services.i18n import current_language, set_language
     from costflow.views.undo_history_menu import UndoHistoryMenu
 
+    previous = current_language()
+    set_language("zh")
+    request.addfinalizer(lambda: set_language(previous))
     window = loaded_window
     _seed_vendor(window)
     prev = "Acme Co"

@@ -3256,6 +3256,9 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                 assert rows["published-2-0"]["adjustment_log"] == "x → y"
                 async with repository._pool.connection() as conn:
                     query, params = provider.complete_query
+                    # Explain the same planner regime used by the complete read.
+                    await conn.execute("set local jit=off")
+                    await conn.execute("set local enable_nestloop=off")
                     plan_row = await (await conn.execute("explain (analyze, format json) " + query, params)).fetchone()
                 explained = next(iter(plan_row.values()))[0]
                 record_property("complete_sql_execution_ms", explained["Execution Time"])

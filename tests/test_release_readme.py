@@ -285,6 +285,105 @@ class ReleaseReadmeTests(unittest.TestCase):
         ):
             docs.verify_full_package(state)
 
+    def reviewed_merge(self):
+        self.git("add", ".")
+        self.git("commit", "-qm", "Baseline review")
+        base = self.git("rev-parse", "HEAD")
+        self.git("switch", "-qc", "signed16")
+        (self.root / "costflow/__init__.py").write_text('__version__ = "2.4.16"\n')
+        self.git("commit", "-qam", "Signed product source")
+        signed = self.git("rev-parse", "HEAD")
+        self.git("tag", "v2.4.16")
+        self.git("switch", "-qc", "main16", base)
+        (self.root / "AGENTS.md").write_text("Main operating contract\n")
+        self.git("add", "AGENTS.md")
+        self.git("commit", "-qm", "Prior main documentation")
+        prior = self.git("rev-parse", "HEAD")
+        self.git("merge", "--no-ff", "--no-commit", signed)
+        review = {
+            "version": "2.4.16", "highlights": {"en": ["Reviewed repair"], "zh-CN": ["已复核修复"]},
+            "source_paths": ["costflow/__init__.py"], "review_sha256": docs.review_digests(self.root),
+        }
+        (self.root / "docs/releases/2.4.16.json").write_text(json.dumps(review), encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-qm", "Reviewed normal merge")
+        merge = self.git("rev-parse", "HEAD")
+        proof = {
+            "schema": "costflow.reviewed_main_resolution.v1", "reviewed": True,
+            "authority": "explicit_release_coordinator_review", "signed_commit": signed,
+            "prior_main": prior, "merge_commit": merge, "files": {},
+        }
+        for path in publisher.REVIEW_MERGE_PATHS:
+            proof["files"][path] = {
+                "source_entry": self.git("ls-tree", signed, "--", path),
+                "prior_entry": self.git("ls-tree", prior, "--", path),
+                "resolved_entry": self.git("ls-tree", merge, "--", path),
+                "review_basis": "Synthetic exact-blob coordinator review",
+            }
+        resolution = self.root / ".git/resolution.json"
+        resolution.write_text(json.dumps(proof), encoding="utf-8")
+        return {"version": "2.4.16", "source_commit": signed}, merge, resolution, proof
+
+    def test_review_commit_accepts_only_exact_coordinator_bound_merge(self):
+        state, merge, resolution, proof = self.reviewed_merge()
+        publisher.verify_review_commit(self.root, state, merge, resolution)
+        proof["files"]["README.md"]["resolved_entry"] = "forged blob"
+        resolution.write_text(json.dumps(proof))
+        with self.assertRaisesRegex(ValueError, "differs from Git"):
+            publisher.verify_review_commit(self.root, state, merge, resolution)
+        proof["reviewed"] = False
+        resolution.write_text(json.dumps(proof))
+        with self.assertRaisesRegex(ValueError, "coordinator-approved"):
+            publisher.verify_review_commit(self.root, state, merge, resolution)
+
+    def test_review_commit_rejects_runtime_change_even_with_matching_metadata(self):
+        state, merge, resolution, proof = self.reviewed_merge()
+        (self.root / "costflow/__init__.py").write_text('__version__ = "0.0.0"\n')
+        self.git("add", ".")
+        tree = self.git("write-tree")
+        bad = self.git("commit-tree", tree, "-p", proof["prior_main"], "-p", state["source_commit"], "-m", "Bad shipping merge")
+        proof["merge_commit"] = bad
+        resolution.write_text(json.dumps(proof))
+        with self.assertRaisesRegex(ValueError, "shipping content"):
+            publisher.verify_review_commit(self.root, state, bad, resolution)
+
+    def test_documentation_successor_requires_exact_three_paths_and_single_parent(self):
+        state, merge, resolution, proof = self.reviewed_merge()
+        for path in publisher.GENERATED:
+            target = self.root / path
+            target.write_text(target.read_text(encoding="utf-8") + "\n" if target.exists() else "{}\n", encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-qm", "Three generated files")
+        successor = self.git("rev-parse", "HEAD")
+        publisher.verify_documentation_commit(self.root, successor, merge)
+        (self.root / "AGENTS.md").write_text("Unrelated change\n")
+        self.git("commit", "-qam", "Extra path")
+        with self.assertRaisesRegex(ValueError, "exactly three"):
+            publisher.verify_documentation_commit(self.root, self.git("rev-parse", "HEAD"), merge)
+
+    def test_review_mode_dry_run_uses_main_review_without_tag_editorial_or_remote_write(self):
+        state, merge, resolution, proof = self.reviewed_merge()
+        self.git("update-ref", "refs/remotes/origin/main", merge)
+        real_git = publisher.git
+
+        def local_git(root, *args, **kwargs):
+            if args[0] == "fetch":
+                return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+            return real_git(root, *args, **kwargs)
+
+        with (
+            patch.object(publisher, "verified_origin"), patch.object(publisher, "check_workflows"),
+            patch.object(publisher, "check_remote_tag"), patch.object(publisher, "git", side_effect=local_git),
+            patch.object(publisher, "remote_ref", return_value=merge),
+            patch.object(docs, "read_official_feed", return_value=self.feed("2.4.16")),
+            patch.object(docs, "verify_installer"),
+            patch.object(publisher, "stage_tagged_editorial") as tagged, redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(publisher.publish(self.root, "2.4.16", apply=False, review_commit=merge, review_resolution=resolution), "dry_run")
+            tagged.assert_not_called()
+        self.assertEqual(self.git("rev-parse", "HEAD"), merge)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
 
 if __name__ == "__main__":
     unittest.main()

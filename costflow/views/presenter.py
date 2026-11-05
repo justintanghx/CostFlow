@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Set, Tuple
 
 from costflow.services.i18n import t as _ui_t
 from costflow.services.runtime_presentation import (
+    _door_only_name,
     contract_award_status_translation_key,
 )
 
@@ -776,6 +777,9 @@ def build_contract_ledger_rows(
             first.tooltips["led_recognized_vendor"] = _tooltip(
                 "grid.tooltip.vendor.user_confirmed"
             )
+        elif recognized_vendor_state == "suggested":
+            first.cell_backgrounds["led_recognized_vendor"] = ui_colors.RECOGNITION_UNMATCHED
+            first.tooltips["led_recognized_vendor"] = _tooltip("grid.tooltip.vendor.suggested")
         elif recognized_vendor_state == "empty":
             first.cell_backgrounds["led_recognized_vendor"] = ui_colors.RECOGNITION_EMPTY
             first.tooltips["led_recognized_vendor"] = _tooltip(
@@ -1566,6 +1570,9 @@ def _populate(
             grow.tooltips["recognized_project_name"] = _tooltip(
                 "grid.tooltip.project.user_confirmed"
             )
+        elif _pstate == "suggested" and not _door_only_name(sr.project_name):
+            grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_UNMATCHED
+            grow.tooltips["recognized_project_name"] = _tooltip("grid.tooltip.project.suggested")
         elif _proj_empty:
             grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_EMPTY
             grow.tooltips["recognized_project_name"] = _tooltip(
@@ -1581,6 +1588,8 @@ def _populate(
         _vname = str(_vd.get("recognized_vendor_name") or "").strip()
         _vstate = str(_vd.get("recognized_vendor_state") or "")
         _vid = str(_vd.get("recognized_vendor_id") or "").strip()
+        if not _vid and _vstate != "user":
+            _vname = ""
         if _vname:
             cells["recognized_vendor_name"] = _vname
         else:
@@ -1595,6 +1604,9 @@ def _populate(
             grow.tooltips["recognized_vendor_name"] = _tooltip(
                 "grid.tooltip.vendor.user_confirmed"
             )
+        elif _vstate == "suggested":
+            grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.RECOGNITION_UNMATCHED
+            grow.tooltips["recognized_vendor_name"] = _tooltip("grid.tooltip.vendor.suggested")
         elif _vendor_empty:
             grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.RECOGNITION_EMPTY
             grow.tooltips["recognized_vendor_name"] = _tooltip(
@@ -2145,15 +2157,10 @@ def _build_cost_code_view(
     _budget_declared_codes = {
         code for code, (_amount, present) in _budget_values_by_code.items() if present
     }
-    _budget_leaves = cost_rollup.budget_leaf_codes(
+    _budget_leaves = cost_rollup.budget_frontier_codes(_budget_declared_codes)
+    _budget_authority_by_code = cost_rollup.budget_scope_values(
         _own_budget_by_code,
         declared_codes=_budget_declared_codes,
-    )
-    _budget_authority_by_code = cost_rollup.hierarchy_rollup(
-        {
-            code: {"budget": _own_budget_by_code.get(code, 0.0), "present": 1.0}
-            for code in _budget_leaves
-        },
         target_codes=set(_budget_values_by_code) | set(iter_order),
     )
     # owner 2026-06-13 #2「校验复核统计」: 跨围栏识别后, 一级/二级小计按「Excel 段值 + 移入 − 移出」
@@ -2286,11 +2293,9 @@ def _build_cost_code_view(
         # 一致(否则段头单价仍是旧 Excel 值、对不上校正后金额)。display-only, 不动存储预算。
         _delta = _cf_budget_adj.get(code, 0.0) if code in _footer_parents else 0.0
         if abs(_delta) > 1e-9:
-            _new_amt = round(_to_float(header.cells.get("bg_amount")) + _delta, 2)
-            header.cells["bg_amount"] = _fmt_amount(_new_amt) if _new_amt else ""
-            _q = _to_float(header.cells.get("bg_qty"))
-            header.cells["bg_price"] = _fmt_amount(round(_new_amt / _q, 4)) if _q else ""
-            header.raw_cells["bg_amount_crossfence_adjusted"] = "1"
+            # Recognition changes can explain a difference but cannot rewrite
+            # an amount entered on a source parent.
+            header.raw_cells["budget_recognition_difference"] = round(_delta, 2)
         # Aggregate row total = sum of descendant leaf split_amounts. Parent
         # split rows are excluded so L1/L2 rows do not double-count children.
         # R9: 小计行无流程信息 → 「流程Cost Code」列留空(不再误取本组码), 与流程视角一致。
@@ -2327,7 +2332,7 @@ def _build_cost_code_view(
             (analysis_overrides or {}).get(header.row_id, {}).get("subject_unincurred_dynamic_cost")
         )
         # L1/L2/L3 待发生都允许人工输入；历史空串不参与计算，新清空值为活跃 0 锁。
-        if cost_rollup.code_level(code) in {1, 2, 3} and _ovr_un_cell not in (None, ""):
+        if cost_rollup.code_level(code) in {1, 2} and _ovr_un_cell not in (None, ""):
             _un_override_by_code[code] = _ovr_un_cell
         header.cells["subject_unincurred_remark"] = (
             (analysis_overrides or {}).get(header.row_id, {}).get("subject_unincurred_remark", "")
@@ -2556,7 +2561,7 @@ def _build_cost_code_view(
         # input and is editable on every standard subject header; copied/merged
         # detail cells never become independent write targets.
         _hdr.readonly_override.add("subject_incurred_dynamic_cost")
-        if _lvl_cc in {1, 2, 3}:
+        if _lvl_cc in {1, 2}:
             _hdr.editable_override.add("subject_unincurred_dynamic_cost")
         else:
             _hdr.readonly_override.add("subject_unincurred_dynamic_cost")
@@ -3508,7 +3513,7 @@ def subject_amounts_for_code_v2(
     ov = (analysis_overrides or {}).get(f"cc-{code}", {})
     level = cost_rollup.code_level(code)
     un_override_raw = (
-        ov.get("subject_unincurred_dynamic_cost") if level in {1, 2, 3} else None
+        ov.get("subject_unincurred_dynamic_cost") if level in {1, 2} else None
     )
     # Blank means the level override was cleared, so the default formula applies;
     # numeric zero remains a valid explicit override.
@@ -3517,12 +3522,10 @@ def subject_amounts_for_code_v2(
         if un_override_raw is not None and str(un_override_raw).strip() != ""
         else None
     )
-    if level in {1, 2, 3}:
+    if level in {1, 2}:
         un_disp, overrun_disp, surplus_disp = cost_rollup.compute_three_cols(
             incurred, budget_amount, un_override, has_budget=has_budget
         )
-        if level != 1:
-            overrun_disp = surplus_disp = None
     else:
         un_disp, overrun_disp, surplus_disp = None, None, None
     un_numeric = float(un_disp) if un_disp is not None else 0.0
@@ -3530,7 +3533,7 @@ def subject_amounts_for_code_v2(
     return {
         "budget": round(budget_amount, 2),
         "incurred": round(incurred, 2),
-        "unincurred": round(un_numeric, 2),
+        "unincurred": round(un_numeric, 2) if level in {1, 2} else None,
         "unincurred_display": un_disp,
         "overrun_display": overrun_disp,
         "surplus_display": surplus_disp,
@@ -3548,17 +3551,12 @@ def subject_amounts_by_code(
     budgets,
     analysis_overrides=None,
 ) -> Dict[str, dict]:
-    """每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。
+    """共享的逐码来源预算及财务显示事实，供付款、指标和新报告复用。
 
-    供付款视角「预算金额/动态成本」列、指标分析「建面/基准单方」等复用同一口径, 保证全软件逐码金额
-    与科目视角完全一致(单一数据源)。每码值为**该码自己的**(own, exact bucket)金额——各码互不重叠,
-    Σ 全部码 = 总额(供报告/拍照按 L1 汇总 aggregate_by_l1 等)。
-    返回 ``{code: {"budget","incurred","unincurred","dynamic","has_budget","desc"}}``。大改造III C2 地基。
-
-    owner 2026-06-12 bug② 修复: **不再跳过父级码**——直接挂在一/二级的取数行(已发生/动态)也要
-    出现(真实库 94 个挂父级的码原被整个丢)。叶子码一律保留(零回归); 父级码仅在有 own 数据/预算
-    时加入(避免空父级灌一堆 0)。预算用 ``budget_leaf_codes`` 去重: 段小计预算码 budget 置 0,
-    最细预算码计其 own; 故 Σ budget 不双计(消费方如报告 totals/aggregate_by_l1 即得权威总额)。
+    ``budget``/``has_budget`` 保留各码来源值与存在性，父子预算范围会重叠，不得跨层相加。
+    ``budget_display`` 仅在该级无来源预算时从最近已填子范围派生；不替换已填父预算。
+    已发生仍为互不重叠 own 事实；待发生合计只让 L1 持有一次，显示值在各级分别保留。
+    项目预算总额由来源版本汇总给出，不能从本字典的预算值盲目求和。
     """
     grouped, iter_order = _group_flat_by_cost_code(flat, cost_codes)
     parents = _parent_codes(cost_codes)
@@ -3575,15 +3573,9 @@ def subject_amounts_by_code(
     budget_declared_codes = {
         code for code, (_amount, present) in budget_values_by_code.items() if present
     }
-    budget_leaves = cost_rollup.budget_leaf_codes(
+    budget_authority_by_code = cost_rollup.budget_scope_values(
         own_budget_by_code,
         declared_codes=budget_declared_codes,
-    )
-    budget_authority_by_code = cost_rollup.hierarchy_rollup(
-        {
-            code: {"budget": own_budget_by_code.get(code, 0.0), "present": 1.0}
-            for code in budget_leaves
-        },
         target_codes=set(iter_order) | set(own_budget_by_code),
     )
     # 费用类别 = 与费用类别视角同口径(按合同台账拆分额判分包商, 否则按码/描述判人工/材料/其他)。
@@ -3605,7 +3597,7 @@ def subject_amounts_by_code(
             continue
         seen.add(code)
         ent = cost_codes.get(code)
-        ded_budget = own_budget_by_code.get(code, 0.0) if code in budget_leaves else 0.0
+        source_budget = own_budget_by_code.get(code, 0.0)
         info = subject_amounts_for_code_v2(
             code,
             ent,
@@ -3614,10 +3606,8 @@ def subject_amounts_by_code(
             project_budgets_by_code,
             budgets,
             analysis_overrides,
-            budget_override=ded_budget,
-            budget_override_present=(
-                code in budget_leaves and code in budget_declared_codes
-            ),
+            budget_override=source_budget,
+            budget_override_present=code in budget_declared_codes,
             commitment_by_code=_scope_commitment([code]),  # v18 承诺口径(付款/指标/报告同口径)
         )
         budget = info["budget"]
@@ -3633,7 +3623,7 @@ def subject_amounts_by_code(
         )
         _ovc = (analysis_overrides or {}).get(f"cc-{code}", {})
         _uc = _ovc.get("subject_unincurred_dynamic_cost")
-        if cost_rollup.code_level(code) in {1, 2, 3} and _uc not in (None, ""):
+        if cost_rollup.code_level(code) in {1, 2} and _uc not in (None, ""):
             _un_ov_lvl[code] = _uc
         # 暂存每码 meta；filter 推迟到 L1 财务事实算好后，以免付款/快照/
         # 报告丢失只有子级预算或已发生的 L1。
@@ -3654,13 +3644,7 @@ def subject_amounts_by_code(
         c: _rolled_inc_map.get(c, {}).get("i", 0.0)
         for c in set(_disp_bud_lvl) | set(_rolled_inc_map)
     }
-    _budget_presence_lvl = cost_rollup.hierarchy_rollup(
-        {
-            code: {"present": 1.0 if code in budget_leaves else 0.0}
-            for code in set(iter_order) | set(budget_leaves)
-        },
-        target_codes=iter_order,
-    )
+    _budget_presence_lvl = budget_authority_by_code
     _three_lvl = cost_rollup.three_cols_by_level(
         _eff_inc_lvl,
         _disp_bud_lvl,
@@ -3698,7 +3682,7 @@ def subject_amounts_by_code(
                 _budget_presence_lvl.get(code, {}).get("present")
             ),
             "incurred": incurred,
-            "unincurred": round(_pending_own, 2),
+            "unincurred": round(_pending_own, 2) if cost_rollup.code_level(code) in {1, 2} else None,
             "unincurred_display": _un,
             "overrun_display": _ov,
             "surplus_display": _su,
@@ -3743,10 +3727,7 @@ def _build_fee_category_view(
     budget_declared_codes = {
         code for code, (_amount, present) in budget_values_by_code.items() if present
     }
-    budget_leaves = cost_rollup.budget_leaf_codes(
-        own_budget_by_code,
-        declared_codes=budget_declared_codes,
-    )
+    budget_leaves = cost_rollup.budget_frontier_codes(budget_declared_codes)
     buckets = {
         category: {
             "budget": 0.0,
