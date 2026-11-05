@@ -609,7 +609,11 @@ async def append_reviewed_contracts(cur, rows, *, user):
     from .models import MutationDryRunRequest
 
     registration = rows and rows[0].get("reviewed_import_schema") == SCHEMA_V2
-    if registration:
+    from .server_database_principal import ServerDatabasePrincipal, verify_server_database_principal
+
+    if type(user) is ServerDatabasePrincipal:
+        await verify_server_database_principal(cur, user, rows)
+    elif registration:
         from .secure_file_imports import ImportAuthorizationError
 
         if user.org_id != "local" or (user.role not in {"admin", "super_admin"} and
