@@ -8307,7 +8307,7 @@ class CloudAuthorityMixin:
             self._v2_restore_cloud_mutation_failure_hint()
         return True
 
-    def _v2_submit_authoritative_cell_edits(self, changes, *, dialog=None):
+    def _v2_submit_authoritative_cell_edits(self, changes, *, dialog=None, mutation_dialog=None):
         from PyQt6.QtWidgets import QMessageBox
 
         commands = []
@@ -8328,6 +8328,10 @@ class CloudAuthorityMixin:
         if not commands:
             return True
         self._v2_cloud_mutation_context = {"refresh_scoped_dialog": dialog, "batch_edit_count": len(commands)}
+        if mutation_dialog is not None:
+            import weakref
+
+            self._v2_cloud_mutation_context["mutation_dialog"] = weakref.ref(mutation_dialog)
         return self._v2_dispatch_authoritative_mutation(tuple(commands))
 
     def _v2_submit_scoped_authoritative_cell_edit(
