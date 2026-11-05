@@ -610,6 +610,8 @@ async def _review_registrations(cur, rows, *, org_id):
                 status, reason = "conflict", "source_award_checkbox_and_winner_disagree"
         if status == "new" and row["source_identity"][4] in shared_document_records:
             status, reason = "conflict", "source_shared_contract_document_grain_requires_review"
+        if status == "new" and row["source_record"]["fields"].get("Change Order") is True:
+            status, reason = "conflict", "source_change_order_contract_identity_requires_review"
         detail = {"source_record_id": row["source_identity"][4], "contract_id": row["contract_id"],
             "existing_contract_id": existing_id, "project_name": row["project_name"],
             "source_project_name": _text(row["source_record"]["fields"].get("PROJECT")),

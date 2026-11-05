@@ -457,3 +457,11 @@ def test_shared_source_document_requires_grain_review_without_amount_deduplicati
     assert report["created_contract_ids"] == [parsed[2]["contract_id"]]
     assert report["conflict_count"] == 2
     assert {item["reason"] for item in report["conflicts"]} == {"source_shared_contract_document_grain_requires_review"}
+
+
+def test_change_order_without_confirmed_contract_identity_is_held():
+    data = registration_manifest()
+    data["rows"][0]["source_record"]["fields"]["Change Order"] = True
+    report = run(module.review_contract_targets(TargetCursor(), module.parse_reviewed_contract_manifest(data), org_id="local"))
+    assert report["new_count"] == 0 and report["conflict_count"] == 1
+    assert report["conflicts"][0]["reason"] == "source_change_order_contract_identity_requires_review"
