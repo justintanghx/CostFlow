@@ -1,0 +1,30 @@
+{
+  "version": "2.4.18",
+  "highlights": {
+    "en": [
+      "Ctrl+F Replace and Replace All use the existing atomic server save path, including field permissions and revision checks.",
+      "Replacement waits for server confirmation and verified readback before refreshing search results.",
+      "Read-only cells, stale results and failed or uncertain saves no longer produce a false replacement-success count."
+    ],
+    "zh-CN": [
+      "Ctrl+F单条及全部替换接入现有服务器原子保存流程，并遵守字段权限和版本检查。",
+      "替换等待服务器确认及有效回读后刷新搜索结果。",
+      "只读单元格、过期结果和失败或未确认的保存，不再虚报替换成功数量。"
+    ]
+  },
+  "source_paths": [
+    "costflow/views/app_widgets.py",
+    "costflow/app/controllers/cloud_authority.py",
+    "costflow/i18n_strings.py",
+    "tests/test_cloud_view_authority.py"
+  ],
+  "review_sha256": {
+    "README.md": "512a65287691a00e555115838ec35b0e2e7e6f1b12fcd3277e80161c08d4a06c",
+    "README.zh-CN.md": "ed7922c8ed20123161d9e4ee78805a15aca646c023a3f33aa4dc0393ed728467",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
+    "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
+    "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
+    "docs/assets/costflow-architecture-en.svg": "e3f32a306143579e3f0aef804bc22a1fa56c3a81106ae860f0a2dee4713eb857",
+    "docs/assets/costflow-architecture-zh.svg": "9ab738593b74235b40f376fc0daa0fc3a53326e23b9739fb094798e69c54f233"
+  }
+}
