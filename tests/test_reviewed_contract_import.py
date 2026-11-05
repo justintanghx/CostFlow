@@ -497,6 +497,50 @@ def test_registration_native_multiple_confirmed_projects_do_not_select_first():
     assert matched["project_id"] == "" and matched["possible_project_ids"] == {"P1", "P2"}
 
 
+def _morse_projects():
+    return [{"project_id": "S0027", "project_name": "346 Morse Ave, Unit 1, Sunnyvale CA 94085",
+             "revision": 4, "raw_json": {"_api_name_aliases": ["346 Morse Ave Sunnyvale CA 94085"]}},
+            {"project_id": "S0266", "project_name": "346 Morse Ave, Unit 2 (344 Morse Ave)",
+             "revision": 4, "raw_json": {"_api_name_aliases": ["344 Morse Ave Sunnyvale CA 94085"]}}]
+
+
+def test_registration_historical_address_alias_preserves_uid_after_unit_display_change():
+    projects = _morse_projects()
+    index = module._registration_project_index(projects)
+    assert module._registration_project_match("346 Morse Ave", index)["project_id"] == "S0027"
+    assert module._registration_project_match("344 Morse Ave", index)["project_id"] == "S0266"
+    assert module._registration_project_match(projects[1]["project_name"], index)["project_id"] == "S0266"
+    assert module._registration_project_match("346 Morse Ave Unit 2", index)["project_id"] != "S0027"
+    data = registration_manifest()
+    data["rows"][0]["source_record"]["fields"]["PROJECT"] = "346 Morse Ave"
+    data["rows"][0].update(project_id="S0027", project_name=projects[0]["project_name"], project_revision=4)
+    cursor = TargetCursor()
+    cursor.project, cursor.other_projects = projects[0], projects[1:]
+    assert run(module.review_contract_targets(cursor, module.parse_reviewed_contract_manifest(data),
+                                              org_id="local"))["new_count"] == 1
+
+
+@pytest.mark.parametrize("conflict", ["historical", "current"])
+def test_registration_historical_address_alias_conflicting_owner_remains_ambiguous(conflict):
+    projects = _morse_projects()
+    if conflict == "historical":
+        projects[1]["raw_json"]["_api_name_aliases"].append("346 Morse Avenue, Sunnyvale CA 94085")
+    else:
+        projects.append({"project_id": "S9999", "project_name": "346 Morse Avenue Sunnyvale CA 94085"})
+    match = module._registration_project_match("346 Morse Ave", module._registration_project_index(projects))
+    assert match["project_id"] == "" and match["state"] == "ambiguous"
+    assert match["possible_project_ids"] == {"S0027", "S0266" if conflict == "historical" else "S9999"}
+
+
+def test_registration_historical_address_alias_does_not_strip_qualified_or_incomplete_names():
+    assert module._unqualified_address_alias_core("346 Morse Ave Sunnyvale CA 94085") == "346 morse ave"
+    for value in ("346 Morse", "346 Morse Ave Sunnyvale", "346 Morse Ave Unit 2",
+                  "346 Morse Ave Unit2 Sunnyvale CA 94085", "346 Morse Ave UnitA Sunnyvale CA 94085",
+                  "346 Morse Ave, Lot A, Sunnyvale CA 94085",
+                  "346 Morse Ave | 344 Morse Ave", "346 Morse Ave\nSunnyvale CA 94085"):
+        assert module._unqualified_address_alias_core(value) == ""
+
+
 def test_source_review_reason_withholds_only_selected_source_and_rejects_unknown_reason():
     data = registration_manifest()
     data["rows"][0]["review_source_reason"] = "source_explicit_cancellation"

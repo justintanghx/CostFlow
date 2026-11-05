@@ -81,7 +81,11 @@ project. A supplier may retain its source name without a vendor-master ID.
 Linked masters still require unique ownership and current revisions. The
 import does not create placeholder masters or infer a composite address split.
 Project recognition uses the native `ProjectIndex` and `ProjectResolver` with
-all active parent and child projects and verified aliases. Only confirmed
+all active parent and child projects and verified aliases.
+Historical verified aliases containing one complete address without a unit or
+lot also retain an explicit native street alias when the current display name
+gains a unit. Conflicting historical or current street owners remain ambiguous;
+qualified source names are not reduced to that unqualified alias. Only confirmed
 evidence resolving to one UID creates a link. Suggested, ambiguous and unmatched
 names remain unassigned; ambiguous candidates can identify historical contracts
 requiring review when supplier and scope/code evidence also match.

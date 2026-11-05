@@ -116,6 +116,22 @@ def _project_aliases(master):
     return [master.get("project_name") or "", *_aliases(raw.get("_api_name_aliases"))]
 
 
+def _unqualified_address_alias_core(value):
+    """Derive a street alias only from one complete, unqualified address."""
+    from costflow.project_map import _ADDRESS_DOOR_RE, _name_key
+
+    if not isinstance(value, str) or any(separator in value for separator in ("\n", "\r", "|")):
+        return ""
+    name = _name_key(value)
+    if re.search(r"\b(?:units?|lots?|apt|apartment|suite|ste|phase|building|bldg|rear|front|adu)(?:\b|[a-z]\b|\d)", name):
+        return ""
+    street = _ADDRESS_DOOR_RE.match(name)
+    if not street:
+        return ""
+    location = name[street.end():].strip(" ,.")
+    return _complete_address_core(street.group() + (", " + location if location else ""))
+
+
 def _verify_source_owners(row, projects, vendors):
     from costflow.project_map import _name_key
 
@@ -550,7 +566,7 @@ def _registration_project_index(projects):
     """Use the native project resolver with every active parent and child intact."""
     from costflow.project_map import ProjectIndex, ProjectResolver, _name_key, make_project
 
-    native, owners = [], {}
+    native, owners, historical_cores, current_cores = [], {}, {}, {}
     for master in projects:
         raw = _json_object(master.get("raw_json"))
         native.append(make_project(master["project_id"], master["project_name"], raw.get("parent_id"),
@@ -558,6 +574,17 @@ def _registration_project_index(projects):
         for alias in _project_aliases(master):
             if _name_key(alias):
                 owners.setdefault(_name_key(alias), set()).add(master["project_id"])
+        for alias in _aliases(raw.get("_api_name_aliases")):
+            core = _unqualified_address_alias_core(alias)
+            if core:
+                historical_cores.setdefault(core, set()).add(master["project_id"])
+        current_core = _unqualified_address_alias_core(master["project_name"])
+        if current_core:
+            current_cores.setdefault(current_core, set()).add(master["project_id"])
+    # Historical unqualified addresses retain their UID after display names gain
+    # units. Current unqualified owners still participate in ambiguity checks.
+    for core, ids in historical_cores.items():
+        owners.setdefault(core, set()).update(ids | current_cores.get(core, set()))
     aliases = {name: next(iter(ids)) for name, ids in owners.items() if len(ids) == 1}
     return ProjectResolver(ProjectIndex(native), aliases=aliases), owners
 
