@@ -78,6 +78,37 @@ def test_v2_verifies_full_table_and_all_source_fields(monkeypatch):
         run(verify_reviewed_contract_source(rows))
 
 
+@pytest.mark.parametrize("alias_changed", [False, True])
+def test_v2_alias_records_require_same_fresh_official_capture(monkeypatch, alias_changed):
+    records = [
+        {"record_id": "recONE", "fields": {"Awarded": True, "Negotiated / Final Amount": 14000}},
+        {"record_id": "recTWO", "fields": {"Awarded": True, "Negotiated / Final Amount": 14000}},
+        {"record_id": "recTHREE", "fields": {"Awarded": False}},
+    ]
+
+    async def capture(*, complete=False):
+        assert complete is True
+        return records, {"provider_total": 3, "awarded_count": 2}
+
+    monkeypatch.setattr("business_api.reviewed_contract_source._capture_current_source", capture)
+    alias = {**records[1], "fields": dict(records[1]["fields"])}
+    if alias_changed:
+        alias["fields"]["Negotiated / Final Amount"] = 28000
+    rows = [{"_reviewed_lark_contract": True, "reviewed_import_schema": "costflow.reviewed-lark-contracts.v2",
+             "source_record": records[0], "source_snapshot_sha256": source_digest(records),
+             "reviewed_source_alias_records": [alias]}]
+    if alias_changed:
+        with pytest.raises(ValueError, match="selected_source_record_changed"):
+            run(verify_reviewed_contract_source(rows))
+    else:
+        receipt = run(verify_reviewed_contract_source(rows))
+        assert receipt["selected_count"] == 1
+        assert receipt["selected_source_record_count"] == 2
+        assert receipt["selected_alias_record_count"] == 1
+        assert receipt["unselected_source_record_count"] == 1
+        assert receipt["unselected_awarded_count"] == 0
+
+
 def test_unassigned_project_cannot_bypass_scoped_preview_authority(monkeypatch):
     service = SecureImportService(repository=object(), org_id="local")
     parsed = ParsedImportFile(import_type="contract_ledger", entity_type="contract_ledger",

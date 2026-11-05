@@ -92,15 +92,22 @@ async def verify_reviewed_contract_source(rows: list[dict]) -> dict:
     if hashes != {current_hash}:
         raise ValueError("reviewed_contract_source_changed_repreview_required")
     current = {record["record_id"]: record for record in records}
+    selected_ids = set()
     for row in rows:
-        record = row["source_record"]
-        if current.get(record["record_id"]) != record:
-            raise ValueError("reviewed_contract_selected_source_record_changed")
+        aliases = row.get("reviewed_source_alias_records", [])
+        if not isinstance(aliases, list) or (aliases and not complete):
+            raise ValueError("reviewed_contract_source_alias_protocol_invalid")
+        for record in [row["source_record"], *aliases]:
+            if not isinstance(record, dict) or current.get(record.get("record_id")) != record:
+                raise ValueError("reviewed_contract_selected_source_record_changed")
+            selected_ids.add(record["record_id"])
     return receipt | {
         "source_snapshot_sha256": current_hash,
         "selected_count": len(rows),
-        "unselected_source_record_count": len(records) - len(rows),
+        "selected_source_record_count": len(selected_ids),
+        "selected_alias_record_count": len(selected_ids) - len(rows),
+        "unselected_source_record_count": len(records) - len(selected_ids),
         "unselected_awarded_count": sum(record["fields"].get("Awarded") is True for record in records)
-        - sum(row["source_record"]["fields"].get("Awarded") is True for row in rows),
+        - sum(current[record_id]["fields"].get("Awarded") is True for record_id in selected_ids),
         "publication_mode": "reviewed_contract_ledger_append_only" if complete else "reviewed_subset_append_only",
     }
