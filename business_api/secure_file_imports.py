@@ -246,6 +246,7 @@ class SecureImportService:
                 with open(staged, "rb") as source:
                     payload = source.read()
                 report = await self._preview_report(
+                    user=user,
                     request=request,
                     parsed=parsed,
                     payload=payload,
@@ -551,6 +552,7 @@ class SecureImportService:
             )
             _verify_durable_preview_binding(current, parsed=parsed)
             report = await self._preview_report(
+                user=user,
                 request=request,
                 parsed=parsed,
                 payload=bytes(current.get("upload_payload") or b""),
@@ -605,6 +607,7 @@ class SecureImportService:
                 "Ramp resolutions are only valid for a Ramp identity.v2 preview"
             )
         report = await self._preview_report(
+            user=user,
             request=run.request,
             parsed=parsed,
             payload=payload,
@@ -760,6 +763,7 @@ class SecureImportService:
                 **({"column_mapping": request.column_mapping} if request.column_mapping is not None else {}),
             )
             report = await self._preview_report(
+                user=user,
                 request=request,
                 parsed=parsed,
                 payload=payload,
@@ -808,6 +812,7 @@ class SecureImportService:
         parsed: ParsedImportFile,
         payload: bytes,
         ramp_resolutions: list[dict[str, Any]] | None = None,
+        user: UserContext | None = None,
     ) -> dict[str, Any]:
         contract_review = None
         if parsed.source_kind == "reviewed_lark_contracts":
@@ -815,8 +820,12 @@ class SecureImportService:
             from .reviewed_contract_source import verify_reviewed_contract_source
 
             if (request.import_mode != "incremental" or
-                    set(request.project_ids) != {row["project_id"] for row in parsed.rows}):
+                    set(request.project_ids) != {row["project_id"] for row in parsed.rows if row["project_id"]}):
                 raise ImportAuthorizationError("reviewed_contract_exact_project_scope_required")
+            if any(not row["project_id"] for row in parsed.rows) and (
+                user is None or user.org_id != request.org_id or user.role not in {"admin", "super_admin"}
+            ):
+                raise ImportAuthorizationError("reviewed_contract_unassigned_requires_org_admin")
             source_receipt = await verify_reviewed_contract_source(parsed.rows)
             pool = getattr(self._repository, "_pool", None)
             if pool is None:

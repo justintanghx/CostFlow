@@ -57,6 +57,37 @@ def test_forged_selected_record_is_rejected_even_with_current_capture_hash(monke
         run(verify_reviewed_contract_source(rows))
 
 
+def test_v2_verifies_full_table_and_all_source_fields(monkeypatch):
+    records = [
+        {"record_id": "recONE", "fields": {"Awarded": True, "Previously omitted field": "source value"}},
+        {"record_id": "recTWO", "fields": {"Awarded": False}},
+    ]
+    calls = []
+
+    async def capture(*, complete=False):
+        calls.append(complete)
+        return records, {"provider_total": 2, "awarded_count": 1}
+
+    monkeypatch.setattr("business_api.reviewed_contract_source._capture_current_source", capture)
+    rows = [{"_reviewed_lark_contract": True, "reviewed_import_schema": "costflow.reviewed-lark-contracts.v2",
+             "source_record": records[0], "source_snapshot_sha256": source_digest(records)}]
+    receipt = run(verify_reviewed_contract_source(rows))
+    assert calls == [True] and receipt["unselected_source_record_count"] == 1
+    rows[0]["source_record"] = {"record_id": "recONE", "fields": {"Awarded": True}}
+    with pytest.raises(ValueError, match="selected_source_record_changed"):
+        run(verify_reviewed_contract_source(rows))
+
+
+def test_unassigned_project_cannot_bypass_scoped_preview_authority(monkeypatch):
+    service = SecureImportService(repository=object(), org_id="local")
+    parsed = ParsedImportFile(import_type="contract_ledger", entity_type="contract_ledger",
+        source_kind="reviewed_lark_contracts", rows=[{"project_id": ""}])
+    request = ImportRequest(import_type="contract_ledger", filename="contracts.json", org_id="local")
+    user = UserContext(user_id="scoped-editor", org_id="local", role="editor", project_ids=["project-1"])
+    with pytest.raises(ImportAuthorizationError, match="unassigned_requires_org_admin"):
+        run(service._preview_report(request=request, parsed=parsed, payload=b"{}", user=user))
+
+
 def test_exact_project_scope_is_required_before_source_or_database_access():
     service = SecureImportService(repository=object(), org_id="local")
     parsed = ParsedImportFile(import_type="contract_ledger", entity_type="contract_ledger",

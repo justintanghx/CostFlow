@@ -666,10 +666,17 @@ async def apply_business_file_import(
                 await lock_cost_code_dictionary(cur)
             project_ids: list[str] = []
             request_scope: dict[str, Any] = {}
-            rows_imported = await _apply_rows(cur, parsed, user=user, changed_master_rows=changed_master_rows)
+            applied = await _apply_rows(cur, parsed, user=user, changed_master_rows=changed_master_rows)
+            reviewed_result = applied if reviewed_contract and isinstance(applied, dict) else None
+            rows_imported = int(reviewed_result["rows_imported"]) if reviewed_result is not None else applied
+            rows_skipped = parsed.rows_skipped + (
+                len(reviewed_result["already_present"]) + len(reviewed_result["conflicts"])
+                if reviewed_result is not None else 0
+            )
             if reviewed_contract:
-                project_ids = sorted({item["project_id"] for item in parsed.rows})
-            business_changed = changed_master_rows is None or bool(changed_master_rows)
+                project_ids = sorted({item["project_id"] for item in parsed.rows if item["project_id"]})
+            business_changed = (rows_imported > 0 if reviewed_contract else
+                                changed_master_rows is None or bool(changed_master_rows))
             if changed_master_rows is not None and business_changed:
                 await lock_global_scope(cur, org_id=user.org_id)
             revision = current_revision + int(business_changed)
@@ -682,6 +689,9 @@ async def apply_business_file_import(
                     "receipt_status": "applied" if business_changed else "audit_only",
                 }
             )
+            if reviewed_result is not None:
+                change_summary = {"rows_changed": rows_imported, "business_changed": business_changed,
+                                  "receipt_status": "applied" if business_changed else "audit_only"}
             if parsed.import_type == "project_master" and business_changed:
                 project_ids, request_scope = await _project_master_import_job_scope(
                     cur,
@@ -701,12 +711,14 @@ async def apply_business_file_import(
                 "import_type": parsed.import_type,
                 "source_detail": parsed.source_detail,
                 "rows_imported": rows_imported,
-                "rows_skipped": parsed.rows_skipped,
+                "rows_skipped": rows_skipped,
                 "warnings": parsed.warnings,
                 **change_summary,
             }
             if reviewed_contract:
                 payload.update(_reviewed_contract_receipt_binding(parsed, user=user))
+                if reviewed_result is not None:
+                    payload.update({"reviewed_contract_outcomes": reviewed_result})
             await cur.execute(
                 """
                 insert into business_mutations(
@@ -755,7 +767,7 @@ async def apply_business_file_import(
                     diagnostics_id=diagnostics_id,
                     source_detail=parsed.source_detail,
                     rows_imported=rows_imported,
-                    rows_skipped=parsed.rows_skipped,
+                    rows_skipped=rows_skipped,
                     project_ids=project_ids,
                     request_scope=request_scope,
                 )
@@ -769,7 +781,7 @@ async def apply_business_file_import(
                 "entity_type": parsed.entity_type,
                 "revision": revision,
                 "rows_imported": rows_imported,
-                "rows_skipped": parsed.rows_skipped,
+                "rows_skipped": rows_skipped,
                 "operation_id": operation_id,
                 "diagnostics_id": diagnostics_id,
                 "impacted": impact.model_dump(),
@@ -779,12 +791,17 @@ async def apply_business_file_import(
             }
             if reviewed_contract:
                 result.update({
-                    "created_contract_ids": [item["contract_id"] for item in parsed.rows],
-                    "created_line_ids": [item["line_id"] for item in parsed.rows],
+                    "created_contract_ids": (reviewed_result["created_contract_ids"] if reviewed_result is not None
+                                             else [item["contract_id"] for item in parsed.rows]),
+                    "created_line_ids": (reviewed_result["created_line_ids"] if reviewed_result is not None
+                                         else [item["line_id"] for item in parsed.rows]),
                     "source_record_ids": [item["source_record"]["record_id"] for item in parsed.rows],
                     "source_snapshot_sha256": parsed.rows[0]["source_snapshot_sha256"],
-                    "publication_mode": "reviewed_subset_append_only",
+                    "publication_mode": ("reviewed_contract_ledger_append_only" if reviewed_result is not None
+                                         else "reviewed_subset_append_only"),
                 })
+                if reviewed_result is not None:
+                    result.update(reviewed_result)
                 await cur.execute(
                     "update business_mutations set payload=payload || %s where audit_id=%s",
                     (Jsonb({"reviewed_contract_result": result}), audit_id),
@@ -1047,7 +1064,7 @@ async def _apply_rows(
     *,
     user: UserContext,
     changed_master_rows: list[str] | None = None,
-) -> int:
+) -> int | dict[str, Any]:
     if parsed.import_type == "project_master":
         return await _apply_project_master(cur, parsed.rows, changed_rows=changed_master_rows)
     if parsed.import_type == "vendor_master":

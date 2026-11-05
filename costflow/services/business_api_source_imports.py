@@ -61,7 +61,9 @@ def _reviewed_contract_project_ids(import_type: str, file_path: str) -> tuple[st
         raise ValueError("Invalid reviewed contract JSON file") from exc
     if (
         not isinstance(manifest, dict)
-        or manifest.get("schema") != "costflow.reviewed-lark-contracts.v1"
+        or manifest.get("schema") not in (
+            "costflow.reviewed-lark-contracts.v1", "costflow.reviewed-lark-contracts.v2",
+        )
         or not isinstance(manifest.get("rows"), list)
         or not manifest["rows"]
     ):
@@ -69,6 +71,10 @@ def _reviewed_contract_project_ids(import_type: str, file_path: str) -> tuple[st
     project_ids = set()
     for row in manifest["rows"]:
         project_id = row.get("project_id") if isinstance(row, dict) else None
+        if project_id == "" and manifest["schema"] == "costflow.reviewed-lark-contracts.v2":
+            # Unassigned source projects carry no invented scope. The server
+            # still checks the actual role and every requested project.
+            continue
         if (
             not isinstance(project_id, str)
             or not project_id.strip()

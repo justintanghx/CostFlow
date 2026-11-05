@@ -489,16 +489,26 @@ def test_business_adapter_reuses_unknown_preview_identity_until_terminal(
     assert first._worker._request.base_revision == second._worker._request.base_revision == 11
 
 
-def test_reviewed_contract_scope_reaches_upload_and_resume_headers(tmp_path, monkeypatch):
+@pytest.mark.parametrize("schema,project_ids,expected_scope", [
+    ("costflow.reviewed-lark-contracts.v1",
+     ["S0057", "S0077", "S0348", "S0338", "S0042"] * 2,
+     "S0042,S0057,S0077,S0338,S0348"),
+    ("costflow.reviewed-lark-contracts.v2",
+     ["", "S0057", "S0077", "S0348", "S0338", "S0042", ""],
+     "S0042,S0057,S0077,S0338,S0348"),
+    ("costflow.reviewed-lark-contracts.v2", ["", ""], ""),
+])
+def test_reviewed_contract_scope_reaches_upload_and_resume_headers(
+    tmp_path, monkeypatch, schema, project_ids, expected_scope,
+):
     from costflow.services import business_api_source_imports as module
     from costflow.services.raw_file_import_client import RawFileImportClient
 
-    project_ids = ["S0057", "S0077", "S0348", "S0338", "S0042"]
     path = tmp_path / "reviewed-contracts.JSON"
     path.write_text(json.dumps({
-        "schema": "costflow.reviewed-lark-contracts.v1",
+        "schema": schema,
         "source_snapshot_sha256": "0" * 64,
-        "rows": [{"project_id": project_ids[index % 5]} for index in range(12)],
+        "rows": [{"project_id": project_id} for project_id in project_ids],
     }), encoding="utf-8-sig")
     requests = []
 
@@ -506,7 +516,7 @@ def test_reviewed_contract_scope_reaches_upload_and_resume_headers(tmp_path, mon
         requests.append((method, url, dict(headers), b"".join(chunks)))
         return 200, json.dumps({
             "run_id": "reviewed-run", "preview_token": "offline-preview-token",
-            "status": "awaiting_confirmation", "base_revision": 37, "report": {"rows": 12},
+            "status": "awaiting_confirmation", "base_revision": 37, "report": {"rows": len(project_ids)},
         }).encode()
 
     raw_client = RawFileImportClient(
@@ -531,7 +541,7 @@ def test_reviewed_contract_scope_reaches_upload_and_resume_headers(tmp_path, mon
     assert requests[1][3] == b"{}"
     for method, _url, headers, _body in requests:
         assert method == "POST"
-        assert headers["X-CostFlow-Project-Ids"] == "S0042,S0057,S0077,S0338,S0348"
+        assert headers["X-CostFlow-Project-Ids"] == expected_scope
         assert headers["X-CostFlow-Org-Id"] == "org-cloud"
         assert headers["X-CostFlow-Actor-Session-Id"] == "session-business"
         assert headers["X-CostFlow-Base-Revision"] == "37"
@@ -548,6 +558,12 @@ def test_reviewed_contract_scope_reaches_upload_and_resume_headers(tmp_path, mon
     {"schema": "costflow.reviewed-lark-contracts.v1", "rows": {}},
     *[{"schema": "costflow.reviewed-lark-contracts.v1", "rows": [row]} for row in (
         None, {}, {"project_id": 57}, {"project_id": ""}, {"project_id": " "},
+        {"project_id": " S0057"}, {"project_id": "S0057 "},
+        {"project_id": "S0057,S0077"}, {"project_id": "S0057\rS0077"},
+        {"project_id": "S0057\nS0077"},
+    )],
+    *[{"schema": "costflow.reviewed-lark-contracts.v2", "rows": [row]} for row in (
+        None, {}, {"project_id": None}, {"project_id": 57}, {"project_id": " "},
         {"project_id": " S0057"}, {"project_id": "S0057 "},
         {"project_id": "S0057,S0077"}, {"project_id": "S0057\rS0077"},
         {"project_id": "S0057\nS0077"},

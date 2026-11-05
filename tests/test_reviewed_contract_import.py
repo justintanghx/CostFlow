@@ -56,7 +56,7 @@ class TargetCursor:
             self.result = deepcopy(self.heads)
         elif query.startswith("select * from cloud_contract_row_overrides"):
             self.result = deepcopy(self.overrides)
-        elif query.startswith("select 1 from business_api_entity_bindings"):
+        elif query.startswith(("select 1 from business_api_entity_bindings", "select * from business_api_entity_bindings")):
             self.result = deepcopy(self.bindings)
         else:
             self.result = []
@@ -302,4 +302,132 @@ def test_vendor_match_does_not_drop_legal_suffix_or_use_fuzzy_similarity():
     data = manifest()
     data["rows"][0]["vendor_name"] = "Test Vendor LLC"
     with pytest.raises(ValueError, match="source_vendor_owner_not_unique"):
+        run(module.review_contract_targets(cursor, module.parse_reviewed_contract_manifest(data), org_id="local"))
+
+
+def registration_manifest():
+    data = manifest()
+    old = data["rows"][0]
+    fields = old["source_record"]["fields"]
+    fields.update({"PROJECT": "Lot 2 and Lot 3", "Cost Code": "06-11-0000 / 07-24-0000"})
+    fields.pop("Negotiated / Final Amount")
+    data["schema"] = module.SCHEMA_V2
+    data["rows"] = [{
+        "source_identity": old["source_identity"], "source_record": old["source_record"],
+        "project_id": "", "project_name": "Lot 2 and Lot 3", "project_revision": None,
+        "vendor_id": "", "vendor_name": "Test Vendor", "vendor_revision": None,
+        "contract_amount": None, "amount_field": None, "vendor_field": "Awarded Bidder", "currency": "USD",
+        "allocations": [], "expected_target_ledger_hash": old["expected_target_project_hash"],
+    }]
+    return data
+
+
+def test_registration_keeps_unknown_money_and_multiscope_unallocated_and_accepts_full_batch():
+    data = registration_manifest()
+    for number in range(2, 724):
+        row = deepcopy(data["rows"][0])
+        row["source_identity"][-1] = f"recTest{number}"
+        row["source_record"]["record_id"] = row["source_identity"][-1]
+        data["rows"].append(row)
+    rows = module.parse_reviewed_contract_manifest(data)
+    assert len(rows) == 723
+    assert all(row["contract_amount"] is None and row["line_id"] is None and row["project_id"] == "" for row in rows)
+    assert len({row["contract_id"] for row in rows}) == 723
+    report = run(module.review_contract_targets(TargetCursor(), rows, org_id="local"))
+    assert report["unknown_amount_count"] == report["unassigned_project_count"] == report["new_count"] == 723
+    assert report["created_line_ids"] == [] and report["total_amount"] == "0.00"
+
+
+def test_registration_preserves_existing_manual_source_and_other_conflicts_without_losing_new_rows():
+    data = registration_manifest()
+    for number in (2, 3):
+        row = deepcopy(data["rows"][0])
+        row["source_identity"][-1] = f"recTest{number}"
+        row["source_record"]["record_id"] = row["source_identity"][-1]
+        data["rows"].append(row)
+    initial = module.parse_reviewed_contract_manifest(data)
+    cursor = TargetCursor()
+    cursor.heads = [
+        {"id": "manual-source-target", "is_deleted": 0, "contract_amount": Decimal("999.99"),
+         "raw_json": {"source_identity": data["rows"][0]["source_identity"], "user_edited": True}},
+        {"id": initial[1]["contract_id"], "is_deleted": 1, "raw_json": ""},
+    ]
+    snapshot_hash = module.target_project_hash({"heads": cursor.heads, "lines": [], "overrides": []})
+    for row in data["rows"]:
+        row["expected_target_ledger_hash"] = snapshot_hash
+    report = run(module.review_contract_targets(cursor, module.parse_reviewed_contract_manifest(data), org_id="local"))
+    assert (report["already_present_count"], report["conflict_count"], report["new_count"]) == (1, 1, 1)
+    assert report["already_present"][0]["existing_contract_id"] == "manual-source-target"
+    assert report["created_contract_ids"] == [initial[2]["contract_id"]]
+    assert not any(query.startswith(("insert", "update", "delete")) for query, _ in cursor.statements)
+
+
+def test_registration_unknown_project_requires_existing_organization_import_role():
+    from business_api.secure_file_imports import ImportAuthorizationError
+
+    rows = module.parse_reviewed_contract_manifest(registration_manifest())
+    with pytest.raises(ImportAuthorizationError, match="project_scope_denied"):
+        run(module.append_reviewed_contracts(TargetCursor(), rows,
+            user=SimpleNamespace(org_id="local", role="editor", project_ids=["P1"])))
+
+
+def test_registration_marks_withheld_source_final_for_visible_amount_review(monkeypatch):
+    import json
+
+    from business_api import contract_edit_history, financial_ledger_accounting
+
+    async def no_side_effect(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(financial_ledger_accounting, "lock_accounting_mutation_scopes", no_side_effect)
+    monkeypatch.setattr(contract_edit_history, "publish_cascade_line_revisions", no_side_effect)
+    data = registration_manifest()
+    data["rows"][0]["source_record"]["fields"]["Negotiated / Final Amount"] = 37500
+    cursor = TargetCursor()
+    result = run(module.append_reviewed_contracts(cursor, module.parse_reviewed_contract_manifest(data),
+        user=SimpleNamespace(org_id="local", role="admin", project_ids=[])))
+    assert result["rows_imported"] == 1 and result["created_line_ids"] == []
+    head_args = next(args for query, args in cursor.statements if query.startswith("insert into cloud_contract_ledger("))
+    assert head_args[5] is None and "source_amount_review_required" in head_args[7]
+    raw = json.loads(head_args[-1])
+    assert raw["source_amount_review_required"] is True
+    assert raw["source_record"]["fields"]["Negotiated / Final Amount"] == 37500
+
+
+def test_registration_reviews_same_original_project_supplier_and_existing_code_without_amount_guessing():
+    data = registration_manifest()
+    cursor = TargetCursor()
+    cursor.vendor.update(vendor_name="Canonical Vendor", recognition_aliases=["Test Vendor"])
+    cursor.heads = [{"id": "old-trade", "project_id": "Lot 2 and Lot 3", "vendor_name": "Canonical Vendor",
+                     "contract_name": "Different historical wording", "contract_amount": 123, "is_deleted": 1,
+                     "raw_json": {"project_ids": ["Lot 2 and Lot 3"]}}]
+    cursor.lines = [{"id": "old-line", "contract_id": "old-trade", "scope_cost_code": "06-11-0000", "is_deleted": 1}]
+    data["rows"][0]["expected_target_ledger_hash"] = module.target_project_hash({
+        "heads": cursor.heads, "lines": cursor.lines, "overrides": []})
+    report = run(module.review_contract_targets(cursor, module.parse_reviewed_contract_manifest(data), org_id="local"))
+    assert report["new_count"] == 0 and report["conflict_count"] == 1
+    assert report["conflicts"][0]["possible_existing_contract_ids"] == ["old-trade"]
+    cursor.heads[0]["project_id"] = "Different Project"
+    cursor.heads[0]["raw_json"] = {}
+    data["rows"][0]["expected_target_ledger_hash"] = module.target_project_hash({
+        "heads": cursor.heads, "lines": cursor.lines, "overrides": []})
+    report = run(module.review_contract_targets(cursor, module.parse_reviewed_contract_manifest(data), org_id="local"))
+    assert report["new_count"] == 1 and report["conflict_count"] == 0
+
+
+def test_registration_operator_candidate_only_holds_known_target_and_never_adopts_it():
+    data = registration_manifest()
+    cursor = TargetCursor()
+    cursor.heads = [{"id": "historical-target", "contract_name": "Another spelling and code",
+                     "project_id": "P1", "vendor_name": "Other display name", "raw_json": "", "is_deleted": 0}]
+    data["rows"][0]["expected_target_ledger_hash"] = module.target_project_hash({
+        "heads": cursor.heads, "lines": [], "overrides": []})
+    data["rows"][0]["review_target_ids"] = ["historical-target"]
+    report = run(module.review_contract_targets(cursor, module.parse_reviewed_contract_manifest(data), org_id="local"))
+    assert report["new_count"] == report["already_present_count"] == 0 and report["conflict_count"] == 1
+    assert report["conflicts"][0]["reason"] == "operator_identified_existing_contract_requires_review"
+    assert report["conflicts"][0]["existing_contract_id"] is None
+    assert not any(query.startswith(("insert", "update", "delete")) for query, _ in cursor.statements)
+    data["rows"][0]["review_target_ids"] = ["nonexistent-target"]
+    with pytest.raises(ValueError, match="review_target_missing"):
         run(module.review_contract_targets(cursor, module.parse_reviewed_contract_manifest(data), org_id="local"))

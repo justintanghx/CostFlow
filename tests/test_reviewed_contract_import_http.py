@@ -20,6 +20,8 @@ from business_api.auth import AuthError
 from business_api.config import Settings
 from business_api.import_lifecycle import PostgresImportLifecycleStore
 from business_api.models import UserContext
+from business_api.reviewed_contract_import import SCHEMA_V2, SOURCE_SCOPE, target_project_hash
+from business_api.reviewed_contract_source import source_digest
 from business_api.sessions import SessionCheckError
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 from tests.test_reviewed_contract_import_postgres import (
@@ -111,6 +113,65 @@ def _confirm(client, previewed, *, other=False):
         f"/imports/files/{previewed['run_id']}/confirm", headers=_headers(other=other),
         json={"preview_token": previewed["preview_token"], "base_revision": 0},
     )
+
+
+def test_http_v2_registers_unassigned_unknown_amount_and_preserves_source_conflict(reviewed_dsn, monkeypatch):
+    original, _source = _seed_manifest(reviewed_dsn, monkeypatch)
+    old = original["rows"][0]
+    snapshot_hash = target_project_hash({"heads": [], "lines": [], "overrides": []})
+    rows = [{key: old[key] for key in (
+        "source_identity", "source_record", "project_id", "project_name", "project_revision",
+        "vendor_id", "vendor_name", "vendor_revision", "currency") }]
+    rows[0].update(contract_amount=old["final_amount"], amount_field="Negotiated / Final Amount",
+                   vendor_field="Awarded Bidder", allocations=[], expected_target_ledger_hash=snapshot_hash)
+    for record_id, winner in (("recUnknown", ""), ("recConflicting", "Rejected")):
+        fields = {"Awarded": True, "PROJECT": "Source project awaiting recognition",
+                  "Description": record_id}
+        if winner:
+            fields["Awarded Bidder"] = winner
+        rows.append({"source_identity": [*SOURCE_SCOPE, record_id],
+            "source_record": {"record_id": record_id, "fields": fields},
+            "project_id": "", "project_name": fields["PROJECT"], "project_revision": None,
+            "vendor_id": "", "vendor_name": winner, "vendor_revision": None,
+            "contract_amount": None, "amount_field": None,
+            "vendor_field": "Awarded Bidder" if winner else None, "currency": "USD",
+            "allocations": [], "expected_target_ledger_hash": snapshot_hash})
+    source = [row["source_record"] for row in rows]
+    source.append({"record_id": "recNotAwarded", "fields": {"Awarded": False}})
+    captures = []
+
+    async def full_capture(*, complete=False):
+        captures.append(complete)
+        return source, {"provider_total": 4, "awarded_count": 3}
+
+    monkeypatch.setattr("business_api.reviewed_contract_source._capture_current_source", full_capture)
+    manifest = {"schema": SCHEMA_V2, "source_snapshot_sha256": source_digest(source), "rows": rows}
+    with TestClient(_app(reviewed_dsn, _ControlledAuth(role="admin", project_ids=())),
+                    raise_server_exceptions=False,
+                    backend_options={"loop_factory": asyncio.SelectorEventLoop}) as client:
+        preview = client.post("/imports/files", content=json.dumps(manifest).encode(), headers=_headers())
+        assert preview.status_code == 200, preview.text
+        report = preview.json()["report"]["reviewed_contract_import"]
+        assert (report["new_count"], report["conflict_count"]) == (2, 1)
+        result = _confirm(client, preview.json())
+        assert result.status_code == 200, result.text
+        receipt = result.json()
+        assert receipt["rows_imported"] == len(receipt["created_contract_ids"]) == 2
+        assert receipt["rows_skipped"] == 1
+        assert receipt["created_line_ids"] == [] and len(receipt["conflicts"]) == 1
+        state = _state(reviewed_dsn)
+        assert len(state["cloud_contract_ledger"]) == 2
+        assert state["cloud_contract_ledger_lines"] == []
+        readback = client.get("/read-models/contract-ledger", headers=_headers())
+        assert readback.status_code == 200, readback.text
+        contracts = readback.json()["payload"]["contracts"]
+        unknown, = [row for row in contracts if not row.get("project_id")]
+        assert unknown["contract_amount"] is None
+        assert unknown["project_name"] == "Source project awaiting recognition"
+        assert captures == [True, True]
+        replay = _confirm(client, preview.json())
+        assert replay.status_code == 200 and replay.json() == receipt
+        assert _state(reviewed_dsn) == state
 
 
 @pytest.mark.parametrize("role,project_ids", [("editor", (PROJECT,)), ("super_admin", ())])

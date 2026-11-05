@@ -31,7 +31,7 @@ def source_digest(value) -> str:
     ).encode("utf-8")).hexdigest()
 
 
-async def _capture_current_source():
+async def _capture_current_source(*, complete=False):
     try:
         from costflow.integrations.lark_api_registry import registered_sources
         from costflow.integrations.lark_live_capture import LarkLiveCapture
@@ -52,7 +52,9 @@ async def _capture_current_source():
             if identity in seen:
                 raise ValueError("reviewed_contract_duplicate_provider_record")
             seen.add(identity)
-            if record["fields"].get("Awarded") is True:
+            if complete:
+                records.append({"record_id": identity, "fields": record["fields"]})
+            elif record["fields"].get("Awarded") is True:
                 records.append({"record_id": identity, "fields": {
                     key: value for key, value in record["fields"].items() if key in SOURCE_FIELDS
                 }})
@@ -69,9 +71,10 @@ async def _capture_current_source():
         "provider_total": capture.provider_total,
         "unique_count": capture.unique_count,
         "duplicate_count": capture.duplicate_count,
-        "awarded_count": len(records),
+        "awarded_count": sum(record["fields"].get("Awarded") is True for record in records),
         "schema_hash": schema_hash,
-        "selection": "Awarded is boolean true; complete original table captured",
+        "selection": ("complete original table; all record fields" if complete else
+                      "Awarded is boolean true; complete original table captured"),
     }
 
 
@@ -81,7 +84,10 @@ async def verify_reviewed_contract_source(rows: list[dict]) -> dict:
     hashes = {row.get("source_snapshot_sha256") for row in rows}
     if len(hashes) != 1:
         raise ValueError("reviewed_contract_source_snapshot_mixed")
-    records, receipt = await _capture_current_source()
+    complete = all(row.get("reviewed_import_schema") == "costflow.reviewed-lark-contracts.v2" for row in rows)
+    if any(row.get("reviewed_import_schema") == "costflow.reviewed-lark-contracts.v2" for row in rows) and not complete:
+        raise ValueError("reviewed_contract_source_protocol_mixed")
+    records, receipt = await _capture_current_source(complete=True) if complete else await _capture_current_source()
     current_hash = source_digest(records)
     if hashes != {current_hash}:
         raise ValueError("reviewed_contract_source_changed_repreview_required")
@@ -93,6 +99,8 @@ async def verify_reviewed_contract_source(rows: list[dict]) -> dict:
     return receipt | {
         "source_snapshot_sha256": current_hash,
         "selected_count": len(rows),
-        "unselected_awarded_count": len(records) - len(rows),
-        "publication_mode": "reviewed_subset_append_only",
+        "unselected_source_record_count": len(records) - len(rows),
+        "unselected_awarded_count": sum(record["fields"].get("Awarded") is True for record in records)
+        - sum(row["source_record"]["fields"].get("Awarded") is True for row in rows),
+        "publication_mode": "reviewed_contract_ledger_append_only" if complete else "reviewed_subset_append_only",
     }

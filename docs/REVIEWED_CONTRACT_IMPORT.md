@@ -1,4 +1,6 @@
-# Reviewed awarded-contract subsets
+# Reviewed awarded-contract imports
+
+## Strict assigned contracts (v1)
 
 The existing authenticated `POST /imports/files` entry accepts a strict JSON
 manifest for `import_type=contract_ledger`. The schema is
@@ -61,3 +63,46 @@ fresh client readback. A saved preview or committed row count alone is not
 complete business acceptance. Production execution also follows the coordinated
 writer window and the operated backup/recovery process; this feature creates no
 new backup or deployment mechanism.
+
+## Full source registration (v2)
+
+`costflow.reviewed-lark-contracts.v2` uses the same authenticated upload,
+preview, confirmation, accounting gates and durable receipt. It registers
+reviewed awarded source contracts even when master mappings, final amounts or
+allocation evidence are missing. `REGISTRATION_ROW_KEYS` is the authoritative
+field list. The snapshot hash covers every original table record and all its
+fields, rather than a checkbox-filtered field whitelist. Both preview and apply
+revalidate the official complete capture and the selected original records.
+
+An unmatched project keeps its exact source name with an empty project ID;
+only an administrator with the existing organization import permission may
+register that unassigned head. Scoped users still require a real authorized
+project. A supplier may retain its source name without a vendor-master ID.
+Linked masters still require unique ownership and current revisions. The
+import does not create placeholder masters or infer a composite address split.
+
+A missing or unresolved final amount is NULL, never zero. A bid remains in the
+original source record and is not promoted to a final contract amount. A known
+source final withheld for an amount-grain review retains its original value and
+a visible review remark. An unallocated head has no invented allocation line;
+one explicit source cost code may receive one complete, established amount.
+Multiple trades, lots or units never repeat that total as separate allocations.
+
+The target guard covers the entire organization ledger, including deleted heads,
+lines and manual overrides. Stable source identities preserve existing contracts
+without updates or revival. A matching historical document, or proven project,
+supplier and allocation evidence, is a review candidate rather than an automatic
+merge. Equal amounts alone do not establish identity. Source award/rejection
+contradictions remain explicit conflicts. Operator-held historical candidates
+must remain visible in the review rather than silently becoming new records.
+
+Preview and confirmation distinguish newly created contracts, preserved existing
+contracts and unresolved conflicts. Created IDs and imported/skipped counts come
+from the actual transaction. A batch with no new contracts queues no duplicate
+rollup work. A committed receipt remains authoritative on replay.
+
+Acceptance checks the actual created IDs, preserved existing IDs and manual
+values separately. Unallocated and unknown-amount heads are valid business rows;
+unresolved conflicts are not reported as imported. The contract read model
+retains the original project name for unassigned rows and paginates NULL/empty
+project IDs consistently. Its cursor version invalidates older ordering tokens.

@@ -3221,6 +3221,7 @@ class PostgresReadModelProvider:
             cursor=cursor,
             table="cloud_contract_ledger",
             select="""id as row_key, id, project_id, contract_no, contract_name, vendor_id, vendor_name,
+                      raw_json as _source_project_raw,
                       contract_amount, payment_terms, signed_date, remark,
                       contract_plan_no, contract_plan_name, contract_type, contract_status,
                       contract_kind, contracting_method, award_status,
@@ -3228,12 +3229,15 @@ class PostgresReadModelProvider:
                       coalesce((select business.revision from business_revisions business
                         where business.entity_key='contract_ledger:' || cloud_contract_ledger.id),
                         revision) as revision, updated_at""",
-            order_by="project_id asc, id asc",
+            order_by="coalesce(project_id, '') asc, id asc",
             cursor_columns=("project_id", "id"),
+            cursor_expressions=("coalesce(project_id, '')", "id"),
+            allow_empty_first_cursor_key=True,
             rows_key="contracts",
             projection_revision=_a8_component_revision(
                 "contract_ledger",
                 {
+                    "unassigned_project_keyset": 1,
                     "headers": _int(header_revision.get("revision")),
                     "lines": _int(line_revision.get("revision")),
                     "vendor_overrides": _int(vendor_override_revision.get("revision")),
@@ -3242,6 +3246,15 @@ class PostgresReadModelProvider:
             scope_clause=header_scope_sql,
             scope_values=header_scope_values,
         )
+        for contract in payload["contracts"]:
+            raw = _json_dict(contract.pop("_source_project_raw", None))
+            source_name = raw.get("source_project_name")
+            if not isinstance(source_name, str) or not _text(source_name):
+                source = _json_dict(raw.get("source_record"))
+                source_name = _json_dict(source.get("fields")).get("PROJECT")
+            contract["source_project_name"] = (
+                _text(source_name) if isinstance(source_name, str) else ""
+            )
         contract_ids = [
             _text(row.get("id")) for row in payload["contracts"] if _text(row.get("id"))
         ]
@@ -3306,6 +3319,8 @@ class PostgresReadModelProvider:
                 raise ReadModelUnavailable("contract ledger changed during directory read")
             for contract in payload["contracts"]:
                 contract.update(by_contract[_text(contract.get("id"))])
+                if not _text(contract.get("project_name")):
+                    contract["project_name"] = _text(contract.get("source_project_name"))
         contract_lines = (
             [
                 _row_dict(row)
@@ -3447,6 +3462,8 @@ class PostgresReadModelProvider:
         projection_revision: str = "",
         scope_clause: str = "",
         scope_values: tuple[Any, ...] = (),
+        cursor_expressions: tuple[str, str] | None = None,
+        allow_empty_first_cursor_key: bool = False,
     ) -> dict[str, Any]:
         project_scope = tuple(sorted({_text(value) for value in project_ids if _text(value)}))
         clean_limit = max(1, min(int(limit or 200), 250))
@@ -3465,13 +3482,17 @@ class PostgresReadModelProvider:
         projection_revision = projection_revision or str(_int(revision_row.get("revision")))
         scope_hash = _a8_scope_hash(f"{read_model}:{','.join(project_scope)}")
         after = _decode_a8_cursor(
-            cursor, projection_revision=projection_revision, scope_hash=scope_hash
+            cursor,
+            projection_revision=projection_revision,
+            scope_hash=scope_hash,
+            allow_empty_first_key=allow_empty_first_cursor_key,
         )
         first_column, second_column = cursor_columns
+        first_expression, second_expression = cursor_expressions or cursor_columns
         where = ""
         params = scope_params
         if after:
-            where = f" and ({first_column}, {second_column}) > (%s, %s)"
+            where = f" and ({first_expression}, {second_expression}) > (%s, %s)"
             params += after
         rows = self._fetchall(
             f"""select {select}
@@ -5817,6 +5838,7 @@ def _decode_a8_cursor(
     projection_revision: str,
     scope_hash: str,
     key_size: int = 2,
+    allow_empty_first_key: bool = False,
 ) -> tuple[str, ...] | None:
     clean = _text(cursor)
     if not clean:
@@ -5831,7 +5853,10 @@ def _decode_a8_cursor(
         or len(value) != key_size + 2
         or _text(value[0]) != _text(projection_revision)
         or _text(value[1]) != scope_hash
-        or not all(_text(item) for item in value[2:])
+        or not all(
+            _text(item) or (allow_empty_first_key and index == 0 and item == "")
+            for index, item in enumerate(value[2:])
+        )
     ):
         raise InvalidReadModelCursor("A8 read-model cursor does not match this revision or scope")
     return tuple(_text(item) for item in value[2:])
