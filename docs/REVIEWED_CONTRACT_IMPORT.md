@@ -97,7 +97,11 @@ The target guard covers the entire organization ledger, including deleted heads,
 lines and manual overrides. Stable source identities preserve existing contracts
 without updates or revival. A matching historical document, or proven project,
 supplier and allocation evidence, is a review candidate rather than an automatic
-merge. Equal amounts alone do not establish identity. Source award/rejection
+merge. Equal amounts alone do not establish identity. Collision checks use
+native vendor normalization for candidate names, including punctuation
+variants, while retaining the native legal-entity conflict check. They never
+automatically merge companies or relax the project and scope/code conditions.
+Source award/rejection
 contradictions remain explicit conflicts. Operator-held historical candidates
 must remain visible in the review rather than silently becoming new records.
 The optional `review_source_reason` records a reviewed source-specific

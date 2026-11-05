@@ -571,18 +571,28 @@ def _registration_project_match(name, project_index):
             else "suggested" if "suggested" in states else "unmatched"}
 
 
+def _native_vendor_candidate_match(first, second):
+    """Use native exact/normalized vendor evidence only to request review."""
+    from costflow.project_map import VendorIndex, _vendor_profile
+
+    left, right = _vendor_profile(first, strict=True), _vendor_profile(second, strict=True)
+    return bool(left["raw"] and right["raw"] and (
+        left["raw"].casefold() == right["raw"].casefold()
+        or len(left["key"]) >= 3 and left["key"] == right["key"]
+        and not VendorIndex._legal_conflict(left, right)))
+
+
 def _legacy_overlap_ids(row, heads, projects, vendors, line_codes, project_index=None):
     """Evidence for review, never a same-vendor/amount deduplication rule."""
     from costflow.project_map import _name_key
 
     fields = row["source_record"]["fields"]
     documents = _document_links(fields)
-    vendor_names = {_name_key(row["vendor_name"]),
-                    _name_key(_text(fields.get(row["vendor_field"])))} - {""}
-    vendor_owners = [master for master in vendors if vendor_names & {_name_key(alias) for alias in
-                     [master.get("vendor_name") or "", *_aliases(master.get("recognition_aliases"))]}]
+    vendor_names = {row["vendor_name"], _text(fields.get(row["vendor_field"]))} - {""}
+    vendor_owners = [master for master in vendors if any(_native_vendor_candidate_match(name, alias)
+        for name in vendor_names for alias in [master.get("vendor_name") or "", *_aliases(master.get("recognition_aliases"))])]
     if len(vendor_owners) == 1:
-        vendor_names.update(_name_key(alias) for alias in [vendor_owners[0].get("vendor_name") or "",
+        vendor_names.update(alias for alias in [vendor_owners[0].get("vendor_name") or "",
                             *_aliases(vendor_owners[0].get("recognition_aliases"))] if alias)
     name = _name_key(row["contract_name"])
     source_codes = set(re.findall(r"(?<!\d)\d{2}-\d{2}-\d{4}(?!\d)", _text(fields.get("Cost Code"))))
@@ -606,7 +616,7 @@ def _legacy_overlap_ids(row, heads, projects, vendors, line_codes, project_index
                         or head.get("project_id") in possible_projects
                         or bool(source_projects & {_name_key(value) for value in historical_names if value}))
         document_match = bool(documents & {str(head.get(key) or "").strip() for key in ("preview_url", "download_url")})
-        same_vendor = _name_key(head.get("vendor_name") or "") in vendor_names
+        same_vendor = any(_native_vendor_candidate_match(head.get("vendor_name") or "", name) for name in vendor_names)
         same_scope = bool(name and name == _name_key(head.get("contract_name") or ""))
         same_code = bool(source_codes & line_codes.get(head["id"], set()))
         if document_match or (same_project and same_vendor and (same_scope or same_code)):

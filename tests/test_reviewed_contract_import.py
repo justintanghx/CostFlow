@@ -505,3 +505,28 @@ def test_source_review_reason_withholds_only_selected_source_and_rejects_unknown
     data["rows"][0]["review_source_reason"] = "invented_reason"
     with pytest.raises(ValueError, match="review_source_reason"):
         module.parse_reviewed_contract_manifest(data)
+
+
+def test_native_vendor_punctuation_expands_collision_review_without_merging_companies():
+    data = registration_manifest()
+    row = data["rows"][0]
+    row["vendor_name"] = row["source_record"]["fields"]["Awarded Bidder"] = "E Rivas"
+    cursor = TargetCursor()
+    cursor.heads = [{"id": "hampton-old", "project_id": row["project_name"], "vendor_name": "E. Rivas",
+                     "contract_name": "Prior plumbing scope", "is_deleted": 0, "raw_json": {}}]
+    cursor.lines = [{"id": "hampton-old-line", "contract_id": "hampton-old", "scope_cost_code": "06-11-0000"}]
+
+    def review():
+        row["expected_target_ledger_hash"] = module.target_project_hash({
+            "heads": cursor.heads, "lines": cursor.lines, "overrides": []})
+        return run(module.review_contract_targets(cursor, module.parse_reviewed_contract_manifest(data), org_id="local"))
+
+    matched = review()
+    assert matched["new_count"] == matched["already_present_count"] == 0
+    assert matched["conflicts"][0]["possible_existing_contract_ids"] == ["hampton-old"]
+    cursor.heads[0]["vendor_name"] = "Different Plumbing Company"
+    assert review()["new_count"] == 1
+    row["vendor_name"] = row["source_record"]["fields"]["Awarded Bidder"] = "E Rivas Inc"
+    cursor.heads[0]["vendor_name"] = "E. Rivas LLC"
+    assert review()["new_count"] == 1
+    assert not any(query.startswith(("insert", "update", "delete")) for query, _ in cursor.statements)
