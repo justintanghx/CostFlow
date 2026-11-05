@@ -567,19 +567,33 @@ async def apply_business_file_import(
     repository: Any,
     parsed: ParsedImportFile,
     *,
-    user: UserContext,
+    user: UserContext | None,
     impact: ImpactRule,
     operation_id: str,
     diagnostics_id: str,
     idempotency_key: str = "",
     actor_session_id: str = "",
     base_revision: int = 0,
+    validate_in_transaction=None,
+    finalize_in_transaction=None,
+    _server_database_import: bool = False,
 ) -> dict[str, Any]:
     reviewed_contract = parsed.source_kind == "reviewed_lark_contracts"
+    if _server_database_import:
+        from .reviewed_contract_import import SCHEMA_V2
+
+        if (user is not None or not reviewed_contract or parsed.import_type != "contract_ledger"
+                or not parsed.rows or not all(row.get("reviewed_import_schema") == SCHEMA_V2 for row in parsed.rows)):
+            raise ValueError("server_database_import_reviewed_v2_required")
+    elif user is None:
+        raise ValueError("authenticated_import_actor_required")
+    server_run_id = actor_session_id if _server_database_import else ""
     dsn = str(getattr(repository, "_dsn", "") or "").strip()
     if not dsn:
         if reviewed_contract:
             raise ValueError("reviewed_contract_postgres_required")
+        if validate_in_transaction is not None or finalize_in_transaction is not None:
+            raise ValueError("file_import_transaction_required")
         return _memory_file_import_response(
             repository,
             parsed,
@@ -609,25 +623,39 @@ async def apply_business_file_import(
         # never resubmits a committed batch or queues its projections again.
         async with pool.connection() as recovery_conn:
             async with recovery_conn.cursor() as recovery_cur:
+                if _server_database_import:
+                    from .server_database_principal import authenticate_server_database_principal
+
+                    user = await authenticate_server_database_principal(recovery_cur, parsed.rows)
                 recovered = await _reviewed_contract_receipt(
                     recovery_cur, parsed, user=user, idempotency_key=idempotency_key,
                 )
-        if recovered is not None:
+        if recovered is not None and validate_in_transaction is None and finalize_in_transaction is None:
             return recovered
-        from .reviewed_contract_source import verify_reviewed_contract_source
+        if recovered is None:
+            from .reviewed_contract_source import verify_reviewed_contract_source
 
-        await verify_reviewed_contract_source(parsed.rows)
+            await verify_reviewed_contract_source(parsed.rows)
     conn = await pool.acquire()
     async with conn:
         async with conn.cursor() as cur:
             from .dependency_scopes import lock_global_scope, lock_source_import_inputs
 
+            if _server_database_import:
+                from .server_database_principal import authenticate_server_database_principal
+
+                user = await authenticate_server_database_principal(cur, parsed.rows)
+                actor_session_id = user.actor_session_id
             if reviewed_contract:
                 await lock_source_import_inputs(cur, org_id=user.org_id)
                 recovered = await _reviewed_contract_receipt(
                     cur, parsed, user=user, idempotency_key=idempotency_key,
                 )
                 if recovered is not None:
+                    if validate_in_transaction is not None:
+                        await validate_in_transaction(cur)
+                    if finalize_in_transaction is not None:
+                        await finalize_in_transaction(cur, recovered)
                     return recovered
                 await lock_global_scope(cur, org_id=user.org_id)
             elif changed_master_rows is None:
@@ -666,6 +694,8 @@ async def apply_business_file_import(
                 await lock_cost_code_dictionary(cur)
             project_ids: list[str] = []
             request_scope: dict[str, Any] = {}
+            if validate_in_transaction is not None:
+                await validate_in_transaction(cur)
             applied = await _apply_rows(cur, parsed, user=user, changed_master_rows=changed_master_rows)
             reviewed_result = applied if reviewed_contract and isinstance(applied, dict) else None
             rows_imported = int(reviewed_result["rows_imported"]) if reviewed_result is not None else applied
@@ -719,6 +749,8 @@ async def apply_business_file_import(
                 payload.update(_reviewed_contract_receipt_binding(parsed, user=user))
                 if reviewed_result is not None:
                     payload.update({"reviewed_contract_outcomes": reviewed_result})
+            if _server_database_import:
+                payload.update({"database_authority": user.audit_identity, "server_import_run": server_run_id})
             await cur.execute(
                 """
                 insert into business_mutations(
@@ -789,6 +821,8 @@ async def apply_business_file_import(
                 "warnings": parsed.warnings,
                 **change_summary,
             }
+            if _server_database_import:
+                result.update({"database_authority": user.audit_identity, "server_import_run": server_run_id})
             if reviewed_contract:
                 result.update({
                     "created_contract_ids": (reviewed_result["created_contract_ids"] if reviewed_result is not None
@@ -806,7 +840,38 @@ async def apply_business_file_import(
                     "update business_mutations set payload=payload || %s where audit_id=%s",
                     (Jsonb({"reviewed_contract_result": result}), audit_id),
                 )
+            if finalize_in_transaction is not None:
+                await finalize_in_transaction(cur, result)
     return result
+
+
+async def apply_reviewed_contract_import_as_database_principal(
+    repository: Any,
+    parsed: ParsedImportFile,
+    *,
+    impact: ImpactRule,
+    operation_id: str,
+    diagnostics_id: str,
+    idempotency_key: str,
+    server_run_id: str,
+    base_revision: int = 0,
+    validate_in_transaction=None,
+    finalize_in_transaction=None,
+) -> dict[str, Any]:
+    """Use the already authenticated PostgreSQL login for an authorized server run.
+
+    No web identity, token, role grant or source-schedule actor is manufactured.
+    Authority is authenticated again on the actual writer connection/transaction.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,200}", server_run_id):
+        raise ValueError("server_database_import_run_id_invalid")
+    return await apply_business_file_import(
+        repository, parsed, user=None, impact=impact, operation_id=operation_id,
+        diagnostics_id=diagnostics_id, idempotency_key=idempotency_key,
+        actor_session_id=server_run_id, base_revision=base_revision,
+        validate_in_transaction=validate_in_transaction, finalize_in_transaction=finalize_in_transaction,
+        _server_database_import=True,
+    )
 
 
 def _reviewed_contract_receipt_binding(parsed, *, user):
