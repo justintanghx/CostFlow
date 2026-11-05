@@ -527,9 +527,10 @@ def test_registration_historical_address_alias_conflicting_owner_remains_ambiguo
         projects[1]["raw_json"]["_api_name_aliases"].append("346 Morse Avenue, Sunnyvale CA 94085")
     else:
         projects.append({"project_id": "S9999", "project_name": "346 Morse Avenue Sunnyvale CA 94085"})
-    match = module._registration_project_match("346 Morse Ave", module._registration_project_index(projects))
-    assert match["project_id"] == "" and match["state"] == "ambiguous"
-    assert match["possible_project_ids"] == {"S0027", "S0266" if conflict == "historical" else "S9999"}
+    for source in ("346 Morse Ave", "346 Morse Avenue"):
+        match = module._registration_project_match(source, module._registration_project_index(projects))
+        assert match["project_id"] == "" and match["state"] == "ambiguous"
+        assert match["possible_project_ids"] == {"S0027", "S0266" if conflict == "historical" else "S9999"}
 
 
 def test_registration_historical_address_alias_does_not_strip_qualified_or_incomplete_names():

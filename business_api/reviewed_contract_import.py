@@ -598,7 +598,10 @@ def _registration_project_match(name, project_index):
     possible, confirmed = set(), set()
     states = []
     for result in resolutions:
-        exact = exact_owners.get(_name_key(result.raw_token), set())
+        exact = set(exact_owners.get(_name_key(result.raw_token), set()))
+        bare_core = _complete_address_core(result.raw_token) if "," not in result.raw_token else ""
+        if bare_core:
+            exact.update(exact_owners.get(bare_core, set()))
         if len(exact) > 1:
             possible.update(exact)
             states.append("ambiguous")
