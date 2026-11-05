@@ -1,0 +1,27 @@
+{
+  "version": "2.4.19",
+  "highlights": {
+    "en": [
+      "Cost Summary can fetch verified server data while an earlier write remains unconfirmed.",
+      "The original request, read-only protection and project ownership checks remain intact; no pending edit is deleted or replayed."
+    ],
+    "zh-CN": [
+      "存在历史未确认写入时，成本汇总仍可读取经验证的服务器数据。",
+      "保留原请求、只读保护和项目归属检查，不删除或重放待确认编辑。"
+    ]
+  },
+  "source_paths": [
+    "costflow/app/controllers/cloud_authority.py",
+    "tests/test_cloud_view_authority.py",
+    "docs/DEVELOPMENT.md"
+  ],
+  "review_sha256": {
+    "README.md": "512a65287691a00e555115838ec35b0e2e7e6f1b12fcd3277e80161c08d4a06c",
+    "README.zh-CN.md": "ed7922c8ed20123161d9e4ee78805a15aca646c023a3f33aa4dc0393ed728467",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
+    "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
+    "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
+    "docs/assets/costflow-architecture-en.svg": "e3f32a306143579e3f0aef804bc22a1fa56c3a81106ae860f0a2dee4713eb857",
+    "docs/assets/costflow-architecture-zh.svg": "9ab738593b74235b40f376fc0daa0fc3a53326e23b9739fb094798e69c54f233"
+  }
+}

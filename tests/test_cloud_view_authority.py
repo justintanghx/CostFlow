@@ -5674,6 +5674,7 @@ def test_supplier_cloud_number_display_preserves_raw_uid_and_mutation_binding(
 
 @pytest.mark.parametrize("read_mode,read_project", [
     ("supplier", "__org__"), ("flow", "__org__"), ("cost_code", "project"),
+    ("cost_summary", "__org__"),
 ])
 def test_supplier_read_with_pending_history_keeps_original_command_and_write_fence(
     loaded_window, qapp, monkeypatch, read_mode, read_project,

@@ -2146,7 +2146,7 @@ class CloudAuthorityMixin:
                 return not (
                     not changed
                     and mode in {ViewMode.SUPPLIER, ViewMode.PROJECT_INFO,
-                                 ViewMode.FLOW, ViewMode.COST_CODE}
+                                 ViewMode.FLOW, ViewMode.COST_CODE, ViewMode.COST_SUMMARY}
                     and _project_owner_history_pending(self)
                 )
             self._v2_cloud_project_owner_waiting_history = False
