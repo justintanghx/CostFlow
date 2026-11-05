@@ -42,6 +42,8 @@ class RuntimeSnapshotCache:
         self,
         key: tuple,
         loader: Callable[[], Awaitable[MaterializedSnapshot]],
+        *,
+        wait_seconds: float | None = None,
     ) -> MaterializedSnapshot:
         """Keep small exact-hash manifests after their large payload is evicted.
 
@@ -53,7 +55,18 @@ class RuntimeSnapshotCache:
         if cached is not None:
             self._manifests.move_to_end(key)
             return cached[0]
-        return self._manifest(await self.get_or_load(key, loader))
+        if wait_seconds is None:
+            return self._manifest(await self.get_or_load(key, loader))
+        deadline = asyncio.timeout(max(0.01, float(wait_seconds)))
+        try:
+            async with deadline:
+                return self._manifest(await self.get_or_load(key, loader))
+        except TimeoutError:
+            if not deadline.expired():
+                raise
+            from .runtime_query_transfers import RuntimeTransferPending
+
+            raise RuntimeTransferPending("FLOW snapshot preparation is continuing; retry") from None
 
     @staticmethod
     def _manifest(snapshot: MaterializedSnapshot) -> MaterializedSnapshot:

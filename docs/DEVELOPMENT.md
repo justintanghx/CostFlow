@@ -4589,6 +4589,12 @@ replacement for its complete row count. Incremental and fresh snapshots must
 agree on their complete context and content root, including this evidence.
 
 
+Complete Workflow bundle manifests bound their cold-construction wait to two
+seconds. A slower shared build continues under the existing cache capacity limits
+and returns `runtime_transfer_pending`; the released desktop polls that same
+generation within its existing 90-second preparation window. Cached manifests
+remain immediate, and the data, revision, hash and publication guards stay intact.
+
 ### Approved standard-name release verification scope
 
 The default remains the full product Gate. For the explicitly approved standard-name

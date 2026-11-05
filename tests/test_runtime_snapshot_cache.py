@@ -3,7 +3,71 @@ import asyncio
 import pytest
 
 from business_api.read_models import ReadModelUnavailable
+from business_api.runtime_query_transfers import RuntimeTransferPending
 from business_api.runtime_snapshot_cache import RuntimeSnapshotCache
+
+
+def test_slow_manifest_reports_pending_then_reuses_the_same_exact_build():
+    async def scenario():
+        cache = RuntimeSnapshotCache()
+        release = asyncio.Event()
+        calls = 0
+
+        async def load():
+            nonlocal calls
+            calls += 1
+            await release.wait()
+            return ({"state": "ready", "total_count": 1, "rows": [{"id": "leaf"}]},
+                    "verified-hash", "verified-revision", "time")
+
+        for _ in range(2):
+            with pytest.raises(RuntimeTransferPending) as pending:
+                await asyncio.wait_for(cache.get_manifest_or_load(("flow",), load,
+                                                                 wait_seconds=0.01), timeout=0.2)
+            assert pending.value.code == "runtime_transfer_pending"
+            assert ("flow",) not in cache._manifests
+        assert calls == 1
+        release.set()
+        ready = await cache.get_manifest_or_load(("flow",), load, wait_seconds=0.1)
+        assert ready[0]["state"] == "ready"
+        assert ready[1:3] == ("verified-hash", "verified-revision")
+        assert calls == 1 and "rows" not in ready[0]
+        assert (await cache.get_or_load(("flow",), load))[0]["rows"] == [{"id": "leaf"}]
+
+    asyncio.run(scenario())
+
+
+def test_manifest_deadline_does_not_disguise_a_loader_timeout():
+    async def scenario():
+        async def load():
+            raise TimeoutError("actual source timeout")
+        with pytest.raises(TimeoutError, match="actual source timeout"):
+            await RuntimeSnapshotCache().get_manifest_or_load(("flow",), load, wait_seconds=0.1)
+    asyncio.run(scenario())
+
+
+def test_only_complete_flow_manifest_uses_a_bounded_construction_wait():
+    import business_api.app as app
+    from business_api.models import UserContext
+
+    async def scenario():
+        calls = []
+        class Cache:
+            async def get_manifest_or_load(self, key, loader, **kwargs):
+                calls.append(("manifest", kwargs))
+                return ({"state": "ready"}, "hash", "revision", "time")
+            async def get_or_load(self, key, loader):
+                calls.append(("body", {}))
+                return ({"state": "ready"}, "hash", "revision", "time")
+        class Provider:
+            pass
+        for view, bundle in (("flow", True), ("cost_summary", False)):
+            await app._runtime_materialized_snapshot(Cache(), Provider(), view_key=view,
+                scope_key="__org__", user=UserContext(user_id="reader"), event_sequence=0,
+                include_preferences=False, complete_flow=bundle, flow_bundle=bundle)
+        assert calls == [("manifest", {"wait_seconds": 2.0}), ("manifest", {})]
+
+    asyncio.run(scenario())
 
 
 def test_cancelled_reader_does_not_cancel_other_readers_shared_construction() -> None:
