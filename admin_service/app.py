@@ -29,6 +29,8 @@ Deploy: see ``README.md`` in this folder (one short OrcaTerm session).
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
 import os
 import time
@@ -46,6 +48,8 @@ from pydantic import BaseModel, Field
 # the Kong gateway service, e.g. http://kong:8000. Trailing slash trimmed.
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "http://kong:8000").rstrip("/")
 SERVICE_ROLE_KEY = os.environ.get("SERVICE_ROLE_KEY", "")
+# Existing vendor-only internal reader; blank verifier keeps it disabled.
+SOURCE_IDENTITY_READ_TOKEN_SHA256 = os.environ.get("SOURCE_IDENTITY_READ_TOKEN_SHA256", "")
 # Usernames map to this internal email domain (must match the client).
 INTERNAL_EMAIL_DOMAIN = os.environ.get("INTERNAL_EMAIL_DOMAIN", "costflow.local")
 # Bootstrap admins: comma-separated GoTrue user ids that are always treated as
@@ -115,6 +119,102 @@ def _svc_headers() -> dict[str, str]:
         "Authorization": f"Bearer {SERVICE_ROLE_KEY}",
         "Content-Type": "application/json",
     }
+
+
+async def current_user_by_id(
+    user_id: str, *, transport: httpx.AsyncBaseTransport | None = None
+) -> dict[str, Any]:
+    """Internal current-identity reader; not an HTTP route or a session grant."""
+    try:
+        if type(user_id) is not str or str(uuid.UUID(user_id)) != user_id:
+            raise ValueError()
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(400, detail={"code": "current_identity_id_invalid"}) from None
+    if not SERVICE_ROLE_KEY:
+        raise HTTPException(503, detail={"code": "current_identity_unavailable"})
+    try:
+        async with httpx.AsyncClient(
+            timeout=15.0, follow_redirects=False, transport=transport
+        ) as client:
+            response = await client.get(
+                f"{GOTRUE}/admin/users/{user_id}", headers=_svc_headers()
+            )
+    except httpx.HTTPError:
+        raise HTTPException(503, detail={"code": "current_identity_unavailable"}) from None
+    if response.status_code == 404:
+        raise HTTPException(404, detail={"code": "current_identity_not_found"})
+    if response.status_code != 200:
+        raise HTTPException(503, detail={"code": "current_identity_unavailable"})
+    try:
+        data = response.json()
+        if not isinstance(data, dict) or data.get("id") != user_id:
+            raise ValueError()
+        metadata = data.get("user_metadata")
+        app_metadata = data.get("app_metadata")
+        metadata = {} if metadata is None else metadata
+        app_metadata = {} if app_metadata is None else app_metadata
+        if not isinstance(metadata, dict) or not isinstance(app_metadata, dict):
+            raise ValueError()
+        role = app_metadata.get("role")
+        org_id = app_metadata.get("org_id")
+        projects = app_metadata.get("project_ids")
+        projects = [] if projects is None else projects
+        display_name = metadata.get("display_name")
+        force_password_change = metadata.get("force_password_change", False)
+        if (any(value is not None and type(value) is not str for value in (role, org_id, display_name))
+                or type(force_password_change) is not bool
+                or type(projects) is not list or any(type(value) is not str for value in projects)):
+            raise ValueError()
+        role, org_id, display_name = role or "editor", org_id or "local", display_name or ""
+        deleted_at = data.get("deleted_at")
+        if deleted_at is not None and type(deleted_at) is not str:
+            raise ValueError()
+        banned_until = data.get("banned_until")
+        if banned_until is not None:
+            if type(banned_until) is not str:
+                raise ValueError()
+            ban = datetime.fromisoformat(banned_until[:-1] + "+00:00" if banned_until.endswith("Z") else banned_until)
+            if ban.tzinfo is None or ban.utcoffset() is None:
+                raise ValueError()
+        else:
+            ban = None
+    except (ValueError, TypeError, OverflowError):
+        raise HTTPException(503, detail={"code": "current_identity_response_invalid"}) from None
+    # GoTrue's IsBanned compares now < banned_until; a past ban is not permanent.
+    if deleted_at or ban is not None and _utcnow() < ban:
+        raise HTTPException(403, detail={"code": "current_identity_inactive"})
+    return {"user_id": user_id, "role": role, "display_name": display_name,
+            "org_id": org_id, "project_ids": list(projects),
+            "force_password_change": force_password_change}
+
+class SourceIdentityReadRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    source_id: str
+    org_id: str
+    user_id: str
+
+@app.post("/internal/source-identities/current")
+async def read_current_source_identity(
+    body: SourceIdentityReadRequest,
+    read_token: str | None = Header(default=None, alias="X-CostFlow-Source-Identity-Token"),
+) -> dict[str, Any]:
+    """Read one current identity through a separate authenticated service boundary."""
+    verifier = SOURCE_IDENTITY_READ_TOKEN_SHA256
+    if (type(verifier) is not str or len(verifier) != 64
+            or any(char not in "0123456789abcdef" for char in verifier)):
+        raise HTTPException(503, detail={"code": "source_identity_reader_unconfigured"})
+    if (type(read_token) is not str or len(read_token) != 64
+            or any(char not in "0123456789abcdef" for char in read_token)
+            or not hmac.compare_digest(hashlib.sha256(read_token.encode("ascii")).hexdigest(), verifier)):
+        raise HTTPException(401, detail={"code": "source_identity_reader_unauthorized"})
+    if body.source_id != "vendor_master" or body.org_id != "local":
+        raise HTTPException(403, detail={"code": "source_identity_scope_denied"})
+    user = await current_user_by_id(body.user_id)
+    if user["org_id"] != body.org_id:
+        raise HTTPException(403, detail={"code": "source_identity_scope_denied"})
+    return {key: user[key] for key in
+            ("user_id", "role", "org_id", "project_ids", "force_password_change")}
 
 
 def _rest_headers(*, prefer: str = "") -> dict[str, str]:
