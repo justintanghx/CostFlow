@@ -165,8 +165,11 @@ class ReleaseReadmeTests(unittest.TestCase):
 
         def generate(args, **kwargs):
             events.append("generate")
-            self.assertEqual(args[-3:], ["--apply", "--expected-version", "2.4.9"])
-            self.assertEqual(kwargs["cwd"], self.root.resolve())
+            self.assertEqual(args[1:3], ["-m", "scripts.publish_release_readme"])
+            self.assertEqual(args[3:5], ["--checkout", str(self.root.resolve())])
+            self.assertEqual(args[-5:], ["--apply", "--expected-version", "2.4.9",
+                                        "--verification-receipt", str(Path("feed.json").resolve())])
+            self.assertEqual(kwargs["cwd"], Path(finalizer.__file__).resolve().parents[1])
             return subprocess.CompletedProcess(args, 0)
 
         with (
@@ -258,7 +261,7 @@ class ReleaseReadmeTests(unittest.TestCase):
         self.assertIn("2.4.9", path.read_text(encoding="utf-8"))
         self.assertEqual(self.git("status", "--porcelain"), "")
 
-    def test_full_package_remote_readback_checks_feed_hash(self):
+    def test_full_package_requires_trusted_evidence_without_automatic_download(self):
         body = b"synthetic package bytes"
         digest = hashlib.sha256(body).hexdigest()
         state = {
@@ -269,21 +272,19 @@ class ReleaseReadmeTests(unittest.TestCase):
                 "size": len(body),
             },
         }
-        url = f"{docs.CHANNEL}/{state['full_package']['name']}"
+        with patch.object(docs.urllib.request, "urlopen") as request:
+            with self.assertRaisesRegex(ValueError, "trusted verification receipt"):
+                docs.verify_full_package(state)
+            request.assert_not_called()
 
-        def response(content):
-            item = io.BytesIO(content)
-            item.status = 200
-            item.url = url
-            return item
-
-        with patch.object(docs.urllib.request, "urlopen", return_value=response(body)):
-            docs.verify_full_package(state)
-        with (
-            patch.object(docs.urllib.request, "urlopen", return_value=response(body[:-1] + b"X")),
-            self.assertRaisesRegex(ValueError, "SHA-256"),
-        ):
-            docs.verify_full_package(state)
+    def test_default_install_block_exposes_only_full_setup(self):
+        state = docs.state_from_feed(self.root, self.feed(), "2.4.9")
+        for language, text in zip(docs.READMES, docs.render(self.root, state).values(), strict=True):
+            block = docs.block_pattern("release").search(text).group()
+            self.assertEqual(block.count("CostFlow-Full-Setup-2.4.9.exe"), 1)
+            self.assertNotIn("Portable", block)
+            self.assertNotIn("CostFlow-win-Setup", block)
+            self.assertIn("in-app update" if language == "en" else "软件内的更新", block)
 
     def reviewed_merge(self):
         self.git("add", ".")

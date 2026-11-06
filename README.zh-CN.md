@@ -11,7 +11,9 @@
 <!-- release:start -->
 **桌面端已发布版本：[2.4.9](https://github.com/justintanghx/CostFlow/tree/v2.4.9) · Windows x64**
 
-[下载 Windows 安装程序](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.9.exe) · [源码标签](https://github.com/justintanghx/CostFlow/tree/v2.4.9)
+[下载 Windows 安装程序（Full Setup）](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.9.exe) · [源码标签](https://github.com/justintanghx/CostFlow/tree/v2.4.9)
+
+首次安装请使用上方 Full Setup；已安装用户请使用软件内的更新提示。
 <!-- release:end -->
 
 ## 将项目成本记录连在一起

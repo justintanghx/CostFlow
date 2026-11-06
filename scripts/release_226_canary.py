@@ -1,8 +1,8 @@
-"""Fail-closed Windows update canary for the CostFlow 2.4.6 release.
+"""Fail-closed Windows update canary for the CostFlow 2.4.20 release.
 
 The canary never reuses the user's installed CostFlow root.  Its concrete
 runner stages immutable inputs into a new repository-external directory and
-runs the 2.4.5 -> 2.4.6 Velopack transition inside Windows Sandbox.  The
+runs the 2.4.19 -> 2.4.20 Velopack transition inside Windows Sandbox.  The
 sandbox is the isolation boundary for shortcuts, registry entries, application
 data, processes, and the single-instance mutex.
 
@@ -46,10 +46,10 @@ APPLY_CONFIRMATION = f"RUN COSTFLOW {PREVIOUS_VERSION} TO {RELEASE_VERSION} WIND
 DEFAULT_SANDBOX_EXE = Path(r"C:\Windows\System32\WindowsSandbox.exe")
 DEFAULT_CA_CERTIFICATE = Path(r"C:\CostFlowSigningCerts\costflow_ca.cer")
 BASELINE_SETUP_NAME = f"CostFlow-win-Setup-{PREVIOUS_VERSION}.exe"
-BASELINE_SETUP_BYTES = 184104448
-BASELINE_SETUP_SHA256 = "93668959de068b78ea93143ae84fec8eecd05a8b8162fd7438e892dbbbd1d200"
-BASELINE_FULL_BYTES = 179634551
-BASELINE_FULL_SHA256 = "ab542df82b50007afa03dc59eeecf8ad8d6a41a8e127f3091574ab098c326048"
+BASELINE_SETUP_BYTES = 195241336
+BASELINE_SETUP_SHA256 = "975de3a8c21b97d49f48475208490995535a874e7ee84f283ce97b201256eb2a"
+BASELINE_FULL_BYTES = 190771436
+BASELINE_FULL_SHA256 = "6855a3bd2e01ac58489277ed0c7b58679921e76aae99614f3528a86549c8b2e1"
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _SAFE_PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.nupkg", re.IGNORECASE)
@@ -204,10 +204,10 @@ def build_canary_context(
         raise CanaryError("signed build path does not match the prepared manifest")
     feed_readback = _descriptor(Path(feed_readback_path))
     prepared_descriptor = _descriptor(prepared_path)
-    baseline = _validated_descriptor(prepared.get("baseline"), label="2.4.5 baseline")
+    baseline = _validated_descriptor(prepared.get("baseline"), label="2.4.19 baseline")
     baseline_setup = _baseline_setup_descriptor(baseline_setup_path)
     if baseline.get("label") != "baseline_full_nupkg":
-        raise CanaryError("prepared baseline is not the 2.4.5 Full package")
+        raise CanaryError("prepared baseline is not the 2.4.19 Full package")
 
     package_rows: dict[str, dict[str, Any]] = {}
     for raw in prepared.get("assets") or []:
@@ -288,9 +288,9 @@ def build_canary_context(
         "test_root": str(root),
         "execution_boundary": "windows-sandbox",
         "operator_steps": [
-            "In Windows Sandbox, sign in to the verified 2.4.5 CostFlow client.",
+            "In Windows Sandbox, sign in to the verified 2.4.19 CostFlow client.",
             "Use Check for updates and accept Download/Install, or accept the update prompt.",
-            "Allow the shipping updater to restart 2.4.6; sign in again if requested.",
+            "Allow the shipping updater to restart 2.4.20; sign in again if requested.",
             "Do not run Update.exe or copy packages manually; logs and exact bytes decide acceptance.",
         ],
         "remote_writes": False,
@@ -300,13 +300,13 @@ def build_canary_context(
 
 
 def _baseline_setup_descriptor(path: Path) -> dict[str, Any]:
-    """Bind the immutable published v2.4.5 installer, never a rebuilt setup."""
+    """Bind the immutable published v2.4.19 installer, never a rebuilt setup."""
 
     descriptor = _descriptor(Path(path))
     if (Path(descriptor["path"]).name != BASELINE_SETUP_NAME
             or descriptor["bytes"] != BASELINE_SETUP_BYTES
             or descriptor["sha256"] != BASELINE_SETUP_SHA256):
-        raise CanaryError("baseline Setup differs from the immutable v2.4.5 signed asset")
+        raise CanaryError("baseline Setup differs from the immutable v2.4.19 signed asset")
     return {**descriptor, "name": BASELINE_SETUP_NAME}
 
 
@@ -476,7 +476,7 @@ try {
   $result.context_sha256 = [string]$canaryInput.context_sha256
   $result.test_root = [string]$canaryInput.host_test_root
   $updater = Join-Path $inputRoot 'Update.exe'
-  $baseline = Join-Path $inputRoot 'CostFlow-2.4.5-full.nupkg'
+  $baseline = Join-Path $inputRoot 'CostFlow-2.4.19-full.nupkg'
   $baselineSetup = Join-Path $inputRoot ([string]$canaryInput.baseline_setup.name)
   Assert-Hash $updater $canaryInput.updater.sha256 'updater'
   Assert-Hash $baseline $canaryInput.baseline.sha256 'baseline'
@@ -529,8 +529,8 @@ try {
   $canaryObservations.baseline_native_updater = Save-ClientLog $installedUpdater 'baseline.native-updater.exe'
   Assert-Hash $installedUpdater $canaryInput.updater.sha256 'installed updater'
   $failedStep = 'baseline_package_hash'
-  $seededBaseline = Join-Path $packageDir 'CostFlow-2.4.5-full.nupkg'
-  Assert-Hash $seededBaseline $canaryInput.baseline.sha256 'seeded 2.4.5 package'
+  $seededBaseline = Join-Path $packageDir 'CostFlow-2.4.19-full.nupkg'
+  Assert-Hash $seededBaseline $canaryInput.baseline.sha256 'seeded 2.4.19 package'
   $failedStep = 'baseline_exe_hash'
   $appExe = Join-Path $installRoot 'current\CostFlow.exe'
   Assert-Hash $appExe $canaryInput.expected_baseline_image.sha256 'baseline signed executable'
@@ -596,7 +596,7 @@ try {
     if ($ids.Count -gt 0) { $baselineHwnd = [CostFlowCanaryWindowProbe]::FindMainWindow([int[]]$ids) }
     Start-Sleep -Milliseconds 200
   }
-  if ($baselineHwnd -eq 0) { throw 'attended 2.4.5 login/main GUI timed out' }
+  if ($baselineHwnd -eq 0) { throw 'attended 2.4.19 login/main GUI timed out' }
   $baselinePid = [CostFlowCanaryWindowProbe]::ProcessId($baselineHwnd)
   $baselineProcess = Get-Process -Id $baselinePid -ErrorAction Stop
   $failedStep = 'attended_shipping_update'
@@ -794,7 +794,7 @@ def stage_windows_sandbox(context: Mapping[str, Any]) -> dict[str, Path]:
     baseline_source = Path(str(_mapping(context["baseline"], field="baseline")["path"]))
     baseline_setup_source = Path(str(_mapping(context["baseline_setup"], field="baseline Setup")["path"]))
     shutil.copyfile(updater_source, input_dir / "Update.exe")
-    shutil.copyfile(baseline_source, input_dir / "CostFlow-2.4.5-full.nupkg")
+    shutil.copyfile(baseline_source, input_dir / "CostFlow-2.4.19-full.nupkg")
     shutil.copyfile(baseline_setup_source, input_dir / BASELINE_SETUP_NAME)
     ca_raw = context.get("ca_certificate")
     if ca_raw is not None:
@@ -844,7 +844,7 @@ def stage_windows_sandbox(context: Mapping[str, Any]) -> dict[str, Path]:
     script_path = input_dir / "run-canary.ps1"
     script_path.write_text(_SANDBOX_POWERSHELL, encoding="utf-8", newline="\n")
 
-    config_name = "CostFlow-2.4.5-baseline-rehearsal.wsb" if context.get("baseline_only") else "CostFlow-2.4.6-canary.wsb"
+    config_name = "CostFlow-2.4.19-baseline-rehearsal.wsb" if context.get("baseline_only") else "CostFlow-2.4.20-canary.wsb"
     config_path = root / config_name
     networking = "Disable" if context.get("baseline_only") else "Enable"
     config = f"""<Configuration>
@@ -882,13 +882,13 @@ def stage_baseline_install_rehearsal(
     *, test_root: Path, baseline_setup_path: Path, baseline_path: Path,
     updater_path: Path, ca_certificate_path: Path,
 ) -> dict[str, Path]:
-    """Stage (never launch) the same genuine 2.4.5 installation, with no network."""
+    """Stage (never launch) the same genuine 2.4.19 installation, with no network."""
 
     root = _validate_test_root(test_root)
     setup = _baseline_setup_descriptor(baseline_setup_path)
     baseline = _descriptor(Path(baseline_path))
     if baseline["sha256"] != BASELINE_FULL_SHA256 or baseline["bytes"] != BASELINE_FULL_BYTES:
-        raise CanaryError("baseline rehearsal package differs from the immutable 2.4.5 Full")
+        raise CanaryError("baseline rehearsal package differs from the immutable 2.4.19 Full")
     updater = _descriptor(Path(updater_path))
     updater_source = Path(updater["path"])
     source_is_live_install = (
@@ -1071,7 +1071,7 @@ def _validate_shipping_update(
             or setup.get("sha256") != BASELINE_SETUP_SHA256
             or setup.get("source_sha256_after") != BASELINE_SETUP_SHA256
             or setup.get("authenticode_status") != "Valid"):
-        raise CanaryError("shipping client baseline Setup is not the immutable signed v2.4.5 asset")
+        raise CanaryError("shipping client baseline Setup is not the immutable signed v2.4.19 asset")
     _require_hex(setup.get("signer_thumbprint"), 40, field="baseline Setup signer")
     witness = _mapping(evidence.get("shipping_update"), field="shipping client update")
     if (
@@ -1089,7 +1089,7 @@ def _validate_shipping_update(
             for field in ("bytes", "sha256")
         )
     ):
-        raise CanaryError("shipping client baseline image does not match the signed 2.4.5 package")
+        raise CanaryError("shipping client baseline image does not match the signed 2.4.19 package")
     _require_hex(baseline.get("signer_thumbprint"), 40, field="baseline image signer")
     baseline_pid = witness.get("baseline_pid")
     candidate_pid = witness.get("candidate_pid")
@@ -1289,7 +1289,7 @@ def _validate_runner_evidence(
     if evidence.get("test_root") != context["test_root"] or evidence.get("isolated_root") is not True:
         raise CanaryError("canary runner did not use the isolated test root")
     if evidence.get("baseline_installed_version") != PREVIOUS_VERSION:
-        raise CanaryError("canary baseline was not installed as 2.4.5")
+        raise CanaryError("canary baseline was not installed as 2.4.19")
     if evidence.get("feed_sha256") != context["feed"]["sha256"]:
         raise CanaryError("canary production feed hash drifted")
     if evidence.get("cache_bypassed") is not True:
@@ -1313,7 +1313,7 @@ def _validate_runner_evidence(
     if evidence.get("update_applied") is not True:
         raise CanaryError("Velopack update was not applied")
     if evidence.get("installed_release_version") != RELEASE_VERSION:
-        raise CanaryError("installed release version is not 2.4.6")
+        raise CanaryError("installed release version is not 2.4.20")
 
     image = _mapping(evidence.get("installed_image"), field="installed image")
     if image.get("authenticode_status") != "Valid":
@@ -1376,7 +1376,7 @@ def run_canary(
     runner: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     timeout_seconds: int = 1200,
 ) -> dict[str, Any]:
-    """Plan or execute one exact 2.4.5 -> 2.4.6 Windows update canary."""
+    """Plan or execute one exact 2.4.19 -> 2.4.20 Windows update canary."""
 
     if output_path is not None and Path(output_path).resolve().exists():
         raise CanaryError(f"output already exists: {Path(output_path).resolve()}")

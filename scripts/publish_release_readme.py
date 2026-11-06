@@ -259,7 +259,7 @@ def draft_pr(root: Path, version: str, commit: str) -> str:
     return url
 
 
-def publish(root: Path, version: str, *, apply: bool, review_commit: str | None = None, review_resolution: Path | None = None) -> str:
+def publish(root: Path, version: str, *, apply: bool, review_commit: str | None = None, review_resolution: Path | None = None, verification_receipt: Path | None = None) -> str:
     readme.version_key(version)
     if (review_commit is None) != (review_resolution is None):
         raise ValueError("--review-commit and --review-resolution must be supplied together")
@@ -297,9 +297,11 @@ def publish(root: Path, version: str, *, apply: bool, review_commit: str | None 
                 return "already_published" if apply else "dry_run:already_published"
     editorial = [] if review_commit is not None else stage_tagged_editorial(root, version, apply=apply)
     if not apply:
-        print(f"DRY RUN: official {version} matches feed/tag; reviewed files: {', '.join(editorial) or 'unchanged'}; full-package SHA-256 readback and publication pending")
+        print(f"DRY RUN: official {version} matches feed/tag; reviewed files: {', '.join(editorial) or 'unchanged'}; trusted package evidence/HEAD verification and publication pending")
         return "dry_run"
-    readme.verify_full_package(state)
+    package_verification = readme.verify_full_package(state, verification_receipt=verification_receipt)
+    if isinstance(package_verification, dict):
+        print(json.dumps({"package_verification": package_verification["verification"]}, sort_keys=True))
     state = readme.state_from_feed(root, feed, version)
     if remote_ref(root, "refs/heads/main") != git(root, "rev-parse", "HEAD").stdout.strip():
         raise ValueError("main changed during release readback; retry from fresh main")
@@ -343,13 +345,17 @@ def publish(root: Path, version: str, *, apply: bool, review_commit: str | None 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-version", required=True)
+    parser.add_argument("--checkout", type=Path, default=ROOT,
+                        help="separate documentation worktree; execute tools from this reviewed operator")
     parser.add_argument("--apply", action="store_true", help="commit and publish after all readbacks")
     parser.add_argument("--review-commit", help="exact coordinator-reviewed 2.4.16 merge; signed tag remains the product source")
     parser.add_argument("--review-resolution", type=Path, help="coordinator-approved resolution binding every merge blob")
+    parser.add_argument("--verification-receipt", type=Path, help="trusted COS object/promotion receipt; required for new publication, never downloads a package")
     args = parser.parse_args(argv)
     try:
-        result = publish(ROOT, args.expected_version, apply=args.apply,
-                         review_commit=args.review_commit, review_resolution=args.review_resolution)
+        result = publish(args.checkout.resolve(), args.expected_version, apply=args.apply,
+                         review_commit=args.review_commit, review_resolution=args.review_resolution,
+                         verification_receipt=args.verification_receipt)
         print(json.dumps({"version": args.expected_version, "result": result}))
         return 0
     except (ValueError, OSError, KeyError, TypeError) as exc:

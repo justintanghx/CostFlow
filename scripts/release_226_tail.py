@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed, 2.4.6-only release-tail adapter for CostFlow.
+"""Fail-closed, 2.4.20-only release-tail adapter for CostFlow.
 
 The module deliberately separates immutable local preparation from external
 effects.  Object-store writes are possible only through an injected adapter,
@@ -400,7 +400,7 @@ def _validate_signed_build(
         previous_full["bytes"] != baseline["bytes"]
         or previous_full["sha256"] != baseline["sha256"]
     ):
-        raise ValueError("signed build 2.4.5 baseline bytes do not match the previous feed")
+        raise ValueError("signed build 2.4.19 baseline bytes do not match the previous feed")
 
     current_raw, current_rows = _load_feed_rows(
         Path(by_label["feed"]["path"]), label="signed build release feed"
@@ -411,7 +411,7 @@ def _validate_signed_build(
         (RELEASE_VERSION, "Full"),
         (RELEASE_VERSION, "Delta"),
     ]:
-        raise ValueError("signed build release feed must begin with the 2.4.6 Full and Delta")
+        raise ValueError("signed build release feed must begin with the 2.4.20 Full and Delta")
     _require_feed_matches_local(
         _single_feed_row(
             current_rows,
@@ -521,7 +521,7 @@ def _validate_feed_baseline(
     if payload.get("release_version") != RELEASE_VERSION:
         raise ValueError(f"feed baseline release_version must equal {RELEASE_VERSION}")
     if payload.get("previous_release_version") != PREVIOUS_VERSION:
-        raise ValueError("feed baseline previous release must equal 2.4.5")
+        raise ValueError("feed baseline previous release must equal 2.4.19")
     if _normalize_binding(payload.get("binding"), label="feed baseline") != dict(binding):
         raise ValueError("feed baseline release binding mismatch")
     if (
@@ -572,7 +572,14 @@ def _validate_feed_baseline(
         or baseline_remote.get("cache_bypassed") is not True
         or not str(baseline_remote.get("verified_at") or "").strip()
     ):
-        raise ValueError("feed baseline 2.4.5 full-package identity is incomplete or drifted")
+        raise ValueError("feed baseline 2.4.19 full-package identity is incomplete or drifted")
+    if "verification" in baseline_remote:
+        proof = _remote_descriptor(baseline_remote, label="baseline verification")["verification"]
+        identity = _require_mapping(proof.get("object"), field="baseline object verification")
+        if (identity.get("remote_key") != expected_baseline_key
+                or identity.get("release_version") != PREVIOUS_VERSION
+                or any(identity.get(field) != destination[field] for field in ("bucket", "region", "environment"))):
+            raise ValueError("feed baseline object verification identity differs")
     return {
         **_file_descriptor(resolved),
         "schema": FEED_BASELINE_SCHEMA,
@@ -599,6 +606,7 @@ def _validate_feed_baseline(
             ),
             "cache_bypassed": True,
             "verified_at": str(baseline_remote["verified_at"]),
+            **({"verification": dict(baseline_remote["verification"])} if "verification" in baseline_remote else {}),
         },
     }
 
@@ -757,6 +765,24 @@ def _remote_descriptor(value: object, *, label: str) -> dict[str, Any]:
         result["public_url_origin"] = str(raw.get("public_url_origin") or "").rstrip("/")
     if "cache_control" in raw:
         result["cache_control"] = str(raw.get("cache_control") or "").strip()
+    if "verification" in raw:
+        proof = dict(_require_mapping(raw["verification"], field=f"{label}.verification"))
+        full = proof.get("method") in {"public_full_body_sha256", "provider_full_body_sha256"}
+        if (proof.get("method") not in {
+            "public_full_body_sha256", "provider_full_body_sha256", "local_sha256_cos_crc64",
+            "upload_crc64_local_sha256", "trusted_receipt_head",
+        } or proof.get("remote_full_body_sha256_verified") is not full
+                or proof.get("body_bytes_downloaded") != (size if full else 0)):
+            raise ValueError(f"{label}.verification evidence type is invalid")
+        if not full:
+            identity = _require_mapping(proof.get("object"), field=f"{label}.verification.object")
+            crc = str(identity.get("crc64ecma") or "")
+            if (identity.get("bytes") != size or not str(identity.get("etag") or "")
+                    or not str(identity.get("last_modified") or "")
+                    or not crc.isdecimal() or not 0 <= int(crc) < 2**64
+                    or proof.get("sha256_source") not in {"local_file", "trusted_receipt"}):
+                raise ValueError(f"{label}.verification object evidence is invalid")
+        result["verification"] = proof
     return result
 
 
@@ -834,6 +860,9 @@ def promote_assets(
     if apply and confirmation != APPLY_CONFIRMATION:
         raise ValueError(f"promotion apply requires exact confirmation: {APPLY_CONFIRMATION}")
     by_name = {str(item["name"]): dict(item) for item in prepared["assets"]}
+    bind_assets = getattr(object_store, "bind_local_assets", None)
+    if callable(bind_assets):
+        bind_assets(list(by_name.values()), prefix=effective_prefix, release_version=RELEASE_VERSION)
     actions: list[dict[str, Any]] = []
     for name in prepared["upload_order"]:
         item = by_name[name]
@@ -955,6 +984,7 @@ def promote_assets(
                 "public_url_origin": observed["public_url_origin"],
                 "cache_control": observed["cache_control"],
                 "verified_at": observed["verified_at"],
+                **({"verification": observed["verification"]} if "verification" in observed else {}),
             }
         )
     if write_order and write_order[-1] != actions[-1]["remote_key"]:
@@ -987,6 +1017,7 @@ def promote_assets(
             "cache_control": feed["cache_control"],
             "download_ready": True,
             "verified_at": feed["verified_at"],
+            **({"verification": feed["verification"]} if "verification" in feed else {}),
         },
         "asset_readbacks": readbacks,
     }
@@ -1022,6 +1053,14 @@ def restore_previous_feed(
     prior = dict(prepared["signed_build"]["previous_feed"])
     candidate_feed = dict(prepared["feed"])
     baseline = dict(prepared["evidence"]["feed_baseline"]["baseline_full_nupkg"])
+    bind_baseline = getattr(object_store, "bind_local_asset", None)
+    if callable(bind_baseline):
+        local_baseline = prepared["baseline"]
+        bind_baseline(
+            baseline["remote_key"], path=Path(local_baseline["path"]),
+            sha256=local_baseline["sha256"], size=local_baseline["bytes"],
+            release_version=PREVIOUS_VERSION,
+        )
     feed_key = _remote_key(effective_prefix, FEED_NAME)
     lock_key = _remote_key(effective_prefix, PROMOTION_LOCK_NAME)
     prepared_descriptor = _file_descriptor(prepared_path)
@@ -1166,6 +1205,16 @@ def _validate_feed_readback(
             raise ValueError(f"feed readback public origin mismatch: {name}")
         if not _readback_cache_is_safe(name=name, value=row.get("cache_control")):
             raise ValueError(f"feed readback cache policy is unsafe: {name}")
+        if "verification" in row:
+            proof = _remote_descriptor(row, label=f"asset verification {name}")["verification"]
+            if name != FEED_NAME:
+                identity = _require_mapping(proof.get("object"), field="asset object verification")
+                if (identity.get("remote_key") != row["remote_key"]
+                        or identity.get("release_version") != RELEASE_VERSION
+                        or any(identity.get(field) != destination[field] for field in ("bucket", "region", "environment"))):
+                    raise ValueError(f"feed readback object verification differs: {name}")
+            elif proof.get("remote_full_body_sha256_verified") is not True:
+                raise ValueError("feed must retain its full content verification")
     feed = _require_mapping(payload.get("feed_readback"), field="feed_readback")
     expected_feed = prepared["feed"]
     if (

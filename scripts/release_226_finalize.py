@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recoverable, fail-closed Git/GitHub finalization for CostFlow 2.4.6.
+"""Recoverable, fail-closed Git/GitHub finalization for CostFlow 2.4.20.
 
 The finalizer accepts only the immutable release-tail receipts, finishes the
 fast-forward main/tag/GitHub steps without force or clobber, and independently
@@ -835,8 +835,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.readme_checkout = args.readme_checkout.resolve()
             if args.readme_checkout == args.checkout.resolve():
                 raise ValueError("README worktree must be separate from the frozen source checkout")
-            if not (args.readme_checkout / "scripts" / "publish_release_readme.py").is_file():
-                raise ValueError("README worktree must contain the release documentation publisher")
+            if not Path(__file__).with_name("publish_release_readme.py").is_file():
+                raise ValueError("reviewed release operator must contain the documentation publisher")
             # Review before any external effect; generation waits for the real
             # feed/tag readbacks below. Never manufacture published features.
             try:
@@ -863,10 +863,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         readme_result = subprocess.run(
             [
                 os.sys.executable,
-                str(args.readme_checkout / "scripts" / "publish_release_readme.py"),
+                "-m", "scripts.publish_release_readme",
+                "--checkout", str(args.readme_checkout),
                 "--apply", "--expected-version", RELEASE_VERSION,
+                "--verification-receipt", str(args.feed_readback.resolve()),
             ],
-            cwd=args.readme_checkout,
+            cwd=Path(__file__).resolve().parents[1],
             check=False,
         )
         if readme_result.returncode:

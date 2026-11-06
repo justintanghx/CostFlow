@@ -13,6 +13,7 @@ import json
 import re
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -158,13 +159,44 @@ def state_from_feed(root: Path, feed: dict, expected: str) -> dict:
     return state
 
 
+def _open_official(request):
+    # Reuse the operator's HTTPS/no-redirect transport. urllib's default
+    # redirect handler can consume an unbounded redirect body before our limit.
+    try:
+        from scripts.release_226_cos import _default_public_opener
+    except ImportError:
+        from release_226_cos import _default_public_opener
+    try:
+        return _default_public_opener()(request)
+    except Exception as exc:
+        close = getattr(exc, "close", None)
+        if callable(close):
+            close()
+        raise ValueError("official channel request failed; no redirect or download fallback") from None
+
+
 def read_official_feed() -> dict:
     request = urllib.request.Request(FEED_URL, headers={"Cache-Control": "no-cache"})
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with _open_official(request) as response:
         if response.url != FEED_URL:
             raise ValueError("unexpected official feed redirect")
-        data = response.read(2 * 1024 * 1024 + 1)
-    if len(data) > 2 * 1024 * 1024:
+        limit = 2 * 1024 * 1024
+        declared = response.headers.get("Content-Length")
+        if declared is not None:
+            try:
+                length = int(declared)
+            except (TypeError, ValueError):
+                raise ValueError("official feed has an invalid Content-Length") from None
+            if length < 0 or length > limit:
+                raise ValueError("official feed exceeds the documentation read limit")
+        data = bytearray()
+        while chunk := response.read(min(65536, limit - len(data) + 1)):
+            data.extend(chunk)
+            if len(data) > limit:
+                raise ValueError("official feed exceeds the documentation read limit")
+        if declared is not None and len(data) != length:
+            raise ValueError("official feed length differs from Content-Length")
+    if len(data) > limit:
         raise ValueError("official feed exceeds the documentation read limit")
     return json.loads(data)
 
@@ -172,13 +204,13 @@ def read_official_feed() -> dict:
 def verify_installer(version: str) -> None:
     url = f"{CHANNEL}/CostFlow-Full-Setup-{version}.exe"
     request = urllib.request.Request(url, method="HEAD")
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with _open_official(request) as response:
         if response.status != 200 or response.url != url or int(response.headers.get("Content-Length", "0")) <= 0:
             raise ValueError("official Full Setup is unavailable")
 
 
-def verify_full_package(state: dict) -> None:
-    """Read back the published package bytes against the feed's SHA-256/size."""
+def verify_full_package(state: dict, *, verification_receipt: Path | None = None, public_opener=None) -> dict:
+    """Reuse trusted package evidence plus a fresh public HEAD, never a body GET."""
     asset = state["full_package"]
     name = asset["name"]
     expected_hash = asset["sha256"]
@@ -188,19 +220,27 @@ def verify_full_package(state: dict) -> None:
         or not name.startswith(f"CostFlow-{state['version']}-{expected_hash[:12]}")
     ):
         raise ValueError("full package filename does not bind its feed SHA-256")
-    url = f"{CHANNEL}/{name}"
-    digest = hashlib.sha256()
-    size = 0
-    with urllib.request.urlopen(url, timeout=60) as response:
-        if response.status != 200 or response.url != url:
-            raise ValueError("published full package readback failed")
-        while chunk := response.read(1024 * 1024):
-            size += len(chunk)
-            if size > asset["size"]:
-                raise ValueError("published full package exceeds feed size")
-            digest.update(chunk)
-    if size != asset["size"] or digest.hexdigest() != expected_hash:
-        raise ValueError("published full package size or SHA-256 differs from feed")
+    if verification_receipt is None:
+        raise ValueError("published full package requires an explicit trusted verification receipt; no automatic download")
+    try:
+        from scripts import release_226_cos as cos
+    except ImportError:  # Direct script execution.
+        import release_226_cos as cos
+    channel = urllib.parse.urlsplit(CHANNEL)
+    host = re.fullmatch(r"([a-z0-9-]+)\.cos\.([a-z0-9-]+)\.myqcloud\.com", channel.netloc)
+    if channel.scheme != "https" or host is None:
+        raise ValueError("published full package channel identity is invalid")
+    store = cos.TencentCosObjectStore(
+        None, host[1], region=host[2], environment="production", public_opener=public_opener,
+    )
+    try:
+        store.load_verification_receipt(verification_receipt)
+        result = store.recheck_public_receipt(channel.path.strip("/") + "/" + name)
+    except cos.CosObjectStoreError as exc:
+        raise ValueError(f"published full package verification stopped: {exc}") from None
+    if result["bytes"] != asset["size"] or result["sha256"] != expected_hash:
+        raise ValueError("published full package evidence differs from feed SHA-256/size")
+    return result
 
 
 def render(root: Path, state: dict, *, review_body: bool = True) -> dict[str, str]:
@@ -212,11 +252,11 @@ def render(root: Path, state: dict, *, review_body: bool = True) -> dict[str, st
     output = {}
     for language, path in READMES.items():
         if language == "en":
-            release = f"**Published desktop release: [{version}]({tag}) · Windows x64**\n\n[Download Windows installer]({installer}) · [Source tag]({tag})"
+            release = f"**Published desktop release: [{version}]({tag}) · Windows x64**\n\n[Download Windows installer (Full Setup)]({installer}) · [Source tag]({tag})\n\nFor a new installation, use Full Setup above. For an existing installation, use the in-app update prompt."
             heading = f"**Available in {version}**"
             source = "Published source"
         else:
-            release = f"**桌面端已发布版本：[{version}]({tag}) · Windows x64**\n\n[下载 Windows 安装程序]({installer}) · [源码标签]({tag})"
+            release = f"**桌面端已发布版本：[{version}]({tag}) · Windows x64**\n\n[下载 Windows 安装程序（Full Setup）]({installer}) · [源码标签]({tag})\n\n首次安装请使用上方 Full Setup；已安装用户请使用软件内的更新提示。"
             heading = f"**{version} 已发布能力**"
             source = "已发布源码"
         highlights = heading + "\n\n" + "\n".join(f"- {item}" for item in review["highlights"][language])
