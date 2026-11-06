@@ -72,7 +72,24 @@ class _FakeCursor:
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         normalized = " ".join(sql.split())
         self.connection.database.queries.append((normalized, params))
-        if "lifecycle:insert_preview" in sql:
+        if "lifecycle:validation_guard" in sql:
+            lock = self.connection.database.locks[str(params[0])]
+            acquired = not lock.locked()
+            if acquired:
+                await lock.acquire()
+                self.connection.held_locks.append(lock)
+            self.result = {"acquired": acquired}
+        elif "lifecycle:retain_validation_input" in sql:
+            payload, run_id, org_id, user_id, digest, size, _same_payload = params
+            row = self._owned_row(str(run_id), org_id=str(org_id), user_id=str(user_id))
+            if (row is not None and row["status"] == "validating"
+                    and row["file_hash"] == digest and row["file_bytes"] == size
+                    and (not row["upload_payload"] or row["upload_payload"] == payload)):
+                row["upload_payload"] = bytes(payload)
+                self.result = dict(row)
+            else:
+                self.result = None
+        elif "lifecycle:insert_preview" in sql:
             self._insert_preview(params)
         elif "lifecycle:reserve_preview" in sql:
             self._reserve_preview(params)

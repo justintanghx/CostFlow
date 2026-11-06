@@ -352,12 +352,21 @@ def test_apply_rejects_changed_or_duplicate_project_before_any_write(monkeypatch
     from business_api.models import UserContext
 
     async def resolve(_cur, _hint):
-        return "p0" if same_project else "different-project"
+        pytest.fail("explicit selected IDs must never use name/number resolution")
 
     monkeypatch.setattr("business_api.file_imports._resolve_project_id", resolve)
 
-    async def execute(*_args, **_kwargs):
-        pytest.fail("scope rejection must occur before any business write")
+    queries = []
+
+    async def execute(query, params):
+        # The deployed exact-ID correction checks active membership before
+        # rejecting a missing ID or duplicate version. Permit only that read.
+        assert "where org_id=%s and project_id=%s and coalesce(is_deleted,0)=0" in query
+        assert params == ("local", "p0")
+        queries.append(query)
+
+    async def fetchall():
+        return [{"project_id": "p0"}] if same_project else []
 
     row = {"project_hint": "p0", "validated_summary_row": 1}
     rows = [row, dict(row)] if same_project else [row]
@@ -365,7 +374,7 @@ def test_apply_rejects_changed_or_duplicate_project_before_any_write(monkeypatch
     async def run():
         with pytest.raises(ValueError, match="duplicate_project_versions|identity_changed"):
             await _apply_project_budget(
-                SimpleNamespace(execute=execute),
+                SimpleNamespace(execute=execute, fetchall=fetchall),
                 rows,
                 user=UserContext(user_id="owner", org_id="local", role="super_admin"),
             )
@@ -376,3 +385,41 @@ def test_apply_rejects_changed_or_duplicate_project_before_any_write(monkeypatch
         )
     else:
         asyncio.run(run())
+    assert len(queries) == (2 if same_project else 1)
+
+
+def test_selected_project_is_rechecked_after_lock_before_budget_write(monkeypatch):
+    from types import SimpleNamespace
+
+    from business_api.file_imports import _apply_project_budget
+    from business_api.models import UserContext
+
+    async def legacy_resolve(*_args):
+        pytest.fail("a decoy name or number must not replace an explicit project ID")
+
+    monkeypatch.setattr("business_api.file_imports._resolve_project_id", legacy_resolve)
+    queries = []
+
+    async def execute(query, params):
+        assert query.startswith("select project_id from cloud_project_master")
+        assert "insert " not in query.lower() and "update " not in query.lower()
+        queries.append((query, params))
+
+    async def fetchall():
+        # Active initially and while locking, then deleted/rebound before write.
+        return [{"project_id": "p0"}] if len(queries) < 3 else []
+
+    async def run():
+        with pytest.raises(ValueError, match="budget_selected_project_identity_changed"):
+            await _apply_project_budget(
+                SimpleNamespace(execute=execute, fetchall=fetchall),
+                [{"project_hint": "p0", "validated_summary_row": 1}],
+                user=UserContext(user_id="owner", org_id="local", role="super_admin"),
+            )
+
+    if sys.platform == "win32":
+        asyncio.run(run(), loop_factory=lambda: asyncio.SelectorEventLoop(selectors.SelectSelector()))
+    else:
+        asyncio.run(run())
+    assert len(queries) == 3
+    assert "for update" in queries[1][0]

@@ -288,6 +288,8 @@ class SecureImportService:
         if existing is None:
             raise KeyError(request.idempotency_key)
         status = str(existing.get("status") or "")
+        if status == "validating" and request.import_type == "project_budget":
+            return await self._resume_budget_validation(user=user, request=request, existing=existing)
         if status in {"validating", "failed", "cancelled", "succeeded"}:
             return {
                 "run_id": str(existing["run_id"]),
@@ -635,9 +637,16 @@ class SecureImportService:
         if request.column_mapping is not None:
             from costflow.services.supplier_import_mapping import validate_supplier_mapping
 
-            if request.import_type != "vendor_master":
+            if request.import_type == "project_budget":
+                from costflow.services.budget_workbook_reader import validate_budget_selection
+
+                selected = validate_budget_selection(request.column_mapping)
+                if {r["project_id"] for r in selected} != set(request.project_ids):
+                    raise ImportAuthorizationError("budget_selection_project_scope_mismatch")
+            elif request.import_type != "vendor_master":
                 raise ValueError("column_mapping_only_supported_for_suppliers")
-            validate_supplier_mapping(request.column_mapping)
+            else:
+                validate_supplier_mapping(request.column_mapping)
         validate_source_import_contract(
             import_type=request.import_type,
             import_mode=request.import_mode,
@@ -716,7 +725,8 @@ class SecureImportService:
             if str(exc) == "idempotency key was already used for different preview input":
                 raise ImportConflictError(str(exc)) from exc
             raise
-        if not reserved.pop("_created", False):
+        if (not reserved.pop("_created", False)
+                and not (request.import_type == "project_budget" and reserved.get("status") == "validating")):
             status = str(reserved.get("status") or "")
             if status == "succeeded" and reserved["result"] is not None:
                 return {"run_id": reserved["run_id"], "status": status, **dict(reserved["result"])}
@@ -726,6 +736,82 @@ class SecureImportService:
                 "report": dict(reserved.get("preview_report") or {}),
                 "error": str(reserved.get("error") or ""),
             }
+        if request.import_type == "project_budget":
+            return await self._preview_budget_validation(
+                user=user, request=request, reserved=reserved, payload=payload, staged=staged)
+        return await self._validate_reserved_preview(
+            user=user, request=request, reserved=reserved, payload=payload, staged=staged)
+
+    async def _resume_budget_validation(self, *, user, request, existing):
+        async with self._durable_lifecycle.validation_guard(
+            run_id=str(existing["run_id"]), org_id=request.org_id, user_id=user.user_id,
+        ) as cursor:
+            if cursor is None:
+                return {"run_id": str(existing["run_id"]), "status": "validating"}
+            current = await self._durable_lifecycle.load(
+                str(existing["run_id"]), org_id=request.org_id, user_id=user.user_id,
+                validation_cursor=cursor,
+            )
+            if current["status"] != "validating":
+                return await self.resume_preview(user=user, request=request)
+            self._check_budget_validation_state(current)
+            payload = bytes(current.get("upload_payload") or b"")
+            if not payload:
+                return {"run_id": str(current["run_id"]), "status": "validating",
+                        "recovery": "file_required", "file_hash": current["file_hash"],
+                        "file_bytes": int(current["file_bytes"])}
+            self._check_budget_validation_input(current, payload)
+            original = _request_from_durable(current)
+            with tempfile.TemporaryDirectory(prefix="costflow_budget_recovery_") as directory:
+                staged = os.path.join(directory, "upload" + os.path.splitext(original.filename)[1])
+                with open(staged, "wb") as target:
+                    target.write(payload)
+                return await self._validate_reserved_preview(
+                    user=user, request=original, reserved=current, payload=payload,
+                    staged=staged, validation_cursor=cursor,
+                )
+
+    async def _preview_budget_validation(self, *, user, request, reserved, payload, staged):
+        async with self._durable_lifecycle.validation_guard(
+            run_id=str(reserved["run_id"]), org_id=request.org_id, user_id=user.user_id,
+        ) as cursor:
+            if cursor is None:
+                return {"run_id": str(reserved["run_id"]), "status": "validating"}
+            current = await self._durable_lifecycle.load(
+                str(reserved["run_id"]), org_id=request.org_id, user_id=user.user_id,
+                validation_cursor=cursor,
+            )
+            if current["status"] != "validating":
+                return await self.resume_preview(user=user, request=request)
+            self._check_budget_validation_state(current)
+            self._check_budget_validation_input(current, payload)
+            current = await self._durable_lifecycle.retain_validation_input(
+                run_id=str(current["run_id"]), org_id=request.org_id, user_id=user.user_id,
+                upload_payload=payload, validation_cursor=cursor,
+            )
+            if current["status"] != "validating":
+                return {"run_id": str(current["run_id"]), "status": current["status"]}
+            return await self._validate_reserved_preview(
+                user=user, request=_request_from_durable(current), reserved=current,
+                payload=payload, staged=staged, validation_cursor=cursor,
+            )
+
+    @staticmethod
+    def _check_budget_validation_state(row):
+        if (row.get("confirmed_at") is not None or int(row.get("apply_attempt_count") or 0) != 0
+                or row.get("result")):
+            raise ImportConflictError("budget apply outcome is uncertain; validation cannot restart")
+
+    @staticmethod
+    def _check_budget_validation_input(row, payload):
+        if (len(payload) != int(row["file_bytes"])
+                or not secrets.compare_digest(hashlib.sha256(payload).hexdigest(), str(row["file_hash"]))):
+            raise ImportConflictError("original budget file is required; preview input changed")
+
+    async def _validate_reserved_preview(
+        self, *, user, request, reserved, payload, staged, validation_cursor=None,
+    ):
+        request_metadata = dict((reserved.get("preview_metadata") or {}).get("request") or asdict(request))
         try:
             parsed = await asyncio.to_thread(
                 parse_import_path,
@@ -758,6 +844,7 @@ class SecureImportService:
                 },
                 upload_payload=payload,
                 parsed_state=asdict(parsed),
+                **({"validation_cursor": validation_cursor} if validation_cursor is not None else {}),
             )
         except Exception as exc:
             await self._durable_lifecycle.fail_reserved_preview(
@@ -765,6 +852,7 @@ class SecureImportService:
                 org_id=request.org_id,
                 user_id=user.user_id,
                 error=sanitize_exception_message(exc),
+                **({"validation_cursor": validation_cursor} if validation_cursor is not None else {}),
             )
             raise
         if str(persisted.get("status") or "") == "cancelled":
@@ -794,7 +882,12 @@ class SecureImportService:
                 await validator(parsed.rows)
         suffix = os.path.splitext(request.filename)[1].casefold()
         if suffix in {".xlsx", ".xlsm", ".zip"}:
-            report = await asyncio.to_thread(inspect_archive, payload)
+            archive_options = {}
+            if request.import_type == "project_budget":
+                from costflow.services.budget_workbook_reader import BUDGET_ARCHIVE_LIMITS
+
+                archive_options["limits"] = BUDGET_ARCHIVE_LIMITS
+            report = await asyncio.to_thread(inspect_archive, payload, **archive_options)
         else:
             report = {
                 "sha256": hashlib.sha256(payload).hexdigest(),
@@ -814,6 +907,10 @@ class SecureImportService:
         )
         if request.column_mapping is not None:
             report["column_mapping"] = request.column_mapping
+        if request.import_type == "project_budget":
+            from costflow.services.budget_workbook_reader import selected_budget_report
+
+            report["budget"] = selected_budget_report(parsed.rows)
         if request.form_key:
             report["form_key"] = request.form_key
             report["snapshot_mode"] = request.snapshot_mode

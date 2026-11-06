@@ -10,6 +10,7 @@ import time
 import uuid
 import zipfile
 from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any
@@ -196,6 +197,67 @@ class PostgresImportLifecycleStore:
         confirmed_at,
         cancelled_at
     """
+
+    @asynccontextmanager
+    async def validation_guard(self, *, run_id: str, org_id: str, user_id: str):
+        """One live validator owns this preview; process exit releases ownership.
+
+        Use a dedicated autocommit connection, not a pooled session or a row
+        lock. Cancellation remains available, and completion uses this same
+        connection so a disconnected validator cannot publish after losing it.
+        """
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
+
+        conn = (await self._connect(self.dsn) if self._connect is not None else
+                await AsyncConnection.connect(
+                    self.dsn, autocommit=True, row_factory=dict_row,
+                    connect_timeout=5, application_name="costflow-budget-validation",
+                ))
+        async with conn:
+            async with conn.cursor() as cur:
+                key = f"file-preview-validation:{org_id}:{user_id}:{run_id}"
+                await cur.execute(
+                    "/* lifecycle:validation_guard */ "
+                    "select pg_try_advisory_lock(hashtextextended(%s,0)) as acquired", (key,)
+                )
+                owned = bool((await cur.fetchone())["acquired"])
+                yield cur if owned else None
+
+    @asynccontextmanager
+    async def _cursor(self, validation_cursor=None):
+        if validation_cursor is not None:
+            yield validation_cursor
+            return
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                yield cur
+
+    async def retain_validation_input(
+        self, *, run_id: str, org_id: str, user_id: str, upload_payload: bytes,
+        validation_cursor,
+    ) -> dict[str, Any]:
+        payload = bytes(upload_payload)
+        await validation_cursor.execute(
+            f"""/* lifecycle:retain_validation_input */
+                update file_import_runs set upload_payload=%s,updated_at=now()
+                where run_id=%s and org_id=%s and user_id=%s and status='validating'
+                  and confirmed_at is null and apply_attempt_count=0
+                  and file_hash=%s and file_bytes=%s
+                  and (coalesce(octet_length(upload_payload),0)=0 or upload_payload=%s)
+                returning {self._SELECT_COLUMNS}""",
+            (payload, str(run_id), str(org_id), str(user_id),
+             hashlib.sha256(payload).hexdigest(), len(payload), payload),
+        )
+        row = await validation_cursor.fetchone()
+        if row is not None:
+            return self._run(row)
+        current = await self.load(run_id, org_id=org_id, user_id=user_id,
+                                  validation_cursor=validation_cursor)
+        if current["status"] != "validating":
+            return current
+        raise RuntimeError("durable_import_payload_hash_mismatch")
 
     def __init__(
         self,
@@ -399,58 +461,57 @@ class PostgresImportLifecycleStore:
         preview_metadata: dict[str, Any],
         upload_payload: bytes,
         parsed_state: dict[str, Any],
+        validation_cursor=None,
     ) -> dict[str, Any]:
-        conn = await self._connection()
-        async with conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    """
-                    /* lifecycle:complete_reserved_preview */
-                    update file_import_runs
-                    set status = 'awaiting_confirmation', preview_token_hash = %s,
-                        parser_version = %s, preview_report = %s,
-                        preview_metadata = %s, upload_payload = %s,
-                        parsed_state = %s, updated_at = now()
-                    where run_id = %s and org_id = %s and user_id = %s
-                      and status = 'validating'
-                    returning run_id::text as run_id, status, preview_report
-                    """,
-                    (
-                        self._token_hash(preview_token), str(parser_version),
-                        self._json_param(preview_report), self._json_param(preview_metadata),
-                        bytes(upload_payload), self._json_param(parsed_state),
-                        str(run_id), str(org_id), str(user_id),
-                    ),
-                )
-                row = await cur.fetchone()
+        async with self._cursor(validation_cursor) as cur:
+            await cur.execute(
+                """
+                /* lifecycle:complete_reserved_preview */
+                update file_import_runs
+                set status = 'awaiting_confirmation', preview_token_hash = %s,
+                    parser_version = %s, preview_report = %s,
+                    preview_metadata = %s, upload_payload = %s,
+                    parsed_state = %s, updated_at = now()
+                where run_id = %s and org_id = %s and user_id = %s
+                  and status = 'validating'
+                returning run_id::text as run_id, status, preview_report
+                """,
+                (
+                    self._token_hash(preview_token), str(parser_version),
+                    self._json_param(preview_report), self._json_param(preview_metadata),
+                    bytes(upload_payload), self._json_param(parsed_state),
+                    str(run_id), str(org_id), str(user_id),
+                ),
+            )
+            row = await cur.fetchone()
         if row is None:
-            current = await self.load(run_id, org_id=org_id, user_id=user_id)
+            current = await self.load(run_id, org_id=org_id, user_id=user_id, validation_cursor=validation_cursor)
             if str(current.get("status") or "") == "cancelled":
                 return current
             raise RuntimeError("reserved import state changed before preview completion")
         return self._run(row)
 
+
     async def fail_reserved_preview(
-        self, *, run_id: str, org_id: str, user_id: str, error: str
+        self, *, run_id: str, org_id: str, user_id: str, error: str, validation_cursor=None
     ) -> dict[str, Any]:
-        conn = await self._connection()
-        async with conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    f"""
-                    /* lifecycle:fail_reserved_preview */
-                    update file_import_runs
-                    set status = 'failed', error = %s, updated_at = now()
-                    where run_id = %s and org_id = %s and user_id = %s
-                      and status = 'validating'
-                    returning {self._SELECT_COLUMNS}
-                    """,
-                    (str(error or "")[:4000], str(run_id), str(org_id), str(user_id)),
-                )
-                row = await cur.fetchone()
+        async with self._cursor(validation_cursor) as cur:
+            await cur.execute(
+                f"""
+                /* lifecycle:fail_reserved_preview */
+                update file_import_runs
+                set status = 'failed', error = %s, updated_at = now()
+                where run_id = %s and org_id = %s and user_id = %s
+                  and status = 'validating'
+                returning {self._SELECT_COLUMNS}
+                """,
+                (str(error or "")[:4000], str(run_id), str(org_id), str(user_id)),
+            )
+            row = await cur.fetchone()
         if row is None:
-            return await self.load(run_id, org_id=org_id, user_id=user_id)
+            return await self.load(run_id, org_id=org_id, user_id=user_id, validation_cursor=validation_cursor)
         return self._run(row)
+
 
     async def claim_confirmation(
         self,
@@ -736,23 +797,22 @@ class PostgresImportLifecycleStore:
             raise RuntimeError("import state changed before failure was recorded")
         return self._run(row)
 
-    async def load(self, run_id: str, *, org_id: str, user_id: str) -> dict[str, Any]:
-        conn = await self._connection()
-        async with conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    f"""
-                    /* lifecycle:select_run */
-                    select {self._SELECT_COLUMNS}
-                    from file_import_runs
-                    where run_id = %s and org_id = %s and user_id = %s
-                    """,
-                    (str(run_id), str(org_id), str(user_id)),
-                )
-                row = await cur.fetchone()
+    async def load(self, run_id: str, *, org_id: str, user_id: str, validation_cursor=None) -> dict[str, Any]:
+        async with self._cursor(validation_cursor) as cur:
+            await cur.execute(
+                f"""
+                /* lifecycle:select_run */
+                select {self._SELECT_COLUMNS}
+                from file_import_runs
+                where run_id = %s and org_id = %s and user_id = %s
+                """,
+                (str(run_id), str(org_id), str(user_id)),
+            )
+            row = await cur.fetchone()
         if row is None:
             raise KeyError(run_id)
         return self._run(row)
+
 
     async def find_idempotent_preview(
         self, *, org_id: str, user_id: str, import_type: str, idempotency_key: str

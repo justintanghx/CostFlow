@@ -12,6 +12,7 @@ import os
 import re
 import tempfile
 import uuid
+import zipfile
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import UTC, datetime
@@ -151,7 +152,7 @@ def parse_import_path(
     )
     if clean_type not in BUSINESS_IMPORT_ENTITY_TYPES:
         raise ValueError(f"unsupported import_type for server-side file import: {clean_type}")
-    if column_mapping is not None and clean_type != "vendor_master":
+    if column_mapping is not None and clean_type not in {"vendor_master", "project_budget"}:
         raise ValueError("column_mapping_only_supported_for_suppliers")
     return _parse_business_import(clean_type, safe_name, upload_path, column_mapping=column_mapping)
 
@@ -261,6 +262,8 @@ def _with_source_identity(
 def _parse_business_import(import_type: str, safe_name: str, upload_path: str, *, column_mapping=None) -> ParsedImportFile:
     if import_type == "cost_code_dict":
         return _parsed(import_type, safe_name, _parse_cost_code_dict(upload_path))
+    if import_type == "project_budget":
+        return _parsed(import_type, safe_name, _parse_project_budget(upload_path, safe_name, column_mapping))
     sheets = _workbook_values(upload_path)
     if import_type == "project_master":
         return _parsed(import_type, safe_name, _parse_table_rows(sheets, PROJECT_MASTER_ALIASES))
@@ -283,8 +286,6 @@ def _parse_business_import(import_type: str, safe_name: str, upload_path: str, *
         return _parsed(import_type, safe_name, _parse_project_area(sheets))
     if import_type == "contract_ledger":
         return _parsed(import_type, safe_name, _parse_contract_ledger(sheets))
-    if import_type == "project_budget":
-        return _parsed(import_type, safe_name, _parse_project_budget(upload_path, safe_name))
     raise ValueError(f"unsupported import_type for server-side file import: {import_type}")
 
 
@@ -521,7 +522,16 @@ def _parse_contract_ledger(sheets: list[tuple[str, list[list[Any]]]]) -> list[di
     return out
 
 
-def _parse_project_budget(path: str, safe_name: str) -> list[dict[str, Any]]:
+def _parse_project_budget(path: str, safe_name: str, selection=None) -> list[dict[str, Any]]:
+    if os.path.splitext(path)[1].casefold() in {".xlsx", ".xlsm"}:
+        from costflow.services.budget_workbook_reader import parse_budget_workbook
+
+        try:
+            return parse_budget_workbook(path, safe_name, selection)
+        except (zipfile.BadZipFile, KeyError, IndexError, TypeError, OverflowError) as exc:
+            raise ValueError("budget_invalid_workbook_metadata") from exc
+    if selection is not None:
+        raise ValueError("budget_selection_requires_xlsx")
     import pandas as pd
 
     from costflow.services.project_budget_import import detect_budget_header
@@ -1511,13 +1521,31 @@ async def _apply_project_budget(cur: Any, rows: list[dict[str, Any]], *, user: U
     # File imports are a separate write entry from typed edits. Resolve every
     # sheet before writing, lock projects in the same order as edit/history,
     # then reject a renamed/deleted/rebound hint instead of writing stale scope.
-    project_ids = [await _resolve_project_id(cur, row.get("project_hint")) for row in rows]
+    async def resolve_budget_project(row: dict[str, Any]) -> str:
+        if "validated_summary_row" not in row:
+            return await _resolve_project_id(cur, row.get("project_hint"))
+        selected_id = row.get("project_hint")
+        if not isinstance(selected_id, str) or not selected_id or selected_id != selected_id.strip():
+            raise ValueError("budget_selected_project_identity_changed")
+        await cur.execute(
+            "select project_id from cloud_project_master "
+            "where org_id=%s and project_id=%s and coalesce(is_deleted,0)=0",
+            (ORG_ID, selected_id),
+        )
+        matches = list(await cur.fetchall())
+        if len(matches) != 1 or matches[0]["project_id"] != selected_id:
+            raise ValueError("budget_selected_project_identity_changed")
+        return selected_id
+
+    project_ids = [await resolve_budget_project(row) for row in rows]
+    if len(project_ids) != len(set(project_ids)):
+        raise ValueError("budget_duplicate_project_versions")
     await cur.execute('select project_id from cloud_project_master where org_id=%s '
                       'and project_id=any(%s::text[]) order by project_id collate "C" for update',
                       (ORG_ID, sorted(set(project_ids))))
     await cur.fetchall()
     for row, project_id in zip(rows, project_ids, strict=True):
-        if await _resolve_project_id(cur, row.get("project_hint")) != project_id:
+        if await resolve_budget_project(row) != project_id:
             raise ValueError("project_scope_changed")
 
     await cur.execute(
@@ -1553,6 +1581,8 @@ async def _apply_project_budget(cur: Any, rows: list[dict[str, Any]], *, user: U
             _text(row.get("project_hint")),
             index,
             imported_by=user.user_id,
+            **({"validated_summary_row": row["validated_summary_row"]}
+               if "validated_summary_row" in row else {}),
         )
         version_id = uuid.uuid4().hex
         version["version_id"] = version_id
