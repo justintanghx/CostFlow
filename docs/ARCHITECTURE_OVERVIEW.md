@@ -114,27 +114,37 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
 - 编辑入口（`apply_recognized_projects` / `apply_cost_codes` / `insert_child`）都按叶子级 + 流程行级
   改，产出仍是扁平叶子。`row_id` 规则：拆分科目行 = `{record_id}-L3-{j}`。
 
-求和口径在 `cost_rollup.py`：`leaf_items()`（叶子 = 无子行）是**行级**财务求和的统一入口，流程父行
-不重复计入。Cost Code 的 own 已发生按 `code_ancestors()` + `hierarchy_rollup()` 向上卷动；直接归属一级/
-二级的已发生必须计入该级及其祖先。预算先用 `budget_leaf_codes()` 对重复层级包络去重，再形成每一级的
-完整范围预算，不能把同一预算包络跨级相加。
+The shared amount boundary is `cost_rollup.py`. `leaf_items()` supplies the
+intermediate leaf-cost atoms; `hierarchy_rollup()` rolls own incurred upward
+once. Entered parent/child source budgets, including zero, retain their own
+values. Only missing scopes derive displays from nearest entered descendants.
+Separate own contributions use the nearest entered frontier without adding
+an overlapping child twice; neither this frontier nor detail diagnostics can
+replace the qualified source project total. Quantity/price and outline cells
+never authorize adding uncoded breakdowns to an entered anchor again.
 
-**待发生 / 动态成本的权威模型（L1/L2/L3 完整范围 + 人工锁仅向上级联）**：
+**Pending and dynamic authority: active L1/L2 scope locks, inert L3 history.**
 
-- `cost_rollup.three_cols_by_level(rolled_incurred, rolled_budget, ...)` 接收已经卷好的范围已发生和去重预算。
-  一级、二级、三级各自显示本级**完整范围**：默认待发生 = `max(范围预算 - 范围已发生, 0)`，动态成本 =
-  范围已发生 + 有效待发生。父子行范围重叠，严禁互相求和。
-- L1/L2/L3 的待发生都可编辑。编辑 L3 时，它相对默认值的差额只向未锁定的 L2/L1 传播；编辑 L2 时只向
-  未锁定的 L1 传播；编辑 L1 只锁定 L1。任何人工修改过的祖先保持锁定，后续子级变化不能改它；不存在
-  向下分摊。清空会持久化数字 `0` 的人工锁而不是恢复默认公式；页面按显示规则留空，但该级动态成本仍为
-  `范围已发生 + 0`，且后续子级变化不能覆盖这个零锁。
-- 人工锁定的 L1/L2 不强制向下分配。如果仍有非零的直接下属待发生且其合计与父级人工值不一致，父级待发生
-  单元格以警示色和提示文字标记，但不阻止保存。所有直接下属均为零/空时不作不一致提示；项目总额仍只取
-  L1 权威值一次。
-- 超支和结余只在 L1 显示，按该 L1 的动态成本与范围预算独立计算。默认待发生补足预算时两者均为空；
-  人工待发生可使对应 L1 出现超支或结余。
-- 项目、固定状态栏和未筛选 footer 只把各棵树的 L1 权威事实合计一次；L2/L3 仅用于查看和编辑，不能再次
-  进入项目总额。跨项目成本汇总、付款、指标、快照和报告读取同一组已持久化/投影事实，不重新识别或重算。
+- `three_cols_by_level` uses each L1/L2 scope's source-preserving budget and
+  rolled incurred. Default pending is `max(scope budget - scope incurred, 0)`;
+  dynamic is incurred plus effective pending. Scope values overlap, so project
+  pending and variance totals take L1 once.
+- Only L1/L2 pending is editable. An L2 lock's delta reaches an unlocked L1;
+  a manually locked ancestor remains independent. No parent edit allocates
+  downward. Positive, zero and negative manual values remain authoritative on
+  their edited scope; unlocked ancestors keep their nonnegative default rule.
+  Clearing persists an explicit zero lock, rendered blank, rather than restoring
+  the automatic formula.
+- L3 pending/overrun/surplus are null. Stored L3 locks and audit/history remain
+  intact but do not affect current ancestors or project dynamic. L3 source
+  budget and incurred remain visible; its current dynamic equals incurred.
+- L1/L2 display variance from their own dynamic-minus-budget balance. A locked
+  parent is warned only against nonzero active direct children (L1 compares L2);
+  inactive L3 cannot create a mismatch warning. The warning never blocks saving.
+- Footers, summaries, Payment, indicators and current reports consume the same
+  authoritative facts without summing overlapping display scopes. Historical
+  report schemas retain their documented frozen/compatibility policies. See
+  `FORECAST_LEVELS.md` and `BUDGET_SOURCE_AUTHORITY.md`.
 - 表头筛选保留上下文祖先用于阅读，但 `CostCodeFilterScope.owner_row_ids` 决定实际筛选范围；上下文祖先不参与
   筛选合计或选区合计。付款/指标的固定合计行永远显示，并在本地按当前可见业务范围即时重算；筛选和选区都
   排除合计行且按最高可见科目范围去重。

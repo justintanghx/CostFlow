@@ -77,7 +77,8 @@ class RecognitionColumnsTest(unittest.TestCase):
             ]
         )
         eng = SplitEngine(_index(), CostCodeIndex([]))  # recognised against ORIGINAL names
-        rec = _rec(2, "924 Magnolia Dr | 9", amount="200", recognized_vendor_name="Acme Co")
+        rec = _rec(2, "924 Magnolia Dr | 9", amount="200", recognized_vendor_name="Acme Co",
+                   recognized_vendor_id="vendor-1", recognized_vendor_state="confirmed")
         eng.auto_split(rec)
         rows = build_rows(
             [rec],
@@ -101,6 +102,26 @@ class RecognitionColumnsTest(unittest.TestCase):
         # ambiguous row → yellow + shows its raw token snapshot
         amb = by_project_id[""]
         self.assertEqual(amb.cell_backgrounds.get("recognized_project_name"), "#FFF59D")
+
+    def test_vendor_identity_cache_and_manual_name_have_distinct_authority(self):
+        for identity, state, name, expected, color in (
+            ("vendor-1", "confirmed", "Acme Co", "Acme Co", None),
+            ("", "confirmed", "Stale cached name", "Original payee", ui_colors.RECOGNITION_UNMATCHED),
+            ("", "user", "User choice", "User choice", ui_colors.USER_MODIFIED),
+        ):
+            with self.subTest(identity=identity, state=state):
+                eng = SplitEngine(_index(), CostCodeIndex([]))
+                rec = _rec(8, "924 Magnolia Dr", payee="Original payee",
+                           recognized_vendor_id=identity, recognized_vendor_state=state,
+                           recognized_vendor_name=name)
+                eng.auto_split(rec)
+                before = (dict(rec.raw), dict(rec.effective), dict(rec.derived))
+                rows = build_rows([rec], eng, CostCodeIndex([]), view_mode=ViewMode.FLOW,
+                                  project_resolver=ProjectResolver(_index()))
+                row = next(row for row in rows if not row.is_group)
+                self.assertEqual(row.cells["recognized_vendor_name"], expected)
+                self.assertEqual(row.cell_backgrounds.get("recognized_vendor_name"), color)
+                self.assertEqual((rec.raw, rec.effective, rec.derived), before)
 
 
 class L1RecognizedCellTest(unittest.TestCase):

@@ -349,16 +349,19 @@ class ThreeStateCascadeTest(unittest.TestCase):
         snap = self.service.snapshot_overrides_for_project("P1")
         self.assertEqual(snap["cc-09-00-0000"]["subject_unincurred_dynamic_cost"], "500")
 
-    def test_l2_l3_pending_are_persisted_but_incurred_is_rejected(self):
+    def test_l2_pending_is_active_and_l3_history_is_retained_but_not_editable(self):
         self.service.set_leaf("P1", "09-02-0000", "unincurred", "77")
-        self.service.set_leaf("P1", "09-02-0010", "unincurred", "33")
+        # Seed a historical row through the storage layer, not the current editor.
+        self.service.dao.upsert("local", "P1", "09-02-0010", "unincurred", override_value="33")
+        historical = dict(self.service.dao.get("local", "P1", "09-02-0010", "unincurred"))
+        with self.assertRaisesRegex(ValueError, "only on a standard L1/L2"):
+            self.service.set_leaf("P1", "09-02-0010", "unincurred", "99")
         snap = self.service.snapshot_overrides_for_project("P1")
         self.assertEqual(
             snap["cc-09-02-0000"]["subject_unincurred_dynamic_cost"], "77"
         )
-        self.assertEqual(
-            snap["cc-09-02-0010"]["subject_unincurred_dynamic_cost"], "33"
-        )
+        self.assertNotIn("cc-09-02-0010", snap)
+        self.assertEqual(self.service.dao.get("local", "P1", "09-02-0010", "unincurred"), historical)
         with self.assertRaisesRegex(ValueError, "formula output"):
             self.service.set_parent(
                 "P1", "09-00-0000", "incurred", "10", all_descendants=[]

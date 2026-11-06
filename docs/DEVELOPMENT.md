@@ -34,6 +34,27 @@ Table of contents
 ---
 ## 0.5 AI and contributor onboarding
 
+### 2.4.20 candidate integration
+
+The 2.4.20 candidate is an integrated source candidate, not a published update.
+Its complete final product Gate, signed assets and installed-client acceptance
+must bind the final commit; focused checks or the 2.4.19 owner exception do not
+establish those results. Existing imported contracts, budgets and uncertain
+requests are retained.
+
+The standalone reviewed publication operator uses 2.4.20/2.4.19 and the
+low-transfer COS verification path. The application checkout's shared
+`scripts/release_226_tail.py` and related modules retain the historical server
+6/5 contract. Build must explicitly select `-PreviousVersion 2.4.19`; publication
+uses the standalone operator's COS entry and publisher with a separate explicit
+documentation checkout. See [release object verification](RELEASE_OBJECT_VERIFICATION.md).
+
+Budget selection code may run in an isolated development candidate for interface
+acceptance before a formal release. Merge that budget increment into this
+candidate only after the authorized real 6146 preview, confirmation, persistence
+and server readback succeed. Pending JOB, memory or import-automation evidence
+does not become accepted merely by adding it to a source branch.
+
 Ctrl+F replacement uses the same permission-checked atomic cloud mutation path
 as grid paste. Search matches in read-only cells remain searchable but are not
 replacement targets. A submitted or uncertain request is never reported as
@@ -938,15 +959,24 @@ See [supplier unification](supplier-unification/implementation.md) for migration
 explicit recoding, paste, independent windows and cost-summary detail behavior.
 
 Project Cost Code financial facts use the organization/project-scoped
-`costflow.project_cost_code_financial_fact.v9` override contract. Incurred is an
-immutable formula result; L1/L2/L3 pending cells are independently editable
-sticky locks. A descendant delta propagates only through unlocked ancestors,
+`costflow.project_cost_code_financial_fact.v16` override contract. Automatic
+incurred remains separate from the explicit `incurred_manual` lock. Only L1/L2
+pending cells are editable sticky locks; L3 pending/overrun/surplus are blank,
+and historical L3 pending locks remain stored but inactive. An L2 delta
+propagates only through an unlocked L1,
 clearing a pending cell persists an explicit zero lock (rendered blank), and no
 parent edit is allocated downward. A locked L1/L2 whose value differs from its
-remaining non-zero direct-child pending total is visibly warned without
+remaining non-zero active direct-child pending total is visibly warned without
 blocking the write; all-zero children suppress that warning. Overrun/surplus are the positive and negative parts of each level's own
 dynamic-minus-budget net difference. Financial cells span their subject group;
-additive pending/variance footer ownership remains L1-only.
+additive pending/variance footer ownership remains L1-only. L1/L2 show their
+own scope variances; overlapping levels are never added together. Source budget
+summaries and entered parent/child amounts, including zero, remain authoritative.
+Missing scopes may derive a display from nearest entered descendants; separate
+non-overlapping own contributions do not replace these source displays or the
+project total. Quantity/price cells cannot authorize adding uncoded breakdowns
+to an entered anchor a second time. See `FORECAST_LEVELS.md` and
+`BUDGET_SOURCE_AUTHORITY.md` for the current rules and historical boundaries.
 Fee Category keeps only directly classifiable, non-overlapping own budget and
 own incurred facts. Its header, detail and footer leave pending, dynamic,
 overrun and surplus blank because the Cost Code hierarchy provides no
@@ -1641,11 +1671,12 @@ The mature 2.2.0 P1 financial contract is evaluated per project and Cost Code:
   Clearing sets manual zero, and the context menu restores automatic calculation
   separately. Effective incurred drives dynamic, variance and project totals;
 - pending is `max(budget - incurred, 0)` per Cost Code before aggregation;
-- L1/L2/L3 pending values may each be a Cost Code-scoped manual lock. A child
-  delta propagates upward only through unlocked ancestors; a locked ancestor
+- L1/L2 pending values may each be a Cost Code-scoped manual lock. L3 pending,
+  overrun and surplus are blank; historical L3 locks remain stored but inactive.
+  An L2 delta propagates upward only through an unlocked L1; a locked ancestor
   remains stable, a parent edit is never allocated downward, clearing targets
   that Cost Code with an explicit zero lock rendered as blank. A locked parent
-  that differs from its remaining non-zero direct-child pending total is
+  that differs from its remaining non-zero active direct-child pending total is
   visibly warned but remains authoritative. The
   retired project-level pending override is audit history only. Persisted
   pending amounts accept correctly grouped thousands separators from legacy

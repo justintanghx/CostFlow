@@ -211,7 +211,7 @@ Allowed `project_area_type` values:
 | `summary_budget_amount` | 预算金额 | Current workbook budget by project/cost code; if absent, active legacy budget rows; if neither exists, zero | No |
 | `summary_budget_unit_metric` | 预算单方指标 | `summary_budget_amount / summary_area` | No |
 | `summary_incurred_cost` | 已发生成本 | Per cost code: `max(contract commitment, attributed paid)` when contracted; otherwise attributed paid | No |
-| `summary_pending_cost` | 待发生成本 | Sum authoritative L1 pending facts once; L1/L2/L3 pending edits use Cost Code overrides | No direct project override |
+| `summary_pending_cost` | 待发生成本 | Sum authoritative L1 pending facts once; only L1/L2 pending edits are active; L3 history is retained but inactive | No direct project override |
 | `summary_pending_cost_note` | 待发生成本说明 | Auto detail + user note | Yes |
 | `summary_dynamic_cost` | 动态成本 | `summary_incurred_cost + summary_pending_cost` | No |
 | `summary_dynamic_unit_metric` | 动态成本单方指标 | `summary_dynamic_cost / summary_area` | No |
@@ -229,14 +229,17 @@ Allowed `project_area_type` values:
   and eligible attributed payment; it is not their sum.
 - For an uncontracted cost code, incurred is its eligible attributed payment
   net amount.
-- Default pending is clamped per Cost Code before aggregation. L1/L2/L3 may
+- Default pending is clamped per active L1/L2 Cost Code scope before aggregation. L1/L2 may
   each have an independent Cost Code-scoped manual lock; descendant deltas
   propagate only through unlocked ancestors, parent edits never allocate
   downward, and clearing persists a zero lock that is rendered blank. A locked
-  L1/L2 that differs from its remaining non-zero direct-child pending total is
+  L1/L2 that differs from its remaining non-zero active direct-child pending total is
   visibly warned without blocking the write; all-zero children suppress the
   warning. Project totals count authoritative L1 facts once. The retired
-  project-level pending override is audit history only.
+  project-level pending override is audit history only. L3 pending/overrun/surplus
+  are blank; its historical pending locks remain stored but do not affect current
+  financial values. Entered source parent/child budgets and explicit zero remain
+  unchanged; additive own contributions are separate from scope display amounts.
 - Rejected/recalled and `Payment - Project Expense (Soft Cost)` facts default
   to “include in dynamic cost = no”. An explicit user yes/no choice overrides
   that default. Effective “no” parents and their payment children remain

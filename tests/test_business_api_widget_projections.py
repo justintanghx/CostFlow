@@ -1328,7 +1328,7 @@ def test_payment_p1_amounts_reject_stale_cost_code_formula_schema() -> None:
     ) == (None, {}, {})
 
 
-def test_payment_p1_amounts_hide_non_l1_variance_from_historical_facts() -> None:
+def test_payment_p1_amounts_preserve_l2_variance_and_hide_l3_variance() -> None:
     def fetchall(query: str, _params: tuple[Any, ...]) -> list[dict[str, Any]]:
         normalized = " ".join(query.casefold().split())
         if "from cloud_cost_code_dict" in normalized:
@@ -1377,10 +1377,10 @@ def test_payment_p1_amounts_hide_non_l1_variance_from_historical_facts() -> None
                                 "level": 3,
                                 "own_budget_amount": 10,
                                 "own_incurred_amount": 5,
-                                "pending_amount": 5,
+                                "pending_amount": None,
                                 "budget_overrun": 777,
                                 "budget_surplus": 666,
-                                "dynamic_amount": 10,
+                                "dynamic_amount": 5,
                             },
                         ],
                     },
@@ -1398,8 +1398,9 @@ def test_payment_p1_amounts_hide_non_l1_variance_from_historical_facts() -> None
 
     assert amounts["03-00-0000"]["overrun_display"] is None
     assert amounts["03-00-0000"]["surplus_display"] == 35
-    assert amounts["03-10-0000"]["overrun_display"] is None
-    assert amounts["03-10-0000"]["surplus_display"] is None
+    # The adapter preserves the authoritative L2 scope; it never recalculates it.
+    assert amounts["03-10-0000"]["overrun_display"] == 999
+    assert amounts["03-10-0000"]["surplus_display"] == 888
     assert amounts["03-10-0010"]["overrun_display"] is None
     assert amounts["03-10-0010"]["surplus_display"] is None
     assert amounts["03-00-0000"]["unincurred"] == 45
@@ -1408,10 +1409,11 @@ def test_payment_p1_amounts_hide_non_l1_variance_from_historical_facts() -> None
     assert amounts["03-10-0000"]["dynamic"] == 30
     assert amounts["03-10-0000"]["unincurred_display"] == 30
     assert amounts["03-10-0000"]["dynamic_display"] == 60
-    assert amounts["03-10-0010"]["unincurred"] == 0
+    assert amounts["03-10-0010"]["unincurred"] is None
+    assert amounts["03-10-0010"]["incurred"] == 5
     assert amounts["03-10-0010"]["dynamic"] == 5
-    assert amounts["03-10-0010"]["unincurred_display"] == 5
-    assert amounts["03-10-0010"]["dynamic_display"] == 10
+    assert amounts["03-10-0010"]["unincurred_display"] is None
+    assert amounts["03-10-0010"]["dynamic_display"] == 5
 
 
 @pytest.mark.parametrize(

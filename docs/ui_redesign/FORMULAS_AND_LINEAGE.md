@@ -32,7 +32,7 @@ projections corresponding to:
 - `contract_ledger`
 - `contract_ledger_lines`
 - `project_cost_overrides` (non-financial summary fields and notes only)
-- `cost_code_overrides` (L1/L2/L3 pending locks and pending notes)
+- `cost_code_overrides` (active L1/L2 pending locks, retained inactive L3 history and pending notes)
 - source filters: `source_key`, `flow_type`, `status`
 
 Parent split rows are display structure only. Amount rollups must use leaf rows.
@@ -139,27 +139,31 @@ migration-time “incurred equals paid” cloud-read formula.
 
 ### Pending Cost
 
-For each standard Cost Code scope `c` (L1, L2, or L3):
+For each active forecast Cost Code scope `c` (L1 or L2):
 
 `default_pending(c) = max(scope_budget(c) - scope_incurred(c), 0)`
 
 `dynamic(c) = scope_incurred(c) + effective_pending(c)`
 
-Budgets are de-duplicated hierarchy envelopes and incurred facts roll upward
-additively. Therefore L1/L2/L3 values describe overlapping complete scopes and
+Entered source budgets, including zero, remain unchanged at each scope; only
+missing scopes derive displays from nearest entered descendants. Incurred facts
+roll upward additively. L1/L2 forecast values describe overlapping complete scopes and
 must never be added to one another. Project pending is the sum of independent
 L1 facts once; the retired project-level pending override is audit history only.
 
-`unincurred` is an organization/project/code-scoped manual lock. Editing L3
-propagates its delta from default to unlocked L2/L1; editing L2 propagates only
+`unincurred` is an organization/project/code-scoped L1/L2 manual lock. Editing L2 propagates only
 to unlocked L1; editing L1 locks only L1. A manually edited ancestor is never
 changed by a later descendant edit. There is no downward allocation. Clearing
 pending persists an explicit numeric-zero lock, which is rendered blank but
 keeps `dynamic = incurred + 0` and cannot be overwritten by later child edits.
-A locked L1/L2 that differs from its remaining non-zero direct-child pending
+A locked L1/L2 that differs from its remaining non-zero active direct-child pending
 total receives a visible warning without blocking the write; when every direct
 child is zero/blank, the warning is suppressed. `unincurred_remark` changes only the note.
-Incurred and dynamic are calculated fields and cannot be directly overridden.
+L3 pending, overrun and surplus remain null; old L3 locks are retained as history
+and never affect current ancestors, project totals or dynamic cost. Its budget
+and incurred remain visible, and current L3 dynamic equals incurred. Current
+pending writes reject L3. Automatic incurred and dynamic cannot be directly
+overridden; the separate `incurred_manual` field retains its own contract.
 Fee Category does not receive an allocation of these hierarchical pending
 facts. Category headers and details retain only directly classifiable own
 budget and own incurred values; pending, dynamic, overrun and surplus remain

@@ -115,6 +115,9 @@ def test_payment_dialog_unknown_result_recovers_original_request_and_ack(qtbot, 
         worker.start()
     qtbot.waitUntil(lambda: bool(history.pending) and history.worker is None)
     assert dialog.isVisible() and not dialog.save_button.isEnabled() and dialog.status.text()
+    # An unknown result releases the busy surface through a read; it does not
+    # discard or rebase the retained write. Confirmation requires a later read.
+    assert window.refreshes == [{"preserve_verified_surface": True}]
     if closed:
         dialog.reject()
         dialog.deleteLater()
@@ -133,8 +136,13 @@ def test_payment_dialog_unknown_result_recovers_original_request_and_ack(qtbot, 
     if not closed:
         if elsewhere:
             assert dialog.isVisible() and not dialog.save_button.isEnabled()
-            assert dialog.status.text() and window.refreshes == [{"preserve_verified_surface": True}]
+            assert dialog.status.text() and window.refreshes == [{"preserve_verified_surface": True}] * 2
             assert "_v2_cloud_pending_retry_entry" not in window.__dict__
+            for _ in range(3):
+                history.refresh()
+                qtbot.waitUntil(lambda: history.worker is None)
+                assert window.refreshes == [{"preserve_verified_surface": True}] * 2
+                assert len(calls) == 2 and calls[0] == calls[1]
         elif rejected:
             assert dialog.isVisible() and dialog.save_button.isEnabled() and dialog.table.item(0, 2).text() == "30"
             assert dialog.status.text()

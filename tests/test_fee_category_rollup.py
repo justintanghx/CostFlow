@@ -1,8 +1,4 @@
-"""费用类别视角 求和修复 (owner 2026-06-12): 父级挂的数据要计入 + 预算去重。
-
-bug②: 旧版 fee_category 跳过父级码 → 挂在一/二级的取数行(已发生/动态)被丢。
-修后: 父级码若有自己的数据也显示+计入; 预算用 budget_leaf_codes 去重(段小计预算不翻倍)。
-"""
+"""Fee categories consume non-overlapping own facts, not source scope displays."""
 
 import unittest
 
@@ -80,17 +76,17 @@ class FeeCategoryRollupTest(unittest.TestCase):
         self.assertIn("06-11-0010", by_code)
         self.assertEqual(_amt(by_code["06-11-0010"].cells["fee_incurred_dynamic_cost"]), 200.0)
 
-    def test_budget_deduped_no_double_count(self):
+    def test_budget_contributions_use_nearest_entered_scope_without_double_count(self):
         by_code = self._fee_rows()
-        # 二级段小计预算 600 去重置 0; 三级明细 400 保留 → 06-11 段预算合计 = 400 (非 1000)。
-        total_budget = sum(
-            _amt(by_code[c].cells.get("fee_budget_amount"))
-            for c in by_code
-            if c.startswith("06-11")
-        )
-        self.assertEqual(total_budget, 400.0)
-        self.assertEqual(_amt(by_code["06-11-0000"].cells.get("fee_budget_amount")), 0.0)
-        self.assertEqual(_amt(by_code["06-11-0010"].cells.get("fee_budget_amount")), 400.0)
+        # Entered parent 600 owns this category envelope; child source 400 remains
+        # in the input, but cannot add another overlapping 400 to its contribution.
+        total_budget = sum(_amt(by_code[c].cells.get("fee_budget_amount"))
+                           for c in by_code if c.startswith("06-11"))
+        self.assertEqual(total_budget, 600.0)
+        self.assertEqual(_amt(by_code["06-11-0000"].cells.get("fee_budget_amount")), 600.0)
+        self.assertEqual(_amt(by_code["06-11-0010"].cells.get("fee_budget_amount")), 0.0)
+        self.assertEqual(self.pbc, {"06-11-0000": [{"budget": "600"}],
+                                    "06-11-0010": [{"budget": "400"}]})
 
     def test_dollar_prefixed_budget_parses_not_zero(self):
         """条18/19 原始根因(owner 提 3 次): owner 预算 Excel 金额带 $ + 千分位(如

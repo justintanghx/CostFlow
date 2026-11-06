@@ -69,7 +69,11 @@ class FeeCategoryM6Test(unittest.TestCase):
             amt(sh.cells["subject_incurred_dynamic_cost"]),
         )
         self.assertEqual(amt(fd.cells["fee_incurred_dynamic_cost"]), 100.0)
-        self.assertEqual(amt(sh.cells["subject_unincurred_dynamic_cost"]), 900.0)
+        # L3 retains budget/incurred but cannot allocate a forecast to a category.
+        self.assertEqual(sh.cells["subject_unincurred_dynamic_cost"], "")
+        self.assertEqual(amt(sh.cells["subject_dynamic_cost"]), 100.0)
+        l2 = next(r for r in subj if r.row_id == "cc-06-11-0000")
+        self.assertEqual(amt(l2.cells["subject_unincurred_dynamic_cost"]), 900.0)
         for field in (
             "fee_unincurred_dynamic_cost",
             "fee_dynamic_cost",

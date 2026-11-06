@@ -2,10 +2,12 @@
 
 import unittest
 
+from costflow.services.i18n import current_language, set_language
 from costflow.services.payment_timeline import MonthlyPaymentTimeline
 from costflow.views.payment_view import (
     build_payment_columns,
     build_payment_rows,
+    is_payment_total_row,
     month_column_key,
 )
 
@@ -38,6 +40,12 @@ class PaymentColumnsTest(unittest.TestCase):
 
 class PaymentRowsTest(unittest.TestCase):
     """条18: 付款视角改为科目层级折叠树(L1/L2/L3 父子小计) + 底部合计行。"""
+
+    def setUp(self):
+        # These retained label assertions explicitly exercise Chinese chrome.
+        # unittest cleanups restore the caller's language even after failure.
+        self.addCleanup(set_language, current_language())
+        set_language("zh")
 
     def _timeline(self):
         return MonthlyPaymentTimeline(
@@ -94,6 +102,29 @@ class PaymentRowsTest(unittest.TestCase):
         self.assertEqual(total.cells[month_column_key("24M4")], "100.00")  # 100 + 0
         self.assertEqual(total.cells[month_column_key("24M5")], "250.00")  # 200 + 50
         self.assertEqual(total.cells["pay_paid"], "350.00")  # 300 + 50
+
+    def test_footer_identity_and_amounts_are_stable_across_languages(self):
+        numeric_cells = None
+        for language, label in (("zh", "合计"), ("en", "Total")):
+            with self.subTest(language=language):
+                set_language(language)
+                rows = build_payment_rows(self._timeline())
+                totals = [row for row in rows if is_payment_total_row(row)]
+                self.assertEqual(len(totals), 1)
+                total = totals[0]
+                self.assertIs(rows[-1], total)
+                self.assertEqual(total.row_id, "__pay_total__P1")
+                self.assertEqual(total.cost_code_level, 0)
+                self.assertEqual(total.cells["pay_code"], label)
+                self.assertEqual(total.cells["pay_paid"], "350.00")
+                self.assertEqual(total.cells[month_column_key("24M4")], "100.00")
+                self.assertEqual(total.cells[month_column_key("24M5")], "250.00")
+                current = {key: value for key, value in total.cells.items()
+                           if key not in {"pay_code", "pay_desc"}}
+                if numeric_cells is None:
+                    numeric_cells = current
+                else:
+                    self.assertEqual(current, numeric_cells)
 
     def test_pay_overrun_and_surplus_strict_greater_split(self):
         # 超支/结余各自计算且只在一级科目拥有汇总值；二级行不重复承载。
@@ -153,7 +184,7 @@ class PaymentRowsTest(unittest.TestCase):
         self.assertEqual(by["合计"].cells["pay_overrun"], "200.00")
         self.assertEqual(by["合计"].cells["pay_surplus"], "200.00")
 
-    def test_l1_financial_display_uses_authoritative_facts_and_hides_non_l1_overrun_surplus(self):
+    def test_financial_display_preserves_l1_l2_facts_and_hides_l3_variance(self):
         """付款行与科目视角同口径，合计已发生以权威项目锚为准。"""
 
         amounts = {
@@ -196,12 +227,15 @@ class PaymentRowsTest(unittest.TestCase):
 
         self.assertEqual(by["06-00-0000"].cells["pay_budget"], "1,000.00")
         self.assertEqual(by["06-00-0000"].cells["pay_overrun"], "50.00")
-        self.assertEqual(by["06-11-0000"].cells["pay_overrun"], "")
-        self.assertEqual(by["06-11-0000"].cells["pay_surplus"], "")
+        self.assertEqual(by["06-11-0000"].cells["pay_overrun"], "111.00")
+        self.assertEqual(by["06-11-0000"].cells["pay_surplus"], "222.00")
         self.assertEqual(by["06-11-0010"].cells["pay_overrun"], "")
         self.assertEqual(by["06-11-0010"].cells["pay_surplus"], "")
         # 合计优先使用权威已发生 1,050；不重加各层 incurred。
-        self.assertEqual(by["合计"].cells["pay_dynamic"], "1,050.00")
+        totals = [row for row in rows if is_payment_total_row(row)]
+        self.assertEqual(len(totals), 1)
+        self.assertIs(rows[-1], totals[0])
+        self.assertEqual(totals[0].cells["pay_dynamic"], "1,050.00")
 
     def test_all_codes_shows_full_dict_including_empty(self):
         # owner 2026-06-15: 传整套科目释义(all_codes) → 没金额的码也排上(空), 与科目视角口径一致。

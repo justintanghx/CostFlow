@@ -297,7 +297,7 @@ class RollupSubjectAmountsTest(unittest.TestCase):
                 out["01-10-0010"]["unincurred"],
                 out["01-10-0010"]["dynamic"],
             ),
-            (2000.0, 1200.0, 800.0, 2000.0),
+            (2000.0, 1200.0, None, 1200.0),
         )
         self.assertEqual(
             (
@@ -319,6 +319,7 @@ class RollupSubjectAmountsTest(unittest.TestCase):
         )
 
     def test_parents_get_rolled_cost_own_budget(self):
+        # Current L3 pending is blank; dynamic retains its own incurred amount.
         own = {
             "06-11-0010": {
                 "budget": 40000.0,
@@ -336,7 +337,6 @@ class RollupSubjectAmountsTest(unittest.TestCase):
             },
         }
         out = rollup_subject_amounts(own, {"06-00-0000": "木作", "06-11-0000": "粗木工"})
-        # 父级行(L1/L2)自动出现；三层分别按卷起预算/已发生计算待发生。
         self.assertIn("06-11-0000", out)
         self.assertIn("06-00-0000", out)
         self.assertEqual(out["06-11-0000"]["dynamic"], 100000.0)
@@ -347,16 +347,14 @@ class RollupSubjectAmountsTest(unittest.TestCase):
         self.assertEqual(out["06-11-0000"]["budget"], 100000.0)
         self.assertEqual(out["06-00-0000"]["budget"], 100000.0)
         self.assertTrue(out["06-00-0000"]["has_budget"])
-        # 纯父级中文描述从 desc_by_code 补。
         self.assertEqual(out["06-00-0000"]["desc"], "木作")
-        # L3 同样展示自身完整范围的待发生与动态成本。
-        self.assertEqual(out["06-11-0010"]["unincurred"], 10000.0)
-        self.assertEqual(out["06-11-0010"]["dynamic"], 40000.0)
+        self.assertIsNone(out["06-11-0010"]["unincurred"])
+        self.assertEqual(out["06-11-0010"]["dynamic"], 30000.0)
         self.assertEqual(out["06-11-0010"]["budget"], 40000.0)
         self.assertTrue(out["06-11-0010"]["has_budget"])
 
-    def test_parent_budget_is_deduplicated_when_child_budget_exists(self):
-        # 父子预算并存时父级视为小计，只保留最细预算；已发生仍按 own 原子上卷。
+    def test_entered_parent_budget_is_preserved_when_child_budget_exists(self):
+        # Entered source parent and child retain separate budgets; only incurred adds upward.
         own = {
             "06-11-0000": {
                 "budget": 5000.0,
@@ -373,12 +371,15 @@ class RollupSubjectAmountsTest(unittest.TestCase):
             },
         }
         out = rollup_subject_amounts(own)
-        self.assertEqual(out["06-11-0000"]["budget"], 40000.0)
-        self.assertEqual(out["06-11-0000"]["unincurred"], 8000.0)
-        self.assertEqual(out["06-11-0000"]["dynamic"], 40000.0)
+        self.assertEqual(out["06-11-0000"]["budget"], 5000.0)
+        self.assertEqual(out["06-11-0010"]["budget"], 40000.0)
+        self.assertEqual(out["06-11-0000"]["unincurred"], 0.0)
+        self.assertEqual(out["06-11-0000"]["dynamic"], 32000.0)
+        self.assertEqual(out["06-11-0000"]["overrun_display"], 27000.0)
         self.assertEqual(out["06-11-0000"]["incurred"], 32000.0)
 
     def test_parent_pending_uses_its_complete_scope_instead_of_child_pending_sum(self):
+        # Each L1/L2 uses its own source scope; L3 forecast is inactive.
         own = {
             "01-00-0000": {
                 "budget": 30.0,
@@ -403,21 +404,18 @@ class RollupSubjectAmountsTest(unittest.TestCase):
         unspent_l2 = out["01-20-0000"]
         l3 = out["01-20-0010"]
 
-        # 每一级均显示本级范围的净额超支/结余。
         self.assertEqual(overrun_l2["unincurred"], 0.0)
         self.assertEqual(overrun_l2["dynamic"], 120.0)
         self.assertEqual(overrun_l2["overrun_display"], 20.0)
         self.assertEqual(unspent_l2["unincurred"], 50.0)
         self.assertEqual(unspent_l2["dynamic"], 100.0)
-        # 父级重复预算先去重，L1 再按自己的完整范围独立计算，而非对子级 pending 求和。
-        self.assertEqual(l1["budget"], 200.0)
+        self.assertEqual(l1["budget"], 30.0)
         self.assertEqual(l1["incurred"], 210.0)
         self.assertEqual(l1["unincurred"], 0.0)
         self.assertEqual(l1["dynamic"], 210.0)
-        self.assertEqual(l1["overrun_display"], 10.0)
+        self.assertEqual(l1["overrun_display"], 180.0)
         self.assertIsNone(l1["surplus_display"])
-        # L3 历史待发生/动态不参与计算，展示值来自 L3 自己的预算/已发生范围。
-        self.assertEqual((l3["unincurred"], l3["dynamic"]), (50.0, 100.0))
+        self.assertEqual((l3["unincurred"], l3["dynamic"]), (None, 50.0))
         self.assertIsNone(l3["overrun_display"])
 
     def test_empty_input(self):

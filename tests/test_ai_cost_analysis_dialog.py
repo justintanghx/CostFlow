@@ -10,8 +10,10 @@
 
 from __future__ import annotations
 
+import pytest
 from PyQt6.QtWidgets import QComboBox, QTableWidgetItem
 
+from costflow.services.i18n import current_language, set_language
 from costflow.views.ai_cost_analysis_dialog import (
     _COL_AMOUNT,
     _COL_CODE,
@@ -21,6 +23,16 @@ from costflow.views.ai_cost_analysis_dialog import (
 
 _PROJECTS = [("924 Magnolia Dr", "924 Magnolia Dr"), ("9 Oak Avenue", "9 Oak Avenue")]
 _CODES = [("03-30-0010", "Concrete Slab"), ("06-11-0010", "Framing Labor")]
+
+
+@pytest.fixture(params=("zh", "en"))
+def language(request):
+    previous = current_language()
+    set_language(request.param)
+    try:
+        yield request.param
+    finally:
+        set_language(previous)
 
 
 def _rows():
@@ -104,23 +116,27 @@ def test_delete_selected_row(qapp):
     assert out[0]["code"] == "06-11-0010"  # 剩第二行
 
 
-def test_total_matches_flow_amount(qapp):
+def test_total_matches_flow_amount(qapp, language):
     dlg = _dlg(qapp, flow_amount=1000.0)  # 两行各 500 = 1000
-    assert "一致" in dlg._lbl_total.text()
+    assert ("一致" if language == "zh" else "Matches the flow amount") in dlg._lbl_total.text()
+    assert "1000" in dlg._lbl_total.text()
 
 
-def test_total_mismatch_shows_diff(qapp):
+def test_total_mismatch_shows_diff(qapp, language):
     dlg = _dlg(qapp, flow_amount=1200.0)  # Σ=1000, 流程=1200
     txt = dlg._lbl_total.text()
-    assert "差" in txt
+    assert ("差" if language == "zh" else "difference") in txt
     assert "1200" in txt
+    assert "1000" in txt and "-200" in txt
 
 
-def test_amount_edit_recomputes_total(qapp):
+def test_amount_edit_recomputes_total(qapp, language):
     dlg = _dlg(qapp, flow_amount=1000.0)
     # 改成 Σ=1100 → 不再一致。
     dlg._table.setItem(0, _COL_AMOUNT, QTableWidgetItem("600"))
-    assert "差" in dlg._lbl_total.text()
+    assert ("差" if language == "zh" else "difference") in dlg._lbl_total.text()
+    assert "1100" in dlg._lbl_total.text() and "1000" in dlg._lbl_total.text()
+    assert [row["amount"] for row in dlg.result_rows()] == [600.0, 500.0]
 
 
 def test_reset_restores_original(qapp):
@@ -134,10 +150,10 @@ def test_reset_restores_original(qapp):
     assert out[0]["amount"] == 500.0
 
 
-def test_out_of_dict_warning_in_header(qapp):
+def test_out_of_dict_warning_in_header(qapp, language):
     dlg = _dlg(qapp, warnings={"out_of_dict": 2, "bad_json": False})
     # 顶部说明含未配码提示。
-    assert "2 行" in dlg._head_text()
+    assert ("2 行" if language == "zh" else "2 row(s)") in dlg._head_text()
 
 
 def test_outcome_apply_and_pending(qapp):

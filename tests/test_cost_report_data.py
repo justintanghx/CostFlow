@@ -339,9 +339,13 @@ class FB6DataLayerTest(unittest.TestCase):
         self.assertEqual(l1_06["budget"], 180.0)  # 子叶求和
         self.assertEqual(l1_06["desc"], "框架")
         self.assertTrue(l1_06["analysis"])  # 总结分析非空
-        for detail in (row for row in rows if row["level"] in {2, 3}):
+        for detail in (row for row in rows if row["level"] == 3):
             self.assertEqual(detail["reason"], "")
             self.assertEqual(detail["analysis"], "")
+        l2 = next(row for row in rows if row["code"] == "33-70-0000")
+        self.assertEqual(l2["overrun"], 40.0)  # 90 incurred - 50 source budget.
+        self.assertTrue(l2["reason"])
+        self.assertTrue(l2["analysis"])
         self.assertEqual(len({(r["level"], r["code"]) for r in rows}), len(rows))
 
 

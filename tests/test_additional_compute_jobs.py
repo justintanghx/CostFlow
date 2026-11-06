@@ -214,7 +214,9 @@ def test_zero_budget_l1_uses_formula_overrun() -> None:
     # Each subject level displays its own net result; only L1 contributes to
     # the footer. Summing visible parent and child cells would count it thrice.
     assert {row["level"] for row in enriched.cost_codes} == {1, 2, 3}
-    assert all(row["budget_overrun"] == 100.0 for row in enriched.cost_codes)
+    assert all(row["budget_overrun"] == 100.0 for row in enriched.cost_codes if row["level"] in {1, 2})
+    assert all(row["budget_overrun"] is None and row["pending_amount"] is None
+               for row in enriched.cost_codes if row["level"] == 3)
     assert sum(row["footer_budget_overrun"] for row in enriched.cost_codes) == 100.0
     assert all(row["budget_surplus"] is None for row in enriched.cost_codes)
 
@@ -327,7 +329,10 @@ def test_pending_parent_lock_marks_only_nonzero_direct_child_mismatches() -> Non
     )
     by_code = {row["cost_code"]: row for row in mismatched.cost_codes}
     assert by_code["01-00-0000"]["pending_children_mismatch"] is True
-    assert by_code["01-10-0000"]["pending_children_mismatch"] is True
+    # L1 compares active L2 scopes; inactive L3 does not create an L2 warning.
+    assert by_code["01-10-0000"]["pending_children_mismatch"] is False
+    assert by_code["01-00-0000"]["pending_amount"] == 90.0
+    assert by_code["01-10-0000"]["pending_amount"] == 80.0
     assert by_code["01-10-0010"]["pending_children_mismatch"] is False
 
     cleared = _apply_p1_cost_code_overrides(
@@ -344,7 +349,7 @@ def test_pending_parent_lock_marks_only_nonzero_direct_child_mismatches() -> Non
     assert cleared_by_code["01-10-0000"]["pending_children_mismatch"] is False
     assert cleared_by_code["01-00-0000"]["pending_amount"] == 90.0
     assert cleared_by_code["01-10-0000"]["pending_amount"] == 0.0
-    assert cleared_by_code["01-10-0010"]["pending_amount"] == 0.0
+    assert cleared_by_code["01-10-0010"]["pending_amount"] is None
 
 
 def test_pending_parent_lock_compares_only_remaining_nonzero_direct_children() -> None:
@@ -352,7 +357,7 @@ def test_pending_parent_lock_compares_only_remaining_nonzero_direct_children() -
         budget_amount=Decimal("100"),
         budget_by_code={
             "01-10-0010": Decimal("60"),
-            "01-10-0020": Decimal("40"),
+            "01-20-0010": Decimal("40"),
         },
         incurred_by_code={},
         paid_by_code={},
@@ -361,26 +366,30 @@ def test_pending_parent_lock_compares_only_remaining_nonzero_direct_children() -
     matching = _apply_p1_cost_code_overrides(
         facts,
         {
-            "01-10-0000": {"unincurred": {"value": "30", "revision": 1}},
-            "01-10-0010": {"unincurred": {"value": "0", "revision": 2}},
-            "01-10-0020": {"unincurred": {"value": "30", "revision": 3}},
+            "01-00-0000": {"unincurred": {"value": "30", "revision": 1}},
+            "01-10-0000": {"unincurred": {"value": "0", "revision": 2}},
+            "01-20-0000": {"unincurred": {"value": "30", "revision": 3}},
         },
         parent_codes={"01-00-0000", "01-10-0000"},
     )
     matching_by_code = {row["cost_code"]: row for row in matching.cost_codes}
-    assert matching_by_code["01-10-0000"]["pending_children_mismatch"] is False
+    assert matching_by_code["01-00-0000"]["pending_children_mismatch"] is False
+    assert matching_by_code["01-10-0000"]["pending_amount"] == 0.0
+    assert matching_by_code["01-20-0000"]["pending_amount"] == 30.0
 
     mismatched = _apply_p1_cost_code_overrides(
         facts,
         {
-            "01-10-0000": {"unincurred": {"value": "30", "revision": 1}},
-            "01-10-0010": {"unincurred": {"value": "0", "revision": 2}},
-            "01-10-0020": {"unincurred": {"value": "35", "revision": 4}},
+            "01-00-0000": {"unincurred": {"value": "30", "revision": 1}},
+            "01-10-0000": {"unincurred": {"value": "0", "revision": 2}},
+            "01-20-0000": {"unincurred": {"value": "35", "revision": 4}},
         },
         parent_codes={"01-00-0000", "01-10-0000"},
     )
     mismatched_by_code = {row["cost_code"]: row for row in mismatched.cost_codes}
-    assert mismatched_by_code["01-10-0000"]["pending_children_mismatch"] is True
+    assert mismatched_by_code["01-00-0000"]["pending_children_mismatch"] is True
+    assert mismatched_by_code["01-00-0000"]["pending_amount"] == 30.0
+    assert mismatched_by_code["01-20-0000"]["pending_amount"] == 35.0
 
 
 def test_explicit_zero_parent_lock_warns_when_direct_children_remain_nonzero() -> None:
@@ -405,7 +414,7 @@ def test_explicit_zero_parent_lock_warns_when_direct_children_remain_nonzero() -
     assert locked.dynamic == Decimal("25")
 
 
-def test_project_rollup_passes_l1_l2_l3_pending_overrides_to_shared_calculator(
+def test_project_rollup_passes_only_active_l1_l2_pending_overrides_to_shared_calculator(
     monkeypatch,
 ) -> None:
     facts = calculate_p1_project_financial_facts(
@@ -447,12 +456,12 @@ def test_project_rollup_passes_l1_l2_l3_pending_overrides_to_shared_calculator(
     assert captured["overrides"] == {
         "01-00-0000": "150",
         "01-10-0000": "600",
-        "01-10-0010": 0,
     }
     by_code = {row["cost_code"]: row for row in enriched.cost_codes}
     assert by_code["01-00-0000"]["pending_override_value"] == "150"
     assert by_code["01-10-0000"]["pending_override_value"] == "600"
-    assert by_code["01-10-0010"]["pending_override_value"] == 0
+    assert by_code["01-10-0010"]["pending_override_value"] is None
+    assert by_code["01-10-0010"]["pending_override_revision"] == 3
 
 
 @pytest.mark.parametrize(
@@ -460,7 +469,9 @@ def test_project_rollup_passes_l1_l2_l3_pending_overrides_to_shared_calculator(
     [
         ("01-00-0000", "150", Decimal("150"), Decimal("2050"), Decimal("50")),
         ("01-10-0000", "700", Decimal("700"), Decimal("2600"), Decimal("600")),
-        ("01-10-0010", "900", Decimal("900"), Decimal("2800"), Decimal("800")),
+        # Historical L3 locks do not replace the source project fallback:
+        # 2,000 budget - 1,900 incurred = 100 pending, no overrun.
+        ("01-10-0010", "900", Decimal("100"), Decimal("2000"), Decimal("0")),
     ],
 )
 def test_total_only_budget_pending_lock_uses_project_budget_for_variance(
@@ -1702,7 +1713,7 @@ def test_project_rollup_uses_zero_budget_without_any_budget_authority_row() -> N
     assert values["budget_version_id"] == ""
 
 
-def test_project_rollup_explicit_zero_detail_replaces_a_stale_parent_budget() -> None:
+def test_project_rollup_explicit_zero_detail_preserves_source_parent_and_project_total() -> None:
     budget = _project_budget_version(budget_amount=1000)
     budget["snapshot_json"] = {
         "values": [
@@ -1723,14 +1734,20 @@ def test_project_rollup_explicit_zero_detail_replaces_a_stale_parent_budget() ->
     asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
     values = _published_project_values(cursor)
-    assert values["summary_budget_amount"] == 0.0
+    assert values["summary_budget_amount"] == 1000.0
     assert values["budget_source_declared_total"] == 1000.0
     assert values["budget_cost_code_allocation_total"] == 0.0
-    assert values["budget_cost_code_allocation_strategy"] == "detail_bottom_up_zero"
-    assert values["summary_budget_overrun"] == 250.0
+    assert values["budget_cost_code_allocation_strategy"] == "source_preserved"
+    assert values["summary_pending_cost"] == 750.0
+    assert values["summary_dynamic_cost"] == 1000.0
+    assert values["summary_budget_overrun"] == 0.0
     by_code = {row["cost_code"]: row for row in values["financial_by_cost_code"]}
     assert by_code["01-10-0010"]["own_budget_amount"] == 0.0
-    assert by_code["01-00-0000"]["budget_overrun"] == 250.0
+    assert by_code["01-10-0010"]["budget_amount"] == 0.0
+    assert by_code["01-10-0000"]["budget_amount"] == 1000.0
+    assert by_code["01-10-0000"]["own_budget_amount"] == 1000.0
+    assert by_code["01-00-0000"]["budget_amount"] == 1000.0
+    assert by_code["01-00-0000"]["budget_overrun"] is None
 
 
 def test_project_rollup_uses_one_p1_fact_set_for_contract_flow_and_off_process() -> None:
@@ -1952,8 +1969,8 @@ def test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence() -
     assert l2["pending_amount"] == 25.0
     assert l2["pending_footer_owner"] is False
     assert l2["footer_pending_amount"] == 0.0
-    assert by_code["02-30-0010"]["pending_override_value"] == "0"
-    assert by_code["02-30-0010"]["pending_override_revision"] == 7
+    # An otherwise empty L3 historical lock is not a current financial row.
+    assert "02-30-0010" not in by_code
     assert by_code["03-40-0000"]["pending_override_value"] == "0"
     assert by_code["03-40-0000"]["pending_override_revision"] == 8
     override_query = next(

@@ -837,7 +837,7 @@ class ProjLevelThreeTest(unittest.TestCase):
         self.assertEqual(_proj_level_three(own_inc, own_bud), (100.0, None, None))
         self.assertEqual(
             _proj_level_three(own_inc, own_bud, {"01-10-0010": 900.0}),
-            (200.0, 100.0, None),
+            (100.0, None, None),
         )
         self.assertEqual(
             _proj_level_three(
@@ -858,6 +858,16 @@ class ProjLevelThreeTest(unittest.TestCase):
                 },
             ),
             (150.0, 50.0, None),
+        )
+        # The active L2 default is 500. Its -50 or zero lock drives unlocked
+        # L1's 100 + (lock - 500) below zero, where the ancestor clamps it.
+        self.assertEqual(
+            _proj_level_three(own_inc, own_bud, {"01-10-0000": -50.0}),
+            (0.0, None, 100.0),
+        )
+        self.assertEqual(
+            _proj_level_three(own_inc, own_bud, {"01-10-0000": 0.0}),
+            (0.0, None, 100.0),
         )
 
 

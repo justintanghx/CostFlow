@@ -11,6 +11,7 @@ from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.dynamic_cost import INCLUDE_IN_DYNAMIC_COL
 from costflow.project_map import Project, ProjectIndex, ProjectResolver
 from costflow.schema import Record
+from costflow.services.i18n import current_language, set_language
 from costflow.services.runtime_presentation import flow_display_aliases
 from costflow.split_engine import SplitEngine
 from costflow.views.grid_columns import ViewMode, visible_columns
@@ -75,12 +76,17 @@ class IncludeInDynamicViewsTest(unittest.TestCase):
 
     def test_flow_view_still_shows_deny(self):
         # 流程视角仍显示全部(含「否」), 用户在此切换是/否。
-        rows = self._rows(ViewMode.FLOW)
-        details = [r for r in rows if not r.is_group]
-        self.assertEqual(len(details), 2)
-        flags = sorted(r.cells.get("include_in_dynamic", "") for r in details)
         # owner 2026-06-24: 不计入显「否」(不再留空) → 一条「否」+ 一条「是」。
-        self.assertEqual(flags, ["否", "是"])
+        previous = current_language()
+        try:
+            for language, labels in (("zh", ["否", "是"]), ("en", ["No", "Yes"])):
+                with self.subTest(language=language):
+                    set_language(language)
+                    details = [row for row in self._rows(ViewMode.FLOW) if not row.is_group]
+                    self.assertEqual(len(details), 2)
+                    self.assertEqual(sorted(row.cells["include_in_dynamic"] for row in details), labels)
+        finally:
+            set_language(previous)
 
     def test_cloud_flow_uses_effective_rule_when_no_override_is_stored(self):
         rejected = flow_display_aliases(

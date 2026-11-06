@@ -1,5 +1,30 @@
 # CostFlow_X 版本演进
 
+## 2.4.20
+
+Integrated source candidate; final product Gate, signed build, installed-client
+acceptance and publication remain pending. Existing imported business data and
+uncertain requests are retained.
+
+- Follow verified project identities when restoring a legacy Workflow view,
+  while preserving the original uncertain edit and its revision tokens.
+- Display Cost Summary project names and business numbers from Project Info
+  without changing internal identities or project ownership.
+- Preserve the original local device-database startup exception for sanitized
+  diagnostics. This diagnostic change does not establish login recovery.
+- Distinguish unavailable import-permission verification from an explicit
+  denial; both still stop import submission.
+- Replace repeated COS package-body readbacks with bound local SHA256, server
+  CRC64 and fresh object-identity checks. Keep signatures, channel locks,
+  feed-last publication and explicit one-shot full verification boundaries.
+- Align retained tests and operating documentation with the existing source
+  budget authority and L1/L2 forecast rules; do not change financial amounts
+  to satisfy obsolete L3 or child-wins expectations.
+
+Budget interface acceptance and its code integration remain ordered after the
+real 6146 preview, commit and server readback. Unverified JOB, memory mitigation,
+login and contract-automation results are not claimed by this candidate entry.
+
 ## 2.4.16
 
 Source candidate; signed build and installed-client acceptance remain pending.

@@ -68,6 +68,8 @@ def test_optimistic_pending_edit_cascades_up_until_a_manual_parent_lock(qapp) ->
         _header("01-10-0000", budget=2000, incurred=1500, own_incurred=300),
         _header("01-10-0010", budget=2000, incurred=1200, own_incurred=1200),
     ]
+    # This is retained history, not a current editable pending value.
+    rows[2].raw_cells["pending_override_value"] = "900"
     model = GridModel()
     model.set_view_mode(ViewMode.COST_CODE)
     model.set_rows(rows)
@@ -78,45 +80,37 @@ def test_optimistic_pending_edit_cascades_up_until_a_manual_parent_lock(qapp) ->
         row = next(r for r in model.rows() if r.raw_cells.get("cc_code") == code)
         return _amount(row.cells.get("subject_unincurred_dynamic_cost"))
 
-    window._v2_optimistic_three_cols_patch(
-        "cc-01-10-0010", "subject_unincurred_dynamic_cost", "900"
-    )
-    assert [pending(code) for code in ("01-10-0010", "01-10-0000", "01-00-0000")] == [
-        900,
-        600,
-        200,
-    ]
-    assert _amount(grid.footer.cells["subject_unincurred_dynamic_cost"]) == 200
-    assert _amount(grid.footer.cells["subject_dynamic_cost"]) == 2100
+    # L2 default 500 -> lock 700 adds 200 to unlocked L1 default 100.
+    window._v2_optimistic_three_cols_patch("cc-01-10-0000", "subject_unincurred_dynamic_cost", "700")
+    assert [pending(code) for code in ("01-10-0000", "01-00-0000")] == [700, 300]
+    leaf = next(r for r in model.rows() if r.raw_cells.get("cc_code") == "01-10-0010")
+    assert leaf.cells["subject_unincurred_dynamic_cost"] == ""
+    assert leaf.cells["subject_budget_overrun"] == leaf.cells["subject_budget_surplus"] == ""
+    assert _amount(leaf.cells["subject_dynamic_cost"]) == 1200
+    assert leaf.raw_cells["pending_override_value"] == "900"
+    assert _amount(grid.footer.cells["subject_unincurred_dynamic_cost"]) == 300
+    assert _amount(grid.footer.cells["subject_dynamic_cost"]) == 2200
 
-    window._v2_optimistic_three_cols_patch(
-        "cc-01-10-0000", "subject_unincurred_dynamic_cost", "700"
-    )
-    assert [pending(code) for code in ("01-10-0010", "01-10-0000", "01-00-0000")] == [
-        900,
-        700,
-        300,
-    ]
+    window._v2_optimistic_three_cols_patch("cc-01-00-0000", "subject_unincurred_dynamic_cost", "150")
+    window._v2_optimistic_three_cols_patch("cc-01-10-0000", "subject_unincurred_dynamic_cost", "800")
+    assert [pending(code) for code in ("01-10-0000", "01-00-0000")] == [800, 150]
+    assert _amount(grid.footer.cells["subject_dynamic_cost"]) == 2050
+    # A legacy L3 write attempt cannot change a row, ancestor or footer.
+    before = {r.row_id: dict(r.cells) for r in model.rows()}
+    footer = grid.footer
+    window._v2_optimistic_three_cols_patch("cc-01-10-0010", "subject_unincurred_dynamic_cost", "950")
+    assert {r.row_id: dict(r.cells) for r in model.rows()} == before
+    assert grid.footer is footer
+    assert leaf.raw_cells["pending_override_value"] == "900"
 
-    window._v2_optimistic_three_cols_patch(
-        "cc-01-00-0000", "subject_unincurred_dynamic_cost", "150"
-    )
-    window._v2_optimistic_three_cols_patch(
-        "cc-01-10-0010", "subject_unincurred_dynamic_cost", "950"
-    )
-    assert [pending(code) for code in ("01-10-0010", "01-10-0000", "01-00-0000")] == [
-        950,
-        700,
-        150,
-    ]
-
-    window._v2_optimistic_three_cols_patch(
-        "cc-01-00-0000", "subject_unincurred_dynamic_cost", ""
-    )
+    # A negative L2 lock stays negative; the manually locked L1 remains 150.
+    window._v2_optimistic_three_cols_patch("cc-01-10-0000", "subject_unincurred_dynamic_cost", "-50")
+    assert [pending(code) for code in ("01-10-0000", "01-00-0000")] == [-50, 150]
+    window._v2_optimistic_three_cols_patch("cc-01-00-0000", "subject_unincurred_dynamic_cost", "")
     assert pending("01-00-0000") == 0
-    parent = next(
-        row for row in model.rows() if row.raw_cells.get("cc_code") == "01-00-0000"
-    )
+    parent = next(r for r in model.rows() if r.raw_cells.get("cc_code") == "01-00-0000")
     assert parent.raw_cells["pending_override_value"] == "0"
+    window._v2_optimistic_three_cols_patch("cc-01-10-0000", "subject_unincurred_dynamic_cost", "1000")
+    assert pending("01-00-0000") == 0
     assert _amount(grid.footer.cells["subject_dynamic_cost"]) == 1900
     assert window.summary_footer is grid.footer

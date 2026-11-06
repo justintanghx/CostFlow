@@ -268,23 +268,29 @@ def test_parent_contract_scope_does_not_count_child_actual_cost_twice():
     assert by_code["01-10-0000"]["incurred_amount"] == 1000
 
 
-def test_manual_pending_and_unassigned_refund_remain_authoritative():
+@pytest.mark.parametrize("scope", ["01-00-0000", "01-10-0000"])
+def test_manual_pending_and_unassigned_refund_remain_authoritative(scope):
     facts = _load(contracts=[_contract("a", 1000)], flows=[_flow(500, "a"), _flow(-100)],
                   off_process=[_off_process(200)], overrides=[
-                      {"project_id": "project-1", "cost_code": CODE,
+                       {"project_id": "project-1", "cost_code": scope,
                        "field_key": "unincurred", "override_value": "50", "revision": 2}])
     assert facts.incurred == Decimal("1100")
     assert facts.pending == Decimal("50")
     assert facts.dynamic == Decimal("1150")
 
 
-def test_explicit_negative_manual_pending_is_not_clamped_on_its_subject():
+@pytest.mark.parametrize("scope", ["01-00-0000", "01-10-0000"])
+@pytest.mark.parametrize("manual", [-50, 0])
+def test_explicit_nonpositive_manual_pending_is_not_clamped_on_its_active_subject(scope, manual):
     facts = _load(flows=[_flow(100)], overrides=[
-        {"project_id": "project-1", "cost_code": CODE,
-         "field_key": "unincurred", "override_value": "-50", "revision": 2}])
-    leaf = next(row for row in facts.cost_codes if row["cost_code"] == CODE)
-    assert leaf["pending_amount"] == -50
-    assert leaf["dynamic_amount"] == 50
+         {"project_id": "project-1", "cost_code": scope,
+          "field_key": "unincurred", "override_value": str(manual), "revision": 2}])
+    rows = {row["cost_code"]: row for row in facts.cost_codes}
+    assert rows[scope]["pending_amount"] == manual
+    assert rows[scope]["pending_override_value"] == str(manual)
+    assert rows[scope]["dynamic_amount"] == 100 + manual
+    assert rows[CODE]["pending_amount"] is None
+    assert rows[CODE]["incurred_amount"] == 100
 
 
 def test_unsigned_foreign_and_unassigned_costs_do_not_reduce_other_commitments():

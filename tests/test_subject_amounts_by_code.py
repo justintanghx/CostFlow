@@ -130,22 +130,39 @@ class SubjectAmountsParentInclusionTest(unittest.TestCase):
         # 零预算下 L1 动态 100 超支 100；L2/L3 不拥有超支列。
         self.assertEqual(out["06-00-0000"]["overrun_display"], 100.0)
 
-    def test_budget_deduped_parent_subtotal_zero(self):
-        # 二级段小计预算 600(下有三级 400)→ 父级 budget 去重置 0; 三级保留 400; 合计 400 非 1000。
-        r = _rec(51, "100", "06-11-0000")  # 父级有 own 已发生
-        pbc = {"06-11-0000": [{"budget": "600"}], "06-11-0010": [{"budget": "400"}]}
-        out = subject_amounts_by_code(
-            flat=_flat(self.eng, [r]),
-            cost_codes=self.idx,
-            contracts_by_row={},
-            project_budgets_by_code=pbc,
-            budgets={},
-        )
-        self.assertEqual(out["06-11-0000"]["budget"], 0)  # 段小计去重
-        self.assertEqual(out["06-11-0000"]["incurred"], 100.0)  # 但 own 已发生保留
-        self.assertEqual(out["06-11-0010"]["budget"], 400.0)
-        total_budget = sum(v["budget"] for v in out.values())
-        self.assertEqual(total_budget, 400.0)  # 不双计小计
+    def test_parent_source_display_and_zero_are_separate_from_additive_contributions(self):
+        from decimal import Decimal
+
+        from business_api.financial_authority import calculate_p1_project_financial_facts
+
+        for parent_budget in (600, 0):
+            with self.subTest(parent_budget=parent_budget):
+                r = _rec(51, "100", "06-11-0000")
+                pbc = {"06-11-0000": [{"budget": str(parent_budget)}],
+                       "06-11-0010": [{"budget": "400"}]}
+                out = subject_amounts_by_code(
+                    flat=_flat(self.eng, [r]), cost_codes=self.idx,
+                    contracts_by_row={}, project_budgets_by_code=pbc, budgets={},
+                )
+                self.assertEqual(out["06-11-0000"]["budget"], parent_budget)
+                self.assertEqual(out["06-11-0000"]["budget_display"], parent_budget)
+                self.assertEqual(out["06-11-0000"]["incurred"], 100.0)
+                self.assertEqual(out["06-11-0010"]["budget"], 400.0)
+                # Scope displays overlap. Compare them to the same server facts,
+                # whose separate own fields define the non-overlapping frontier.
+                facts = calculate_p1_project_financial_facts(
+                    budget_amount=Decimal(parent_budget),
+                    budget_by_code={"06-11-0000": Decimal(parent_budget),
+                                    "06-11-0010": Decimal(400)},
+                    incurred_by_code={"06-11-0000": Decimal(100)}, paid_by_code={},
+                )
+                rows = {row["cost_code"]: row for row in facts.cost_codes}
+                for code in pbc:
+                    self.assertEqual(out[code]["budget_display"], rows[code]["budget_amount"])
+                    self.assertTrue(rows[code]["has_source_budget"])
+                self.assertEqual(rows["06-11-0000"]["own_budget_amount"], parent_budget)
+                self.assertEqual(rows["06-11-0010"]["own_budget_amount"], 0.0)
+                self.assertEqual(sum(row["own_budget_amount"] for row in rows.values()), parent_budget)
 
     def test_legacy_blank_pending_override_is_ignored_by_the_formula(self):
         r = _rec(52, "100", "06-11-0000")

@@ -1,17 +1,7 @@
-"""大改造III 第三验收批 Step 1(+ 06-13 订正): 科目视角逐码预算「按计入行三态求和」。
+"""Entered source anchors retain authority; uncoded breakdowns stay available.
 
-预算表里一个科目行(Cost Code 单元格非空)下面常跟几条无码的缩进明细拆解行(经识别继承了上面的码)。
-旧实现把科目行 + 拆解行全部求和 → 同一笔预算被算两遍。第一轮(误)修成「只算科目行」, 但 owner
-2026-06-13 订正: 那会漏掉真正的清单明细——560 Appliances 的 ``11-31-0020`` 第一行是 ``Range 1×$8,750``
-(科目行, 带工程量/单价), 下面 7 行 Hood/Dishwasher/Fridge… 是同码的其它清单行(无码格), 8,750 + 这 7 行
-= $29,750 才是该码预算。
-
-最终口径(``presenter._budget_contrib_rows``)按科目行形态三选一:
-  1. 科目行带「工程量/单价」(清单明细) → 科目行 + 它下面的拆解行都计(560 Appliances=29,750);
-  2. 科目行无量价但有金额(纯小计行) → 只计科目行(850 Cabinet Materials=7,378.82, 不双计);
-  3. 科目行无量价且无金额(码头占位) → 计它下面的拆解行(61 Irving 多码, 预算挂拆解行)。
-``is_breakdown`` 未标(老路径/老测试) → 每行各自当纯小计行 → 全部计入(向后兼容)。
-真实库验证: 850 完美 / 560 99.85% / 61 Irving 96.4%。
+Quantity/price and outline presentation never authorize adding a breakdown twice.
+Only a missing anchor amount derives a value from the retained breakdown rows.
 """
 
 import os
@@ -33,8 +23,8 @@ class CodeBudgetOwnPureTest(unittest.TestCase):
         self.assertEqual(_code_budget_own(rows), 7378.82)
         self.assertEqual(len(_budget_contrib_rows(rows)), 1)
 
-    def test_line_item_anchor_with_qty_price_adds_breakdowns(self):
-        # 形态1: 560 Appliances——科目行 Range 1×$8,750(带工程量/单价)下面 7 行其它电器, 全部相加。
+    def test_line_item_quantity_and_price_do_not_double_count_breakdowns(self):
+        # An entered 8,750 anchor stays authoritative despite quantity/price and retained breakdowns.
         rows = [
             {"budget": "$8,750", "quantity": "1", "unit_price": "$8,750", "is_breakdown": False},
             {
@@ -70,8 +60,9 @@ class CodeBudgetOwnPureTest(unittest.TestCase):
                 "is_breakdown": True,
             },
         ]
-        self.assertEqual(_code_budget_own(rows), 29750.0)
-        self.assertEqual(len(_budget_contrib_rows(rows)), 8)
+        self.assertEqual(_code_budget_own(rows), 8750.0)
+        self.assertEqual(_budget_contrib_rows(rows), [rows[0]])
+        self.assertEqual(len(rows), 8)
 
     def test_blank_header_anchor_uses_breakdowns(self):
         # 形态3: 科目行只是码头(无量价无金额), 预算全挂在拆解行上 → 计拆解行。
@@ -167,8 +158,8 @@ class LoaderBreakdownTagTest(unittest.TestCase):
         w._costflow_cost_codes = idx
         return w
 
-    def test_loader_tags_breakdown_and_line_item_sum(self):
-        # 真实 560 Appliances 结构: 科目行 Range 带量价 + 7 行其它电器(无码格, 继承), 合计 29,750。
+    def test_loader_retains_breakdowns_without_adding_them_to_entered_anchor(self):
+        # Keep every source breakdown row; quantity/price do not change anchor authority.
         from costflow.cost_code import CostCodeEntry, CostCodeIndex
         from costflow.db import ProjectBudgetVersionDAO
 
@@ -218,10 +209,8 @@ class LoaderBreakdownTagTest(unittest.TestCase):
         )
         w = self._stub_window(idx)
         rows = w._v2_load_project_budgets_by_code(["S0001"])["11-31-0020"]
-        # 第一行是科目行(有码格), 其余 7 行是拆解行。
         self.assertEqual([r["is_breakdown"] for r in rows], [False] + [True] * 7)
-        # 清单明细科目行(带量价) → 科目行 + 7 拆解行全部相加 = 29,750。
-        self.assertEqual(_code_budget_own(rows), 29750.0)
+        self.assertEqual(_code_budget_own(rows), 8750.0)
 
     def test_loader_subtotal_anchor_not_double_counted(self):
         # 真实 850 Cabinet 结构: 科目行 7,378.82 无量价(纯小计) + 两条拆解之和= 科目行 → 只算 7,378.82。
