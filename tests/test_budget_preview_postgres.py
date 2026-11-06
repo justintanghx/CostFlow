@@ -19,7 +19,10 @@ from business_api.repository import InMemoryBusinessRepository
 from business_api.secure_file_imports import ImportRequest, SecureImportService
 
 DSN = os.environ.get("BUDGET_PREVIEW_PG_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN, reason="isolated budget-preview PostgreSQL fixture required")
+pytestmark = [
+    pytest.mark.gate_c,
+    pytest.mark.skipif(not DSN, reason="isolated budget-preview PostgreSQL fixture required"),
+]
 
 
 def run(coroutine):
