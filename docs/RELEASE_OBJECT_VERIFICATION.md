@@ -93,7 +93,12 @@ https://cloud.tencent.com/document/practice/436/40334
 
 ## Prepared local entry for the next release
 
-This operator is pinned to **2.4.20**, with **2.4.19** as its rollback baseline.
+The standalone publication operator is pinned to **2.4.20**, with **2.4.19**
+as its rollback baseline. The application's shared `scripts/release_226_*`
+modules retain the historical **2.4.6/2.4.5** contract also used by phase9 server
+deployment/smoke code. They contain the same low-transfer implementation, with
+only the explicitly pinned versions and four canary baseline SHA/size constants
+differing. Do not repin those shared server modules to publish this desktop.
 Canary Setup/Full byte lengths and SHA256 values are pinned from the existing
 local 2.4.19 promotion record, not inferred from filenames. Its old receipt is
 still insufficient for metadata-only object reuse: it lacks ETag, CRC64 and
@@ -107,8 +112,10 @@ workspace. The original 13-file change is based on `3bb1d84b`; its review base i
 has not been changed. Existing `publish_client2419.py` and `release-operator2419`
 still select the old implementation and MUST NOT be used for the next release.
 
-Run these module entry points with the working directory set to this reviewed
-operator, using the existing Python environment and existing authorized channel
+Run these module entry points with the working directory set to the standalone
+`release-tools-next-local` operator at reviewed commit `63c90a1`, not the
+application checkout's shared scripts. Use the existing Python environment and
+existing authorized channel
 configuration. The following are parameter outlines for a future authorized
 release, not commands executed by this local review:
 
@@ -126,12 +133,21 @@ python -m scripts.release_226_cos promote
 ```
 
 The last outline is a read-only remote plan; it is not an offline command.
+The application `scripts/release.ps1` Build invocation must explicitly pass
+`-Version 2.4.20 -PreviousVersion 2.4.19` and the exact verified baseline/feed
+paths; its shared historical default must not select the baseline for this
+desktop release. No build, sign or product-Gate requirement is waived here.
 Only an independently authorized apply may add `--apply` and exact confirmation
 `PROMOTE COSTFLOW 2.4.20 FEED LAST`, with a new output path. Before any production
 write, the coordinator must retain the existing single production writer/lease
 and invoke this operator inside that boundary; the COS channel lock does not
 replace the production coordination lease. Do not route through the old 2.4.19
 wrapper, copy its version-specific waivers, or mutate an in-flight operator.
+Do not use the historical phase9 controller to raise a 2.4.20 client floor.
+Where the retained-compatible-server path applies, preserve the current floor
+and obtain the unchanged strict server identity/compatibility/canary evidence
+validated by the standalone operator. This change does not authorize a floor
+increase or server migration.
 Feed restoration uses the same new module's `restore-feed` subcommand and exact
 confirmation `RESTORE COSTFLOW 2.4.19 FEED`. It binds the signed local baseline
 before taking the lock, then verifies its remote object without a package GET.

@@ -15,8 +15,8 @@ import pytest
 
 from scripts import release_226_cos as cos
 
-KEY = "probe/CostFlow-win-Setup-2.4.20.exe"
-VERSION = "2.4.20"
+KEY = "probe/CostFlow-win-Setup-2.4.6.exe"
+VERSION = "2.4.6"
 BUCKET = "release-bucket-123"
 REGION = "ap-shanghai"
 CRC = crcmod.mkCrcFun(0x142F0E1EBA9EA3693, initCrc=0, xorOut=0xFFFFFFFFFFFFFFFF, rev=True)
@@ -226,8 +226,8 @@ def test_object_generation_or_checksum_change_refuses_receipt_reuse(tmp_path, ch
 
 @pytest.mark.parametrize("field,value", [
     ("bucket", "other-bucket"), ("region", "ap-other"),
-    ("environment", "staging"), ("release_version", "2.4.19"),
-    ("remote_key", "probe/CostFlow-win-Setup-2.4.19.exe"),
+    ("environment", "staging"), ("release_version", "2.4.5"),
+    ("remote_key", "probe/CostFlow-win-Setup-2.4.5.exe"),
 ])
 def test_receipt_cannot_move_to_another_object_destination_or_release(tmp_path, field, value):
     client = Client()
