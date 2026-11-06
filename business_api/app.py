@@ -160,7 +160,7 @@ from .runtime_snapshots import (
     normalize_runtime_preferences,
 )
 from .secure_file_import_router import create_secure_file_import_router
-from .secure_file_imports import ImportConflictError, ImportRequest, SecureImportService
+from .secure_file_imports import ImportAuthorizationError, ImportConflictError, ImportRequest, SecureImportService
 from .security import LoginLockoutStore
 from .sessions import NoopSessionChecker, PostgresSessionChecker, SessionChecker, SessionCheckError
 from .source_data_read import PostgresSourceDataProvider, create_source_data_router
@@ -3446,10 +3446,13 @@ def create_app(
                 status_code=401, detail={"code": exc.code, "message": exc.message}
             ) from exc
 
-    async def apply_secure_file_import(parsed, run, idempotency_key: str) -> dict[str, Any]:
+    async def apply_secure_file_import(parsed, run, idempotency_key: str, *, user: UserContext) -> dict[str, Any]:
         repository: BusinessRepository = app.state.repository
         active_graph: ImpactGraph = app.state.impact_graph
         request = run.request
+        if (user.user_id != run.user_id or user.org_id != request.org_id
+                or request.org_id != ORG_ID):
+            raise ImportAuthorizationError("import confirmation owner or organization differs")
         if parsed.source_kind == "source_rows":
             body = SourceImportRequest(
                 source_kind=parsed.source_kind,
@@ -3477,7 +3480,7 @@ def create_app(
             try:
                 response = await repository.import_source(
                     body,
-                    user=UserContext(user_id=run.user_id),
+                    user=user,
                     impact=active_graph.resolve("import", body.source_kind),
                     operation_id=request.operation_id,
                     diagnostics_id=request.diagnostics_id,
@@ -3494,7 +3497,7 @@ def create_app(
         return await apply_business_file_import(
             repository,
             parsed,
-            user=UserContext(user_id=run.user_id),
+            user=user,
             impact=impacted,
             operation_id=request.operation_id,
             diagnostics_id=request.diagnostics_id,
@@ -3528,6 +3531,11 @@ def create_app(
                 apply=effective_secure_import_apply,
                 ramp_resolutions=body.get("ramp_resolutions"),
             )
+        except ImportAuthorizationError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "business_permission_denied", "message": str(exc)},
+            ) from exc
         except KeyError as exc:
             raise HTTPException(
                 status_code=404,

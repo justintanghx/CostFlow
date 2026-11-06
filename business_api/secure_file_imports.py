@@ -344,6 +344,9 @@ class SecureImportService:
         ramp_resolutions: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         resolutions = _validated_ramp_resolutions(ramp_resolutions)
+        if (user is None or not org_id or user.org_id != org_id
+                or org_id != self._org_id):
+            raise ImportAuthorizationError("import confirmation requires the current organization owner")
         if resolutions:
             return await self._replace_ramp_resolution_preview(
                 run_id=run_id,
@@ -413,6 +416,7 @@ class SecureImportService:
                     parsed=parsed,
                     run=run,
                     idempotency_key=request.idempotency_key,
+                    user=user,
                 )
                 result = _attach_phase3_ramp_staging_binding(
                     request=request,
@@ -439,6 +443,7 @@ class SecureImportService:
             return dict(persisted["result"] or {})
 
         parsed, run, apply, _payload = self._pending[run_id]
+        _require_import_owner(user, run)
         lifecycle = self._lifecycle.runs[run_id]
         if lifecycle.status == "succeeded" and lifecycle.result is not None:
             return dict(lifecycle.result)
@@ -457,7 +462,7 @@ class SecureImportService:
         )
         lifecycle.status = "applying"
         try:
-            result = await _invoke_apply(apply, parsed, run, run.request.idempotency_key)
+            result = await _invoke_apply(apply, parsed, run, run.request.idempotency_key, user=user)
             result = _attach_phase3_ramp_staging_binding(
                 request=run.request,
                 report=dict(lifecycle.report or {}),
@@ -1052,7 +1057,7 @@ class SecureImportService:
                     **({"column_mapping": request.column_mapping} if request.column_mapping is not None else {}),
                 )
                 run.status = "awaiting_confirmation"
-                result = await _invoke_apply(apply, parsed, run, request.idempotency_key)
+                result = await _invoke_apply(apply, parsed, run, request.idempotency_key, user=user)
                 run.status = "succeeded"
                 run.result = dict(result)
                 return dict(result)
@@ -1103,7 +1108,7 @@ class SecureImportService:
                     **({"column_mapping": request.column_mapping} if request.column_mapping is not None else {}),
                 )
                 run.status = "awaiting_confirmation"
-                result = await _invoke_apply(apply, parsed, run, request.idempotency_key)
+                result = await _invoke_apply(apply, parsed, run, request.idempotency_key, user=user)
                 run.status = "succeeded"
                 run.result = dict(result)
                 return dict(result)
@@ -1401,19 +1406,37 @@ def _validated_ramp_resolutions(
     return normalized
 
 
+def _require_import_owner(user: UserContext, run: ImportRun) -> None:
+    if (not user.user_id or user.user_id != run.user_id
+            or not user.org_id or user.org_id != run.request.org_id):
+        raise ImportAuthorizationError("import confirmation owner or organization differs")
+
+
 async def _invoke_apply(
     apply: Callable[..., Awaitable[dict[str, Any]]],
     parsed: ParsedImportFile,
     run: ImportRun,
     idempotency_key: str,
+    *,
+    user: UserContext,
 ) -> dict[str, Any]:
+    _require_import_owner(user, run)
     parameters = tuple(inspect.signature(apply).parameters.values())
-    accepts_key = len(parameters) >= 3 or any(
+    positional = tuple(parameter for parameter in parameters
+                       if parameter.kind in (inspect.Parameter.POSITIONAL_ONLY,
+                                             inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                       and parameter.name != "user")
+    accepts_key = len(positional) >= 3 or any(
         parameter.kind is inspect.Parameter.VAR_POSITIONAL for parameter in parameters
     )
+    accepts_user = any(
+        (parameter.name == "user" and parameter.kind is not inspect.Parameter.POSITIONAL_ONLY)
+        or parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters
+    )
+    kwargs = {"user": user} if accepts_user else {}
     if accepts_key:
-        return await apply(parsed, run, idempotency_key)
-    return await apply(parsed, run)
+        return await apply(parsed, run, idempotency_key, **kwargs)
+    return await apply(parsed, run, **kwargs)
 
 
 async def _invoke_apply_with_lease(
@@ -1427,8 +1450,9 @@ async def _invoke_apply_with_lease(
     parsed: ParsedImportFile,
     run: ImportRun,
     idempotency_key: str,
+    user: UserContext,
 ) -> dict[str, Any]:
-    apply_task = asyncio.create_task(_invoke_apply(apply, parsed, run, idempotency_key))
+    apply_task = asyncio.create_task(_invoke_apply(apply, parsed, run, idempotency_key, user=user))
     heartbeat_task = asyncio.create_task(
         _renew_apply_lease(
             store=store,
