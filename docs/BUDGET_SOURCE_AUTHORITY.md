@@ -73,3 +73,17 @@ Original M2 is still open for original-export/outline/UI value comparison and
 the remaining formal budget sheet/version assignments, including SFH per-sheet
 project roles. A browser formula observation is not a numeric grid comparison.
 This increment enables neither production publication nor nightly scheduling.
+
+## Desktop project directory
+
+The complete, verified Project Info directory supplies the project identity,
+display number, name and classification used by budget search and the shared
+project navigation. The directory is bound to the current account, organization
+and transport epoch; an unavailable directory is distinct from a verified empty
+one. The selected snapshot and navigation scope still restrict displayed rows.
+
+Budget versions supply amounts and action descriptors. A directory project
+without a version in the current snapshot remains searchable with a blank
+amount. Historical budget identities outside the active directory remain
+accessible and are marked separately. A directory refresh changes display
+labels without rewriting version data, source aliases or manual allocations.

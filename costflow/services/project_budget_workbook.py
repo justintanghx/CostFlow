@@ -17,6 +17,7 @@ Headless (no Qt) so it is unit-testable.
 from __future__ import annotations
 
 import datetime as _dt
+import math
 import os
 import re
 
@@ -96,7 +97,7 @@ _TOKEN_RE = re.compile(
       | (?P<range>\$?[A-Za-z]{1,3}\$?\d+\s*:\s*\$?[A-Za-z]{1,3}\$?\d+)
       | (?P<func>[A-Za-z_][A-Za-z0-9_.]*)\s*\(
       | (?P<ref>\$?[A-Za-z]{1,3}\$?\d+)
-      | (?P<op>[+\-*/^&])
+      | (?P<op>[+\-*/^&%])
       | (?P<lp>\()
       | (?P<rp>\))
       | (?P<comma>,)
@@ -168,7 +169,8 @@ class _SheetFormulaCalc:
         saved = (getattr(self, "_toks", None), getattr(self, "_i", 0))
         self._toks, self._i = toks, 0
         try:
-            return self._expr()
+            result = self._expr()
+            return result if self._peek()[0] is None else None
         finally:
             self._toks, self._i = saved
 
@@ -231,6 +233,10 @@ class _SheetFormulaCalc:
             return self._factor()
         v = self._atom()
         k, val = self._peek()
+        while k == "op" and val == "%":
+            self._adv()
+            v = None if v is None else v / 100.0
+            k, val = self._peek()
         if k == "op" and val == "^":
             self._adv()
             rhs = self._factor()
@@ -274,6 +280,16 @@ class _SheetFormulaCalc:
             return _AGG[name](nums)
         if name == "ROUND":
             return round(nums[0], int(nums[1]) if len(nums) > 1 else 0) if nums else None
+        if name == "ROUNDUP":
+            number = _as_num(args[0]) if args else None
+            places = _as_num(args[1]) if len(args) > 1 else 0
+            if number is None or places is None or not 1 <= len(args) <= 2:
+                return None
+            digits = int(places)
+            if abs(digits) > 308:
+                return None
+            factor = 10.0 ** digits
+            return math.copysign(math.ceil(abs(number) * factor) / factor, number)
         if name == "ABS":
             return abs(nums[0]) if nums else None
         if name in ("IFERROR", "IFNA"):

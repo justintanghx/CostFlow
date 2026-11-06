@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import threading
+import time
 import urllib.parse
 import uuid
 from collections.abc import Callable, Iterable
@@ -12,6 +14,9 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from .source_import_contract import validate_source_import_contract
+
+_BUDGET_PREVIEW_WAIT_SECONDS = 60.0
+_BUDGET_PREVIEW_POLL_SECONDS = 1.0
 
 
 class RawImportTransport(Protocol):
@@ -74,6 +79,10 @@ class ImportCancelled(RuntimeError):
     pass
 
 
+class _BudgetPreviewWaitCancelled(ImportCancelled):
+    retryable = True
+
+
 class RawImportFailed(RuntimeError):
     def __init__(
         self,
@@ -84,6 +93,8 @@ class RawImportFailed(RuntimeError):
         operation_id: str = "",
         diagnostics_id: str = "",
         retryable: bool = False,
+        file_hash: str = "",
+        file_bytes: int = 0,
     ) -> None:
         super().__init__(message)
         self.status = int(status)
@@ -91,6 +102,8 @@ class RawImportFailed(RuntimeError):
         self.operation_id = str(operation_id)
         self.diagnostics_id = str(diagnostics_id)
         self.retryable = bool(retryable)
+        self.file_hash = str(file_hash)
+        self.file_bytes = int(file_bytes)
 
 
 @dataclass(frozen=True)
@@ -175,6 +188,11 @@ class RawFileImportClient:
             allow_session_retry=False,
             cancelled=cancelled,
         )
+        if request.import_type == "project_budget" and response.get("status") == "validating":
+            raise RawImportFailed(
+                "import preview is still validating", code="preview_validating",
+                operation_id=operation_id, diagnostics_id=diagnostics_id, retryable=True,
+            )
         return _validate_preview(response, operation_id=operation_id, diagnostics_id=diagnostics_id)
 
     def resume(
@@ -182,6 +200,7 @@ class RawFileImportClient:
         request: RawImportRequest,
         *,
         cancelled: Callable[[], bool] | None = None,
+        timeout_seconds: float | None = None,
     ) -> dict[str, Any]:
         """Recover one existing preview identity without uploading its file again."""
 
@@ -201,9 +220,23 @@ class RawFileImportClient:
             retry_limit=0,
             allow_session_retry=False,
             cancelled=cancelled,
+            timeout_seconds=(None if timeout_seconds is None else
+                             min(self._timeout_seconds, timeout_seconds)),
         )
         status = str(response.get("status") or "").strip()
         if status == "validating":
+            if request.import_type == "project_budget" and response.get("recovery") == "file_required":
+                digest = str(response.get("file_hash") or "")
+                size = response.get("file_bytes")
+                if (len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)
+                        or type(size) is not int or size < 1):
+                    raise RawImportFailed("invalid budget recovery binding", code="invalid_preview")
+                raise RawImportFailed(
+                    "The interrupted budget preview needs the original file",
+                    code="preview_file_required", retryable=True,
+                    operation_id=operation_id, diagnostics_id=diagnostics_id,
+                    file_hash=digest, file_bytes=size,
+                )
             raise RawImportFailed(
                 "import preview is still validating",
                 code="preview_validating",
@@ -634,6 +667,11 @@ class RawFileImportWorker:
         self._preview: dict[str, Any] | None = None
         self._resume_existing = bool(resume_existing)
         self._resume_only = bool(resume_only)
+        self._preview_outcome_unknown = False
+
+    @property
+    def preview_outcome_unknown(self) -> bool:
+        return self._preview_outcome_unknown
 
     def cancel(self) -> None:
         self._cancelled.set()
@@ -645,6 +683,11 @@ class RawFileImportWorker:
     def preview(
         self, *, progress: Callable[[int, int], None] | None = None
     ) -> dict[str, Any]:
+        budget = self._request.import_type == "project_budget"
+        if budget:
+            # A resumed identity already has an uncertain prior outcome. A
+            # fresh request can still fail locally or be explicitly rejected.
+            self._preview_outcome_unknown = self._resume_existing
         if self._resume_existing:
             try:
                 self._preview = self._client.resume(
@@ -661,13 +704,57 @@ class RawFileImportWorker:
                             code="legacy_lark_result_pending", retryable=True) from exc
                     raise RawImportFailed("Legacy Lark preview cancelled; select the file again to start a new delta import",
                         code="legacy_lark_restart_required")
-            except ImportCancelled:
+            except ImportCancelled as exc:
+                if budget:
+                    raise _BudgetPreviewWaitCancelled(
+                        "Budget preview lookup cancelled; the original request is retained") from exc
                 try:
                     self._client.cancel_identity(self._request)
                 except RawImportFailed:
                     pass
                 raise
             except RawImportFailed as exc:
+                if budget:
+                    if exc.code == "preview_validating":
+                        return self._wait_budget_preview(exc)
+                    if exc.code == "preview_file_required" and not self._resume_only:
+                        # This is an explicit durable missing-body response,
+                        # not a 404 or an uncertain/active validation result.
+                        path = self._request.file_path
+                        if not os.path.isfile(path):
+                            raise
+                        digest = hashlib.sha256()
+                        size = 0
+                        with open(path, "rb") as source:
+                            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                                if self._cancelled.is_set():
+                                    raise _BudgetPreviewWaitCancelled(
+                                        "Budget preview recovery cancelled; the original request is retained") from exc
+                                digest.update(chunk)
+                                size += len(chunk)
+                        if size != exc.file_bytes or digest.hexdigest() != exc.file_hash:
+                            raise RawImportFailed(
+                                "Select the original budget file to recover its preview",
+                                code="preview_file_mismatch", retryable=True,
+                                operation_id=exc.operation_id, diagnostics_id=exc.diagnostics_id,
+                            ) from exc
+                        try:
+                            self._preview = self._client.upload(
+                                self._request, cancelled=self._cancelled.is_set, progress=progress)
+                        except ImportCancelled as cancelled:
+                            raise _BudgetPreviewWaitCancelled(
+                                "Budget preview recovery cancelled; the original request is retained") from cancelled
+                        except RawImportFailed as recovered:
+                            if recovered.code == "preview_validating":
+                                return self._wait_budget_preview(recovered)
+                            raise
+                        if self._cancelled.is_set():
+                            raise _BudgetPreviewWaitCancelled(
+                                "Budget preview recovery cancelled; the original request is retained") from exc
+                        self._preview_outcome_unknown = False
+                        return dict(self._preview)
+                    self._preview_outcome_unknown = exc.code not in {"preview_failed", "preview_cancelled"}
+                    raise
                 if exc.status != 404 or exc.code != "import_not_found":
                     raise
                 if self._resume_only:
@@ -683,18 +770,86 @@ class RawFileImportWorker:
             if self._resume_only:
                 raise RawImportFailed("Legacy Lark recovery cannot create an upload", code="legacy_lark_restart_required")
             try:
+                if budget:
+                    # Even a cancelled upload may have reached the server.
+                    self._resume_existing = True
                 self._preview = self._client.upload(
                     self._request,
                     cancelled=self._cancelled.is_set,
                     progress=progress,
                 )
-            except ImportCancelled:
+            except ImportCancelled as exc:
+                if budget:
+                    self._preview_outcome_unknown = True
+                    raise _BudgetPreviewWaitCancelled(
+                        "Budget preview upload cancelled; the original request is retained") from exc
                 try:
                     self._client.cancel_identity(self._request)
                 except RawImportFailed:
                     pass
                 raise
+            except RawImportFailed as exc:
+                if budget:
+                    # Only the first upload can establish rejection of a new
+                    # identity. The same error on resume proves nothing about
+                    # the original run. Retryable errors stay uncertain.
+                    rejected = not exc.retryable and (
+                        exc.status in {400, 403, 413, 422}
+                        or exc.code == "authentication_required"
+                    )
+                    self._preview_outcome_unknown = not rejected
+                    if rejected:
+                        self._resume_existing = False
+                    if exc.code == "preview_validating":
+                        return self._wait_budget_preview(exc)
+                raise
+            except (OSError, ValueError):
+                if budget:
+                    # RawFileImportClient wraps transport errors; these direct
+                    # errors come from its local file/request preflight.
+                    self._resume_existing = False
+                    self._preview_outcome_unknown = False
+                raise
+        if budget and self._cancelled.is_set():
+            raise _BudgetPreviewWaitCancelled(
+                "Budget preview wait cancelled; the original request is retained")
+        self._preview_outcome_unknown = False
         return dict(self._preview)
+
+    def _wait_budget_preview(self, last_error: RawImportFailed) -> dict[str, Any]:
+        """Only look up this request; waiting cannot upload, confirm or cancel it."""
+        deadline = time.monotonic() + _BUDGET_PREVIEW_WAIT_SECONDS
+        while True:
+            remaining = deadline - time.monotonic()
+            if self._cancelled.is_set() or (
+                remaining > 0 and self._cancelled.wait(min(_BUDGET_PREVIEW_POLL_SECONDS, remaining))
+            ):
+                raise _BudgetPreviewWaitCancelled(
+                    "Budget preview wait cancelled; the original request is retained")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RawImportFailed(
+                    "Budget preview is still validating; retry its result lookup",
+                    code="preview_validating", retryable=True,
+                    operation_id=last_error.operation_id, diagnostics_id=last_error.diagnostics_id,
+                ) from last_error
+            try:
+                self._preview = self._client.resume(
+                    self._request, cancelled=self._cancelled.is_set, timeout_seconds=remaining)
+            except ImportCancelled as exc:
+                raise _BudgetPreviewWaitCancelled(
+                    "Budget preview lookup cancelled; the original request is retained") from exc
+            except RawImportFailed as exc:
+                if exc.code != "preview_validating":
+                    self._preview_outcome_unknown = exc.code not in {"preview_failed", "preview_cancelled"}
+                    raise
+                last_error = exc
+            else:
+                if self._cancelled.is_set():
+                    raise _BudgetPreviewWaitCancelled(
+                        "Budget preview wait cancelled; the original request is retained")
+                self._preview_outcome_unknown = False
+                return dict(self._preview)
 
     def confirm(
         self,

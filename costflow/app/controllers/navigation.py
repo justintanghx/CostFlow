@@ -205,6 +205,10 @@ class NavigationMixin:
                 continue
             catalog[project_id] = {
                 "project_id": project_id,
+                "project_number": str(values.get("project_info_project_id") or "").strip(),
+                "house_type": str(values.get("project_info_house_type") or ""),
+                "floor_count": values.get("project_info_floor_count"),
+                "building_area": values.get("project_info_building_area"),
                 # Project numbers/IDs are storage handles only.  A missing
                 # authoritative name must stay missing so the UI can fail
                 # visibly instead of silently presenting the number as the
@@ -230,6 +234,11 @@ class NavigationMixin:
         self._nav_cloud_project_catalog_revision = str(
             getattr(snapshot, "revision", "") or ""
         )
+        workbook = self.__dict__.get("_v2_budget_workbook")
+        refresh_directory = getattr(workbook, "set_project_directory", None)
+        if callable(refresh_directory):
+            refresh_directory(catalog, self._nav_cloud_project_catalog_revision,
+                              context=self._v2_cloud_project_owner_context)
         cascade = self.__dict__.get("_nav_active_cascade")
         if cascade is not None:
             selected = cascade["scope"]
@@ -293,11 +302,11 @@ class NavigationMixin:
     def _nav_project_names(self) -> dict:
         """{project_id: project_name}(项目名称是唯一索引)。"""
         if self._nav_cloud_authority_active():
+            from costflow.services.project_directory import current_project_directory
+
             return {
                 project_id: str(item.get("project_name") or "").strip()
-                for project_id, item in dict(
-                    getattr(self, "_nav_cloud_project_catalog", {}) or {}
-                ).items()
+                for project_id, item in (current_project_directory(self) or {}).items()
                 if str(item.get("project_name") or "").strip()
             }
         cache = getattr(self, "_nav_pid_names_cache", None)

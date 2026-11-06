@@ -6546,11 +6546,25 @@ class CloudAuthorityMixin:
                 action_descriptors[version_id] = dict(descriptor)
             if row_version_ids != version_ids or set(action_descriptors) != version_ids:
                 raise ValueError("project budget row/version identity mismatch")
+            from costflow.services.project_directory import current_project_directory
+
+            directory = current_project_directory(self)
+            directory_scope = tuple(getattr(snapshot.scope, "project_ids", ()) or ())
+            if str(snapshot.scope.project_id) != "__org__":
+                directory_scope = (str(snapshot.scope.project_id),)
             widget.load_authoritative(
                 widget_payload,
                 action_descriptors=action_descriptors,
                 submit_action=self._v2_submit_cloud_descriptor_action,
+                project_directory=directory,
+                directory_revision=self.__dict__.get("_nav_cloud_project_catalog_revision", ""),
+                directory_project_ids=directory_scope or None,
+                directory_context=(self.__dict__.get("_v2_cloud_account_id"),
+                                   self.__dict__.get("_v2_cloud_org_id"),
+                                   self.__dict__.get("_v2_cloud_transport_epoch")),
             )
+            if directory is None:
+                self._v2_request_navigation_project_catalog()
         except (TypeError, ValueError) as exc:
             self._v2_publish_cloud_candidate_error(
                 ViewMode.PROJECT_BUDGET,
@@ -6708,6 +6722,17 @@ class CloudAuthorityMixin:
             return
         self._v2_cloud_project_repair_token = None
         signature = _cloud_scope_identity(scope)
+        publication_pending = (
+            isinstance(error, CloudRuntimeError)
+            and not isinstance(error, SnapshotVerificationError)
+            and getattr(error, "status_code", 0) == 503
+            and getattr(error, "code", "") in {"runtime_snapshot_pending", "runtime_transfer_pending"}
+            and not _is_cloud_transport_failure(error)
+        )
+        self._v2_cloud_publication_wait_binding = (
+            (signature, self._v2_cloud_runtime_instance(), state, generation)
+            if publication_pending else None
+        )
         repairable = (isinstance(error, CloudRuntimeError) and not isinstance(error, SnapshotVerificationError)
                 and getattr(error, "status_code", 0) == 503
                 and getattr(error, "code", "") == "runtime_project_repair_required"
@@ -6830,13 +6855,18 @@ class CloudAuthorityMixin:
         if repairable:
             self._v2_cloud_project_repair_token = self._v2_project_repair_binding(scope)
         elif _is_cloud_transport_failure(error) or publication_pending:
-            # A first load has no verified surface to retain. Retry a bounded
-            # transient read without making the unpublished candidate visible.
+            # A first load has no verified surface to retain. Bind the wait to
+            # the new read generation after invalidating the failed candidate.
             self._v2_cloud_snapshot_worker = None
-            self._v2_schedule_cloud_read_recovery(scope, state.begin(scope), False)
+            recovery_generation = state.begin(scope)
+            if publication_pending:
+                self._v2_cloud_publication_wait_binding = (
+                    signature, self._v2_cloud_runtime_instance(), state, recovery_generation,
+                )
+            self._v2_schedule_cloud_read_recovery(scope, recovery_generation, False)
 
     def _v2_schedule_cloud_read_recovery(self, scope, generation: int, cached_surface: bool = True, *, delay_ms=None) -> None:
-        """Recover the current read; an initial uncached load gets three retries."""
+        """Retry explicit publication waits; other uncached failures get three tries."""
         from PyQt6.QtCore import QTimer
 
         prior = self.__dict__.get("_v2_cloud_read_recovery_timer")
@@ -6853,7 +6883,10 @@ class CloudAuthorityMixin:
             self._v2_cloud_read_recovery_attempts = 0
         self._v2_cloud_read_recovery_binding = binding
         attempt = min(int(self.__dict__.get("_v2_cloud_read_recovery_attempts") or 0), 5)
-        if not cached_surface and attempt >= 3:
+        publication_wait = self.__dict__.get("_v2_cloud_publication_wait_binding") == (
+            _cloud_scope_identity(scope), runtime, state, generation,
+        )
+        if not cached_surface and attempt >= 3 and not publication_wait:
             return
         self._v2_cloud_read_recovery_attempts = attempt + 1
         timer = QTimer(self)

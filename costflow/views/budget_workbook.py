@@ -107,6 +107,10 @@ class ProjectBudgetWorkbookWidget(QWidget):
         self._authoritative_actions: dict[str, dict] = {}
         self._authoritative_submit = None
         self._authoritative_lazy_versions: dict[str, dict] = {}
+        self._project_directory = None
+        self._project_directory_revision = ""
+        self._directory_project_ids = None
+        self._directory_context = None
         # Loading is explicit at the controller authority boundary. Constructing
         # MainWindow before cloud session admission must not hydrate a hidden
         # workbook from a legacy local business database.
@@ -148,6 +152,8 @@ class ProjectBudgetWorkbookWidget(QWidget):
         )
 
     def _project_name(self, project_id: str) -> str:
+        if self._project_directory is not None and project_id in self._project_directory:
+            return str(self._project_directory[project_id].get("project_name") or "")
         if self._authoritative_payload is not None:
             for tab in self._authoritative_payload.get("tabs") or ():
                 if not isinstance(tab, dict):
@@ -172,8 +178,38 @@ class ProjectBudgetWorkbookWidget(QWidget):
         return str(project_id)
 
     def _tab_label(self, project_id: str, alias) -> str:
+        if self._project_directory is not None and project_id in self._project_directory:
+            return self._project_name(project_id)
         alias = str(alias or "").strip()
         return alias or self._project_name(project_id)
+
+    def _directory_for_scope(self):
+        if self._project_directory is None:
+            return None
+        selected = self._directory_project_ids
+        if self._scope_pids is not None:
+            selected = set(self._scope_pids) if selected is None else set(selected) & set(self._scope_pids)
+        return {pid: dict(row) for pid, row in self._project_directory.items()
+                if selected is None or pid in selected}
+
+    def set_project_directory(self, projects, revision, *, context=None):
+        """Refresh display identities only; leave version facts and edits intact."""
+        if self._authoritative_payload is not None and context != self._directory_context:
+            return
+        self._project_directory = {str(pid): dict(row) for pid, row in projects.items()}
+        self._project_directory_revision = str(revision)
+        if self._authoritative_payload is None or not self.tabs.count():
+            return
+        summary = self.tabs.widget(0)
+        if isinstance(summary, BudgetSummaryWidget):
+            summary.load_authoritative(self._authoritative_payload,
+                                       project_directory=self._directory_for_scope())
+        for index in range(1, self.tabs.count()):
+            project_id = str(self.tabs.widget(index).property("project_id") or "")
+            full = self._tab_label(project_id, "")
+            self.tabs.setTabText(index, QFontMetrics(self.tabs.font()).elidedText(
+                full, Qt.TextElideMode.ElideRight, 160))
+            self.tabs.setTabToolTip(index, full)
 
     # ---- rebuild ----
     def reload(self) -> None:
@@ -241,6 +277,10 @@ class ProjectBudgetWorkbookWidget(QWidget):
         *,
         action_descriptors: dict[str, dict],
         submit_action,
+        project_directory=None,
+        directory_revision="",
+        directory_project_ids=None,
+        directory_context=None,
     ) -> None:
         """Render one verified cloud project budget without local business reads."""
         if not isinstance(payload, dict) or payload.get("schema_version") != (
@@ -313,6 +353,15 @@ class ProjectBudgetWorkbookWidget(QWidget):
             for version_id, descriptor in action_descriptors.items()
         }
         self._authoritative_submit = submit_action
+        self._project_directory = (
+            {str(pid): dict(row) for pid, row in project_directory.items()}
+            if project_directory is not None else None
+        )
+        self._project_directory_revision = str(directory_revision)
+        self._directory_project_ids = (
+            set(directory_project_ids) if directory_project_ids is not None else None
+        )
+        self._directory_context = directory_context
         self._authoritative_lazy_versions = {
             str(version.get("version_id") or ""): dict(version)
             for version in current_versions
@@ -325,6 +374,10 @@ class ProjectBudgetWorkbookWidget(QWidget):
         self._authoritative_actions = {}
         self._authoritative_submit = None
         self._authoritative_lazy_versions = {}
+        self._project_directory = None
+        self._project_directory_revision = ""
+        self._directory_project_ids = None
+        self._directory_context = None
         self.tabs.clear()
 
     def _build_authoritative_sheet(self, current: dict) -> BudgetSheetWidget:
@@ -419,7 +472,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
             parent=self,
             autoload=False,
         )
-        summary.load_authoritative(payload)
+        summary.load_authoritative(payload, project_directory=self._directory_for_scope())
         self.tabs.addTab(summary, _t("wd.budget.summary_tab"))
         project_id = str(payload["project_id"])
         current_versions = list(payload.get("current_versions") or ())
@@ -1164,28 +1217,22 @@ class BudgetSummaryWidget(QWidget):
             self.src.appendRow(row_items + [amt_it, ver_it])
         self._repopulate_options(sorted(types_seen), sorted(owners_seen))
 
-    def load_authoritative(self, payload: dict) -> None:
+    def load_authoritative(self, payload: dict, *, project_directory=None) -> None:
         """Populate the summary from verified widget data, without a database."""
+        from costflow.services.project_directory import budget_directory_rows
+
         self.src.removeRows(0, self.src.rowCount())
-        tabs = payload.get("tabs") or []
-        alias_by_project = {
-            str(tab.get("project_id") or ""): str(tab.get("tab_alias") or "").strip()
-            for tab in tabs
-            if isinstance(tab, dict) and str(tab.get("project_id") or "")
-        }
-        current_versions = [
-            dict(version)
-            for version in payload.get("current_versions") or ()
-            if isinstance(version, dict)
-        ]
-        if not current_versions and isinstance(payload.get("current_version"), dict):
-            current_versions = [dict(payload["current_version"])]
-        for current in current_versions:
-            project_id = str(current.get("project_id") or "")
-            if not project_id or project_id == "__org__":
-                continue
-            alias = alias_by_project.get(project_id) or project_id
-            values = [project_id, alias, "", "", "", "", ""]
+        types_seen, owners_seen = set(), set()
+        for directory_row in budget_directory_rows(payload, project_directory):
+            project_id = directory_row["project_id"]
+            current = directory_row["current_version"] or {}
+            values = [directory_row[key] if directory_row[key] is not None else ""
+                      for key in ("project_number", "project_name", "project_type", "cost_owner",
+                                  "house_type", "floor_count", "building_area")]
+            if directory_row["project_type"]:
+                types_seen.add(directory_row["project_type"])
+            if directory_row["cost_owner"]:
+                owners_seen.add(directory_row["cost_owner"])
             items = []
             for column, text in enumerate(values):
                 item = QStandardItem(str(text or ""))
@@ -1207,13 +1254,17 @@ class BudgetSummaryWidget(QWidget):
             amount_item = QStandardItem(amount_text)
             amount_item.setEditable(False)
             amount_item.setData(float(amount or 0.0), _SORT_ROLE)
-            version_item = QStandardItem(_ui_t("budget.view_versions"))
+            version_item = QStandardItem(_ui_t("budget.view_versions") if directory_row["has_history"]
+                                        else _ui_t("budget.no_snapshot_version"))
             version_item.setEditable(False)
-            version_item.setData(project_id, _PID_ROLE)
+            if directory_row["has_history"]:
+                version_item.setData(project_id, _PID_ROLE)
+            if directory_row["outside_directory"]:
+                version_item.setToolTip(_ui_t("budget.historical_project"))
             version_item.setData(version_item.text(), _SORT_ROLE)
             version_item.setForeground(QBrush(Qt.GlobalColor.blue))
             self.src.appendRow(items + [amount_item, version_item])
-        self._repopulate_options([], [])
+        self._repopulate_options(sorted(types_seen), sorted(owners_seen))
 
     def _repopulate_options(self, types, owners) -> None:
 

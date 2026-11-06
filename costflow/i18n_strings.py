@@ -888,6 +888,8 @@ WIDGETS: dict[str, dict[str, str]] = {
     "wd.budget.jump": {"zh": "跳转项目 ▾", "en": "Jump to Project ▾"},
     "wd.budget.restore": {"zh": "已删标签…", "en": "Deleted Tabs…"},
     "wd.budget.summary_tab": {"zh": "预算汇总表", "en": "Budget Summary"},
+    "budget.no_snapshot_version": {"zh": "当前快照无此项目版本", "en": "No version in this snapshot"},
+    "budget.historical_project": {"zh": "历史预算项目；不在当前项目清单中，原版本和归属保留。", "en": "Historical budget project outside the current directory; original versions and ownership are retained."},
     "wd.budget.status_count": {"zh": "共 {n} 个项目预算", "en": "{n} project budgets"},
     "wd.budget.status_empty": {
         "zh": "暂无项目预算，点「导入预算…」开始",
@@ -1690,6 +1692,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
     "import.failed.lifecycle": {
         "zh": "服务器未能完成此次导入。",
         "en": "The server could not complete this import.",
+    },
+    "import.failed.budget_original_file": {
+        "zh": "请重新选择原预算 Excel 文件，以继续尚未完成的预览。",
+        "en": "Select the original budget Excel file again to continue its unfinished preview.",
     },
     "import.lark.conflicts": {
         "zh": "有 {count} 组 Lark 流程无法安全确定版本或合并身份，已保留原数据及人工修改。其他可确定流程继续处理。流程编号：{numbers}。请核对来源时间、内容及已有人工决定后重新导入。",
@@ -4065,6 +4071,8 @@ REMAINING_UI_TEMPLATES: dict[str, dict[str, str]] = {
     "scope.cloud_unavailable.title": {"zh": "当前数据不可用", "en": "Data Unavailable"},
     "scope.cloud_unavailable.session_message": {"zh": "登录状态暂不可用，当前选择的数据已隐藏。", "en": "Your sign-in is temporarily unavailable, so data for the current selection is hidden."},
     "scope.cloud_unavailable.snapshot_required_message": {"zh": "当前选择的数据尚未加载完成；为避免显示过期数据，内容已隐藏。", "en": "Data for the current selection has not finished loading. It is hidden to avoid showing outdated information."},
+    "import.progress.project_catalog": {"zh": "正在读取云端项目列表；预算文件尚未上传…", "en": "Reading the cloud project list; the budget file has not been uploaded…"},
+    "import.failed.budget_project_catalog": {"zh": "未能取得已核验的项目列表；预算文件尚未上传或导入。", "en": "The verified project list could not be loaded. The budget file has not been uploaded or imported."},
     "scope.project_catalog_unavailable.message": {"zh": '暂时无法取得项目列表，请稍后重试。', "en": 'The project list is temporarily unavailable. Try again later.'},
     "scope.invalid.message": {"zh": "当前项目选择无效，请重新选择。", "en": "The current project selection is invalid. Select it again."},
     "scope.verified_project_empty.message": {"zh": '当前选择没有匹配的项目。', "en": 'No projects match the current selection.'},

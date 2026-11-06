@@ -279,3 +279,14 @@ No new component or migration should be selected merely because a much larger
 product uses it. The first experiment should demonstrate less total preparation
 and no global readiness dependency for an unrelated presentation, while keeping
 the current database and authoritative business rules.
+
+## First-load publication recovery
+
+An explicit HTTP 503 `runtime_snapshot_pending` or `runtime_transfer_pending`
+response keeps the visible view in a publication-wait state. Its read retries
+continue with backoff capped at 30 seconds even when the first load has no
+verified cached surface. Each callback remains bound to the exact runtime,
+authority state, request generation, scope and visible view; navigation,
+session changes, shutdown or a successful newer read retire it. Other uncached
+failures retain the existing three-retry limit. These retries only read the
+authoritative view and never replay an import or enqueue a calculation.

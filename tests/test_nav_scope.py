@@ -356,6 +356,8 @@ class CloudNavAuthorityTest(unittest.TestCase):
 
     def test_cloud_project_names_never_fall_back_to_project_number(self):
         stub = _CloudNavStub()
+        stub._nav_cloud_project_catalog_revision = "verified-directory"
+        stub._v2_cloud_project_owner_context = (None, None, None)
         stub._nav_cloud_project_catalog = {
             "S0062": {"project_name": ""},
             "P1": {"project_name": "Project One"},

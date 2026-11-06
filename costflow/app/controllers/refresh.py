@@ -128,6 +128,12 @@ def format_source_import_preview(label: str, preview: dict) -> str:
 
     report = preview.get("report") if isinstance(preview, dict) else None
     report = report if isinstance(report, dict) else {}
+    budget_detail = ""
+    if isinstance(report.get("budget"), dict):
+        from costflow.services.budget_import_selection import format_budget_server_preview
+        from costflow.services.i18n import current_language
+
+        budget_detail = format_budget_server_preview(label, preview, current_language() == "en")
     rows = report.get("rows", report.get("rows_imported", report.get("rows_parsed", 0)))
     rows_skipped = report.get("rows_skipped", report.get("skipped", 0))
     import_mode = str(report.get("import_mode") or "incremental")
@@ -196,6 +202,8 @@ def format_source_import_preview(label: str, preview: dict) -> str:
             run_id=run_id,
         )
     ]
+    if budget_detail:
+        lines.insert(0, budget_detail + "\n\n")
     if unsafe:
         lines.append(t("import.preview.unsafe").format(items="\n".join(map(str, unsafe))))
     conflicts = report.get("source_conflicts") or []
@@ -324,6 +332,10 @@ def _render_source_import_failure(facts: dict) -> str:
     status = int(facts.get("status") or 0)
     form = str(facts.get("ramp_form") or "")
     summary = t("import.failed.lifecycle")
+    if code == "budget_project_catalog_unavailable":
+        summary = t("import.failed.budget_project_catalog")
+    if code in {"preview_file_required", "preview_file_mismatch"}:
+        summary = t("import.failed.budget_original_file")
     if facts.get("source_conflicts"):
         summary = format_lark_source_conflicts(facts["source_conflicts"])
     if code == "ramp_form_undetermined":

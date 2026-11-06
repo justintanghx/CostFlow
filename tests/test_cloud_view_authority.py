@@ -4939,6 +4939,14 @@ def test_org_scope_budget_loads_server_validated_organization_projection(
     )
     main_window._v2_view_mode = ViewMode.PROJECT_BUDGET
 
+    main_window._nav_cloud_project_catalog = {
+        pid: {"project_id": pid, "project_number": pid, "project_name": pid}
+        for pid in ("P1", "P2")
+    }
+    main_window._nav_cloud_project_catalog_revision = "verified-directory:r1"
+    main_window._v2_cloud_project_owner_context = (
+        "acct", "org", main_window.__dict__.get("_v2_cloud_transport_epoch"),
+    )
     assert main_window._v2_request_authoritative_view() is True
     assert _wait_until(qapp, lambda: main_window._v2_cloud_snapshot is not None)
     assert _business_scopes(runtime) == [scope]
@@ -11462,6 +11470,8 @@ def test_first_uncached_publication_wait_recovers_when_snapshot_becomes_ready(
     )
     window._v2_view_mode = ViewMode.FLOW
     generation = window._v2_cloud_authority_state.begin(scope)
+    # A real publication can take longer than the ordinary three read retries.
+    window._v2_cloud_read_recovery_attempts = 4
     error = HttpxCloudRuntimeAdapter._error_from_response(
         503, {"code": code, "message": "publication pending"},
     )
@@ -11471,6 +11481,11 @@ def test_first_uncached_publication_wait_recovers_when_snapshot_becomes_ready(
     assert not window._v2_dyn_grid.grid_model().rows()
     timer = window._v2_cloud_read_recovery_timer
     assert timer is not None and timer.isActive()
+    assert timer.interval() == 16_000
+    binding = window._v2_cloud_publication_wait_binding
+    assert binding[1:3] == (runtime, window._v2_cloud_authority_state)
+    assert binding[3] != generation
+    assert window._v2_cloud_authority_state.is_current(scope, binding[3])
     timer.stop()
     timer.timeout.emit()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
@@ -14122,6 +14137,10 @@ def test_navigation_catalog_load_is_background_atomic_and_reopens_pending_picker
     assert window._nav_cloud_project_catalog == {
         "P1": {
             "project_id": "P1",
+            "project_number": "P1",
+            "house_type": "",
+            "floor_count": "",
+            "building_area": "",
             "project_name": "Project One",
             "project_type": "SFH",
             "cost_owner": "Owner A",

@@ -166,11 +166,11 @@ class BusinessApiSourceImportLifecycle:
                 self._finish_capture()
             return response
         except Exception as exc:
+            uncertain = bool(getattr(exc, "retryable", False)
+                             or getattr(self._worker, "preview_outcome_unknown", False))
             self._finish_capture("cancelled" if isinstance(exc, ImportCancelled) else "failed",
-                                 uncertain=bool(getattr(exc, "retryable", False)))
-            if not isinstance(exc, ImportCancelled) and not bool(
-                getattr(exc, "retryable", False)
-            ):
+                                 uncertain=uncertain)
+            if not isinstance(exc, ImportCancelled) and not uncertain:
                 self._clear_pending_identity()
             raise
 
@@ -508,6 +508,15 @@ class BusinessApiFileImportAdapter:
             raise BusinessApiUnavailable("business api import requires an active cloud session")
         from costflow import __version__
 
+        selected_project_ids = ()
+        if clean_import_type == "project_budget" and column_mapping is not None:
+            from .budget_workbook_reader import validate_budget_selection
+
+            selected = validate_budget_selection(column_mapping)
+            with open(file_path, "rb") as source:
+                if hashlib.file_digest(source, "sha256").hexdigest() != column_mapping["file_sha256"]:
+                    raise ValueError("budget_selection_file_changed")
+            selected_project_ids = tuple(row["project_id"] for row in selected)
         base_revision = self._import_base_revision(clean_import_type)
         identity_slot = _pending_identity_slot(
             org_id=self._org_id,
@@ -530,6 +539,7 @@ class BusinessApiFileImportAdapter:
             base_revision=int(pending.get("base_revision", base_revision)),
             client_version=str(__version__),
             column_mapping=column_mapping,
+            project_ids=selected_project_ids,
         )
         if not pending_key:
             _save_pending_identity(

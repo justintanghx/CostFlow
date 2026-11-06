@@ -3326,6 +3326,115 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             summary += "\n" + t("import.batch.unchanged").format(count=unchanged)
         QMessageBox.information(self, title, summary)
 
+    def _v2_wait_for_budget_project_catalog(self, *, timeout_ms: int = 30000) -> bool:
+        """Read the verified directory before local selection; never upload here."""
+        from PyQt6.QtCore import QEventLoop, QTimer
+
+        from costflow.services.budget_import_selection import BudgetProjectCatalogUnavailable
+
+        def ready():
+            return bool(self.__dict__.get("_nav_cloud_project_catalog")
+                        and self.__dict__.get("_nav_cloud_project_catalog_revision"))
+
+        def binding():
+            cloud = self.__dict__.get("_costflow_cloud")
+            return (str(cloud.session_id() or "") if cloud is not None else "",
+                    self.__dict__.get("_v2_cloud_org_id"),
+                    self.__dict__.get("_v2_cloud_account_id"),
+                    self.__dict__.get("_v2_cloud_transport_epoch"))
+
+        if ready():
+            return True
+        initial = binding()
+        request = getattr(self, "_v2_request_navigation_project_catalog", None)
+        if not initial[0] or not initial[1] or not callable(request) or not request():
+            raise BudgetProjectCatalogUnavailable(_ui_t("scope.project_catalog_unavailable.message"))
+        if binding() != initial:
+            raise BudgetProjectCatalogUnavailable(_ui_t("scope.project_catalog_unavailable.message"))
+        if ready():
+            return True
+        worker = self.__dict__.get("_v2_navigation_catalog_worker")
+        if worker is None:
+            raise BudgetProjectCatalogUnavailable(_ui_t("scope.project_catalog_unavailable.message"))
+
+        loop = QEventLoop(self)
+        timer = QTimer(loop)
+        timer.setSingleShot(True)
+        progress = QProgressDialog(_ui_t("import.progress.project_catalog"),
+                                   _ui_t("common.cancel"), 0, 0, self)
+        progress.setObjectName("budget_project_catalog_progress")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        connected = []
+
+        def finish(*_args):
+            loop.quit()
+
+        try:
+            for name in ("loaded", "failed", "finished"):
+                signal = getattr(worker, name, None)
+                if signal is not None:
+                    signal.connect(finish)
+                    connected.append(signal)
+            timer.timeout.connect(loop.quit)
+            progress.canceled.connect(loop.quit)
+            timer.start(max(1, int(timeout_ms)))
+            progress.show()
+            if not ready():
+                if not worker.isRunning():
+                    QTimer.singleShot(0, loop.quit)
+                loop.exec()
+            cancelled = progress.wasCanceled()
+        finally:
+            timer.stop()
+            for signal in connected:
+                try:
+                    signal.disconnect(finish)
+                except (RuntimeError, TypeError):
+                    pass
+            progress.close()
+            progress.deleteLater()
+        if cancelled:
+            return False
+        if binding() != initial or not ready():
+            raise BudgetProjectCatalogUnavailable(_ui_t("scope.project_catalog_unavailable.message"))
+        return True
+
+    def _v2_choose_budget_import(self, file_path):
+        from costflow.services.budget_import_selection import BudgetProjectCatalogUnavailable
+        from costflow.views.budget_import_selection_dialog import BudgetImportSelectionDialog
+
+        if not (self.__dict__.get("_nav_cloud_project_catalog")
+                and self.__dict__.get("_nav_cloud_project_catalog_revision")):
+            if not self._v2_wait_for_budget_project_catalog():
+                return None
+        catalog = dict(getattr(self, "_nav_cloud_project_catalog", {}) or {})
+        revision = str(getattr(self, "_nav_cloud_project_catalog_revision", "") or "")
+        session = str(self._costflow_cloud.session_id() or "")
+        org = str(getattr(self, "_v2_cloud_org_id", "") or "")
+        if not catalog or not revision or not session or not org:
+            raise BudgetProjectCatalogUnavailable(_ui_t("scope.project_catalog_unavailable.message"))
+        projects = [dict(item, project_id=str(pid)) for pid, item in catalog.items()
+                    if pid and isinstance(item, dict) and item.get("project_name")]
+        projects.sort(key=lambda row: str(row["project_name"]).casefold())
+        dialog = BudgetImportSelectionDialog(
+            file_path, projects, self, cached=getattr(self, "_v2_budget_import_catalog", None))
+        try:
+            accepted = dialog.exec() == dialog.DialogCode.Accepted
+            if dialog.catalog is not None:
+                self._v2_budget_import_catalog = dialog.catalog
+            if not accepted:
+                return None
+            def current():
+                return (str(getattr(self, "_nav_cloud_project_catalog_revision", "") or "") == revision
+                        and str(self._costflow_cloud.session_id() or "") == session
+                        and str(getattr(self, "_v2_cloud_org_id", "") or "") == org)
+            return dialog.selection(), dialog.preview_text(), current
+        finally:
+            dialog.deleteLater()
+
     def _v2_run_business_import_file_lifecycle(
         self,
         *,
@@ -3350,7 +3459,21 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
                 return "cancelled", None
             column_mapping = mapping_dialog.selection()
 
+        if import_type == "project_budget":
+            try:
+                choice = self._v2_choose_budget_import(file_path)
+            except Exception as exc:
+                return "failed", exc
+            if choice is None:
+                return "cancelled", None
+            column_mapping, preview_detail, budget_current = choice
+            prior_review = review_current
+            def review_current():
+                return budget_current() and (not callable(prior_review) or prior_review())
+
         def build_lifecycle():
+            if import_type == "project_budget" and callable(review_current) and not review_current():
+                raise RuntimeError(_ui_t("scope.project_catalog_unavailable.message"))
             if review_lifecycle is not None:
                 return review_lifecycle()
             return adapter.begin_import(
@@ -3563,6 +3686,8 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
 
     def _v2_refresh_after_business_import(self, import_type: str) -> None:
         if self._v2_cloud_authority_active():
+            if import_type in {"project_budget", "project_master", "project_area"}:
+                self._v2_request_navigation_project_catalog(force=True)
             self._v2_request_authoritative_view()
             return
         if import_type in {"project_master", "vendor_master", "project_area"}:
