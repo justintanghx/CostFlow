@@ -345,13 +345,15 @@ def publish(root: Path, version: str, *, apply: bool, review_commit: str | None 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-version", required=True)
+    parser.add_argument("--checkout", type=Path, default=ROOT,
+                        help="separate documentation worktree; execute tools from this reviewed operator")
     parser.add_argument("--apply", action="store_true", help="commit and publish after all readbacks")
     parser.add_argument("--review-commit", help="exact coordinator-reviewed 2.4.16 merge; signed tag remains the product source")
     parser.add_argument("--review-resolution", type=Path, help="coordinator-approved resolution binding every merge blob")
     parser.add_argument("--verification-receipt", type=Path, help="trusted COS object/promotion receipt; required for new publication, never downloads a package")
     args = parser.parse_args(argv)
     try:
-        result = publish(ROOT, args.expected_version, apply=args.apply,
+        result = publish(args.checkout.resolve(), args.expected_version, apply=args.apply,
                          review_commit=args.review_commit, review_resolution=args.review_resolution,
                          verification_receipt=args.verification_receipt)
         print(json.dumps({"version": args.expected_version, "result": result}))

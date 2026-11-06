@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tencent COS adapter for the fail-closed CostFlow 2.4.6 release tail."""
+"""Tencent COS adapter for the fail-closed CostFlow 2.4.20 release tail."""
 
 from __future__ import annotations
 
@@ -294,25 +294,33 @@ class TencentCosObjectStore:
         if schema == OBJECT_VERIFICATION_SCHEMA:
             rows = [payload]
         elif schema == release_226_tail.FEED_READBACK_SCHEMA:
-            if (payload.get("promotion_lock") or {}).get("release_state") != "released":
+            lock = payload.get("promotion_lock")
+            if not isinstance(lock, Mapping) or lock.get("release_state") != "released":
                 raise CosObjectStoreError("COS verification receipt has no completed lock release")
             rows = payload.get("asset_readbacks", [])
         else:
             raise CosObjectStoreError("COS verification receipt schema is unsupported")
         destination = payload.get("destination") or {}
-        if destination != self.destination_identity(str(destination.get("prefix", ""))):
+        if (not isinstance(destination, Mapping)
+                or destination != self.destination_identity(str(destination.get("prefix", "")))):
             raise CosObjectStoreError("COS verification receipt destination differs")
+        version = str(payload.get("release_version") or "")
+        if re.fullmatch(r"\d+\.\d+\.\d+", version) is None or not isinstance(rows, list) or not rows:
+            raise CosObjectStoreError("COS verification receipt version or rows are invalid")
+        pending = {}
         for row in rows:
             if not isinstance(row, Mapping):
                 raise CosObjectStoreError("COS verification receipt row is invalid")
             key = str(row.get("remote_key") or "")
+            if (not key or any(part in {"", ".", ".."} for part in key.split("/"))
+                    or any(char in key for char in "\\?#") or key in pending):
+                raise CosObjectStoreError("COS verification receipt object path is invalid or duplicated")
             if _is_control_key(key):
                 continue
             proof = row.get("verification") or {}
             if not isinstance(proof, Mapping) or not isinstance(proof.get("object"), Mapping):
                 raise CosObjectStoreError("COS verification receipt lacks bound object evidence")
             identity = proof.get("object") or {}
-            version = str(payload.get("release_version") or "")
             if (proof.get("method") not in {
                 "local_sha256_cos_crc64", "upload_crc64_local_sha256",
                 "trusted_receipt_head", "public_full_body_sha256",
@@ -322,6 +330,7 @@ class TencentCosObjectStore:
                     or identity.get("region") != self._region
                     or identity.get("environment") != self._environment
                     or identity.get("bytes") != row.get("bytes")
+                    or type(row.get("bytes")) is not int or row["bytes"] <= 0
                     or (self._environment == "production" and row.get("public_url_origin") != self._public_origin())
                     or not str(identity.get("etag") or "")
                     or not str(identity.get("last_modified") or "")
@@ -329,16 +338,22 @@ class TencentCosObjectStore:
                     or re.fullmatch(r"[0-9a-f]{64}", str(row.get("sha256"))) is None):
                 raise CosObjectStoreError("COS verification receipt lacks bound object evidence")
             full = proof["method"] == "public_full_body_sha256"
+            expected_source = ("public_body" if full else "trusted_receipt"
+                               if proof["method"] == "trusted_receipt_head" else "local_file")
             if (proof.get("remote_full_body_sha256_verified") is not full
-                    or proof.get("body_bytes_downloaded") != (row["bytes"] if full else 0)):
+                    or proof.get("body_bytes_downloaded") != (row["bytes"] if full else 0)
+                    or proof.get("sha256_source") != expected_source
+                    or (expected_source == "trusted_receipt" and re.fullmatch(
+                        r"[0-9a-f]{64}", str(proof.get("receipt_sha256"))) is None)):
                 raise CosObjectStoreError("COS verification receipt evidence type is invalid")
             named_version = re.search(r"\d+\.\d+\.\d+", key.rsplit("/", 1)[-1])
             if named_version and named_version.group() != version:
                 raise CosObjectStoreError("COS verification receipt release version differs from object name")
             _crc64({"x-cos-hash-crc64ecma": identity.get("crc64ecma", "")})
-            self._trusted_verifications[key] = {
+            pending[key] = {
                 "row": row, "receipt_sha256": hashlib.sha256(content).hexdigest(),
             }
+        self._trusted_verifications.update(pending)
 
     def _object_identity(self, key: str, headers: Any, version: str) -> dict[str, Any]:
         try:
@@ -558,6 +573,9 @@ class TencentCosObjectStore:
         if response_etag != etag:
             _close_body(response)
             raise CosObjectStoreError("COS object ETag changed during inspection")
+        if response_size > _MAX_CONTROL_BYTES or response_size != head_size:
+            _close_body(response)
+            raise CosObjectStoreError("COS control object length changed or exceeds the bounded read limit")
         try:
             size, sha256 = _hash_body(response)
         except Exception:
@@ -710,11 +728,16 @@ class TencentCosObjectStore:
             raise CosObjectStoreError("COS public destination hostname is invalid")
         return f"https://{self._bucket}.cos.{self._region}.myqcloud.com"
 
-    def _public_readback(self, key: str, *, cache_bypass: bool, full_payload: bool = False) -> Mapping[str, Any]:
+    def _public_readback(
+        self, key: str, *, cache_bypass: bool, full_payload: bool = False,
+        expected_identity: Mapping[str, Any] | None = None,
+    ) -> Mapping[str, Any]:
         if cache_bypass is not True:
             raise CosObjectStoreError("COS public readback requires cache bypass")
         if not _is_control_key(key) and not full_payload:
             raise CosObjectStoreError("COS full payload download requires explicit verification")
+        if full_payload and expected_identity is None:
+            raise CosObjectStoreError("COS full payload requires an expected HEAD identity and length")
         origin = self._public_origin()
         encoded_key = urllib.parse.quote(str(key), safe="/")
         query = urllib.parse.urlencode({"costflow_readback": uuid.uuid4().hex})
@@ -724,6 +747,7 @@ class TencentCosObjectStore:
             headers={
                 "Cache-Control": FEED_CACHE_CONTROL,
                 "Pragma": "no-cache",
+                **({"If-Match": str(expected_identity["etag"])} if expected_identity else {}),
             },
             method="GET",
         )
@@ -745,6 +769,12 @@ class TencentCosObjectStore:
             if not callable(getattr(headers, "items", None)):
                 raise CosObjectStoreError("COS public readback response headers are invalid")
             expected_size = _content_length(headers)
+            if expected_identity is not None:
+                if self._object_identity(key, headers, str(expected_identity["release_version"])) != expected_identity:
+                    raise CosObjectStoreError("COS public GET object identity or expected length changed")
+                # Bound the stream to the independently authorized HEAD length,
+                # even if a later response misreports or ignores its length.
+                expected_size = int(expected_identity["bytes"])
             if not full_payload and expected_size > _MAX_CONTROL_BYTES:
                 raise CosObjectStoreError("COS control object exceeds the bounded read limit")
             expected_cache = _cache_control_for_key(key)
@@ -811,7 +841,9 @@ class TencentCosObjectStore:
         if identity["bytes"] != expected_bytes:
             raise CosObjectStoreError("COS full verification expected length differs")
         self._full_verification_attempted.add(key)
-        descriptor = dict(self._public_readback(key, cache_bypass=True, full_payload=True))
+        descriptor = dict(self._public_readback(
+            key, cache_bypass=True, full_payload=True, expected_identity=identity,
+        ))
         # HEAD after GET binds the receipt to the same provider generation.
         after = self._client.head_object(Bucket=self._bucket, Key=key, CacheControl="no-cache")
         if (self._object_identity(key, after, release_version) != identity
@@ -951,7 +983,7 @@ def create_feed_baseline(
     prefix: str = "",
     output_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Bind the signed build to the verified, no-cache 2.4.5 production feed."""
+    """Bind the signed build to the verified, no-cache 2.4.19 production feed."""
 
     _signed, binding, assets, asset_set_sha256 = release_226_tail._validate_signed_build(
         signed_build_path
@@ -977,7 +1009,7 @@ def create_feed_baseline(
         or baseline_readback["sha256"] != feed_baseline["sha256"]
     ):
         raise CosObjectStoreError(
-            "COS remote 2.4.5 full package does not match the signed-build baseline"
+            "COS remote 2.4.19 full package does not match the signed-build baseline"
         )
     receipt = {
         "schema": release_226_tail.FEED_BASELINE_SCHEMA,
@@ -1056,7 +1088,7 @@ def _attach_public_readback_evidence(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the 2.4.6 promotion tail with an explicitly selected COS target."""
+    """Run the 2.4.20 promotion tail with an explicitly selected COS target."""
 
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)

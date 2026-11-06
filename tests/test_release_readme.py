@@ -165,9 +165,11 @@ class ReleaseReadmeTests(unittest.TestCase):
 
         def generate(args, **kwargs):
             events.append("generate")
+            self.assertEqual(args[1:3], ["-m", "scripts.publish_release_readme"])
+            self.assertEqual(args[3:5], ["--checkout", str(self.root.resolve())])
             self.assertEqual(args[-5:], ["--apply", "--expected-version", "2.4.9",
                                         "--verification-receipt", str(Path("feed.json").resolve())])
-            self.assertEqual(kwargs["cwd"], self.root.resolve())
+            self.assertEqual(kwargs["cwd"], Path(finalizer.__file__).resolve().parents[1])
             return subprocess.CompletedProcess(args, 0)
 
         with (

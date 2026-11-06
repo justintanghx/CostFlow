@@ -140,6 +140,10 @@ publication requires an explicitly selected trusted COS promotion/object receipt
 via `--verification-receipt`. It checks the feed SHA256 and size against that
 receipt and rechecks the same object's identity with a no-cache public HEAD.
 The release finalizer forwards its existing feed-readback receipt to this step.
+The reviewed operator runs its own publisher module with `--checkout` pointing
+to the separate documentation worktree; it must not execute an older publisher
+from that worktree. See the prepared next-release entry in the verification
+document below before selecting an operator directory.
 The receipt records the evidence method; metadata verification is never reported
 as a new full-body SHA256 download. Historical receipts without bound ETag,
 CRC64, length and object identity are not silently upgraded. See

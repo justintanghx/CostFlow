@@ -159,13 +159,44 @@ def state_from_feed(root: Path, feed: dict, expected: str) -> dict:
     return state
 
 
+def _open_official(request):
+    # Reuse the operator's HTTPS/no-redirect transport. urllib's default
+    # redirect handler can consume an unbounded redirect body before our limit.
+    try:
+        from scripts.release_226_cos import _default_public_opener
+    except ImportError:
+        from release_226_cos import _default_public_opener
+    try:
+        return _default_public_opener()(request)
+    except Exception as exc:
+        close = getattr(exc, "close", None)
+        if callable(close):
+            close()
+        raise ValueError("official channel request failed; no redirect or download fallback") from None
+
+
 def read_official_feed() -> dict:
     request = urllib.request.Request(FEED_URL, headers={"Cache-Control": "no-cache"})
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with _open_official(request) as response:
         if response.url != FEED_URL:
             raise ValueError("unexpected official feed redirect")
-        data = response.read(2 * 1024 * 1024 + 1)
-    if len(data) > 2 * 1024 * 1024:
+        limit = 2 * 1024 * 1024
+        declared = response.headers.get("Content-Length")
+        if declared is not None:
+            try:
+                length = int(declared)
+            except (TypeError, ValueError):
+                raise ValueError("official feed has an invalid Content-Length") from None
+            if length < 0 or length > limit:
+                raise ValueError("official feed exceeds the documentation read limit")
+        data = bytearray()
+        while chunk := response.read(min(65536, limit - len(data) + 1)):
+            data.extend(chunk)
+            if len(data) > limit:
+                raise ValueError("official feed exceeds the documentation read limit")
+        if declared is not None and len(data) != length:
+            raise ValueError("official feed length differs from Content-Length")
+    if len(data) > limit:
         raise ValueError("official feed exceeds the documentation read limit")
     return json.loads(data)
 
@@ -173,7 +204,7 @@ def read_official_feed() -> dict:
 def verify_installer(version: str) -> None:
     url = f"{CHANNEL}/CostFlow-Full-Setup-{version}.exe"
     request = urllib.request.Request(url, method="HEAD")
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with _open_official(request) as response:
         if response.status != 200 or response.url != url or int(response.headers.get("Content-Length", "0")) <= 0:
             raise ValueError("official Full Setup is unavailable")
 
