@@ -7,7 +7,11 @@ import pytest
 from PyQt6.QtWidgets import QApplication
 
 from costflow.services.project_directory import budget_directory_rows, current_project_directory
-from costflow.views.budget_workbook import BudgetSummaryWidget, ProjectBudgetWorkbookWidget, _PID_ROLE
+from costflow.views.budget_workbook import (
+    _PID_ROLE,
+    BudgetSummaryWidget,
+    ProjectBudgetWorkbookWidget,
+)
 
 
 @pytest.fixture(scope="module")
