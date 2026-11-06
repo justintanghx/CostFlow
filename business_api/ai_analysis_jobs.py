@@ -118,6 +118,13 @@ async def apply_ai_cost_analysis(cur: Any, job: dict[str, Any]) -> ApplyAiCostAn
     if not project_ids:
         raise RuntimeError("apply_ai_cost_analysis requires an authorized project scope")
 
+    from .dependency_scopes import lock_projection_scope
+    from .recovery_inputs import advance_input_revision
+
+    guard = await lock_projection_scope(cur, job)
+    if not guard.scope.global_write or guard.scope.org_id != ORG_ID:
+        raise RuntimeError("AI analysis apply requires an organization-wide dependency fence")
+
     await cur.execute(
         """select * from ai_cost_analysis
         where org_id=%s and id=%s and coalesce(is_deleted,0)=0 for update""",
@@ -168,6 +175,7 @@ async def apply_ai_cost_analysis(cur: Any, job: dict[str, Any]) -> ApplyAiCostAn
         record_key=_text(source.get("record_key")),
         rows=split_rows,
     )
+    await advance_input_revision(cur, guard.scope)
     source_key = _text(source.get("source_key"))
     projection = await rebuild_flow_projection(
         cur,

@@ -1,4 +1,5 @@
 import asyncio
+from copy import deepcopy
 
 import pytest
 
@@ -72,27 +73,73 @@ def test_payload_budget_and_failed_load_allow_later_retry() -> None:
         with pytest.raises(ValueError, match="not ready"):
             await cache.get_or_load(("org", "r1"), load)
         for _ in range(2):
-            assert (await cache.get_or_load(("org", "r1"), load))[0]["large"]
+            assert await cache.get_or_load(("org", "r1"), load) == (
+                {"large": "x" * 2048}, "hash", "revision", "time")
         assert calls == 3
 
     asyncio.run(scenario())
 
 
-def test_different_scopes_have_bounded_construction_concurrency() -> None:
+@pytest.mark.parametrize(("cache_kwargs", "expected_maximum"), [
+    ({}, 1),
+    ({"max_constructions": 2}, 2),
+])
+def test_different_scopes_have_bounded_construction_concurrency(cache_kwargs, expected_maximum) -> None:
     async def scenario():
-        cache = RuntimeSnapshotCache(max_constructions=2)
+        cache = RuntimeSnapshotCache(**cache_kwargs)
         active = maximum = 0
+        expected = [({"rows": [{"id": f"{project}-a", "amount": project},
+                              {"id": f"{project}-b", "amount": project + 1}], "total_count": 2},
+                     f"hash-{project}", f"revision-{project}", f"time-{project}")
+                    for project in range(8)]
 
-        async def load():
+        async def load(project):
             nonlocal active, maximum
             active += 1
             maximum = max(maximum, active)
             await asyncio.sleep(0.01)
             active -= 1
-            return ({"rows": []}, "hash", "revision", "time")
+            return deepcopy(expected[project])
 
-        await asyncio.gather(*(cache.get_or_load(("org", project), load) for project in range(8)))
-        assert maximum == 2
+        results = await asyncio.gather(*(cache.get_or_load(
+            ("org", project), lambda project=project: load(project)) for project in range(8)))
+        assert maximum == expected_maximum
+        assert results == expected
+
+    asyncio.run(scenario())
+
+
+def test_queued_construction_timeout_keeps_owner_and_allows_retry() -> None:
+    async def scenario():
+        cache = RuntimeSnapshotCache(max_pending=2, wait_seconds=0.02)
+        entered, release = asyncio.Event(), asyncio.Event()
+        expected = ({"rows": [{"id": "first"}]}, "hash-1", "revision-1", "time-1")
+        retried = ({"rows": [{"id": "second"}]}, "hash-2", "revision-2", "time-2")
+        queued_calls = 0
+
+        async def load_first():
+            entered.set()
+            await release.wait()
+            return deepcopy(expected)
+
+        async def load_queued():
+            nonlocal queued_calls
+            queued_calls += 1
+            return deepcopy(retried)
+
+        first = asyncio.create_task(cache.get_or_load(("first",), load_first))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=1)
+            with pytest.raises(ReadModelUnavailable, match="construction is busy"):
+                await cache.get_or_load(("second",), load_queued)
+            assert queued_calls == 0 and not first.done()
+            release.set()
+            assert await first == expected
+            assert await cache.get_or_load(("second",), load_queued) == retried
+            assert queued_calls == 1
+        finally:
+            release.set()
+            await asyncio.gather(first, return_exceptions=True)
 
     asyncio.run(scenario())
 

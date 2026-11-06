@@ -608,9 +608,23 @@ async def apply_business_file_import(
     conn = await pool.acquire()
     async with conn:
         async with conn.cursor() as cur:
-            from .dependency_scopes import lock_global_scope, lock_source_import_inputs
+            from .dependency_scopes import (
+                DependencyScope,
+                lock_global_scope,
+                lock_source_import_inputs,
+            )
+            from .recovery_inputs import advance_input_revision
 
-            if changed_master_rows is None:
+            changed_budget_projects: list[str] | None = None
+            if parsed.import_type == "project_budget":
+                # Keep the import/history fence without invalidating every
+                # project's publication just to append one budget version.
+                await lock_source_import_inputs(cur, org_id=user.org_id)
+                if await _budget_import_supports_project_scope(cur, org_id=user.org_id):
+                    changed_budget_projects = []
+                else:
+                    await lock_global_scope(cur, org_id=user.org_id)
+            elif changed_master_rows is None:
                 await lock_global_scope(cur, org_id=user.org_id)
             else:
                 # Serialize comparison with all business writers without making
@@ -646,10 +660,21 @@ async def apply_business_file_import(
                 await lock_cost_code_dictionary(cur)
             project_ids: list[str] = []
             request_scope: dict[str, Any] = {}
-            rows_imported = await _apply_rows(cur, parsed, user=user, changed_master_rows=changed_master_rows)
+            rows_imported = await _apply_rows(cur, parsed, user=user, changed_master_rows=changed_master_rows,
+                                             changed_budget_projects=changed_budget_projects)
             business_changed = changed_master_rows is None or bool(changed_master_rows)
+            if changed_budget_projects is not None:
+                project_ids = sorted(set(changed_budget_projects))
+                business_changed = bool(project_ids)
+                request_scope = {"scope_version": 2, "scope_kind": "projects",
+                                 "write_project_ids": project_ids, "comparison_project_ids": project_ids}
             if changed_master_rows is not None and business_changed:
                 await lock_global_scope(cur, org_id=user.org_id)
+            if business_changed:
+                input_scope = (DependencyScope(org_id=user.org_id, project_ids=tuple(project_ids))
+                               if changed_budget_projects is not None
+                               else DependencyScope(org_id=user.org_id, global_write=True))
+                await advance_input_revision(cur, input_scope)
             revision = current_revision + int(business_changed)
             change_summary = (
                 {}
@@ -983,6 +1008,7 @@ async def _apply_rows(
     *,
     user: UserContext,
     changed_master_rows: list[str] | None = None,
+    changed_budget_projects: list[str] | None = None,
 ) -> int:
     if parsed.import_type == "contract_ledger" and parsed.source_kind == "reviewed_lark_contracts":
         raise ValueError("reviewed_contract_native_sync_unavailable")
@@ -999,7 +1025,8 @@ async def _apply_rows(
     if parsed.import_type == "contract_ledger":
         return await _apply_contract_ledger(cur, parsed.rows, user=user)
     if parsed.import_type == "project_budget":
-        return await _apply_project_budget(cur, parsed.rows, user=user)
+        return await _apply_project_budget(cur, parsed.rows, user=user,
+                                           changed_project_ids=changed_budget_projects)
     raise ValueError(f"unsupported business file import apply: {parsed.import_type}")
 
 
@@ -1516,7 +1543,32 @@ async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]], *, user: 
     return count
 
 
-async def _apply_project_budget(cur: Any, rows: list[dict[str, Any]], *, user: UserContext) -> int:
+async def _budget_import_supports_project_scope(cur: Any, *, org_id: str) -> bool:
+    """Retain the global initialization/legacy-seal path until it can be copied."""
+    from .deferred_project_publication import deferred_publication_enabled
+    from .project_publication_inputs import _FINANCIAL_SCOPE_RULES, _global_repair_required
+
+    deferred = deferred_publication_enabled()
+    if deferred and await _global_repair_required(cur, org_id):
+        return False
+    # Eager uses project heads, not financial seals. Deferred's older full-scope
+    # seals can depend on another project's budget key; reseal those normally
+    # before starting precise producers, as the source-import path also does.
+    await cur.execute("""with latest as (
+        select max(output_revision) as revision from business_project_rollup_outputs
+      ) select (select revision is not null from latest)
+        and not exists(select 1 from cloud_project_master project cross join latest
+          left join business_project_financial_snapshot_read snapshot
+            on snapshot.org_id=project.org_id and snapshot.project_id=project.project_id
+              and snapshot.output_revision=latest.revision
+          where project.org_id=%s and coalesce(project.is_deleted,0)=0
+            and (snapshot.project_id is null or (%s and snapshot.input_proof#>>'{inputs,rules}'
+              is distinct from %s))) as supported""", (org_id, deferred, _FINANCIAL_SCOPE_RULES))
+    return (await cur.fetchone())["supported"] is True
+
+
+async def _apply_project_budget(cur: Any, rows: list[dict[str, Any]], *, user: UserContext,
+                                changed_project_ids: list[str] | None = None) -> int:
     from psycopg.types.json import Jsonb
 
     from costflow.cost_code import CostCodeEntry, CostCodeIndex
@@ -1544,6 +1596,14 @@ async def _apply_project_budget(cur: Any, rows: list[dict[str, Any]], *, user: U
     project_ids = [await resolve_budget_project(row) for row in rows]
     if len(project_ids) != len(set(project_ids)):
         raise ValueError("budget_duplicate_project_versions")
+    if changed_project_ids is not None:
+        from .dependency_scopes import DependencyScope, acquire_scope
+
+        projects = tuple(sorted(set(project_ids)))
+        # Acquire before master row locks; the caller already holds the same
+        # organization's exclusive input gate, including shared cost-code reads.
+        await acquire_scope(cur, DependencyScope(org_id=user.org_id, project_ids=projects,
+                                                write_project_ids=projects, comparison_project_ids=()))
     await cur.execute('select project_id from cloud_project_master where org_id=%s '
                       'and project_id=any(%s::text[]) order by project_id collate "C" for update',
                       (ORG_ID, sorted(set(project_ids))))
@@ -1650,5 +1710,7 @@ async def _apply_project_budget(cur: Any, rows: list[dict[str, Any]], *, user: U
             """,
             (ORG_ID, project_id, _text(version.get("tab_alias")), now, now),
         )
+        if changed_project_ids is not None:
+            changed_project_ids.append(project_id)
         count += 1
     return count

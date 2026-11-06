@@ -18,6 +18,7 @@ async def ensure_supplier_retirement(cur):
     if await cur.fetchone() is not None:
         return False
     from .dependency_scopes import lock_global_scope, lock_source_import_inputs
+    from .recovery_inputs import advance_input_revision
 
     # Retirement changes the shared supplier directory and recognition inputs.
     # Take the organization gate before the supplier/bootstrap locks, and only
@@ -26,7 +27,7 @@ async def ensure_supplier_retirement(cur):
     await cur.execute("select summary from business_supplier_retirement where org_id='local'")
     if await cur.fetchone() is not None:
         return False
-    await lock_global_scope(cur)
+    guard = await lock_global_scope(cur)
     await lock_supplier_master(cur)
     await cur.execute("select summary from business_supplier_retirement where org_id='local'")
     if await cur.fetchone() is not None:
@@ -82,6 +83,7 @@ async def ensure_supplier_retirement(cur):
     await cur.execute("insert into business_supplier_retirement(org_id,summary) values('local',%s)",
                       (Jsonb({"archived_rows": len(workers), "active_links": len(plan["links"]),
                               "suppliers": len(plan["suppliers"]), "conflicts": len(plan["issues"]), "retained_codes": pin_count}),))
+    await advance_input_revision(cur, guard.scope)
     return True
 
 

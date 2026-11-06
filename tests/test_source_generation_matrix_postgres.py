@@ -203,6 +203,11 @@ def test_whole_import_commit_and_rollback_after_real_source_write(postgres_dsn, 
         body, actor = _prepare(http, 2000, lease=_begin(http, "baseline"))
         baseline = http.post("/source/delta", headers=actor, json=body)
         assert baseline.status_code == 200, baseline.text
+        input_sql = ("select input_revision from business_dependency_revisions "
+                     "where org_id='local' and scope_key='global'")
+        with connect(postgres_dsn) as conn:
+            input_before = conn.execute(input_sql).fetchone()[0]
+        assert input_before > 0
         lease = _begin(http, "slow-import")
         body, actor = _prepare(http, 10000, lease=lease)
         with _refresh_test_admin(postgres_dsn) as admin:
@@ -224,6 +229,7 @@ def test_whole_import_commit_and_rollback_after_real_source_write(postgres_dsn, 
             assert result.status_code == 200, result.text
             assert not result.json()["source_conflicts"]
             with connect(postgres_dsn) as conn:
+                assert conn.execute(input_sql).fetchone() == (input_before + 1,)
                 assert conn.execute("select amount from source_transactions").fetchone() == ("10000",)
                 assert conn.execute("select state->>'status' from business_source_refresh_runs where run_id=%s",
                                     (lease["run_id"],)).fetchone() == ("succeeded",)
@@ -231,6 +237,7 @@ def test_whole_import_commit_and_rollback_after_real_source_write(postgres_dsn, 
             assert result.status_code == (409 if fault == "hard_deadline" else 500), result.text
             assert _snapshot(postgres_dsn) == before
             with connect(postgres_dsn) as conn:
+                assert conn.execute(input_sql).fetchone() == (input_before,)
                 assert conn.execute("select state->>'status' from business_source_refresh_runs where run_id=%s",
                                     (lease["run_id"],)).fetchone() == ("sealed",)
 

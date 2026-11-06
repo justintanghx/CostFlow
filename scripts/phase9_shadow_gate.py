@@ -31,7 +31,9 @@ TEST_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
 TEST_ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
 TEST_TARGET_ENV = "COSTFLOW_TEST_POSTGRES_TARGET"
 TARGET_DATABASES = {"shadow": DEFAULT_SHADOW_DB, "staging": DEFAULT_STAGING_DB}
-MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 87))
+# Recovery input generations are independent of the intervening migrations.
+# Admit 090 explicitly; do not implicitly expand this catalog to 087-089.
+MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 87)) + ("090",)
 LEGACY_LINE_ENDING_CHECKSUM_VERSIONS = frozenset(
     f"{number:03d}" for number in range(13, 36)
 )

@@ -110,7 +110,7 @@ async def _file_import_history(dsn, monkeypatch):
     locked, started, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
     pids = {}
     original_lock = financial_ledger_accounting.lock_accounting_mutation_scopes
-    original_import_lock = dependency_scopes.lock_global_scope
+    original_import_lock = dependency_scopes.lock_source_import_inputs
 
     async def pause_history(cur, bodies, user, **kwargs):
         await cur.execute("select pg_backend_pid() as pid")
@@ -128,7 +128,7 @@ async def _file_import_history(dsn, monkeypatch):
         return await original_import_lock(cur, **kwargs)
 
     monkeypatch.setattr(financial_ledger_accounting, "lock_accounting_mutation_scopes", pause_history)
-    monkeypatch.setattr(dependency_scopes, "lock_global_scope", observe_import)
+    monkeypatch.setattr(dependency_scopes, "lock_source_import_inputs", observe_import)
     undo = asyncio.create_task(_move(repository, alice, direction="undo", target=history["undo"][-1]["action_id"],
                                       revision=history["revision"]))
     importing = None

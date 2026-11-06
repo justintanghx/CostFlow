@@ -1680,3 +1680,230 @@ def test_project_master_apply_never_overwrites_manual_project(is_deleted: int) -
         "insert into cloud_project_master" in sql.casefold()
         for sql, _params in cursor.calls
     )
+
+
+def _budget_scope_import_case(
+    monkeypatch, *, mode="eager", projects=("A",), baseline_complete=True,
+    legacy_seal=False, global_repair=False, fail_tab=0,
+):
+    """Run real import/guard/enqueue code with immediate synthetic SQL replies.
+
+    This records SQL intent; it does not emulate PostgreSQL transactions or locks.
+    """
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", mode)
+    monkeypatch.setattr(
+        "costflow.services.project_budget_workbook.build_version_payload",
+        lambda *_args, **_kwargs: {"budget_amount": 10, "snapshot": {}, "recognized": {}},
+    )
+
+    class Cursor:
+        def __init__(self):
+            self.calls, self.result, self.jobs, self.versions, self.tabs = [], [], [], [], []
+            self.revisions = {"global": 5, "project:A": 7, "project:B": 9}
+            self.inputs = {"global": 3, "project:A": 4, "project:B": 6}
+            self.connection = None
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        async def execute(self, sql, params=None):
+            sql = " ".join(str(sql).split()).casefold()
+            self.calls.append((sql, params))
+            self.result = []
+            if sql.endswith("as required"):
+                assert params == ("local", "local")
+                self.result = [{"required": global_repair}]
+            elif sql.endswith("as supported"):
+                assert params == ("local", mode == "deferred_v1", "costflow.project-financial-inputs.v2")
+                assert "left join business_project_financial_snapshot_read" in sql
+                assert "snapshot.project_id is null" in sql
+                self.result = [{"supported": baseline_complete and not (params[1] and legacy_seal)}]
+            elif sql == "select txid_current() as transaction_id":
+                self.result = [{"transaction_id": 1}]
+            elif sql.startswith("select scope_key,revision from business_dependency_revisions"):
+                self.result = [{"scope_key": key, "revision": self.revisions[key]}
+                               for key in params[1] if key in self.revisions]
+            elif sql.startswith("insert into business_dependency_revisions"):
+                values = self.inputs if "input_revision" in sql else self.revisions
+                for key in params[1]:
+                    values[key] = values.get(key, 0) + 1
+            elif sql.startswith("select revision from business_revisions"):
+                self.result = [{"revision": 4}]
+            elif "from cloud_project_master" in sql:
+                selected = params[1] if "for update" in sql else [params[1].removeprefix("Project ")]
+                self.result = [{"project_id": project} for project in selected if project in {"A", "B"}]
+            elif sql.startswith("insert into cloud_project_budget_versions"):
+                self.versions.append(params)
+            elif sql.startswith("insert into cloud_project_budget_tabs"):
+                self.tabs.append(params)
+                if fail_tab and len(self.tabs) == fail_tab:
+                    raise RuntimeError("synthetic budget tab write failed")
+            elif sql.startswith("insert into business_compute_jobs"):
+                self.jobs.append({"project_ids": params[6].obj, "request_scope": params[9].obj})
+            elif (sql.startswith(("select pg_advisory_xact_lock", "select case when key=any("))
+                  or "from cloud_cost_code_dict" in sql
+                  or sql.startswith(("insert into business_revisions", "update business_revisions",
+                                     "insert into business_mutations", "update cloud_project_budget_versions"))):
+                pass
+            else:
+                raise AssertionError(f"unexpected synthetic budget SQL: {sql}")
+
+        async def fetchall(self):
+            return list(self.result)
+
+        async def fetchone(self):
+            return self.result[0] if self.result else None
+
+    cursor = Cursor()
+
+    class Connection:
+        exit_error = None
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, _type, error, _traceback):
+            self.exit_error = error
+            return False
+
+        def cursor(self):
+            return cursor
+
+    cursor.connection = Connection()
+
+    class Pool:
+        async def acquire(self):
+            return cursor.connection
+
+    operation = apply_business_file_import(
+        SimpleNamespace(_dsn="synthetic-only", _pool=Pool()),
+        ParsedImportFile(import_type="project_budget", entity_type="project_budget",
+                         source_detail="synthetic-budget.xlsx",
+                         rows=[{"project_hint": f"Project {project}"} for project in projects]),
+        user=UserContext(user_id="synthetic-budget-user"),
+        impact=ImpactRule(operation="import", entity_type="project_budget",
+                          direct_tables=["project_budget"], read_models=[],
+                          compute_jobs=["recalculate_project_rollups"], cache_scopes=["project"]),
+        operation_id="synthetic-budget-operation", diagnostics_id="synthetic-budget-diagnostics",
+        idempotency_key="synthetic-budget-import",
+    )
+    return cursor, operation
+
+
+@pytest.mark.parametrize("mode,projects", [
+    ("eager", ("A",)),
+    ("deferred_v1", ("A", "A")),
+    ("eager", ("B", "A")),
+    ("deferred_v1", ()),
+])
+def test_budget_import_enqueues_only_successfully_written_projects(monkeypatch, mode, projects):
+    from test_projection_bootstrap_recovery import _run_immediate
+
+    cursor, operation = _budget_scope_import_case(monkeypatch, mode=mode, projects=projects)
+    if len(projects) != len(set(projects)):
+        with pytest.raises(ValueError, match="budget_duplicate_project_versions"):
+            _run_immediate(operation)
+        assert cursor.versions == cursor.tabs == cursor.jobs == []
+        assert isinstance(cursor.connection.exit_error, ValueError)
+        assert cursor.inputs == {"global": 3, "project:A": 4, "project:B": 6}
+        return
+    result = _run_immediate(operation)
+    expected = sorted(set(projects))
+    assert result["rows_imported"] == len(projects)
+    assert result["revision"] == 4 + bool(projects)
+    assert [version[1] for version in cursor.versions] == list(projects)
+    assert len({version[2] for version in cursor.versions}) == len(projects)
+    assert [tab[1] for tab in cursor.tabs] == list(projects)
+    assert len(cursor.jobs) == len(result["queued_jobs"]) == bool(projects)
+    if projects:
+        job = cursor.jobs[0]
+        assert result["queued_jobs"][0]["project_ids"] == job["project_ids"] == expected
+        assert job["request_scope"] == {
+            "scope_version": 2, "scope_kind": "projects", "write_project_ids": expected,
+            "comparison_project_ids": expected,
+            **({"publication_mode": "deferred_v1"} if mode == "deferred_v1" else {}),
+        }
+    assert cursor.revisions["global"] == 5
+    assert cursor.inputs["global"] == 3
+    assert cursor.revisions["project:A"] == 7 + ("A" in expected)
+    assert cursor.revisions["project:B"] == 9 + ("B" in expected)
+    assert cursor.inputs["project:A"] == 4 + ("A" in expected)
+    assert cursor.inputs["project:B"] == 6 + ("B" in expected)
+    assert not any(key.startswith("comparison:") for key in cursor.revisions)
+    if expected == ["A"]:
+        from business_api.project_publication_inputs import project_input_proofs_are_current
+
+        shared_scope = {"project_ids": ["A", "B"], "source_records": [], "flow_numbers": [], "ramp": False}
+
+        def current_versions(_sql, params):
+            return [{"scope_key": key, "revision": cursor.revisions.get(key, 0)} for key in params[1]]
+
+        for rules, versions, remains_current in [
+            ("costflow.project-financial-inputs.v2", {"global": 5, "project:B": 9}, True),
+            ("costflow.project-publication-inputs.v1",
+             {"global": 5, "project:A": 7, "project:B": 9, "comparison:A": 0, "comparison:B": 0}, False),
+        ]:
+            proof = {"schema_version": 1, "org_id": "local", "project_id": "B",
+                     "inputs": {"rules": rules, "scope": shared_scope, "versions": versions}}
+            assert project_input_proofs_are_current(
+                current_versions, org_id="local", proofs_by_project={"B": proof},
+            ) == {"B": remains_current}
+    input_writes = [params[1] for sql, params in cursor.calls
+                    if sql.startswith("insert into business_dependency_revisions") and "input_revision" in sql]
+    assert input_writes == ([sorted([f"project:{p}" for p in expected] +
+                                   [f"comparison:{p}" for p in expected])] if expected else [])
+    sqls = [sql for sql, _ in cursor.calls]
+    assert sqls[0].startswith("select pg_advisory_xact_lock(")
+    first_scope = next(i for i, sql in enumerate(sqls) if sql == "select txid_current() as transaction_id")
+    first_master_lock = next(i for i, sql in enumerate(sqls) if "from cloud_project_master" in sql and "for update" in sql)
+    assert first_scope < first_master_lock
+    if projects:
+        assert first_master_lock < next(i for i, sql in enumerate(sqls) if sql.startswith("insert into cloud_project_budget_versions"))
+
+
+@pytest.mark.parametrize("mode,baseline_complete,legacy_seal,global_repair,scoped", [
+    ("eager", False, False, False, False),
+    ("deferred_v1", False, False, False, False),
+    ("deferred_v1", True, True, False, False),
+    ("deferred_v1", True, False, True, False),
+    ("eager", True, True, False, True),
+])
+def test_budget_import_preserves_mode_and_falls_back_for_incompatible_baseline(
+    monkeypatch, mode, baseline_complete, legacy_seal, global_repair, scoped,
+):
+    from test_projection_bootstrap_recovery import _run_immediate
+
+    cursor, operation = _budget_scope_import_case(
+        monkeypatch, mode=mode, baseline_complete=baseline_complete,
+        legacy_seal=legacy_seal, global_repair=global_repair,
+    )
+    result = _run_immediate(operation)
+    assert result["rows_imported"] == 1
+    assert len(cursor.jobs) == 1
+    job = cursor.jobs[0]
+    assert job["project_ids"] == (["A"] if scoped else [])
+    assert job["request_scope"].get("publication_mode") == ("deferred_v1" if mode == "deferred_v1" else None)
+    assert cursor.inputs["global"] == 3 + (not scoped)
+    assert cursor.inputs["project:A"] == 4 + scoped
+    assert cursor.inputs["project:B"] == 6
+    assert cursor.revisions["global"] == 5 + (not scoped)
+    checks = [sql for sql, _ in cursor.calls if sql.endswith("as required")]
+    assert bool(checks) == (mode == "deferred_v1")
+    assert any(sql.endswith("as supported") for sql, _ in cursor.calls) == (not global_repair)
+
+
+def test_budget_import_partial_write_failure_never_enqueues_or_advances_input_revision(monkeypatch):
+    from test_projection_bootstrap_recovery import _run_immediate
+
+    cursor, operation = _budget_scope_import_case(monkeypatch, projects=("A", "B"), fail_tab=2)
+    with pytest.raises(RuntimeError, match="synthetic budget tab write failed"):
+        _run_immediate(operation)
+    assert isinstance(cursor.connection.exit_error, RuntimeError)
+    assert cursor.jobs == []
+    assert cursor.inputs == {"global": 3, "project:A": 4, "project:B": 6}
+    assert not any(sql.startswith("insert into business_mutations") for sql, _ in cursor.calls)

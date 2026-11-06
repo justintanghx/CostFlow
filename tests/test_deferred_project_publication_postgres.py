@@ -1180,6 +1180,9 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
             kwargs = {"user": UserContext(user_id="test", role="super_admin"),
                       "impact": ImpactGraph().resolve("update", "split_row"),
                       "operation_id": uuid.uuid4().hex, "diagnostics_id": "scalar-repository-test"}
+            input_sql = ("select scope_key,input_revision from business_dependency_revisions "
+                         "where org_id='local' and input_revision>0 order by scope_key")
+            input_before = await _rows(repository, input_sql)
             if outbox_failure:
                 content_sql = "select project_id,manifest,delta_sequence,last_operation_id from business_project_content_heads order by project_id"
                 nodes_sql = "select project_id,node_key,node_hash,xmin::text as physical from business_project_content_nodes order by project_id,node_key"
@@ -1192,6 +1195,7 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                 monkeypatch.setattr(repository_module, "_append_change_event", reject_event)
                 with pytest.raises(RuntimeError, match="injected scalar outbox failure"):
                     await repository.commit_mutation(body, **kwargs)
+                assert await _rows(repository, input_sql) == input_before
                 assert await _rows(repository, "select project_id,financial_revision from business_project_financial_heads order by project_id") == before
                 assert await _rows(repository, content_sql) == content_before
                 assert await _rows(repository, nodes_sql) == nodes_before
@@ -1309,7 +1313,13 @@ def test_atomic_scalar_repository_commit_and_idempotent_retry(
                 assert result.authoritative["financial_commit"]["changed_project_ids"] == changed_projects
                 assert result.authoritative["financial_commit"]["flow_revision"] == 2
                 assert len(json.dumps(result.model_dump(mode="json")).encode()) < 128 * 1024
+                input_after_commit = await _rows(repository, input_sql)
+                assert input_after_commit != input_before
+                previous_inputs = {row["scope_key"]: row["input_revision"] for row in input_before}
+                committed_inputs = {row["scope_key"]: row["input_revision"] for row in input_after_commit}
+                assert committed_inputs["project:project-1"] == previous_inputs.get("project:project-1", 0) + 1
                 replay = await repository.commit_mutation(body, **{**kwargs, "operation_id": uuid.uuid4().hex})
+                assert await _rows(repository, input_sql) == input_after_commit
                 assert replay.authoritative == result.authoritative and replay.event_sequence == result.event_sequence
                 assert replay.audit_id == result.audit_id and replay.queued_jobs == []
                 assert len(await _rows(repository, "select audit_id from business_mutations where entity_type='split_row'")) == 1
@@ -2700,6 +2710,7 @@ def test_queued_old_directory_target_finishes_superseded_without_false_head(post
 
 
 def test_deferred_bootstrap_repairs_unsealed_inputs_without_requiring_fact_heads(postgres_dsn, monkeypatch):
+    from business_api import recovery_inputs
     from business_api.compute_projection_jobs import ensure_required_projection_bootstrap_jobs
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
@@ -2727,8 +2738,79 @@ def test_deferred_bootstrap_repairs_unsealed_inputs_without_requiring_fact_heads
                         "where output_revision=(select max(output_revision) from business_project_rollup_outputs)")
                     await cur.execute("update business_project_rollup_outputs set storage_schema='legacy' "
                         "where output_revision=(select max(output_revision) from business_project_rollup_outputs)")
-                    assert await ensure_required_projection_bootstrap_jobs(cur) == ("recalculate_project_rollups",)
+                    # Output corruption alone cannot renew a consumed input/rule
+                    # budget, including a previously successful bootstrap audit.
+                    assert await ensure_required_projection_bootstrap_jobs(cur) == ()
+                    with monkeypatch.context() as repaired_rules:
+                        repaired_rules.setattr(recovery_inputs, "RECOVERY_RULES_VERSION", "test.unsealed-repair.v2")
+                        assert await ensure_required_projection_bootstrap_jobs(cur) == ("recalculate_project_rollups",)
                     await cur.execute("rollback to savepoint unsealed_project")
+                    assert await ensure_required_projection_bootstrap_jobs(cur) == ()
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("historical_state", ["exhausted_queued", "expired_leased", "expired_running"])
+def test_bootstrap_normalizes_failed_history_before_target_only_successor_publication(
+        postgres_dsn, monkeypatch, historical_state):
+    from business_api.compute_projection_jobs import ensure_required_projection_bootstrap_jobs
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        historical_job = f"history-{historical_state}"
+        original_error = "synthetic deterministic input failure"
+        try:
+            await _initial_financial(repository)
+            assert (await asyncio.to_thread(_status, postgres_dsn))["state"] == "ready"
+            async with repository._pool.connection() as conn:
+                scope = {"scope_version": 2, "scope_kind": "projects",
+                         "write_project_ids": ["project-1"], "comparison_project_ids": ["project-1"],
+                         "publication_mode": DEFERRED_PUBLICATION_MODE}
+                status = "queued" if historical_state == "exhausted_queued" else historical_state.removeprefix("expired_")
+                await _queue_job(conn, historical_job, ["project-1"], status=status, request_scope=scope)
+                if historical_state == "exhausted_queued":
+                    await conn.execute("update business_compute_jobs set attempts=max_attempts,last_error=%s "
+                                       "where job_id=%s", (original_error, historical_job))
+                else:
+                    dependency = f"dependency-{historical_state}"
+                    await _queue_job(conn, dependency, ["project-1"], status="dead",
+                                     job_type="rebuild_vendor_resolution", request_scope=scope)
+                    await conn.execute("update business_compute_jobs set operation_id=%s,attempts=1,"
+                        "lease_expires_at=clock_timestamp()-interval '1 minute',last_error=%s where job_id=%s",
+                        (dependency, original_error, historical_job))
+            assert (await asyncio.to_thread(_status, postgres_dsn))["state"] == "failed"
+
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    assert "recalculate_project_rollups" in await ensure_required_projection_bootstrap_jobs(cur)
+            retained = await _rows(repository, "select status,last_error,lease_expires_at from business_compute_jobs "
+                                   "where job_id=%s", (historical_job,))
+            assert retained == [{"status": "dead", "last_error": original_error, "lease_expires_at": None}]
+            successors = await _rows(repository, "select job.job_id from business_compute_jobs job "
+                "join business_mutations audit using(audit_id) where audit.entity_type='compute_projection' "
+                "and audit.operation='bootstrap' order by job.job_id")
+            successor_ids = tuple(row["job_id"] for row in successors)
+            assert successor_ids and historical_job not in successor_ids
+            run = await repository.run_queued_compute_jobs(max_jobs=20, target_job_ids=successor_ids)
+            assert run.completed == len(successor_ids) and not run.failed, run.model_dump()
+            assert (await asyncio.to_thread(_status, postgres_dsn))["state"] == "ready"
+
+            proof = (await _rows(repository, "select input_proof from business_project_financial_snapshot_read "
+                "where org_id='local' and project_id='project-1' order by output_revision desc limit 1"))[0]["input_proof"]
+            if proof["schema_version"] == 2:
+                covered = (await _rows(repository, "select job_ids from business_project_terminal_coverage "
+                    "where org_id='local' and content_hash=%s", (proof["publication"]["terminal_coverage_hash"],)))[0]["job_ids"]
+            else:
+                covered = proof["publication"]["included_terminal_jobs"]
+            assert historical_job in covered
+            assert await _rows(repository, "select status,last_error,lease_expires_at from business_compute_jobs "
+                               "where job_id=%s", (historical_job,)) == retained
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
                     assert await ensure_required_projection_bootstrap_jobs(cur) == ()
         finally:
             await repository._pool.close()

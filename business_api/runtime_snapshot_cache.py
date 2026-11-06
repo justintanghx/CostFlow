@@ -19,7 +19,7 @@ class RuntimeSnapshotCache:
         *,
         max_bytes: int = 128 * 1024 * 1024,
         max_entries: int = 16,
-        max_constructions: int = 2,
+        max_constructions: int = 1,
         max_pending: int = 16,
         wait_seconds: float = 30.0,
         max_manifest_bytes: int = 2 * 1024 * 1024,

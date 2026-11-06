@@ -594,6 +594,17 @@ def test_preheld_mutation_scope_keeps_first_read_and_skips_duplicate(postgres_ds
                     again = await scopes.lock_mutation_scope(cur, (), user, extra_project_ids=("project-1",))
                     assert again.locks_preheld and len(reads) == 3
                     assert again.transaction_id == first.transaction_id
+                    from business_api.recovery_inputs import advance_input_revision
+
+                    await cur.execute("select input_revision from business_dependency_revisions "
+                                      "where org_id='local' and scope_key='project:project-1'")
+                    input_before = (await cur.fetchone())["input_revision"]
+                    await advance_input_revision(cur, first.scope)
+                    await advance_input_revision(cur, again.scope)
+                    await cur.execute("select input_revision from business_dependency_revisions "
+                                      "where org_id='local' and scope_key='project:project-1'")
+                    assert (await cur.fetchone())["input_revision"] == input_before + 2
+                    assert await scopes._versions(cur, again.scope) == again.versions
                     with pytest.raises(MutationRejected, match="Input scope changed"):
                         await scopes.lock_mutation_scope(cur, (), user, extra_project_ids=("project-1", "unheld-project"))
             async with repository._pool.connection() as conn:

@@ -256,8 +256,11 @@ def test_default_plan_lists_ordered_hashes_and_never_opens(tmp_path, capsys):
 def test_repository_catalog_keeps_pg15_plpgsql_syntax_and_ordered_hashes():
     migrations = mod.discover_migrations()
 
-    assert [migration.version for migration in migrations] == list(mod.MIGRATION_VERSIONS)
+    expected_versions = tuple(f"{number:03d}" for number in range(13, 87)) + ("090",)
+    assert tuple(migration.version for migration in migrations) == expected_versions
+    assert mod.MIGRATION_VERSIONS == expected_versions
     by_version = {migration.version: migration for migration in migrations}
+    assert by_version["090"].filename == "090_recovery_input_revisions.sql"
     assert by_version["021"].filename == "021_unified_diagnostics_retention.sql"
     assert "get diagnostics deleted_count = row_count;" in by_version["021"].sql
     assert "get diagnostics row_count = deleted_count;" not in by_version["021"].sql

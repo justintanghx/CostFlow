@@ -324,6 +324,12 @@ def _explicit_projection_scope(scope, job):
 def projection_global_write(job: Mapping):
     from .flow_leaf_projection import source_record_scope
 
+    # AI apply replaces a record's manual rows after resolving its new owners.
+    # Its project_ids are authorization, not an exact old/new input footprint.
+    # Take the existing global gate before any analysis/row locks, including
+    # legacy jobs with __all__; do not upgrade an incomplete fence mid-apply.
+    if job.get("job_type") == "apply_ai_cost_analysis":
+        return True
     if projection_write_projects(job) is not None:
         return job["request_scope"]["scope_kind"] == "global"
     projects = tuple(str(p) for p in (job.get("project_ids") or ()) if p)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import re
 import sys
@@ -27,7 +28,6 @@ from business_api.postgres_repository import (
 )
 from business_api.repository import MutationRejected, RevisionConflict
 from business_api.sessions import PostgresSessionChecker, SessionCheckError
-from scripts.phase9_shadow_gate import discover_migrations
 
 _SHADOW_SCHEMA_RE = re.compile(r"^costflow_lane_a_[0-9a-f]+$")
 _RUNTIME_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
@@ -38,6 +38,33 @@ _TARGET_DATABASES = {"shadow": "costflow_shadow", "staging": "costflow_staging"}
 
 def _schema_scoped_sql(path: str, schema: str) -> str:
     return Path(path).read_text(encoding="utf-8").replace("public.", f'"{schema}".')
+
+
+def _fixture_projection_migrations(migrations, migration_ceiling):
+    """Keep the output-schema ceiling and include its input counter exactly once."""
+    migrations = tuple(migrations)
+    required_projection = {"019", "025", "026", "027", "028"}
+    selected = [migration for migration in migrations
+                if migration.version <= migration_ceiling
+                and (migration.version in required_projection or migration.version >= "031")]
+    if migration_ceiling >= "057":
+        if not any(migration.version == "057" for migration in selected):
+            raise ValueError("fixture input counter requires migration 057")
+        recovery = [migration for migration in migrations if migration.version == "090"]
+        if len(recovery) > 1:
+            raise ValueError("fixture requires exactly one recovery input migration 090")
+        if not recovery:
+            # Support the archived discovery catalog that stopped at 086;
+            # current catalogs include 090 explicitly and skip this fallback.
+            from scripts.phase9_shadow_gate import Migration
+
+            path = Path(__file__).resolve().parents[1] / "business_api/sql/090_recovery_input_revisions.sql"
+            sql = path.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
+            recovery = [Migration(version="090", filename=path.name,
+                                  sha256=hashlib.sha256(sql.encode("utf-8")).hexdigest(), sql=sql)]
+        if recovery[0] not in selected:
+            selected.append(recovery[0])
+    return tuple(sorted(selected, key=lambda migration: migration.version))
 
 
 def _run_async(coro):
@@ -400,6 +427,8 @@ async def _assert_postgres_ramp_idempotent_receipt(postgres_dsn: str) -> None:
 
 @pytest.fixture
 def postgres_dsn(request):
+    from scripts.phase9_shadow_gate import discover_migrations
+
     migration_ceiling = getattr(request, "param", "077")
     production_occ = migration_ceiling in {"production_occ", "060_production_occ", "086_production_occ"}
     if production_occ:
@@ -642,20 +671,16 @@ def postgres_dsn(request):
             conn.execute(
                 _schema_scoped_sql("business_api/sql/017_budget_custom_typed_write.sql", schema)
             )
-            required_projection_migrations = {"019", "025", "026", "027", "028"}
-            for migration in discover_migrations():
-                if migration.version > migration_ceiling:
-                    continue
-                if (
-                    migration.version in required_projection_migrations
-                    or migration.version >= "031"
-                ):
-                    scoped_sql = migration.sql.replace("public.", f'"{schema}".')
-                    # Migration 039 checks policy existence in pg_policies.
-                    # Its catalog predicate must refer to this isolated schema,
-                    # otherwise a public policy can suppress the required RLS rule.
-                    scoped_sql = scoped_sql.replace("schemaname='public'", f"schemaname='{schema}'")
-                    conn.execute(scoped_sql)
+            # The 090 input counter is orthogonal to the output-schema ceiling.
+            # Add it once after 057 even in old output compatibility lanes. This
+            # does not claim runtime support for every historical full schema.
+            for migration in _fixture_projection_migrations(discover_migrations(), migration_ceiling):
+                scoped_sql = migration.sql.replace("public.", f'"{schema}".')
+                # Migration 039 checks policy existence in pg_policies.
+                # Its catalog predicate must refer to this isolated schema,
+                # otherwise a public policy can suppress the required RLS rule.
+                scoped_sql = scoped_sql.replace("schemaname='public'", f"schemaname='{schema}'")
+                conn.execute(scoped_sql)
             assert conn.execute("select exists(select 1 from pg_policies where schemaname=%s "
                                 "and tablename='business_contract_attribution_rows' "
                                 "and policyname='costflow_business_contract_attribution')", (schema,)).fetchone()[0]
@@ -695,7 +720,9 @@ def postgres_dsn(request):
                 raise RuntimeError("runtime PostgreSQL binding must use costflow_business")
         yield dsn
     finally:
-        if not precreated_schema:
+        # Test-only handoff option for an isolated synthetic database. Keep the
+        # fixture's original cleanup default and all target/role guards intact.
+        if not precreated_schema and os.environ.get("COSTFLOW_TEST_RETAIN_SCHEMAS") != "1":
             admin.execute(f'drop schema if exists "{schema}" cascade')
         admin.close()
 

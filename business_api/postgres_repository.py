@@ -1286,6 +1286,18 @@ class PostgresBusinessRepository:
                 await apply_typed_mutation(cur, body, user)
         else:
             await apply_inverse(cur, restore.get("original", body), user, restore["effects"], side=restore["side"])
+        from .dependency_scopes import DependencyScope
+        from .recovery_inputs import advance_input_revision
+
+        # Only the submitted command advances recovery identity. The held fence
+        # includes authoritative writes before permission-filtered invalidation;
+        # nested ledger writes and later projection work must not stamp again.
+        held_scope = getattr(cur.connection, "_costflow_dependency_scope", None)
+        if (not held_scope or not held_scope[2]
+                or not isinstance(held_scope[1], DependencyScope)
+                or held_scope[1].org_id != user.org_id):
+            raise RuntimeError("Committed input requires its authoritative dependency fence")
+        await advance_input_revision(cur, held_scope[1])
         for revision_key in sorted(current_revisions):
             await cur.execute(
                 """
@@ -1998,7 +2010,12 @@ class PostgresBusinessRepository:
                     return await self._source_import_response_from_row(
                         cur, existing_mutation
                     )
-                from .dependency_scopes import lock_global_scope, lock_source_import_inputs
+                from .dependency_scopes import (
+                    DependencyScope,
+                    lock_global_scope,
+                    lock_source_import_inputs,
+                )
+                from .recovery_inputs import advance_input_revision
 
                 await lock_source_import_inputs(cur, org_id=user.org_id)
                 await cur.execute(
@@ -2310,6 +2327,15 @@ class PostgresBusinessRepository:
                             (next_revision, SOURCE_RAMP, record_key),
                         )
                         affected_record_keys.append(record_key)
+
+                # The source-import gate already fences the whole organization,
+                # including newly unassigned sources and old/new candidates.
+                # Raw-audit corrections change persisted source input even when
+                # the reconciled financial fields and collection revision agree.
+                if business_changed or raw_audit_record_keys:
+                    await advance_input_revision(
+                        cur, DependencyScope(org_id=user.org_id, global_write=True)
+                    )
 
                 receipt["manual_amount_rebases"] = manual_rebases
                 receipt["raw_audit_record_keys"] = sorted(
@@ -2636,7 +2662,12 @@ class PostgresBusinessRepository:
                         ),
                     )
                     return await self._source_import_response_from_row(cur, existing)
-                from .dependency_scopes import lock_global_scope, lock_source_import_inputs
+                from .dependency_scopes import (
+                    DependencyScope,
+                    lock_global_scope,
+                    lock_source_import_inputs,
+                )
+                from .recovery_inputs import advance_input_revision
 
                 await lock_source_import_inputs(cur, org_id=user.org_id)
                 refresh_store = getattr(self, "source_refresh", None)
@@ -2940,6 +2971,13 @@ class PostgresBusinessRepository:
                             source_rows_batch.clear()
                     if source_rows_batch:
                         await execute_values(cur, source_upsert_sql, source_rows_batch, template=source_value_template)
+                # Keep submitted source identity independent of compute/OCC
+                # revisions. The existing exclusive import gate also covers
+                # sources that have no project leaf or candidate mapping yet.
+                if business_changed:
+                    await advance_input_revision(
+                        cur, DependencyScope(org_id=user.org_id, global_write=True)
+                    )
                 await cur.execute(
                     """
                     insert into source_import_batches(

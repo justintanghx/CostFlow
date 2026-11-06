@@ -82,12 +82,17 @@ async def refresh_ledger_comparisons(cur, job, *, input_generation=None, org_id=
         job["_ledger_comparison_deltas"] = {}
         job["_ledger_comparison_node_changes"] = {}
     scope = guard.scope
+    # An explicit comparison write set may be narrower than the dependency
+    # read closure. Keep foreign candidates readable without publishing them.
+    comparison_projects = (scope.project_ids if scope.comparison_project_ids is None
+                           else scope.comparison_project_ids)
     await cur.execute(
         """select ledger.project_id from business_financial_ledgers ledger
         join cloud_project_master project on project.org_id=ledger.org_id and project.project_id=ledger.project_id
         where ledger.org_id=%s and coalesce(project.is_deleted,0)=0
           and (%s or ledger.project_id=any(%s::text[])) order by ledger.project_id limit %s""",
-        (org_id, scope.global_write, list(scope.project_ids), _ANALYSIS_INPUT_ROW_LIMIT + 1),
+        (org_id, scope.global_write and scope.comparison_project_ids is None,
+         list(comparison_projects), _ANALYSIS_INPUT_ROW_LIMIT + 1),
     )
     projects = [row["project_id"] for row in await cur.fetchall()]
     if len(projects) > _ANALYSIS_INPUT_ROW_LIMIT:

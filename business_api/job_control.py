@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from contextvars import ContextVar, Token
 from time import monotonic
 from typing import Any, Protocol
@@ -60,6 +61,44 @@ async def checkpoint_job(
     )
     if cancelled:
         raise ComputeJobCancelled("compute job cancellation requested")
+
+
+async def finalize_expired_cancellations(
+    cur: Any,
+    *,
+    target_job_ids: Sequence[str] = (),
+) -> None:
+    """Finish abandoned cancel requests in the caller's transaction.
+
+    A renewed or unknown lease still belongs to its worker. Skip locked rows
+    rather than waiting for a concurrent heartbeat or terminal publication.
+    Cancellation requests, audit identity and existing errors remain intact.
+    """
+    clean_targets = tuple(str(job_id or "").strip() for job_id in target_job_ids)
+    target_clause = "and job_id=any(%s::text[])" if clean_targets else ""
+    params: tuple[Any, ...] = (list(clean_targets),) if clean_targets else ()
+    await cur.execute(
+        f"""
+        with expired as (
+          select job_id from business_compute_jobs
+          where cancel_requested_at is not null
+            and status in ('leased','running')
+            and lease_expires_at<=clock_timestamp()
+            {target_clause}
+          for update skip locked
+        )
+        update business_compute_jobs job
+        set status='cancelled',cancelled_at=clock_timestamp(),finished_at=clock_timestamp(),
+            progress_stage='cancelled',progress_updated_at=clock_timestamp(),
+            lease_owner=null,lease_token=null,lease_expires_at=null,
+            heartbeat_at=clock_timestamp()
+        from expired
+        where job.job_id=expired.job_id and job.cancel_requested_at is not null
+          and job.status in ('leased','running')
+          and job.lease_expires_at<=clock_timestamp()
+        """,
+        params,
+    )
 
 
 class PostgresJobRuntimeControl:

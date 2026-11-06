@@ -1,0 +1,71 @@
+"""Pure fixture migration selection; no PostgreSQL connection or migration run."""
+
+import hashlib
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from tests.test_business_api_postgres_roundtrip import _fixture_projection_migrations
+
+
+def _migrations(*versions):
+    return tuple(SimpleNamespace(version=version, sql=f"migration {version}") for version in versions)
+
+
+@pytest.mark.parametrize(("ceiling", "expected"), [
+    ("055", ("019", "025", "031", "055")),
+    ("056", ("019", "025", "031", "055", "056")),
+    ("057", ("019", "025", "031", "055", "056", "057", "090")),
+    ("077", ("019", "025", "031", "055", "056", "057", "077", "090")),
+    ("086", ("019", "025", "031", "055", "056", "057", "077", "086", "090")),
+    ("090", ("019", "025", "031", "055", "056", "057", "077", "086", "089", "090")),
+    ("091", ("019", "025", "031", "055", "056", "057", "077", "086", "089", "090", "091")),
+])
+def test_fixture_preserves_ceiling_and_applies_input_counter_once(ceiling, expected):
+    available = _migrations("001", "019", "020", "025", "030", "031", "055", "056",
+                            "057", "077", "086", "089", "090", "091")
+    selected = _fixture_projection_migrations(available, ceiling)
+
+    assert tuple(migration.version for migration in selected) == expected
+    assert sum(migration.version == "090" for migration in selected) == int(ceiling >= "057")
+    assert all(any(migration is original for original in available) for migration in selected)
+
+
+def test_fixture_rejects_duplicate_input_migration():
+    with pytest.raises(ValueError, match="exactly one.*090"):
+        _fixture_projection_migrations(_migrations("057", "090", "090"), "090")
+
+
+@pytest.mark.parametrize("ceiling", ["077", "090"])
+def test_restricted_catalog_loads_actual_input_migration_once(ceiling):
+    from scripts.phase9_shadow_gate import Migration, discover_migrations
+
+    root = Path(__file__).resolve().parents[1]
+    current_catalog = discover_migrations(root)
+    assert tuple(migration.version for migration in current_catalog) == (
+        *(f"{number:03d}" for number in range(13, 87)), "090")
+    # Keep exercising the archived 013-086 fallback and the now-explicit 090.
+    catalog = tuple(migration for migration in current_catalog if migration.version <= "086")
+    selected = _fixture_projection_migrations(catalog, ceiling)
+    explicit = _fixture_projection_migrations(current_catalog, ceiling)
+    assert [migration.version for migration in explicit].count("090") == 1
+    recovery = [migration for migration in selected if migration.version == "090"]
+    assert len(recovery) == 1 and isinstance(recovery[0], Migration)
+    expected_sql = (root / "business_api/sql/090_recovery_input_revisions.sql").read_text(encoding="utf-8")
+    expected_sql = expected_sql.replace("\r\n", "\n").replace("\r", "\n")
+    assert recovery[0].sql == expected_sql
+    assert recovery[0].sha256 == hashlib.sha256(expected_sql.encode("utf-8")).hexdigest()
+    assert all(migration.version <= ceiling or migration.version == "090" for migration in selected)
+    assert [migration.version for migration in selected].index("057") < len(selected) - 1
+
+    # If discovery gains 090 later, use that exact object once, with no second
+    # synthetic migration entry or duplicate SQL application.
+    future = _fixture_projection_migrations((*catalog, recovery[0]), "090")
+    assert [migration for migration in future if migration.version == "090"] == recovery
+    assert next(migration for migration in future if migration.version == "090") is recovery[0]
+
+
+def test_fixture_requires_dependency_table_before_input_counter():
+    with pytest.raises(ValueError, match="requires migration 057"):
+        _fixture_projection_migrations(_migrations("056", "090"), "077")

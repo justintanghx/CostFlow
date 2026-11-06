@@ -158,6 +158,25 @@ def _compute_worker_concurrency() -> int:
     return max(1, min(2, int(os.environ.get("BUSINESS_COMPUTE_CONCURRENCY", "2"))))
 
 
+def _compute_job_live_owner_sql(alias: str) -> str:
+    """A terminal dependency leaves audit work, not a runnable live owner."""
+    return f"""(
+      ({alias}.status in ('leased','running') and
+        ({alias}.lease_expires_at is null or {alias}.lease_expires_at>clock_timestamp()))
+      or ({alias}.status in ('queued','failed','leased','running')
+        and {alias}.attempts<{alias}.max_attempts and {alias}.cancel_requested_at is null
+        and not exists(select 1 from business_compute_jobs dependency
+          where dependency.operation_id={alias}.operation_id
+            and {_compute_job_dependency_order_sql('dependency.job_type')}
+              < {_compute_job_dependency_order_sql(alias + '.job_type')}
+            and (dependency.status in ('dead','cancelled') or
+              (dependency.attempts>=dependency.max_attempts and
+                (dependency.status in ('queued','failed') or
+                  (dependency.status in ('leased','running') and dependency.lease_expires_at<=clock_timestamp()))))
+            and not {_coalesced_dependency_sql(require_success=False)}))
+    )"""
+
+
 def _compute_job_global_scope_sql(alias: str) -> str:
     """Only legacy empty scopes imply global; v2 carries an explicit reason."""
     if not alias.isidentifier():
@@ -189,9 +208,7 @@ def _project_publication_inputs_ready_sql(publisher: str) -> str:
         and (publication_input.job_type<>'recalculate_project_rollups'
           or {publisher}.job_type='materialize_project_facts')
         and publication_input.cancel_requested_at is null
-        and (publication_input.status in ('leased','running') or
-          (publication_input.status in ('queued','failed')
-           and publication_input.attempts<publication_input.max_attempts))
+        and {_compute_job_live_owner_sql('publication_input')}
         and {_compute_job_scopes_overlap_sql("publication_input", publisher)}
     ))"""
 
@@ -547,6 +564,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
 
     from .empty_flow_coverage import proven_empty_sources
     from .project_analysis_outputs import PROJECT_ANALYSIS_VIEWS, _build_with_transaction_reader
+    from .recovery_inputs import capture_recovery_inputs, recovery_target
     from .supplier_retirement import ensure_supplier_retirement
 
     await ensure_supplier_retirement(cur)
@@ -554,6 +572,11 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         "select pg_advisory_xact_lock(%s)",
         (REQUIRED_PROJECTION_BOOTSTRAP_LOCK,),
     )
+    # Finish already-doomed historical jobs through the existing audit-preserving
+    # transition before a successor captures terminal coverage (also for callers
+    # that later drain only the newly returned target jobs).
+    await _dead_letter_expired_compute_jobs(cur)
+    input_versions = await capture_recovery_inputs(cur)
     # A current, successful publication may contain zero leaves after the
     # user deletes the last leaf. Reuse the reader's complete input proof;
     # a tombstone or a different source's proof cannot cover a missing row.
@@ -801,8 +824,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
           exists(
             select 1 from business_compute_jobs job
             where job.job_type=any(%s::text[])
-              and (job.status in ('queued','leased','running')
-                or (job.status='failed' and job.attempts < job.max_attempts))
+              and __LIVE_FOUNDATIONAL_OWNER__
           ) as foundational_job_active,
           active_source_count<>active_leaf_count+empty_source_count
             or leaf_missing_count<>empty_source_count
@@ -823,7 +845,8 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
           contract_output_rows is null
             or contract_row_count is distinct from contract_output_rows as contract_rollup_missing
         from coverage
-        """.replace("__PROJECT_INPUTS_UNSEALED__", unsealed_inputs_sql),
+        """.replace("__PROJECT_INPUTS_UNSEALED__", unsealed_inputs_sql)
+            .replace("__LIVE_FOUNDATIONAL_OWNER__", _compute_job_live_owner_sql("job")),
         (
             len(empty_sources),
             VENDOR_RECOGNITION_SCHEMA_VERSION,
@@ -840,6 +863,29 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     if bool(state.get("foundational_job_active")):
         return ()
 
+    await cur.execute("""select project_id from cloud_project_master
+        where org_id='local' and coalesce(is_deleted,0)=0 order by project_id""")
+    project_ids = [row["project_id"] for row in await cur.fetchall()]
+    repair_projects = []
+    global_financial_repair = False
+    if deferred:
+        from .deferred_project_publication import read_project_input_statuses
+        from .project_publication_inputs import global_financial_repair_required
+        from .read_models import ReadModelUnavailable
+
+        try:
+            global_financial_repair, statuses = await _build_with_transaction_reader(cur, lambda fetchall: (
+                global_financial_repair_required(fetchall, org_id="local"),
+                read_project_input_statuses(fetchall, org_id="local", project_ids=project_ids,
+                                            include_financial_values=False)))
+            repair_projects = [project for project in project_ids
+                               if statuses[project]["state"] in {"failed", "unsealed"}]
+        except ReadModelUnavailable:
+            # Invalid proof bytes cannot be admitted as ready. Preserve them
+            # for audit and allow only the same bounded global recovery target.
+            global_financial_repair = True
+            repair_projects = project_ids
+
     global_job_types: list[str] = []
     if repair_sources or bool(state.get("vendor_missing")):
         global_job_types.extend(
@@ -847,12 +893,46 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         )
     elif bool(state.get("supplier_missing")):
         global_job_types.extend([SUPPLIER_ROLLUP_JOB_TYPE, PROJECT_ROLLUP_JOB_TYPE])
-    elif bool(state.get("project_rollup_missing")):
+    elif bool(state.get("project_rollup_missing")) or global_financial_repair:
         global_job_types.append(PROJECT_ROLLUP_JOB_TYPE)
     if bool(state.get("contract_rollup_missing")):
         global_job_types.append(CONTRACT_ROLLUP_JOB_TYPE)
-    if not repair_sources and not global_job_types:
+        # A global recovery budget must include its financial publication; a
+        # contract-only partial chain cannot consume all project targets.
+        if PROJECT_ROLLUP_JOB_TYPE not in global_job_types:
+            global_job_types.append(PROJECT_ROLLUP_JOB_TYPE)
+    if not repair_sources and not global_job_types and not repair_projects:
         return ()
+
+    # Do the expensive diagnosis without blocking normal edits. Only admission
+    # needs the existing input gate; never wait behind a writer or combine
+    # targets from different input commits. On drift the next poll diagnoses
+    # again, without consuming an identity or retry budget.
+    await cur.execute("select pg_try_advisory_xact_lock(hashtextextended(%s,0)) as acquired",
+                      ("costflow-dependency:local:gate",))
+    if not (await cur.fetchone())["acquired"]:
+        return ()
+    if await capture_recovery_inputs(cur) != input_versions:
+        return ()
+    await cur.execute(f"select exists(select 1 from business_compute_jobs job "
+                      f"where job.job_type=any(%s::text[]) and {_compute_job_live_owner_sql('job')}) "
+                      "as foundational_job_active", (list(foundational_types),))
+    if (await cur.fetchone())["foundational_job_active"]:
+        return ()
+    # An upstream lease may have failed while the unfenced diagnosis ran.
+    # Settle its old children before the successor's target-only drain as well.
+    await _dead_letter_expired_compute_jobs(cur)
+    if deferred:
+        try:
+            statuses = await _build_with_transaction_reader(cur, lambda fetchall:
+                read_project_input_statuses(fetchall, org_id="local", project_ids=project_ids,
+                                            include_financial_values=False))
+            repair_projects = [project for project in project_ids
+                               if statuses[project]["state"] in {"failed", "unsealed"}]
+        except ReadModelUnavailable:
+            pass  # The same invalid proof still requires the bounded global plan.
+    if repair_projects and global_job_types and PROJECT_ROLLUP_JOB_TYPE not in global_job_types:
+        global_job_types.append(PROJECT_ROLLUP_JOB_TYPE)
 
     policy_upgrade = False
     if not repair_sources and bool(state.get("vendor_missing")):
@@ -877,14 +957,70 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
             and policy["active_count"] == policy["retained_count"] == policy["input_current_count"]
             and policy["old_policy_count"] > 0)
 
-    await cur.execute(
-        """select project_id from cloud_project_master
-        where org_id='local' and coalesce(is_deleted,0)=0
-        order by project_id"""
-    )
-    project_ids = [str(row.get("project_id") or "").strip() for row in await cur.fetchall()]
+    if repair_sources or global_job_types:
+        # The operation scope is global even after one upstream stage succeeds.
+        # Retain its per-project targets too, so that progress cannot re-admit
+        # the same failed target as a fresh scoped operation on the next poll.
+        target = await recovery_target(cur, input_versions=input_versions)
+        targets = [target]
+        financial_targets = {}
+        if PROJECT_ROLLUP_JOB_TYPE in global_job_types:
+            for project in project_ids:
+                project_target = await recovery_target(cur, project_id=project, input_versions=input_versions)
+                if not await _projection_recovery_target_retained(cur, project_target, failed_only=True):
+                    financial_targets[project] = project_target
+                    targets.append(project_target)
+            if not financial_targets and project_ids:
+                global_job_types.remove(PROJECT_ROLLUP_JOB_TYPE)
+        # Shared upstream work may have genuinely new inputs (for example p2),
+        # but that does not grant unchanged p1 another financial attempt budget.
+        # Keep global repair available; the financial child uses its explicit
+        # eligible write set, while the publisher retains excluded old seals.
+        if not repair_sources and not global_job_types:
+            return ()
+        return await _enqueue_projection_bootstrap(cur, repair_sources=repair_sources,
+            global_job_types=global_job_types, project_ids=project_ids, policy_upgrade=policy_upgrade,
+            target=target, targets=targets, scoped=False, financial_targets=financial_targets,
+            empty_financial=not project_ids and PROJECT_ROLLUP_JOB_TYPE in global_job_types)
+    queued = []
+    for project in repair_projects:
+        target = await recovery_target(cur, project_id=project, input_versions=input_versions)
+        queued.extend(await _enqueue_projection_bootstrap(cur, repair_sources=[],
+            global_job_types=[PROJECT_ROLLUP_JOB_TYPE], project_ids=[project], policy_upgrade=False,
+            target=target, targets=[target], scoped=True, financial_targets={project: target}))
+    return tuple(dict.fromkeys(queued))
 
-    operation_id = f"projection-bootstrap-{uuid.uuid4().hex}"
+
+async def _projection_recovery_target_retained(cur, target, *, failed_only=False):
+    from psycopg.types.json import Jsonb
+
+    # A successful project may need a new seal after genuinely new shared
+    # upstream work. An unsuccessful attempt for the same project input target
+    # stays spent, even if an older attempt had succeeded. Missing old per-job
+    # metadata retains the prior all-project financial job's completion rule.
+    failed = (""" and not exists(select 1 from business_compute_jobs publication
+        where publication.audit_id=business_mutations.audit_id
+          and publication.job_type='recalculate_project_rollups'
+          and publication.status in ('succeeded','done')
+          and (publication.request_scope->>'recovery_target'=%s
+            or publication.request_scope->>'recovery_target' is null))""" if failed_only else "")
+    await cur.execute("select audit_id from business_mutations where entity_type='compute_projection' "
+                      "and operation='bootstrap' and payload->'recovery_targets' @> %s::jsonb" + failed + " limit 1",
+                      (Jsonb([target]), *((target,) if failed_only else ())))
+    return bool(await cur.fetchone())
+
+
+async def _enqueue_projection_bootstrap(cur, *, repair_sources, global_job_types, project_ids,
+                                        policy_upgrade, target, targets, scoped, financial_targets,
+                                        empty_financial=False):
+    from psycopg.types.json import Jsonb
+
+    # Admission and all job inserts remain in the caller's existing transaction
+    # and bootstrap advisory mutex. A retained dead/cancelled/succeeded audit
+    # consumes this target's budget; never create a fresh UUID to bypass it.
+    if await _projection_recovery_target_retained(cur, target):
+        return ()
+    operation_id = f"projection-bootstrap-{target}"
     audit_id = uuid.uuid4().hex
     diagnostics_id = uuid.uuid4().hex
     await cur.execute(
@@ -898,6 +1034,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         ) values (%s,%s,%s,'system:projection-bootstrap',%s,%s,'',%s,
                   'bootstrap','compute_projection',%s,0,0,'{}'::jsonb,
                   %s,%s,%s,0,'collection','')
+        on conflict(idempotency_key) where idempotency_key<>'' do nothing returning audit_id
         """,
         (
             audit_id,
@@ -911,6 +1048,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
                 {
                     "repair_sources": [row["source_key"] for row in repair_sources],
                     "required_outputs": list(dict.fromkeys(global_job_types)),
+                    "recovery_targets": sorted(set(targets)),
                 }
             ),
             Jsonb(
@@ -928,6 +1066,8 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
             Jsonb({"status": "queued", "source_count": len(repair_sources)}),
         ),
     )
+    if not await cur.fetchone():
+        return ()
     queued_types: list[str] = []
     for source in repair_sources:
         for job_type in (SOURCE_FINGERPRINT_JOB_TYPE, FLOW_JOB_TYPE):
@@ -962,8 +1102,15 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
                 ),
             )
             queued_types.append(job_type)
-    for job_type in global_job_types:
+    financial_work = financial_targets or ((None,) if empty_financial else ())
+    work = [(job_type, project) for job_type in global_job_types
+            for project in (financial_work if job_type == PROJECT_ROLLUP_JOB_TYPE else (None,))]
+    for job_type, financial_project in work:
         job_id = uuid.uuid4().hex
+        financial = job_type == PROJECT_ROLLUP_JOB_TYPE
+        financial_project_ids = [financial_project] if financial_project is not None else []
+        financial_target = (financial_targets[financial_project] if financial_project is not None
+                            else target if financial else None)
         await cur.execute(
             """
             insert into business_compute_jobs(
@@ -979,13 +1126,17 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
                 operation_id,
                 diagnostics_id,
                 job_type,
-                Jsonb(["global"]),
+                Jsonb(["project"] if scoped or financial_project is not None else ["global"]),
                 # A policy upgrade changes the organization-wide resolver;
                 # its dependent financial proof must retain the global fence.
-                Jsonb([] if policy_upgrade or job_type == CONTRACT_ROLLUP_JOB_TYPE else project_ids),
-                f"{operation_id}:{job_type}",
+                Jsonb(financial_project_ids if financial else
+                      [] if policy_upgrade or job_type == CONTRACT_ROLLUP_JOB_TYPE else project_ids),
+                f"{operation_id}:{job_type}" + (f":{financial_target}" if financial else ""),
                 Jsonb(publication_request_scope(job_type, {"bootstrap": True, "required_output": job_type,
-                    **({"recognition_policy_upgrade": True} if policy_upgrade else {})})),
+                    **({"recognition_policy_upgrade": True} if policy_upgrade and not financial else {}),
+                    **({"scope_version": 2, "scope_kind": "projects", "write_project_ids": financial_project_ids,
+                        "comparison_project_ids": financial_project_ids,
+                        "recovery_target": financial_target} if financial_project is not None else {})})),
                 Jsonb({"reason": "missing_required_projection_output"}),
             ),
         )
@@ -1842,6 +1993,11 @@ async def _dead_letter_expired_compute_jobs(
     *,
     target_job_ids: Sequence[str] = (),
 ) -> None:
+    from .job_control import finalize_expired_cancellations
+
+    # A vanished owner cannot acknowledge a requested cancellation. Preserve
+    # that terminal intent before propagating failure to its old dependents.
+    await finalize_expired_cancellations(cur, target_job_ids=target_job_ids)
     clean_targets = tuple(
         str(job_id or "").strip() for job_id in target_job_ids
     )
@@ -1849,11 +2005,25 @@ async def _dead_letter_expired_compute_jobs(
     params: tuple[Any, ...] = (list(clean_targets),) if clean_targets else ()
     await cur.execute(
         f"""
+        update business_compute_jobs
+        set status='dead',finished_at=clock_timestamp(),
+            last_error=coalesce(nullif(last_error,''),'compute retry budget exhausted'),
+            lease_owner=null,lease_token=null,lease_expires_at=null
+        where cancel_requested_at is null and attempts >= max_attempts
+          and (status in ('queued','failed') or
+            (status in ('leased','running') and lease_expires_at <= clock_timestamp()))
+          {target_clause}
+        """,
+        params,
+    )
+    await cur.execute(
+        f"""
         update business_compute_jobs dependent
         set status='dead',finished_at=clock_timestamp(),
-            last_error='upstream compute dependency did not succeed',
+            last_error=coalesce(nullif(last_error,''),'upstream compute dependency did not succeed'),
             lease_owner=null,lease_token=null,lease_expires_at=null
-        where dependent.status in ('queued','failed')
+        where (dependent.status in ('queued','failed') or
+          (dependent.status in ('leased','running') and dependent.lease_expires_at<=clock_timestamp()))
           and dependent.cancel_requested_at is null
           {target_clause.replace("job_id", "dependent.job_id")}
           and exists (
@@ -1865,18 +2035,6 @@ async def _dead_letter_expired_compute_jobs(
               and dependency.status in ('dead','cancelled')
               and not {_coalesced_dependency_sql(require_success=False)}
           )
-        """,
-        params,
-    )
-    await cur.execute(
-        f"""
-        update business_compute_jobs
-        set status='dead',finished_at=clock_timestamp(),
-            last_error='lease expired after maximum attempts',
-            lease_owner=null,lease_token=null,lease_expires_at=null
-        where status in ('leased','running') and cancel_requested_at is null
-          and lease_expires_at < now() and attempts >= max_attempts
-          {target_clause}
         """,
         params,
     )
