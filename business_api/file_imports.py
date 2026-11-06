@@ -579,6 +579,8 @@ async def apply_business_file_import(
     actor_session_id: str = "",
     base_revision: int = 0,
 ) -> dict[str, Any]:
+    if parsed.import_type == "contract_ledger" and parsed.source_kind == "reviewed_lark_contracts":
+        raise ValueError("reviewed_contract_native_sync_unavailable")
     dsn = str(getattr(repository, "_dsn", "") or "").strip()
     if not dsn:
         return _memory_file_import_response(
@@ -633,9 +635,9 @@ async def apply_business_file_import(
             row = await cur.fetchone()
             current_revision = int(row["revision"]) if row else 0
             if changed_master_rows is not None and current_revision != base_revision:
-                from .secure_file_imports import ImportConflictError
+                from .secure_file_imports import ImportRevisionConflictError
 
-                raise ImportConflictError(
+                raise ImportRevisionConflictError(
                     f"base_revision {base_revision} is stale; current revision is {current_revision}"
                 )
             if parsed.import_type in {"cost_code_dict", "project_master"}:
@@ -982,6 +984,8 @@ async def _apply_rows(
     user: UserContext,
     changed_master_rows: list[str] | None = None,
 ) -> int:
+    if parsed.import_type == "contract_ledger" and parsed.source_kind == "reviewed_lark_contracts":
+        raise ValueError("reviewed_contract_native_sync_unavailable")
     if parsed.import_type == "project_master":
         return await _apply_project_master(cur, parsed.rows, changed_rows=changed_master_rows)
     if parsed.import_type == "vendor_master":

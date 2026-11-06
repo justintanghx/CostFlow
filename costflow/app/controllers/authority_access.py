@@ -404,8 +404,9 @@ class AuthorityAccessMixin:
         # Fence a late success after timeout/failure. A cancelled worker may
         # finish its HTTP read, but cannot restore permissions for this request.
         guard = self.__dict__.get("_v2_permission_snapshot_guard")
+        retry_generation = None
         if guard is not None:
-            guard.begin()
+            retry_generation = guard.begin()
         worker = self.__dict__.get("_v2_permission_snapshot_worker")
         if worker is not None:
             worker.cancel()
@@ -436,6 +437,28 @@ class AuthorityAccessMixin:
                 self,
                 str(title),
                 _ui_t('permission.check_failed.message'),
+            )
+
+        request = self.__dict__.get("_v2_permission_snapshot_request")
+        if guard is not None and isinstance(request, tuple) and len(request) == 4:
+            from PyQt6.QtCore import QTimer
+
+            def retry_permission_read() -> None:
+                if (
+                    self.__dict__.get("_v2_close_requested")
+                    or self.__dict__.get("_v2_permission_snapshot_guard") is not guard
+                    or not guard.is_current(retry_generation)
+                    or self.__dict__.get("_v2_permission_snapshot_state") != "unavailable"
+                    or self.__dict__.get("_v2_permission_snapshot_request") != request
+                    or self._current_user_id() != request[0]
+                    or self._v2_permission_request_identity(request[0], request[1]) != request
+                ):
+                    return
+                self._v2_prefetch_business_permissions(request[1], force=True)
+
+            QTimer.singleShot(
+                int(self._V2_PERMISSION_SNAPSHOT_REFRESH_SECONDS * 1000),
+                retry_permission_read,
             )
 
     def _v2_clear_permission_snapshot(self) -> None:

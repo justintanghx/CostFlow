@@ -87,6 +87,10 @@ class ImportConflictError(ValueError):
     """Raised for duplicate keys with different content or stale base revisions."""
 
 
+class ImportRevisionConflictError(ImportConflictError):
+    """An input revision changed; a new capture may retry with stable identity."""
+
+
 @dataclass(frozen=True)
 class ImportRequest:
     import_type: str

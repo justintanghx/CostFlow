@@ -283,6 +283,31 @@ class PermissionRefreshLifecycleTests(unittest.TestCase):
         self.assertEqual(w._v2_permission_snapshot_state, "unavailable")
         self.assertIsNone(w._v2_permission_snapshot)
 
+    def test_failed_permission_read_recovers_without_replaying_import(self):
+        w = self.window
+        w._v2_import_contract_ledger()
+        w._v2_set_permission_snapshot_unavailable("synthetic network timeout")
+        retries = [callback for delay, callback in self.timers if delay == 15000]
+        self.assertTrue(retries, "Failed permission reads need a bound recovery read")
+        retries[-1]()
+        self.assertEqual(w._v2_permission_snapshot_state, "loading")
+        self.complete()
+        self.assertEqual(w._v2_permission_snapshot_state, "ready")
+        self.assertEqual(w.uploads, [])
+        self.assertEqual(w.deleted, 0)
+
+    def test_failed_permission_retry_retires_after_session_change(self):
+        w = self.window
+        w._v2_prefetch_business_permissions()
+        w._v2_set_permission_snapshot_unavailable("synthetic timeout")
+        retries = [callback for delay, callback in self.timers if delay == 15000]
+        self.assertTrue(retries)
+        worker = w._v2_permission_snapshot_worker
+        w.session_id = "different-session"
+        retries[-1]()
+        self.assertIs(w._v2_permission_snapshot_worker, worker)
+        self.assertEqual(w._v2_permission_snapshot_state, "unavailable")
+
     def test_existing_scope_stays_usable_while_new_scope_is_verified(self):
         self.login()
         w = self.window
