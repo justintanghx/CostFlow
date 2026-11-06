@@ -865,6 +865,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 os.sys.executable,
                 str(args.readme_checkout / "scripts" / "publish_release_readme.py"),
                 "--apply", "--expected-version", RELEASE_VERSION,
+                "--verification-receipt", str(args.feed_readback.resolve()),
             ],
             cwd=args.readme_checkout,
             check=False,

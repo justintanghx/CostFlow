@@ -48,7 +48,7 @@ or application source was changed to make those histories agree.
 5. Pass this worktree as `--readme-checkout <path>` to the release finalizer's
    apply command. After product finalization, the Python publisher checks the
    live feed, tagged application version, remote tag, official installer and
-   downloaded full package SHA-256/size. It then generates both README blocks,
+   trusted full-package SHA-256/size evidence and a fresh public HEAD identity check. It then generates both README blocks,
    commits only allowed documentation paths with `[skip ci]`, and attempts a
    normal fast-forward push to `main`. Concurrent changes stop the push. If
    branch protection rejects it, the publisher pushes a documentation branch
@@ -71,7 +71,7 @@ post-publication step is available independently in the documentation worktree:
 ```powershell
 # In a clean, separate worktree from main, after release publication/readbacks:
 python scripts/publish_release_readme.py --expected-version <published-version>
-python scripts/publish_release_readme.py --apply --expected-version <published-version>
+python scripts/publish_release_readme.py --apply --expected-version <published-version> --verification-receipt <trusted-promotion-or-object-receipt.json>
 ```
 
 For the explicitly coordinated 2.4.16 release, the signed source remains
@@ -132,3 +132,15 @@ Use GitHub's supported `[skip ci]` commit instruction for a focused, locally
 validated documentation commit when branch policy permits it. Recheck workflow
 triggers before each publication; do not assume billing settings or bypass a
 required protected-branch check. No budgets or Actions settings are changed here.
+
+## Low-transfer object verification
+
+The documentation publisher no longer downloads the full update package. New
+publication requires an explicitly selected trusted COS promotion/object receipt
+via `--verification-receipt`. It checks the feed SHA256 and size against that
+receipt and rechecks the same object's identity with a no-cache public HEAD.
+The release finalizer forwards its existing feed-readback receipt to this step.
+The receipt records the evidence method; metadata verification is never reported
+as a new full-body SHA256 download. Historical receipts without bound ETag,
+CRC64, length and object identity are not silently upgraded. See
+[RELEASE_OBJECT_VERIFICATION.md](RELEASE_OBJECT_VERIFICATION.md).

@@ -1,96 +1,44 @@
-# 新用户安装 CostFlow
+# 首次安装 CostFlow（Windows）
 
-针对**第一次装 CostFlow** 的用户. 老用户更新走 app 内 "检查更新", 不需要这份文档.
+普通用户使用 README 中唯一的 **Full Setup** 下载入口，文件名为
+`CostFlow-Full-Setup-x.y.z.exe`。它包含应用安装程序、公开 CA 和证书安装工具，
+并处理已有安装的迁移提示。包大小和安装耗时随版本、电脑和网络变化。
 
-## 你会收到什么
+## 安装
 
-owner 给你一个 **`CostFlow-Full-Setup-x.y.z.exe`** 文件 (约 1.4 GB).
-这就是离线安装包, 含全部素材 (代码 + 翻译模型 + Ollama 引擎 + CA 证书),
-**装好后无需联网下载任何东西**.
+1. 下载与已发布版本对应的 Full Setup，正常退出正在运行的 CostFlow。
+2. 双击安装程序，按界面提示选择安装位置并完成证书与应用安装。
+3. 安装后打开 CostFlow，连接网络并登录。业务数据访问需要云端服务。
 
-## 5 分钟装好 CostFlow
+若系统或组织策略阻止安装，请联系维护者并提供提示内容。
 
-### 第 1 步: 双击 `CostFlow-Full-Setup-x.y.z.exe`
+## 已安装用户更新
 
-可能看到 **SmartScreen 警告** ("Windows 已保护你的电脑"):
-- 点 "**更多信息**"
-- 点 "**仍要运行**"
+使用软件内的更新提示。客户端依据更新清单和本机可用基线选择 delta 或 full 更新包；
+无法使用差分包时可能下载完整更新包，因此不承诺固定流量或完成时间。
+日常更新无需逐个下载安装包、便携包和更新包。
 
-这一步**首次必经**——这是 Windows 给新软件的提醒, 装好之后再开就不会再警告.
+## 各种包的用途
 
-### 第 2 步: UAC 弹"是否允许此应用进行更改?"
+| 文件 | 用途 |
+| --- | --- |
+| `CostFlow-Full-Setup-x.y.z.exe` | 普通用户首次安装的默认入口，包含证书处理和安装引导。 |
+| `CostFlow-win-Setup-x.y.z.exe` | Full Setup 的构建输入，也是已有安装工作流可能使用的裸安装包；不作为默认入口。 |
+| `CostFlow-win-Portable-x.y.z.zip` | 便携运行的独立分发形式；现有使用和兼容需求仍需确认，未停止提供。 |
+| `*-full.nupkg`、`*-delta.nupkg`、`releases.win.json` | 自动更新及必要基线、回滚链路使用，普通用户不需要手动选择。 |
 
-点 **"是"**.
+本说明只收敛默认入口，不表示删除历史包、停止生成某种包或更改更新兼容性。
 
-这一次 UAC 是因为安装器需要把 CostFlow CA 证书装到系统信任库
-(这样以后 CostFlow 自动更新就不会再弹任何警告).
+## 安装或启动失败
 
-### 第 3 步: 等待安装
+维护者可结合以下日志确认实际版本与错误：
 
-安装器会显示进度:
-```
-正在安装 CostFlow CA 证书 (一次性)...
-正在解压翻译模型和 Ollama 引擎 (约 1.1GB, 2-3 分钟)...
-正在安装 CostFlow 代码 (Velopack)...
-```
+- 启动记录：`%APPDATA%\CostFlow\boot.log`
+- 错误记录：`%APPDATA%\CostFlow\logs\error_YYYYMMDD.log`
+- 安装记录：安装程序生成的 Setup Log。
 
-整个过程 2-3 分钟. 不要中途关闭窗口.
+设备设置和日志位于 `%APPDATA%\CostFlow\`，共享业务记录由云端服务管理。
+不要通过删除本地数据库、WAL 或整个数据目录来猜测性恢复登录。
+早期版本可能只留下“数据库不可用”的通用错误；这不等于已经证明文件损坏。
 
-### 第 4 步: 自动启动
-
-装完后 CostFlow 会自动打开. 这一步看到的是登录界面.
-
-## 装好后
-
-- **桌面会有 CostFlow 图标** (绿色 "流" Logo)
-- **开始菜单可找到 CostFlow**
-- **数据在 `%APPDATA%\CostFlow\`** (升级永不丢)
-- **代码在 `%LOCALAPPDATA%\CostFlow\app-x.y.z\`** (升级走 Velopack 增量, 每次只下 5-20 MB)
-
-## 以后怎么更新
-
-不用再下 1.4 GB 的 Full Setup! 每次 CostFlow 启动会**自动检查**新版本, 弹"发现新版本"对话框
-点"是"就行. 每次更新只下载 ~5-20 MB 差量包, 不到 1 分钟.
-
-## 如果你之前装过老版 CostFlow
-
-如果你之前用过 CostFlow (Inno Setup 装的, 一般在 `%LOCALAPPDATA%\Programs\CostFlow\`),
-新版安装器会检测到并弹一个提示框:
-```
-检测到您机上已有老版 CostFlow.
-新版会装到 %LOCALAPPDATA%\CostFlow\, 您的数据完全不动.
-装好新版后, 建议您手动到「控制面板 → 卸载程序」卸载老版 CostFlow.
-是否继续安装新版?
-```
-
-点 "**是**" 继续装. **你的数据不会丢**——数据在 `%APPDATA%\CostFlow\`, 新老 CostFlow 共用.
-
-装好新版后, 建议手动卸载老版:
-1. 控制面板 → 程序和功能 (或 Win 10 设置 → 应用 → 应用与功能)
-2. 找到 "CostFlow" (老版)
-3. 点 "卸载"
-4. 这一步只删老代码, **数据不删**, 卸载完桌面再多一个 CostFlow 图标也是新版的
-
-## 故障排查
-
-### Q1. SmartScreen 拦下载文件 (Edge / Chrome 提示"可能损害设备")
-按 浏览器右下角 `...` → "保留" → "仍要保留", 文件就会下到本地.
-
-### Q2. 双击 .exe 后什么都没发生
-- 看 `%TEMP%\Setup Log <date>.txt` (Inno Setup 装错日志)
-- 看任务管理器是否有 CostFlow-Full-Setup-x.y.z.exe 在跑
-- 如还不行, 把 setup .exe 右键 → 属性 → "解除阻止" 后再双击
-
-### Q3. 装到一半被杀软删了
-- Windows Defender / 公司杀软可能把 Full Setup 当成"可疑"
-- 解法: 装之前给安装包加白名单, 或临时关闭实时保护几分钟
-- 真正的解决: owner 把 Full Setup 提交给 Microsoft Defender 攒声誉 (耗时 1-2 周)
-
-### Q4. 装好后启动 CostFlow 报错
-- 看 `%APPDATA%\CostFlow\boot.log` 末几行
-- 把内容截图发给 owner
-
-### Q5. 装好后翻译功能不工作
-- 装好后翻译模型已经在 `%APPDATA%\CostFlow\bundles\translation_model\`
-- 应该开箱即用. 不工作的话翻译会自动走云端 AI 网关兜底
-- 真坏了: 删 `%APPDATA%\CostFlow\bundles\` 整个目录, 然后重跑 Full Setup
+旧说明中的 1.4 GB 包体、随包翻译模型和 Ollama、固定 5–20 MB 更新量均不再作为当前事实。

@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import crcmod
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +27,10 @@ def _load_module():
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    # Every public transport in this file must be explicitly synthetic.
+    def no_network(_request):
+        raise AssertionError("real network is forbidden in release adapter tests")
+    module._default_public_opener = lambda: no_network
     return module
 
 
@@ -35,6 +40,10 @@ def _sha256(value: bytes) -> str:
 
 def _sha1(value: bytes) -> str:
     return hashlib.sha1(value).hexdigest().upper()
+
+
+def _crc64(value: bytes) -> str:
+    return str(crcmod.mkCrcFun(0x142F0E1EBA9EA3693, initCrc=0, xorOut=0xFFFFFFFFFFFFFFFF, rev=True)(value))
 
 
 def _signed_build(tmp_path: Path) -> tuple[Path, dict[str, str], str, bytes, str]:
@@ -215,7 +224,20 @@ class FakeCosClient:
             raise self.head_error
         value = self.objects.get(kwargs["Key"], self.value)
         size = len(value) if kwargs["Key"] in self.objects else self.reported_length
-        return {"ETag": self.etag, "Content-Length": str(size)}
+        return {"ETag": self.etag, "Content-Length": str(size),
+                "x-cos-hash-crc64ecma": _crc64(value),
+                "Last-Modified": "Fri, 06 Nov 2026 00:00:00 GMT"}
+
+    def public_head(self, request: Any) -> Any:
+        assert request.get_method() == "HEAD"
+        key = urllib.parse.unquote(urllib.parse.urlsplit(request.full_url).path.lstrip("/"))
+        value = self.objects.get(key, self.value)
+        response = FakePublicResponse(b"", content_length=len(value),
+                                      cache_control="public, max-age=31536000, immutable", final_url=request.full_url)
+        response.headers.update(ETag=self.etag, **{
+            "x-cos-hash-crc64ecma": _crc64(value), "Last-Modified": "Fri, 06 Nov 2026 00:00:00 GMT",
+        })
+        return response
 
     def get_object(self, **kwargs: Any) -> dict[str, Any]:
         self.calls.append(("get", kwargs))
@@ -238,7 +260,7 @@ class FakeCosClient:
             raise self.put_error
         self.send_request("PUT")
         self.uploaded_bodies.append(kwargs["Body"].read())
-        return {"ETag": '"etag-uploaded"'}
+        return {"ETag": '"etag-uploaded"', "x-cos-hash-crc64ecma": _crc64(self.uploaded_bodies[-1])}
 
 
 class FakeSdkError(Exception):
@@ -514,24 +536,24 @@ class FakePublicOpener:
         return response
 
 
-def test_inspect_hashes_the_etag_bound_response_stream() -> None:
+def test_control_inspect_hashes_the_etag_bound_response_stream() -> None:
     module = _load_module()
     client = FakeCosClient()
     store = module.TencentCosObjectStore(client, "release-bucket-123")
 
-    observed = store.inspect("stable/CostFlow-2.4.6-full.nupkg")
+    observed = store.inspect("stable/releases.win.json")
 
     assert observed == {"bytes": len(client.value), "sha256": _sha256(client.value)}
     assert client.calls == [
         (
             "head",
-            {"Bucket": "release-bucket-123", "Key": "stable/CostFlow-2.4.6-full.nupkg"},
+            {"Bucket": "release-bucket-123", "Key": "stable/releases.win.json", "CacheControl": "no-cache"},
         ),
         (
             "get",
             {
                 "Bucket": "release-bucket-123",
-                "Key": "stable/CostFlow-2.4.6-full.nupkg",
+                "Key": "stable/releases.win.json",
                 "IfMatch": '"etag-v1"',
             },
         ),
@@ -561,26 +583,26 @@ def test_inspect_fails_closed_on_head_403_without_sdk_details() -> None:
     assert "secret-key" not in str(caught.value)
 
 
-def test_inspect_rejects_a_short_response_stream() -> None:
+def test_control_inspect_rejects_a_short_response_stream() -> None:
     module = _load_module()
     client = FakeCosClient(b"short")
     client.reported_length = 99
     store = module.TencentCosObjectStore(client, "release-bucket-123")
 
     with pytest.raises(module.CosObjectStoreError, match="short read"):
-        store.inspect("truncated.exe")
+        store.inspect("releases.win.json")
 
     assert client.bodies[0].raw.closed is True
 
 
-def test_inspect_rejects_etag_drift_between_head_and_get() -> None:
+def test_control_inspect_rejects_etag_drift_between_head_and_get() -> None:
     module = _load_module()
     client = FakeCosClient()
     client.response_etag = '"etag-v2"'
     store = module.TencentCosObjectStore(client, "release-bucket-123")
 
     with pytest.raises(module.CosObjectStoreError, match="ETag changed"):
-        store.inspect("drifted.exe")
+        store.inspect("releases.win.json")
 
 
 def test_create_upload_is_atomic_and_marks_the_object_non_overwritable(tmp_path: Path) -> None:
@@ -692,12 +714,12 @@ def test_conditional_upload_conflicts_fail_closed_without_sdk_details(
     assert "secret-key" not in str(caught.value)
 
 
-def test_readback_bypasses_cache_and_hashes_the_response_stream() -> None:
+def test_control_readback_bypasses_cache_and_hashes_the_response_stream() -> None:
     module = _load_module()
     client = FakeCosClient(b"published release bytes")
     store = module.TencentCosObjectStore(client, "release-bucket-123")
 
-    observed = store.readback("stable/published.exe", cache_bypass=True)
+    observed = store.readback("stable/releases.win.json", cache_bypass=True)
 
     assert observed["bytes"] == len(client.value)
     assert observed["sha256"] == _sha256(client.value)
@@ -708,7 +730,7 @@ def test_readback_bypasses_cache_and_hashes_the_response_stream() -> None:
             "get",
             {
                 "Bucket": "release-bucket-123",
-                "Key": "stable/published.exe",
+                "Key": "stable/releases.win.json",
                 "CacheControl": "no-cache",
             },
         )
@@ -727,14 +749,14 @@ def test_readback_refuses_a_cacheable_request_without_calling_cos() -> None:
     assert client.calls == []
 
 
-def test_readback_rejects_a_short_response_stream() -> None:
+def test_control_readback_rejects_a_short_response_stream() -> None:
     module = _load_module()
     client = FakeCosClient(b"short")
     client.reported_length = 99
     store = module.TencentCosObjectStore(client, "release-bucket-123")
 
     with pytest.raises(module.CosObjectStoreError, match="short read"):
-        store.readback("stable/truncated.exe", cache_bypass=True)
+        store.readback("stable/releases.win.json", cache_bypass=True)
 
 
 @pytest.mark.parametrize(
@@ -747,7 +769,7 @@ def test_readback_rejects_a_short_response_stream() -> None:
         ),
     ],
 )
-def test_production_readback_uses_public_https_with_cache_bypass_and_quoted_key(
+def test_explicit_readback_uses_public_https_with_cache_bypass_and_quoted_key(
     key: str,
     expected_cache_control: str,
 ) -> None:
@@ -764,7 +786,7 @@ def test_production_readback_uses_public_https_with_cache_bypass_and_quoted_key(
         public_opener=opener,
     )
 
-    observed = store.readback(key, cache_bypass=True)
+    observed = store._public_readback(key, cache_bypass=True, full_payload=True)
 
     assert observed["bytes"] == len(body)
     assert observed["sha256"] == _sha256(body)
@@ -802,7 +824,7 @@ def test_production_readback_uses_public_https_with_cache_bypass_and_quoted_key(
         ),
     ],
 )
-def test_production_public_readback_refuses_redirects(response: FakePublicResponse) -> None:
+def test_explicit_public_readback_refuses_redirects(response: FakePublicResponse) -> None:
     module = _load_module()
     opener = FakePublicOpener(response)
     store = module.TencentCosObjectStore(
@@ -814,12 +836,12 @@ def test_production_public_readback_refuses_redirects(response: FakePublicRespon
     )
 
     with pytest.raises(module.CosObjectStoreError, match="status 302|redirect"):
-        store.readback("stable/asset.exe", cache_bypass=True)
+        store._public_readback("stable/asset.exe", cache_bypass=True, full_payload=True)
 
     assert response._body.closed is True
 
 
-def test_production_public_readback_rejects_wrong_cache_policy() -> None:
+def test_explicit_public_readback_rejects_wrong_cache_policy() -> None:
     module = _load_module()
     response = FakePublicResponse(b"bytes", cache_control="public, max-age=60")
     store = module.TencentCosObjectStore(
@@ -831,10 +853,10 @@ def test_production_public_readback_rejects_wrong_cache_policy() -> None:
     )
 
     with pytest.raises(module.CosObjectStoreError, match="cache policy"):
-        store.readback("stable/asset.exe", cache_bypass=True)
+        store._public_readback("stable/asset.exe", cache_bypass=True, full_payload=True)
 
 
-def test_production_public_readback_rejects_short_content() -> None:
+def test_explicit_public_readback_rejects_short_content() -> None:
     module = _load_module()
     response = FakePublicResponse(
         b"short",
@@ -850,10 +872,10 @@ def test_production_public_readback_rejects_short_content() -> None:
     )
 
     with pytest.raises(module.CosObjectStoreError, match="short read"):
-        store.readback("stable/asset.exe", cache_bypass=True)
+        store._public_readback("stable/asset.exe", cache_bypass=True, full_payload=True)
 
 
-def test_production_public_readback_uses_a_unique_query_for_each_request() -> None:
+def test_explicit_public_readback_uses_a_unique_query_for_each_request() -> None:
     module = _load_module()
     cache_control = "public, max-age=31536000, immutable"
     opener = FakePublicOpener(
@@ -868,15 +890,15 @@ def test_production_public_readback_uses_a_unique_query_for_each_request() -> No
         public_opener=opener,
     )
 
-    store.readback("stable/asset.exe", cache_bypass=True)
-    store.readback("stable/asset.exe", cache_bypass=True)
+    store._public_readback("stable/asset.exe", cache_bypass=True, full_payload=True)
+    store._public_readback("stable/asset.exe", cache_bypass=True, full_payload=True)
 
     queries = [urllib.parse.urlsplit(request.full_url).query for request in opener.requests]
     assert len(queries) == 2
     assert queries[0] != queries[1]
 
 
-def test_production_public_readback_accepts_urllib_http_message_headers() -> None:
+def test_explicit_public_readback_accepts_urllib_http_message_headers() -> None:
     module = _load_module()
     response = FakePublicResponse(
         b"bytes",
@@ -894,7 +916,7 @@ def test_production_public_readback_accepts_urllib_http_message_headers() -> Non
         public_opener=FakePublicOpener(response),
     )
 
-    observed = store.readback("stable/asset.exe", cache_bypass=True)
+    observed = store._public_readback("stable/asset.exe", cache_bypass=True, full_payload=True)
 
     assert observed["sha256"] == _sha256(b"bytes")
 
@@ -961,7 +983,7 @@ def test_phase9_factory_selects_bucket_and_enforces_safe_sdk_configuration(
     try:
         store = module.from_phase9_env(env_path, production=production)
         configured_log_level = sdk_logger.level
-        observed = store.inspect("proof.exe")
+        observed = store.inspect("releases.win.json")
     finally:
         sdk_logger.setLevel(old_level)
 
@@ -1064,6 +1086,7 @@ def test_feed_baseline_binds_signed_build_to_no_cache_225_feed(
         "release-bucket-123",
         region="ap-guangzhou",
         environment="production",
+        public_opener=client.public_head,
     )
     output = tmp_path / "feed-baseline-2.4.6.json"
 
@@ -1100,26 +1123,11 @@ def test_feed_baseline_binds_signed_build_to_no_cache_225_feed(
         "sha256": _sha256(baseline_bytes),
         "cache_bypassed": True,
         "verified_at": receipt["baseline_full_nupkg"]["verified_at"],
+        "verification": receipt["baseline_full_nupkg"]["verification"],
     }
     assert json.loads(output.read_text(encoding="utf-8")) == receipt
-    assert client.calls == [
-        (
-            "get",
-            {
-                "Bucket": "release-bucket-123",
-                "Key": "costflow/velopack/releases.win.json",
-                "CacheControl": "no-cache",
-            },
-        ),
-        (
-            "get",
-            {
-                "Bucket": "release-bucket-123",
-                "Key": f"costflow/velopack/{remote_baseline_name}",
-                "CacheControl": "no-cache",
-            },
-        ),
-    ]
+    assert [args['Key'] for method, args in client.calls if method == 'get'] == ['costflow/velopack/releases.win.json']
+    assert receipt['baseline_full_nupkg']['verification']['body_bytes_downloaded'] == 0
     signed_descriptor, _validated_binding, assets, _validated_asset_set = (
         module.release_226_tail._validate_signed_build(signed_build)
     )
