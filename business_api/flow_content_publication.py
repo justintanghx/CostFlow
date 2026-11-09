@@ -417,14 +417,6 @@ async def lock_flow_content_edit_baseline(cur, read, *, expected_root, dependenc
         selected = read.scope.project_ids or ((read.scope.scope_key,) if read.scope.scope_key != "__org__" else ())
         dependencies = {row["scope_key"]: row["revision"] for row in read.inputs["dependencies"]}
         versions = dict(guard.versions)
-        # Acquiring this guard materializes absent read-only dependency keys at
-        # revision zero. Account only for its covered zero-version keys; a
-        # competing increment or an unheld key must still fail the input fence.
-        for key in set(guard.scope.keys) - set(guard.scope.write_keys):
-            kind, _, project = key.partition(":")
-            if (kind in {"project", "comparison"} and (not selected or project in selected)
-                    and key not in dependencies and versions.get(key) == 0):
-                dependencies[key] = 0
         for key in guard.scope.write_keys:
             kind, _, project = key.partition(":")
             if kind not in {"project", "comparison"} or selected and project not in selected:
@@ -442,6 +434,20 @@ async def lock_flow_content_edit_baseline(cur, read, *, expected_root, dependenc
         raise ReadModelUnavailable("FLOW edit data baseline changed or is unavailable")
     current = FlowContentRead(read.scope, read.event_scope_keys, read.event_sequence,
         await _read_inputs(cur, read.scope, read.event_scope_keys), read.generation_hash)
+    if dependency_guard is not None:
+        # Mutation preparation may materialize a previously absent dependency
+        # at zero. Only reconcile current zero rows covered by this guard;
+        # never invent absent rows or mask another writer's revision advance.
+        dependencies = {row["scope_key"]: row["revision"] for row in expected.inputs["dependencies"]}
+        readonly_keys = set(guard.scope.keys) - set(guard.scope.write_keys)
+        for row in current.inputs["dependencies"]:
+            key = row["scope_key"]
+            if (key in readonly_keys and key not in dependencies
+                    and row["revision"] == 0 and versions.get(key) == 0):
+                dependencies[key] = 0
+        expected = FlowContentRead(read.scope, read.event_scope_keys, read.event_sequence,
+            freeze_flow_value({**expected.inputs, "dependencies": [
+                {"scope_key": key, "revision": dependencies[key]} for key in sorted(dependencies)]}), read.generation_hash)
     if current.data_input_hash != expected.data_input_hash:
         raise ReadModelUnavailable("FLOW data inputs changed before edit preparation")
     return head
