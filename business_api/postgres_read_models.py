@@ -3843,7 +3843,7 @@ class PostgresReadModelProvider:
             f"""
             select
                 p.project_id,
-                coalesce(nullif(p.project_number, ''), p.project_id) as project_number,
+                coalesce(p.project_number, '') as project_number,
                 p.project_name,
                 p.raw_json as project_raw_json,
                 coalesce(pm_rev.revision, p.revision, 0) as project_revision,
@@ -4514,7 +4514,7 @@ class PostgresReadModelProvider:
 def _project_info_values(row: Mapping[str, Any]) -> dict[str, Any]:
     values = {
         "project_id": _text(row.get("project_id")),
-        "project_number": _text(row.get("project_number") or row.get("project_id")),
+        "project_number": _text(row.get("project_number")),
         "project_name": _text(row.get("project_name")),
         "project_type": _text(row.get("project_type")),
         "project_cost_owner": _text(row.get("cost_owner")),

@@ -2108,3 +2108,18 @@ def test_postgres_read_model_provider_fails_closed_for_required_snapshot_tables(
         provider.off_process_costs()
 
     assert project_info["custom_columns"] == []
+
+
+def test_postgres_project_info_does_not_display_internal_id_as_number():
+    from business_api.postgres_read_models import PostgresReadModelProvider, _project_info_values
+    identity = "0fd27f8e-5a3e-5f39-9823-973635b803c3"
+    for number in (None, "", "S0326"):
+        values = _project_info_values({"project_id": identity, "project_number": number})
+        assert values["project_id"] == identity
+        assert values["project_number"] == (number or "")
+    def runner(sql, params):
+        assert "coalesce(p.project_number, '') as project_number" in sql
+        return [{"project_id": identity, "project_number": ""}]
+    provider = PostgresReadModelProvider("", query_runner=runner)
+    rows = provider._project_rows(include_sub_rows=True)
+    assert rows[0]["project_number"] == ""
