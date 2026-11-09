@@ -49,32 +49,30 @@ def test_unknown_project_does_not_fence_unrelated_project_or_rebind_original(qtb
     assert window._v2_cloud_active_owner_binding == "new-binding"
     assert history.store.read_all(("org", "alice")) == (request,)
     assert history.store.path.read_bytes() == original
-    # Returning to the affected project stays protected even though the other
-    # project has already accepted the new verified directory binding.
+    # Returning may read, but a conflicting write remains protected.
     window._v2_cloud_project_id = "project-a"
     assert window._v2_follow_project_owner_scope(ViewMode.COST_CODE) is False
-    assert _project_owner_history_pending(window)
-    window._v2_cloud_project_id = "legacy-a"
-    assert window._v2_follow_project_owner_scope(ViewMode.COST_CODE) is True
-    assert window._v2_cloud_project_id == "legacy-a"
+    assert not _project_owner_history_pending(window)
+    assert history.blocks_command(_new_command(request))
     assert history.store.read_all(("org", "alice")) == (request,)
 
 
 @pytest.mark.parametrize("project,selected", [("__org__", ()), ("__org__", ("project-a", "project-b"))])
-def test_scope_containing_unknown_project_remains_protected(qtbot, tmp_path, monkeypatch, project, selected):
+def test_scope_containing_unknown_project_reads_but_target_remains_protected(qtbot, tmp_path, monkeypatch, project, selected):
     window, history = _setup(qtbot, tmp_path, monkeypatch, _pending())
     window._v2_cloud_project_id = project
     window._v2_cloud_selected_project_ids = selected
     assert window._v2_follow_project_owner_scope(ViewMode.COST_CODE) is False
-    assert _project_owner_history_pending(window)
-    assert window._v2_cloud_active_owner_binding == "old-binding"
+    assert not _project_owner_history_pending(window)
+    assert window._v2_cloud_active_owner_binding == "new-binding"
+    assert history.blocks_command(_new_command(_pending()))
 
 
 @pytest.mark.parametrize("project,selected", [
     ("project-a", ()),
     ("__org__", ("project-a", "project-b")),
 ])
-def test_canonical_scope_keeps_unknown_request_under_verified_legacy_alias_fenced(
+def test_canonical_scope_reads_but_legacy_alias_target_remains_fenced(
     qtbot, tmp_path, monkeypatch, project, selected,
 ):
     request = _pending("legacy-a")
@@ -85,8 +83,9 @@ def test_canonical_scope_keeps_unknown_request_under_verified_legacy_alias_fence
 
     window._v2_follow_project_owner_scope(ViewMode.COST_CODE)
 
-    assert _project_owner_history_pending(window)
-    assert window._v2_cloud_active_owner_binding == "old-binding"
+    assert not _project_owner_history_pending(window)
+    assert window._v2_cloud_active_owner_binding == "new-binding"
+    assert history.blocks_command(_new_command(_pending("project-a")))
     assert history.store.read_all(("org", "alice")) == (request,)
     assert history.store.path.read_bytes() == original
 
@@ -151,3 +150,23 @@ def test_verified_catalog_does_not_unlock_unprovable_or_history_alias(qtbot, tmp
     assert window._v2_cloud_project_id == "legacy-a"
     assert window._v2_cloud_active_owner_binding == "old-binding"
     assert history.store.path.read_bytes() == before
+
+
+def _new_command(request):
+    from dataclasses import replace
+
+    from costflow.services.pending_edit import edit_commands
+    return replace(edit_commands(request)[0], idempotency_key="new-explicit", client_mutation_id="new-explicit")
+
+
+def test_uncertain_target_fences_only_same_entity_and_keeps_original(qtbot, tmp_path, monkeypatch):
+    request = _pending("project-a")
+    window, history = _setup(qtbot, tmp_path, monkeypatch, request)
+    before = history.store.path.read_bytes()
+    assert history.blocks_command(_new_command(request))
+    assert not history.blocks_command(_new_command(_pending("project-b")))
+    assert history.store.path.read_bytes() == before
+    # Atomic reservation is also target-scoped across independent windows.
+    incoming = pending_edit_request((_new_command(request),))
+    assert history.store.claim(("org", "alice"), incoming) == request
+    assert history.store.read_all(("org", "alice")) == (request,)

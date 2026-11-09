@@ -42,16 +42,27 @@ def edit_commands(request):
     return commands
 
 
-def pending_requests_conflict(first, second):
-    """History moves fence history; unknown forward requests never grant or block a new edit."""
+def pending_requests_conflict(first, second, *, project_aliases=None):
+    """Fence the unresolved target, not unrelated explicit edits."""
     if first.get("kind") not in FORWARD_EDIT_KINDS or second.get("kind") not in FORWARD_EDIT_KINDS:
         return True
-    edit_commands(first)
-    edit_commands(second)
-    # A distinct explicit user edit keeps its original OCC tokens. Server OCC,
-    # not an account-wide local slot, decides whether it conflicts. Never rebase
-    # over an unknown request or replay that request implicitly.
-    return first["idempotency_key"] == second["idempotency_key"]
+    first_commands, second_commands = edit_commands(first), edit_commands(second)
+    if first["idempotency_key"] == second["idempotency_key"]:
+        return True
+    aliases = project_aliases or {}
+
+    def target(command):
+        # Compare verified aliases only; never rewrite/rebase the saved request.
+        project = command.payload.get("project_id")
+        if command.entity_type == "project_profile":
+            project = project or command.entity_id
+            return (command.entity_type, aliases.get(project, project))
+        if command.entity_type == "cost_code_override" and project:
+            return (command.entity_type, aliases.get(project, project),
+                    command.payload.get("cost_code"), command.payload.get("field_key"))
+        return (command.entity_type, command.entity_id)
+
+    return bool({target(item) for item in first_commands} & {target(item) for item in second_commands})
 
 
 def reconcile_pending_edits(runtime, store, identity, *, active=None):

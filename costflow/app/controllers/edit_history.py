@@ -85,9 +85,9 @@ class PersonalEditHistory(QObject):
     def blocks_project_scope(self, project_ids, *, independent_project_ids=()):
         """Keep old requests intact while a verified canonical scope accepts new edits."""
         return self.blocks_command(None, project_ids=frozenset(project_ids),
-                                   independent_project_ids=frozenset(independent_project_ids))
+                                   independent_project_ids=frozenset(independent_project_ids), navigation=True)
 
-    def blocks_command(self, command, *, project_ids=None, independent_project_ids=()):
+    def blocks_command(self, command, *, project_ids=None, independent_project_ids=(), navigation=False):
         """Keep history moves ordered without making old forward uncertainty a global edit lock."""
         self.block_reason = None
         scope = self._scope()
@@ -128,6 +128,10 @@ class PersonalEditHistory(QObject):
         if pending:
             self.pending = pending[0]
             self.request_refresh()
+            if navigation and all(request_projects(request) for request in pending):
+                # Reading a freshly verified scope cannot replay the original write.
+                # Actual submissions still pass target conflict and server OCC checks.
+                return False
             if independent_project_ids and all(
                 (projects := request_projects(request)) is not None and projects <= independent_project_ids
                 for request in pending
@@ -141,7 +145,8 @@ class PersonalEditHistory(QObject):
                 commands = tuple(command) if isinstance(command, (tuple, list)) else (command,)
                 if all(request.get("kind") in FORWARD_EDIT_KINDS for request in pending):
                     incoming = pending_edit_request(commands)
-                    if not any(pending_requests_conflict(request, incoming) for request in pending):
+                    if not any(pending_requests_conflict(request, incoming, project_aliases=
+                            self.window.__dict__.get("_v2_cloud_project_owner_aliases")) for request in pending):
                         return False
             self._hint(t("undo_history.resolve_pending"))
             self.block_reason = {"message_key": "undo_history.resolve_pending", "code": "pending_request"}

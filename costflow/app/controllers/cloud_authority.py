@@ -3846,6 +3846,18 @@ class CloudAuthorityMixin:
                 "scope": _cloud_scope_identity(scope),
                 **captured,
             }
+        elif mode == ViewMode.COST_CODE:
+            # Keep presentation only within the identical verified read scope.
+            pending = self.__dict__.get("_v2_cloud_pending_repaint_state")
+            if (_cloud_scope_identity(getattr(displayed_snapshot, "scope", None))
+                    == _cloud_scope_identity(scope)):
+                captured = _capture_cloud_grid_repaint_state(grid)
+            elif isinstance(pending, dict) and pending.get("scope") == _cloud_scope_identity(scope):
+                captured = pending
+            else:
+                captured = None
+            if captured is not None:
+                repaint_state = {**captured, "generation": generation, "scope": _cloud_scope_identity(scope)}
         self._v2_cloud_repaint_state = repaint_state
         preview_snapshot = None
         if restore_cached_scope and mode == ViewMode.FLOW:
@@ -4829,7 +4841,7 @@ class CloudAuthorityMixin:
                 self._v2_cloud_grid_installation = None
         repaint_state = self.__dict__.pop("_v2_cloud_repaint_state", None)
         if (
-            mode == ViewMode.FLOW
+            mode in {ViewMode.FLOW, ViewMode.COST_CODE}
             and isinstance(repaint_state, dict)
             and repaint_state.get("generation") == generation
             and repaint_state.get("scope") == _cloud_scope_identity(scope)
@@ -4853,7 +4865,7 @@ class CloudAuthorityMixin:
             self._v2_dyn_grid.verticalScrollBar().setValue(
                 int(repaint_state.get("scroll") or 0)
             )
-        if mode == ViewMode.FLOW:
+        if mode in {ViewMode.FLOW, ViewMode.COST_CODE}:
             self.__dict__.pop("_v2_cloud_pending_repaint_state", None)
         self._v2_cloud_snapshot = snapshot
         if not local_repaint:
@@ -7044,6 +7056,10 @@ class CloudAuthorityMixin:
         )
         if tone != "loading":
             self.__dict__.pop("_nav_pending_authoritative_cascade", None)
+        if mode == ViewMode.COST_CODE:
+            repaint = self.__dict__.get("_v2_cloud_repaint_state")
+            if isinstance(repaint, dict):
+                self._v2_cloud_pending_repaint_state = dict(repaint)
         self._v2_clear_cloud_publication_state(mode)
         semantic_state = getattr(message, "error_state", None)
         if semantic_state:

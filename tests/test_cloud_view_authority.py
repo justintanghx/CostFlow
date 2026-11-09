@@ -14855,3 +14855,26 @@ def test_uncached_gateway_failure_recovers_without_user_navigation(loaded_window
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
     assert window._v2_cloud_snapshot.rows[0]["values"]["marker"] == "gateway-recovered"
     assert not runtime.mutations
+
+
+def test_cost_code_verified_refresh_preserves_selected_leaf(loaded_window, qapp):
+    scope = _Scope("acct", "org", "project", "cost_code")
+    runtime = _Runtime({"cost_code": _editable_cost_code_split_envelope(scope)})
+    window = loaded_window
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+                                      authorized_project_ids=("project",), scope_factory=_Scope)
+    window._v2_view_mode = ViewMode.COST_CODE
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    grid = window._v2_dyn_grid
+    model = grid.grid_model()
+    leaf_index = next(i for i, row in enumerate(model.rows()) if str(row.row_id) == "projection-detail-1")
+    grid.setCurrentIndex(model.index(leaf_index, 0))
+    from costflow.app.controllers.cloud_authority import _capture_cloud_grid_repaint_state
+    before = _capture_cloud_grid_repaint_state(grid)
+    assert before["identity_candidates"]
+    window._v2_request_authoritative_view(restore_cached_surface=False)
+    assert _wait_until(qapp, lambda: window.__dict__.get("_v2_cloud_loading_scope") is None)
+    after = _capture_cloud_grid_repaint_state(grid)
+    assert after["identity_candidates"] == before["identity_candidates"]
+    assert after["scroll"] == before["scroll"]
