@@ -52,9 +52,9 @@ class LoginWindow(QDialog):
         self.form.submitted.connect(self.accept)
         # 卡片柔和投影 → 白底上漂浮的高级感（浅色阴影）
         shadow = QGraphicsDropShadowEffect(self.form)
-        shadow.setBlurRadius(40)
-        shadow.setColor(QColor(20, 30, 50, 60))
-        shadow.setOffset(0, 10)
+        shadow.setBlurRadius(32)
+        shadow.setColor(QColor(20, 30, 50, 24))
+        shadow.setOffset(0, 8)
         self.form.setGraphicsEffect(shadow)
         lv.addWidget(self.form, 0, Qt.AlignmentFlag.AlignHCenter)
         lv.addStretch(1)

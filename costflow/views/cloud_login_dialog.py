@@ -313,18 +313,21 @@ class CloudLoginDialog(QDialog):
 # 浅色「高级感」登录表单（大改造 Part1 Phase2）：白底漂浮卡片(#Gate 圆角+细边)，圆润浅灰
 # 输入框、绿色主按钮 + 绿色点缀。左白右深 → 与右侧深色看板形成对比(owner 要的「对比感」)。
 _GATE_QSS = """
-#Gate { background: #FFFFFF; border-radius: 24px; border: 1px solid #ECEFF3; }
-#Brand { font-size: 16px; font-weight: 700; color: #1C2430; }
+#Gate { background: #FFFFFF; border-radius: 20px; border: 1px solid #EAECF0; }
+#Brand { font-size: 17px; font-weight: 600; color: #1C2430; }
 #ModeLink { border: none; background: transparent; color: #8A93A3; font-size: 13px; padding: 4px 6px; }
 #ModeLink:hover { color: #1C2430; }
-#Heading { font-size: 28px; font-weight: 700; color: #1C2430; }
-#Subtitle { font-size: 13px; color: #8A93A3; }
+#Heading { font-size: 26px; font-weight: 600; color: #1C2430; }
+#Subtitle { font-size: 14px; color: #667085; }
+#SecondaryLink { background: transparent; border: none; color: #667085; font-size: 12px; padding: 5px 8px; }
+#SecondaryLink:hover { color: #107C41; background: #F2F8F4; border-radius: 6px; }
+#SecondaryLink:disabled { color: #98A2B3; }
 #Pill { background: #F2F4F7; border-radius: 14px; border: 1.5px solid #E6EAF0; }
 #PillIcon { font-size: 15px; color: #9AA4B2; }
 #PillEdit { background: transparent; border: none; font-size: 14px; color: #1C2430; }
 #Forgot { border: none; background: transparent; color: #107C41; font-size: 12px; }
 #Forgot:hover { color: #0C5F32; }
-#Primary { background: #16A34A; color: #FFFFFF; border: none; border-radius: 14px; font-size: 15px; font-weight: 700; }
+#Primary { background: #16A34A; color: #FFFFFF; border: none; border-radius: 10px; font-size: 15px; font-weight: 600; }
 #Primary:hover { background: #15924A; }
 #Primary:pressed { background: #0E7C3A; }
 #Primary:disabled { background: #CFE6D8; color: #FFFFFF; }
@@ -367,6 +370,7 @@ class LoginForm(QWidget):
         self.session_result: dict[str, object] | None = None
         self.offline_login = False  # compatibility flag; full-cloud login never sets it
         self.setObjectName("Gate")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(_GATE_QSS)
         self.setMinimumWidth(360)
         self.setMaximumWidth(460)
@@ -406,7 +410,7 @@ class LoginForm(QWidget):
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
         outer.setContentsMargins(30, 26, 30, 26)
-        outer.setSpacing(14)
+        outer.setSpacing(16)
 
         # Header: logo + brand.
         header = QHBoxLayout()
@@ -427,6 +431,8 @@ class LoginForm(QWidget):
         header.addStretch(1)
         self.btn_language = QPushButton("中文 / EN", self)
         self.btn_language.setAutoDefault(False)
+        self.btn_language.setObjectName("SecondaryLink")
+        self.btn_language.setFlat(True)
         self.btn_language.clicked.connect(self._toggle_language)
         header.addWidget(self.btn_language)
         outer.addLayout(header)
@@ -454,8 +460,11 @@ class LoginForm(QWidget):
         outer.addWidget(self.stack)
         self.btn_about = QPushButton(_ui_t("about.title"), self)
         self.btn_about.setAutoDefault(False)
+        self.btn_about.setObjectName("SecondaryLink")
+        self.btn_about.setFlat(True)
+        self.btn_about.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_about.clicked.connect(self._show_login_about)
-        outer.addWidget(self.btn_about)
+        outer.addWidget(self.btn_about, alignment=Qt.AlignmentFlag.AlignHCenter)
 
         self.lbl_login_progress = QLabel(_ui_t("login.progress.authenticating"), self)
         self.lbl_login_progress.setObjectName("Hint")
@@ -476,6 +485,9 @@ class LoginForm(QWidget):
 
         self.update_panel = LoginUpdatePanel(getattr(self._client, "db", None), self)
         self.update_panel.loginAvailabilityChanged.connect(self._update_login_availability)
+        self.update_panel.btn_retry.setObjectName("SecondaryLink")
+        self.update_panel.btn_retry.setFlat(True)
+        outer.addSpacing(4)
         outer.addWidget(self.update_panel)
         self._update_login_availability()
 
@@ -609,7 +621,8 @@ class LoginForm(QWidget):
         v = page.layout()
         self.btn_lark = QPushButton(_ui_t("login.lark.submit"), page)
         self.btn_lark.setObjectName("Primary")
-        self.btn_lark.setFixedHeight(46)
+        self.btn_lark.setFixedHeight(48)
+        self.btn_lark.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_lark.setDefault(True)
         try:
             lark_enabled = self._client._setting("cloud.lark_login_enabled") in (None, "1")
