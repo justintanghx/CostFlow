@@ -59,6 +59,17 @@ repeat transfer, not initial loading or every Qt repaint; publication remains a
 background task. The local synthetic PostgreSQL checks do not establish production
 RLS/owner equivalence, installed-client acceptance or a released update.
 
+### 2.4.26 candidate integration
+
+The 2.4.26 candidate combines the Lark-first login interface with matched API
+and client support for project-profile display-only preparation and verified
+row deltas. Native administrator login remains available under Software Info.
+The full retained Gate, signed assets, server deployment and installed-client
+acceptance must bind the final committed candidate. Historical Gate exceptions
+and earlier version evidence do not qualify this candidate. Publishing continues
+to use the reviewed independent `scripts/release_226_tail.py` path with explicit
+current/previous release identities; the 2.4.25 published assets remain immutable.
+
 ### 2.4.20 candidate integration
 
 The 2.4.20 candidate is an integrated source candidate, not a published update.
