@@ -1238,7 +1238,7 @@ def test_run_login_gate_requires_password_change_before_session_apply(qapp, monk
     monkeypatch.setattr(
         gate_mod,
         "_apply_session",
-        lambda window, user_id, username, *, role, offline: applied.append(
+        lambda window, user_id, username, *, role, offline, display_name="", avatar_url="": applied.append(
             (user_id, username, role, offline)
         ),
     )
@@ -1307,7 +1307,7 @@ def test_run_login_gate_requires_admin_mfa_enrollment_before_session_apply(qapp,
     monkeypatch.setattr(
         gate_mod,
         "_apply_session",
-        lambda window, user_id, username, *, role, offline: applied.append(
+        lambda window, user_id, username, *, role, offline, display_name="", avatar_url="": applied.append(
             (user_id, username, role, offline)
         ),
     )
@@ -1377,7 +1377,7 @@ def test_run_login_gate_returns_false_when_admin_mfa_cancelled(qapp, monkeypatch
     monkeypatch.setattr(
         gate_mod,
         "_apply_session",
-        lambda window, user_id, username, *, role, offline: applied.append(
+        lambda window, user_id, username, *, role, offline, display_name="", avatar_url="": applied.append(
             (user_id, username, role, offline)
         ),
     )
@@ -1442,7 +1442,7 @@ def test_run_login_gate_returns_false_when_forced_password_change_cancelled(qapp
     monkeypatch.setattr(
         gate_mod,
         "_apply_session",
-        lambda window, user_id, username, *, role, offline: applied.append(
+        lambda window, user_id, username, *, role, offline, display_name="", avatar_url="": applied.append(
             (user_id, username, role, offline)
         ),
     )

@@ -2259,6 +2259,21 @@ class CloudAuthorityMixin:
         self.__dict__.pop("_v2_pending_metrics_scope", None)
         return generation
 
+    def _v2_profile_event_needs_catalog_read(self, scope) -> bool:
+        # The full Project Info load installs this exact directory after normal
+        # scope/hash/epoch validation. Do not race it with a second full read.
+        # Keep the independent reader for other scopes and waiting consumers.
+        return not (
+            getattr(self, "_v2_view_mode", None) == ViewMode.PROJECT_INFO
+            and str(getattr(scope, "view_key", "")) == ViewMode.PROJECT_INFO.value
+            and str(getattr(scope, "project_id", "")) == "__org__"
+            and not tuple(getattr(scope, "project_ids", ()) or ())
+            and self.__dict__.get("_v2_navigation_catalog_request") is None
+            and not any(self.__dict__.get(key) for key in (
+                "_v2_pending_summary_filter_dialog", "_v2_pending_metrics_scope",
+                "_nav_pending_project_navigation", "_nav_pending_authoritative_cascade"))
+        )
+
     def _v2_request_navigation_project_catalog(self, *, force: bool = False) -> bool:
         """Load the project directory without replacing the visible project/view."""
 
@@ -3831,6 +3846,18 @@ class CloudAuthorityMixin:
                 "scope": _cloud_scope_identity(scope),
                 **captured,
             }
+        elif mode == ViewMode.COST_CODE:
+            # Keep presentation only within the identical verified read scope.
+            pending = self.__dict__.get("_v2_cloud_pending_repaint_state")
+            if (_cloud_scope_identity(getattr(displayed_snapshot, "scope", None))
+                    == _cloud_scope_identity(scope)):
+                captured = _capture_cloud_grid_repaint_state(grid)
+            elif isinstance(pending, dict) and pending.get("scope") == _cloud_scope_identity(scope):
+                captured = pending
+            else:
+                captured = None
+            if captured is not None:
+                repaint_state = {**captured, "generation": generation, "scope": _cloud_scope_identity(scope)}
         self._v2_cloud_repaint_state = repaint_state
         preview_snapshot = None
         if restore_cached_scope and mode == ViewMode.FLOW:
@@ -3920,6 +3947,9 @@ class CloudAuthorityMixin:
             **({"expected_project_root": expected_project_root} if expected_project_root else {}),
             parent=self,
         )
+        load_progress = getattr(worker, "load_progress", None)
+        if load_progress is not None:
+            load_progress.connect(self._v2_on_snapshot_load_progress)
         worker.prepared.connect(self._v2_on_cloud_grid_prepared)
         worker.loaded.connect(self._v2_on_authoritative_view_loaded)
         worker.last_known.connect(self._v2_on_last_known_view_loaded)
@@ -3932,6 +3962,36 @@ class CloudAuthorityMixin:
         self._v2_cloud_snapshot_worker = worker
         worker.start()
         return True
+
+    def _v2_on_snapshot_load_progress(self, generation, scope, result) -> None:
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        mode = getattr(self, "_v2_view_mode", None)
+        if (state is None or not state.is_current(scope, generation) or mode is None
+                or _cloud_scope_identity(scope) != _cloud_scope_identity(self._v2_cloud_scope_for_mode(mode))
+                or self.__dict__.get("_v2_cloud_loading_scope") is None):
+            return
+        from costflow.services.i18n import current_language
+
+        english = current_language().startswith("en")
+        stage = result.get("stage")
+        received, total = max(0, int(result.get("received", 0))), max(0, int(result.get("total", 0)))
+        value = None
+        if stage == "download":
+            if total and received <= total:
+                percent = min(99, received * 100 // total)
+                message = (f"Downloading latest cloud data: {percent}% ({received:,}/{total:,} bytes); verification pending"
+                           if english else f"正在下载最新云端数据：{percent}%（{received:,}/{total:,} 字节），尚待核验")
+                value = (percent, 100)
+            else:
+                message = (f"Downloading latest cloud data: {received:,} bytes received; total unknown"
+                           if english else f"正在下载最新云端数据：已接收 {received:,} 字节，总大小未知")
+        elif stage == "verify":
+            message = "Download received; verifying cloud revision and content" if english else "数据已接收，正在核验云端版本与内容"
+        elif stage == "prepare":
+            message = "Cloud data verified; preparing the current view" if english else "云端数据已核验，正在准备当前视图"
+        else:
+            message = "Requesting latest cloud data; waiting for server response" if english else "正在请求最新云端数据，等待服务器响应"
+        self._v2_set_data_state_banner(message, tone="loading", progress_value=value)
 
     def _v2_on_project_preparation(self, generation, scope, source, result) -> None:
         state = self.__dict__.get("_v2_cloud_authority_state")
@@ -4781,7 +4841,7 @@ class CloudAuthorityMixin:
                 self._v2_cloud_grid_installation = None
         repaint_state = self.__dict__.pop("_v2_cloud_repaint_state", None)
         if (
-            mode == ViewMode.FLOW
+            mode in {ViewMode.FLOW, ViewMode.COST_CODE}
             and isinstance(repaint_state, dict)
             and repaint_state.get("generation") == generation
             and repaint_state.get("scope") == _cloud_scope_identity(scope)
@@ -4805,7 +4865,7 @@ class CloudAuthorityMixin:
             self._v2_dyn_grid.verticalScrollBar().setValue(
                 int(repaint_state.get("scroll") or 0)
             )
-        if mode == ViewMode.FLOW:
+        if mode in {ViewMode.FLOW, ViewMode.COST_CODE}:
             self.__dict__.pop("_v2_cloud_pending_repaint_state", None)
         self._v2_cloud_snapshot = snapshot
         if not local_repaint:
@@ -5776,7 +5836,9 @@ class CloudAuthorityMixin:
             # Keep the existing directory usable while a complete Project Info
             # revision is loaded.  Successful validation replaces it atomically;
             # a failed refresh must not make the current project disappear.
-            self._v2_request_navigation_project_catalog(force=True)
+            if (str(getattr(event, "entity_type", "") or "") != "project_profile"
+                    or self._v2_profile_event_needs_catalog_read(scope)):
+                self._v2_request_navigation_project_catalog(force=True)
         if str(getattr(event, "entity_type", "") or "") == "user_column_pref":
             view_key = str(getattr(event, "entity_id", "") or "").strip()
             if view_key == str(getattr(scope, "view_key", "") or ""):
@@ -6854,7 +6916,7 @@ class CloudAuthorityMixin:
         )
         if repairable:
             self._v2_cloud_project_repair_token = self._v2_project_repair_binding(scope)
-        elif _is_cloud_transport_failure(error) or publication_pending:
+        elif _is_transient_cloud_read_failure(error):
             # A first load has no verified surface to retain. Bind the wait to
             # the new read generation after invalidating the failed candidate.
             self._v2_cloud_snapshot_worker = None
@@ -6866,7 +6928,7 @@ class CloudAuthorityMixin:
             self._v2_schedule_cloud_read_recovery(scope, recovery_generation, False)
 
     def _v2_schedule_cloud_read_recovery(self, scope, generation: int, cached_surface: bool = True, *, delay_ms=None) -> None:
-        """Retry explicit publication waits; other uncached failures get three tries."""
+        """Recover transient reads with backoff, never replaying a business operation."""
         from PyQt6.QtCore import QTimer
 
         prior = self.__dict__.get("_v2_cloud_read_recovery_timer")
@@ -6886,8 +6948,7 @@ class CloudAuthorityMixin:
         publication_wait = self.__dict__.get("_v2_cloud_publication_wait_binding") == (
             _cloud_scope_identity(scope), runtime, state, generation,
         )
-        if not cached_surface and attempt >= 3 and not publication_wait:
-            return
+        slow_probe = not cached_surface and attempt >= 3 and not publication_wait
         self._v2_cloud_read_recovery_attempts = attempt + 1
         timer = QTimer(self)
         timer.setSingleShot(True)
@@ -6919,7 +6980,8 @@ class CloudAuthorityMixin:
 
         timer.timeout.connect(resume)
         self._v2_cloud_read_recovery_timer = timer
-        timer.start(min(30_000, 1_000 * 2**attempt) if delay_ms is None else delay_ms)
+        interval = 60_000 if slow_probe else min(30_000, 1_000 * 2**attempt)
+        timer.start(interval if delay_ms is None else delay_ms)
 
     def _v2_publish_cloud_candidate_error(
         self,
@@ -6994,6 +7056,10 @@ class CloudAuthorityMixin:
         )
         if tone != "loading":
             self.__dict__.pop("_nav_pending_authoritative_cascade", None)
+        if mode == ViewMode.COST_CODE:
+            repaint = self.__dict__.get("_v2_cloud_repaint_state")
+            if isinstance(repaint, dict):
+                self._v2_cloud_pending_repaint_state = dict(repaint)
         self._v2_clear_cloud_publication_state(mode)
         semantic_state = getattr(message, "error_state", None)
         if semantic_state:

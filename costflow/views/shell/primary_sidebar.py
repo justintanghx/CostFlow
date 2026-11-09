@@ -451,7 +451,11 @@ class PrimarySidebar(QWidget):
 
     def _refresh_avatar(self) -> None:
         # 用设计的人形头像图标(绿圆+白剪影, 同品牌徽标), 不显文字缩写(owner)。
-        self.lbl_avatar.setPixmap(avatar_icon_pixmap(34))
+        self.lbl_avatar.setPixmap(getattr(self, "_user_avatar", None) or avatar_icon_pixmap(34))
+
+    def set_avatar(self, pixmap) -> None:
+        self._user_avatar = pixmap
+        self._refresh_avatar()
 
     def _apply_style(self) -> None:
         p = self._pal

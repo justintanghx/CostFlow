@@ -1914,10 +1914,21 @@ class CloudClient:
             raise CloudSessionReadyError("Lark permissions are pending", code="lark_permissions_pending")
         api = build_business_api_client(self.db, lambda: token, actor_session_id_provider=lambda: session_id)
         user = api.auth_me()
-        if (user != claimed or not user.get("user_id") or user["user_id"] == "local"
+        # Provider image URLs/name may change between poll and /auth/me; only
+        # the fresh response supplies display data, never authorization inputs.
+        cosmetic_fields = {"display_name", "avatar_url"}
+        claimed_identity = {key: value for key, value in claimed.items() if key not in cosmetic_fields}
+        verified_identity = {key: value for key, value in user.items() if key not in cosmetic_fields}
+        if (verified_identity != claimed_identity or not user.get("user_id") or user["user_id"] == "local"
                 or user.get("role") not in {"guest", "editor", "special_editor"} or not user.get("org_id")
                 or not isinstance(user.get("project_ids"), list)):
             raise CloudSessionReadyError("Lark identity proof changed", code="identity_incomplete")
+        # The directory may omit basic profile fields. The same verified OAuth
+        # poll already supplied display-only data; retain it after identity proof.
+        user = dict(user)
+        for field in cosmetic_fields:
+            if not user.get(field) and isinstance(claimed.get(field), str):
+                user[field] = claimed[field]
         context = _AuthContext(access_token=token, refresh_token="", user_id=user["user_id"], email="",
             username=str(user.get("display_name") or user["user_id"]), role=user["role"], org_id=user["org_id"],
             project_ids=tuple(user["project_ids"]), force_password_change=False, password_policy_version="")

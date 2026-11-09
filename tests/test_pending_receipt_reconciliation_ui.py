@@ -58,10 +58,10 @@ def test_unknown_forward_request_keeps_its_input_without_fencing_unrelated_rows(
     store = PendingHistoryStore(tmp_path)
     assert store.claim(("org", "alice"), a) == a
     assert store.claim(("org", "alice"), b) == b
-    assert store.claim(("org", "alice"), c) == c
-    assert store.read_all(("org", "alice")) == (a, b, c)
+    assert store.claim(("org", "alice"), c) == a
+    assert store.read_all(("org", "alice")) == (a, b)
     assert store.clear(("org", "alice"), b)
-    assert store.read_all(("org", "alice")) == (a, c)
+    assert store.read_all(("org", "alice")) == (a,)
     assert store.read_all(("org", "bob")) == ()
 
 
@@ -110,7 +110,7 @@ def test_first_edit_reports_its_actual_gate_instead_of_claiming_a_previous_edit(
     assert not starts and not window.__dict__.get("_v2_cloud_mutation_queue")
 
 
-def test_legacy_unknown_at_startup_does_not_block_a_new_explicit_same_field_edit(qtbot, tmp_path):
+def test_legacy_unknown_at_startup_protects_same_target_without_replaying(qtbot, tmp_path):
     from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
 
     original = MutationCommand(operation="upsert", entity_type="project_profile", entity_id="project-a",
@@ -127,8 +127,8 @@ def test_legacy_unknown_at_startup_does_not_block_a_new_explicit_same_field_edit
     window._v2_start_next_authoritative_mutation = lambda: None
     explicit = replace(original, payload={"new_value": "New explicit input"},
                        idempotency_key="after-upgrade", client_mutation_id="after-upgrade")
-    assert CloudAuthorityMixin._v2_dispatch_authoritative_mutation(window, explicit)
-    assert window._v2_cloud_mutation_queue[0]["command"] == explicit
+    assert not CloudAuthorityMixin._v2_dispatch_authoritative_mutation(window, explicit)
+    assert not window.__dict__.get("_v2_cloud_mutation_queue")
     assert explicit.expected_revision == original.expected_revision, "unknown edits must not authorize OCC rebasing"
     assert store.read_all(("org", "alice")) == (unknown,)
     assert server.requests == []

@@ -35,7 +35,13 @@ def _hash(value: str) -> str:
 def _identity(data: dict) -> LarkIdentity:
     if data.get("provider") != "lark":
         raise lark_error("lark_identity_invalid")
-    return LarkIdentity(data["tenant_key"], data["app_id"], data["open_id"])
+    profile = data.get("profile")
+    profile = profile if isinstance(profile, dict) else {}
+    return LarkIdentity(
+        data["tenant_key"], data["app_id"], data["open_id"],
+        profile.get("display_name") if isinstance(profile.get("display_name"), str) else "",
+        profile.get("avatar_url") if isinstance(profile.get("avatar_url"), str) else "",
+    )
 
 
 class LarkLoginService:
@@ -80,7 +86,12 @@ class LarkLoginService:
         except AuthError as exc:
             await self.store.finish_attempt(_hash(state), None, exc.code)
             raise
-        await self.store.finish_attempt(_hash(state), identity.values())
+        # Display data is scoped to this verified OAuth attempt, not the stable
+        # identity or permission proof used for persistent session revocation.
+        await self.store.finish_attempt(_hash(state), {
+            **identity.values(),
+            "profile": {"display_name": identity.display_name, "avatar_url": identity.avatar_url},
+        })
 
     def _user(self, employee: LarkEmployee, user_id: str) -> UserContext:
         policy = self.provider.settings.active_policy
@@ -95,6 +106,7 @@ class LarkLoginService:
                 user_id=user_id,
                 role="editor" if editor else "guest",
                 display_name=employee.display_name,
+                avatar_url=employee.avatar_url,
                 org_id=self.provider.settings.org_id,
                 project_ids=list(policy.editor_project_ids) if editor else [],
             )
@@ -112,6 +124,7 @@ class LarkLoginService:
             user_id=user_id,
             role=grant.role if grant else PENDING_ROLE,
             display_name=employee.display_name,
+            avatar_url=employee.avatar_url,
             org_id=self.provider.settings.org_id,
             project_ids=list(grant.project_ids) if grant else [],
         )
@@ -130,7 +143,7 @@ class LarkLoginService:
                 {
                     "departments": sorted(employee.department_ids),
                     "editor_policy": policy_key,
-                    "user": self._user(employee, user_id).model_dump(exclude={"display_name"}),
+                    "user": self._user(employee, user_id).model_dump(exclude={"display_name", "avatar_url"}),
                 },
                 sort_keys=True,
             )

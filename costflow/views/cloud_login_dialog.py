@@ -888,6 +888,8 @@ def _apply_session(
     *,
     role: str,
     offline: bool,
+    display_name: str = "",
+    avatar_url: str = "",
 ) -> None:
     """Apply the online cloud identity without creating local authority rows."""
     clean_user_id = str(user_id or "").strip()
@@ -900,6 +902,8 @@ def _apply_session(
     sess.apply_login(
         user_id=clean_user_id,
         username=username or "",
+        display_name=display_name,
+        avatar_url=avatar_url,
         roles=(clean_role,),
         is_offline=False,
     )
@@ -1070,6 +1074,8 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
             window,
             user_id,
             cloud.current_username(),
+            display_name=str(login_result.get("display_name") or ""),
+            avatar_url=str(login_result.get("avatar_url") or ""),
             role=role,
             offline=False,
         )

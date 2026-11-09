@@ -32,6 +32,7 @@ class SessionContext:
     #: True when the user was admitted from cached credentials without the server
     #: being reachable (offline login). Online sync may still be retried later.
     is_offline: bool = False
+    avatar_url: str = ""
 
     @property
     def is_local(self) -> bool:
@@ -49,6 +50,7 @@ class SessionContext:
         user_id: str,
         username: str = "",
         display_name: str = "",
+        avatar_url: str = "",
         roles=(),
         is_offline: bool = False,
     ) -> None:
@@ -56,6 +58,7 @@ class SessionContext:
         self.user_id = user_id or LOCAL_USER_ID
         self.username = username or ""
         self.display_name = display_name or ""
+        self.avatar_url = avatar_url or ""
         self.roles = tuple(roles or ())
         self.is_offline = bool(is_offline)
 
@@ -64,5 +67,6 @@ class SessionContext:
         self.user_id = LOCAL_USER_ID
         self.username = ""
         self.display_name = ""
+        self.avatar_url = ""
         self.roles = ()
         self.is_offline = False

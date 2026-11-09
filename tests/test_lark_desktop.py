@@ -50,6 +50,8 @@ def test_lark_handoff_requires_fresh_proof_and_preserves_login_ownership(tmp_pat
     monkeypatch.setattr(
         cloud, "_ensure_client", lambda: pytest.fail("Lark must not hydrate a GoTrue SDK session")
     )
+    proof["display_name"] = "Fresh Employee"
+    proof["avatar_url"] = "https://image.larksuitecdn.com/fresh"
     cloud.reserve_login_attempt("first")
     cloud.reserve_login_attempt("newer")
     with pytest.raises(CloudSessionReadyError, match="cancelled|superseded"):
@@ -57,6 +59,8 @@ def test_lark_handoff_requires_fresh_proof_and_preserves_login_ownership(tmp_pat
     assert not cloud.is_session_ready
     ready = cloud.accept_lark_login(result, attempt_id="newer")
     assert ready["active"] is True
+    assert ready["display_name"] == "Fresh Employee"
+    assert ready["avatar_url"].endswith("/fresh")
     assert cloud._access_token() == result["access_token"]
     assert cloud.session_id() == result["session_id"]
     assert cloud.current_role() == "editor"
@@ -309,3 +313,118 @@ def test_signout_distinguishes_confirmed_revocation_from_uncertain_failure(
         success,
         "" if success else "mock-diagnostic",
     )
+
+
+def test_avatar_urls_are_public_lark_https_only():
+    from costflow.views.shell.user_avatar import allowed_avatar_url
+    assert allowed_avatar_url('https://s1-imfile.feishucdn.com/avatar.png')
+    assert allowed_avatar_url('https://image.larksuitecdn.com/avatar.png')
+    for url in ('http://image.larksuitecdn.com/a', 'https://127.0.0.1/a',
+                'https://image.larksuitecdn.com.evil.test/a',
+                'https://user:password@image.larksuitecdn.com/a',
+                'https://image.larksuitecdn.com:8443/a'):
+        assert not allowed_avatar_url(url)
+
+
+def test_session_profile_resets_between_accounts():
+    from costflow.services.session import SessionContext
+    session = SessionContext()
+    session.apply_login(user_id='employee', display_name='Employee', avatar_url='https://image.larksuitecdn.com/a')
+    assert session.label == 'Employee'
+    assert session.avatar_url
+    session.apply_login(user_id='other', username='Other')
+    assert session.label == 'Other'
+    assert session.avatar_url == ''
+    session.reset_local()
+    assert session.avatar_url == ''
+
+
+def test_lark_avatar_does_not_change_authority_proof():
+    from dataclasses import replace
+
+    from business_api.lark_provider import LarkEmployee, LarkIdentity
+    from tests.test_lark_login import Harness
+    harness = Harness()
+    employee = LarkEmployee(LarkIdentity('company-tenant', 'app-test', 'employee-open-id'), ())
+    updated = replace(employee, display_name='New name', avatar_url='https://image.larksuitecdn.com/new')
+    assert harness.service._proof_hash(employee, 'employee') == harness.service._proof_hash(updated, 'employee')
+    assert harness.service._user(updated, 'employee').avatar_url.endswith('/new')
+
+
+def test_profile_repaints_sidebar_and_account_without_network(qapp):
+    from PyQt6.QtWidgets import QToolButton, QWidget
+
+    from costflow.app.controllers.navigation import NavigationMixin
+    from costflow.services.session import SessionContext
+    from costflow.views.cloud_login_dialog import _apply_session
+    from costflow.views.shell.primary_sidebar import PrimarySidebar
+
+    class Window(QWidget, NavigationMixin):
+        pass
+
+    window = Window()
+    window.session = SessionContext()
+    window._v2_sidebar = PrimarySidebar(window)
+    window._v2_account_btn = QToolButton(window)
+    _apply_session(window, 'employee', 'opaque-id', role='editor', offline=False,
+                   display_name='Company Employee', avatar_url='')
+    assert window._v2_sidebar.lbl_user.text() == 'Company Employee'
+    assert window._v2_account_btn.text() == 'Company Employee'
+    assert not window._v2_account_btn.icon().isNull()
+    _apply_session(window, 'other', 'Other', role='guest', offline=False)
+    assert window._v2_sidebar.lbl_user.text() == 'Other'
+    assert window.session.avatar_url == ''
+    window.deleteLater()
+
+
+def test_avatar_decodes_bounded_image_and_ignores_old_account(qapp):
+    from PyQt6.QtCore import QBuffer, QIODevice
+    from PyQt6.QtGui import QColor, QImage
+    from PyQt6.QtNetwork import QNetworkReply
+    from PyQt6.QtWidgets import QWidget
+
+    from costflow.views.shell.user_avatar import UserAvatar
+
+    parent = QWidget()
+    published = []
+    loader = UserAvatar(parent, published.append)
+    image = QImage(20, 20, QImage.Format.Format_RGB32)
+    image.fill(QColor('red'))
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    image.save(buffer, 'PNG')
+    deleted = []
+    reply = SimpleNamespace(error=lambda: QNetworkReply.NetworkError.NoError,
+                            attribute=lambda _: 200, readAll=lambda: buffer.data(),
+                            deleteLater=lambda: deleted.append(True))
+    key = ('employee', 'https://image.larksuitecdn.com/a')
+    loader._key, loader._reply = key, reply
+    loader._finish(reply, key)
+    assert len(published) == 1
+    assert published[0].toImage().pixelColor(17, 17).red() == 255
+    loader._key = ('another', '')
+    loader._reply = reply
+    loader._finish(reply, key)
+    assert len(published) == 1
+    assert len(deleted) == 2
+    parent.deleteLater()
+
+
+def test_lark_handoff_keeps_oauth_profile_when_directory_omits_display_fields(tmp_path, monkeypatch):
+    from costflow.services import business_api_client as api
+
+    db = open_db(str(tmp_path / 'device.db'))
+    cloud = CloudClient(db)
+    result = receipt()
+    result['user']['avatar_url'] = 'https://image.larksuitecdn.com/oauth'
+    proof = {**result['user'], 'display_name': '', 'avatar_url': ''}
+    monkeypatch.setattr(api, 'build_business_api_client', lambda *args, **kwargs: SimpleNamespace(
+        auth_me=lambda: proof, _base_url='https://costflow.example/business-api'))
+    cloud.reserve_login_attempt('attempt')
+    ready = cloud.accept_lark_login(result, attempt_id='attempt')
+    assert ready['display_name'] == 'Employee'
+    assert ready['avatar_url'].endswith('/oauth')
+    assert cloud.current_username() == 'Employee'
+    assert proof['display_name'] == ''  # Do not mutate the authoritative response.
+    cloud.clear_live_session()
+    db.close()

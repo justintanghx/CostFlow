@@ -244,6 +244,8 @@ class LarkIdentity:
     tenant_key: str
     app_id: str
     open_id: str
+    display_name: str = ""
+    avatar_url: str = ""
 
     def values(self) -> dict[str, str]:
         return {
@@ -260,6 +262,7 @@ class LarkEmployee:
     department_ids: tuple[str, ...]
     display_name: str = ""
     group_editor: bool | None = None
+    avatar_url: str = ""
 
 
 class LarkProvider:
@@ -341,7 +344,11 @@ class LarkProvider:
             or not data["open_id"]
         ):
             raise lark_error("lark_tenant_or_identity_rejected")
-        return LarkIdentity(data["tenant_key"], self.settings.app_id, data["open_id"])
+        return LarkIdentity(
+            data["tenant_key"], self.settings.app_id, data["open_id"],
+            data.get("name") if isinstance(data.get("name"), str) else "",
+            data.get("avatar_url") if isinstance(data.get("avatar_url"), str) else "",
+        )
 
     async def employee(self, identity: LarkIdentity) -> LarkEmployee:
         if (
@@ -416,8 +423,11 @@ class LarkProvider:
                 or department["status"].get("is_deleted") is not False
             ):
                 raise lark_error("lark_directory_incomplete", unavailable=True)
+        avatar = user.get("avatar")
+        avatar_url = avatar.get("avatar_72", "") if isinstance(avatar, dict) else ""
         return LarkEmployee(
-            identity, tuple(sorted(set(departments))), str(user.get("name") or ""), group_editor
+            identity, tuple(sorted(set(departments))), str(user.get("name") or identity.display_name), group_editor,
+            avatar_url if isinstance(avatar_url, str) and avatar_url else identity.avatar_url,
         )
 
     async def _chat_member(self, identity: LarkIdentity, access: str, policy: ChatMemberPolicy) -> bool:

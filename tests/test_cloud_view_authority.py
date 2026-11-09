@@ -14782,3 +14782,99 @@ def test_search_replace_uses_cloud_batch_and_waits_for_verified_readback(
     assert len(dialog.matches) == row_count
     assert _wait_until(qapp, lambda: not any(w.isRunning() for w in window._v2_cloud_workers))
     dialog.close()
+
+def test_cloud_snapshot_progress_is_scope_fenced_and_never_grants_freshness():
+    scope = SimpleNamespace(account_id="u", org_id="o", project_id="p", view_key="project_info", project_ids=())
+    calls = []
+    owner = SimpleNamespace(
+        _v2_cloud_authority_state=SimpleNamespace(is_current=lambda s, g: g == 7),
+        _v2_view_mode=ViewMode.PROJECT_INFO,
+        _v2_cloud_loading_scope=scope,
+        _v2_cloud_showing_last_known=True,
+        _v2_cloud_scope_for_mode=lambda mode: scope,
+        _v2_set_data_state_banner=lambda message, **kw: calls.append((message, kw)),
+    )
+    progress = CloudAuthorityMixin._v2_on_snapshot_load_progress
+    progress(owner, 7, scope, {"stage": "download", "received": 50, "total": 100})
+    assert calls[-1][1]["progress_value"] == (50, 100)
+    progress(owner, 7, scope, {"stage": "download", "received": 100, "total": 100})
+    assert calls[-1][1]["progress_value"] == (99, 100)
+    progress(owner, 7, scope, {"stage": "download", "received": 100, "total": 0})
+    assert calls[-1][1]["progress_value"] is None
+    before = len(calls)
+    progress(owner, 6, scope, {"stage": "verify"})
+    progress(owner, 7, SimpleNamespace(project_id="different"), {"stage": "verify"})
+    assert len(calls) == before
+    assert owner._v2_cloud_showing_last_known is True
+    assert owner._v2_cloud_loading_scope is scope
+
+
+@pytest.mark.parametrize("case, expected", [
+    ("full_project_info", False), ("project_scope", True), ("selection", True),
+    ("other_view", True), ("pending_catalog", True), ("pending_navigation", True),
+])
+def test_profile_event_reuses_only_exact_full_project_info_directory(case, expected):
+    scope = SimpleNamespace(view_key="project_info", project_id="__org__", project_ids=())
+    owner = SimpleNamespace(_v2_view_mode=ViewMode.PROJECT_INFO)
+    if case == "project_scope":
+        scope.project_id = "P1"
+    elif case == "selection":
+        scope.project_ids = ("P1",)
+    elif case == "other_view":
+        owner._v2_view_mode = ViewMode.FLOW
+    elif case == "pending_catalog":
+        owner._v2_navigation_catalog_request = (1, (), scope)
+    elif case == "pending_navigation":
+        owner._nav_pending_project_navigation = "P1"
+    assert CloudAuthorityMixin._v2_profile_event_needs_catalog_read(owner, scope) is expected
+
+
+@pytest.mark.parametrize("status", [502, 503])
+@pytest.mark.parametrize("attempts", [0, 4])
+def test_uncached_gateway_failure_recovers_without_user_navigation(loaded_window, qapp, status, attempts):
+    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="gateway-recovered")})
+    window._v2_configure_cloud_runtime(
+        runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project",), scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    generation = window._v2_cloud_authority_state.begin(scope)
+    window._v2_cloud_read_recovery_attempts = attempts
+    error = HttpxCloudRuntimeAdapter._error_from_response(status, {"message": "gateway unavailable"})
+    window._v2_on_authoritative_view_failed(generation, scope, error)
+    assert window._v2_cloud_snapshot is None
+    timer = window._v2_cloud_read_recovery_timer
+    assert timer is not None and timer.isActive()
+    assert timer.interval() == (60_000 if attempts >= 3 else 1_000)
+    timer.stop()
+    timer.timeout.emit()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert window._v2_cloud_snapshot.rows[0]["values"]["marker"] == "gateway-recovered"
+    assert not runtime.mutations
+
+
+def test_cost_code_verified_refresh_preserves_selected_leaf(loaded_window, qapp):
+    scope = _Scope("acct", "org", "project", "cost_code")
+    runtime = _Runtime({"cost_code": _editable_cost_code_split_envelope(scope)})
+    window = loaded_window
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+                                      authorized_project_ids=("project",), scope_factory=_Scope)
+    window._v2_view_mode = ViewMode.COST_CODE
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    grid = window._v2_dyn_grid
+    model = grid.grid_model()
+    leaf_index = next(i for i, row in enumerate(model.rows()) if str(row.row_id) == "projection-detail-1")
+    grid.setCurrentIndex(model.index(leaf_index, 0))
+    from costflow.app.controllers.cloud_authority import _capture_cloud_grid_repaint_state
+    before = _capture_cloud_grid_repaint_state(grid)
+    assert before["identity_candidates"]
+    window._v2_request_authoritative_view(restore_cached_surface=False)
+    assert _wait_until(qapp, lambda: window.__dict__.get("_v2_cloud_loading_scope") is None)
+    after = _capture_cloud_grid_repaint_state(grid)
+    assert after["identity_candidates"] == before["identity_candidates"]
+    assert after["scroll"] == before["scroll"]

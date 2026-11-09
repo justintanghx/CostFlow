@@ -1,5 +1,42 @@
 # CostFlow_X 版本演进
 
+## 2.4.25 (2026-11-09)
+
+- Keep uncertain forward edits attached to their original targets instead of blocking verified project navigation.
+- Preserve subject-view selection and scroll during a same-scope authoritative refresh.
+- Includes the unreleased 2.4.24 profile fallback, duplicate-read and bounded read-recovery fixes.
+- Full product Gate is explicitly waived, not passed. Complete snapshot downloads and real recovery on the other computer remain outside verified claims.
+
+## 2.4.24
+
+- Reuse the verified full Project Info refresh for its navigation directory,
+  avoiding duplicate reads after project profile edits.
+- Distinguish retained historical uncertain edits from the latest edit result;
+  preserve receipt reconciliation and optimistic concurrency protection.
+- Recover uncached views after temporary gateway failures with bounded backoff
+  and low-frequency read-only probes; never replay business edits.
+- Preserve verified OAuth name/avatar when directory fields are omitted. The
+  matching server fix and a fresh Lark login are required for missing profiles.
+
+## 2.4.23
+
+- Show the verified Lark employee name in the account button and reuse the
+  existing directory response for the account/sidebar avatar.
+- Load the optional public avatar asynchronously with bounded size and timeout;
+  clear it on account changes and retain the default icon if unavailable.
+- No new OAuth scopes, credentials, business permissions or migration. The avatar
+  requires the matching server profile fields; older servers retain the fallback.
+- This client does not claim to contain the independent server deletion repair.
+
+## 2.4.22
+
+- Show actual cloud snapshot transfer byte progress when a response provides its
+  total size; show received bytes without a fabricated percentage otherwise.
+- Separate server waiting, download, revision/content verification and view
+  preparation. Retain read-only protection until authoritative data is installed.
+- Ignore progress from superseded scopes or generations. This desktop patch
+  does not claim to include the independently deployed server capacity fix.
+
 ## 2.4.21
 
 - Restore workbook-wide budget project matching, import scope selection and
