@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import uuid
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 import pytest
@@ -53,8 +54,10 @@ def _policy_runtime(monkeypatch, version, *, load_matcher=True):
         return
     canonical = Path(__file__).resolve().parents[1]
     if version == "vendor_names.v2":
-        previous = os.environ.get("COSTFLOW_TEST_PREVIOUS_VENDOR_MATCHER_ROOT")
-        master = os.environ.get("COSTFLOW_TEST_PREVIOUS_SUPPLIER_MASTER")
+        previous = os.environ.get("COSTFLOW_TEST_PREVIOUS_VENDOR_MATCHER_ROOT") or str(
+            canonical / "tests/fixtures/retained_policy_v2")
+        master = os.environ.get("COSTFLOW_TEST_PREVIOUS_SUPPLIER_MASTER") or str(
+            Path(previous) / "business_api/supplier_master.py")
         assert previous and master, "the hash-verified retained rollback artifact is required"
         root = Path(previous)
         paths = [root / "costflow/project_map.py", root / "costflow/services/supplier_identity.py", Path(master)]
@@ -68,9 +71,11 @@ def _policy_runtime(monkeypatch, version, *, load_matcher=True):
                   "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f", None]
     for name, path, expected in zip(("costflow.project_map", "costflow.services.supplier_identity", "business_api.supplier_master"),
                                     paths, hashes, strict=True):
+        if not path.exists() and path.is_relative_to(canonical / "tests/fixtures/retained_policy_v2"):
+            path = path.with_suffix(".py.snapshot")
         actual = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
         assert expected is None or actual == expected
-        spec = importlib.util.spec_from_file_location(name, path)
+        spec = importlib.util.spec_from_file_location(name, path, loader=SourceFileLoader(name, str(path)))
         module = importlib.util.module_from_spec(spec)
         monkeypatch.setitem(sys.modules, name, module)
         spec.loader.exec_module(module)
@@ -78,12 +83,19 @@ def _policy_runtime(monkeypatch, version, *, load_matcher=True):
         print("ACTUAL_POLICY_MATCHER", version, name, str(path), actual)
     assert vendor_supplier_jobs.require_recognition_runtime_policy() == version
     if version == "vendor_names.v2":
-        previous_compute = os.environ.get("COSTFLOW_TEST_PREVIOUS_COMPUTE_MODULE")
-        expected = os.environ.get("COSTFLOW_TEST_PREVIOUS_COMPUTE_SHA256")
+        previous_compute = os.environ.get("COSTFLOW_TEST_PREVIOUS_COMPUTE_MODULE") or str(
+            canonical / "tests/fixtures/retained_policy_v2/business_api/compute_projection_jobs.py")
+        expected = os.environ.get("COSTFLOW_TEST_PREVIOUS_COMPUTE_SHA256") or (
+            "3eb5152ab6b7123490ab647f6a186ab5beeaa1fd4e35c2c423cfb2523a5bd170")
         assert previous_compute and expected, "the retained rollback consumer artifact is required"
         path = Path(previous_compute)
+        if not path.exists() and path.is_relative_to(canonical / "tests/fixtures/retained_policy_v2"):
+            path = path.with_suffix(".py.snapshot")
         assert hashlib.sha256(path.read_bytes()).hexdigest() == expected
-        spec = importlib.util.spec_from_file_location("business_api._previous_policy_compute", path)
+        spec = importlib.util.spec_from_file_location(
+            "business_api._previous_policy_compute", path,
+            loader=SourceFileLoader("business_api._previous_policy_compute", str(path)),
+        )
         module = importlib.util.module_from_spec(spec)
         monkeypatch.setitem(sys.modules, spec.name, module)
         spec.loader.exec_module(module)
@@ -298,20 +310,17 @@ def test_policy_compensation_container_roundtrip_and_two_runtime_claims(postgres
     import psycopg
 
     schema = binding["options"].split("=", 1)[1]
-    migration = Path(os.environ["COSTFLOW_TEST_PROJECT_DIRECTORY_SCHEMA_SQL"]).read_bytes()
+    migration = Path(os.environ.get("COSTFLOW_TEST_PROJECT_DIRECTORY_SCHEMA_SQL") or (
+        Path(__file__).parent / "fixtures/project_directory_production.sql"
+    )).read_bytes()
     assert hashlib.sha256(migration).hexdigest() == "5dfe2b6a2fe28d37af3e19c5550f7c52d30ddff9989bf00b363f575e80694ac5"
-    admin_dsn = make_conninfo(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"], options=binding["options"])
-    with psycopg.connect(admin_dsn, autocommit=True) as connection:
+    # The common isolated fixture already applies these exact retained definitions.
+    # Do not create the same objects a second time or patch the production schema.
+    with psycopg.connect(postgres_dsn) as connection:
         assert connection.execute("select current_database()").fetchone()[0] == "costflow_shadow"
-        ddl = migration.decode().replace("public.", f'"{schema}".')
-        existing_roles = {row[0] for row in connection.execute(
-            "select rolname from pg_roles where rolname=any(%s)", (["anon", "authenticated", "service_role"],))}
-        for role in ("anon", "authenticated", "service_role"):
-            if role not in existing_roles:
-                # A nonexistent role has no inherited access to revoke. Do not
-                # create global roles merely to initialize a disposable fixture.
-                ddl = ddl.replace("," + role, "")
-        connection.execute(ddl)
+        for relation in ("business_api_entity_bindings", "cloud_legacy_project_owners",
+                         "business_project_source_owners"):
+            assert connection.execute("select to_regclass(%s)", (f"{schema}.{relation}",)).fetchone()[0]
     script = r'''
 import asyncio,hashlib,json,re,sys
 from pathlib import Path

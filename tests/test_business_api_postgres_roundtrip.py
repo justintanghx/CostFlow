@@ -714,6 +714,23 @@ def postgres_dsn(request):
             f'grant usage, select on all sequences in schema "{schema}" to costflow_business'
         )
         admin.execute(f'grant execute on all functions in schema "{schema}" to costflow_business')
+        # Retained project-directory baseline is outside numbered migrations.
+        # Keep its real FK/RLS/ACL contract; never replace it with an empty view.
+        path = Path(__file__).parent / "fixtures" / "project_directory_production.sql"
+        original = path.read_bytes()
+        assert hashlib.sha256(original).hexdigest() == (
+            "5dfe2b6a2fe28d37af3e19c5550f7c52d30ddff9989bf00b363f575e80694ac5"
+        )
+        ddl = original.decode().replace("public.", f'"{schema}".')
+        roles = {row[0] for row in admin.execute(
+            "select rolname from pg_roles where rolname=any(%s)",
+            (["anon", "authenticated", "service_role"],),
+        )}
+        for role in ("anon", "authenticated", "service_role"):
+            if role not in roles:
+                # A missing role has no privilege to revoke; never create it globally.
+                ddl = ddl.replace("," + role, "")
+        admin.execute(ddl)
         dsn = conninfo.make_conninfo(base_dsn, options=f"-c search_path={schema}")
         with Connection.connect(dsn) as runtime:
             if runtime.execute("select current_user").fetchone()[0] != "costflow_business":
