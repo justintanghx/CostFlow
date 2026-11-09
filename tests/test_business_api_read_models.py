@@ -2141,6 +2141,7 @@ def test_standard_name_capture_preserves_source_display_number_without_changing_
 
 def test_bound_project_display_number_update_preserves_uid_and_manual_source():
     import asyncio
+
     from business_api.file_imports import _apply_project_master
     class Cursor:
         def __init__(self):

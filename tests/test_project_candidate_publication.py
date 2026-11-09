@@ -387,10 +387,11 @@ def test_canonical_spans_and_directory_share_one_eight_mib_budget():
 @pytest.mark.parametrize("oversized", [False, True])
 def test_candidate_only_rebuild_bounds_live_packets_not_total(monkeypatch, oversized):
     from types import SimpleNamespace
-    import business_api.project_analysis_outputs as outputs
-    import business_api.project_facts_publication as facts
+
     import business_api.dependency_scopes as dependencies
     import business_api.ledger_comparison_refresh as ledger
+    import business_api.project_analysis_outputs as outputs
+    import business_api.project_facts_publication as facts
     import business_api.project_rollup_jobs as rollups
     import business_api.project_runtime_outputs as runtime
 

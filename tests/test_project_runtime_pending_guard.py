@@ -25,8 +25,8 @@ postgres_dsn = _postgres_dsn
     ("flow", (), ("owner",), ("alias", "owner", "new")),
 ])
 def test_summary_guard_excludes_only_reviewed_published_aliases(monkeypatch, view, requested, published, expected):
-    from business_api.postgres_read_models import PostgresReadModelProvider
     from business_api import deferred_project_publication, project_runtime_outputs
+    from business_api.postgres_read_models import PostgresReadModelProvider
 
     provider = object.__new__(PostgresReadModelProvider)
     provider._org_id = "local"
