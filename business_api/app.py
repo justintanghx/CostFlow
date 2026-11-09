@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import time
 import uuid
@@ -160,7 +161,12 @@ from .runtime_snapshots import (
     normalize_runtime_preferences,
 )
 from .secure_file_import_router import create_secure_file_import_router
-from .secure_file_imports import ImportAuthorizationError, ImportConflictError, ImportRequest, SecureImportService
+from .secure_file_imports import (
+    ImportAuthorizationError,
+    ImportConflictError,
+    ImportRequest,
+    SecureImportService,
+)
 from .security import LoginLockoutStore
 from .sessions import NoopSessionChecker, PostgresSessionChecker, SessionChecker, SessionCheckError
 from .source_data_read import PostgresSourceDataProvider, create_source_data_router
@@ -1366,11 +1372,37 @@ def create_app(
             source_kind="file_import", source_key=import_request.import_type
         )
 
+    app.state.scheduled_original_import_authorizer = None
+    if os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1":
+        from .api_source_nightly_schedule import ApiSourceNightlySchedule
+        from .postgres_repository import PostgresBusinessRepository
+        if (not isinstance(app.state.repository, PostgresBusinessRepository)
+                or app.state.import_lifecycle_store is None):
+            raise RuntimeError("backend_source_import_binding_required")
+        current_actor_resolver = getattr(app.state.auth_backend, "current_user_by_id", None)
+        if (not callable(current_actor_resolver)
+                or getattr(app.state.auth_backend, "current_identity_reader_ready", True) is not True):
+            raise RuntimeError("backend_current_identity_unwired")
+
+        async def original_master_current_user(user_id):
+            # The identity provider must reject missing, disabled and banned users.
+            current = await current_actor_resolver(user_id)
+            if not isinstance(current, UserContext) or current.user_id != user_id:
+                return None
+            forced = await app.state.account_security.requires_password_change(
+                user_id=current.user_id, token_flag=current.force_password_change)
+            return current.model_copy(update={"force_password_change": True}) if forced else current
+
+        app.state.scheduled_original_import_authorizer = ApiSourceNightlySchedule(
+            app.state.repository._pool, repository=app.state.repository, impact_graph=graph,
+            current_actor_resolver=original_master_current_user
+        ).require_backend_import_authorization
     app.state.secure_import_service = SecureImportService(
         repository=app.state.repository,
         org_id=ORG_ID,
         lifecycle_store=app.state.import_lifecycle_store,
         current_revision=secure_import_revision,
+        scheduled_authorizer=app.state.scheduled_original_import_authorizer,
     )
     if isinstance(app.state.read_model_provider, PostgresReadModelProvider):
         app.state.source_data_provider = PostgresSourceDataProvider.from_read_model_provider(
@@ -1975,6 +2007,7 @@ def create_app(
         cursor: str = "",
         limit: int = Query(default=1000, ge=1, le=1000),
         complete_flow: bool = False,
+        profile_delta_base: str | None = Query(default=None, max_length=64),
         source_keys: list[str] = Query(default_factory=list),
         project_ids: list[str] = Query(default_factory=list),
         user: UserContext = Depends(_require_user),
@@ -2086,6 +2119,18 @@ def create_app(
             authoritative_footer=authoritative_footer,
             payload=None if encoded else payload,
         )
+        if profile_delta_base is not None and view_key in {"project_info", "cost_summary"} and not cursor:
+            from .runtime_snapshot_transfer import published_profile_delta
+
+            identity = (user.org_id, user.user_id, user.role, tuple(sorted(user.project_ids)),
+                        view_key, scope, tuple(sorted(project_ids)), tuple(sorted(source_keys)),
+                        limit, presentation_contract_version)
+            delta = await published_profile_delta(app.state.runtime_snapshot_cache,
+                identity=identity, snapshot=(payload, content_hash, revision, generated_at),
+                base_hash=profile_delta_base)
+            if delta is not None:
+                return JSONResponse({**envelope.model_dump(mode="json", exclude={"payload"}),
+                    "payload_delta": delta}, headers={"Cache-Control": "private, no-store"})
         if encoded:
             return published_snapshot_response(envelope, payload, accept_encoding=request.headers.get("accept-encoding", ""))
         return envelope
@@ -3630,6 +3675,10 @@ def create_app(
                 detail={"code": "report_snapshot_not_found", "message": str(exc)},
             ) from exc
         return response
+
+    if os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1":
+        from .api_project_directory_runtime import install_project_directory_runtime
+        install_project_directory_runtime(app, _require_user)
 
     return app
 

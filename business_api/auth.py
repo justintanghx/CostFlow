@@ -4,6 +4,12 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import re
+import stat
+import uuid
+from pathlib import Path
+from urllib.parse import urlsplit
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -154,6 +160,96 @@ class SupabaseAuthBackend:
 
     async def close(self) -> None:
         await self._client.aclose()
+
+    def _source_identity_url(self) -> str:
+        value = self._settings.source_identity_read_url
+        try:
+            parsed = urlsplit(value)
+            if (type(value) is not str or value != value.strip() or not value
+                    or self._settings.verify_tls is not True or parsed.scheme != "https"
+                    or not parsed.hostname or parsed.username is not None or parsed.password is not None
+                    or parsed.query or parsed.fragment or "?" in value or "#" in value
+                    or any(character.isspace() for character in value)
+                    or parsed.path not in {"/internal/source-identities/current",
+                                           "/admin-api/internal/source-identities/current"}):
+                raise ValueError()
+            parsed.port  # Reject malformed or out-of-range ports without echoing the URL.
+        except (ValueError,TypeError,AttributeError):
+            raise AuthBackendUnavailable("source identity reader is not configured",
+                code="backend_current_identity_unwired",status_code=503) from None
+        return value
+
+    def _source_identity_token(self) -> str:
+        try:
+            path = Path(self._settings.source_identity_read_token_file)
+            if not path.is_absolute() or path.is_symlink():
+                raise ValueError()
+            with path.open("rb") as stream:
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    raise ValueError()
+                raw = stream.read(67)
+            if raw.endswith(b"\r\n"):
+                raw = raw[:-2]
+            elif raw.endswith(b"\n"):
+                raw = raw[:-1]
+            token = raw.decode("ascii")
+            if re.fullmatch("[0-9a-f]{64}",token) is None:
+                raise ValueError()
+        except (OSError,ValueError,TypeError,UnicodeError):
+            raise AuthBackendUnavailable("source identity reader is not configured",
+                code="backend_current_identity_unwired",status_code=503) from None
+        return token
+
+    @property
+    def current_identity_reader_ready(self) -> bool:
+        try:
+            self._source_identity_url()
+            self._source_identity_token()
+        except AuthBackendUnavailable:
+            return False
+        return True
+
+    async def current_user_by_id(self, user_id: str) -> UserContext:
+        """Read current authoritative identity without a human bearer or cached role."""
+        try:
+            if type(user_id) is not str or str(uuid.UUID(user_id)) != user_id:
+                raise ValueError()
+        except (ValueError,TypeError,AttributeError):
+            raise AuthError("current identity id invalid",code="current_identity_id_invalid") from None
+        url = self._source_identity_url()
+        token = self._source_identity_token()
+        try:
+            response = await self._client.post(url,follow_redirects=False,
+                headers={"X-CostFlow-Source-Identity-Token":token},
+                json={"source_id":"vendor_master","org_id":"local","user_id":user_id})
+        except httpx.HTTPError:
+            raise AuthBackendUnavailable("current identity provider unavailable",
+                code="backend_current_identity_unavailable",status_code=503) from None
+        if response.status_code in {403,404}:
+            raise AuthError("current identity is inactive or unavailable",code="account_inactive")
+        if response.status_code == 401:
+            raise AuthBackendUnavailable("current identity reader authentication rejected",
+                code="backend_current_identity_reader_unauthorized",status_code=503)
+        if response.status_code != 200:
+            raise AuthBackendUnavailable("current identity provider unavailable",
+                code="backend_current_identity_unavailable",status_code=503)
+        try:
+            if len(response.content)>65536:
+                raise ValueError()
+            data=response.json()
+            if (not isinstance(data,dict)
+                    or set(data)!={"user_id","role","org_id","project_ids","force_password_change"}
+                    or any(type(data[key]) is not str for key in ("user_id","role","org_id"))
+                    or data["user_id"]!=user_id or data["org_id"]!="local"
+                    or not data["role"] or data["role"]!=data["role"].strip()
+                    or type(data["project_ids"]) is not list
+                    or any(type(value) is not str for value in data["project_ids"])
+                    or type(data["force_password_change"]) is not bool):
+                raise ValueError()
+            return UserContext.model_validate(data)
+        except (ValueError,TypeError,KeyError):
+            raise AuthBackendUnavailable("current identity provider response invalid",
+                code="backend_current_identity_response_invalid",status_code=503) from None
 
     async def sign_in(self, username: str, password: str) -> TokenResponse:
         if not self._settings.supabase_anon_key:

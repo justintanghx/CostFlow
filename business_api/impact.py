@@ -18,6 +18,10 @@ def mutation_changes_financial_values(body) -> bool:
         return _descriptor_field_key(body) != "remark"
     if body.operation not in {"upsert", "delete", "restore"}:
         return True
+    if body.entity_type == "project_profile" and body.operation == "upsert":
+        # These two fields are labels, never inputs to cost/area arithmetic.
+        # Other profile fields and imports retain full financial preparation.
+        return body.payload.get("field_key") not in {"project_type", "cost_owner"}
     if body.entity_type == "cell_state":
         from .postgres_mutations import _cell_state_identity
 

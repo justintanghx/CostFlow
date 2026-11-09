@@ -1878,7 +1878,16 @@ class HttpCloudRuntime:
             self._known_hashes[_scope_key(scope)] = manifest.content_hash
             self._mark_scope_validated(scope, invalidation_version)
             return cached
-        downloaded = self._adapter.fetch_snapshot(manifest)
+        profile_fetch = getattr(self._adapter, "fetch_profile_snapshot", None)
+        if scope.view_key in {"project_info", "cost_summary"} and callable(profile_fetch):
+            base = self._memory_snapshots.get(scope_key) or self._cache.load_current(scope)
+            if base is not None:
+                _verify_snapshot(base, expected=base.manifest)
+                if base.manifest.scope != scope or base.manifest.state not in {"ready", "verified_empty"}:
+                    base = None
+            downloaded = profile_fetch(manifest, base)
+        else:
+            downloaded = self._adapter.fetch_snapshot(manifest)
         try:
             _verify_snapshot(downloaded, expected=manifest)
         except SnapshotVerificationError as exc:
@@ -3605,6 +3614,39 @@ class HttpxCloudRuntimeAdapter:
         if "payload" not in payload:
             raise SnapshotVerificationError("snapshot response omitted payload")
         return SnapshotEnvelope(manifest=server_manifest, payload=payload.get("payload"))
+
+    def fetch_profile_snapshot(self, manifest: SnapshotManifest, base: SnapshotEnvelope | None) -> SnapshotEnvelope:
+        """Read a committed display-only delta, or the ordinary complete response."""
+        from .profile_snapshot_delta import PROFILE_DELTA_VIEWS, apply_profile_delta
+
+        scope = manifest.scope
+        if scope.view_key not in PROFILE_DELTA_VIEWS:
+            raise SnapshotVerificationError("profile delta requested for an unsupported view")
+        if base is not None:
+            _verify_snapshot(base, expected=base.manifest)
+            if base.manifest.scope != scope:
+                raise SnapshotVerificationError("profile delta baseline scope mismatch")
+        params = _snapshot_scope_params(scope, complete_flow=True)
+        extra = ("profile_delta_base", base.manifest.content_hash if base is not None else "bootstrap")
+        params = {**params, extra[0]: extra[1]} if isinstance(params, dict) else [*params, extra]
+        response = self._request_published_snapshot(scope, "/runtime/snapshots", params=params)
+        _validate_snapshot_response_scope(response, scope)
+        target = _manifest_from_payload(scope, dict(response.get("manifest") or response))
+        if "payload_delta" in response:
+            if base is None or "payload" in response or target.event_sequence < base.manifest.event_sequence:
+                raise SnapshotVerificationError("profile delta response has no compatible baseline")
+            try:
+                payload = apply_profile_delta(base.payload, response["payload_delta"],
+                    base_hash=base.manifest.content_hash, target_hash=target.content_hash)
+            except (TypeError, ValueError, KeyError) as exc:
+                raise SnapshotVerificationError("profile delta verification failed") from exc
+        elif "payload" in response:
+            payload = response["payload"]
+        else:
+            raise SnapshotVerificationError("profile response omitted its complete content")
+        result = SnapshotEnvelope(manifest=target, payload=payload)
+        _verify_snapshot(result, expected=target)
+        return result
 
     def fetch_authoritative_snapshot(self, scope: CloudScope) -> SnapshotEnvelope:
         """Fetch one response whose embedded manifest binds its complete payload."""

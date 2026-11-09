@@ -4,7 +4,8 @@
 
 - Make Lark the primary sign-in entry. Keep the existing native account/password flow under About for administrator emergency access.
 - Hide the native CostFlow password-change action for Lark sessions; preserve it for native sessions.
-- No account deletion, role changes, database migration or incremental-sync implementation is included.
+- Refresh project type and cost-owner display without recomputing financial facts; matching API/client support verified grid deltas for Project Info and Cost Summary with safe full-response fallback.
+- No account deletion, role changes or database migration is included.
 - Local candidate only. Signing, publication and final release qualification remain separate.
 
 ## 2.4.25 (2026-11-09)

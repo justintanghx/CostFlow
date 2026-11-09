@@ -91,6 +91,19 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
         entry["presentation_hash"] = canonical_content_hash(presentation)
         presentations[entry["presentation_hash"]] = presentation
     merged = dict(prior) if prepared.project_ids or prepared.copy_forward else {}
+    # A scoped tombstone has no new financial values. Retire only its current
+    # publication pointer, never the immutable financial/audit history. The
+    # caller holds the same dependency guard used to validate preparation.
+    omitted = sorted(set(prepared.project_ids) - set(prepared.values_by_project))
+    if omitted:
+        await cur.execute("select project_id from cloud_project_master where org_id=%s "
+                          "and project_id=any(%s::text[]) and coalesce(is_deleted,0)<>0",
+                          (org_id, omitted))
+        retired = {row["project_id"] for row in await cur.fetchall()}
+        if retired != set(omitted):
+            raise RuntimeError("scoped financial publication omitted an active or unknown project")
+        for project_id in retired:
+            merged.pop(project_id, None)
     for project_id, computed in prepared.values_by_project.items():
         previous = prior.get(project_id)
         same = previous is not None and _business_values(previous["values"]) == _business_values(computed)
@@ -154,11 +167,14 @@ def _business_values(values):
     return {key: value for key, value in _financial_body(values).items() if key != "financial_output_revision"}
 
 
+_SUMMARY_DISPLAY_FIELDS = ("summary_pending_cost_note", "summary_project_type", "summary_cost_owner", "summary_show_in_cost_summary")
+
+
 _NOTE_FIELDS = frozenset({"pending_remark", "pending_remark_override_value", "pending_remark_override_revision"})
 
 
 def _financial_body(values):
-    body = {key: value for key, value in values.items() if key != "summary_pending_cost_note"}
+    body = {key: value for key, value in values.items() if key not in _SUMMARY_DISPLAY_FIELDS}
     if isinstance(body.get("financial_by_cost_code"), list):
         body["financial_by_cost_code"] = [
             {key: value for key, value in fact.items() if key not in _NOTE_FIELDS}
@@ -168,7 +184,7 @@ def _financial_body(values):
 
 def _presentation(values):
     return {
-        "summary": {key: values[key] for key in ("summary_pending_cost_note",) if key in values},
+        "summary": {key: values[key] for key in _SUMMARY_DISPLAY_FIELDS if key in values},
         "cost_codes": {str(index): {key: value for key, value in fact.items() if key in _NOTE_FIELDS}
                        for index, fact in enumerate(values.get("financial_by_cost_code", []))
                        if any(key in fact for key in _NOTE_FIELDS)},

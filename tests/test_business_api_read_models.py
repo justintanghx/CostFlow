@@ -2123,3 +2123,43 @@ def test_postgres_project_info_does_not_display_internal_id_as_number():
     provider = PostgresReadModelProvider("", query_runner=runner)
     rows = provider._project_rows(include_sub_rows=True)
     assert rows[0]["project_number"] == ""
+
+
+def test_standard_name_capture_preserves_source_display_number_without_changing_identity():
+    from costflow.integrations.lark_master_candidates import MasterCandidateMapper
+    mapper = MasterCandidateMapper(tenant="tenant", document_token="document", sheet_id="sheet",
+                                  source_id="project_master", stable_project_identity=True,
+                                  project_hierarchy=True)
+    for letter, header in mapper.columns.items():
+        value = {"Project ID": "S0357", "Name": "1371 Juanita Way", "Parent ID": ""}.get(header, "")
+        mapper.add_page(f"sheet!{letter}1:{letter}2", [[header], [value]], [])
+    candidate, = mapper.candidates()
+    assert candidate["values"] == {"project_name": "1371 Juanita Way", "project_number": "S0357"}
+    assert candidate["identity"] == ["tenant", "international", "document", "sheet", "project-id:S0357"]
+    assert candidate["parent_source_id"] == ""
+
+
+def test_bound_project_display_number_update_preserves_uid_and_manual_source():
+    import asyncio
+    from business_api.file_imports import _apply_project_master
+    class Cursor:
+        def __init__(self):
+            self.writes = []
+        async def execute(self, statement, params=None):
+            self.writes.append((statement, params))
+        async def fetchall(self):
+            return [{"project_id": "stable-uid", "project_name": "1371 Juanita Way",
+                     "project_number": "", "raw_json": {"manual_group": "retained"},
+                     "source": "manual", "revision": 4, "is_deleted": 0}]
+        async def fetchone(self):
+            return {"revision": 5}
+    cur = Cursor()
+    changed = []
+    result = asyncio.run(_apply_project_master(cur,
+        [{"project_name": "1371 Juanita Way", "project_number": "S0357"}],
+        bound_ids=("stable-uid",), allow_bound_manual=True, changed_rows=changed))
+    assert result == 1 and changed == ["stable-uid"]
+    write = next(params for query, params in cur.writes if "insert into cloud_project_master" in query)
+    assert write[1:4] == ("stable-uid", "S0357", "1371 Juanita Way")
+    assert '"manual_group": "retained"' in write[4]
+    assert write[5] == "manual"

@@ -327,6 +327,25 @@ async def _prepare_project_note_refresh(cur: Any, project_ids: tuple[str, ...]) 
             raise FinancialAuthorityError("note refresh has stale prior financial authority")
         values["financial_output_revision"] = revision
         values_by_project[str(row["project_id"])] = values
+    # Refresh only verified display fields. Preserve all financial/area values
+    # and their versions; the shared publisher still validates input fences.
+    await cur.execute(
+        """select p.project_id,p.raw_json as project_raw_json,pp.project_type,pp.cost_owner,pp.show_in_cost_summary
+        from cloud_project_master p left join cloud_project_profile pp
+          on pp.org_id=p.org_id and pp.project_id=p.project_id and coalesce(pp.is_deleted,0)=0
+        where p.org_id=%s and p.project_id=any(%s::text[]) and coalesce(p.is_deleted,0)=0
+        order by p.project_id""", (ORG_ID, list(project_ids)),
+    )
+    profiles = {str(row["project_id"]): row for row in await cur.fetchall()}
+    if set(profiles) != set(project_ids):
+        raise FinancialAuthorityError("display refresh has no complete project identity")
+    for project_id, values in values_by_project.items():
+        info = _project_info_values(profiles[project_id])
+        values["summary_project_type"] = info["project_type"]
+        values["summary_cost_owner"] = info["project_cost_owner"]
+        values["summary_show_in_cost_summary"] = bool(
+            not _project_is_sub_row(profiles[project_id])
+            and _effective_show_in_cost_summary(profiles[project_id]) == YES_VALUE)
     await cur.execute(
         """select project_id,override_value from cloud_project_cost_overrides
         where org_id=%s and project_id=any(%s::text[])

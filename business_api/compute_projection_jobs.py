@@ -563,6 +563,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 
     from .empty_flow_coverage import proven_empty_sources
+    from .dependency_scopes import candidate_directory_hash
     from .project_analysis_outputs import PROJECT_ANALYSIS_VIEWS, _build_with_transaction_reader
     from .recovery_inputs import capture_recovery_inputs, recovery_target
     from .supplier_retirement import ensure_supplier_retirement
@@ -577,6 +578,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     # that later drain only the newly returned target jobs).
     await _dead_letter_expired_compute_jobs(cur)
     input_versions = await capture_recovery_inputs(cur)
+    directory_hash = await candidate_directory_hash(cur)
     # A current, successful publication may contain zero leaves after the
     # user deletes the last leaf. Reuse the reader's complete input proof;
     # a tombstone or a different source's proof cannot cover a missing row.
@@ -778,6 +780,11 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
                and coalesce(values->>'financial_by_cost_code_schema_version','')<>%s)
               as project_financial_schema_mismatch_count,
             __PROJECT_INPUTS_UNSEALED__ as project_inputs_unsealed_count,
+            (select count(*) from business_project_analysis_heads head
+             join cloud_project_master project using(org_id,project_id)
+             where head.org_id='local' and coalesce(project.is_deleted,0)=0
+               and head.manifest->>'candidate_inputs_hash' is distinct from %s)
+              as candidate_directory_stale_count,
             (select count(*) from cloud_project_master project
              left join business_project_analysis_heads head
                on head.org_id=project.org_id and head.project_id=project.project_id
@@ -820,7 +827,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
              order by created_at desc,output_revision desc limit 1) as contract_output_rows
           from revisions
         )
-        select
+        select candidate_directory_stale_count,
           exists(
             select 1 from business_compute_jobs job
             where job.job_type=any(%s::text[])
@@ -851,6 +858,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
             len(empty_sources),
             VENDOR_RECOGNITION_SCHEMA_VERSION,
             COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
+            directory_hash,
             PROJECT_ANALYSIS_SCHEMA_VERSION,
             json.dumps(sorted(PROJECT_ANALYSIS_VIEWS)),
             PRESENTATION_CONTRACT_VERSION,
@@ -866,7 +874,15 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     await cur.execute("""select project_id from cloud_project_master
         where org_id='local' and coalesce(is_deleted,0)=0 order by project_id""")
     project_ids = [row["project_id"] for row in await cur.fetchall()]
-    repair_projects = []
+    # A failed deletion may leave a historical project's current financial head.
+    # Recover that exact tombstone through the normal bounded project target,
+    # rather than rebuilding every remaining active project or editing history.
+    await cur.execute("select head.project_id from business_project_financial_heads head "
+                      "join cloud_project_master project using(org_id,project_id) "
+                      "where head.org_id='local' and coalesce(project.is_deleted,0)<>0 "
+                      "order by head.project_id")
+    retired_projects = [row["project_id"] for row in await cur.fetchall()]
+    repair_projects = list(retired_projects)
     global_financial_repair = False
     if deferred:
         from .deferred_project_publication import read_project_input_statuses
@@ -878,7 +894,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
                 global_financial_repair_required(fetchall, org_id="local"),
                 read_project_input_statuses(fetchall, org_id="local", project_ids=project_ids,
                                             include_financial_values=False)))
-            repair_projects = [project for project in project_ids
+            repair_projects = retired_projects + [project for project in project_ids
                                if statuses[project]["state"] in {"failed", "unsealed"}]
         except ReadModelUnavailable:
             # Invalid proof bytes cannot be admitted as ready. Preserve them
@@ -901,7 +917,9 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         # contract-only partial chain cannot consume all project targets.
         if PROJECT_ROLLUP_JOB_TYPE not in global_job_types:
             global_job_types.append(PROJECT_ROLLUP_JOB_TYPE)
-    if not repair_sources and not global_job_types and not repair_projects:
+    candidate_only = (not deferred and bool(state.get("candidate_directory_stale_count"))
+                      and not repair_sources and not global_job_types and not repair_projects)
+    if not repair_sources and not global_job_types and not repair_projects and not candidate_only:
         return ()
 
     # Do the expensive diagnosis without blocking normal edits. Only admission
@@ -927,12 +945,22 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
             statuses = await _build_with_transaction_reader(cur, lambda fetchall:
                 read_project_input_statuses(fetchall, org_id="local", project_ids=project_ids,
                                             include_financial_values=False))
-            repair_projects = [project for project in project_ids
+            repair_projects = retired_projects + [project for project in project_ids
                                if statuses[project]["state"] in {"failed", "unsealed"}]
         except ReadModelUnavailable:
             pass  # The same invalid proof still requires the bounded global plan.
     if repair_projects and global_job_types and PROJECT_ROLLUP_JOB_TYPE not in global_job_types:
         global_job_types.append(PROJECT_ROLLUP_JOB_TYPE)
+
+    if candidate_only:
+        # A changed picker directory does not invalidate every project's amounts.
+        # Reuse the existing global publication gate and current financial map;
+        # refresh candidate packets once, with no per-project financial jobs.
+        target = await recovery_target(cur, input_versions=input_versions)
+        return await _enqueue_projection_bootstrap(cur, repair_sources=[],
+            global_job_types=[PROJECT_ROLLUP_JOB_TYPE], project_ids=[], policy_upgrade=False,
+            target=target, targets=[target], scoped=False, financial_targets={},
+            empty_financial=True, candidate_only=True)
 
     policy_upgrade = False
     if not repair_sources and bool(state.get("vendor_missing")):
@@ -1012,7 +1040,7 @@ async def _projection_recovery_target_retained(cur, target, *, failed_only=False
 
 async def _enqueue_projection_bootstrap(cur, *, repair_sources, global_job_types, project_ids,
                                         policy_upgrade, target, targets, scoped, financial_targets,
-                                        empty_financial=False):
+                                        empty_financial=False, candidate_only=False):
     from psycopg.types.json import Jsonb
 
     # Admission and all job inserts remain in the caller's existing transaction
@@ -1134,6 +1162,10 @@ async def _enqueue_projection_bootstrap(cur, *, repair_sources, global_job_types
                 f"{operation_id}:{job_type}" + (f":{financial_target}" if financial else ""),
                 Jsonb(publication_request_scope(job_type, {"bootstrap": True, "required_output": job_type,
                     **({"recognition_policy_upgrade": True} if policy_upgrade and not financial else {}),
+                    **({"scope_version": 2, "scope_kind": "global", "global_reason": "bootstrap",
+                        "write_project_ids": [], "comparison_project_ids": [],
+                        "candidate_change": True, "recovery_target": target}
+                       if candidate_only and financial else {}),
                     **({"scope_version": 2, "scope_kind": "projects", "write_project_ids": financial_project_ids,
                         "comparison_project_ids": financial_project_ids,
                         "recovery_target": financial_target} if financial_project is not None else {})})),

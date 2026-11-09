@@ -259,19 +259,29 @@ async def rebuild_project_analysis(cur, job):
                                                              financial_changed=prepared_rollup.financial_changed,
                                                              candidate_inputs=candidate_inputs,
                                                              flow_identity=flow_identities[project_id] if flow_identities is not None else None))
-    # Only a real shared-directory writer may advance other projects' dropdowns.
-    # Copy their verified facts; never repeat their financial calculations.
-    for project_id in candidate_projects:
-        await retain(project_id, await prepare_project_candidates(cur, org_id="local", project_id=project_id,
-                                                                  candidate_inputs=candidate_inputs))
     await validate_projection_scope(cur, guard)
     result = await publish_prepared_project_rollup(cur, job, prepared_rollup)
     terminal_jobs = await load_publication_terminal_jobs(cur)
-    for project_id, packet in prepared.items():
+    for project_id in tuple(prepared):
         await publish_project_analysis(cur, org_id="local", project_id=project_id, revision=result.output_revision,
-                                       candidate_inputs_hash=candidate_inputs_hash, prepared=packet,
+                                       candidate_inputs_hash=candidate_inputs_hash, prepared=prepared.pop(project_id),
                                        ledger_comparison_input_hash=job.get("_ledger_comparison_input_hashes", {}).get(project_id),
                                        terminal_jobs=terminal_jobs, candidate_inputs=candidate_inputs)
+    # Directory-only changes can touch every project. Retain one verified
+    # existing packet at a time, not the sum of all historical fact bundles.
+    # All writes still use this same guarded transaction: any later failure
+    # rolls back the financial head and every candidate published before it.
+    prepared.clear()
+    prepared_bytes = sum(len(part) for _value, parts in shared.values() for part in parts)
+    for project_id in candidate_projects:
+        await retain(project_id, await prepare_project_candidates(cur, org_id="local", project_id=project_id,
+                                                                  candidate_inputs=candidate_inputs))
+        await publish_project_analysis(cur, org_id="local", project_id=project_id, revision=result.output_revision,
+                                       candidate_inputs_hash=candidate_inputs_hash, prepared=prepared.pop(project_id),
+                                       ledger_comparison_input_hash=job.get("_ledger_comparison_input_hashes", {}).get(project_id),
+                                       terminal_jobs=terminal_jobs, candidate_inputs=candidate_inputs)
+        prepared_bytes = sum(len(part) for _value, parts in shared.values() for part in parts)
+        retained_shared = {id(shared)}
     if guard.scope.global_write:
         await cur.execute("delete from business_project_analysis_heads head where org_id='local' and not exists("
                           "select 1 from cloud_project_master project where project.org_id=head.org_id "

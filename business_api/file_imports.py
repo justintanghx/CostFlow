@@ -578,11 +578,32 @@ async def apply_business_file_import(
     idempotency_key: str = "",
     actor_session_id: str = "",
     base_revision: int = 0,
+    finalize_in_transaction=None,
+    source_binding=None,
+    validate_in_transaction=None,
+    project_directory=None,
+    import_run_id=None,
 ) -> dict[str, Any]:
     if parsed.import_type == "contract_ledger" and parsed.source_kind == "reviewed_lark_contracts":
         raise ValueError("reviewed_contract_native_sync_unavailable")
+    native_project = parsed.import_type == "project_master" and parsed.source_kind == "project_directory_json"
+    if native_project:
+        from .api_project_directory_publication import ApiProjectDirectoryPublication
+        if (not isinstance(project_directory, ApiProjectDirectoryPublication)
+                or project_directory.repo is not repository or not source_binding
+                or source_binding.get("source_id") != "project_master"
+                or not isinstance(import_run_id,str) or str(uuid.UUID(import_run_id)) != import_run_id):
+            raise ValueError("file_import_project_directory_unwired")
+    elif project_directory is not None or import_run_id is not None:
+        raise ValueError("file_import_project_directory_unexpected")
+    if source_binding is not None and parsed.import_type not in {"vendor_master","project_master"}:
+        raise ValueError("file_import_source_binding_type_invalid")
+    if source_binding is not None and parsed.import_type == "project_master" and not native_project:
+        raise ValueError("file_import_project_directory_unwired")
     dsn = str(getattr(repository, "_dsn", "") or "").strip()
     if not dsn:
+        if finalize_in_transaction is not None or validate_in_transaction is not None or source_binding is not None:
+            raise ValueError("file_import_transaction_required")
         return _memory_file_import_response(
             repository,
             parsed,
@@ -658,11 +679,21 @@ async def apply_business_file_import(
                 from .cost_code_projection_jobs import lock_cost_code_dictionary
 
                 await lock_cost_code_dictionary(cur)
+            if validate_in_transaction is not None:
+                await validate_in_transaction(cur)
             project_ids: list[str] = []
             request_scope: dict[str, Any] = {}
-            rows_imported = await _apply_rows(cur, parsed, user=user, changed_master_rows=changed_master_rows,
-                                             changed_budget_projects=changed_budget_projects)
-            business_changed = changed_master_rows is None or bool(changed_master_rows)
+            directory_result = {}
+            if native_project:
+                rows_imported,directory_result = await project_directory.apply_native(
+                    cur,user=user,parsed=parsed,changed_rows=changed_master_rows,run_id=import_run_id)
+            else:
+                rows_imported = await _apply_rows(
+                    cur, parsed, user=user, changed_master_rows=changed_master_rows,
+                    changed_budget_projects=changed_budget_projects,
+                )
+            business_changed = (changed_master_rows is None or bool(changed_master_rows)
+                                or directory_result.get("source_owner_changed",False))
             if changed_budget_projects is not None:
                 project_ids = sorted(set(changed_budget_projects))
                 business_changed = bool(project_ids)
@@ -685,12 +716,14 @@ async def apply_business_file_import(
                     "receipt_status": "applied" if business_changed else "audit_only",
                 }
             )
-            if parsed.import_type == "project_master" and business_changed:
+            if native_project and business_changed:
+                # New or renamed entries can recognize short/compound source
+                # names that have no project UID yet. Refresh recognition via
+                # the existing tree builder, preserving its manual overlays.
+                project_ids, request_scope = [], {"dependency_global": True}
+            elif parsed.import_type == "project_master" and business_changed:
                 project_ids, request_scope = await _project_master_import_job_scope(
-                    cur,
-                    parsed.rows,
-                    changed_project_ids=changed_master_rows,
-                )
+                    cur, parsed.rows, changed_project_ids=changed_master_rows)
             if business_changed:
                 await cur.execute(
                     """
@@ -707,6 +740,7 @@ async def apply_business_file_import(
                 "rows_skipped": parsed.rows_skipped,
                 "warnings": parsed.warnings,
                 **change_summary,
+                **({"changed_types": ["project_master"]} if native_project else {}),
             }
             await cur.execute(
                 """
@@ -763,21 +797,38 @@ async def apply_business_file_import(
                 if business_changed
                 else []
             )
-    return {
-        "ok": True,
-        "audit_id": audit_id,
-        "import_type": parsed.import_type,
-        "entity_type": parsed.entity_type,
-        "revision": revision,
-        "rows_imported": rows_imported,
-        "rows_skipped": parsed.rows_skipped,
-        "operation_id": operation_id,
-        "diagnostics_id": diagnostics_id,
-        "impacted": impact.model_dump(),
-        "queued_jobs": [job.model_dump() for job in queued_jobs],
-        "warnings": parsed.warnings,
-        **change_summary,
-    }
+            result = {
+                "ok": True,
+                "audit_id": audit_id,
+                "import_type": parsed.import_type,
+                "entity_type": parsed.entity_type,
+                "revision": revision,
+                "rows_imported": rows_imported,
+                "rows_skipped": parsed.rows_skipped,
+                "operation_id": operation_id,
+                "diagnostics_id": diagnostics_id,
+                "impacted": impact.model_dump(),
+                "queued_jobs": [job.model_dump() for job in queued_jobs],
+                "warnings": parsed.warnings,
+                **change_summary,
+            }
+
+            if native_project:
+                result.update(directory_result)
+                from .models import MutationDryRunRequest
+                from .postgres_repository import _append_change_event
+                body=MutationDryRunRequest(operation="import",entity_type="project_master",
+                    entity_id=project_directory.scope_key,revision_scope="collection",
+                    base_revision=base_revision,client_mutation_id=str(import_run_id),
+                    idempotency_key=idempotency_key,actor_session_id=actor_session_id)
+                await _append_change_event(cur,body=body,user=user,audit_id=audit_id,
+                    operation_id=operation_id,diagnostics_id=diagnostics_id,revision=revision,
+                    authoritative={"source_id":"project_master","source_version":directory_result["source_version"],
+                        "source_batch_id":str(import_run_id),"revision":revision,
+                        "invalidation":{"global":True,"project_ids":[]}},content_hash="",scope_key="__org__")
+            if finalize_in_transaction is not None:
+                await finalize_in_transaction(cur, result)
+    return result
 
 
 def _memory_file_import_response(
@@ -1079,7 +1130,17 @@ async def _resolve_vendor_id(cur: Any, value: Any) -> str:
 
 async def _apply_project_master(
     cur: Any, rows: list[dict[str, Any]], *, changed_rows: list[str] | None = None,
+    bound_ids: tuple[str, ...] | None = None,
+    allow_bound_manual: bool = False,
 ) -> int:
+    if allow_bound_manual and bound_ids is None:
+        raise ValueError("project_manual_binding_required")
+    if bound_ids is not None and (
+        len(bound_ids) != len(rows)
+        or any(not isinstance(value, str) or not value.strip() for value in bound_ids)
+        or len(set(bound_ids)) != len(bound_ids)
+    ):
+        raise ValueError("project_binding_set_invalid")
     if any(not _text(row.get("project_name")) for row in rows):
         raise ValueError("project_name_required")
     normalized_names = [
@@ -1096,29 +1157,41 @@ async def _apply_project_master(
         (ORG_ID,),
     )
     existing_by_name: dict[str, list[dict[str, Any]]] = {}
+    existing_by_id: dict[str, dict[str, Any]] = {}
     for existing_row in await cur.fetchall():
         existing = dict(existing_row)
+        existing_by_id[existing["project_id"]] = existing
         key = " ".join(_text(existing.get("project_name")).casefold().split())
         if key:
             existing_by_name.setdefault(key, []).append(existing)
-    if any(len(existing_by_name.get(key, [])) > 1 for key in normalized_names):
+    if bound_ids is None and any(len(existing_by_name.get(key, [])) > 1 for key in normalized_names):
         raise ValueError("project_name_ambiguous")
+    resolved_ids = bound_ids if bound_ids is not None else tuple(
+        _text((existing_by_name.get(key) or [{}])[0].get("project_id"))
+        or f"project-{uuid.uuid4().hex}" for key in normalized_names)
 
     count = 0
     now = _now()
-    for row, name_key in zip(rows, normalized_names, strict=True):
+    for position, (row, name_key) in enumerate(zip(rows, normalized_names, strict=True)):
         name = _text(row.get("project_name"))
         matches = existing_by_name.get(name_key, [])
         existing = matches[0] if matches else {}
+        if bound_ids is not None:
+            bound_id = bound_ids[position]
+            if matches and bound_id not in {item["project_id"] for item in matches}:
+                raise ValueError("project_name_belongs_to_another_identity")
+            existing = existing_by_id.get(bound_id, {})
         if _text(existing.get("source")) == "manual":
             if int(existing.get("is_deleted") or 0) != 0:
                 raise ValueError("project_name_manual_deleted_requires_restore")
             # Active manual master data remains authoritative.  Its UID can be
             # used by the rest of this import, but the file must not overwrite
             # the user's number, spelling or metadata.
-            continue
-        project_id = _text(existing.get("project_id")) or f"project-{uuid.uuid4().hex}"
-        number = (
+            if not allow_bound_manual:
+                continue
+        project_id = resolved_ids[position]
+        retained_source = "manual" if allow_bound_manual and _text(existing.get("source"))=="manual" else "file_import"
+        number = (_text(row.get("project_number")) or _text(existing.get("project_number"))) if bound_ids is not None else (
             _text(row.get("project_number") or row.get("project_id"))
             or _text(existing.get("project_number"))
         )
@@ -1147,7 +1220,7 @@ async def _apply_project_master(
                 org_id, project_id, project_number, project_name, raw_json,
                 source, created_at, updated_at, revision, is_deleted, deleted_at
             )
-            values (%s, %s, %s, %s, %s, 'file_import', %s, %s, 1, 0, null)
+            values (%s, %s, %s, %s, %s, %s, %s, %s, 1, 0, null)
             on conflict(org_id, project_id) do update set
                 project_number = excluded.project_number,
                 project_name = excluded.project_name,
@@ -1164,7 +1237,7 @@ async def _apply_project_master(
                    excluded.raw_json,excluded.source,excluded.is_deleted,excluded.deleted_at)
             returning revision
             """,
-            (ORG_ID, project_id, number, name, _json(raw), now, now),
+            (ORG_ID, project_id, number, name, _json(raw), retained_source, now, now),
         )
         revision_row = await cur.fetchone()
         count += 1
