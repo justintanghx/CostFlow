@@ -42,7 +42,13 @@ def test_final_leaf_delete_restore_and_invalid_zero_proofs(postgres_dsn, monkeyp
                 provider.close()
 
         try:
+            # Complete the real one-time startup change before sealing inputs.
+            # First-time supplier retirement legitimately invalidates old proofs.
+            from business_api.supplier_retirement import ensure_supplier_retirement
+
             async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await ensure_supplier_retirement(cur)
                 await conn.execute("update cloud_project_master set project_name='16970 Cypress Way' where project_id='project-1'")
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                                    "('local','01-74-0000','Cleaning',2)")

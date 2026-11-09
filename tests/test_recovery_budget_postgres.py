@@ -44,6 +44,12 @@ def test_other_project_commit_does_not_republish_consumed_project_seal(postgres_
             where publication.org_id='local' and publication.project_id='project-1'
               and publication.output_revision=(select max(output_revision) from business_project_rollup_outputs)"""
         try:
+            # Retained targets must describe the post-startup input generation,
+            # not precede the real one-time supplier retirement migration.
+            from business_api.supplier_retirement import ensure_supplier_retirement
+
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                await ensure_supplier_retirement(cur)
             await _initial_financial(repository)
             p1_before = await _rows(repository, publication_sql)
             assert len(p1_before) == 1
