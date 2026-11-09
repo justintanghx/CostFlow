@@ -55,6 +55,68 @@ def test_bootstrap_recheck_accepts_published_facts_and_repairs_missing_bundle(po
     _run_async(scenario())
 
 
+
+@pytest.mark.parametrize("terminal", ["succeeded", "dead", "cancelled"])
+def test_bundle_integrity_repair_has_one_stable_budget(postgres_dsn, terminal):
+    """Lost output after success gets one repair, never an unbounded fresh target."""
+    from business_api.compute_projection_jobs import ensure_required_projection_bootstrap_jobs
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                await cur.execute("insert into business_flow_projection_outputs"
+                                  "(output_revision,detail_rows,rollup_rows,leaf_rows) values(1,0,0,0)")
+                await cur.execute("update business_projection_revisions set revision=1 where projection_key='flow'")
+                assert await ensure_required_projection_bootstrap_jobs(cur)
+            completed = await repository.run_queued_compute_jobs(max_jobs=20)
+            assert all(item.status == "succeeded" for item in completed.items)
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                await cur.execute("select to_jsonb(t) as row from source_transactions t order by source_key,record_key")
+                source_before = await cur.fetchall()
+                await cur.execute("delete from business_project_runtime_snapshots where view_key='project_facts'")
+                assert cur.rowcount > 0
+                for old_status in ("dead", "cancelled", "queued", "running"):
+                    await cur.execute("savepoint original_terminal")
+                    await cur.execute("update business_compute_jobs set status=%s "
+                                      "where job_type='recalculate_project_rollups'", (old_status,))
+                    assert await ensure_required_projection_bootstrap_jobs(cur) == ()
+                    await cur.execute("rollback to savepoint original_terminal")
+            async def admit():
+                async with repository._pool.connection() as conn, conn.cursor() as cur:
+                    return await ensure_required_projection_bootstrap_jobs(cur)
+            admissions = await asyncio.gather(admit(), admit(), admit())
+            assert sum(value == ("recalculate_project_rollups",) for value in admissions) == 1
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                await cur.execute("select audit_id,payload from business_mutations where payload ? 'integrity_repair_of'")
+                repairs = await cur.fetchall()
+                assert len(repairs) == 1 and repairs[0]["payload"]["integrity_repair_of"]
+                if terminal != "succeeded":
+                    await cur.execute("update business_compute_jobs set status=%s where audit_id=%s",
+                                      (terminal, repairs[0]["audit_id"]))
+            if terminal == "succeeded":
+                completed = await repository.run_queued_compute_jobs(max_jobs=20)
+                assert len(completed.items) == 1 and completed.items[0].status == "succeeded"
+                provider = PostgresReadModelProvider(postgres_dsn)
+                try:
+                    assert provider.project_runtime_snapshot(project_id="project-1", view_key="project_facts")
+                finally:
+                    provider.close()
+                assert await admit() == ()
+                async with repository._pool.connection() as conn:
+                    await conn.execute("delete from business_project_runtime_snapshots where view_key='project_facts'")
+            assert await admit() == ()
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                await cur.execute("select count(*) as n from business_mutations where payload ? 'integrity_repair_of'")
+                assert (await cur.fetchone())["n"] == 1
+                await cur.execute("select to_jsonb(t) as row from source_transactions t order by source_key,record_key")
+                assert await cur.fetchall() == source_before
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
 def test_large_published_project_is_shared_by_concurrent_readers(postgres_dsn, monkeypatch, record_property):
     import business_api.app as app_module
 

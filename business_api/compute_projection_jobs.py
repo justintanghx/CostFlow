@@ -562,8 +562,8 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     from costflow.services.project_facts import SCHEMA_VERSION as PROJECT_FACTS_SCHEMA_VERSION
     from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 
-    from .empty_flow_coverage import proven_empty_sources
     from .dependency_scopes import candidate_directory_hash
+    from .empty_flow_coverage import proven_empty_sources
     from .project_analysis_outputs import PROJECT_ANALYSIS_VIEWS, _build_with_transaction_reader
     from .recovery_inputs import capture_recovery_inputs, recovery_target
     from .supplier_retirement import ensure_supplier_retirement
@@ -828,6 +828,10 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
           from revisions
         )
         select candidate_directory_stale_count,
+          (project_analysis_missing_count>0
+            and project_revision is not distinct from project_output_revision
+            and project_row_count is not distinct from project_output_rows
+            and project_financial_schema_mismatch_count=0) as project_bundle_integrity_only,
           exists(
             select 1 from business_compute_jobs job
             where job.job_type=any(%s::text[])
@@ -1009,7 +1013,9 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         return await _enqueue_projection_bootstrap(cur, repair_sources=repair_sources,
             global_job_types=global_job_types, project_ids=project_ids, policy_upgrade=policy_upgrade,
             target=target, targets=targets, scoped=False, financial_targets=financial_targets,
-            empty_financial=not project_ids and PROJECT_ROLLUP_JOB_TYPE in global_job_types)
+            empty_financial=not project_ids and PROJECT_ROLLUP_JOB_TYPE in global_job_types,
+            integrity_repair=(not deferred and bool(state.get("project_bundle_integrity_only"))
+                              and not repair_sources and global_job_types == [PROJECT_ROLLUP_JOB_TYPE]))
     queued = []
     for project in repair_projects:
         target = await recovery_target(cur, project_id=project, input_versions=input_versions)
@@ -1040,14 +1046,33 @@ async def _projection_recovery_target_retained(cur, target, *, failed_only=False
 
 async def _enqueue_projection_bootstrap(cur, *, repair_sources, global_job_types, project_ids,
                                         policy_upgrade, target, targets, scoped, financial_targets,
-                                        empty_financial=False, candidate_only=False):
+                                        empty_financial=False, candidate_only=False, integrity_repair=False):
     from psycopg.types.json import Jsonb
 
     # Admission and all job inserts remain in the caller's existing transaction
     # and bootstrap advisory mutex. A retained dead/cancelled/succeeded audit
     # consumes this target's budget; never create a fresh UUID to bypass it.
+    integrity_repair_of = None
     if await _projection_recovery_target_retained(cur, target):
-        return ()
+        if not integrity_repair:
+            return ()
+        # Only a completely successful original publication can grant this
+        # separate, single integrity-repair budget. Failed/cancelled/unknown
+        # work keeps its original budget; damaged bytes never rotate identity.
+        await cur.execute("""select exists(select 1 from business_mutations mutation
+            where mutation.entity_type='compute_projection' and mutation.operation='bootstrap'
+              and mutation.idempotency_key=%s
+              and exists(select 1 from business_compute_jobs job where job.audit_id=mutation.audit_id)
+              and not exists(select 1 from business_compute_jobs job where job.audit_id=mutation.audit_id
+                and job.status not in ('succeeded','done'))) as original_succeeded""",
+            (f"projection-bootstrap-{target}",))
+        if not (await cur.fetchone())["original_succeeded"]:
+            return ()
+        integrity_repair_of = target
+        target = canonical_content_hash({"schema": "project_output_integrity.v1", "input_target": target})
+        if await _projection_recovery_target_retained(cur, target):
+            return ()
+        targets = [target, *(item for item in targets if item != integrity_repair_of)]
     operation_id = f"projection-bootstrap-{target}"
     audit_id = uuid.uuid4().hex
     diagnostics_id = uuid.uuid4().hex
@@ -1077,6 +1102,7 @@ async def _enqueue_projection_bootstrap(cur, *, repair_sources, global_job_types
                     "repair_sources": [row["source_key"] for row in repair_sources],
                     "required_outputs": list(dict.fromkeys(global_job_types)),
                     "recovery_targets": sorted(set(targets)),
+                    **({"integrity_repair_of": integrity_repair_of} if integrity_repair_of else {}),
                 }
             ),
             Jsonb(

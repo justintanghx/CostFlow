@@ -570,6 +570,18 @@ it. The job adapter sends the project list in the existing top-level `project_id
 field and keeps the four scalar scope fields as strings, matching the server's
 request model. No calculation-eligibility field is introduced.
 
+For eager project packets, a previously successful bootstrap may discover later
+output corruption even though financial input identity, row counts and schema are
+still current. Under the existing bootstrap mutex and input gates, this admits
+one separately audited integrity repair per original input target. Its identity
+is a fixed hash of that target, never a new damage hash or random retry token.
+All original jobs must have succeeded; upstream gaps and deferred packets are
+ineligible. Complete packets do not rebuild. A failed, cancelled, pending or
+already consumed integrity attempt cannot allocate another automatic repair,
+even after another loss at the same input target. The repair uses existing job
+permissions and publication logic; it does not alter source rows, business-role
+privileges or the typed client retry policy above.
+
 The batched financial status reader filters pending jobs and uncovered terminal
 jobs before accessing their historical project scopes. Per-project terminal
 coverage supports direct key lookup; complete proof hashes, dependency versions
