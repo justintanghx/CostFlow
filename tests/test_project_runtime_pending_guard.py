@@ -18,6 +18,30 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize("view,requested,published,expected", [
+    ("cost_summary", (), ("owner",), ("owner", "new")),
+    ("cost_summary", (), (), ("alias", "owner", "new")),
+    ("cost_summary", ("alias",), ("owner",), ("alias",)),
+    ("flow", (), ("owner",), ("alias", "owner", "new")),
+])
+def test_summary_guard_excludes_only_reviewed_published_aliases(monkeypatch, view, requested, published, expected):
+    from business_api.postgres_read_models import PostgresReadModelProvider
+    from business_api import deferred_project_publication, project_runtime_outputs
+
+    provider = object.__new__(PostgresReadModelProvider)
+    provider._org_id = "local"
+    provider.active_project_ids = lambda: ("alias", "owner", "new")
+    provider._fetchall = lambda sql, params: [{"project_id": "alias", "resolved_project_id": "owner"}]
+    provider._project_rollup_snapshot = lambda: {"rows": [{"project_id": p} for p in published]}
+    provider._read_consistently = lambda read: read()
+    monkeypatch.setattr(deferred_project_publication, "deferred_publication_enabled", lambda: False)
+    monkeypatch.setattr(project_runtime_outputs, "read_project_generations",
+                        lambda fetch, *, org_id, project_ids: tuple(project_ids))
+    assert provider.require_runtime_project_inputs({
+        "view_key": view, "scope_key": "__org__", "project_ids": requested,
+    }) == expected
+
+
 def test_publication_coverage_distinguishes_cost_rebuild_from_foreign_directory_copy():
     jobs = [
         ("global", frozenset(), False),

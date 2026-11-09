@@ -975,7 +975,7 @@ class PostgresReadModelProvider:
         del include_unconfirmed
         requested_project_ids = tuple(sorted({_text(item) for item in project_ids if _text(item)}))
         if deferred_publication_enabled() and self._query_runner is None:
-            self.require_runtime_project_inputs({"scope_key": "__org__", "project_ids": requested_project_ids})
+            self.require_runtime_project_inputs({"view_key": "cost_summary", "scope_key": "__org__", "project_ids": requested_project_ids})
         snapshot = self._project_rollup_snapshot()
         output_revision = _int(snapshot.get("output_revision"))
         # Publication revisions describe financial outputs, not the editable
@@ -3574,10 +3574,27 @@ class PostgresReadModelProvider:
         )
         from .project_runtime_outputs import read_project_generations
 
+        def selected_projects():
+            selected = tuple(query["project_ids"]) or ((query["scope_key"],)
+                if query["scope_key"] != "__org__" else self.active_project_ids())
+            if (query.get("view_key") == "cost_summary" and query["scope_key"] == "__org__"
+                    and not query["project_ids"]):
+                from .legacy_project_owners import read_source_owners
+
+                owners = read_source_owners(self._fetchall, org_id=self._org_id)
+                if owners:
+                    published = {row["project_id"] for row in self._project_rollup_snapshot()["rows"]}
+                    # Reviewed aliases are retained in the directory, but their
+                    # financial publication belongs to the canonical project.
+                    # Never hide an unbound/missing project or an absent owner.
+                    selected = tuple(project for project in selected
+                                     if project not in owners or owners[project] not in published
+                                     or owners[project] not in selected)
+            return selected
+
         if deferred_publication_enabled():
             def read():
-                selected = tuple(query["project_ids"]) or ((query["scope_key"],)
-                    if query["scope_key"] != "__org__" else self.active_project_ids())
+                selected = selected_projects()
                 statuses = read_project_input_statuses(self._fetchall, org_id=self._org_id,
                     project_ids=selected, include_financial_values=False)
                 require_ready_project_inputs(statuses)
@@ -3589,8 +3606,8 @@ class PostgresReadModelProvider:
                              for project, status in sorted(statuses.items()))
 
             return self._read_consistently(read)
-        selected = tuple(query["project_ids"]) or ((query["scope_key"],) if query["scope_key"] != "__org__" else self.active_project_ids())
-        return read_project_generations(self._fetchall, org_id=self._org_id, project_ids=selected)
+        return self._read_consistently(lambda: read_project_generations(
+            self._fetchall, org_id=self._org_id, project_ids=selected_projects()))
 
     def runtime_query_snapshot(self, *, query_key, query, encoded=False, expected_hash=""):
         from .runtime_query_transfers import (
