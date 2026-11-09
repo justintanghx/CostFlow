@@ -1,0 +1,32 @@
+{
+  "version": "2.4.24",
+  "highlights": {
+    "en": [
+      "Avoid duplicate project directory reads after profile edits.",
+      "Clarify historical pending edits and recover from temporary gateway failures.",
+      "Retain verified OAuth name/avatar when directory fields are omitted; requires matching server and fresh login."
+    ],
+    "zh-CN": [
+      "避免项目资料编辑后重复加载完整导航目录。",
+      "明确历史待确认提示，并自动恢复临时网关故障后的视图读取。",
+      "目录字段缺失时保留已验证飞书姓名头像；需配套服务器更新并重新登录。"
+    ]
+  },
+  "source_paths": [
+    "costflow/app/controllers/cloud_authority.py",
+    "costflow/app/controllers/edit_history.py",
+    "costflow/i18n_strings.py",
+    "costflow/services/cloud.py",
+    "business_api/lark_login.py",
+    "business_api/lark_provider.py"
+  ],
+  "review_sha256": {
+    "README.md": "512a65287691a00e555115838ec35b0e2e7e6f1b12fcd3277e80161c08d4a06c",
+    "README.zh-CN.md": "ed7922c8ed20123161d9e4ee78805a15aca646c023a3f33aa4dc0393ed728467",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
+    "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
+    "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
+    "docs/assets/costflow-architecture-en.svg": "e3f32a306143579e3f0aef804bc22a1fa56c3a81106ae860f0a2dee4713eb857",
+    "docs/assets/costflow-architecture-zh.svg": "9ab738593b74235b40f376fc0daa0fc3a53326e23b9739fb094798e69c54f233"
+  }
+}

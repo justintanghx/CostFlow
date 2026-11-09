@@ -1,5 +1,16 @@
 # CostFlow_X 版本演进
 
+## 2.4.24
+
+- Reuse the verified full Project Info refresh for its navigation directory,
+  avoiding duplicate reads after project profile edits.
+- Distinguish retained historical uncertain edits from the latest edit result;
+  preserve receipt reconciliation and optimistic concurrency protection.
+- Recover uncached views after temporary gateway failures with bounded backoff
+  and low-frequency read-only probes; never replay business edits.
+- Preserve verified OAuth name/avatar when directory fields are omitted. The
+  matching server fix and a fresh Lark login are required for missing profiles.
+
 ## 2.4.23
 
 - Show the verified Lark employee name in the account button and reuse the
