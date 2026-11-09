@@ -297,18 +297,40 @@ def test_policy_compensation_container_roundtrip_and_two_runtime_claims(postgres
     forward = os.environ.get("COSTFLOW_TEST_FORWARD_POLICY_IMAGE", "")
     rollback = os.environ.get("COSTFLOW_TEST_ROLLBACK_POLICY_IMAGE", "")
     assert all(re.fullmatch(r"sha256:[0-9a-f]{64}", image) for image in (forward, rollback))
-    host = os.environ.get("COSTFLOW_TEST_CONTAINER_PG_HOST", "")
-    assert host == "172.17.0.3", "only the verified existing local shadow container is supported"
+    # Bind the actual owned disposable database, not a historical bridge IP
+    # that Docker may now have assigned to a different container.
+    container_id = os.environ.get("COSTFLOW_TEST_CONTAINER_PG_ID", "")
+    container_name = os.environ.get("COSTFLOW_TEST_CONTAINER_PG_NAME", "")
+    assert re.fullmatch(r"[0-9a-f]{64}", container_id), "exact isolated database container ID required"
+    assert re.fullmatch(r"costflow-profile-(?:gate|delta)-[A-Za-z0-9-]+", container_name)
+    inspected = json.loads(subprocess.check_output([
+        "docker", "inspect", "--format",
+        '{"id":"{{.Id}}","name":"{{.Name}}","running":{{.State.Running}},'
+        '"network":{{json .NetworkSettings.Networks}},"ports":{{json .NetworkSettings.Ports}}}',
+        container_id,
+    ], text=True))
+    assert inspected["id"] == container_id and inspected["name"] == "/" + container_name
+    assert inspected["running"] is True and set(inspected["network"]) == {"bridge"}
+    host = inspected["network"]["bridge"]["IPAddress"]
+    import ipaddress
+
+    assert ipaddress.ip_address(host).is_private
     binding = conninfo_to_dict(postgres_dsn)
     assert binding["dbname"] == "costflow_shadow" and binding["user"] == "costflow_business"
     assert re.fullmatch(r"-c search_path=costflow_lane_a_[0-9a-f]+", binding["options"])
+    assert binding.get("hostaddr", binding.get("host")) == "127.0.0.1"
+    assert inspected["ports"]["5432/tcp"] == [
+        {"HostIp": "127.0.0.1", "HostPort": str(binding["port"])}
+    ]
+    import psycopg
+
+    with psycopg.connect(postgres_dsn) as connection:
+        assert str(connection.execute("select inet_server_addr()").fetchone()[0]) == host
     # The host's loopback hint must not survive inside the Linux consumer.
     container_dsn = make_conninfo(postgres_dsn, host=host, hostaddr=host, port="5432")
     assert conninfo_to_dict(container_dsn)["hostaddr"] == host
     # The retained production images include the already-deployed owner view;
     # initialize that exact existing migration in this disposable schema too.
-    import psycopg
-
     schema = binding["options"].split("=", 1)[1]
     migration = Path(os.environ.get("COSTFLOW_TEST_PROJECT_DIRECTORY_SCHEMA_SQL") or (
         Path(__file__).parent / "fixtures/project_directory_production.sql"
@@ -388,7 +410,7 @@ asyncio.run(main())
             process.stdin.flush()
 
         async def start(image, policy, pins):
-            process = subprocess.Popen(["docker", "run", "--rm", "-i", "--read-only", "--cap-drop", "ALL",
+            process = subprocess.Popen(["docker", "run", "--pull=never", "--rm", "-i", "--read-only", "--cap-drop", "ALL",
                 "--network", "bridge", "--entrypoint", "python", image, "-B", "-I", "-u", "-c", script],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             children.append(process)
@@ -396,9 +418,19 @@ asyncio.run(main())
             assert await line(process, "READY") == policy
             return process
 
-        def pins(kind):
-            path = Path(os.environ["COSTFLOW_TEST_POLICY_OVERLAY_ROOT"]) / kind / "source-pins.json"
-            return {name: value["after"] for name, value in json.loads(path.read_text()).items()}
+        def pins(kind, image):
+            root = Path(os.environ.get("COSTFLOW_TEST_POLICY_OVERLAY_ROOT") or (
+                Path(__file__).parent / "fixtures/retained_policy_images"
+            ))
+            directory = root / kind
+            provenance = json.loads((directory / "provenance.json").read_text())
+            assert provenance["image"] == image
+            values = json.loads((directory / "source-pins.json").read_text())
+            required = {"costflow/project_map.py", "costflow/services/supplier_identity.py",
+                        "business_api/supplier_master.py", "business_api/compute_projection_jobs.py",
+                        "business_api/vendor_supplier_jobs.py"}
+            assert required <= values.keys() and len(values) == provenance["files"]
+            return {name: value["after"] for name, value in values.items()}
 
         try:
             before = await _seed_old_policy(repository, monkeypatch, manual_vendor=manual_vendor)
@@ -408,7 +440,7 @@ asyncio.run(main())
             old_groups = await _policy_group_amounts(repository)
             inputs = ("source_transactions", "cloud_vendor_master", "business_flow_projection_leaf_rows", "cell_state", "split_rows")
             protected = await _business_hashes(repository, inputs)
-            new = await start(forward, "vendor_names.v5", pins("recognition-policy-forward-overlay"))
+            new = await start(forward, "vendor_names.v5", pins("recognition-policy-forward-overlay", forward))
             signal(new, "BOOTSTRAP")
             assert json.loads(await line(new, "BOOTSTRAP")) == [
                 "rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups"]
@@ -428,8 +460,8 @@ asyncio.run(main())
             _policy_runtime(monkeypatch, "vendor_names.v5")
             queued = await _queue_policy_compensation(repository, target)
             new, old = await asyncio.gather(
-                start(forward, "vendor_names.v5", pins("recognition-policy-forward-overlay")),
-                start(rollback, "vendor_names.v2", pins("recognition-policy-rollback-overlay")))
+                start(forward, "vendor_names.v5", pins("recognition-policy-forward-overlay", forward)),
+                start(rollback, "vendor_names.v2", pins("recognition-policy-rollback-overlay", rollback)))
             for process in (new, old):
                 signal(process, "BOOTSTRAP")
             assert await asyncio.gather(line(new, "BOOTSTRAP"), line(old, "BOOTSTRAP")) == ["[]", "[]"]

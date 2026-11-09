@@ -1,0 +1,13 @@
+{
+  "provenance": "Reconstructed from existing immutable Docker image layers; not the original historical overlay manifest",
+  "image": "sha256:ae469dbc8bfcf72c8513ac06b6148bd4dbc7000ba7cd9d4e31f7f1287e7d69ca",
+  "utc": "2026-11-09T15:37:57.481082+00:00",
+  "files": 483,
+  "required_source_hashes": {
+    "costflow/project_map.py": "0bdca306f9a346a4e64bb5931277b00473f5d4da5b36d16f447b2f0770149dc2",
+    "costflow/services/supplier_identity.py": "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f",
+    "business_api/supplier_master.py": "dacf392b1641ac7a1747e7b98391cc3172b67746ed919b78206ac01d53c77a2f",
+    "business_api/compute_projection_jobs.py": "f137922bbf8e45e26ebb585e5915a3a35ad9084bfee03a64433289f9b44af924",
+    "business_api/vendor_supplier_jobs.py": "85eb0c229a9d95cde9ecb506a15958b33659f366dc5ff23c3bb5b97f78207211"
+  }
+}
