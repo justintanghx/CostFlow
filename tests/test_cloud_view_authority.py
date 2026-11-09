@@ -5769,7 +5769,11 @@ def test_supplier_read_with_pending_history_keeps_original_command_and_write_fen
     assert window._v2_dyn_grid.grid_model()._business_read_only == (pending_kind == "history")
     assert (window._v2_data_state_banner.text() == t("status.cloud.pending_write_readonly")) == (pending_kind == "history")
     assert not window._v2_dispatch_authoritative_mutation(command)
-    independent = replace(command, idempotency_key="unsent-independent", client_mutation_id="unsent-independent")
+    same_target = replace(command, idempotency_key="unsent-same-target", client_mutation_id="unsent-same-target")
+    assert not window._v2_dispatch_authoritative_mutation(same_target)
+    independent = replace(command, entity_id="project:02-01-0001:unincurred",
+        payload={**command.payload, "cost_code": "02-01-0001"},
+        idempotency_key="unsent-independent", client_mutation_id="unsent-independent")
     monkeypatch.setattr(window, "_v2_start_next_authoritative_mutation", lambda: None)
     assert window._v2_dispatch_authoritative_mutation(independent) == (pending_kind == "forward")
     window._v2_cloud_mutation_queue = []
@@ -6107,6 +6111,19 @@ def test_real_view_switch_entry_routes_all_modes_without_local_presenter(
     window._v2_flow_group_by_cost_code = False
     scopes = [_Scope("acct", "org", "project", mode.value) for mode in ViewMode]
     runtime = _Runtime({scope.view_key: _envelope(scope) for scope in scopes})
+    business_load = runtime.load_authoritative_snapshot
+
+    def with_directory(requested):
+        if requested.view_key == "project_info" and requested.project_id == "__org__":
+            runtime.scopes.append(requested)
+            catalog = _payload(requested, rows=[_row("project", values={
+                "project_uid": "project", "project_info_project_id": "P1",
+                "project_info_project_name": "Project",
+            })], presentation={"metadata": {"project_ids": ["project"]}})
+            return _Envelope(_Manifest(requested, "directory-r1", _hash(catalog), 7), catalog)
+        return business_load(requested)
+
+    runtime.load_authoritative_snapshot = with_directory
     window._v2_configure_cloud_runtime(
         runtime,
         account_id="acct",
@@ -6164,7 +6181,13 @@ def test_real_view_switch_entry_routes_all_modes_without_local_presenter(
             assert rows[0].raw_cells["marker"] == "cloud"
             assert window._v2_dyn_grid.grid_model()._mode == mode
 
-    assert [scope.view_key for scope in _business_scopes(runtime)] == list(CLOUD_VIEW_KEYS)
+    # The budget picker also loads its verified organization-wide directory.
+    # It must not receive a fixed project-scoped table from the view fixture.
+    loads = [scope for scope in _business_scopes(runtime)
+             if not (scope.view_key == "project_info" and scope.project_id == "__org__")]
+    assert [scope.view_key for scope in loads] == list(CLOUD_VIEW_KEYS)
+    assert window.__dict__.get("_nav_cloud_project_catalog_revision") == "directory-r1"
+    assert "project" in window.__dict__.get("_nav_cloud_project_catalog", {})
 
 
 @pytest.mark.parametrize("root_flow", [False, True], ids=["legacy", "immutable-root"])
