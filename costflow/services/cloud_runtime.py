@@ -1534,6 +1534,11 @@ class HttpCloudRuntime:
         finally:
             self._snapshot_load_local.cycle = previous
 
+    def snapshot_transfer_progress(self, callback):
+        """Observe only this worker's transport; never grant snapshot authority."""
+        observe = getattr(self._adapter, "snapshot_transfer_progress", None)
+        return observe(callback) if callable(observe) else nullcontext()
+
     def close(self) -> None:
         """Interrupt in-flight transport work during final application shutdown."""
 
@@ -3411,6 +3416,7 @@ class HttpxCloudRuntimeAdapter:
         project_facts_schema: str = "project_facts.v2",
         sse_read_timeout_seconds: float = _SSE_HEARTBEAT_SAFE_READ_TIMEOUT_SECONDS,
     ) -> None:
+        self._transfer_local = threading.local()
         self._flow_bundle_enabled = bool(flow_bundle_enabled)
         self._flow_root_enabled = bool(flow_root_enabled)
         self._flow_bucket_rows_enabled = bool(flow_bucket_rows_enabled)
@@ -3491,6 +3497,40 @@ class HttpxCloudRuntimeAdapter:
                 code="session_not_active",
             )
         return ready
+
+    @contextmanager
+    def snapshot_transfer_progress(self, callback):
+        previous = getattr(self._transfer_local, "callback", None)
+        self._transfer_local.callback = callback
+        try:
+            yield
+        finally:
+            self._transfer_local.callback = previous
+
+    def _stream_snapshot_response(self, path, headers, params):
+        from types import SimpleNamespace
+
+        callback = self._transfer_local.callback
+        callback("request", 0, 0)
+        with self._client.stream("GET", self._base_url + path, headers=headers, params=params) as response:
+            raw_total = response.headers.get("Content-Length", "")
+            total = int(raw_total) if str(raw_total).isdecimal() else 0
+            body = bytearray()
+            reported_at = 0.0
+            for chunk in response.iter_bytes(chunk_size=65536):
+                if self._publication_stop.is_set():
+                    raise CloudRuntimeError("snapshot transfer cancelled")
+                body.extend(chunk)
+                now = time.monotonic()
+                if now - reported_at >= 0.1:
+                    # num_bytes_downloaded counts compressed wire bytes, unlike
+                    # iter_bytes. Never compare decoded bytes to Content-Length.
+                    callback("download", response.num_bytes_downloaded, total)
+                    reported_at = now
+            callback("verify", 0, 0)
+            return int(response.status_code), _response_payload(SimpleNamespace(
+                status_code=response.status_code, headers=response.headers,
+                json=lambda: json.loads(body)))
 
     def _request_published_snapshot(self, scope, path, *, params):
         """Wait only for shared transfer preparation, without changing page identity."""
@@ -3850,14 +3890,27 @@ class HttpxCloudRuntimeAdapter:
                         or response.headers.get("Content-Type", "").split(";", 1)[0] != "application/x-costflow-flow-bundle+ndjson"):
                     raise SnapshotVerificationError("FLOW bundle negotiation failed")
 
+                callback = getattr(self._transfer_local, "callback", None)
+                raw_total = response.headers.get("Content-Length", "")
+                total = int(raw_total) if str(raw_total).isdecimal() else 0
+
                 def chunks():
+                    received, reported_at = 0, 0.0
                     for chunk in response.iter_raw():
                         if self._publication_stop.is_set():
                             raise CloudRuntimeError("snapshot transfer cancelled")
+                        received += len(chunk)
+                        now = time.monotonic()
+                        if callable(callback) and now - reported_at >= 0.1:
+                            callback("download", received, total)
+                            reported_at = now
                         yield chunk
 
                 try:
-                    return status, read_flow_bundle(chunks(), expected_row_encoding=expected_encoding)
+                    payload = read_flow_bundle(chunks(), expected_row_encoding=expected_encoding)
+                    if callable(callback):
+                        callback("verify", 0, 0)
+                    return status, payload
                 except FlowBundleError as exc:
                     raise SnapshotVerificationError(str(exc)) from exc
             import httpx
@@ -3905,6 +3958,9 @@ class HttpxCloudRuntimeAdapter:
         try:
             if _stream_flow_bundle:
                 status, payload = self._stream_flow_response(path, headers, params)
+            elif (method.upper() == "GET" and path == "/runtime/snapshots"
+                  and callable(getattr(self._transfer_local, "callback", None))):
+                status, payload = self._stream_snapshot_response(path, headers, params)
             else:
                 response = self._client.request(
                     method, self._base_url + path, headers=headers,

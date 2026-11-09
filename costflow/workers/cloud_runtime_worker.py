@@ -17,6 +17,7 @@ class CloudSnapshotWorker(QThread):
     failed = pyqtSignal(int, object, object)
     prepared = pyqtSignal(int, object, object, object)
     project_preparation = pyqtSignal(int, object, object, object)
+    load_progress = pyqtSignal(int, object, object)
 
     def __init__(
         self,
@@ -116,7 +117,13 @@ class CloudSnapshotWorker(QThread):
                     self.failed.emit(self._generation, self._scope, exc)
             return
         cycle = getattr(self._runtime, "snapshot_load_cycle", nullcontext)
-        with cycle():
+        observe = getattr(self._runtime, "snapshot_transfer_progress", None)
+        def progress(stage, received, total):
+            if not self._cancelled.is_set():
+                self.load_progress.emit(self._generation, self._scope,
+                    {"stage": stage, "received": received, "total": total})
+        with cycle(), (observe(progress) if callable(observe) else nullcontext()):
+            progress("request", 0, 0)
             self._load()
 
     def _load(self) -> None:
@@ -183,6 +190,8 @@ class CloudSnapshotWorker(QThread):
                 _mark_perf("CLOUD-VIEW-FAILED", error=str(exc)[:160])
             return
         if not self._cancelled.is_set():
+            self.load_progress.emit(self._generation, self._scope,
+                {"stage": "prepare", "received": 0, "total": 0})
             try:
                 self._prepare(snapshot)
             except Exception as exc:  # noqa: BLE001 - a failed display must not become a blank success

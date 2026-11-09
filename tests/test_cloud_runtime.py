@@ -4552,3 +4552,38 @@ def test_runtime_factory_preserves_structured_reregistration_failure(tmp_path):
         assert exc_info.value.diagnostics_id == "diag-scope-2"
     finally:
         runtime._adapter.close()
+
+@pytest.mark.parametrize("compressed,total_known", [(False, True), (True, True), (True, False)])
+def test_snapshot_transfer_progress_uses_wire_bytes_without_authorizing_payload(compressed, total_known):
+    import gzip
+
+    import httpx
+
+    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter
+
+    payload = {"payload": {"rows": [{"id": "r1", "text": "x" * 150000}]}}
+    plain = json.dumps(payload).encode()
+    wire = gzip.compress(plain) if compressed else plain
+
+    class Chunks(httpx.SyncByteStream):
+        def __iter__(self):
+            for offset in range(0, len(wire), 73):
+                yield wire[offset:offset + 73]
+
+    headers = {"Content-Encoding": "gzip"} if compressed else {}
+    if total_known:
+        headers["Content-Length"] = str(len(wire))
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, headers=headers, stream=Chunks())))
+    adapter = HttpxCloudRuntimeAdapter(base_url="https://example.invalid", token_provider=lambda: "test",
+        session_id_provider=lambda: "test", session_registrar=lambda: None, client=client)
+    events = []
+    with adapter.snapshot_transfer_progress(lambda *args: events.append(args)):
+        assert adapter._request("GET", "/runtime/snapshots") == payload
+    assert events[0] == ("request", 0, 0)
+    assert events[-1] == ("verify", 0, 0)
+    downloads = [e for e in events if e[0] == "download"]
+    assert downloads and all(0 <= e[1] <= len(wire) for e in downloads)
+    assert all(e[2] == (len(wire) if total_known else 0) for e in downloads)
+    assert getattr(adapter._transfer_local, "callback", None) is None
+    client.close()

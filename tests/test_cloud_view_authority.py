@@ -14782,3 +14782,28 @@ def test_search_replace_uses_cloud_batch_and_waits_for_verified_readback(
     assert len(dialog.matches) == row_count
     assert _wait_until(qapp, lambda: not any(w.isRunning() for w in window._v2_cloud_workers))
     dialog.close()
+
+def test_cloud_snapshot_progress_is_scope_fenced_and_never_grants_freshness():
+    scope = SimpleNamespace(account_id="u", org_id="o", project_id="p", view_key="project_info", project_ids=())
+    calls = []
+    owner = SimpleNamespace(
+        _v2_cloud_authority_state=SimpleNamespace(is_current=lambda s, g: g == 7),
+        _v2_view_mode=ViewMode.PROJECT_INFO,
+        _v2_cloud_loading_scope=scope,
+        _v2_cloud_showing_last_known=True,
+        _v2_cloud_scope_for_mode=lambda mode: scope,
+        _v2_set_data_state_banner=lambda message, **kw: calls.append((message, kw)),
+    )
+    progress = CloudAuthorityMixin._v2_on_snapshot_load_progress
+    progress(owner, 7, scope, {"stage": "download", "received": 50, "total": 100})
+    assert calls[-1][1]["progress_value"] == (50, 100)
+    progress(owner, 7, scope, {"stage": "download", "received": 100, "total": 100})
+    assert calls[-1][1]["progress_value"] == (99, 100)
+    progress(owner, 7, scope, {"stage": "download", "received": 100, "total": 0})
+    assert calls[-1][1]["progress_value"] is None
+    before = len(calls)
+    progress(owner, 6, scope, {"stage": "verify"})
+    progress(owner, 7, SimpleNamespace(project_id="different"), {"stage": "verify"})
+    assert len(calls) == before
+    assert owner._v2_cloud_showing_last_known is True
+    assert owner._v2_cloud_loading_scope is scope

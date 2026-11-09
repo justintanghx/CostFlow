@@ -3920,6 +3920,9 @@ class CloudAuthorityMixin:
             **({"expected_project_root": expected_project_root} if expected_project_root else {}),
             parent=self,
         )
+        load_progress = getattr(worker, "load_progress", None)
+        if load_progress is not None:
+            load_progress.connect(self._v2_on_snapshot_load_progress)
         worker.prepared.connect(self._v2_on_cloud_grid_prepared)
         worker.loaded.connect(self._v2_on_authoritative_view_loaded)
         worker.last_known.connect(self._v2_on_last_known_view_loaded)
@@ -3932,6 +3935,36 @@ class CloudAuthorityMixin:
         self._v2_cloud_snapshot_worker = worker
         worker.start()
         return True
+
+    def _v2_on_snapshot_load_progress(self, generation, scope, result) -> None:
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        mode = getattr(self, "_v2_view_mode", None)
+        if (state is None or not state.is_current(scope, generation) or mode is None
+                or _cloud_scope_identity(scope) != _cloud_scope_identity(self._v2_cloud_scope_for_mode(mode))
+                or self.__dict__.get("_v2_cloud_loading_scope") is None):
+            return
+        from costflow.services.i18n import current_language
+
+        english = current_language().startswith("en")
+        stage = result.get("stage")
+        received, total = max(0, int(result.get("received", 0))), max(0, int(result.get("total", 0)))
+        value = None
+        if stage == "download":
+            if total and received <= total:
+                percent = min(99, received * 100 // total)
+                message = (f"Downloading latest cloud data: {percent}% ({received:,}/{total:,} bytes); verification pending"
+                           if english else f"正在下载最新云端数据：{percent}%（{received:,}/{total:,} 字节），尚待核验")
+                value = (percent, 100)
+            else:
+                message = (f"Downloading latest cloud data: {received:,} bytes received; total unknown"
+                           if english else f"正在下载最新云端数据：已接收 {received:,} 字节，总大小未知")
+        elif stage == "verify":
+            message = "Download received; verifying cloud revision and content" if english else "数据已接收，正在核验云端版本与内容"
+        elif stage == "prepare":
+            message = "Cloud data verified; preparing the current view" if english else "云端数据已核验，正在准备当前视图"
+        else:
+            message = "Requesting latest cloud data; waiting for server response" if english else "正在请求最新云端数据，等待服务器响应"
+        self._v2_set_data_state_banner(message, tone="loading", progress_value=value)
 
     def _v2_on_project_preparation(self, generation, scope, source, result) -> None:
         state = self.__dict__.get("_v2_cloud_authority_state")
