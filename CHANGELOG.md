@@ -1,5 +1,12 @@
 # CostFlow_X 版本演进
 
+## 2.4.26 (candidate)
+
+- Make Lark the primary sign-in entry. Keep the existing native account/password flow under About for administrator emergency access.
+- Hide the native CostFlow password-change action for Lark sessions; preserve it for native sessions.
+- No account deletion, role changes, database migration or incremental-sync implementation is included.
+- Local candidate only. Signing, publication and final release qualification remain separate.
+
 ## 2.4.25 (2026-11-09)
 
 - Keep uncertain forward edits attached to their original targets instead of blocking verified project navigation.
