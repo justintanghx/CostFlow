@@ -327,7 +327,11 @@ def test_policy_compensation_container_roundtrip_and_two_runtime_claims(postgres
     with psycopg.connect(postgres_dsn) as connection:
         assert str(connection.execute("select inet_server_addr()").fetchone()[0]) == host
     # The host's loopback hint must not survive inside the Linux consumer.
-    container_dsn = make_conninfo(postgres_dsn, host=host, hostaddr=host, port="5432")
+    # Host libpq can read a process-only password so fixture failure reports
+    # need not embed it in the DSN. The isolated consumer receives it on stdin.
+    password = os.environ.get("PGPASSWORD") or binding.get("password")
+    container_dsn = make_conninfo(postgres_dsn, host=host, hostaddr=host, port="5432",
+                                  **({"password": password} if password else {}))
     assert conninfo_to_dict(container_dsn)["hostaddr"] == host
     # The retained production images include the already-deployed owner view;
     # initialize that exact existing migration in this disposable schema too.
