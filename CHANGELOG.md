@@ -1,5 +1,15 @@
 # CostFlow_X 版本演进
 
+## 2.4.21
+
+- Restore workbook-wide budget project matching, import scope selection and
+  source-column/total review in one dialog, reusing the existing budget UI.
+- Execute confirmed selections through bounded cloud-import groups; stop if
+  server project, amount-column or source-total evidence differs.
+- Preserve completed groups on later failure. This desktop patch does not
+  include the unfinished source-synchronization changes or a server migration.
+- Candidate only: signed package and publication remain pending.
+
 ## 2.4.20
 
 Integrated source candidate; final product Gate, signed build, installed-client
