@@ -1,0 +1,3 @@
+# Byte-exact historical evidence: hashes must survive Windows checkouts.
+project_directory_production.sql -text
+retained_policy_v2/**/*.snapshot -text
