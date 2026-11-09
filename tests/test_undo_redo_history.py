@@ -216,29 +216,30 @@ def test_override_service_snapshot_restore_roundtrip(loaded_window):
             for r in svc.dao.list_for_project(svc.org_id, pid, include_deleted=False)
         }
 
-    svc.set_leaf(pid, "09-02-0010", "unincurred", "100")
-    svc.set_leaf(pid, "09-02-0020", "unincurred", "200")
+    # Pending overrides are writable on standard L1/L2 rows only.
+    svc.set_leaf(pid, "09-02-0000", "unincurred", "100")
+    svc.set_leaf(pid, "09-03-0000", "unincurred", "200")
     before = svc.export_project(pid)
     assert _active() == {
-        ("09-02-0010", "unincurred"): "100",
-        ("09-02-0020", "unincurred"): "200",
+        ("09-02-0000", "unincurred"): "100",
+        ("09-03-0000", "unincurred"): "200",
     }
 
     # 父级手改只锁定父级；两个后代锁继续保留，供向上计算识别边界。
     svc.set_parent(
-        pid, "09-02-0000", "unincurred", "1000", all_descendants=["09-02-0010", "09-02-0020"]
+        pid, "09-00-0000", "unincurred", "1000", all_descendants=["09-02-0000", "09-03-0000"]
     )
     assert _active() == {
-        ("09-02-0000", "unincurred"): "1000",
-        ("09-02-0010", "unincurred"): "100",
-        ("09-02-0020", "unincurred"): "200",
+        ("09-00-0000", "unincurred"): "1000",
+        ("09-02-0000", "unincurred"): "100",
+        ("09-03-0000", "unincurred"): "200",
     }
 
     # 撤销 = 整体恢复快照: 子级不变，父级这次新建的锁被软删。
     svc.restore_project(pid, before)
     assert _active() == {
-        ("09-02-0010", "unincurred"): "100",
-        ("09-02-0020", "unincurred"): "200",
+        ("09-02-0000", "unincurred"): "100",
+        ("09-03-0000", "unincurred"): "200",
     }
 
 

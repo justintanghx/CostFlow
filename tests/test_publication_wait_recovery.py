@@ -166,9 +166,16 @@ def test_bound_uncached_publication_wait_continues_and_caps_backoff(harness, att
 
 
 @pytest.mark.parametrize("publication", ["none", "scope", "runtime", "state", "generation"])
-def test_uncached_retry_limit_is_not_relaxed_for_unknown_or_mismatched_pending(harness, publication):
-    assert _arm(harness, attempt=3, publication=publication) is None
+def test_unknown_or_mismatched_pending_only_gets_slow_current_scope_probe(harness, publication):
+    timer = _arm(harness, attempt=3, publication=publication)
+    assert timer is not None and timer.interval == 60_000
+    assert timer.single_shot
     assert harness.owner.reads == []
+    timer.fire()
+    assert harness.owner.reads == [(ViewMode.FLOW, False)]
+    assert harness.owner._v2_cloud_snapshot is None
+    timer.fire()
+    assert len(harness.owner.reads) == 1
 
 
 def test_ordinary_uncached_read_still_gets_its_third_attempt(harness):
