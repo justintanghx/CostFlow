@@ -42,6 +42,13 @@ def _tables():
 
 
 class MetricsWidgetSmokeTest(unittest.TestCase):
+    def setUp(self):
+        from costflow.services.i18n import current_language, set_language
+
+        previous = current_language()
+        self.addCleanup(set_language, previous)
+        set_language("zh")
+
     def test_three_tabs_build(self):
         w = MetricsViewWidget()
         w.load(*_tables())

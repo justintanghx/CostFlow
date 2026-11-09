@@ -211,6 +211,13 @@ class GridExportSnapshotTest(unittest.TestCase):
 
 
 class FooterUnitPriceAndExportTest(unittest.TestCase):
+    def setUp(self):
+        from costflow.services.i18n import current_language, set_language
+
+        previous = current_language()
+        self.addCleanup(set_language, previous)
+        set_language("zh")
+
     """条7: 单价列不求和 + 固定合计行也导出。"""
 
     def test_unit_price_column_not_summed(self):
