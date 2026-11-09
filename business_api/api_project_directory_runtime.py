@@ -102,6 +102,11 @@ def install_project_directory_runtime(app, authenticate, *, packet_fetcher=None,
             or schedule.repository is not app.state.repository
             or schedule.pool is not app.state.repository._pool):
         raise RuntimeError("api_project_directory_current_identity_unwired")
+    # Project-only installation must not depend on the vendor factory having run.
+    # Reuse its fresh registered Wiki resolver without relaxing identity checks.
+    from .api_source_nightly_worker import resolve_registered_master
+    if schedule.registered_master_resolver is None:
+        schedule.registered_master_resolver = resolve_registered_master
     if initial_bindings is None:
         initial_bindings = _configured_initial_bindings()
     adapter = ProjectDirectoryWorkerAdapter(

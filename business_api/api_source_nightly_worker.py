@@ -550,6 +550,15 @@ def build_original_master_import_factory(*, user, actor_session_id, scheduled_au
     return factory
 
 
+async def resolve_registered_master(registered):
+    """Resolve the registered source freshly, shared by independent master runtimes."""
+    from costflow.integrations.lark_live_capture import LarkLiveCapture
+    from costflow.integrations.lark_read_transport import LarkReadTransport
+
+    async with LarkReadTransport() as transport:
+        return await LarkLiveCapture(transport).resolve(registered)
+
+
 def build_scheduled_original_master_import_factory(*, app, source_id):
     """Use the current real configurer; create no user, grant, session or role alias."""
     authorizer = app.state.scheduled_original_import_authorizer
@@ -560,13 +569,6 @@ def build_scheduled_original_master_import_factory(*, app, source_id):
             or not callable(schedule.current_actor_resolver)
             or getattr(authorizer, "__func__", None) is not ApiSourceNightlySchedule.require_backend_import_authorization):
         raise ValueError("api_original_file_import_unwired")
-    async def resolve_registered_master(registered):
-        from costflow.integrations.lark_live_capture import LarkLiveCapture
-        from costflow.integrations.lark_read_transport import LarkReadTransport
-
-        async with LarkReadTransport() as transport:
-            return await LarkLiveCapture(transport).resolve(registered)
-
     # This app-owned dependency performs a fresh registered Wiki resolution for
     # every durable request check, including the final write and cold recovery.
     schedule.registered_master_resolver = resolve_registered_master
