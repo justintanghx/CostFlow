@@ -91,6 +91,19 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
         entry["presentation_hash"] = canonical_content_hash(presentation)
         presentations[entry["presentation_hash"]] = presentation
     merged = dict(prior) if prepared.project_ids or prepared.copy_forward else {}
+    # A scoped tombstone has no new financial values. Retire only its current
+    # publication pointer, never the immutable financial/audit history. The
+    # caller holds the same dependency guard used to validate preparation.
+    omitted = sorted(set(prepared.project_ids) - set(prepared.values_by_project))
+    if omitted:
+        await cur.execute("select project_id from cloud_project_master where org_id=%s "
+                          "and project_id=any(%s::text[]) and coalesce(is_deleted,0)<>0",
+                          (org_id, omitted))
+        retired = {row["project_id"] for row in await cur.fetchall()}
+        if retired != set(omitted):
+            raise RuntimeError("scoped financial publication omitted an active or unknown project")
+        for project_id in retired:
+            merged.pop(project_id, None)
     for project_id, computed in prepared.values_by_project.items():
         previous = prior.get(project_id)
         same = previous is not None and _business_values(previous["values"]) == _business_values(computed)
