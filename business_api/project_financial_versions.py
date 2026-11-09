@@ -167,7 +167,7 @@ def _business_values(values):
     return {key: value for key, value in _financial_body(values).items() if key != "financial_output_revision"}
 
 
-_SUMMARY_DISPLAY_FIELDS = ("summary_pending_cost_note", "summary_project_type", "summary_cost_owner")
+_SUMMARY_DISPLAY_FIELDS = ("summary_pending_cost_note", "summary_project_type", "summary_cost_owner", "summary_show_in_cost_summary")
 
 
 _NOTE_FIELDS = frozenset({"pending_remark", "pending_remark_override_value", "pending_remark_override_revision"})

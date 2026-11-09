@@ -38,6 +38,11 @@ class RuntimeSnapshotCache:
         self._manifest_bytes = 0
         self._manifests: OrderedDict[tuple, tuple[MaterializedSnapshot, int]] = OrderedDict()
 
+    def peek(self, key: tuple) -> MaterializedSnapshot | None:
+        """Read an already retained exact identity without bypassing cache bounds."""
+        entry = self._entries.get(key)
+        return entry[0] if entry is not None else None
+
     async def get_manifest_or_load(
         self,
         key: tuple,

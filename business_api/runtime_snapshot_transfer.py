@@ -761,3 +761,43 @@ def flow_bundle_response(payload):
             "Vary": "Accept-Encoding, X-CostFlow-Flow-Bundle, X-CostFlow-Flow-Row-Encoding", "Cache-Control": "private, no-store",
         },
     )
+
+
+async def published_profile_delta(cache, *, identity, snapshot, base_hash):
+    """Reuse the bounded snapshot cache; eviction safely falls back to full transfer."""
+    from costflow.services.cloud_runtime import canonical_snapshot_content_hash
+    from costflow.services.profile_snapshot_delta import build_profile_delta
+
+    payload, digest, revision, generated_at = snapshot
+    if PAYLOAD_GZIP_KEY in payload:
+        # Project grids are small; never decompress an unbounded FLOW payload.
+        with gzip.GzipFile(fileobj=io.BytesIO(payload[PAYLOAD_GZIP_KEY])) as stream:
+            decoded = stream.read(8 * 1024 * 1024 + 1)
+        if len(decoded) > 8 * 1024 * 1024:
+            return None
+        body = json.loads(decoded)
+        if "preferences" in payload:
+            body["preferences"] = payload["preferences"]
+    else:
+        body = payload
+    if body.get("complete") is not True or body.get("state") not in {"ready", "verified_empty"}:
+        return None
+    if canonical_snapshot_content_hash(body) != digest:
+        raise ReadModelUnavailable("profile publication content differs from its bound hash")
+    base = cache.peek(("profile-delta", identity, base_hash))
+
+    async def retain():
+        return body, digest, revision, generated_at
+
+    await cache.get_or_load(("profile-delta", identity, digest), retain)
+    if base is None:
+        return None
+    delta = build_profile_delta(base[0], body, base_hash=base_hash, target_hash=digest)
+    if delta is None:
+        return None
+    # Never replace a cheaper complete response with a larger patch.
+    def encode(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+    if len(encode(delta)) >= len(encode(body)):
+        return None
+    return delta

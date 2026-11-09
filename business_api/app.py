@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import os
-
 import asyncio
+import os
 import re
 import time
 import uuid
@@ -162,7 +161,12 @@ from .runtime_snapshots import (
     normalize_runtime_preferences,
 )
 from .secure_file_import_router import create_secure_file_import_router
-from .secure_file_imports import ImportAuthorizationError, ImportConflictError, ImportRequest, SecureImportService
+from .secure_file_imports import (
+    ImportAuthorizationError,
+    ImportConflictError,
+    ImportRequest,
+    SecureImportService,
+)
 from .security import LoginLockoutStore
 from .sessions import NoopSessionChecker, PostgresSessionChecker, SessionChecker, SessionCheckError
 from .source_data_read import PostgresSourceDataProvider, create_source_data_router
@@ -2003,6 +2007,7 @@ def create_app(
         cursor: str = "",
         limit: int = Query(default=1000, ge=1, le=1000),
         complete_flow: bool = False,
+        profile_delta_base: str | None = Query(default=None, max_length=64),
         source_keys: list[str] = Query(default_factory=list),
         project_ids: list[str] = Query(default_factory=list),
         user: UserContext = Depends(_require_user),
@@ -2114,6 +2119,18 @@ def create_app(
             authoritative_footer=authoritative_footer,
             payload=None if encoded else payload,
         )
+        if profile_delta_base is not None and view_key in {"project_info", "cost_summary"} and not cursor:
+            from .runtime_snapshot_transfer import published_profile_delta
+
+            identity = (user.org_id, user.user_id, user.role, tuple(sorted(user.project_ids)),
+                        view_key, scope, tuple(sorted(project_ids)), tuple(sorted(source_keys)),
+                        limit, presentation_contract_version)
+            delta = await published_profile_delta(app.state.runtime_snapshot_cache,
+                identity=identity, snapshot=(payload, content_hash, revision, generated_at),
+                base_hash=profile_delta_base)
+            if delta is not None:
+                return JSONResponse({**envelope.model_dump(mode="json", exclude={"payload"}),
+                    "payload_delta": delta}, headers={"Cache-Control": "private, no-store"})
         if encoded:
             return published_snapshot_response(envelope, payload, accept_encoding=request.headers.get("accept-encoding", ""))
         return envelope

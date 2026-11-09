@@ -56,6 +56,7 @@ def test_note_preparation_refreshes_text_without_recalculating_amounts(monkeypat
     values = prepared.values_by_project["project-a"]
     assert values["summary_project_type"] == "SFH"
     assert values["summary_cost_owner"] == "Owner"
+    assert values["summary_show_in_cost_summary"] is True
     assert values["summary_pending_cost_note"] == "new project note"
     assert values["financial_by_cost_code"][0]["pending_remark"] == "new subject note"
     assert values["financial_by_cost_code"][0]["pending_remark_override_revision"] == 3

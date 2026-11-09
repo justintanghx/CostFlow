@@ -298,3 +298,78 @@ def test_note_and_amount_batch_uses_financial_path_and_updates_client(postgres_d
             provider.close()
             await repository._pool.close()
     _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["086_production_occ"], indirect=True)
+@pytest.mark.parametrize("view", ["project_info", "cost_summary"])
+def test_profile_delta_two_normal_clients_after_real_publication(postgres_dsn, view):
+    from costflow.services.profile_snapshot_delta import apply_profile_delta
+
+    class EditorAuth:
+        async def user_from_bearer(self, token):
+            return UserContext(user_id=token, role="editor", project_ids=["project-1"])
+
+    async def scenario():
+        repository, provider, app, headers = await _start(postgres_dsn)
+        # Current source-owner read contract has no retained DDL in the migration
+        # fixture. An explicitly empty synthetic mapping exercises this scenario
+        # only; it is not a production migration or an owner/RLS acceptance test.
+        import os
+
+        import psycopg
+        from psycopg import sql
+        async with repository._pool.connection() as conn:
+            schema = (await (await conn.execute("select current_schema() as name")).fetchone())["name"]
+        with psycopg.connect(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"]) as admin:
+            relation = sql.Identifier(schema, "business_project_source_owners")
+            admin.execute(sql.SQL("create table {}(org_id text not null, project_id text not null, "
+                                  "resolved_project_id text not null)").format(relation))
+            admin.execute(sql.SQL("grant select on {} to costflow_business").format(relation))
+        # Keep extra independent rows so a single-row patch is actually cheaper.
+        async with repository._pool.connection() as conn:
+            await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                               "select 'local','delta-peer-'||i,'Peer '||i from generate_series(1,12) i")
+            await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                               "select org_id,project_id,'yes' from cloud_project_master "
+                               "on conflict(org_id,project_id) do update set show_in_cost_summary='yes'")
+            async with conn.cursor() as cur:
+                await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex,
+                    "project_ids": ["project-1", *[f"delta-peer-{i}" for i in range(1,13)]]})
+        from business_api.change_events import PostgresChangeEventStore
+        app.state.auth_backend = EditorAuth()
+        app.state.change_event_store = PostgresChangeEventStore(postgres_dsn, connection_pool=repository._pool)
+        # Same ordinary identity, separate session/cache baselines as on two PCs.
+        left = {**headers, "X-CostFlow-Actor-Session-Id": "delta-left"}
+        right = {**headers, "X-CostFlow-Actor-Session-Id": "delta-right"}
+        async def read(client, hdr, base):
+            response = await client.get("/runtime/snapshots", headers=hdr,
+                params={"view_key": view, "scope_key": "__org__", "profile_delta_base": base})
+            assert response.status_code == 200, response.text
+            return response.json()
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                bases = [await read(client, hdr, "bootstrap") for hdr in (left, right)]
+                for base in bases:
+                    assert "payload" in base and base["payload"]["state"] == "ready"
+                await _submit(client, left, _command("project_profile", "project-1", "project_type", "SFH"))
+                await _run_jobs(repository)
+                for hdr, base in zip((left, right), bases, strict=True):
+                    updated = await read(client, hdr, base["content_hash"])
+                    if "payload_delta" not in updated:
+                        print("delta fallback", view, [(old.get("row_key"), new.get("row_key"),
+                            {k: (old.get("values", {}).get(k), v) for k,v in new.get("values", {}).items()
+                             if old.get("values", {}).get(k) != v})
+                            for old,new in zip(base["payload"]["rows"],updated["payload"]["rows"], strict=False)])
+                    assert "payload_delta" in updated, (view, updated.keys(), [
+                        {"row": new.get("row_key"), "changes": {k: (old.get("values", {}).get(k), v)
+                         for k, v in new.get("values", {}).items() if old.get("values", {}).get(k) != v}}
+                        for old, new in zip(base["payload"]["rows"], updated.get("payload", {}).get("rows", []), strict=False)])
+                    merged = apply_profile_delta(base["payload"], updated["payload_delta"],
+                        base_hash=base["content_hash"], target_hash=updated["content_hash"])
+                    full = await read(client, hdr, "bootstrap")
+                    assert merged == full["payload"]
+                    assert any("SFH" in row["values"].values() for row in merged["rows"])
+        finally:
+            provider.close()
+            await repository._pool.close()
+    _run_async(scenario())
