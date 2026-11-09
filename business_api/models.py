@@ -58,6 +58,7 @@ class UserContext(BaseModel):
     user_id: str
     role: str = "editor"
     display_name: str = ""
+    avatar_url: str = ""
     org_id: str = "local"
     project_ids: list[str] = Field(default_factory=list)
     force_password_change: bool = False

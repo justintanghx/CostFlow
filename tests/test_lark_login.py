@@ -1074,3 +1074,32 @@ def test_existing_presence_is_touched_by_heartbeat_but_never_revived_after_revoc
         h.now += 181
         assert client.get("/auth/me", headers=headers(receipt)).status_code == 401
         assert next(iter(h.store.sessions.values()))["last_seen_at"] < h.now
+
+
+def test_directory_profile_reuses_existing_employee_request():
+    from business_api.lark_provider import LarkIdentity
+
+    h = Harness()
+    original = h.handle
+
+    def with_avatar(request):
+        response = original(request)
+        if '/contact/v3/users/' in request.url.path:
+            data = response.json()
+            data['data']['user']['avatar'] = {'avatar_72': 'https://image.larksuitecdn.com/employee'}
+            return httpx.Response(200, json=data)
+        return response
+
+    async def run():
+        await h.provider.close()
+        client = httpx.AsyncClient(transport=httpx.MockTransport(with_avatar))
+        provider = LarkProvider(h.settings, client=client)
+        try:
+            employee = await provider.employee(LarkIdentity('company-tenant', 'app-test', 'employee-open-id'))
+            assert employee.display_name == 'Employee'
+            assert employee.avatar_url.endswith('/employee')
+            assert len(h.calls) == 2
+        finally:
+            await client.aclose()
+
+    asyncio.run(run())
