@@ -49,9 +49,12 @@ PREVIOUS_VERSION = "2.4.5"
 
 @pytest.fixture(scope="module", autouse=True)
 def _release_controller_matches_fixture_contract():
-    assert CLIENT_RELEASE_VERSION == "2.4.20", (
-        "desktop manual-import candidate must match the 2.4.20 release fixture"
+    # Desktop releases advance independently of this frozen server controller.
+    # Bind the desktop identity to its reviewed release manifest, not an old hotfix.
+    manifest = json.loads(
+        (ROOT / "docs" / "releases" / f"{CLIENT_RELEASE_VERSION}.json").read_text(encoding="utf-8")
     )
+    assert manifest["version"] == CLIENT_RELEASE_VERSION
     assert deploy.release_226_tail.RELEASE_VERSION == RELEASE_VERSION, (
         "server release controller must match the deployed server contract"
     )

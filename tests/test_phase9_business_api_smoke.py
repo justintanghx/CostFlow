@@ -203,7 +203,10 @@ def _formal_report(*, ready: bool = True) -> mod.SmokeReport:
 
 
 def test_default_smoke_client_version_is_separate_from_frozen_server_release() -> None:
-    assert __version__ == "2.4.20"
+    manifest = json.loads(
+        (ROOT / "docs" / "releases" / f"{__version__}.json").read_text(encoding="utf-8")
+    )
+    assert manifest["version"] == __version__
     assert RELEASE_VERSION == "2.4.6"
     assert PREVIOUS_VERSION == "2.4.5"
     assert mod.DEFAULT_CLIENT_VERSION == __version__
