@@ -6,13 +6,14 @@ import math
 import time
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QPixmap
+from PyQt6.QtGui import QColor, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
     QFrame,
+    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -314,10 +315,10 @@ class CloudLoginDialog(QDialog):
 # 输入框、绿色主按钮 + 绿色点缀。左白右深 → 与右侧深色看板形成对比(owner 要的「对比感」)。
 _GATE_QSS = """
 #Gate { background: #FFFFFF; border-radius: 20px; border: 1px solid #EAECF0; }
-#Brand { font-size: 17px; font-weight: 600; color: #1C2430; }
+#Brand { font-size: 17px; font-weight: 700; color: #1C2430; }
 #ModeLink { border: none; background: transparent; color: #8A93A3; font-size: 13px; padding: 4px 6px; }
 #ModeLink:hover { color: #1C2430; }
-#Heading { font-size: 26px; font-weight: 600; color: #1C2430; }
+#Heading { font-size: 26px; font-weight: 700; color: #1C2430; }
 #Subtitle { font-size: 14px; color: #667085; }
 #SecondaryLink { background: transparent; border: none; color: #667085; font-size: 12px; padding: 5px 8px; }
 #SecondaryLink:hover { color: #107C41; background: #F2F8F4; border-radius: 6px; }
@@ -327,7 +328,7 @@ _GATE_QSS = """
 #PillEdit { background: transparent; border: none; font-size: 14px; color: #1C2430; }
 #Forgot { border: none; background: transparent; color: #107C41; font-size: 12px; }
 #Forgot:hover { color: #0C5F32; }
-#Primary { background: #16A34A; color: #FFFFFF; border: none; border-radius: 10px; font-size: 15px; font-weight: 600; }
+#Primary { background: #16A34A; color: #FFFFFF; border: none; border-radius: 10px; font-size: 15px; font-weight: 700; }
 #Primary:hover { background: #15924A; }
 #Primary:pressed { background: #0E7C3A; }
 #Primary:disabled { background: #CFE6D8; color: #FFFFFF; }
@@ -619,9 +620,15 @@ class LoginForm(QWidget):
         self._lark_pending_dialog_type = LarkPermissionsPendingDialog
 
         v = page.layout()
+        v.setContentsMargins(8, 4, 8, 16)
         self.btn_lark = QPushButton(_ui_t("login.lark.submit"), page)
         self.btn_lark.setObjectName("Primary")
         self.btn_lark.setFixedHeight(48)
+        button_shadow = QGraphicsDropShadowEffect(self.btn_lark)
+        button_shadow.setBlurRadius(20)
+        button_shadow.setColor(QColor(16, 124, 65, 65))
+        button_shadow.setOffset(0, 5)
+        self.btn_lark.setGraphicsEffect(button_shadow)
         self.btn_lark.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_lark.setDefault(True)
         try:
