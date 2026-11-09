@@ -112,10 +112,27 @@ class NavigationMixin:
                 sub = " · ".join(
                     t(f"dlg.user_mgmt.role.{str(role)}", str(role)) for role in roles
                 )
-        try:
-            sb.set_user(name, sub)
-        except Exception:
-            pass
+        sb.set_user(name, sub)
+        from PyQt6.QtGui import QIcon
+
+        from costflow.views.shell.user_avatar import UserAvatar
+
+        def publish(pixmap):
+            sb.set_avatar(pixmap)
+            button = getattr(self, "_v2_account_btn", None)
+            if button is not None:
+                button.setIcon(QIcon(pixmap))
+
+        loader = getattr(self, "_nav_user_avatar", None)
+        if loader is None:
+            loader = self._nav_user_avatar = UserAvatar(self, publish)
+        loader.set_user(str(getattr(sess, "user_id", "") or ""),
+                        str(getattr(sess, "avatar_url", "") or ""))
+        button = getattr(self, "_v2_account_btn", None)
+        if button is not None:
+            button.setText(name)
+            button.setToolTip(name + " / " + sub)
+            button.setAccessibleName(name)
 
     # ---- 侧边栏信号 -------------------------------------------------------
     def _nav_on_primary(self, view_mode: str) -> None:

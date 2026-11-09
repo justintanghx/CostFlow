@@ -218,13 +218,15 @@ def build_top_bar(window) -> QWidget:
     if acct is not None:
         acct.setParent(bar)
         acct.setText("")
-        acct.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        acct.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         acct.setIcon(QIcon(avatar_icon_pixmap(32)))
         acct.setIconSize(QSize(32, 32))
-        acct.setFixedSize(40, 40)
+        acct.setFixedHeight(40)
+        acct.setMinimumWidth(40)
+        acct.setMaximumWidth(180)
         acct.setCursor(Qt.CursorShape.PointingHandCursor)
         acct.setStyleSheet(
-            "QToolButton { border: none; background: transparent; border-radius: 20px; } "
+            "QToolButton { border: none; background: transparent; color: #E7ECF3; border-radius: 20px; } "
             "QToolButton:hover { background: rgba(255,255,255,0.12); } "
             "QToolButton::menu-indicator { width: 0px; image: none; }"
         )
@@ -246,6 +248,10 @@ def build_top_bar(window) -> QWidget:
             if old_menu is not None and old_menu is not menu:
                 old_menu.deleteLater()
         lang.set_label(_lang_toggle_label())
+
+    refresh_user = getattr(window, "_nav_refresh_user", None)
+    if callable(refresh_user):
+        refresh_user()
 
     bar._menu_buttons = menu_buttons  # type: ignore[attr-defined]
     bar._lang_button = lang  # type: ignore[attr-defined]

@@ -260,6 +260,7 @@ class LarkEmployee:
     department_ids: tuple[str, ...]
     display_name: str = ""
     group_editor: bool | None = None
+    avatar_url: str = ""
 
 
 class LarkProvider:
@@ -416,8 +417,11 @@ class LarkProvider:
                 or department["status"].get("is_deleted") is not False
             ):
                 raise lark_error("lark_directory_incomplete", unavailable=True)
+        avatar = user.get("avatar")
+        avatar_url = avatar.get("avatar_72", "") if isinstance(avatar, dict) else ""
         return LarkEmployee(
-            identity, tuple(sorted(set(departments))), str(user.get("name") or ""), group_editor
+            identity, tuple(sorted(set(departments))), str(user.get("name") or ""), group_editor,
+            avatar_url if isinstance(avatar_url, str) else "",
         )
 
     async def _chat_member(self, identity: LarkIdentity, access: str, policy: ChatMemberPolicy) -> bool:

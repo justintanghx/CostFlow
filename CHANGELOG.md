@@ -1,5 +1,15 @@
 # CostFlow_X 版本演进
 
+## 2.4.23
+
+- Show the verified Lark employee name in the account button and reuse the
+  existing directory response for the account/sidebar avatar.
+- Load the optional public avatar asynchronously with bounded size and timeout;
+  clear it on account changes and retain the default icon if unavailable.
+- No new OAuth scopes, credentials, business permissions or migration. The avatar
+  requires the matching server profile fields; older servers retain the fallback.
+- This client does not claim to contain the independent server deletion repair.
+
 ## 2.4.22
 
 - Show actual cloud snapshot transfer byte progress when a response provides its
