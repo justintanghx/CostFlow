@@ -142,6 +142,10 @@ def test_rapid_navigation_rejects_old_catalog_or_project_response(loaded_window,
 
     w = loaded_window
     runtime = configure(w)
+    # Seeded catalog represents a verified directory for this exact session.
+    w._v2_cloud_project_owner_context = (
+        w._v2_cloud_account_id, w._v2_cloud_org_id, w._v2_cloud_transport_epoch,
+    )
     started, release, finished = threading.Event(), threading.Event(), threading.Event()
     read = runtime.load_authoritative_snapshot
     def load(scope):

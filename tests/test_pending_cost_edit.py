@@ -39,8 +39,10 @@ def test_pending_cost_real_editor_dispatches_and_reads_published_value(loaded_wi
     original = support._editable_cost_code_split_envelope(scope)
     payload = copy.deepcopy(original.payload)
     header = payload['rows'][0]
-    header['values'].update(scope_cost_code='01-10-0010', cost_code_description='Materials',
-                            subject_unincurred_dynamic_cost=10, cost_code_level=3)
+    cost_code = '01-10-0000' if is_pending else '01-10-0010'
+    header['values'].update(scope_cost_code=cost_code, cc_code=cost_code, cost_code_description='Materials',
+                            subject_unincurred_dynamic_cost=10, cost_code_level=2 if is_pending else 3)
+    header['cost_code_level'] = header['values']['cost_code_level']
     if is_pending:
         descriptor = _cost_code_header_mutations(header['values'], {'project_ids': ['project']})[field]
         header.update(editable_fields=[field], field_revisions={field: 0}, field_mutations={field: descriptor})
@@ -90,7 +92,7 @@ def test_pending_cost_real_editor_dispatches_and_reads_published_value(loaded_wi
             self.mutations.append(command)
             if is_pending:
                 assert command.entity_type == 'cost_code_override'
-                assert command.entity_id == 'project:01-10-0010:unincurred'
+                assert command.entity_id == f'project:{cost_code}:unincurred'
                 assert command.payload['field_key'] == 'unincurred'
                 assert command.payload['new_value'] == new_value
             else:
@@ -131,7 +133,7 @@ def test_pending_cost_real_editor_dispatches_and_reads_published_value(loaded_wi
                                        authorized_project_ids=('project',), scope_factory=CloudScope)
     window._v2_view_mode = ViewMode.COST_CODE
     assert window._v2_request_authoritative_view()
-    assert support._wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert support._wait_until(qapp, lambda: window._v2_cloud_snapshot is not None), window.lbl_table_hint.text()
     grid = window._v2_dyn_grid
     model = grid.grid_model()
     target_id = 'cost-l3' if is_pending else 'projection-detail-1'

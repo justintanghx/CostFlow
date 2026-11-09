@@ -194,7 +194,7 @@ def test_initial_read_recovery_obeys_current_boundary(loaded_window, qapp, bound
     assert window._v2_cloud_snapshot is None
 
 
-def test_initial_read_recovery_stops_after_three_retries(loaded_window, qapp):
+def test_initial_read_recovery_slows_after_three_retries(loaded_window, qapp):
     window = loaded_window
     _scope, calls = _cold_window(window, qapp, always_fail=True)
     for expected_calls in (2, 3, 4):
@@ -207,11 +207,16 @@ def test_initial_read_recovery_stops_after_three_retries(loaded_window, qapp):
             and bool(window._v2_cloud_publication_error)
         ))
     timer = window._v2_cloud_read_recovery_timer
-    assert timer is None
-    qapp.processEvents()
-    assert len(calls) == 4
+    assert timer is not None and timer.isActive()
+    assert timer.isSingleShot() and timer.interval() == 60_000
+    timer.stop()
+    timer.timeout.emit()
+    assert _wait_until(qapp, lambda: len(calls) == 5
+                       and window.__dict__.get("_v2_cloud_loading_scope") is None
+                       and bool(window._v2_cloud_publication_error))
+    assert window._v2_cloud_read_recovery_timer.interval() == 60_000
     assert window._v2_cloud_snapshot is None
-    assert window._v2_cloud_publication_error
+    assert not window._v2_dispatch_authoritative_mutation(object())
 
 
 @pytest.mark.parametrize("code,status", [
