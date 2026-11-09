@@ -1,0 +1,30 @@
+{
+  "version": "2.4.23",
+  "highlights": {
+    "en": [
+      "Display the verified Lark employee name and optional avatar without adding login permissions.",
+      "Keep account switching and missing-image fallback independent of business access."
+    ],
+    "zh-CN": [
+      "显示飞书企业姓名和头像，不增加登录权限。",
+      "切换账号清除旧头像，头像不可用不影响业务访问。"
+    ]
+  },
+  "source_paths": [
+    "business_api/lark_provider.py",
+    "business_api/lark_login.py",
+    "costflow/views/shell/user_avatar.py",
+    "costflow/views/shell/top_bar.py",
+    "costflow/views/cloud_login_dialog.py",
+    "tests/test_lark_desktop.py"
+  ],
+  "review_sha256": {
+    "README.md": "512a65287691a00e555115838ec35b0e2e7e6f1b12fcd3277e80161c08d4a06c",
+    "README.zh-CN.md": "ed7922c8ed20123161d9e4ee78805a15aca646c023a3f33aa4dc0393ed728467",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
+    "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
+    "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
+    "docs/assets/costflow-architecture-en.svg": "e3f32a306143579e3f0aef804bc22a1fa56c3a81106ae860f0a2dee4713eb857",
+    "docs/assets/costflow-architecture-zh.svg": "9ab738593b74235b40f376fc0daa0fc3a53326e23b9739fb094798e69c54f233"
+  }
+}
