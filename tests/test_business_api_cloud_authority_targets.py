@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import asyncio
 from pathlib import Path
 from typing import Any
@@ -579,10 +580,28 @@ def test_async_database_paths_do_not_open_unbounded_direct_connections() -> None
         "sessions.py",
     )
 
-    offenders = {
-        path: "AsyncConnection.connect"
-        for path in paths
-        if "AsyncConnection.connect" in (ROOT / "business_api" / path).read_text(encoding="utf-8")
-    }
-
+    offenders = {}
+    for path in paths:
+        source = (ROOT / "business_api" / path).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        if path == "import_lifecycle.py":
+            store = next(node for node in tree.body
+                         if isinstance(node, ast.ClassDef) and node.name == "PostgresImportLifecycleStore")
+            guard = next(node for node in store.body
+                         if isinstance(node, ast.AsyncFunctionDef) and node.name == "validation_guard")
+            # This session owns an advisory lock and is closed, never returned
+            # to a pool. Its process-wide admission cap has behavioral tests.
+            direct = [node for node in ast.walk(guard) if isinstance(node, ast.Call)
+                      and ast.unparse(node.func) == "AsyncConnection.connect"]
+            assert len(direct) == 1
+            keywords = {kw.arg: ast.literal_eval(kw.value) for kw in direct[0].keywords
+                        if kw.arg in {"autocommit", "connect_timeout"}}
+            assert keywords == {"autocommit": True, "connect_timeout": 5}
+            guard_source = ast.get_source_segment(source, guard)
+            assert "_VALIDATION_CONNECTION_SLOTS.acquire(blocking=False)" in guard_source
+            assert "_VALIDATION_CONNECTION_SLOTS.release()" in guard_source
+            # Keep the no-direct-connection rule everywhere outside this one guard.
+            source = source.replace(guard_source, "")
+        if "AsyncConnection.connect" in source:
+            offenders[path] = "AsyncConnection.connect"
     assert offenders == {}

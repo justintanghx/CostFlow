@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import AsyncExitStack
 from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -187,3 +189,70 @@ def test_apply_failure_is_not_success() -> None:
             apply=lambda: (_ for _ in ()).throw(RuntimeError("apply failed")),
         )
     assert store.runs[run.run_id].status == "failed"
+
+
+def test_validation_guard_bounds_sessions_across_stores_and_releases_on_exit():
+    class Cursor:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *_args): pass
+        async def execute(self, *_args): pass
+        async def fetchone(self): return {"acquired": True}
+
+    class Connection:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *_args): closed.append(self)
+        def cursor(self): return Cursor()
+
+    opened, closed = [], []
+
+    async def connect(_dsn):
+        conn = Connection()
+        opened.append(conn)
+        return conn
+
+    async def scenario():
+        stores = [import_lifecycle.PostgresImportLifecycleStore("synthetic", connect=connect)
+                  for _ in range(9)]
+        async with AsyncExitStack() as stack:
+            for i, store in enumerate(stores[:8]):
+                cursor = await stack.enter_async_context(store.validation_guard(
+                    run_id=str(i), org_id="org", user_id="user"))
+                assert cursor is not None
+            async with stores[8].validation_guard(run_id="extra", org_id="org", user_id="user") as cursor:
+                assert cursor is None
+            assert len(opened) == 8 and closed == []
+        assert len(closed) == 8
+        async with stores[8].validation_guard(run_id="retry", org_id="org", user_id="user") as cursor:
+            assert cursor is not None
+        assert len(opened) == len(closed) == 9
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_validation_guard_releases_admission_on_connect_failure_or_cancellation(cancel):
+    async def scenario():
+        started = asyncio.Event()
+
+        async def connect(_dsn):
+            started.set()
+            if cancel:
+                await asyncio.Event().wait()
+            raise OSError("synthetic connect failure")
+
+        store = import_lifecycle.PostgresImportLifecycleStore("synthetic", connect=connect)
+
+        async def acquire():
+            async with store.validation_guard(run_id="run", org_id="org", user_id="user"):
+                pytest.fail("failed connection cannot acquire guard")
+
+        for _ in range(10):
+            started.clear()
+            task = asyncio.create_task(acquire())
+            await asyncio.wait_for(started.wait(), 1)
+            if cancel:
+                task.cancel()
+            with pytest.raises(asyncio.CancelledError if cancel else OSError):
+                await task
+
+    asyncio.run(scenario())

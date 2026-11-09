@@ -14,12 +14,15 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date
 from io import BytesIO
+from threading import BoundedSemaphore
 from typing import Any
 from xml.etree import ElementTree
 
 from .postgres_pool import AsyncPostgresPool
 
 DEFAULT_IMPORT_APPLY_LEASE_SECONDS = 300
+# Dedicated advisory-lock sessions must not bypass the process connection budget.
+_VALIDATION_CONNECTION_SLOTS = BoundedSemaphore(8)
 
 STATES = frozenset({"uploaded", "validating", "awaiting_confirmation", "applying", "succeeded", "failed", "cancelled"})
 
@@ -210,20 +213,28 @@ class PostgresImportLifecycleStore:
         from psycopg import AsyncConnection
         from psycopg.rows import dict_row
 
-        conn = (await self._connect(self.dsn) if self._connect is not None else
-                await AsyncConnection.connect(
-                    self.dsn, autocommit=True, row_factory=dict_row,
-                    connect_timeout=5, application_name="costflow-budget-validation",
-                ))
-        async with conn:
-            async with conn.cursor() as cur:
-                key = f"file-preview-validation:{org_id}:{user_id}:{run_id}"
-                await cur.execute(
-                    "/* lifecycle:validation_guard */ "
-                    "select pg_try_advisory_lock(hashtextextended(%s,0)) as acquired", (key,)
-                )
-                owned = bool((await cur.fetchone())["acquired"])
-                yield cur if owned else None
+        if not _VALIDATION_CONNECTION_SLOTS.acquire(blocking=False):
+            # Existing callers return validating and can resume without opening
+            # another session or waiting behind a large import.
+            yield None
+            return
+        try:
+            conn = (await self._connect(self.dsn) if self._connect is not None else
+                    await AsyncConnection.connect(
+                        self.dsn, autocommit=True, row_factory=dict_row,
+                        connect_timeout=5, application_name="costflow-budget-validation",
+                    ))
+            async with conn:
+                async with conn.cursor() as cur:
+                    key = f"file-preview-validation:{org_id}:{user_id}:{run_id}"
+                    await cur.execute(
+                        "/* lifecycle:validation_guard */ "
+                        "select pg_try_advisory_lock(hashtextextended(%s,0)) as acquired", (key,)
+                    )
+                    owned = bool((await cur.fetchone())["acquired"])
+                    yield cur if owned else None
+        finally:
+            _VALIDATION_CONNECTION_SLOTS.release()
 
     @asynccontextmanager
     async def _cursor(self, validation_cursor=None):
