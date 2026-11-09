@@ -11,7 +11,7 @@ import secrets
 import tempfile
 import uuid
 from collections.abc import AsyncIterable, Awaitable, Callable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any, BinaryIO
@@ -31,6 +31,7 @@ from .file_imports import (
 from .import_lifecycle import (
     ImportLifecycleStore,
     PostgresImportLifecycleStore,
+    _scheduled_preview_identity,
     inspect_archive,
 )
 from .models import UserContext
@@ -91,6 +92,7 @@ class ImportRevisionConflictError(ImportConflictError):
     """An input revision changed; a new capture may retry with stable identity."""
 
 
+
 @dataclass(frozen=True)
 class ImportRequest:
     import_type: str
@@ -107,6 +109,9 @@ class ImportRequest:
     snapshot_mode: str = ""
     identity_version: str = ""
     column_mapping: dict | None = None
+    source_binding: dict | None = None
+    scheduled_authorization: dict | None = None
+    project_directory_review: dict | None = None
 
 
 @dataclass
@@ -124,6 +129,9 @@ class ImportRun:
     reconciliation_plan_hash: str = ""
     error: str = ""
     created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+    apply_claim_id: str = ""
+    # Bound only on a transient apply copy, never stored in durable import state.
+    authenticated_user: UserContext | None = field(default=None, repr=False, compare=False)
 
 
 class InMemoryImportRunStore:
@@ -177,6 +185,7 @@ class SecureImportService:
         current_revision: Callable[[ImportRequest], Awaitable[int]] | None = None,
         max_bytes: int = MAX_IMPORT_FILE_BYTES,
         ramp_staging_contract: Mapping[str, Any] | None = None,
+        scheduled_authorizer=None,
     ) -> None:
         self._repository = repository
         self._org_id = str(org_id).strip()
@@ -185,6 +194,7 @@ class SecureImportService:
         self._max_bytes = int(max_bytes)
         self._lifecycle = ImportLifecycleStore()
         self._durable_lifecycle = lifecycle_store
+        self._scheduled_authorizer = scheduled_authorizer
         self._ramp_staging_contract = dict(
             _phase3_ramp_staging_contract_from_environment()
             if ramp_staging_contract is None
@@ -200,11 +210,25 @@ class SecureImportService:
             ],
         ] = {}
 
+    def _parse_staged(self, request, staged):
+        if request.import_type == "project_master" and request.filename.endswith(".json"):
+            if (request.scheduled_authorization is None and request.project_directory_review is None) or request.source_binding is None:
+                raise ImportAuthorizationError("project_json_requires_backend_capture")
+            from .api_project_directory_publication import parse_project_directory_json
+            with open(staged,"rb") as source:
+                return parse_project_directory_json(source.read(),source_binding=request.source_binding)
+        return parse_import_path(
+            import_type=request.import_type, filename=request.filename, upload_path=staged,
+            form_key=request.form_key, snapshot_mode=request.snapshot_mode,
+            identity_version=request.identity_version, import_mode=request.import_mode,
+            **({"column_mapping":request.column_mapping} if request.column_mapping is not None else {}))
+
     async def preview_async_stream(self, *, user: UserContext, request: ImportRequest, stream: AsyncIterable[bytes], apply: Callable[..., Awaitable[dict[str, Any]]]) -> dict[str, Any]:
         await self.authorize(user=user, request=request)
         with tempfile.TemporaryDirectory(prefix="costflow_secure_import_") as tmp_dir:
             staged = os.path.join(tmp_dir, "upload" + os.path.splitext(request.filename)[1])
             file_hash, byte_count = await _stage_async_and_hash(stream, staged, max_bytes=self._max_bytes)
+            _verify_source_binding_file_hash(request, file_hash)
             if self._durable_lifecycle is not None:
                 return await self._preview_durable(
                     user=user,
@@ -215,17 +239,7 @@ class SecureImportService:
                 )
             run = None
             try:
-                parsed = await asyncio.to_thread(
-                    parse_import_path,
-                    import_type=request.import_type,
-                    filename=request.filename,
-                    upload_path=staged,
-                    form_key=request.form_key,
-                    snapshot_mode=request.snapshot_mode,
-                    identity_version=request.identity_version,
-                    import_mode=request.import_mode,
-                    **({"column_mapping": request.column_mapping} if request.column_mapping is not None else {}),
-                )
+                parsed = await asyncio.to_thread(self._parse_staged, request, staged)
                 run = self._runs.start(
                     user_id=user.user_id,
                     request=request,
@@ -277,9 +291,12 @@ class SecureImportService:
                 raise
 
     async def resume_preview(
-        self, *, user: UserContext, request: ImportRequest
+        self, *, user: UserContext, request: ImportRequest, allow_expired_apply: bool = False
     ) -> dict[str, Any]:
         """Recover an owned durable preview without reading its upload again."""
+        if type(allow_expired_apply) is not bool or allow_expired_apply and (
+                request.import_type != "vendor_master" or request.scheduled_authorization is None):
+            raise ImportAuthorizationError("scheduled expired apply recovery is required")
         await self.authorize(user=user, request=request)
         if self._durable_lifecycle is None:
             raise KeyError(request.idempotency_key)
@@ -291,6 +308,8 @@ class SecureImportService:
         )
         if existing is None:
             raise KeyError(request.idempotency_key)
+        if (existing.get("preview_metadata") or {}).get("request",{}).get("project_directory_review") != request.project_directory_review:
+            raise ImportConflictError("idempotency key was already used for different project review decisions")
         status = str(existing.get("status") or "")
         if status == "validating" and request.import_type == "project_budget":
             return await self._resume_budget_validation(user=user, request=request, existing=existing)
@@ -302,8 +321,10 @@ class SecureImportService:
                 "result": dict(existing.get("result") or {}),
                 "error": str(existing.get("error") or ""),
             }
-        if status != "awaiting_confirmation":
+        if status != "awaiting_confirmation" and not (allow_expired_apply and status == "applying"):
             raise ImportConflictError(f"import preview cannot resume from {status}")
+        if allow_expired_apply and _request_from_durable(existing) != request:
+            raise ImportConflictError("owned preview request changed before recovery")
         replacement_token = secrets.token_urlsafe(24)
         resumed = await self._durable_lifecycle.resume_preview(
             org_id=request.org_id,
@@ -311,7 +332,15 @@ class SecureImportService:
             import_type=request.import_type,
             idempotency_key=request.idempotency_key,
             replacement_token=replacement_token,
+            **({"allow_expired_apply": True} if allow_expired_apply else {}),
         )
+        if allow_expired_apply:
+            if resumed.get("status") == "succeeded":
+                return {"run_id": str(resumed["run_id"]), "status": "succeeded",
+                        "result": dict(resumed.get("result") or {})}
+            if not secrets.compare_digest(str(resumed.get("preview_token_hash") or ""),
+                    self._durable_lifecycle._token_hash(replacement_token)):
+                raise ImportConflictError("owned preview has an active apply lease or changed state")
         return {
             "run_id": str(resumed["run_id"]),
             "status": str(resumed["status"]),
@@ -343,10 +372,26 @@ class SecureImportService:
         apply: Callable[..., Awaitable[dict[str, Any]]] | None = None,
         ramp_resolutions: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        resolutions = _validated_ramp_resolutions(ramp_resolutions)
+        if user is not None:
+            if not org_id or user.org_id != org_id:
+                raise ImportAuthorizationError("import org is not authorized")
+            if self._durable_lifecycle is not None:
+                owned = await self._durable_lifecycle.load(
+                    run_id, org_id=org_id, user_id=user.user_id
+                )
+                owned_request = _request_from_durable(owned)
+            else:
+                _parsed, owned_run, _apply, _payload = self._pending[run_id]
+                if owned_run.user_id != user.user_id or owned_run.request.org_id != org_id:
+                    raise KeyError(run_id)
+                owned_request = owned_run.request
+            # Preview permissions are not execution authority: reload the current
+            # decision, including scheduled/source guards, before claiming or replaying.
+            await self.authorize(user=user, request=owned_request)
         if (user is None or not org_id or user.org_id != org_id
                 or org_id != self._org_id):
             raise ImportAuthorizationError("import confirmation requires the current organization owner")
+        resolutions = _validated_ramp_resolutions(ramp_resolutions)
         if resolutions:
             return await self._replace_ramp_resolution_preview(
                 run_id=run_id,
@@ -405,6 +450,7 @@ class SecureImportService:
                         report=preview_report,
                     ),
                     created_at=str(claimed.get("created_at") or ""),
+                    apply_claim_id=claim_id,
                 )
                 result = await _invoke_apply_with_lease(
                     store=self._durable_lifecycle,
@@ -462,7 +508,9 @@ class SecureImportService:
         )
         lifecycle.status = "applying"
         try:
-            result = await _invoke_apply(apply, parsed, run, run.request.idempotency_key, user=user)
+            result = await _invoke_apply(
+                apply, parsed, run, run.request.idempotency_key, user=user
+            )
             result = _attach_phase3_ramp_staging_binding(
                 request=run.request,
                 report=dict(lifecycle.report or {}),
@@ -643,6 +691,32 @@ class SecureImportService:
         return {"run_id": run_id, "status": run.status}
 
     async def authorize(self, *, user: UserContext, request: ImportRequest) -> None:
+        if request.source_binding is not None:
+            from costflow.integrations.lark_api_registry import _identifier, registered_sources
+
+            binding = request.source_binding
+            keys = {"source_id", "registered_sheet_id", "worksheet_title", "registration_hash", "file_hash",
+                    "provider_namespace"}
+            if (not isinstance(binding, dict) or set(binding) != keys
+                    or request.import_type not in {"project_master", "vendor_master"}
+                    or binding["source_id"] != request.import_type
+                    or not isinstance(binding["worksheet_title"], str)
+                    or not binding["worksheet_title"].strip() or len(binding["worksheet_title"]) > 128
+                    or any(not isinstance(binding[key], str) or len(binding[key]) != 64
+                           or any(c not in "0123456789abcdef" for c in binding[key])
+                           for key in ("registration_hash", "file_hash"))):
+                raise ValueError("import_source_binding_invalid")
+            registration = next((row for row in registered_sources()
+                                 if row.source_id == request.import_type), None)
+            if (registration is None or binding["registered_sheet_id"] != registration.sheet_id
+                    or binding["registration_hash"] != registration.registration_hash
+                    or not isinstance(binding["provider_namespace"], list)
+                    or len(binding["provider_namespace"]) != 4
+                    or binding["provider_namespace"][:2] != [registration.tenant, "international"]
+                    or binding["provider_namespace"][3] != registration.sheet_id):
+                raise ValueError("import_source_binding_changed")
+            for part in binding["provider_namespace"]:
+                _identifier(part)
         if request.column_mapping is not None:
             from costflow.services.supplier_import_mapping import validate_supplier_mapping
 
@@ -663,7 +737,19 @@ class SecureImportService:
             snapshot_mode=request.snapshot_mode,
             identity_version=request.identity_version,
         )
-        if not str(user.user_id or "").strip() or not str(request.actor_session_id or "").strip():
+        scheduled = request.scheduled_authorization is not None
+        if scheduled:
+            if (not callable(self._scheduled_authorizer) or self._durable_lifecycle is None
+                    or request.actor_session_id != "" or user.org_id != self._org_id
+                    or not request.source_binding or request.import_type not in {"project_master", "vendor_master"}
+                    or not isinstance(request.scheduled_authorization, dict)
+                    or request.scheduled_authorization.get("protocol") != "source-config-import-v1"
+                    or request.project_ids or request.import_mode != "incremental"
+                    or not _scheduled_preview_identity(asdict(request), user_id=user.user_id,
+                        import_type=request.import_type, org_id=self._org_id,
+                        idempotency_key=request.idempotency_key)):
+                raise ImportAuthorizationError("scheduled_import_authorization_required")
+        elif not str(user.user_id or "").strip() or not str(request.actor_session_id or "").strip():
             raise ImportAuthorizationError("actor and actor_session_id are required before upload")
         if not self._org_id or request.org_id != self._org_id:
             raise ImportAuthorizationError("import org is not authorized")
@@ -683,6 +769,11 @@ class SecureImportService:
         )
         if not decision.allowed:
             raise ImportAuthorizationError(decision.reason)
+        if request.project_directory_review is not None:
+            from .api_project_directory_publication import ApiProjectDirectoryPublication
+            await ApiProjectDirectoryPublication(self._repository).validate_review_origin(user=user,request=request)
+        if scheduled:
+            await self._scheduled_authorizer(request.import_type, user=user, request=request)
         has_existing_run = await self._has_existing_run(
             user_id=user.user_id, request=request
         )
@@ -717,6 +808,10 @@ class SecureImportService:
         with open(staged, "rb") as source:
             payload = source.read()
         request_metadata = asdict(request)
+        # Keep existing human preview metadata unchanged when these optional fields are absent.
+        for key in ("source_binding", "scheduled_authorization", "project_directory_review"):
+            if request_metadata[key] is None:
+                request_metadata.pop(key)
         try:
             reserved = await self._durable_lifecycle.reserve_preview(
                 org_id=request.org_id,
@@ -734,8 +829,12 @@ class SecureImportService:
             if str(exc) == "idempotency key was already used for different preview input":
                 raise ImportConflictError(str(exc)) from exc
             raise
-        if (not reserved.pop("_created", False)
-                and not (request.import_type == "project_budget" and reserved.get("status") == "validating")):
+        if not reserved.pop("_created", False):
+            if (reserved.get("preview_metadata") or {}).get("request",{}).get("project_directory_review") != request.project_directory_review:
+                raise ImportConflictError("idempotency key was already used for different project review decisions")
+            if request.import_type == "project_budget" and reserved.get("status") == "validating":
+                return await self._preview_budget_validation(
+                    user=user, request=request, reserved=reserved, payload=payload, staged=staged)
             status = str(reserved.get("status") or "")
             if status == "succeeded" and reserved["result"] is not None:
                 return {"run_id": reserved["run_id"], "status": status, **dict(reserved["result"])}
@@ -749,7 +848,9 @@ class SecureImportService:
             return await self._preview_budget_validation(
                 user=user, request=request, reserved=reserved, payload=payload, staged=staged)
         return await self._validate_reserved_preview(
-            user=user, request=request, reserved=reserved, payload=payload, staged=staged)
+            user=user, request=request, reserved=reserved, payload=payload, staged=staged,
+            request_metadata=request_metadata)
+
 
     async def _resume_budget_validation(self, *, user, request, existing):
         async with self._durable_lifecycle.validation_guard(
@@ -818,27 +919,39 @@ class SecureImportService:
             raise ImportConflictError("original budget file is required; preview input changed")
 
     async def _validate_reserved_preview(
-        self, *, user, request, reserved, payload, staged, validation_cursor=None,
+        self, *, user, request, reserved, payload, staged, validation_cursor=None, request_metadata=None,
     ):
-        request_metadata = dict((reserved.get("preview_metadata") or {}).get("request") or asdict(request))
+        if request_metadata is None:
+            request_metadata = dict((reserved.get("preview_metadata") or {}).get("request") or asdict(request))
         try:
-            parsed = await asyncio.to_thread(
-                parse_import_path,
-                import_type=request.import_type,
-                filename=request.filename,
-                upload_path=staged,
-                form_key=request.form_key,
-                snapshot_mode=request.snapshot_mode,
-                identity_version=request.identity_version,
-                import_mode=request.import_mode,
-                **({"column_mapping": request.column_mapping} if request.column_mapping is not None else {}),
-            )
+            parsed = await asyncio.to_thread(self._parse_staged, request, staged)
             report = await self._preview_report(
                 request=request,
                 parsed=parsed,
                 payload=payload,
             )
             _ramp_plan_hash_from_report(request=request, report=report)
+            if request.project_directory_review is not None:
+                from .api_project_directory_publication import ApiProjectDirectoryPublication
+                policy=ApiProjectDirectoryPublication(self._repository)
+                async with self._repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        await cur.execute("select project_id,project_name,project_number,raw_json,revision,is_deleted "
+                                          "from cloud_project_master where org_id=%s",(user.org_id,))
+                        masters={row["project_id"]:row for row in await cur.fetchall()}
+                        head=await policy.current_head(cur,user)
+                        accepted,_,pending=await policy._directory_selection(cur,user=user,
+                            payload={"source_version":request.project_directory_review["source_version"]},
+                            rows=policy.candidate_rows(parsed),masters=masters,head=head,
+                            plan={"source_version":request.project_directory_review["source_version"],
+                                  "entries":request.project_directory_review["entries"]})
+                from .api_source_staging import digest
+                selected={digest(row["identity"]) for row in accepted}
+                if not {digest(row["identity"]) for row in request.project_directory_review["entries"]} <= selected:
+                    raise ValueError("api_project_directory_review_unit_unresolved")
+                report["project_directory_review"]={"origin_run_id":request.project_directory_review["origin_run_id"],
+                    "captured_count":len(parsed.rows),"applied_count":len(accepted),"pending_count":len(pending),
+                    "pending_review":pending}
             preview_token = secrets.token_urlsafe(24)
             persisted = await self._durable_lifecycle.complete_reserved_preview(
                 run_id=str(reserved["run_id"]),
@@ -888,7 +1001,10 @@ class SecureImportService:
         if request.import_type == "vendor_master":
             validator = getattr(self._repository, "validate_supplier_import", None)
             if callable(validator):
-                await validator(parsed.rows)
+                if request.source_binding is not None:
+                    await validator(parsed.rows, trusted_master_source=True)
+                else:
+                    await validator(parsed.rows)
         suffix = os.path.splitext(request.filename)[1].casefold()
         if suffix in {".xlsx", ".xlsm", ".zip"}:
             archive_options = {}
@@ -1035,6 +1151,8 @@ class SecureImportService:
         stream: BinaryIO,
         apply: Callable[[ParsedImportFile, ImportRun, str], Awaitable[dict[str, Any]]],
     ) -> dict[str, Any]:
+        if request.scheduled_authorization is not None:
+            raise ImportAuthorizationError("scheduled_import_requires_durable_preview")
         await self.authorize(user=user, request=request)
         with tempfile.TemporaryDirectory(prefix="costflow_secure_import_") as tmp_dir:
             staged = os.path.join(tmp_dir, "upload" + os.path.splitext(request.filename)[1])
@@ -1057,7 +1175,9 @@ class SecureImportService:
                     **({"column_mapping": request.column_mapping} if request.column_mapping is not None else {}),
                 )
                 run.status = "awaiting_confirmation"
-                result = await _invoke_apply(apply, parsed, run, request.idempotency_key, user=user)
+                result = await _invoke_apply(
+                    apply, parsed, run, request.idempotency_key, user=user
+                )
                 run.status = "succeeded"
                 run.result = dict(result)
                 return dict(result)
@@ -1084,6 +1204,8 @@ class SecureImportService:
         stream: AsyncIterable[bytes],
         apply: Callable[[ParsedImportFile, ImportRun, str], Awaitable[dict[str, Any]]],
     ) -> dict[str, Any]:
+        if request.scheduled_authorization is not None:
+            raise ImportAuthorizationError("scheduled_import_requires_durable_preview")
         await self.authorize(user=user, request=request)
         with tempfile.TemporaryDirectory(prefix="costflow_secure_import_") as tmp_dir:
             staged = os.path.join(tmp_dir, "upload" + os.path.splitext(request.filename)[1])
@@ -1108,7 +1230,9 @@ class SecureImportService:
                     **({"column_mapping": request.column_mapping} if request.column_mapping is not None else {}),
                 )
                 run.status = "awaiting_confirmation"
-                result = await _invoke_apply(apply, parsed, run, request.idempotency_key, user=user)
+                result = await _invoke_apply(
+                    apply, parsed, run, request.idempotency_key, user=user
+                )
                 run.status = "succeeded"
                 run.result = dict(result)
                 return dict(result)
@@ -1254,6 +1378,12 @@ def _attach_phase3_ramp_staging_binding(
             "phase3_staging_binding": binding,
         }
     return attached
+
+
+def _verify_source_binding_file_hash(request: ImportRequest, file_hash: str) -> None:
+    if (request.source_binding is not None
+            and not secrets.compare_digest(request.source_binding["file_hash"], file_hash)):
+        raise ValueError("import_source_file_hash_mismatch")
 
 
 def _request_from_durable(row: dict[str, Any]) -> ImportRequest:
@@ -1412,6 +1542,7 @@ def _require_import_owner(user: UserContext, run: ImportRun) -> None:
         raise ImportAuthorizationError("import confirmation owner or organization differs")
 
 
+
 async def _invoke_apply(
     apply: Callable[..., Awaitable[dict[str, Any]]],
     parsed: ParsedImportFile,
@@ -1421,6 +1552,7 @@ async def _invoke_apply(
     user: UserContext,
 ) -> dict[str, Any]:
     _require_import_owner(user, run)
+    run = replace(run, authenticated_user=user)
     parameters = tuple(inspect.signature(apply).parameters.values())
     positional = tuple(parameter for parameter in parameters
                        if parameter.kind in (inspect.Parameter.POSITIONAL_ONLY,
@@ -1452,7 +1584,9 @@ async def _invoke_apply_with_lease(
     idempotency_key: str,
     user: UserContext,
 ) -> dict[str, Any]:
-    apply_task = asyncio.create_task(_invoke_apply(apply, parsed, run, idempotency_key, user=user))
+    apply_task = asyncio.create_task(
+        _invoke_apply(apply, parsed, run, idempotency_key, user=user)
+    )
     heartbeat_task = asyncio.create_task(
         _renew_apply_lease(
             store=store,

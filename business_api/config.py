@@ -34,6 +34,8 @@ class Settings:
     service_name: str = "costflow-business-api"
     supabase_url: str = "http://kong:8000"
     supabase_anon_key: str = ""
+    source_identity_read_url: str = ""
+    source_identity_read_token_file: str = ""
     business_db_dsn: str = ""
     business_read_db_path: str = ""
     internal_email_domain: str = "costflow.local"
@@ -81,6 +83,8 @@ class Settings:
             service_name=_env("BUSINESS_API_SERVICE_NAME", cls.service_name),
             supabase_url=_env("SUPABASE_URL", cls.supabase_url).rstrip("/"),
             supabase_anon_key=_env("SUPABASE_ANON_KEY", cls.supabase_anon_key),
+            source_identity_read_url=_env("BUSINESS_API_SOURCE_IDENTITY_READ_URL", cls.source_identity_read_url),
+            source_identity_read_token_file=_env("BUSINESS_API_SOURCE_IDENTITY_READ_TOKEN_FILE", cls.source_identity_read_token_file),
             business_db_dsn=_env("BUSINESS_DB_DSN", cls.business_db_dsn),
             business_read_db_path=_env("BUSINESS_READ_DB_PATH", cls.business_read_db_path),
             internal_email_domain=_env("INTERNAL_EMAIL_DOMAIN", cls.internal_email_domain),

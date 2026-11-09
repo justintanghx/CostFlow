@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import asyncio
 import re
 import time
@@ -1366,11 +1368,37 @@ def create_app(
             source_kind="file_import", source_key=import_request.import_type
         )
 
+    app.state.scheduled_original_import_authorizer = None
+    if os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1":
+        from .api_source_nightly_schedule import ApiSourceNightlySchedule
+        from .postgres_repository import PostgresBusinessRepository
+        if (not isinstance(app.state.repository, PostgresBusinessRepository)
+                or app.state.import_lifecycle_store is None):
+            raise RuntimeError("backend_source_import_binding_required")
+        current_actor_resolver = getattr(app.state.auth_backend, "current_user_by_id", None)
+        if (not callable(current_actor_resolver)
+                or getattr(app.state.auth_backend, "current_identity_reader_ready", True) is not True):
+            raise RuntimeError("backend_current_identity_unwired")
+
+        async def original_master_current_user(user_id):
+            # The identity provider must reject missing, disabled and banned users.
+            current = await current_actor_resolver(user_id)
+            if not isinstance(current, UserContext) or current.user_id != user_id:
+                return None
+            forced = await app.state.account_security.requires_password_change(
+                user_id=current.user_id, token_flag=current.force_password_change)
+            return current.model_copy(update={"force_password_change": True}) if forced else current
+
+        app.state.scheduled_original_import_authorizer = ApiSourceNightlySchedule(
+            app.state.repository._pool, repository=app.state.repository, impact_graph=graph,
+            current_actor_resolver=original_master_current_user
+        ).require_backend_import_authorization
     app.state.secure_import_service = SecureImportService(
         repository=app.state.repository,
         org_id=ORG_ID,
         lifecycle_store=app.state.import_lifecycle_store,
         current_revision=secure_import_revision,
+        scheduled_authorizer=app.state.scheduled_original_import_authorizer,
     )
     if isinstance(app.state.read_model_provider, PostgresReadModelProvider):
         app.state.source_data_provider = PostgresSourceDataProvider.from_read_model_provider(
@@ -3630,6 +3658,10 @@ def create_app(
                 detail={"code": "report_snapshot_not_found", "message": str(exc)},
             ) from exc
         return response
+
+    if os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1":
+        from .api_project_directory_runtime import install_project_directory_runtime
+        install_project_directory_runtime(app, _require_user)
 
     return app
 
