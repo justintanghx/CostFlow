@@ -31,6 +31,7 @@ from business_api.secure_file_imports import (
     ImportAuthorizationError,
     ImportConflictError,
     ImportRequest,
+    ImportRun,
     SecureImportService,
     _invoke_apply_with_lease,
     _parsed_fingerprint,
@@ -71,7 +72,8 @@ def test_apply_lease_heartbeat_retries_transient_connection_error() -> None:
             claim_id="claim-1",
             apply=apply,
             parsed=object(),
-            run=object(),
+            run=ImportRun(run_id="run-1", user_id="user-1", request=_request(), parser_version="test"),
+            user=UserContext(user_id="user-1", org_id="org-1", role="editor"),
             idempotency_key="import-1",
         )
         return result, store.renew_calls
@@ -108,7 +110,8 @@ def test_apply_lease_heartbeat_does_not_retry_lost_authority() -> None:
                 claim_id="claim-1",
                 apply=apply,
                 parsed=object(),
-                run=object(),
+                run=ImportRun(run_id="run-1", user_id="user-1", request=_request(), parser_version="test"),
+                user=UserContext(user_id="user-1", org_id="org-1", role="editor"),
                 idempotency_key="import-1",
             )
         return store.renew_calls
@@ -642,6 +645,15 @@ def test_durable_ramp_confirm_revalidates_payload_and_parsed_binding(
         def __init__(self) -> None:
             self.failed = []
 
+        async def load(self, run_id, *, org_id, user_id):
+            assert (run_id, org_id, user_id) == ("run-tampered", "org-1", "u1")
+            return claimed
+
+        async def find_idempotent_preview(self, **kwargs):
+            assert kwargs["org_id"] == "org-1"
+            assert kwargs["user_id"] == "u1"
+            return claimed
+
         async def claim_confirmation(self, **_kwargs):
             return claimed
 
@@ -667,7 +679,7 @@ def test_durable_ramp_confirm_revalidates_payload_and_parsed_binding(
                 run_id="run-tampered",
                 token="token",
                 base_revision=0,
-                user=UserContext(user_id="u1"),
+                user=UserContext(user_id="u1", org_id="org-1", role="editor"),
                 org_id="org-1",
                 apply=apply,
             )
@@ -712,7 +724,7 @@ async def _ramp_confirm_returns_bound_plan_and_authoritative_readback(
         ),
     )
     repository = InMemoryBusinessRepository()
-    user = UserContext(user_id="u1", role="editor")
+    user = UserContext(user_id="u1", org_id="org-1", role="editor")
     service = SecureImportService(repository=repository, org_id="org-1")
     request = ImportRequest(
         import_type="source_ramp",
@@ -734,7 +746,24 @@ async def _ramp_confirm_returns_bound_plan_and_authoritative_readback(
         apply=_source_apply(repository, user),
     )
     plan_hash = preview["report"]["identity_reconciliation"]["reconciliation_plan_hash"]
+    # Confirmation must still reject missing, foreign-org and foreign-owner identities.
+    for invalid_user, expected in (
+        (None, ImportAuthorizationError),
+        (UserContext(user_id="u1", org_id="other-org", role="editor"), ImportAuthorizationError),
+        (UserContext(user_id="other-user", org_id="org-1", role="editor"), KeyError),
+    ):
+        with pytest.raises(expected):
+            await service.confirm(
+                user=invalid_user,
+                org_id="org-1",
+                run_id=preview["run_id"],
+                token=preview["preview_token"],
+                base_revision=0,
+            )
+    assert not repository.source_imports
     result = await service.confirm(
+        user=user,
+        org_id="org-1",
         run_id=preview["run_id"],
         token=preview["preview_token"],
         base_revision=0,
@@ -864,7 +893,7 @@ async def _ambiguous_ramp_resolution_returns_a_second_bound_preview_before_apply
         source_meta=SourceMetaRecord(source_key="ramp"),
     )
     repository.revisions["source_rows:ramp"] = 7
-    user = UserContext(user_id="u1", role="editor")
+    user = UserContext(user_id="u1", org_id="org-1", role="editor")
     service = SecureImportService(repository=repository, org_id="org-1")
     request = ImportRequest(
         import_type="source_ramp",
@@ -945,6 +974,8 @@ async def _ambiguous_ramp_resolution_returns_a_second_bound_preview_before_apply
         match="requires a new confirmable preview",
     ):
         await service.confirm(
+            user=user,
+            org_id="org-1",
             run_id=preview["run_id"],
             token=preview["preview_token"],
             base_revision=7,
@@ -953,6 +984,8 @@ async def _ambiguous_ramp_resolution_returns_a_second_bound_preview_before_apply
     assert repository.revisions["source_rows:ramp"] == 7
 
     resolved_preview = await service.confirm(
+        user=user,
+        org_id="org-1",
         run_id=preview["run_id"],
         token=preview["preview_token"],
         base_revision=7,
@@ -986,6 +1019,8 @@ async def _ambiguous_ramp_resolution_returns_a_second_bound_preview_before_apply
     ]
 
     result = await service.confirm(
+        user=user,
+        org_id="org-1",
         run_id=preview["run_id"],
         token=resolved_preview["preview_token"],
         base_revision=7,
@@ -1079,7 +1114,7 @@ async def _csv_snapshot_preview_reports_identity_reconciliation(monkeypatch) -> 
 async def _golden_parse_apply_and_idempotency() -> None:
     repository = InMemoryBusinessRepository()
     service = SecureImportService(repository=repository, org_id="org-1")
-    user = UserContext(user_id="u1", role="editor")
+    user = UserContext(user_id="u1", org_id="org-1", role="editor")
 
     payload = _speed_upload()
     apply = _source_apply(repository, user)
@@ -1150,7 +1185,7 @@ async def _all_import_types_normal_and_duplicate(monkeypatch, import_type: str) 
         ),
     )
     service = SecureImportService(repository=InMemoryBusinessRepository(), org_id="org-1")
-    user = UserContext(user_id="u1", role="editor")
+    user = UserContext(user_id="u1", org_id="org-1", role="editor")
     applied: list[str] = []
 
     async def apply(parsed, run):
