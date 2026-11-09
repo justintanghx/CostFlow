@@ -1353,6 +1353,11 @@ class CloudClient:
             self._save_setting(CONFIG_KEYS["password_enc"], "")
         return CloudPasswordChangeError(code, diagnostics_id=diagnostics_id)
 
+    @property
+    def is_lark_session(self) -> bool:
+        """Whether the active business identity uses Lark rather than a local password."""
+        return self._business_access_token.startswith("cf_lark_")
+
     def change_password(
         self,
         current_password: str,

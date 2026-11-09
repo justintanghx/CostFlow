@@ -415,6 +415,10 @@ class MainWindow(
             for act, text in static_actions:
                 if act is not None:
                     act.setText(text)
+            client = getattr(self, "_costflow_cloud", None)
+            password_action = getattr(self, "_v2_change_password_action", None)
+            if password_action is not None:
+                password_action.setVisible(not bool(getattr(client, "is_lark_session", False)))
         except Exception:
             pass
         # 用户管理 / 在线用户 只给管理员看(local 兜底也是 super_admin)。
@@ -1349,6 +1353,8 @@ class MainWindow(
         client = getattr(self, "_costflow_cloud", None)
         if client is None or not client.is_logged_in:
             QMessageBox.information(self, _ui_t("dlg.account.change_password.title"), _ui_t("ui.chrome.please_log_in_before_changing_your_password"))
+            return
+        if bool(getattr(client, "is_lark_session", False)):
             return
         from costflow.views.account_dialogs import ChangePasswordDialog
 

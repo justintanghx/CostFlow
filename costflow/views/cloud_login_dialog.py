@@ -452,6 +452,10 @@ class LoginForm(QWidget):
         self.stack = QStackedWidget(self)
         self.stack.addWidget(self._build_signin_page())
         outer.addWidget(self.stack)
+        self.btn_about = QPushButton(_ui_t("about.title"), self)
+        self.btn_about.setAutoDefault(False)
+        self.btn_about.clicked.connect(self._show_login_about)
+        outer.addWidget(self.btn_about)
 
         self.lbl_login_progress = QLabel(_ui_t("login.progress.authenticating"), self)
         self.lbl_login_progress.setObjectName("Hint")
@@ -476,6 +480,7 @@ class LoginForm(QWidget):
         self._update_login_availability()
 
         self._prefill_remembered()
+        self.btn_lark.setFocus()
 
     def _toggle_language(self):
         from costflow.services.i18n import current_language
@@ -495,7 +500,10 @@ class LoginForm(QWidget):
                 (self.lbl_login_progress, "login.progress.authenticating"),
                 (self.chk_remember, "login.remember_username"), (self.chk_remember_pw, "login.remember_password"),
                 (self.btn_forgot, "login.forgot_password"), (self.btn_login, "login.submit"),
-                (self.btn_lark, "login.lark.submit")):
+                (self.btn_lark, "login.lark.submit"),
+                (self.btn_about, "about.title"),
+                (self.btn_native_login, "login.native_entry"),
+                (self.btn_back_lark, "login.back_lark")):
             widget.setText(_ui_t(key))
         self.lbl_version.setText(_ui_t("login.current_version").format(version=installed_application_version()))
         self.edt_username.setPlaceholderText(_ui_t("dlg.account_requests.col_username"))
@@ -503,6 +511,7 @@ class LoginForm(QWidget):
         for button in self.findChildren(QPushButton, "password_visibility"):
             button.setText(_ui_t("login.hide_password" if button.isChecked() else "login.show_password"))
         self.update_panel.retranslate()
+        self._refresh_login_about()
         if getattr(self, "_login_failure_reason", ""):
             if self._login_failure_reason == "client_version_unsupported":
                 self._error(_ui_t("login.update.server_required"))
@@ -552,6 +561,12 @@ class LoginForm(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(12)
 
+        self.native_login_panel = QWidget(page)
+        native_layout = QVBoxLayout(self.native_login_panel)
+        native_layout.setContentsMargins(0, 0, 0, 0)
+        native_layout.setSpacing(12)
+        v = native_layout
+
         pill_u, self.edt_username = self._pill("👤", _ui_t("dlg.account_requests.col_username"))
         v.addWidget(pill_u)
         pill_p, self.edt_password = self._pill("🔒", _ui_t("login.password.placeholder"), password=True)
@@ -582,7 +597,7 @@ class LoginForm(QWidget):
         self.btn_login = QPushButton(_ui_t("login.submit"), page)
         self.btn_login.setObjectName("Primary")
         self.btn_login.setFixedHeight(46)
-        self.btn_login.setDefault(True)
+        self.btn_login.setDefault(False)
         self.btn_login.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_login.clicked.connect(self._on_login)
         v.addWidget(self.btn_login)
@@ -591,7 +606,11 @@ class LoginForm(QWidget):
 
         self._lark_pending_dialog_type = LarkPermissionsPendingDialog
 
+        v = page.layout()
         self.btn_lark = QPushButton(_ui_t("login.lark.submit"), page)
+        self.btn_lark.setObjectName("Primary")
+        self.btn_lark.setFixedHeight(46)
+        self.btn_lark.setDefault(True)
         try:
             lark_enabled = self._client._setting("cloud.lark_login_enabled") in (None, "1")
         except (AttributeError, TypeError):
@@ -608,7 +627,54 @@ class LoginForm(QWidget):
         self.btn_offline.clicked.connect(self._on_offline)
         self.btn_offline.setVisible(False)
         v.addWidget(self.btn_offline, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.about_page = QWidget(self)
+        about_layout = QVBoxLayout(self.about_page)
+        self.lbl_about = QLabel(self.about_page)
+        self.lbl_about.setWordWrap(True)
+        about_layout.addWidget(self.lbl_about)
+        self.btn_native_login = QPushButton(_ui_t("login.native_entry"), self.about_page)
+        self.btn_native_login.setAutoDefault(False)
+        self.btn_native_login.clicked.connect(self._show_native_login)
+        about_layout.addWidget(self.btn_native_login)
+        about_layout.addWidget(self.native_login_panel)
+        self.native_login_panel.hide()
+        self.btn_back_lark = QPushButton(_ui_t("login.back_lark"), self.about_page)
+        self.btn_back_lark.setAutoDefault(False)
+        self.btn_back_lark.clicked.connect(self._show_lark_page)
+        about_layout.addWidget(self.btn_back_lark)
+        self._refresh_login_about()
         return page
+
+    def _refresh_login_about(self) -> None:
+        from costflow.about_content import APP_NAME, CREATOR
+        from costflow.views.login_update_panel import installed_application_version
+
+        self.lbl_about.setText(f"{APP_NAME}\n{installed_application_version()}\n{CREATOR}")
+
+    def _show_login_about(self) -> None:
+        if self._login_busy:
+            return
+        if self.stack.indexOf(self.about_page) < 0:
+            self.stack.addWidget(self.about_page)
+        self.stack.setCurrentWidget(self.about_page)
+        self.btn_lark.setDefault(False)
+        self.btn_login.setDefault(self.native_login_panel.isVisible())
+
+    def _show_native_login(self) -> None:
+        self.native_login_panel.show()
+        self.btn_login.setDefault(True)
+        self.edt_username.setFocus()
+        self.adjustSize()
+
+    def _show_lark_page(self) -> None:
+        if self._login_busy:
+            return
+        self.native_login_panel.hide()
+        self.stack.setCurrentIndex(0)
+        self.btn_login.setDefault(False)
+        self.btn_lark.setDefault(True)
+        self.btn_lark.setFocus()
+        self.adjustSize()
 
     def _forgot_stub(self) -> None:
         QMessageBox.information(self, _ui_t("ui.chrome.forgot_password"), _ui_t("ui.chrome.please_contact_your_administrator_to_reset_your_password"))

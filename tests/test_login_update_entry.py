@@ -192,3 +192,50 @@ def test_login_starts_update_check_and_exposes_update_before_authentication(qapp
         assert dialog.form.update_panel.btn_update.isEnabled()
     finally:
         dialog.close()
+
+
+def test_lark_primary_and_password_only_inside_about(qapp):
+    from costflow.views.shell.login_window import LoginWindow
+
+    client = _login_client()
+    client._setting = lambda _key: None
+    dialog = LoginWindow(client)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        form = dialog.form
+        assert form.btn_lark.isVisible()
+        assert not form.edt_username.isVisible()
+        assert not form.edt_password.isVisible()
+        form.btn_about.click()
+        assert not form.edt_password.isVisible()
+        form.btn_native_login.click()
+        assert form.edt_username.isVisible() and form.edt_password.isVisible()
+        form._set_login_busy(True)
+        form.btn_back_lark.click()
+        assert form.stack.currentWidget() is form.about_page
+        form._set_login_busy(False)
+        form.btn_back_lark.click()
+        assert form.btn_lark.isVisible() and not form.edt_password.isVisible()
+        form.btn_about.click()
+        assert not form.edt_password.isVisible()
+    finally:
+        dialog.close()
+
+
+def test_lark_session_password_menu_hidden_but_native_retained(qapp):
+    from types import SimpleNamespace
+
+    from PyQt6.QtGui import QAction
+
+    from costflow.app.main_window import MainWindow
+
+    action = QAction(None)
+    window = SimpleNamespace(_costflow_cloud=SimpleNamespace(is_lark_session=True),
+                             _v2_change_password_action=action,
+                             _v2_is_admin_user=lambda: False)
+    MainWindow._v2_refresh_account_menu(window)
+    assert not action.isVisible()
+    window._costflow_cloud.is_lark_session = False
+    MainWindow._v2_refresh_account_menu(window)
+    assert action.isVisible()

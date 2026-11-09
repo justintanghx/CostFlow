@@ -490,6 +490,8 @@ COMMON: dict[str, dict[str, str]] = {
         "en": "Switch UI language (Chinese / English)",
     },
     # 「软件信息」对话框: 标题 + 关闭按钮(正文中英内容在 costflow.about_content)。
+    "login.native_entry": {"zh": "管理员账号密码登录", "en": "Administrator password login"},
+    "login.back_lark": {"zh": "返回飞书登录", "en": "Back to Lark login"},
     "about.title": {"zh": "软件信息", "en": "About"},
     "about.close": {"zh": "关闭", "en": "Close"},
 }
