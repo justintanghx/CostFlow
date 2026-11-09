@@ -348,7 +348,7 @@ def test_financial_contract_reads_one_revision_bound_definition_from_real_postgr
         assert cost_summary["projection_revision"] == f"cost_summary:{output_revision}"
         assert cost_summary["content_hash"] == snapshot_hash
         assert len(cost_summary["rows"]) == 1
-        assert cost_summary["rows"][0]["values"] == values
+        assert cost_summary["rows"][0]["values"] == {**values, "summary_project_number": ""}
         client_values = client_snapshot["rows"][0]["values"]
         assert {key: client_values[key] for key in values} == values
         assert client_snapshot["projection_revision"] == f"cost_summary:{output_revision}"

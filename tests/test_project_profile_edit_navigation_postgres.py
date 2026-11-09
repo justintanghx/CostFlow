@@ -118,7 +118,7 @@ def test_profile_grid_edits_survive_navigation(loaded_window, qapp, postgres_dsn
         for field, value in changes:
             prefix = "summary_" if mode == ViewMode.COST_SUMMARY else "project_info_"
             model = w._v2_dyn_grid.grid_model()
-            row = next(i for i, r in enumerate(model.rows()) if r.raw_cells.get(prefix + "project_id") == "project-1")
+            row = next(i for i, r in enumerate(model.rows()) if r.raw_cells.get("project_uid" if mode == ViewMode.PROJECT_INFO else "summary_project_id") == "project-1")
             col = next(i for i, c in enumerate(model.columns()) if c.key == prefix + field)
             assert _wait_until(qapp, lambda model=model, row=row, col=col:
                               bool(model.flags(model.index(row, col)) & Qt.ItemFlag.ItemIsEditable)), (field, w.lbl_table_hint.text())
@@ -172,7 +172,7 @@ def test_profile_grid_edits_survive_navigation(loaded_window, qapp, postgres_dsn
             def displayed_value(field=field, value=value):
                 rows = w._v2_dyn_grid.grid_model().rows()
                 return next(((r.raw_cells if field == "area_type" or isinstance(value, int) else r.cells)["project_info_" + field] for r in rows
-                             if r.raw_cells.get("project_info_project_id") == "project-1"), None)
+                             if r.raw_cells.get("project_uid") == "project-1"), None)
             assert _wait_until(qapp, lambda value=value: displayed_value() == value), (field, w.lbl_table_hint.text())
             other = independent.revalidate_authoritative_snapshot(scope)
             other_row = next(r for r in other.payload["rows"] if r["entity_id"] == "project-1")
