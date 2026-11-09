@@ -3379,6 +3379,10 @@ class MainWindow(
                 if row.row_id == row_id:
                     values = dict(row.raw_cells or {})
                     values.update(row.cells or {})
+                    # The visible project-number column reuses this key. Context
+                    # actions must retain the authoritative project identity.
+                    if "summary_project_id" in (row.raw_cells or {}):
+                        values["summary_project_id"] = row.raw_cells["summary_project_id"]
                     return values
         except Exception:
             return {}

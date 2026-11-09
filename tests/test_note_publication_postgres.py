@@ -311,20 +311,6 @@ def test_profile_delta_two_normal_clients_after_real_publication(postgres_dsn, v
 
     async def scenario():
         repository, provider, app, headers = await _start(postgres_dsn)
-        # Current source-owner read contract has no retained DDL in the migration
-        # fixture. An explicitly empty synthetic mapping exercises this scenario
-        # only; it is not a production migration or an owner/RLS acceptance test.
-        import os
-
-        import psycopg
-        from psycopg import sql
-        async with repository._pool.connection() as conn:
-            schema = (await (await conn.execute("select current_schema() as name")).fetchone())["name"]
-        with psycopg.connect(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"]) as admin:
-            relation = sql.Identifier(schema, "business_project_source_owners")
-            admin.execute(sql.SQL("create table {}(org_id text not null, project_id text not null, "
-                                  "resolved_project_id text not null)").format(relation))
-            admin.execute(sql.SQL("grant select on {} to costflow_business").format(relation))
         # Keep extra independent rows so a single-row patch is actually cheaper.
         async with repository._pool.connection() as conn:
             await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "

@@ -417,6 +417,14 @@ async def lock_flow_content_edit_baseline(cur, read, *, expected_root, dependenc
         selected = read.scope.project_ids or ((read.scope.scope_key,) if read.scope.scope_key != "__org__" else ())
         dependencies = {row["scope_key"]: row["revision"] for row in read.inputs["dependencies"]}
         versions = dict(guard.versions)
+        # Acquiring this guard materializes absent read-only dependency keys at
+        # revision zero. Account only for its covered zero-version keys; a
+        # competing increment or an unheld key must still fail the input fence.
+        for key in set(guard.scope.keys) - set(guard.scope.write_keys):
+            kind, _, project = key.partition(":")
+            if (kind in {"project", "comparison"} and (not selected or project in selected)
+                    and key not in dependencies and versions.get(key) == 0):
+                dependencies[key] = 0
         for key in guard.scope.write_keys:
             kind, _, project = key.partition(":")
             if kind not in {"project", "comparison"} or selected and project not in selected:

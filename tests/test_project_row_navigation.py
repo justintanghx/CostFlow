@@ -6,9 +6,10 @@ from costflow.app.controllers.navigation import NavigationMixin
 from costflow.app.main_window import MainWindow
 
 
+@pytest.mark.parametrize("display_number", ["", "105"] )
 @pytest.mark.parametrize("cold_catalog", [False, True])
 @pytest.mark.parametrize("collapsed", [False, True])
-def test_project_double_click_commits_view_and_secondary_selection(loaded_window, qapp, cold_catalog, collapsed):
+def test_project_double_click_commits_view_and_secondary_selection(loaded_window, qapp, cold_catalog, collapsed, display_number):
     from costflow.views.grid_columns import GridRow, ViewMode
     from tests.test_cloud_view_authority import (
         _Envelope,
@@ -41,8 +42,8 @@ def test_project_double_click_commits_view_and_secondary_selection(loaded_window
     window._v2_sidebar.set_collapsed(collapsed)
     grid = window._v2_dyn_grid
     grid.set_rows([GridRow(row_id="P1", record_id=1, level=0,
-        cells={"summary_project_name": "Project One"},
-        raw_cells={"project_id": "P1", "summary_project_name": "Project One"})])
+        cells={"summary_project_name": "Project One", "summary_project_id": display_number},
+        raw_cells={"summary_project_id": "P1", "summary_project_name": "Project One"})])
     window._v2_on_row_double_clicked("P1", "summary_project_name", grid=grid)
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
     assert window._v2_view_mode == ViewMode.COST_CODE
