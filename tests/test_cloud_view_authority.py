@@ -14783,12 +14783,19 @@ def test_search_replace_uses_cloud_batch_and_waits_for_verified_readback(
             assert len(dialog.matches) == row_count
             dialog.txt_replace.setText("Another explicit edit")
             dialog.replace_all()
-            assert _wait_until(qapp, lambda: runtime.attempts == 2 and not dialog._replacement_pending)
+            # The batch overlaps the unresolved profile targets. A fresh key
+            # cannot bypass their shared OCC row, even though the grid is usable.
+            assert _wait_until(qapp, lambda: not dialog._replacement_pending)
+            assert runtime.attempts == 1
+            assert runtime.owner == "Owner"
             assert history.store.read(("org", "acct")) == original
-            assert len(history.store.read_all(("org", "acct"))) == 2
+            assert history.store.read_all(("org", "acct")) == (original,)
+            blocked_message = dialog.status_label.text()
+            assert blocked_message == t(window._v2_cloud_last_mutation_error["message_key"])
+            assert blocked_message != t("search.replace.results_refreshed")
             window._v2_notify_mutation_dialog(first, "completed")
             assert not dialog._replacement_committed
-            assert dialog.status_label.text() == t("search.replace.unconfirmed")
+            assert dialog.status_label.text() == blocked_message
         assert _wait_until(qapp, lambda: not any(w.isRunning() for w in window._v2_cloud_workers))
         dialog.close()
         return
