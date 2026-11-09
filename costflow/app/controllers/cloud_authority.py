@@ -2259,6 +2259,21 @@ class CloudAuthorityMixin:
         self.__dict__.pop("_v2_pending_metrics_scope", None)
         return generation
 
+    def _v2_profile_event_needs_catalog_read(self, scope) -> bool:
+        # The full Project Info load installs this exact directory after normal
+        # scope/hash/epoch validation. Do not race it with a second full read.
+        # Keep the independent reader for other scopes and waiting consumers.
+        return not (
+            getattr(self, "_v2_view_mode", None) == ViewMode.PROJECT_INFO
+            and str(getattr(scope, "view_key", "")) == ViewMode.PROJECT_INFO.value
+            and str(getattr(scope, "project_id", "")) == "__org__"
+            and not tuple(getattr(scope, "project_ids", ()) or ())
+            and self.__dict__.get("_v2_navigation_catalog_request") is None
+            and not any(self.__dict__.get(key) for key in (
+                "_v2_pending_summary_filter_dialog", "_v2_pending_metrics_scope",
+                "_nav_pending_project_navigation", "_nav_pending_authoritative_cascade"))
+        )
+
     def _v2_request_navigation_project_catalog(self, *, force: bool = False) -> bool:
         """Load the project directory without replacing the visible project/view."""
 
@@ -5809,7 +5824,9 @@ class CloudAuthorityMixin:
             # Keep the existing directory usable while a complete Project Info
             # revision is loaded.  Successful validation replaces it atomically;
             # a failed refresh must not make the current project disappear.
-            self._v2_request_navigation_project_catalog(force=True)
+            if (str(getattr(event, "entity_type", "") or "") != "project_profile"
+                    or self._v2_profile_event_needs_catalog_read(scope)):
+                self._v2_request_navigation_project_catalog(force=True)
         if str(getattr(event, "entity_type", "") or "") == "user_column_pref":
             view_key = str(getattr(event, "entity_id", "") or "").strip()
             if view_key == str(getattr(scope, "view_key", "") or ""):

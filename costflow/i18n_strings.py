@@ -4432,6 +4432,7 @@ APP_CHROME: dict[str, dict[str, str]] = {
     "drafts.failed": {"zh": "已拒绝，未保存", "en": "Rejected; not saved"},
     "drafts.uncertain": {"zh": "结果未确认", "en": "Outcome uncertain"},
     "drafts.review": {"zh": "需核对云端结果", "en": "Review cloud outcome"},
+    "undo_history.history_pending": {"zh": "历史编辑仍有待确认记录，不代表当前编辑失败。可在撤销/重做菜单查看原操作。", "en": "An earlier edit is still unconfirmed; this does not mean the current edit failed. Review the original operation in Undo/Redo."},
     "undo_history.resolve_pending": {"zh": "上一次编辑结果待确认，请在撤销/重做菜单中重试原操作。", "en": "The previous edit result is not confirmed. Retry it from the Undo/Redo menu."},
     "undo_history.retry_edit": {"zh": "重试上一次编辑", "en": "Retry the previous edit"},
     "undo_history.edit_rejected": {"zh": "此次编辑未保存。记录、权限或输入已不满足提交条件，请刷新后重新编辑。", "en": "This edit was not saved. A record, permission or input prevents submission. Refresh before editing again."},

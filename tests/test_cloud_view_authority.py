@@ -14807,3 +14807,23 @@ def test_cloud_snapshot_progress_is_scope_fenced_and_never_grants_freshness():
     assert len(calls) == before
     assert owner._v2_cloud_showing_last_known is True
     assert owner._v2_cloud_loading_scope is scope
+
+
+@pytest.mark.parametrize("case, expected", [
+    ("full_project_info", False), ("project_scope", True), ("selection", True),
+    ("other_view", True), ("pending_catalog", True), ("pending_navigation", True),
+])
+def test_profile_event_reuses_only_exact_full_project_info_directory(case, expected):
+    scope = SimpleNamespace(view_key="project_info", project_id="__org__", project_ids=())
+    owner = SimpleNamespace(_v2_view_mode=ViewMode.PROJECT_INFO)
+    if case == "project_scope":
+        scope.project_id = "P1"
+    elif case == "selection":
+        scope.project_ids = ("P1",)
+    elif case == "other_view":
+        owner._v2_view_mode = ViewMode.FLOW
+    elif case == "pending_catalog":
+        owner._v2_navigation_catalog_request = (1, (), scope)
+    elif case == "pending_navigation":
+        owner._nav_pending_project_navigation = "P1"
+    assert CloudAuthorityMixin._v2_profile_event_needs_catalog_read(owner, scope) is expected

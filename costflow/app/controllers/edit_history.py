@@ -230,7 +230,7 @@ class PersonalEditHistory(QObject):
                 if self.pending and self._owns_active_forward_edit(self.pending):
                     self.pending = None
                 if self.pending:
-                    self._hint(t("undo_history.resolve_pending"))
+                    self._hint(t("undo_history.history_pending"))
                 if (moving or worker.result.get("confirmed_commands")) and worker.result.get("applied", True):
                     confirmed = worker.result.get("confirmed_commands")
                     if confirmed:
