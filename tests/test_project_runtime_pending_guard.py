@@ -55,6 +55,20 @@ def test_publication_coverage_distinguishes_cost_rebuild_from_foreign_directory_
     assert publication_terminal_coverage(jobs, "B", []) == ["own-directory"]
 
 
+def test_generation_guard_ignores_database_collation_but_preserves_membership(monkeypatch):
+    from business_api import project_runtime_outputs
+
+    rows = [dict(project_id=p, terminal_blocked=False, pending=False,
+                 schema_version=SCHEMA_VERSION, payload={"projection_revision": "1"},
+                 content_hash="a" * 64) for p in ("a-id", "B001")]
+    monkeypatch.setattr(project_runtime_outputs, "_published_rows", lambda *a, **k: rows)
+    result = read_project_generations(None, org_id="local", project_ids=("B001", "a-id"))
+    assert tuple(row[0] for row in result) == ("B001", "a-id")
+    rows[0]["terminal_blocked"] = True
+    with pytest.raises(ReadModelUnavailable, match="failed or cancelled"):
+        read_project_generations(None, org_id="local", project_ids=("B001", "a-id"))
+
+
 def test_org_guard_shares_terminal_coverage_and_preserves_pending_scope(postgres_dsn):
     with psycopg.connect(postgres_dsn, autocommit=True, row_factory=dict_row) as conn:
         conn.execute("set statement_timeout='5s'")

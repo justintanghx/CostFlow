@@ -188,7 +188,10 @@ def read_project_generations(fetchall, *, org_id, project_ids):
     selected = tuple(sorted(set(project_ids)))
     if not selected:
         return ()
-    rows = _published_rows(fetchall, org_id=org_id, project_ids=selected)
+    # PostgreSQL collation may order mixed-case IDs differently from Python.
+    # Compare and emit the same canonical order without weakening membership.
+    rows = sorted(_published_rows(fetchall, org_id=org_id, project_ids=selected),
+                  key=lambda row: row["project_id"])
     if any(row["terminal_blocked"] for row in rows):
         raise ReadModelUnavailable("project changes are awaiting publication; failed or cancelled jobs are unresolved")
     if tuple(row["project_id"] for row in rows) != selected or any(row["schema_version"] != SCHEMA_VERSION for row in rows):
