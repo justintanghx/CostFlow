@@ -167,11 +167,14 @@ def _business_values(values):
     return {key: value for key, value in _financial_body(values).items() if key != "financial_output_revision"}
 
 
+_SUMMARY_DISPLAY_FIELDS = ("summary_pending_cost_note", "summary_project_type", "summary_cost_owner")
+
+
 _NOTE_FIELDS = frozenset({"pending_remark", "pending_remark_override_value", "pending_remark_override_revision"})
 
 
 def _financial_body(values):
-    body = {key: value for key, value in values.items() if key != "summary_pending_cost_note"}
+    body = {key: value for key, value in values.items() if key not in _SUMMARY_DISPLAY_FIELDS}
     if isinstance(body.get("financial_by_cost_code"), list):
         body["financial_by_cost_code"] = [
             {key: value for key, value in fact.items() if key not in _NOTE_FIELDS}
@@ -181,7 +184,7 @@ def _financial_body(values):
 
 def _presentation(values):
     return {
-        "summary": {key: values[key] for key in ("summary_pending_cost_note",) if key in values},
+        "summary": {key: values[key] for key in _SUMMARY_DISPLAY_FIELDS if key in values},
         "cost_codes": {str(index): {key: value for key, value in fact.items() if key in _NOTE_FIELDS}
                        for index, fact in enumerate(values.get("financial_by_cost_code", []))
                        if any(key in fact for key in _NOTE_FIELDS)},

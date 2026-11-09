@@ -139,13 +139,15 @@ def test_hundred_note_api_edits_preserve_financial_versions_and_history(postgres
     _run_async(scenario())
 
 
-@pytest.mark.parametrize("kind", ["flow", "subject", "project"])
+@pytest.mark.parametrize("kind", ["flow", "subject", "project", "project_type", "cost_owner"])
 def test_note_api_worker_client_and_undo_preserve_financial_identity(postgres_dsn, monkeypatch, kind):
     async def scenario():
         import business_api.project_rollup_jobs as rollups
 
         repository, provider, app, headers = await _start(postgres_dsn)
         commands = {
+            "project_type": _command("project_profile", "project-1", "project_type", "Visible note"),
+            "cost_owner": _command("project_profile", "project-1", "cost_owner", "Visible note"),
             "flow": _command("cell_state", "901:remark", "remark", "Visible note", record_id=901, column="remark",
                              operation_scope="flow", affected_row_ids=["published-1-0", "published-1-1"]),
             "subject": _command("cost_code_override", "project-1:01-01-0010:unincurred_remark",
@@ -182,7 +184,8 @@ def test_note_api_worker_client_and_undo_preserve_financial_identity(postgres_ds
                     assert any("Visible note" in row["values"].values() for row in rows)
                     summary = await asyncio.to_thread(provider._project_rollup_snapshot)
                     assert next(row for row in summary["rows"] if row["project_id"] == "project-1")[
-                        "values"]["summary_pending_cost_note"] == "Visible note"
+                        "values"][{"project_type": "summary_project_type", "cost_owner": "summary_cost_owner"}.get(
+                            kind, "summary_pending_cost_note")] == "Visible note"
                 history = (await client.get("/edit-history", headers=headers)).json()
                 undo = await client.post("/edit-history/move", headers=headers, json={"direction": "undo",
                     "target_action_id": history["undo"][0]["action_id"], "expected_revision": history["revision"],

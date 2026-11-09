@@ -34,6 +34,16 @@ Table of contents
 ---
 ## 0.5 AI and contributor onboarding
 
+### Project-profile display-only preparation candidate
+
+Individual `project_type` and `cost_owner` upserts reuse the existing sealed
+financial values and refresh the summary presentation, rather than recalculating
+cost facts. Other profile fields and imports keep full preparation. Existing
+publication fences, revisions, history and readback remain mandatory. This local
+server candidate does not yet add profile delta transport or eliminate the
+client's authoritative snapshot reload; real PostgreSQL and cross-client
+verification are required before deployment.
+
 ### 2.4.20 candidate integration
 
 The 2.4.20 candidate is an integrated source candidate, not a published update.
