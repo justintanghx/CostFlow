@@ -768,6 +768,75 @@ class ApiSourceNightlySchedule:
                      None))
                 return self._run_result(await cur.fetchone())
 
+    async def recollect_unpublished_project(self, origin_run_id, *, user, operator,
+                                            expected_config_revision):
+        """One operator-requested fresh capture; never reset or replay an old import."""
+        if not hasattr(os, 'geteuid') or os.geteuid() != 0:
+            raise ValueError('api_source_server_operator_invalid')
+        if type(expected_config_revision) is not int or expected_config_revision < 1:
+            raise ValueError('api_source_schedule_config_revision_changed')
+        operator = _server_configuration_operator(operator)
+        origin_run_id = self._run_id(origin_run_id)
+        _authorize(user)
+        require_enabled()
+        key = 'recollect:' + origin_run_id
+        run_id = str(uuid.uuid5(uuid.NAMESPACE_URL,
+            'costflow:' + user.org_id + ':project_master:' + key))
+        async with self.pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("set local lock_timeout='100ms'")
+                await cur.execute("select * from business_api_source_schedule_configs "
+                    "where org_id=%s and source_id='project_master' for share", (user.org_id,))
+                config = await cur.fetchone()
+                if (not config or not config['enabled'] or not config['publish_enabled']
+                        or config['config_revision'] != expected_config_revision):
+                    raise ValueError('api_source_schedule_config_revision_changed')
+                if not await _claim_overlap_mutex(cur, user.org_id):
+                    raise ValueError('api_source_recollect_busy')
+                await self._head(cur, user.org_id, 'project_master')
+                await self.require_backend_import_authorization('project_master', user=user, cursor=cur)
+                await cur.execute("select * from business_api_source_schedule_slots "
+                    "where org_id=%s and source_id='project_master' and run_id=%s for update",
+                    (user.org_id, origin_run_id))
+                origin = await cur.fetchone()
+                if (not origin or origin['state'] != 'failed'
+                        or origin['trigger_kind'] != 'nightly'
+                        or not origin['trigger_key'].startswith('nightly:')
+                        or origin['failure_code'] != 'unexpected_failure'
+                        or origin['config_revision'] != expected_config_revision
+                        or origin['publication_receipt'] is not None):
+                    raise ValueError('api_source_recollect_origin_ineligible')
+                # Any import record requires a separate outcome investigation, even failed ones.
+                await cur.execute("select exists(select 1 from file_import_runs where org_id=%s "
+                    "and import_type='project_master' and (idempotency_key=%s or "
+                    "preview_metadata->'request'->'scheduled_authorization'->>'run_id'=%s)) as present",
+                    (user.org_id, original_import_key(user.org_id,user.user_id,'project_master',
+                        origin['slot_date'].isoformat(),expected_config_revision,origin_run_id), origin_run_id))
+                if (await cur.fetchone())['present']:
+                    raise ValueError('api_source_recollect_import_present')
+                await cur.execute("select * from business_api_source_schedule_slots "
+                    "where org_id=%s and source_id='project_master' and run_id=%s for update",
+                    (user.org_id, run_id))
+                prior = await cur.fetchone()
+                request_hash = digest([user.org_id,'project_master',origin_run_id,expected_config_revision])
+                if prior:
+                    if prior['trigger_key'] != key or prior['request_hash'] != request_hash:
+                        raise ValueError('api_source_run_identity_conflict')
+                    return self._run_result(prior)
+                await cur.execute("select exists(select 1 from business_api_source_schedule_slots "
+                    "where org_id=%s and source_id='project_master' "
+                    "and state in ('ready','running','retry_wait')) as present", (user.org_id,))
+                if (await cur.fetchone())['present']:
+                    raise ValueError('api_source_recollect_busy')
+                await cur.execute("insert into business_api_source_schedule_slots "
+                    "(org_id,source_id,run_id,slot_date,config_revision,state,generation,claim_id,lease_until,"
+                    "trigger_key,trigger_kind,request_hash,requested_by,actor_session_id,grant_id,created_at) "
+                    "values(%s,'project_master',%s,%s,%s,'ready',0,%s,clock_timestamp(),"
+                    "%s,'nightly',%s,%s,'',null,clock_timestamp()) returning *",
+                    (user.org_id,run_id,origin['slot_date'],expected_config_revision,str(uuid.uuid4()),
+                     key,request_hash,_server_operator_subject(operator)))
+                return self._run_result(await cur.fetchone())
+
     async def _resume_expired_vendor_import(self, cur, user, config):
         """Recover only a verified expired same-file apply within original retries.
 
@@ -1097,7 +1166,8 @@ async def _server_local_entry(args):
     if not hasattr(os, "geteuid") or os.geteuid() != 0:
         raise ValueError("api_source_server_operator_invalid")
     if (args.source_id not in {"vendor_master", "project_master"}
-            or args.action not in {"configure", "status", "read-master"}
+            or args.action not in {"configure", "status", "read-master", "recollect"}
+            or args.action == "recollect" and args.source_id != "project_master"
             or args.action == "read-master" and args.source_id != "vendor_master"):
         raise ValueError("api_source_server_action_invalid")
     raw = os.environ.get("COSTFLOW_SERVER_OPERATOR_CONTEXT", "")
@@ -1132,6 +1202,11 @@ async def _server_local_entry(args):
                 action=_IMPORT_ACTIONS[args.source_id])
             if not decision.allowed:
                 raise ValueError(ORIGINAL_IMPORT_DENIED)
+            if args.action == "recollect":
+                result = await schedule.recollect_unpublished_project(args.origin_run_id,
+                    user=user, operator=operator, expected_config_revision=args.expected_config_revision)
+                return {"ok":True,"entry":"server_local","source_id":args.source_id,
+                        "origin_run_id":args.origin_run_id,"run":result}
             if args.action == "read-master":
                 owner = await schedule.configured_import_actor(args.source_id)
                 if owner is None or owner.user_id != configured_user_id:
@@ -1186,18 +1261,22 @@ def server_main():
     import asyncio
     import json
     parser = argparse.ArgumentParser(description="Server-local source configuration and readback")
-    parser.add_argument("action", choices=("configure", "status", "read-master"))
+    parser.add_argument("action", choices=("configure", "status", "read-master", "recollect"))
     parser.add_argument("--source-id", choices=("vendor_master", "project_master"), required=True)
     parser.add_argument("--configured-user-id", required=True)
     parser.add_argument("--enabled", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--time-zone", default="Asia/Shanghai")
     parser.add_argument("--local-time", default="02:00:00")
     parser.add_argument("--expected-config-revision", type=int)
+    parser.add_argument("--origin-run-id")
     args = parser.parse_args()
     if args.action == "read-master" and args.source_id != "vendor_master":
         parser.error("read-master requires --source-id vendor_master")
     if args.action == "configure" and args.expected_config_revision is None:
         parser.error("configure requires --expected-config-revision")
+    if args.action == "recollect" and (args.source_id != "project_master"
+            or not args.origin_run_id or args.expected_config_revision is None):
+        parser.error("recollect requires project_master, --origin-run-id and --expected-config-revision")
     try:
         result = asyncio.run(_server_local_entry(args))
     except Exception as error:
@@ -1207,6 +1286,8 @@ def server_main():
             "api_source_schedule_worker_disabled", "api_source_schedule_config_invalid",
             "api_source_schedule_unknown_time_zone", "api_source_master_readback_invalid",
             "api_source_server_cleanup_unverified",
+            "api_source_recollect_busy", "api_source_recollect_origin_ineligible",
+            "api_source_recollect_import_present", "api_source_run_identity_conflict",
             "account_inactive", "password_change_required", "backend_current_identity_unavailable",
             "backend_current_identity_reader_unauthorized", "backend_current_identity_unwired"}
         code = getattr(error, "code", None)
