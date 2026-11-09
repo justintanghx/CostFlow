@@ -101,6 +101,12 @@ class _Cursor:
         self.fingerprint_capability_pending = sql == authority_jobs.SOURCE_FINGERPRINT_BINDING_CAPABILITY_SQL
 
     async def fetchone(self) -> dict[str, Any] | None:
+        if self.calls and self.calls[-1][0].startswith("insert into business_mutations") and "returning audit_id" in self.calls[-1][0]:
+            return {"audit_id": self.calls[-1][1][0]}
+        if self.calls and self.calls[-1][1] == ("costflow-dependency:local:gate",):
+            return {"acquired": True}
+        if self.calls and self.calls[-1][0].startswith("select exists(select 1 from business_compute_jobs job "):
+            return {"foundational_job_active": False}
         if getattr(self, "fingerprint_capability_pending", False):
             self.fingerprint_capability_pending = False
             # These historical source fixtures omit the optional input-binding
@@ -115,6 +121,12 @@ class _Cursor:
         return self.fetchones.pop(0) if self.fetchones else None
 
     async def fetchall(self) -> list[dict[str, Any]]:
+        if self.calls and self.calls[-1][0].startswith("select 'project' as kind,count(*)"):
+            return []  # Stable empty candidate-directory fingerprint in these unit fixtures.
+        if self.calls and "/* empty_flow_candidates */" in self.calls[-1][0]:
+            # These fixtures have no deliberately deleted final leaves.
+            # The new coverage-proof query must not consume project/source rows.
+            return []
         return self.fetchalls.pop(0) if self.fetchalls else []
 
     async def executemany(self, sql: str, params_seq) -> None:
@@ -889,7 +901,7 @@ def test_projection_worker_bootstrap_enqueues_missing_required_outputs_once() ->
 
     queued = asyncio.run(ensure_required_projection_bootstrap_jobs(cursor))
 
-    assert queued == ("recalculate_contract_rollups",)
+    assert queued == ("recalculate_contract_rollups", "recalculate_project_rollups")
     sql = "\n".join(call[0].lower() for call in cursor.calls)
     assert "pg_advisory_xact_lock" in sql
     assert "business_source_snapshot_manifests" in sql
@@ -913,7 +925,7 @@ def test_projection_worker_bootstrap_enqueues_missing_required_outputs_once() ->
     assert "where project_ids='[]'::jsonb" in sql
     assert "insert into business_mutations" in sql
     assert "insert into business_compute_jobs" in sql
-    assert sum("insert into business_compute_jobs" in call[0].lower() for call in cursor.calls) == 1
+    assert sum("insert into business_compute_jobs" in call[0].lower() for call in cursor.calls) == 2
     contract_job = next(
         params
         for statement, params in cursor.calls
@@ -925,6 +937,7 @@ def test_projection_worker_bootstrap_enqueues_missing_required_outputs_once() ->
 def test_projection_worker_bootstrap_repairs_source_and_full_dependent_chain() -> None:
     cursor = _Cursor(
         fetchones=[
+            {"summary": {"completed": True}},
             {
                 "foundational_job_active": False,
                 "vendor_missing": False,

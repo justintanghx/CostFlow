@@ -444,6 +444,12 @@ class AuthorityAccessMixin:
             from PyQt6.QtCore import QTimer
 
             def retry_permission_read() -> None:
+                from PyQt6 import sip
+
+                # A singleShot callback can outlive its Qt window wrapper.
+                # Retire it before resolving identity or creating a child worker.
+                if sip.isdeleted(self):
+                    return
                 if (
                     self.__dict__.get("_v2_close_requested")
                     or self.__dict__.get("_v2_permission_snapshot_guard") is not guard

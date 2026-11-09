@@ -1355,34 +1355,34 @@ _Qt-thread-safe orchestration for online permissions and scoped authority reads.
 | method | `AuthorityAccessMixin._v2_repaint_permission_view_preserving_selection `(private)`` | 343 | Keep a pending user action bound to the same rows across a permission repaint. |
 | method | `AuthorityAccessMixin._v2_on_permission_snapshot_failed `(private)`` | 394 |  |
 | method | `AuthorityAccessMixin._v2_set_permission_snapshot_unavailable `(private)`` | 403 |  |
-| method | `AuthorityAccessMixin._v2_clear_permission_snapshot `(private)`` | 464 |  |
-| method | `AuthorityAccessMixin._v2_publish_permission_status `(private)`` | 481 |  |
-| method | `AuthorityAccessMixin._v2_permission_decision `(private)`` | 499 | Resolve a permission from a validated in-memory online snapshot. |
-| method | `AuthorityAccessMixin._v2_edit_intent_binding `(private)`` | 567 |  |
-| method | `AuthorityAccessMixin._v2_edit_selection_changed `(private)`` | 582 |  |
-| method | `AuthorityAccessMixin._v2_resume_pending_edit_authorization `(private)`` | 587 |  |
-| method | `AuthorityAccessMixin._v2_guard_edit `(private)`` | 604 |  |
-| method | `AuthorityAccessMixin._v2_guard_import `(private)`` | 645 |  |
-| method | `AuthorityAccessMixin._v2_is_admin_user `(private)`` | 697 |  |
-| method | `AuthorityAccessMixin._v2_apply_cost_summary_ui_permissions `(private)`` | 723 |  |
-| method | `AuthorityAccessMixin._v2_apply_project_info_ui_permissions `(private)`` | 742 |  |
-| method | `AuthorityAccessMixin._v2_apply_row_permission_snapshot `(private)`` | 781 |  |
-| method | `AuthorityAccessMixin._v2_open_scoped_project_window `(private)`` | 819 | Open one project scope from the currently presented authoritative row. |
-| method | `AuthorityAccessMixin._v2_scoped_summary_rows `(private)`` | 839 | Build local/recovery scoped rows without weakening cloud authority. |
-| method | `AuthorityAccessMixin._v2_scoped_cost_summary_api_view `(private)`` | 937 |  |
-| method | `AuthorityAccessMixin._v2_scoped_project_ids_from_authority `(private)`` | 974 |  |
-| method | `AuthorityAccessMixin._v2_scoped_project_info_rows `(private)`` | 1009 |  |
-| method | `AuthorityAccessMixin._v2_scoped_metrics_rows `(private)`` | 1045 |  |
-| method | `AuthorityAccessMixin._v2_request_scoped_workbench_bundle `(private)`` | 1085 | Load every scoped tab from one server-backed, session-bound scope. |
-| method | `AuthorityAccessMixin._v2_scoped_project_ids_from_verified_catalog `(private)`` | 1187 | Resolve a picker scope only from the current verified project catalog. |
-| method | `AuthorityAccessMixin._v2_on_scoped_workbench_bundle_loaded `(private)`` | 1237 |  |
-| method | `AuthorityAccessMixin._v2_on_scoped_workbench_bundle_failed `(private)`` | 1344 |  |
-| method | `AuthorityAccessMixin._v2_take_scoped_bundle_request `(private)`` | 1368 |  |
-| method | `AuthorityAccessMixin._v2_clear_scoped_workbench_authority `(private)`` | 1385 | Cancel scoped dialogs without discarding an unrelated project catalog. |
-| method | `AuthorityAccessMixin._v2_refresh_scoped_workbench_authority `(private)`` | 1418 | Revalidate every open scope after a revision or reconnect boundary. |
-| method | `AuthorityAccessMixin._v2_open_scoped_cost_summary_window `(private)`` | 1426 | Construct and wire one scoped workbench through the authority controller. |
-| method | `AuthorityAccessMixin._v2_scoped_cloud_session_id `(private)`` | 1559 |  |
-| method | `AuthorityAccessMixin._v2_scoped_auth_failure `(private)`` | 1573 |  |
+| method | `AuthorityAccessMixin._v2_clear_permission_snapshot `(private)`` | 470 |  |
+| method | `AuthorityAccessMixin._v2_publish_permission_status `(private)`` | 487 |  |
+| method | `AuthorityAccessMixin._v2_permission_decision `(private)`` | 505 | Resolve a permission from a validated in-memory online snapshot. |
+| method | `AuthorityAccessMixin._v2_edit_intent_binding `(private)`` | 573 |  |
+| method | `AuthorityAccessMixin._v2_edit_selection_changed `(private)`` | 588 |  |
+| method | `AuthorityAccessMixin._v2_resume_pending_edit_authorization `(private)`` | 593 |  |
+| method | `AuthorityAccessMixin._v2_guard_edit `(private)`` | 610 |  |
+| method | `AuthorityAccessMixin._v2_guard_import `(private)`` | 651 |  |
+| method | `AuthorityAccessMixin._v2_is_admin_user `(private)`` | 703 |  |
+| method | `AuthorityAccessMixin._v2_apply_cost_summary_ui_permissions `(private)`` | 729 |  |
+| method | `AuthorityAccessMixin._v2_apply_project_info_ui_permissions `(private)`` | 748 |  |
+| method | `AuthorityAccessMixin._v2_apply_row_permission_snapshot `(private)`` | 787 |  |
+| method | `AuthorityAccessMixin._v2_open_scoped_project_window `(private)`` | 825 | Open one project scope from the currently presented authoritative row. |
+| method | `AuthorityAccessMixin._v2_scoped_summary_rows `(private)`` | 845 | Build local/recovery scoped rows without weakening cloud authority. |
+| method | `AuthorityAccessMixin._v2_scoped_cost_summary_api_view `(private)`` | 943 |  |
+| method | `AuthorityAccessMixin._v2_scoped_project_ids_from_authority `(private)`` | 980 |  |
+| method | `AuthorityAccessMixin._v2_scoped_project_info_rows `(private)`` | 1015 |  |
+| method | `AuthorityAccessMixin._v2_scoped_metrics_rows `(private)`` | 1051 |  |
+| method | `AuthorityAccessMixin._v2_request_scoped_workbench_bundle `(private)`` | 1091 | Load every scoped tab from one server-backed, session-bound scope. |
+| method | `AuthorityAccessMixin._v2_scoped_project_ids_from_verified_catalog `(private)`` | 1193 | Resolve a picker scope only from the current verified project catalog. |
+| method | `AuthorityAccessMixin._v2_on_scoped_workbench_bundle_loaded `(private)`` | 1243 |  |
+| method | `AuthorityAccessMixin._v2_on_scoped_workbench_bundle_failed `(private)`` | 1350 |  |
+| method | `AuthorityAccessMixin._v2_take_scoped_bundle_request `(private)`` | 1374 |  |
+| method | `AuthorityAccessMixin._v2_clear_scoped_workbench_authority `(private)`` | 1391 | Cancel scoped dialogs without discarding an unrelated project catalog. |
+| method | `AuthorityAccessMixin._v2_refresh_scoped_workbench_authority `(private)`` | 1424 | Revalidate every open scope after a revision or reconnect boundary. |
+| method | `AuthorityAccessMixin._v2_open_scoped_cost_summary_window `(private)`` | 1432 | Construct and wire one scoped workbench through the authority controller. |
+| method | `AuthorityAccessMixin._v2_scoped_cloud_session_id `(private)`` | 1565 |  |
+| method | `AuthorityAccessMixin._v2_scoped_auth_failure `(private)`` | 1579 |  |
 
 ### `costflow/app/controllers/cloud_authority.py`
 

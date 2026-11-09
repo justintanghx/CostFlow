@@ -308,6 +308,22 @@ class PermissionRefreshLifecycleTests(unittest.TestCase):
         self.assertIs(w._v2_permission_snapshot_worker, worker)
         self.assertEqual(w._v2_permission_snapshot_state, "unavailable")
 
+    def test_failed_permission_retry_retires_after_window_destruction(self):
+        from PyQt6 import sip
+
+        w = Window()
+        w._v2_prefetch_business_permissions()
+        w._v2_set_permission_snapshot_unavailable("synthetic timeout")
+        retries = [callback for delay, callback in self.timers if delay == 15000]
+        self.assertTrue(retries)
+        worker = w._v2_permission_snapshot_worker
+        sip.delete(w)
+        self.assertTrue(sip.isdeleted(w))
+        with patch.object(w, "_v2_prefetch_business_permissions") as prefetch:
+            retries[-1]()
+            prefetch.assert_not_called()
+        self.assertIs(w._v2_permission_snapshot_worker, worker)
+
     def test_existing_scope_stays_usable_while_new_scope_is_verified(self):
         self.login()
         w = self.window
