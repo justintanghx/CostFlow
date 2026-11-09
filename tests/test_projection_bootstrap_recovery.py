@@ -37,6 +37,7 @@ def _run_immediate(coroutine):
 class _RecoveryCursor:
     def __init__(self, *, structural_missing=False, blocked=("p1",)):
         self.projects = ("p1", "p2")
+        self.retired = ()
         self.blocked = set(blocked)
         self.structural_missing = structural_missing
         self.contract_missing = False
@@ -82,6 +83,8 @@ class _RecoveryCursor:
         self.calls.append((statement, tuple(params)))
         if statement.startswith("select 'project' as kind"):
             return [{"kind": kind, "count": 2, "revision": 1} for kind in ("code", "project", "vendor")]
+        if statement.startswith("select head.project_id from business_project_financial_heads"):
+            return [{"project_id": project} for project in self.retired]
         if "empty_flow_candidates" in statement:
             return []
         if "with proven_empty as" in statement:
@@ -483,3 +486,14 @@ def test_projection_execution_alone_advances_dependency_vector(global_write):
     assert dict(second.versions)[changed_key] == dict(first.versions)[changed_key] + 1
     assert first.versions != second.versions
     assert len(cursor.writes) == 2
+
+
+def test_retired_financial_head_gets_only_one_scoped_recovery():
+    cursor = _RecoveryCursor(blocked=())
+    cursor.retired = ("removed",)
+    cursor.input_revisions["project:removed"] = 1
+    assert _run_immediate(compute_projection_jobs.ensure_required_projection_bootstrap_jobs(cursor)) == ("recalculate_project_rollups",)
+    assert len(cursor.jobs) == 1
+    assert cursor.jobs[0][6].obj == ["removed"]
+    assert _run_immediate(compute_projection_jobs.ensure_required_projection_bootstrap_jobs(cursor)) == ()
+    assert len(cursor.jobs) == 1

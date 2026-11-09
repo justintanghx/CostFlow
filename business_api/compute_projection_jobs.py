@@ -870,7 +870,15 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     await cur.execute("""select project_id from cloud_project_master
         where org_id='local' and coalesce(is_deleted,0)=0 order by project_id""")
     project_ids = [row["project_id"] for row in await cur.fetchall()]
-    repair_projects = []
+    # A failed deletion may leave a historical project's current financial head.
+    # Recover that exact tombstone through the normal bounded project target,
+    # rather than rebuilding every remaining active project or editing history.
+    await cur.execute("select head.project_id from business_project_financial_heads head "
+                      "join cloud_project_master project using(org_id,project_id) "
+                      "where head.org_id='local' and coalesce(project.is_deleted,0)<>0 "
+                      "order by head.project_id")
+    retired_projects = [row["project_id"] for row in await cur.fetchall()]
+    repair_projects = list(retired_projects)
     global_financial_repair = False
     if deferred:
         from .deferred_project_publication import read_project_input_statuses
@@ -882,7 +890,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
                 global_financial_repair_required(fetchall, org_id="local"),
                 read_project_input_statuses(fetchall, org_id="local", project_ids=project_ids,
                                             include_financial_values=False)))
-            repair_projects = [project for project in project_ids
+            repair_projects = retired_projects + [project for project in project_ids
                                if statuses[project]["state"] in {"failed", "unsealed"}]
         except ReadModelUnavailable:
             # Invalid proof bytes cannot be admitted as ready. Preserve them
@@ -931,7 +939,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
             statuses = await _build_with_transaction_reader(cur, lambda fetchall:
                 read_project_input_statuses(fetchall, org_id="local", project_ids=project_ids,
                                             include_financial_values=False))
-            repair_projects = [project for project in project_ids
+            repair_projects = retired_projects + [project for project in project_ids
                                if statuses[project]["state"] in {"failed", "unsealed"}]
         except ReadModelUnavailable:
             pass  # The same invalid proof still requires the bounded global plan.

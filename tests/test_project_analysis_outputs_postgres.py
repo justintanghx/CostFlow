@@ -860,3 +860,28 @@ def test_candidate_stream_failure_rolls_back_all_heads(postgres_dsn, monkeypatch
         finally:
             await repository._pool.close()
     _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
+def test_scoped_deleted_project_retires_current_financial_head_preserves_history(postgres_dsn):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','retired-peer','Peer')")
+                async with conn.cursor() as cur:
+                    await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
+                before = await (await conn.execute("select project_id,financial_revision from business_project_financial_heads order by project_id")).fetchall()
+                history = await (await conn.execute("select count(*) as count from business_project_financial_versions where project_id='retired-peer'")).fetchone()
+                await conn.execute("update cloud_project_master set is_deleted=1,revision=revision+1 where project_id='retired-peer'")
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ['retired-peer'], "request_scope": {"candidate_change": True, "dependency_global": True}})
+                after = await (await conn.execute("select project_id,financial_revision from business_project_financial_heads order by project_id")).fetchall()
+                assert after == [row for row in before if row['project_id'] != 'retired-peer']
+                retained = await (await conn.execute("select count(*) as count from business_project_financial_versions where project_id='retired-peer'")).fetchone()
+                assert retained == history
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
