@@ -9,9 +9,9 @@
 整合项目预算、合同、审批及付款数据，支持动态成本追踪、多维度分析与成本核对。
 
 <!-- release:start -->
-**桌面端已发布版本：[2.4.9](https://github.com/justintanghx/CostFlow/tree/v2.4.9) · Windows x64**
+**桌面端已发布版本：[2.4.21](https://github.com/justintanghx/CostFlow/tree/v2.4.21) · Windows x64**
 
-[下载 Windows 安装程序（Full Setup）](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.9.exe) · [源码标签](https://github.com/justintanghx/CostFlow/tree/v2.4.9)
+[下载 Windows 安装程序（Full Setup）](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.21.exe) · [源码标签](https://github.com/justintanghx/CostFlow/tree/v2.4.21)
 
 首次安装请使用上方 Full Setup；已安装用户请使用软件内的更新提示。
 <!-- release:end -->
@@ -73,15 +73,12 @@ CostFlow 将 Lark 和 Ramp 导出的记录整理到共享成本工作台。团�
 ## 已发布版本与后续方向
 
 <!-- highlights:start -->
-**2.4.9 已发布能力**
+**2.4.21 已发布能力**
 
-- 在同一成本工作台中查看项目预算、合同归属及动态成本。
-- 支持 Lark、Ramp 来源导入，并在确认前审阅来源变化。
-- 提供成本汇总、合同台账、付款时间线及台账核对视角。
-- 共享记录以服务端为准，保留范围权限、冲突检查及修改历史。
-- 支持组织启用的 Lark 登录及完整包／差量包桌面更新。
+- 恢复单窗口工作簿批量预算项目匹配和导入范围选择。
+- 复用自动列识别与源总额行建议，内部有界分组导入，云端预览不一致时停止。
 
-已发布源码: [`557ee9015ce0`](https://github.com/justintanghx/CostFlow/commit/557ee9015ce0cbf8e3ee30b2f1ea9340e9ac71cf).
+已发布源码: [`bf60a0546fd7`](https://github.com/justintanghx/CostFlow/commit/bf60a0546fd744f08d91114e40cf9b37333cc663).
 <!-- highlights:end -->
 
 **后续方向：** 持续改善审阅清晰度、大数据量响应、整合可靠性及账户体验。3.0 仍在开发，不属于本文列出的已发布能力；具体优先级与发版时间以验证结果为准。

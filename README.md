@@ -9,9 +9,9 @@
 Integrates project budgets, contracts, approvals, and payments to support cost tracking, multidimensional analysis, and reconciliation.
 
 <!-- release:start -->
-**Published desktop release: [2.4.9](https://github.com/justintanghx/CostFlow/tree/v2.4.9) · Windows x64**
+**Published desktop release: [2.4.21](https://github.com/justintanghx/CostFlow/tree/v2.4.21) · Windows x64**
 
-[Download Windows installer (Full Setup)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.9.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.9)
+[Download Windows installer (Full Setup)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.21.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.21)
 
 For a new installation, use Full Setup above. For an existing installation, use the in-app update prompt.
 <!-- release:end -->
@@ -73,15 +73,12 @@ The repository is private, so source and GitHub release pages require repository
 ## Published version and direction
 
 <!-- highlights:start -->
-**Available in 2.4.9**
+**Available in 2.4.21**
 
-- Project budgets, contract attribution, and dynamic cost views in one cost workbench.
-- Lark and Ramp source imports with review of changes before confirmation.
-- Cost Summary, Contract Ledger, Payment Timeline, and ledger reconciliation views.
-- Shared server-backed records, scoped permissions, conflict checks, and change history.
-- Organization-enabled Lark sign-in and full/delta desktop update delivery.
+- Restore one-window workbook-wide budget project matching and import scope selection.
+- Reuse automatic source column recognition and total-row suggestions; bounded cloud groups stop on mismatched server previews.
 
-Published source: [`557ee9015ce0`](https://github.com/justintanghx/CostFlow/commit/557ee9015ce0cbf8e3ee30b2f1ea9340e9ac71cf).
+Published source: [`bf60a0546fd7`](https://github.com/justintanghx/CostFlow/commit/bf60a0546fd744f08d91114e40cf9b37333cc663).
 <!-- highlights:end -->
 
 **Planned work:** continue improving review clarity, large-data responsiveness, integration reliability, and account experience. Version 3.0 work is in development; it is not included in the published capabilities described here. Priorities and release timing remain subject to verification.
