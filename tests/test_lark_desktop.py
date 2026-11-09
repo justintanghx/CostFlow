@@ -408,3 +408,23 @@ def test_avatar_decodes_bounded_image_and_ignores_old_account(qapp):
     assert len(published) == 1
     assert len(deleted) == 2
     parent.deleteLater()
+
+
+def test_lark_handoff_keeps_oauth_profile_when_directory_omits_display_fields(tmp_path, monkeypatch):
+    from costflow.services import business_api_client as api
+
+    db = open_db(str(tmp_path / 'device.db'))
+    cloud = CloudClient(db)
+    result = receipt()
+    result['user']['avatar_url'] = 'https://image.larksuitecdn.com/oauth'
+    proof = {**result['user'], 'display_name': '', 'avatar_url': ''}
+    monkeypatch.setattr(api, 'build_business_api_client', lambda *args, **kwargs: SimpleNamespace(
+        auth_me=lambda: proof, _base_url='https://costflow.example/business-api'))
+    cloud.reserve_login_attempt('attempt')
+    ready = cloud.accept_lark_login(result, attempt_id='attempt')
+    assert ready['display_name'] == 'Employee'
+    assert ready['avatar_url'].endswith('/oauth')
+    assert cloud.current_username() == 'Employee'
+    assert proof['display_name'] == ''  # Do not mutate the authoritative response.
+    cloud.clear_live_session()
+    db.close()

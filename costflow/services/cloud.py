@@ -1923,6 +1923,12 @@ class CloudClient:
                 or user.get("role") not in {"guest", "editor", "special_editor"} or not user.get("org_id")
                 or not isinstance(user.get("project_ids"), list)):
             raise CloudSessionReadyError("Lark identity proof changed", code="identity_incomplete")
+        # The directory may omit basic profile fields. The same verified OAuth
+        # poll already supplied display-only data; retain it after identity proof.
+        user = dict(user)
+        for field in cosmetic_fields:
+            if not user.get(field) and isinstance(claimed.get(field), str):
+                user[field] = claimed[field]
         context = _AuthContext(access_token=token, refresh_token="", user_id=user["user_id"], email="",
             username=str(user.get("display_name") or user["user_id"]), role=user["role"], org_id=user["org_id"],
             project_ids=tuple(user["project_ids"]), force_password_change=False, password_policy_version="")

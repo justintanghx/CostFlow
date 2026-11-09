@@ -3849,19 +3849,19 @@ _Supabase cloud sync + auth (item 13).._
 | method | `CloudClient.session_heartbeat` | 1865 | Tell the server this instance is alive (every ~60s). Returns |
 | method | `CloudClient.session_end` | 1897 | Drop this instance's session row (on logout / close). |
 | method | `CloudClient.accept_lark_login` | 1905 | Publish a fresh server-proven Lark session only to its originating login. |
-| method | `CloudClient.admin_list_sessions` | 1936 | List recent sessions with an online flag (admin only). |
-| method | `CloudClient.admin_force_offline` | 1941 | Force a session offline (admin only). |
-| method | `CloudClient.remembered_user` | 1945 | Cached identity for online-login username prefill, or ``None``. |
-| method | `CloudClient.current_user_label` | 1966 | 登录用户的友好标识(邮箱优先, 其次 user_id); 未登录返回空串。供拍照人/编制人显示。 |
-| method | `CloudClient.push_local_changes` | 1973 |  |
-| method | `CloudClient.pull_remote_changes` | 2031 |  |
-| method | `CloudClient.push_rows` | 2133 | Upsert mirror-table rows to Supabase via PostgREST (Phase 4 车道 B). |
-| method | `CloudClient._mirror_key_cols `(private)`` | 2148 | 某镜像表的主键列(构成全序, 供分页 ORDER BY)。查 MIRROR_ENTITIES 注册表; 未注册 → ()。 |
-| method | `CloudClient.any_changes_since` | 2160 | P1 空转预检: 一次 RPC ``cf_any_changes(wms)`` 问服务器「**任一**镜像表有没有 |
-| method | `CloudClient.pull_rows` | 2178 | 拉某镜像表里 ``updated_at >= since`` 的远端行(Phase 4 车道 B 下行)。 |
-| method | `CloudClient.pull_rows_columns` | 2194 | 同 :meth:`pull_rows` 但**只取指定列**(M4.3 源数据: 周期性只拉轻量元数据, 不拉大 blob)。 |
-| method | `CloudClient.fetch_one` | 2234 | 按等值过滤取单行(M4.3: 只对「内容变了」的那个源拉完整 payload)。仅登录时调用。 |
-| method | `CloudClient.remote_count` | 2252 | 服务器某表行数, 给「数据对账」比对本机用(硬化 C)。 |
+| method | `CloudClient.admin_list_sessions` | 1942 | List recent sessions with an online flag (admin only). |
+| method | `CloudClient.admin_force_offline` | 1947 | Force a session offline (admin only). |
+| method | `CloudClient.remembered_user` | 1951 | Cached identity for online-login username prefill, or ``None``. |
+| method | `CloudClient.current_user_label` | 1972 | 登录用户的友好标识(邮箱优先, 其次 user_id); 未登录返回空串。供拍照人/编制人显示。 |
+| method | `CloudClient.push_local_changes` | 1979 |  |
+| method | `CloudClient.pull_remote_changes` | 2037 |  |
+| method | `CloudClient.push_rows` | 2139 | Upsert mirror-table rows to Supabase via PostgREST (Phase 4 车道 B). |
+| method | `CloudClient._mirror_key_cols `(private)`` | 2154 | 某镜像表的主键列(构成全序, 供分页 ORDER BY)。查 MIRROR_ENTITIES 注册表; 未注册 → ()。 |
+| method | `CloudClient.any_changes_since` | 2166 | P1 空转预检: 一次 RPC ``cf_any_changes(wms)`` 问服务器「**任一**镜像表有没有 |
+| method | `CloudClient.pull_rows` | 2184 | 拉某镜像表里 ``updated_at >= since`` 的远端行(Phase 4 车道 B 下行)。 |
+| method | `CloudClient.pull_rows_columns` | 2200 | 同 :meth:`pull_rows` 但**只取指定列**(M4.3 源数据: 周期性只拉轻量元数据, 不拉大 blob)。 |
+| method | `CloudClient.fetch_one` | 2240 | 按等值过滤取单行(M4.3: 只对「内容变了」的那个源拉完整 payload)。仅登录时调用。 |
+| method | `CloudClient.remote_count` | 2258 | 服务器某表行数, 给「数据对账」比对本机用(硬化 C)。 |
 
 ### `costflow/services/cloud_ai.py`
 
