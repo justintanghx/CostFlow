@@ -5820,7 +5820,7 @@ def test_pending_owner_read_exception_requires_current_identity_and_context(mism
 def test_restart_with_unknown_classification_allows_a_new_verified_edit_without_replay(
     loaded_window, qapp, stored_project, startup_project,
 ):
-    """A durable old request must not turn a fresh canonical view into a global edit lock."""
+    """An unknown row stays fenced while a different verified row remains editable."""
     from costflow.services.cloud_runtime import MutationResult, canonical_content_hash
     from costflow.services.edit_history_pending import PendingHistoryStore
     from costflow.services.pending_edit import pending_edit_request
@@ -5836,9 +5836,9 @@ def test_restart_with_unknown_classification_allows_a_new_verified_edit_without_
         "owner_binding_hash": "a" * 64,
     })], presentation={"metadata": {"project_ids": ["project"]}})
     original = MutationCommand(
-        operation="update", entity_type="split_row", entity_id="flow-1",
+        operation="update", entity_type="split_row", entity_id="uncertain-flow",
         field_key="recognized_cost_code", expected_revision="1", revision_scope="row",
-        payload={"row_id": "flow-1", "project_id": stored_project, "field_key": "recognized_cost_code",
+        payload={"row_id": "uncertain-flow", "project_id": stored_project, "field_key": "recognized_cost_code",
                  "new_value": "03-00-0000"},
         idempotency_key="original-before-restart", client_mutation_id="original-before-restart",
     )
@@ -5913,13 +5913,15 @@ def test_restart_with_unknown_classification_allows_a_new_verified_edit_without_
     assert store.read_all(("org", "acct")) == (request,)
     assert receipt_reads and all(item == request for item in receipt_reads)
     assert runtime.mutations == []
+    assert history.blocks_command(original), "the unresolved original target must remain fenced"
 
     assert model.setData(index, "02-00-0000", Qt.ItemDataRole.EditRole)
     assert _wait_until(qapp, lambda: len(runtime.mutations) == 1
                        and window.__dict__.get("_v2_cloud_active_mutation") is None
                        and window.__dict__.get("_v2_cloud_loading_scope") is None)
     sent = runtime.mutations[0]
-    assert sent.entity_id == original.entity_id and sent.expected_revision == "1"
+    assert sent.entity_id == "flow-1" and sent.entity_id != original.entity_id
+    assert sent.expected_revision == "1"
     assert sent.payload["project_id"] == "project"
     assert sent.payload["new_value"] == "02-00-0000"
     assert sent.idempotency_key != original.idempotency_key
@@ -14701,8 +14703,9 @@ def test_search_replace_uses_cloud_batch_and_waits_for_verified_readback(
         history = window._v2_undo_stack
         monkeypatch.setattr(history, "request_refresh", lambda: None)
         history.timer.stop()
+        # Profile fields share one OCC row. Unrelated means outside both batch projects.
         command = MutationCommand(
-            operation="upsert", entity_type="project_profile", entity_id="P1",
+            operation="upsert", entity_type="project_profile", entity_id="P1" if outcome == "conflicting_pending" else "P-history",
             field_key=key if outcome == "conflicting_pending" else "project_info_latest_progress",
             expected_revision="0", revision_scope="field",
             payload={"field_key": "cost_owner" if outcome == "conflicting_pending" else "latest_progress",
@@ -14737,7 +14740,7 @@ def test_search_replace_uses_cloud_batch_and_waits_for_verified_readback(
     (dialog.replace_all if replace_all else dialog.replace_current)()
     if outcome not in {"saved", "unrelated_pending"}:
         assert _wait_until(qapp, lambda: not dialog._replacement_pending)
-        assert runtime.attempts == int(outcome in {"rejected", "uncertain", "conflicting_pending"})
+        assert runtime.attempts == int(outcome in {"rejected", "uncertain"})
         assert runtime.owner == "Owner"
         assert messages == []
         assert dialog.status_label.text()
