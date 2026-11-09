@@ -1103,3 +1103,30 @@ def test_directory_profile_reuses_existing_employee_request():
             await client.aclose()
 
     asyncio.run(run())
+
+
+def test_oauth_profile_survives_missing_directory_fields_without_changing_identity():
+    class ProfileHarness(Harness):
+        def handle(self, request):
+            response = super().handle(request)
+            data = response.json()
+            if request.url.path.endswith('/user_info'):
+                data['data'].update(name='OAuth Employee', avatar_url='https://image.larksuitecdn.com/person')
+            elif '/contact/v3/users/' in request.url.path:
+                data['data']['user'].pop('name', None)
+            return httpx.Response(response.status_code, json=data)
+
+    harness = ProfileHarness(grants=(grant('dept-a'),))
+    with harness.client() as client:
+        receipt = harness.finish(client, harness.start(client))
+        assert receipt['user']['display_name'] == 'OAuth Employee'
+        assert receipt['user']['avatar_url'].endswith('/person')
+        saved = next(iter(harness.store.sessions.values()))
+        assert set(saved['identity']) == {'provider', 'tenant_key', 'app_id', 'open_id'}
+        # A fresh authorization check stays valid even without directory cosmetics.
+        checked = client.get('/auth/me', headers=headers(receipt))
+        assert checked.status_code == 200
+        assert checked.json()['user_id'] == receipt['user']['user_id']
+        assert checked.json()['role'] == 'editor'
+        asyncio.run(harness.store.revoke_identity(saved['identity']))
+        assert client.get('/auth/me', headers=headers(receipt)).status_code == 401
