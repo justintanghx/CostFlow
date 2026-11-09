@@ -1,5 +1,12 @@
 # CostFlow_X 版本演进
 
+## 2.4.25 (2026-11-09)
+
+- Keep uncertain forward edits attached to their original targets instead of blocking verified project navigation.
+- Preserve subject-view selection and scroll during a same-scope authoritative refresh.
+- Includes the unreleased 2.4.24 profile fallback, duplicate-read and bounded read-recovery fixes.
+- Full product Gate is explicitly waived, not passed. Complete snapshot downloads and real recovery on the other computer remain outside verified claims.
+
 ## 2.4.24
 
 - Reuse the verified full Project Info refresh for its navigation directory,
