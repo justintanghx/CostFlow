@@ -827,13 +827,19 @@ def test_concurrent_live_confirm_invokes_domain_apply_only_once() -> None:
             "run_id": preview["run_id"],
             "token": "preview-token",
             "base_revision": 0,
-            "user": UserContext(user_id="user-1"),
+            "user": UserContext(user_id="user-1", role="super_admin", project_ids=["project-1"]),
             "org_id": "local",
             "apply": apply,
         }
         first = asyncio.create_task(service.confirm(**arguments))
-        await apply_started.wait()
+        started = asyncio.create_task(apply_started.wait())
         try:
+            done, _ = await asyncio.wait(
+                {first, started}, timeout=5, return_when=asyncio.FIRST_COMPLETED
+            )
+            if first in done:
+                await first  # Surface authorization/setup errors instead of hanging.
+            assert started in done, "domain apply did not start"
             with pytest.raises(RuntimeError, match="active apply lease"):
                 await asyncio.wait_for(
                     service.confirm(**arguments),
@@ -841,6 +847,8 @@ def test_concurrent_live_confirm_invokes_domain_apply_only_once() -> None:
                 )
         finally:
             release_apply.set()
+            started.cancel()
+            await asyncio.gather(started, return_exceptions=True)
 
         assert (await first)["ok"] is True
         assert attempts == ["concurrent-live"]
