@@ -255,3 +255,13 @@ Feishu credentials/hosts
 are not mixed with international Lark. These official implementation paths are
 evidence, not a claim that all current endpoint/scopes have been validated in
 the company's app.
+
+### Signed-in display profile
+
+The existing verified directory response supplies the employee name and optional
+`avatar.avatar_72`; no additional OAuth scope or directory request is added.
+The desktop shows the name in the account button and sidebar, and downloads the
+public HTTPS Lark-CDN avatar asynchronously (5 seconds, 512 KiB maximum, no
+redirects or authentication headers). Missing or failed images retain the default
+icon. Profile changes do not change permission proofs, and account changes clear
+the previous image. Older servers remain compatible with the default icon.
