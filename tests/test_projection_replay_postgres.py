@@ -727,10 +727,13 @@ def test_ramp_audit_only_refresh_keeps_dependency_generation_and_business_inputs
         try:
             first = await submit(_request(rows=[_row()], base_revision=0, key="ramp-initial"))
             assert first.business_changed and first.queued_jobs
-            tables = ("business_dependency_revisions", "business_revisions", "business_compute_jobs",
+            tables = ("business_revisions", "business_compute_jobs",
                       "business_source_snapshot_manifests", "split_rows", "cell_state")
             before = await _business_hashes(repository, tables)
             async with repository._pool.connection() as conn:
+                dependency_before = await (await conn.execute(
+                    "select * from business_dependency_revisions order by org_id,scope_key"
+                )).fetchall()
                 original = await (await conn.execute("select record_key,amount,canonical_content_hash,revision "
                                                     "from source_transactions order by record_key")).fetchall()
             replay = await submit(_request(rows=[_row(raw_hash="e" * 64, provisional_key="ramp:other")],
@@ -740,6 +743,18 @@ def test_ramp_audit_only_refresh_keeps_dependency_generation_and_business_inputs
             assert replay.source_meta.updated_at > first.source_meta.updated_at
             assert await _business_hashes(repository, tables) == before
             async with repository._pool.connection() as conn:
+                dependency_after = await (await conn.execute(
+                    "select * from business_dependency_revisions order by org_id,scope_key"
+                )).fetchall()
+                # 090 distinguishes submitted source input from financial/OCC
+                # progress. Raw audit is a real source-input edit, but it must
+                # neither advance financial revisions nor enqueue recomputation.
+                expected_dependencies = [dict(row) for row in dependency_before]
+                changed = [row for row in expected_dependencies
+                           if row["org_id"] == "local" and row["scope_key"] == "global"]
+                assert len(changed) == 1
+                changed[0]["input_revision"] += 1
+                assert dependency_after == expected_dependencies
                 current = await (await conn.execute("select record_key,amount,canonical_content_hash,revision "
                                                    "from source_transactions order by record_key")).fetchall()
                 assert current == original
