@@ -6904,7 +6904,7 @@ class CloudAuthorityMixin:
         )
         if repairable:
             self._v2_cloud_project_repair_token = self._v2_project_repair_binding(scope)
-        elif _is_cloud_transport_failure(error) or publication_pending:
+        elif _is_transient_cloud_read_failure(error):
             # A first load has no verified surface to retain. Bind the wait to
             # the new read generation after invalidating the failed candidate.
             self._v2_cloud_snapshot_worker = None
@@ -6916,7 +6916,7 @@ class CloudAuthorityMixin:
             self._v2_schedule_cloud_read_recovery(scope, recovery_generation, False)
 
     def _v2_schedule_cloud_read_recovery(self, scope, generation: int, cached_surface: bool = True, *, delay_ms=None) -> None:
-        """Retry explicit publication waits; other uncached failures get three tries."""
+        """Recover transient reads with backoff, never replaying a business operation."""
         from PyQt6.QtCore import QTimer
 
         prior = self.__dict__.get("_v2_cloud_read_recovery_timer")
@@ -6936,8 +6936,7 @@ class CloudAuthorityMixin:
         publication_wait = self.__dict__.get("_v2_cloud_publication_wait_binding") == (
             _cloud_scope_identity(scope), runtime, state, generation,
         )
-        if not cached_surface and attempt >= 3 and not publication_wait:
-            return
+        slow_probe = not cached_surface and attempt >= 3 and not publication_wait
         self._v2_cloud_read_recovery_attempts = attempt + 1
         timer = QTimer(self)
         timer.setSingleShot(True)
@@ -6969,7 +6968,8 @@ class CloudAuthorityMixin:
 
         timer.timeout.connect(resume)
         self._v2_cloud_read_recovery_timer = timer
-        timer.start(min(30_000, 1_000 * 2**attempt) if delay_ms is None else delay_ms)
+        interval = 60_000 if slow_probe else min(30_000, 1_000 * 2**attempt)
+        timer.start(interval if delay_ms is None else delay_ms)
 
     def _v2_publish_cloud_candidate_error(
         self,

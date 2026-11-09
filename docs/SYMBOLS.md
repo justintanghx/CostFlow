@@ -1545,7 +1545,7 @@ _Main-window orchestration for fail-closed cloud business authority.._
 | method | `CloudAuthorityMixin._v2_submit_cloud_descriptor_action `(private)`` | 6635 | Submit one server-supplied row action without deriving local authority. |
 | method | `CloudAuthorityMixin._v2_submit_cloud_field_descriptor `(private)`` | 6678 | Submit one composite-widget field descriptor through cloud authority. |
 | method | `CloudAuthorityMixin._v2_on_authoritative_view_failed `(private)`` | 6714 |  |
-| method | `CloudAuthorityMixin._v2_schedule_cloud_read_recovery `(private)`` | 6918 | Retry explicit publication waits; other uncached failures get three tries. |
+| method | `CloudAuthorityMixin._v2_schedule_cloud_read_recovery `(private)`` | 6918 | Recover transient reads with backoff, never replaying a business operation. |
 | method | `CloudAuthorityMixin._v2_publish_cloud_candidate_error `(private)`` | 6974 | Reject an unverified candidate and remove every prior business surface. |
 | method | `CloudAuthorityMixin._v2_publish_local_presentation_error `(private)`` | 6995 | Report a local rendering failure without discarding verified data. |
 | method | `CloudAuthorityMixin._v2_clear_local_presentation_error `(private)`` | 7011 | Clear only a recovered local display error, preserving cloud state. |
