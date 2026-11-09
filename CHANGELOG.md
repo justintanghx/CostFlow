@@ -1,5 +1,14 @@
 # CostFlow_X 版本演进
 
+## 2.4.22
+
+- Show actual cloud snapshot transfer byte progress when a response provides its
+  total size; show received bytes without a fabricated percentage otherwise.
+- Separate server waiting, download, revision/content verification and view
+  preparation. Retain read-only protection until authoritative data is installed.
+- Ignore progress from superseded scopes or generations. This desktop patch
+  does not claim to include the independently deployed server capacity fix.
+
 ## 2.4.21
 
 - Restore workbook-wide budget project matching, import scope selection and
