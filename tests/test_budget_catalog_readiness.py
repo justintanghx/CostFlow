@@ -240,13 +240,16 @@ def chooser_dialog(monkeypatch):
         def selection(self):
             return {"synthetic": "explicit selection"}
 
+        def expected_groups(self):
+            return []
+
         def preview_text(self):
             return "synthetic selection explanation"
 
         def deleteLater(self):
             state.deleted += 1
 
-    module.BudgetImportSelectionDialog = Dialog
+    module.BudgetWorkbookBatchDialog = Dialog
     monkeypatch.setitem(sys.modules, module_name, module)
     return state
 
@@ -257,7 +260,7 @@ def test_cold_chooser_waits_then_opens_original_selection_boundary(window, choos
         window.emit_loaded()
 
     window.on_request = ready
-    choice, explanation, guard = window._v2_choose_budget_import("synthetic-budget.xlsx")
+    choice, explanation, guard, _expected = window._v2_choose_budget_import("synthetic-budget.xlsx")
     assert window.request_calls == 1
     assert choice == {"synthetic": "explicit selection"}
     assert explanation == "synthetic selection explanation"
@@ -303,7 +306,7 @@ def test_cold_chooser_never_opens_before_directory_acceptance(
 @pytest.mark.parametrize("changed", ["revision", "session", "org"])
 def test_original_choice_guard_still_tracks_directory_session_and_org(window, chooser_dialog, changed):
     window.accept_catalog()
-    _choice, _explanation, guard = window._v2_choose_budget_import("synthetic-budget.xlsx")
+    _choice, _explanation, guard, _expected = window._v2_choose_budget_import("synthetic-budget.xlsx")
     assert guard()
     assert window.request_calls == 0
     if changed == "revision":

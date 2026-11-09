@@ -193,3 +193,84 @@ def format_budget_server_preview(label, preview, english=False):
         else "项目预算保留指定源总额，父子及明细差额不自动平账。仍需另行确认。"
     )
     return "\n".join(lines)
+
+
+def budget_selection_groups(model, choices):
+    """Keep transport/parser limits internal to a single workbook selection."""
+    if not choices:
+        raise ValueError("budget_selection_empty")
+    if len({c["project_id"] for c in choices}) != len(choices):
+        raise ValueError("budget_selection_duplicate_project")
+    if len({c["sheet_name"] for c in choices}) != len(choices):
+        raise ValueError("budget_selection_duplicate_sheet")
+    groups, pending = [], []
+    for choice in choices:
+        model._validate([choice])
+        try:
+            model._validate(pending + [choice])
+        except ValueError:
+            groups.append(model._validate(pending))
+            pending = []
+        pending.append(dict(choice))
+    if pending:
+        groups.append(model._validate(pending))
+    return groups
+
+
+def suggest_budget_choices(catalog, projects, file_stem=""):
+    """Reuse project recognition for review suggestions, never write ownership."""
+    import re
+
+    from costflow.project_map import Project, ProjectIndex, ProjectResolver
+
+    resolver = ProjectResolver(ProjectIndex([
+        Project(project_id=str(p["project_id"]), name=p["project_name"])
+        for p in projects
+    ]))
+    suggestions = {}
+    for sheet in catalog.get("sheets", []):
+        name = sheet["sheet_name"]
+        match = resolver.resolve_token(name)
+        if not match.project_id and file_stem:
+            match = resolver.resolve_token(file_stem)
+        columns = sheet.get("amount_columns", [])
+        column = columns[0] if len(columns) == 1 else None
+        summary = None
+        if column:
+            # Prefer a uniquely labelled source project total. Do not promote
+            # the old "largest amount" heuristic into a financial total.
+            labelled = [r["row"] for r in column.get("summary_row_candidates", [])
+                        if any(re.fullmatch(r"(?:grand\s*total|project\s*total|total\s*budget|budget\s*total|total|项目总额|预算总额|预算合计|总计|合计)\s*[:：]?", str(v).strip(), re.I)
+                               for v in r.get("labels", []))]
+            references = {r["target_row"] for r in column.get("source_total_references", [])}
+            if len(set(labelled)) == 1:
+                summary = labelled[0]
+            elif not labelled and len(references) == 1:
+                summary = next(iter(references))
+        suggestions[name] = {"project_id": match.project_id or "",
+                             "budget_column": column["column"] if column else None,
+                             "summary_row": summary}
+    return suggestions
+
+
+def budget_preview_matches_selection(preview, expected):
+    """Confirm only the exact choices/amounts accepted in the workbook dialog."""
+    raw_report = preview.get("report") or {}
+    if (raw_report.get("identity_reconciliation") or {}).get("confirm_allowed") is False:
+        return False
+    report = raw_report.get("budget") or {}
+    actual = report.get("selected_sheets") or []
+    if report.get("version_records") != len(expected) or len(actual) != len(expected):
+        return False
+    by_name = {r["sheet_name"]: r for r in actual}
+    if len(by_name) != len(expected):
+        return False
+    for row in expected:
+        found = by_name.get(row["sheet_name"], {})
+        if any(found.get(key) != row[key] for key in
+               ("project_hint", "budget_column", "selected_summary_row")):
+            return False
+        amount = _amount(found.get("selected_summary_amount"))
+        if amount is None or amount != _amount(row["selected_summary_amount"]):
+            return False
+    return True

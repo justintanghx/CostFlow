@@ -3404,7 +3404,7 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
 
     def _v2_choose_budget_import(self, file_path):
         from costflow.services.budget_import_selection import BudgetProjectCatalogUnavailable
-        from costflow.views.budget_import_selection_dialog import BudgetImportSelectionDialog
+        from costflow.views.budget_import_selection_dialog import BudgetWorkbookBatchDialog
 
         if not (self.__dict__.get("_nav_cloud_project_catalog")
                 and self.__dict__.get("_nav_cloud_project_catalog_revision")):
@@ -3419,7 +3419,7 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         projects = [dict(item, project_id=str(pid)) for pid, item in catalog.items()
                     if pid and isinstance(item, dict) and item.get("project_name")]
         projects.sort(key=lambda row: str(row["project_name"]).casefold())
-        dialog = BudgetImportSelectionDialog(
+        dialog = BudgetWorkbookBatchDialog(
             file_path, projects, self, cached=getattr(self, "_v2_budget_import_catalog", None))
         try:
             accepted = dialog.exec() == dialog.DialogCode.Accepted
@@ -3431,7 +3431,7 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
                 return (str(getattr(self, "_nav_cloud_project_catalog_revision", "") or "") == revision
                         and str(self._costflow_cloud.session_id() or "") == session
                         and str(getattr(self, "_v2_cloud_org_id", "") or "") == org)
-            return dialog.selection(), dialog.preview_text(), current
+            return dialog.selection(), dialog.preview_text(), current, dialog.expected_groups()
         finally:
             dialog.deleteLater()
 
@@ -3445,12 +3445,14 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         review_lifecycle=None,
         preview_detail: str = "",
         review_current=None,
+        budget_choice=None,
+        budget_expected=None,
     ) -> tuple[str, object]:
         from PyQt6.QtCore import QEventLoop
 
         from costflow.services.i18n import t
 
-        column_mapping = None
+        column_mapping = budget_choice
         if import_type == "vendor_master":
             from costflow.views.supplier_import_dialog import SupplierImportDialog
 
@@ -3459,17 +3461,42 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
                 return "cancelled", None
             column_mapping = mapping_dialog.selection()
 
-        if import_type == "project_budget":
+        if import_type == "project_budget" and budget_choice is None:
             try:
                 choice = self._v2_choose_budget_import(file_path)
             except Exception as exc:
                 return "failed", exc
             if choice is None:
                 return "cancelled", None
-            column_mapping, preview_detail, budget_current = choice
+            groups, preview_detail, budget_current, expected_groups = choice
             prior_review = review_current
-            def review_current():
+            def current():
                 return budget_current() and (not callable(prior_review) or prior_review())
+            combined = {"rows_imported": 0, "rows_skipped": 0, "business_changed": False}
+            for index, (mapping, expected) in enumerate(zip(groups, expected_groups, strict=True)):
+                status, payload = self._v2_run_business_import_file_lifecycle(
+                    adapter=adapter, import_type=import_type, file_path=file_path,
+                    title=f"{title} ({index + 1}/{len(groups)})", review_current=current,
+                    budget_choice=mapping, budget_expected=expected,
+                )
+                if status != "confirmed":
+                    if index:
+                        # Earlier groups are committed; refresh them and never
+                        # describe a partial import as a complete rollback.
+                        try:
+                            self._v2_refresh_after_business_import(import_type)
+                        except Exception:
+                            pass
+                    if status == "close_cancelled":
+                        return status, payload
+                    return "failed", RuntimeError(
+                        f"{index}/{len(groups)} groups completed; stopped at group {index + 1}. "
+                        f"Completed groups remain imported. {payload or status}")
+                response = payload if isinstance(payload, dict) else {}
+                combined["rows_imported"] += int(response.get("rows_imported") or response.get("records_imported") or 0)
+                combined["rows_skipped"] += int(response.get("rows_skipped") or 0)
+                combined["business_changed"] |= response.get("business_changed") is not False
+            return "confirmed", combined
 
         def build_lifecycle():
             if import_type == "project_budget" and callable(review_current) and not review_current():
@@ -3494,6 +3521,8 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         self._v2_business_import_preview_label = f"{title}: {os.path.basename(file_path)}"
         self._v2_business_import_preview_detail = preview_detail
         self._v2_business_import_review_current = review_current
+        self._v2_budget_expected_preview = budget_expected
+        self._v2_budget_preview_error = None
         self._v2_business_import_result = (
             "failed",
             RuntimeError("business import worker finished without a terminal result"),
@@ -3551,12 +3580,16 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             worker.start()
             loop.exec()
             worker.wait()
+            if self._v2_budget_preview_error is not None:
+                return "failed", self._v2_budget_preview_error
             return self._v2_business_import_result
         finally:
             self._v2_close_business_import_progress()
             self._v2_business_import_loop = None
             self._v2_business_import_preview_detail = ""
             self._v2_business_import_review_current = None
+            self._v2_budget_expected_preview = None
+            self._v2_budget_preview_error = None
             self._v2_business_import_worker = None
             worker.deleteLater()
 
@@ -3608,6 +3641,17 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         if worker is not getattr(self, "_v2_business_import_worker", None):
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
+            return
+        expected = getattr(self, "_v2_budget_expected_preview", None)
+        if expected is not None:
+            from costflow.services.budget_import_selection import budget_preview_matches_selection
+            review = getattr(self, "_v2_business_import_review_current", None)
+            if (callable(review) and not review()) or not budget_preview_matches_selection(preview, expected):
+                self._v2_budget_preview_error = RuntimeError(
+                    "budget_batch_preview_mismatch: server preview differs from confirmed workbook selection; not imported")
+                worker.cancel_preview()
+            else:
+                worker.confirm_preview()
             return
         self._v2_close_business_import_progress()
         try:

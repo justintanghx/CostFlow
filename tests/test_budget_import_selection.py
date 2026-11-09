@@ -266,7 +266,7 @@ def test_original_entry_uses_verified_roster_and_cancellation_creates_no_lifecyc
         def deleteLater(self):
             pass
 
-    monkeypatch.setattr(module, "BudgetImportSelectionDialog", Dialog)
+    monkeypatch.setattr(module, "BudgetWorkbookBatchDialog", Dialog)
     owner = SimpleNamespace(
         _nav_cloud_project_catalog={"stable-p1": {"project_name": "Verified name"}},
         _nav_cloud_project_catalog_revision="r7",
@@ -332,13 +332,16 @@ def test_accepted_entry_guard_tracks_catalog_session_and_org(monkeypatch, catalo
         def selection(self):
             return mapping
 
+        def expected_groups(self):
+            return []
+
         def preview_text(self):
             return "local choices"
 
         def deleteLater(self):
             pass
 
-    monkeypatch.setattr(module, "BudgetImportSelectionDialog", Dialog)
+    monkeypatch.setattr(module, "BudgetWorkbookBatchDialog", Dialog)
     cloud = SimpleNamespace(value="session")
     cloud.session_id = lambda: cloud.value
     owner = SimpleNamespace(
@@ -347,7 +350,7 @@ def test_accepted_entry_guard_tracks_catalog_session_and_org(monkeypatch, catalo
         _costflow_cloud=cloud,
         _v2_cloud_org_id="org",
     )
-    selected, detail, current = namespace[method.name](owner, "not-read.xlsx")
+    selected, detail, current, _expected = namespace[method.name](owner, "not-read.xlsx")
     assert selected is mapping and detail == "local choices" and current()
     for obj, key, value in (
         (owner, "_nav_cloud_project_catalog_revision", "r8"),
@@ -390,7 +393,8 @@ def test_server_report_does_not_hide_coded_rows_after_selected_total():
     assert row["budget_column"] == 3 and row["preserved_source_rows"] == 6
 
 
-def test_real_controller_worker_chain_passes_mapping_to_synthetic_lifecycle(app, monkeypatch):
+@pytest.mark.parametrize("matches", [False, True])
+def test_real_controller_worker_chain_passes_mapping_to_synthetic_lifecycle(app, monkeypatch, matches):
     from PyQt6.QtWidgets import QMessageBox, QProgressDialog, QWidget
 
     from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
@@ -422,7 +426,9 @@ def test_real_controller_worker_chain_passes_mapping_to_synthetic_lifecycle(app,
         "file_sha256": "a" * 64,
         "sheets": [{"sheet_name": "A", "project_id": "p1", "budget_column": 3, "summary_row": 6}],
     }
-    owner._v2_choose_budget_import = lambda _: (mapping, "local choices", lambda: True)
+    expected = [dict(sheet_name="A", project_hint="p1", budget_column=3,
+                     selected_summary_row=6, selected_summary_amount="200")]
+    owner._v2_choose_budget_import = lambda _: ([mapping], "local choices", lambda: True, [expected])
     calls, prompts = [], []
 
     class Lifecycle:
@@ -431,7 +437,7 @@ def test_real_controller_worker_chain_passes_mapping_to_synthetic_lifecycle(app,
             return {
                 "status": "awaiting_confirmation",
                 "report": {
-                    "budget": {"version_records": 1, "source_coded_rows": 3, "selected_sheets": []}
+                    "budget": {"version_records": 1, "source_coded_rows": 3, "selected_sheets": copy.deepcopy(expected) if matches else []}
                 },
             }
 
@@ -440,7 +446,9 @@ def test_real_controller_worker_chain_passes_mapping_to_synthetic_lifecycle(app,
             return {"status": "cancelled"}
 
         def confirm(self):
-            pytest.fail("test must never confirm")
+            assert matches
+            calls.append("synthetic-confirm")
+            return {"status": "succeeded", "rows_imported": 1}
 
     def begin_import(**kwargs):
         calls.append(kwargs)
@@ -457,9 +465,63 @@ def test_real_controller_worker_chain_passes_mapping_to_synthetic_lifecycle(app,
         file_path="synthetic-not-read.xlsx",
         title="Budget",
     )
-    assert status == "cancelled" and payload["status"] == "cancelled"
+    if matches:
+        assert status == "confirmed" and payload["rows_imported"] == 1
+        assert calls[1:] == ["synthetic-preview", "synthetic-confirm"]
+    else:
+        assert status == "failed" and "budget_batch_preview_mismatch" in str(payload)
+        assert calls[1:] == ["synthetic-preview", "synthetic-cancel"]
     assert calls[0]["column_mapping"] is mapping
-    assert calls[1:] == ["synthetic-preview", "synthetic-cancel"]
-    assert prompts and "local choices" in prompts[0]
+    assert not prompts  # confirmed choices never need a per-group dialog
     owner.deleteLater()
     app.processEvents()
+
+
+def test_batch_groups_one_hundred_sheets_keep_transport_limits(catalog, projects):
+    from costflow.services.budget_import_selection import budget_selection_groups
+    sheets, rows = [], []
+    for i in range(100):
+        sheet = copy.deepcopy(catalog['sheets'][0])
+        sheet['sheet_name'] = f'Project {i}'
+        sheets.append(sheet)
+        rows.append(dict(sheet_name=sheet['sheet_name'], project_id=f'p{i}', budget_column=3, summary_row=6))
+    model = BudgetImportSelection(dict(catalog, sheets=sheets), projects)
+    groups = budget_selection_groups(model, rows)
+    assert len(groups) == 13
+    assert [r for g in groups for r in g['sheets']] == rows
+    with pytest.raises(ValueError, match='duplicate_project'):
+        budget_selection_groups(model, rows + [dict(rows[0], sheet_name='Other')])
+
+
+def test_batch_dialog_reuses_table_and_suggests_project_total(catalog, projects, app):
+    from costflow.views.budget_import_selection_dialog import BudgetWorkbookBatchDialog
+    first = catalog['sheets'][0]
+    first['sheet_name'] = 'Project One'
+    first['version_flags'] = []
+    first['header']['column_label_map'] = {'0': 'cost_code', '1': 'description', '2': 'budget'}
+    dialog = BudgetWorkbookBatchDialog('budget.xlsx', projects, catalog=catalog)
+    assert dialog.match.table.rowCount() == 2
+    assert dialog.match._pickers[0].current_pid() == 'p1'
+    assert dialog._totals[0].currentData() == 6
+    assert dialog.match._checks[0].isChecked()
+    assert not dialog.match._checks[1].isChecked()
+    assert '3:' in dialog.match.table.item(0, 6).text()
+    dialog.accept()
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert dialog.selection()[0]['sheets'][0]['summary_row'] == 6
+    assert dialog.expected_groups()[0][0]['selected_summary_amount'] == '200'
+    dialog.deleteLater()
+
+
+def test_batch_preview_binds_amount_project_and_source_coordinates():
+    from costflow.services.budget_import_selection import budget_preview_matches_selection
+    expected = [dict(sheet_name='A', project_hint='p1', budget_column=3,
+                     selected_summary_row=6, selected_summary_amount='200')]
+    preview = {'report': {'budget': {'version_records': 1, 'selected_sheets': copy.deepcopy(expected)}}}
+    assert budget_preview_matches_selection(preview, expected)
+    for key, value in [('project_hint', 'p2'), ('budget_column', 4),
+                       ('selected_summary_row', 7), ('selected_summary_amount', '201')]:
+        bad = copy.deepcopy(preview)
+        bad['report']['budget']['selected_sheets'][0][key] = value
+        assert not budget_preview_matches_selection(bad, expected)
+    assert not budget_preview_matches_selection({}, expected)

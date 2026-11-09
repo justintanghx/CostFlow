@@ -275,3 +275,139 @@ class BudgetImportSelectionDialog(QDialog):
             self.reject()
         else:
             super().closeEvent(event)
+
+class BudgetWorkbookBatchDialog(BudgetImportSelectionDialog):
+    """Restore the original all-worksheet chooser over the cloud import path."""
+
+    def _set_catalog(self, catalog):
+        import os
+        from collections import Counter
+
+        from PyQt6.QtWidgets import QTableWidgetItem
+
+        from costflow.services.budget_import_selection import suggest_budget_choices
+        from costflow.views.budget_workbook import BudgetProjectMatchDialog
+
+        self.catalog = catalog
+        self.model = BudgetImportSelection(catalog, self.projects)
+        suggestions = suggest_budget_choices(catalog, self.projects,
+                                              os.path.splitext(os.path.basename(self._path))[0])
+        scans = [dict(s, file_name=os.path.basename(self._path),
+                      suggested_project_id=suggestions[s["sheet_name"]]["project_id"])
+                 for s in catalog["sheets"] if s.get("amount_columns")]
+        # Reuse the original searchable project/scope table and picker, not a
+        # second importer or a local database write path.
+        self.match = BudgetProjectMatchDialog(
+            scans, [(p["project_id"], p["project_name"]) for p in self.projects], self)
+        self.match.setWindowFlags(Qt.WindowType.Widget)
+        self.match.rejected.connect(self.reject)
+        for i in range(self.layout().count()):
+            item = self.layout().itemAt(i)
+            if item.widget():
+                item.widget().hide()
+            elif item.layout():
+                for j in range(item.layout().count()):
+                    child = item.layout().itemAt(j).widget()
+                    if child:
+                        child.hide()
+        self.layout().addWidget(self.match, 1)
+        self.match.table.setColumnCount(7)
+        self.match.table.setHorizontalHeaderLabels([
+            self.text("文件", "File"), self.text("工作表", "Worksheet"),
+            self.text("标准项目", "Project"), self.text("导入", "Import"),
+            self.text("预算金额列", "Amount column"), self.text("源总额行及金额", "Source total"),
+            self.text("自动识别列", "Recognized columns")])
+        self._amounts, self._totals = [], []
+        duplicates = Counter(suggestions[s["sheet_name"]]["project_id"] for s in scans)
+        fields = {"cost_code": "科目代码", "item": "名称", "description": "描述",
+                  "quantity": "工程量", "unit": "单位", "unit_price": "单价", "budget": "预算金额"}
+        for i, scan in enumerate(scans):
+            col, total = QComboBox(), QComboBox()
+            col.addItem(self.text("请选择", "Choose"), None)
+            for c in scan["amount_columns"]:
+                col.addItem(f"{c['column']}: {c['label']}", c["column"])
+            self._amounts.append(col)
+            self._totals.append(total)
+            self.match.table.setCellWidget(i, 4, col)
+            self.match.table.setCellWidget(i, 5, total)
+            labels = (scan.get("header") or {}).get("column_label_map", {})
+            self.match.table.setItem(i, 6, QTableWidgetItem("; ".join(
+                f"{int(k)+1}: {v if self.english else fields.get(v, v)}" for k, v in labels.items())))
+            col.currentIndexChanged.connect(lambda _=None, row=i: self._batch_column_changed(row))
+            suggestion = suggestions[scan["sheet_name"]]
+            col.setCurrentIndex(max(0, col.findData(suggestion["budget_column"])))
+            if total.count() == 0:
+                self._batch_column_changed(i)
+            total.setCurrentIndex(max(0, total.findData(suggestion["summary_row"])))
+            # Multiple versions for one project require an explicit scope choice.
+            self.match._checks[i].setChecked(bool(suggestion["project_id"]
+                and duplicates[suggestion["project_id"]] == 1
+                and suggestion["budget_column"] and suggestion["summary_row"]
+                and not scan.get("version_flags")))
+        self.match.table.setColumnWidth(4, 160)
+        self.match.table.setColumnWidth(5, 240)
+        self.match.table.setColumnWidth(6, 260)
+        self.match.layout().insertWidget(0, QLabel(self.text(
+            "核对自动匹配及总额后，一次确认批量导入。重复版本、未识别或不明确的项目请手动选择；内部自动分组，失败即停止，已成功分组保留。",
+            "Review matches and totals, then import once. Resolve ambiguous or duplicate versions. Groups run automatically; stop on failure, preserving completed groups.")))
+        buttons = self.match.findChild(QDialogButtonBox)
+        buttons.accepted.disconnect()
+        buttons.rejected.disconnect()
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(self.text("确认并批量导入", "Confirm batch import"))
+        self.setWindowTitle(self.text("批量预算导入", "Batch budget import"))
+        self.resize(min(1400, self.maximumWidth()), min(850, self.maximumHeight()))
+
+    def __init__(self, path, projects, parent=None, **kwargs):
+        self._path = path
+        self._groups = None
+        super().__init__(path, projects, parent, **kwargs)
+
+    def _batch_column_changed(self, row):
+        total = self._totals[row]
+        total.clear()
+        total.addItem(self.text("请选择源总额行", "Choose source total"), None)
+        column = self._amounts[row].currentData()
+        if column is not None:
+            for candidate in self.model.summary_candidates(self.match._scans[row]["sheet_name"], column):
+                total.addItem(f"{candidate['row']}: {candidate['amount']} | {' | '.join(candidate['labels'])}", candidate["row"])
+
+    def accept(self):
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.services.budget_import_selection import budget_selection_groups
+        if not self.model or not hasattr(self, "match"):
+            return
+        choices = []
+        try:
+            for i, scan in enumerate(self.match._scans):
+                if not self.match._checks[i].isChecked():
+                    continue
+                one = BudgetImportSelection(self.catalog, self.projects)
+                one.add(scan["sheet_name"], self.match._pickers[i].current_pid(),
+                        self._amounts[i].currentData(), self._totals[i].currentData())
+                choices.extend(one.chosen)
+            self._groups = budget_selection_groups(self.model, choices)
+        except (ValueError, KeyError, StopIteration) as exc:
+            QMessageBox.warning(self, self.windowTitle(), self.text(
+                "请检查勾选行：项目、金额列及源总额行必须完整；同一项目只能选择一个版本。", "Check selected rows: project, amount and total are required; choose one version per project.") + "\n" + str(exc))
+            return
+        self.model.chosen = choices
+        QDialog.accept(self)
+
+    def selection(self):
+        return self._groups
+
+    def expected_groups(self):
+        groups = []
+        for group in self._groups:
+            expected = []
+            for row in group["sheets"]:
+                total = next(c for c in self.model.summary_candidates(row["sheet_name"], row["budget_column"])
+                             if c["row"] == row["summary_row"])
+                expected.append(dict(sheet_name=row["sheet_name"], project_hint=row["project_id"],
+                                     budget_column=row["budget_column"], selected_summary_row=row["summary_row"],
+                                     selected_summary_amount=total["amount"]))
+            groups.append(expected)
+        return groups
