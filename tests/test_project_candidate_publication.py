@@ -383,3 +383,51 @@ def test_canonical_spans_and_directory_share_one_eight_mib_budget():
     assert sum(len(part) for _, parts in retained.values() for part in parts) <= 8 * 1024 * 1024
     assert max(len(part) for _, parts in retained.values() for part in parts) <= 64 * 1024
     assert encode_project_facts(decoded, shared_subtrees=retained) == encode_project_facts(payload)
+
+@pytest.mark.parametrize("oversized", [False, True])
+def test_candidate_only_rebuild_bounds_live_packets_not_total(monkeypatch, oversized):
+    from types import SimpleNamespace
+    import business_api.project_analysis_outputs as outputs
+    import business_api.project_facts_publication as facts
+    import business_api.dependency_scopes as dependencies
+    import business_api.ledger_comparison_refresh as ledger
+    import business_api.project_rollup_jobs as rollups
+    import business_api.project_runtime_outputs as runtime
+
+    events = []
+    class Cursor:
+        async def execute(self, *args):
+            pass
+        async def fetchall(self):
+            return [{"project_id": value} for value in ("one", "two", "three")]
+    async def fixed(value, *args, **kwargs):
+        return value
+    monkeypatch.setattr(dependencies, "lock_projection_scope", lambda *a: fixed(SimpleNamespace(scope=SimpleNamespace(global_write=True))))
+    monkeypatch.setattr(dependencies, "validate_projection_scope", lambda *a: fixed(None))
+    monkeypatch.setattr(dependencies, "candidate_directory_hash", lambda *a: fixed("new-directory"))
+    monkeypatch.setattr(ledger, "refresh_ledger_comparisons", lambda *a: fixed(set()))
+    monkeypatch.setattr(rollups, "prepare_project_rollup", lambda *a: fixed(SimpleNamespace(replay=None, values_by_project={})))
+    monkeypatch.setattr(rollups, "publish_prepared_project_rollup", lambda *a: fixed(SimpleNamespace(output_revision=2)))
+    monkeypatch.setattr(runtime, "load_publication_terminal_jobs", lambda *a: fixed([]))
+    monkeypatch.setattr(facts, "prepare_publication_candidates", lambda *a, **k: fixed({"shared_subtrees": {}}))
+    async def candidate(*args, project_id, **kwargs):
+        events.append(("prepare", project_id))
+        return b"x" * (101 if oversized and project_id == "two" else 60)
+    async def publish(*args, project_id, prepared, **kwargs):
+        events.append(("publish", project_id))
+        assert len(prepared) == 60
+    async def reader(cur, callback):
+        return callback(None)
+    monkeypatch.setattr(facts, "prepare_project_candidates", candidate)
+    monkeypatch.setattr(facts, "compact_prepared_facts", lambda packet, **kwargs: packet)
+    monkeypatch.setattr(facts, "MAX_PREPARED_BYTES", 100)
+    monkeypatch.setattr(outputs, "_build_with_transaction_reader", reader)
+    monkeypatch.setattr(outputs, "publish_project_analysis", publish)
+    if oversized:
+        from business_api.read_models import ReadModelUnavailable
+        with pytest.raises(ReadModelUnavailable, match="bounded prepared-data"):
+            asyncio.run(outputs.rebuild_project_analysis(Cursor(), {}))
+        assert events == [("prepare", "one"), ("publish", "one"), ("prepare", "two")]
+    else:
+        asyncio.run(outputs.rebuild_project_analysis(Cursor(), {}))
+        assert events == [(action, project) for project in ("one", "two", "three") for action in ("prepare", "publish")]

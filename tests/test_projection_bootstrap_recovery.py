@@ -80,6 +80,8 @@ class _RecoveryCursor:
     def read(self, sql, params=()):
         statement = " ".join(sql.split())
         self.calls.append((statement, tuple(params)))
+        if statement.startswith("select 'project' as kind"):
+            return [{"kind": kind, "count": 2, "revision": 1} for kind in ("code", "project", "vendor")]
         if "empty_flow_candidates" in statement:
             return []
         if "with proven_empty as" in statement:

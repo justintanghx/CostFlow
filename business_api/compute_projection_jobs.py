@@ -563,6 +563,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 
     from .empty_flow_coverage import proven_empty_sources
+    from .dependency_scopes import candidate_directory_hash
     from .project_analysis_outputs import PROJECT_ANALYSIS_VIEWS, _build_with_transaction_reader
     from .recovery_inputs import capture_recovery_inputs, recovery_target
     from .supplier_retirement import ensure_supplier_retirement
@@ -577,6 +578,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     # that later drain only the newly returned target jobs).
     await _dead_letter_expired_compute_jobs(cur)
     input_versions = await capture_recovery_inputs(cur)
+    directory_hash = await candidate_directory_hash(cur)
     # A current, successful publication may contain zero leaves after the
     # user deletes the last leaf. Reuse the reader's complete input proof;
     # a tombstone or a different source's proof cannot cover a missing row.
@@ -783,6 +785,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
                on head.org_id=project.org_id and head.project_id=project.project_id
              where project.org_id='local' and coalesce(project.is_deleted,0)=0
                and (head.schema_version is distinct from %s
+                 or head.manifest->>'candidate_inputs_hash' is distinct from %s
                  or head.manifest->'views' is distinct from %s::jsonb
                  or not exists (
                    select 1 from business_project_runtime_snapshots snapshot
@@ -852,6 +855,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
             VENDOR_RECOGNITION_SCHEMA_VERSION,
             COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
             PROJECT_ANALYSIS_SCHEMA_VERSION,
+            directory_hash,
             json.dumps(sorted(PROJECT_ANALYSIS_VIEWS)),
             PRESENTATION_CONTRACT_VERSION,
             PROJECT_FACTS_SCHEMA_VERSION,

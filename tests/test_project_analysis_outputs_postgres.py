@@ -824,3 +824,39 @@ async def _concurrent_payment(dsn, monkeypatch, change_kind):
     assert sum(row["values"]["payment_amount"] for row in latest["rows"]) == (90 if change_kind == "payment" else 85)
     assert latest["projection_revision"] != old["projection_revision"]
     await repository._pool.close()
+
+@pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
+def test_candidate_stream_failure_rolls_back_all_heads(postgres_dsn, monkeypatch):
+    import business_api.project_analysis_outputs as outputs
+    import business_api.project_facts_publication as facts
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','candidate-a','A'),('local','candidate-b','B')")
+                async with conn.cursor() as cur:
+                    await outputs.rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
+            async with repository._pool.connection() as conn:
+                before = await (await conn.execute("select project_id,revision,manifest from business_project_analysis_heads order by project_id")).fetchall()
+                await conn.execute("update cloud_project_master set project_name='Changed',revision=revision+1 where project_id='project-1'")
+            original = facts.prepare_project_candidates
+            visited = []
+            async def failing(*args, project_id, **kwargs):
+                visited.append(project_id)
+                if len(visited) == 2:
+                    raise RuntimeError('injected candidate failure')
+                return await original(*args, project_id=project_id, **kwargs)
+            monkeypatch.setattr(facts, 'prepare_project_candidates', failing)
+            with pytest.raises(RuntimeError, match='injected candidate failure'):
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        await outputs.rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ['project-1'], "request_scope": {"candidate_change": True, "dependency_global": True}})
+            assert len(visited) == 2
+            async with repository._pool.connection() as conn:
+                after = await (await conn.execute("select project_id,revision,manifest from business_project_analysis_heads order by project_id")).fetchall()
+            assert after == before
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
