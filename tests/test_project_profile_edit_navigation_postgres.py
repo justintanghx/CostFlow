@@ -63,6 +63,11 @@ def test_profile_grid_edits_survive_navigation(loaded_window, qapp, postgres_dsn
                                "values('local','project-1','Community','Community','Original',3),"
                                "('local','other-project','ADU','Other Owner','Other Progress',7)")
             async with conn.cursor() as cur:
+                # Establish the same one-time supplier initialization as the
+                # production worker before taking the financial baseline.
+                from business_api.supplier_retirement import ensure_supplier_retirement
+
+                await ensure_supplier_retirement(cur)
                 await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1", "other-project"]})
 
     async def profile():
@@ -117,11 +122,20 @@ def test_profile_grid_edits_survive_navigation(loaded_window, qapp, postgres_dsn
             changes = changes[:3]
         for field, value in changes:
             prefix = "summary_" if mode == ViewMode.COST_SUMMARY else "project_info_"
-            model = w._v2_dyn_grid.grid_model()
-            row = next(i for i, r in enumerate(model.rows()) if r.raw_cells.get("project_id" if mode == ViewMode.PROJECT_INFO else "summary_project_id") == "project-1")
-            col = next(i for i, c in enumerate(model.columns()) if c.key == prefix + field)
-            assert _wait_until(qapp, lambda model=model, row=row, col=col:
-                              bool(model.flags(model.index(row, col)) & Qt.ItemFlag.ItemIsEditable)), (field, w.lbl_table_hint.text())
+            def editable_cell(prefix=prefix, field=field):
+                # A queued authoritative repaint may reorder the same model.
+                # Resolve the intended project after processing those events,
+                # never carry a numeric row index across the readiness wait.
+                model = w._v2_dyn_grid.grid_model()
+                identity = "project_id" if mode == ViewMode.PROJECT_INFO else "summary_project_id"
+                row = next((i for i, r in enumerate(model.rows())
+                            if r.raw_cells.get(identity) == "project-1"), None)
+                col = next((i for i, c in enumerate(model.columns()) if c.key == prefix + field), None)
+                if row is None or col is None or not model.flags(model.index(row, col)) & Qt.ItemFlag.ItemIsEditable:
+                    return None
+                return model, row, col
+            assert _wait_until(qapp, lambda: editable_cell() is not None), (field, w.lbl_table_hint.text())
+            model, row, col = editable_cell()
             if entry == "model":
                 assert model.setData(model.index(row, col), value, Qt.ItemDataRole.EditRole)
             else:
