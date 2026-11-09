@@ -780,12 +780,16 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
                and coalesce(values->>'financial_by_cost_code_schema_version','')<>%s)
               as project_financial_schema_mismatch_count,
             __PROJECT_INPUTS_UNSEALED__ as project_inputs_unsealed_count,
+            (select count(*) from business_project_analysis_heads head
+             join cloud_project_master project using(org_id,project_id)
+             where head.org_id='local' and coalesce(project.is_deleted,0)=0
+               and head.manifest->>'candidate_inputs_hash' is distinct from %s)
+              as candidate_directory_stale_count,
             (select count(*) from cloud_project_master project
              left join business_project_analysis_heads head
                on head.org_id=project.org_id and head.project_id=project.project_id
              where project.org_id='local' and coalesce(project.is_deleted,0)=0
                and (head.schema_version is distinct from %s
-                 or head.manifest->>'candidate_inputs_hash' is distinct from %s
                  or head.manifest->'views' is distinct from %s::jsonb
                  or not exists (
                    select 1 from business_project_runtime_snapshots snapshot
@@ -823,7 +827,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
              order by created_at desc,output_revision desc limit 1) as contract_output_rows
           from revisions
         )
-        select
+        select candidate_directory_stale_count,
           exists(
             select 1 from business_compute_jobs job
             where job.job_type=any(%s::text[])
@@ -854,8 +858,8 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
             len(empty_sources),
             VENDOR_RECOGNITION_SCHEMA_VERSION,
             COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
-            PROJECT_ANALYSIS_SCHEMA_VERSION,
             directory_hash,
+            PROJECT_ANALYSIS_SCHEMA_VERSION,
             json.dumps(sorted(PROJECT_ANALYSIS_VIEWS)),
             PRESENTATION_CONTRACT_VERSION,
             PROJECT_FACTS_SCHEMA_VERSION,
@@ -913,7 +917,9 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         # contract-only partial chain cannot consume all project targets.
         if PROJECT_ROLLUP_JOB_TYPE not in global_job_types:
             global_job_types.append(PROJECT_ROLLUP_JOB_TYPE)
-    if not repair_sources and not global_job_types and not repair_projects:
+    candidate_only = (not deferred and bool(state.get("candidate_directory_stale_count"))
+                      and not repair_sources and not global_job_types and not repair_projects)
+    if not repair_sources and not global_job_types and not repair_projects and not candidate_only:
         return ()
 
     # Do the expensive diagnosis without blocking normal edits. Only admission
@@ -945,6 +951,16 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
             pass  # The same invalid proof still requires the bounded global plan.
     if repair_projects and global_job_types and PROJECT_ROLLUP_JOB_TYPE not in global_job_types:
         global_job_types.append(PROJECT_ROLLUP_JOB_TYPE)
+
+    if candidate_only:
+        # A changed picker directory does not invalidate every project's amounts.
+        # Reuse the existing global publication gate and current financial map;
+        # refresh candidate packets once, with no per-project financial jobs.
+        target = await recovery_target(cur, input_versions=input_versions)
+        return await _enqueue_projection_bootstrap(cur, repair_sources=[],
+            global_job_types=[PROJECT_ROLLUP_JOB_TYPE], project_ids=[], policy_upgrade=False,
+            target=target, targets=[target], scoped=False, financial_targets={},
+            empty_financial=True, candidate_only=True)
 
     policy_upgrade = False
     if not repair_sources and bool(state.get("vendor_missing")):
@@ -1024,7 +1040,7 @@ async def _projection_recovery_target_retained(cur, target, *, failed_only=False
 
 async def _enqueue_projection_bootstrap(cur, *, repair_sources, global_job_types, project_ids,
                                         policy_upgrade, target, targets, scoped, financial_targets,
-                                        empty_financial=False):
+                                        empty_financial=False, candidate_only=False):
     from psycopg.types.json import Jsonb
 
     # Admission and all job inserts remain in the caller's existing transaction
@@ -1146,6 +1162,10 @@ async def _enqueue_projection_bootstrap(cur, *, repair_sources, global_job_types
                 f"{operation_id}:{job_type}" + (f":{financial_target}" if financial else ""),
                 Jsonb(publication_request_scope(job_type, {"bootstrap": True, "required_output": job_type,
                     **({"recognition_policy_upgrade": True} if policy_upgrade and not financial else {}),
+                    **({"scope_version": 2, "scope_kind": "global", "global_reason": "bootstrap",
+                        "write_project_ids": [], "comparison_project_ids": [],
+                        "candidate_change": True, "recovery_target": target}
+                       if candidate_only and financial else {}),
                     **({"scope_version": 2, "scope_kind": "projects", "write_project_ids": financial_project_ids,
                         "comparison_project_ids": financial_project_ids,
                         "recovery_target": financial_target} if financial_project is not None else {})})),

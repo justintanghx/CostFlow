@@ -38,6 +38,7 @@ class _RecoveryCursor:
     def __init__(self, *, structural_missing=False, blocked=("p1",)):
         self.projects = ("p1", "p2")
         self.retired = ()
+        self.candidate_stale = False
         self.blocked = set(blocked)
         self.structural_missing = structural_missing
         self.contract_missing = False
@@ -92,7 +93,8 @@ class _RecoveryCursor:
         if "as foundational_job_active" in statement:
             return [{"foundational_job_active": self.active, "vendor_missing": False,
                      "supplier_missing": False, "project_rollup_missing": self.structural_missing,
-                     "contract_rollup_missing": self.contract_missing}]
+                     "contract_rollup_missing": self.contract_missing,
+                     "candidate_directory_stale_count": int(self.candidate_stale)}]
         if "current_global as" in statement and "as required" in statement:
             return [{"required": False}]
         if "shared_terminal_ids as materialized" in statement:
@@ -495,5 +497,19 @@ def test_retired_financial_head_gets_only_one_scoped_recovery():
     assert _run_immediate(compute_projection_jobs.ensure_required_projection_bootstrap_jobs(cursor)) == ("recalculate_project_rollups",)
     assert len(cursor.jobs) == 1
     assert cursor.jobs[0][6].obj == ["removed"]
+    assert _run_immediate(compute_projection_jobs.ensure_required_projection_bootstrap_jobs(cursor)) == ()
+    assert len(cursor.jobs) == 1
+
+
+def test_directory_only_drift_queues_one_publication_not_all_financial_jobs(monkeypatch):
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "eager")
+    cursor = _RecoveryCursor(blocked=())
+    cursor.candidate_stale = True
+    assert _run_immediate(compute_projection_jobs.ensure_required_projection_bootstrap_jobs(cursor)) == ("recalculate_project_rollups",)
+    assert len(cursor.jobs) == 1
+    assert cursor.jobs[0][6].obj == []
+    scope = cursor.jobs[0][8].obj
+    assert scope['scope_kind'] == 'global'
+    assert scope['write_project_ids'] == []
     assert _run_immediate(compute_projection_jobs.ensure_required_projection_bootstrap_jobs(cursor)) == ()
     assert len(cursor.jobs) == 1

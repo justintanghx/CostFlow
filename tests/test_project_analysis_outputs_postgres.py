@@ -885,3 +885,34 @@ def test_scoped_deleted_project_retires_current_financial_head_preserves_history
         finally:
             await repository._pool.close()
     _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
+def test_directory_only_publication_reuses_all_financial_versions(postgres_dsn, monkeypatch):
+    import business_api.project_rollup_jobs as rollups
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
+                before = await (await conn.execute("select project_id,financial_revision from business_project_financial_heads order by project_id")).fetchall()
+                await conn.execute("update cloud_project_master set project_name='Renamed',revision=revision+1 where project_id='project-1'")
+            def forbidden(*args, **kwargs):
+                raise AssertionError('directory refresh must not recalculate financial amounts')
+            monkeypatch.setattr(rollups, 'calculate_p1_project_financial_facts', forbidden)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": [], "request_scope": {
+                        "scope_version": 2, "scope_kind": "global", "global_reason": "bootstrap",
+                        "write_project_ids": [], "comparison_project_ids": [], "candidate_change": True}})
+                    from business_api.dependency_scopes import candidate_directory_hash
+                    digest = await candidate_directory_hash(cur)
+                    await cur.execute("select count(*) as count from business_project_analysis_heads where manifest->>'candidate_inputs_hash' is distinct from %s", (digest,))
+                    assert (await cur.fetchone())['count'] == 0
+                after = await (await conn.execute("select project_id,financial_revision from business_project_financial_heads order by project_id")).fetchall()
+                assert after == before
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
