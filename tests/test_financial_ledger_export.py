@@ -8,9 +8,18 @@ from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from costflow.services.financial_ledger import PaymentLine
 from costflow.services.financial_ledger_export import MONEY_FORMAT, export_ledger
-from costflow.services.i18n import set_language, t
+from costflow.services.i18n import current_language, set_language, t
 from costflow.views.financial_ledger_dialog import LedgerAnalysisDialog
 from tests.test_financial_ledger_dialog import _draft
+
+
+@pytest.fixture(autouse=True)
+def _preserve_language():
+    previous = current_language()
+    try:
+        yield
+    finally:
+        set_language(previous)
 
 
 def test_workbook_reads_back_one_snapshot_exact_signs_formats_and_all_categories(tmp_path):

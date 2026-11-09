@@ -200,6 +200,13 @@ class PersistenceSkipTest(unittest.TestCase):
 class ViewRowsTest(unittest.TestCase):
     """无流程成本视角行(可编辑 + 末尾空白新增行)。"""
 
+    def setUp(self):
+        from costflow.services.i18n import current_language, set_language
+
+        previous = current_language()
+        self.addCleanup(set_language, previous)
+        set_language("zh")
+
     def _db_with_one(self):
         import os
         import tempfile
