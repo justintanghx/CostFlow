@@ -24,6 +24,7 @@ from release_io import canonical, fingerprint, require
 
 ROOT = Path(__file__).resolve().parent
 SCRIPTS = ROOT.parents[1] / "scripts"
+ARCHIVE_BYTES = {"candidate": 113578496, "recovery": 115509248}
 
 
 def run(argv, timeout=120):
@@ -86,7 +87,7 @@ def main():
     paths = {"candidate": args.candidate_archive, "recovery": args.recovery_archive}
     for role in ("candidate", "recovery"):
         d = inspect_archive(
-            paths[role], ARTIFACT_SHA256[role], 113577984 if role == "candidate" else 115509248
+            paths[role], ARTIFACT_SHA256[role], ARCHIVE_BYTES[role]
         )
         require(
             d["config_id"] == (CANDIDATE if role == "candidate" else RECOVERY),
