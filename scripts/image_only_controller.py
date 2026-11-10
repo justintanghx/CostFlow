@@ -1,0 +1,721 @@
+"""Reviewed-input image-only controller. Linux only; no automatic evidence acceptance.
+
+Preparation artifact: NEVER run on production before exact-byte real rehearsal.
+The supplied accepted rehearsal hash is an external approval input, not self-attestation.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import signal
+import subprocess
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+from production_deploy_gate import load_production_deploy_gate
+from single_lock_release import locked_release, validate_inventory
+
+CURRENT = "sha256:886e1924079b739989c04807eabee1eb0af6b2e91d13c8aaed0bed2ef47caae1"
+HISTORICAL = "sha256:06c9d894b73384f8bac59bcdb9e6506e82c6ede7e57c45b923810d3f2f399378"
+# Classic Docker config IDs, not OCI index digests. Target load readback is pending.
+CANDIDATE = "sha256:f0f860cb58d4fcb5fb14f60222008095f5310ba1bc0203b3523fb52df6bd09f6"
+RECOVERY = "sha256:611961328f949190c6f9aee6d8556077fadafdf34b5a2d54c790f8a43c3fd69d"
+SOURCE = (
+    "5f0faa4db928ef81e2c94ce57e791ef8f196de02",
+    "5178b5ecfcace3c1991a6d5bb4b0f551822f3fff",
+    "9e412c4a4d6f6b38f3fad6e3e405c019f442b2bf34af9e5050573c41145d5a10",
+)
+RECOVERY_SOURCE = (
+    "c0fdf09500e5f3901141df434a5ab18b2ccd85f5",
+    "e8d5effa79aeaa570ba12edeed868759eb41b523",
+    "d694a6928cb09f192673c0fe0f1a52532534afef7509a99f48a103ca894e56a6",
+)
+BRIDGE_LABELS = {
+    "com.costflow.compatibility.base-commit": "815dfd3d71d264fe72127c27843f75948e28646c",
+    "com.costflow.compatibility.base-oci-index": "sha256:a3c558c637e7a636c1ae61448fdc178631d8b36c54e131ee0ab78bebf0e13205",
+    "com.costflow.compatibility.purpose": "rollback-summary-overlay-cancel-fix",
+}
+NAMES = ("costflow-business-api", "costflow-projection-job-executor")
+SERVICES = ("business_api", "projection_job_executor")
+GATEWAY = "supabase-kong"
+ENV_KEYS = (
+    "COSTFLOW_IMAGE_SOURCE_COMMIT",
+    "COSTFLOW_IMAGE_SOURCE_TREE",
+    "COSTFLOW_IMAGE_SOURCE_ARCHIVE_SHA256",
+)
+LABEL_KEYS = (
+    "com.costflow.source.commit",
+    "com.costflow.source.tree",
+    "com.costflow.source.archive-sha256",
+)
+ARTIFACT_SHA256 = {
+    "candidate": "13993241e72944560fb1f54f3c4e476fd3e6efd7d38382240345557899b435ee",
+    "recovery": "f97d81208c33e6984b22604cc30a0d8a4a0c5b281cbb72adf979af981b16f6d0",
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def fingerprint(value):
+    return digest(json.dumps(value, sort_keys=True).encode())
+
+
+def bound_json(path, expected):
+    raw = Path(path).read_bytes()
+    require(digest(raw) == expected, "Evidence hash mismatch")
+    return json.loads(raw)
+
+
+def environment(config):
+    rows = config.get("Env") or []
+    values = dict(row.split("=", 1) for row in rows)
+    require(len(values) == len(rows), "Duplicate environment keys")
+    return values
+
+
+def runtime(d, forward=False):
+    """Compare all runtime config except explicitly allowed image/provenance labels."""
+    c = json.loads(json.dumps(d["Config"]))
+    c.pop("Image", None)
+    if c.get("Hostname") == d.get("Id", "")[:12]:
+        c["Hostname"] = "<docker-generated>"
+    c["Env"] = environment(c)
+    if forward:
+        for key in ENV_KEYS:
+            c["Env"].pop(key, None)
+    c["Labels"] = {
+        k: v
+        for k, v in (c.get("Labels") or {}).items()
+        if not k.startswith("com.docker.compose.") and not (forward and k in LABEL_KEYS)
+    }
+    return {"config": c, "host": d["HostConfig"]}
+
+
+def validate_bindings(plan):
+    require(plan.get("candidate_image") == CANDIDATE, "Candidate binding mismatch")
+    require(plan.get("recovery_image") == RECOVERY, "Compatible recovery binding mismatch")
+    require(tuple(plan.get("source", ())) == SOURCE, "Source mismatch")
+    require(tuple(plan.get("recovery_source", ())) == RECOVERY_SOURCE, "Recovery source mismatch")
+    require(plan.get("artifact_sha256") == ARTIFACT_SHA256, "Fixed archive binding mismatch")
+
+
+def target_runtime(d, reverse=False):
+    """Validate exact provenance before excluding only approved metadata."""
+    source = RECOVERY_SOURCE if reverse else SOURCE
+    require(
+        tuple(environment(d["Config"]).get(k) for k in ENV_KEYS) == source,
+        "Target provenance ENV mismatch",
+    )
+    require(
+        tuple((d["Config"].get("Labels") or {}).get(k) for k in LABEL_KEYS) == source,
+        "Target provenance labels mismatch",
+    )
+    value = json.loads(json.dumps(d))
+    if reverse:
+        labels = value["Config"].get("Labels") or {}
+        require(
+            all(labels.get(k) == v for k, v in BRIDGE_LABELS.items()), "Bridge metadata mismatch"
+        )
+        for key in BRIDGE_LABELS:
+            labels.pop(key)
+    return runtime(value, True)
+
+
+def override_services(reverse=False):
+    source = RECOVERY_SOURCE if reverse else SOURCE
+    return {
+        service: {
+            "image": RECOVERY if reverse else CANDIDATE,
+            "pull_policy": "never",
+            "environment": dict(zip(ENV_KEYS, source, strict=False)),
+        }
+        for service in SERVICES
+    }
+
+
+class UncertainCommandOutcome(RuntimeError):
+    """Client termination does not prove a daemon mutation has terminated."""
+
+
+def transaction(backend):
+    """Single switch, bounded recovery. All exceptions after mutation recover once."""
+    backend.preflight()
+    backend.prepare()
+    backend.replacement_started = False
+    try:
+        backend.drain()
+        backend.drained_readback()
+        backend.replace(False)
+        backend.verify(False)
+        backend.restore_gateway()
+        backend.verify(False)
+        backend.smoke()
+        backend.final_readback(False)
+        backend.record("deployed")
+    except UncertainCommandOutcome:
+        backend.uncertain_readback()
+        backend.record("uncertain_operation_manual_readback_required")
+        # Do not race an unfinished forward operation with rollback or start.
+        raise
+    except BaseException:
+        if not backend.replacement_started:
+            try:
+                backend.resume_original()
+                backend.record("aborted_original_restored")
+            except BaseException:
+                backend.record("original_restore_incomplete")
+                raise
+            raise
+        backend.record("recovery_in_progress")
+        try:
+            backend.recover_ingress()
+            backend.replace(True)
+            backend.verify(True)
+            backend.restore_gateway()
+            backend.verify(True)
+            backend.smoke(True)
+            backend.final_readback(True)
+            backend.record("rolled_back")
+        except UncertainCommandOutcome:
+            backend.uncertain_readback()
+            backend.record("uncertain_recovery_manual_readback_required")
+            raise
+        except BaseException:
+            backend.record("recovery_incomplete")
+            raise
+        raise
+
+
+class DockerBackend:
+    def __init__(self, plan, gate_path, gate_sha, *, release_io=None):
+        validate_bindings(plan)
+        self.inventory = validate_inventory(plan.get("protected_inventory"), CANDIDATE, RECOVERY)
+        self.release_io, self.lock_owner = release_io, None
+        self.names, self.services, self.gateway_name = NAMES, SERVICES, GATEWAY
+        self.current, self.recovery = CURRENT, RECOVERY
+        self.plan, self.gate_path, self.gate_sha = plan, gate_path, gate_sha
+        self.old, self.commands, self.hashes = {}, {}, {}
+        self.root = Path(plan["receipt_directory"])
+        self.candidate = plan["candidate_image"]
+        if release_io is not None:
+            release_io.bind(self)
+
+    def assert_locked(self):
+        require(self.lock_owner is not None, "Single production lock owner missing")
+        self.lock_owner.assert_owned()
+
+    def switch_transaction(self):
+        self.assert_locked()
+        transaction(self)
+
+    def final_readback(self, reverse):
+        self.assert_locked()
+        require(self.release_io is not None, "Accepted final readback adapter missing")
+        self.release_io.final_readback(self.lock_owner, reverse)
+
+    def run(self, args, timeout=180):
+        self.assert_locked()
+        deadline = datetime.fromisoformat(self.plan["transaction_deadline"])
+        require(
+            deadline.tzinfo is not None
+            and (deadline - datetime.now(UTC)).total_seconds() > timeout,
+            "Command cannot finish before independent-backup deadline",
+        )
+        mutation = args[:2] in (["docker", "start"], ["docker", "stop"]) or (
+            "compose" in args and "up" in args
+        )
+        if "compose" in args and "up" in args:
+            self.replacement_started = True
+        # Never emit captured output or exception command: env/config may be secret.
+        try:
+            p = subprocess.Popen(
+                args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True
+            )
+        except BaseException:
+            raise UncertainCommandOutcome(
+                "Command launch state unproven; manual readback required"
+            ) from None
+        try:
+            stdout, _ = p.communicate(timeout=timeout)
+        except BaseException:
+            # Kill/reap the CLI and Compose plugin group, not just the CLI.
+            # The daemon may still finish an accepted request. Never infer its
+            # cancellation or immediately submit an opposite mutation.
+            try:
+                try:
+                    os.killpg(p.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                try:
+                    p.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    p.communicate(timeout=2)
+            except BaseException:
+                raise UncertainCommandOutcome(
+                    "Command group termination unproven; manual readback required"
+                ) from None
+            raise UncertainCommandOutcome(
+                "Daemon state requires manual terminal-state readback"
+            ) from None
+        if p.returncode and mutation:
+            raise UncertainCommandOutcome("Mutation failed with potentially partial daemon state")
+        require(p.returncode == 0, "Read-only command failed; inspect sanitized state")
+        return stdout
+
+    def uncertain_readback(self):
+        """Retain the owner during bounded read-only observations, never auto-resume.
+
+        A snapshot is not proof that a daemon request is terminal. The durable
+        marker prohibits retry until the coordinator has reconciled that state.
+        """
+        self.assert_locked()
+        observed = {
+            "terminal_state_proven": False,
+            "automatic_retry_allowed": False,
+            "containers": {},
+        }
+        for name in (*self.names, self.gateway_name):
+            try:
+                value = json.loads(self.run(["docker", "inspect", name], timeout=10))[0]
+                observed["containers"][name] = {
+                    "id": value["Id"],
+                    "image": value["Image"],
+                    "running": value["State"]["Running"],
+                    "status": value["State"].get("Status"),
+                }
+            except BaseException:
+                observed["containers"][name] = {"observation_failed": True}
+        path = self.root / "uncertain-readback.json"
+        with path.open("w", encoding="utf-8") as f:
+            json.dump(observed, f)
+            f.flush()
+            os.fsync(f.fileno())
+
+    def inspect(self, name):
+        return json.loads(self.run(["docker", "inspect", name]))[0]
+
+    def hook(self, name):
+        # Hooks are reviewed read-only drain/smoke probes, no shell or inline code.
+        item = self.plan["probes"][name]
+        path = Path(item["path"])
+        require(digest(path.read_bytes()) == item["sha256"], "Probe drift")
+        require(self.run(["python3", "-B", str(path)]).strip() == b"PASS", "Probe failed")
+
+    def gate(self):
+        self.assert_locked()
+        if self.release_io is not None:
+            return self.release_io.current_gate(self.lock_owner)
+        result = load_production_deploy_gate(
+            Path(self.gate_path),
+            expected_sha256=self.gate_sha,
+            expected_current_image_ids=self.inventory["current"],
+            expected_rollback_image_ids=self.inventory["rollback"],
+            expected_retained_image_ids=self.inventory.get("retained", []),
+            retained_approval_path=(
+                Path(self.plan["retained_approval_path"])
+                if self.inventory.get("retained")
+                else None
+            ),
+            expected_retained_approval_sha256=self.plan.get("retained_approval_file_sha256", ""),
+            expected_candidate_image_ids=[self.candidate],
+            expected_operation="deployment",
+            required_service_images=self.inventory["service_images"],
+            required_rollback_service_images=self.inventory["rollback_service_images"],
+            expected_backup_target_sha256=self.plan["backup_target_sha256"],
+        )
+        captured = datetime.fromisoformat(result["captured_at"])
+        require(captured >= self.lock_owner.acquired_at, "Gate evidence predates lock acquisition")
+        require(
+            all(
+                self.inventory["service_images"].get(s) == self.current
+                and self.inventory["rollback_service_images"].get(s) == self.recovery
+                for s in self.names
+            ),
+            "Managed service role binding mismatch",
+        )
+        return result
+
+    def preflight(self):
+        gate = self.gate()
+        capacity_path = self.plan.get("io", {}).get("paths", {}).get("root", "/home/ubuntu")
+        st = os.statvfs(capacity_path)
+        free = st.f_bavail * st.f_frsize
+        require(
+            free - gate["projected_deploy_bytes"] >= 12 * 1024**3, "Live free-space gate failed"
+        )
+        usage = int(
+            self.run(["df", "--output=pcent", capacity_path])
+            .decode()
+            .splitlines()[-1]
+            .strip()
+            .rstrip("%")
+        )
+        require(0 <= usage <= 100, "Live usage evidence invalid")
+        require(not self.root.exists(), "Existing attempt: read state before retry")
+        self.validate_receipt_path()
+        image = json.loads(self.run(["docker", "image", "inspect", self.candidate]))[0]
+        require(
+            image["Id"] == self.candidate
+            and image["Architecture"] == "amd64"
+            and image["Os"] == "linux",
+            "Candidate image mismatch",
+        )
+        require(
+            tuple(image["Config"]["Labels"].get(k) for k in LABEL_KEYS) == SOURCE,
+            "Image source labels mismatch",
+        )
+        require(
+            tuple(environment(image["Config"]).get(k) for k in ENV_KEYS) == SOURCE,
+            "Image source ENV mismatch",
+        )
+        for image_id in set(self.inventory["current"]) | set(self.inventory["rollback"]):
+            require(
+                json.loads(self.run(["docker", "image", "inspect", image_id]))[0]["Id"] == image_id,
+                "Protected image absent",
+            )
+        old_image = json.loads(self.run(["docker", "image", "inspect", self.current]))[0]
+        require(
+            runtime({"Config": image["Config"], "HostConfig": {}}, True)
+            == runtime({"Config": old_image["Config"], "HostConfig": {}}, True),
+            "Image runtime defaults changed outside provenance scope",
+        )
+        recovery = json.loads(self.run(["docker", "image", "inspect", self.recovery]))[0]
+        require(
+            recovery["Id"] == self.recovery
+            and recovery["Architecture"] == "amd64"
+            and recovery["Os"] == "linux",
+            "Recovery image mismatch",
+        )
+        require(
+            target_runtime({"Config": recovery["Config"], "HostConfig": {}}, True)
+            == runtime({"Config": old_image["Config"], "HostConfig": {}}, True),
+            "Recovery runtime defaults changed outside approved metadata",
+        )
+        for name, service in zip(self.names, self.services, strict=False):
+            d = self.inspect(name)
+            require(d["Image"] == self.current and d["State"]["Running"], "Current service drift")
+            require(
+                fingerprint({"config": d["Config"], "host": d["HostConfig"]})
+                == self.plan["runtime_sha256"][name],
+                "Runtime approval drift",
+            )
+            self.old[name] = d
+            labels = d["Config"]["Labels"]
+            require(labels["com.docker.compose.service"] == service, "Service identity mismatch")
+            cmd = [
+                "docker",
+                "compose",
+                "--project-directory",
+                labels["com.docker.compose.project.working_dir"],
+                "-p",
+                labels["com.docker.compose.project"],
+            ]
+            for filename in labels["com.docker.compose.project.config_files"].split(","):
+                self.hashes[filename] = digest(Path(filename).read_bytes())
+                cmd += ["-f", filename]
+            self.commands[name] = cmd
+            config = json.loads(self.run(cmd + ["config", "--format", "json"]))
+            require(
+                fingerprint(config) == self.plan["compose_sha256"][name], "Compose approval drift"
+            )
+            effective = config["services"][service]
+            actual = environment(d["Config"])
+            require(
+                all(actual.get(k) == str(v) for k, v in effective.get("environment", {}).items()),
+                "Existing environment drift",
+            )
+        self.gateway = self.inspect(self.gateway_name)
+        require(self.gateway["State"]["Running"], "Gateway not running")
+        require(
+            fingerprint({"config": self.gateway["Config"], "host": self.gateway["HostConfig"]})
+            == self.plan["runtime_sha256"][self.gateway_name],
+            "Gateway configuration drift",
+        )
+        require(self.hashes == self.plan["file_sha256"], "Compose file approval drift")
+        for name in ("drained", "internal", "external"):
+            probe = self.plan["probes"][name]
+            require(
+                digest(Path(probe["path"]).read_bytes()) == probe["sha256"], "Probe hash mismatch"
+            )
+        self.hook("internal")
+
+    def validate_receipt_path(self):
+        require(
+            self.root.parent == Path("/home/ubuntu")
+            and self.root.name.startswith("costflow-2426-"),
+            "Invalid production receipt directory",
+        )
+
+    def overrides(self, reverse):
+        source = RECOVERY_SOURCE if reverse else SOURCE
+        return {
+            s: {
+                "image": self.recovery if reverse else self.candidate,
+                "pull_policy": "never",
+                "environment": dict(zip(ENV_KEYS, source, strict=False)),
+            }
+            for s in self.services
+        }
+
+    def drained_readback(self):
+        self.assert_locked()
+        require(self.release_io is not None, "Missing drained-state collector")
+        self.release_io.drained_readback(self.lock_owner)
+
+    def resume_original(self):
+        # No image replacement has started. Do not recreate or select the bridge.
+        self.assert_locked()
+        for name in reversed(self.names):
+            actual = self.inspect(name)
+            require(
+                actual["Id"] == self.old[name]["Id"]
+                and actual["Image"] == self.current
+                and runtime(actual) == runtime(self.old[name]),
+                "Original container changed during drain",
+            )
+            if not actual["State"]["Running"]:
+                self.run(["docker", "start", name])
+            require(self.inspect(name)["State"]["Running"], "Original service failed to resume")
+        self.restore_gateway()
+        self.hook("internal")
+        self.hook("external")
+
+    def drift(self):
+        for path, expected in self.hashes.items():
+            require(digest(Path(path).read_bytes()) == expected, "Compose file changed")
+        # Only explicitly approved, already authorized dependencies. Do not
+        # discover/read new .env or credential paths as an extra prerequisite.
+        for path, expected in self.plan.get("io", {}).get("config_dependency_sha256", {}).items():
+            require(
+                digest(Path(path).read_bytes()) == expected,
+                "Approved configuration dependency changed",
+            )
+        for name, command in self.commands.items():
+            resolved = json.loads(self.run(command + ["config", "--format", "json"]))
+            require(
+                fingerprint(resolved) == self.plan["compose_sha256"][name],
+                "Approved effective Compose changed",
+            )
+        for path, expected in getattr(self, "override_hashes", {}).items():
+            require(digest(Path(path).read_bytes()) == expected, "Prepared override changed")
+
+    def prepare(self):
+        self.assert_locked()
+        self.gate()
+        self.drift()
+        require(
+            all(self.inspect(n)["Id"] == self.old[n]["Id"] for n in self.names),
+            "Container replaced concurrently",
+        )
+        require(
+            all(
+                fingerprint(
+                    {"config": self.inspect(n)["Config"], "host": self.inspect(n)["HostConfig"]}
+                )
+                == self.plan["runtime_sha256"][n]
+                for n in (*self.names, self.gateway_name)
+            ),
+            "Runtime changed under lock",
+        )
+        self.root.mkdir(mode=0o700)
+        self.override_hashes = {}
+        for reverse in (False, True):
+            services = self.overrides(reverse)
+            path = self.root / ("rollback.json" if reverse else "candidate.json")
+            with path.open("x", encoding="utf-8") as f:
+                os.chmod(path, 0o600)
+                json.dump({"services": services}, f)
+            self.override_hashes[str(path)] = digest(path.read_bytes())
+            for name, _service in zip(self.names, self.services, strict=False):
+                before = json.loads(self.run(self.commands[name] + ["config", "--format", "json"]))
+                require(
+                    fingerprint(before) == self.plan["compose_sha256"][name],
+                    "Base Compose changed since approval",
+                )
+                after = json.loads(
+                    self.run(self.commands[name] + ["-f", str(path), "config", "--format", "json"])
+                )
+                expected = json.loads(json.dumps(before))
+                # The override names both services, possibly across different chains.
+                for key, changes in services.items():
+                    require(key in expected["services"], "Missing managed Compose service")
+                    target = expected["services"][key]
+                    target["image"] = changes["image"]
+                    target["pull_policy"] = "never"
+                    target.setdefault("environment", {}).update(changes["environment"])
+                require(after == expected, "Unapproved resolved Compose difference")
+        self.record("prepared")
+
+    def record(self, status):
+        self.assert_locked()
+        # Receipt contains no configurations, credentials or subprocess outputs.
+        path = self.root / "state.json"
+        with path.open("w", encoding="utf-8") as f:
+            os.chmod(path, 0o600)
+            json.dump(
+                {
+                    "status": status,
+                    "current": self.current,
+                    "candidate": self.candidate,
+                    "source": SOURCE,
+                    "recovery": self.recovery,
+                    "recovery_source": RECOVERY_SOURCE,
+                    "time": time.time(),
+                },
+                f,
+            )
+            f.flush()
+            os.fsync(f.fileno())
+
+    def stop(self, name, seconds):
+        d = self.inspect(name)
+        if d["State"]["Running"]:
+            self.run(["docker", "stop", "--time", str(seconds), name])
+        d = self.inspect(name)
+        require(
+            not d["State"]["Running"] and d["State"]["ExitCode"] != 137, "Graceful drain failed"
+        )
+
+    def drain(self):
+        self.stop(self.gateway_name, 30)
+        self.stop(self.names[0], 60)
+        self.hook("drained")
+        self.stop(self.names[1], 120)
+        self.hook("drained")
+
+    def recover_ingress(self):
+        # Inspect first after uncertain command; do not replay the failed command.
+        self.stop(self.gateway_name, 30)
+        self.stop(self.names[0], 60)
+        self.stop(self.names[1], 120)
+
+    def replace(self, reverse):
+        self.drift()
+        override = str(self.root / ("rollback.json" if reverse else "candidate.json"))
+        for name, service in reversed(list(zip(self.names, self.services, strict=False))):
+            self.drift()
+            self.run(
+                self.commands[name]
+                + [
+                    "-f",
+                    override,
+                    "up",
+                    "-d",
+                    "--no-deps",
+                    "--no-build",
+                    "--pull",
+                    "never",
+                    "--force-recreate",
+                    service,
+                ]
+            )
+
+    def verify(self, reverse):
+        expected = self.recovery if reverse else self.candidate
+        for name in self.names:
+            d = self.inspect(name)
+            require(
+                d["Image"] == expected and d["State"]["Running"], "Service image/state mismatch"
+            )
+            require(
+                target_runtime(d, reverse) == runtime(self.old[name], True),
+                "Runtime configuration changed",
+            )
+            require(
+                sorted(d.get("Mounts", []), key=lambda m: m["Destination"])
+                == sorted(self.old[name].get("Mounts", []), key=lambda m: m["Destination"]),
+                "Mount drift",
+            )
+            if not reverse:
+                require(
+                    tuple(environment(d["Config"]).get(k) for k in ENV_KEYS) == SOURCE,
+                    "Container provenance mismatch",
+                )
+        self.hook("internal")
+
+    def restore_gateway(self):
+        desired = self.gateway["NetworkSettings"]["Networks"]
+        current = self.inspect(self.gateway_name)
+        require(current["Id"] == self.gateway["Id"], "Gateway replaced unexpectedly")
+        api = self.inspect(self.names[0])
+        overlap = any(
+            v.get("IPAddress") and v["IPAddress"] == desired.get(k, {}).get("IPAddress")
+            for k, v in api["NetworkSettings"]["Networks"].items()
+        )
+        if overlap:
+            self.stop(self.names[0], 60)
+        if not current["State"]["Running"]:
+            self.run(["docker", "start", self.gateway_name])
+        if overlap:
+            self.run(["docker", "start", self.names[0]])
+        actual = self.inspect(self.gateway_name)
+        require(actual["State"]["Running"], "Gateway restoration failed")
+        require(
+            {k: v["IPAddress"] for k, v in actual["NetworkSettings"]["Networks"].items()}
+            == {k: v["IPAddress"] for k, v in desired.items()},
+            "Gateway address changed",
+        )
+
+    def smoke(self, reverse=False):
+        self.hook("external")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    for key in ("plan", "plan-sha256", "rehearsal", "rehearsal-sha256", "gate", "gate-sha256"):
+        p.add_argument("--" + key, required=True)
+    p.add_argument("--apply", action="store_true")
+    a = p.parse_args()
+    plan = bound_json(a.plan, a.plan_sha256)
+    evidence = bound_json(a.rehearsal, a.rehearsal_sha256)
+    require(
+        evidence.get("kind") == "independently-reviewed-real-rehearsal"
+        and evidence.get("plan_sha256") == a.plan_sha256
+        and evidence.get("controller_sha256") == digest(Path(__file__).read_bytes())
+        and evidence.get("candidate_image") == plan["candidate_image"]
+        and evidence.get("recovery_image") == RECOVERY
+        and tuple(evidence.get("recovery_source", ())) == RECOVERY_SOURCE
+        and evidence.get("result") == "passed"
+        and evidence.get("evidence_files"),
+        "Real rehearsal acceptance missing or mismatched",
+    )
+    for entry in evidence["evidence_files"]:
+        require(
+            digest(Path(entry["path"]).read_bytes()) == entry["sha256"], "Rehearsal artifact drift"
+        )
+    validate_bindings(plan)
+    require(plan.get("migration_free") is True, "Migration-free review absent")
+    if not a.apply:
+        print("Bound inputs checked only; no production readiness claimed")
+        return
+    # Intentionally quarantined preparation. No operational adapter or accepted
+    # full protected inventory is supplied in this deliverable. Synthetic tests
+    # cannot remove this stop or create deploy-ready acceptance.
+    require(False, "LOCAL PREPARATION ONLY: actual adapter and exact-byte real rehearsal missing")
+    locked_release(DockerBackend(plan, a.gate, a.gate_sha256))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BaseException:
+        # No traceback: errors from config/probe tools can contain secrets.
+        print(
+            "Controller stopped; inspect private state and sanitized readback. No success claimed."
+        )
+        raise SystemExit(1) from None

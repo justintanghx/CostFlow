@@ -1,0 +1,811 @@
+"""Concrete target-local release I/O. Import-safe; production CLI remains disabled.
+
+No SSH, upload, image pull/build, database write, cleanup or automatic approval.
+All commands run synchronously in the lock owner's target-local environment.
+"""
+
+import hashlib
+import json
+import os
+import select
+import stat
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from artifact_identity import chains, file_sha, inspect_archive, verify_engine_image
+from backup_collector import BackupCollector, StreamRunner
+from production_deploy_gate import validate_production_deploy_gate
+from single_lock_release import fingerprint, require
+
+
+def canonical(value):
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def bound_document(reference):
+    raw = Path(reference["path"]).read_bytes()
+    require(
+        hashlib.sha256(raw).hexdigest() == reference["sha256"],
+        "Independent source document changed",
+    )
+    return json.loads(raw)
+
+
+def stable_file(path):
+    path = Path(path)
+    before = path.stat(follow_symlinks=False)
+    require(stat.S_ISREG(before.st_mode), "Evidence is not a regular file")
+    result = file_sha(path)
+    after = path.stat(follow_symlinks=False)
+    require(
+        (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+        == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns),
+        "Evidence changed during read",
+    )
+    return result, after
+
+
+class LocalReleaseIO:
+    def __init__(
+        self, plan, *, runner=None, backup=None, clock=lambda: datetime.now(UTC), input_stream=None
+    ):
+        self.plan, self.cfg, self.clock = plan, plan["io"], clock
+        self.runner = runner or StreamRunner()
+        self.input_stream = input_stream
+        self.backup = backup or BackupCollector(self.cfg["database"])
+        self.owner = self.backend = self.latest = None
+        self.archives, self.loaded, self.baseline = {}, {}, None
+        self.descriptors = {}
+        self.refs = self.cfg["evidence"]
+        self.scope = bound_document(self.refs["scope_review"])
+        self.completion = bound_document(self.refs["completion"])
+        self.target_binding = bound_document(self.refs["target"])
+        self.config_binding = bound_document(self.refs["configuration"])
+        self.assumptions = bound_document(self.refs["budget_assumptions"])
+        require(
+            self.scope["completion_sha256"] == self.refs["completion"]["sha256"]
+            and self.scope["production_migration_change_found"] is False
+            and self.scope["result"]
+            == (
+                "isolated_fixture_observed_not_production_evidence"
+                if self.cfg.get("scope") == "isolated-rehearsal"
+                else "bounded_recovery_evidence_verified_not_deployment_ready"
+            ),
+            "Missing independently reviewed image-only recovery scope",
+        )
+        reviewed = self.scope["actual_dump_and_live_equality"]
+        require(
+            reviewed["target_sha256"] == self.completion["target_sha256"]
+            and reviewed["state_sha256"] == self.completion["selected_state_sha256"]
+            and reviewed["backup_sha256"] == self.completion["backup"]["sha256"],
+            "Independent review covers different target, state or dump",
+        )
+        require(
+            canonical(self.target_binding["target"])
+            == self.target_binding["target_sha256"]
+            == self.completion["target_sha256"]
+            == plan["backup_target_sha256"],
+            "Target source chain mismatch",
+        )
+        self.spec = self.completion["selected_state_contract"]["spec"]
+        require(
+            canonical(self.spec) == self.completion["spec_sha256"]
+            and self.scope["actual_dump_and_live_equality"]["spec_sha256"] == canonical(self.spec),
+            "Selected projection scope changed",
+        )
+        require(
+            self.completion["database_runtime_restore_verified"] is False
+            and self.completion["deployment_approved"] is False,
+            "Unexpected evidence authority",
+        )
+        self.deadline = datetime.fromisoformat(plan["transaction_deadline"])
+        require(self.deadline.tzinfo is not None, "Deadline timezone missing")
+        if self.input_stream is None and self.cfg.get("scope") != "isolated-rehearsal":
+            self.input_stream = BoundedInputPipe(self.deadline, clock=self.clock)
+
+    def bind(self, backend):
+        self.backend = backend
+
+    def guard(self, owner, seconds=0):
+        owner.assert_owned()
+        require(self.owner is None or self.owner is owner, "Different production lock owner")
+        self.owner = owner
+        require(
+            (self.deadline - self.clock()).total_seconds() > seconds, "Release deadline exhausted"
+        )
+
+    def run(self, args, timeout=90, **kwargs):
+        self.guard(self.owner, timeout)
+        return self.runner.run(args, timeout=timeout, **kwargs)
+
+    def docker(self, *args, timeout=90):
+        return self.run([self.cfg.get("docker_executable", "docker"), *args], timeout=timeout)
+
+    def inspect(self, name):
+        result = json.loads(self.docker("inspect", name))
+        require(len(result) == 1, "Ambiguous container identity")
+        return result[0]
+
+    def inventory(self):
+        ids = sorted(
+            set(self.docker("image", "ls", "--all", "--quiet", "--no-trunc").decode().split())
+        )
+        require(ids, "Empty full installed inventory")
+        images = []
+        for image_id in ids:
+            value = json.loads(self.docker("image", "inspect", image_id))[0]
+            require(value["Id"] == image_id, "Engine inventory ID ambiguity")
+            images.append(
+                dict(
+                    id=image_id, layers=value["RootFS"]["Layers"], tags=value.get("RepoTags") or []
+                )
+            )
+        container_ids = sorted(
+            set(self.docker("container", "ls", "--all", "--quiet", "--no-trunc").decode().split())
+        )
+        containers = [self.inspect(cid) for cid in container_ids]
+        running = {}
+        for c in containers:
+            if c["State"]["Running"]:
+                # Full names, not a selected API-only filter. Plans use the same keys.
+                name = c["Name"].removeprefix("/")
+                require(name not in running, "Duplicate running container identity")
+                running[name] = c["Image"]
+        return dict(
+            images=images,
+            containers=containers,
+            running=running,
+            chain_ids=sorted({chain for i in images for chain in chains(i["layers"])}),
+        )
+
+    def configuration(self):
+        """Reuse the actual config-readonly collector's exact hash conventions."""
+        result = dict(file_sha256={}, runtime_sha256={}, compose_sha256={}, dependency_sha256={})
+        for name in self.cfg["managed_names"] + [self.cfg["gateway_name"]]:
+            d = self.inspect(name)
+            result["runtime_sha256"][name] = fingerprint(
+                {"config": d["Config"], "host": d["HostConfig"]}
+            )
+            if name == self.cfg["gateway_name"]:
+                continue
+            labels = d["Config"]["Labels"]
+            argv = [
+                self.cfg.get("docker_executable", "docker"),
+                "compose",
+                "--project-directory",
+                labels["com.docker.compose.project.working_dir"],
+                "-p",
+                labels["com.docker.compose.project"],
+            ]
+            for filename in labels["com.docker.compose.project.config_files"].split(","):
+                result["file_sha256"][filename] = stable_file(filename)[0]
+                argv += ["-f", filename]
+            resolved = json.loads(self.run(argv + ["config", "--format", "json"]))
+            result["compose_sha256"][name] = fingerprint(resolved)
+        for path in self.cfg["config_dependency_paths"]:
+            result["dependency_sha256"][path] = stable_file(path)[0]
+        for key in ("file_sha256", "runtime_sha256", "compose_sha256"):
+            require(
+                result[key] == self.config_binding[key], "Current effective configuration drift"
+            )
+        require(
+            result["dependency_sha256"] == self.cfg["config_dependency_sha256"],
+            "Effective dependency drift",
+        )
+        return result
+
+    def target(self, database, *, drained=False):
+        """Recompute the original target definition; permit only controlled stop states."""
+        expected = self.target_binding["target"]
+        rows = []
+        for approved in expected["containers"]:
+            d = self.inspect(approved["name"])
+            state = "running" if d["State"]["Running"] else d["State"].get("Status", "exited")
+            if drained and approved["name"] in self.cfg["managed_names"]:
+                require(
+                    not d["State"]["Running"] and d["Id"] == approved["container_id"],
+                    "Controlled drain identity mismatch",
+                )
+                # The stable predeployment target anchor is retained, with the
+                # actual stopped transition independently checked, not concealed.
+                state = approved["state"]
+            row = dict(
+                name=approved["name"],
+                container_id=d["Id"],
+                image=d["Image"],
+                state=state,
+                mounts=[
+                    dict(source=m["Source"], destination=m["Destination"], rw=m["RW"])
+                    for m in d["Mounts"]
+                ],
+                networks={
+                    k: {"aliases": v["Aliases"]}
+                    for k, v in d["NetworkSettings"]["Networks"].items()
+                },
+                source_labels={
+                    k: v
+                    for k, v in (d["Config"].get("Labels") or {}).items()
+                    if k.startswith("com.costflow.source.")
+                },
+            )
+            rows.append(row)
+        observed = dict(
+            schema=expected["schema"],
+            ssh_alias=expected["ssh_alias"],
+            database=database,
+            containers=rows,
+        )
+        require(
+            canonical(observed) == self.target_binding["target_sha256"],
+            "Actual database/container target drift",
+        )
+        return canonical(observed)
+
+    def ensure_descriptors(self):
+        if not self.descriptors:
+            for role in ("recovery", "candidate"):
+                item = self.cfg["artifacts"][role]
+                # An independently reviewed descriptor is calculated from the
+                # sealed source TAR OFF TARGET. No uploaded source copy is free.
+                descriptor = bound_document(item["descriptor"])
+                require(
+                    descriptor["config_id"] == item["config_id"]
+                    and descriptor["oci_index"] == item["oci_index"],
+                    "Archive index/platform/config identity drift",
+                )
+                require(
+                    descriptor["archive_sha256"] == self.plan["artifact_sha256"][role]
+                    and descriptor["archive_bytes"] == item["bytes"],
+                    "Reviewed descriptor archive mismatch",
+                )
+                self.descriptors[role] = descriptor
+        return self.descriptors
+
+    def filesystem(self, phase, captured):
+        """Production same-filesystem proof requires the actual daemon mount namespace."""
+        info = json.loads(self.docker("info", "--format", "{{json .}}"))
+        require(
+            info["ID"] == self.cfg["daemon_id"]
+            and info["DockerRootDir"] == self.cfg["paths"]["docker"],
+            "Docker daemon identity/root changed",
+        )
+        pid = int(
+            self.run(["systemctl", "show", "docker", "--property=MainPID", "--value"]).strip()
+        )
+        require(
+            pid > 0
+            and Path(f"/proc/{pid}/comm").read_text().strip() == "dockerd"
+            and os.readlink(f"/proc/{pid}/ns/mnt") == os.readlink("/proc/self/ns/mnt"),
+            "Docker daemon backing filesystem is not this target namespace",
+        )
+        observations = {}
+        for role, path in self.cfg["paths"].items():
+            raw = json.loads(
+                self.run(["findmnt", "-J", "-T", path, "-o", "SOURCE,TARGET,FSTYPE,MAJ:MIN,UUID"])
+            )
+            mount = raw["filesystems"][0]
+            observations[role] = dict(mount=mount, device=os.stat(path).st_dev)
+        require(
+            set(observations) == {"root", "docker", "staging", "temporary", "backup"},
+            "Filesystem paths incomplete",
+        )
+        identity = fingerprint(observations["root"])
+        require(
+            all(fingerprint(v) == identity for v in observations.values()),
+            "Production paths span filesystems",
+        )
+        s = os.statvfs(self.cfg["paths"]["root"])
+        total, free, available = (
+            s.f_blocks * s.f_frsize,
+            s.f_bfree * s.f_frsize,
+            s.f_bavail * s.f_frsize,
+        )
+        usage = int(
+            self.run(["df", "--output=pcent", self.cfg["paths"]["root"]])
+            .decode()
+            .splitlines()[-1]
+            .strip()
+            .rstrip("%")
+        )
+        return dict(
+            filesystem_id=identity,
+            mount=observations["root"]["mount"]["target"],
+            stage=phase,
+            captured_at=captured,
+            total_bytes=total,
+            used_bytes=total - free,
+            free_bytes=free,
+            available_bytes=available,
+            path_filesystems=dict.fromkeys(observations, identity),
+        ), usage
+
+    def backup_window(self, captured, phase):
+        schedule = self.cfg["independent_backup"]
+        cron = self.run(["crontab", "-u", schedule["user"], "-l"])
+        require(
+            hashlib.sha256(cron).hexdigest() == schedule["crontab_sha256"]
+            and schedule["line"] in cron.decode().splitlines()
+            and schedule["line"].startswith("0 3 * * * " + schedule["script"]),
+            "Backup schedule drift",
+        )
+        require(
+            stable_file(schedule["script"])[0] == schedule["script_sha256"],
+            "Independent backup script drift",
+        )
+        timezone = (
+            self.run(["timedatectl", "show", "--property=Timezone", "--value"]).decode().strip()
+        )
+        require(
+            timezone == schedule["timezone"] == "Asia/Shanghai", "Backup schedule timezone drift"
+        )
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                cmdline = (entry / "cmdline").read_bytes().replace(b"\0", b" ")
+            except FileNotFoundError:
+                continue
+            require(schedule["script"].encode() not in cmdline, "Independent backup process active")
+        now = self.clock().astimezone(ZoneInfo(timezone))
+        next_start = now.replace(hour=3, minute=0, second=0, microsecond=0)
+        if next_start <= now:
+            next_start += timedelta(days=1)
+        return dict(
+            schedule_evidence_sha256=fingerprint(schedule),
+            process_checked_at=captured,
+            process_active=False,
+            next_start_at=next_start.isoformat(),
+            transaction_deadline=self.plan["transaction_deadline"],
+            remaining_worst_case_seconds=self.plan["phase_budget"][phase][
+                "remaining_worst_case_seconds"
+            ],
+        )
+
+    def backup_evidence(self, *, drained=False):
+        self.guard(self.owner, 2 * self.backup.timeout)
+        selected = self.completion["backup"]
+        if self.baseline is None:
+            self.baseline = self.backup.verify_archive(
+                selected["path"], selected["sha256"], self.spec
+            )
+        self.guard(self.owner, self.backup.timeout)
+        require(stable_file(selected["path"])[0] == selected["sha256"], "Selected backup changed")
+        live = self.backup.live_projection(self.spec)
+        self.guard(self.owner)
+        target = self.target(live["database"], drained=drained)
+        require(
+            live["projection"] == self.baseline["projection"]
+            and live["selected_state_sha256"]
+            == self.completion["selected_state_sha256"]
+            == self.plan["required_state_sha256"],
+            "Selected backup does not cover required live projection",
+        )
+        _, st = stable_file(selected["path"])
+        hourly = dict(
+            kind="export",
+            reference=selected["path"],
+            target_sha256=target,
+            complete=True,
+            bytes=st.st_size,
+            sha256=selected["sha256"],
+            readback_verified=True,
+            completed_at=datetime.fromtimestamp(st.st_mtime, UTC).isoformat(),
+        )
+        secondary = bound_document(self.refs["secondary_backup"])
+        require(
+            secondary["target_sha256"] == target,
+            "Accepted secondary backup targets another database",
+        )
+        # Secondary completion/readback is an independently reviewed existing
+        # record, never manufactured from the hourly dump or local mtime.
+        return dict(hourly=hourly, daily_secondary=secondary), live, target
+
+    def collect(self, phase, request_id, owner):
+        self.guard(owner)
+        require(phase in self.plan["phase_budget"], "Unexpected collection phase")
+        self.ensure_descriptors()
+        inv = self.inventory()
+        configuration = self.configuration()
+        backups, live, target = self.backup_evidence()
+        captured = self.clock().isoformat()
+        filesystem, usage = self.filesystem(phase, captured)
+        budget_items, seen = {}, set(inv["chain_ids"])
+        for role in ("recovery", "candidate"):
+            descriptor = self.descriptors[role]
+            image_id = descriptor[
+                "config_id" if self.cfg["engine_mode"] == "classic" else "oci_index"
+            ]
+            present = image_id in {i["id"] for i in inv["images"]}
+            if present:
+                verify_engine_image(
+                    json.loads(self.docker("image", "inspect", image_id))[0],
+                    descriptor,
+                    self.cfg["engine_mode"],
+                )
+            staged = Path(self.cfg["stage_directory"]) / (role + ".tar")
+            archive_present = staged.exists()
+            if archive_present:
+                require(
+                    stable_file(staged)[0] == descriptor["archive_sha256"], "Staged archive changed"
+                )
+            new_layers = sum(
+                i["allocation_model_bytes"]
+                for i in descriptor["layers"]
+                if i["chain_id"] not in seen
+            )
+            seen.update(i["chain_id"] for i in descriptor["layers"])
+            budget_items[role] = dict(
+                image_id=image_id,
+                archive_sha256=descriptor["archive_sha256"],
+                archive_allocated_bytes=descriptor["archive_allocated_bytes"],
+                new_layer_bytes=new_layers,
+                load_temporary_bytes=descriptor["load_temporary_bytes"],
+                archive_present=archive_present,
+                image_present=present,
+            )
+        allowances = dict(self.assumptions["allowances"])
+        if phase == "before_switch":
+            allowances["docker_metadata_bytes"] = 0
+        remaining = (
+            sum(
+                i["archive_allocated_bytes"]
+                for i in budget_items.values()
+                if not i["archive_present"]
+            )
+            + sum(i["new_layer_bytes"] for i in budget_items.values() if not i["image_present"])
+            + max(
+                (
+                    i["load_temporary_bytes"]
+                    for i in budget_items.values()
+                    if not i["image_present"]
+                ),
+                default=0,
+            )
+            + sum(allowances.values())
+        )
+        inventory = self.plan["protected_inventory"]
+        installed = [i["id"] for i in inv["images"]]
+        images = {key: inventory[key] for key in ("current", "rollback")}
+        if inventory.get("retained"):
+            images["retained"] = inventory["retained"]
+        images.update(
+            candidate=[self.plan["candidate_image"]]
+            if self.plan["candidate_image"] in installed
+            else [],
+            installed=installed,
+        )
+        if not images["candidate"]:
+            images.pop("candidate")
+        # Capacity role bindings describe the planned identities even before load.
+        capacity = dict(
+            schema="costflow.remaining_peak_budget.v1",
+            stage=phase,
+            captured_at=captured,
+            filesystem_id=filesystem["filesystem_id"],
+            sample_sha256=fingerprint(filesystem),
+            inventory_sha256=fingerprint(inv["images"]),
+            measurement_evidence_sha256=fingerprint(self.descriptors),
+            assumptions_review_sha256=self.refs["budget_assumptions"]["sha256"],
+            load_order=["recovery", "candidate"],
+            artifacts=budget_items,
+            allowances=allowances,
+            remaining_peak_bytes=remaining,
+            lock=dict(
+                path=owner.path,
+                owner_sha256=owner.owner_sha256,
+                held=True,
+                acquired_at=owner.acquired_at.isoformat(),
+            ),
+            independent_backup_window=self.backup_window(captured, phase),
+            recovery_backup="hourly",
+            backup_coverage={
+                "hourly": dict(
+                    backup_sha256=fingerprint(backups["hourly"]),
+                    covers_state_sha256=live["selected_state_sha256"],
+                    readback_verified=True,
+                )
+            },
+        )
+        backup_bytes = int(
+            self.run(["du", "-s", "-B1", "--", self.cfg["paths"]["backup"]]).split()[0]
+        )
+        result = dict(
+            schema="costflow.production_deploy_gate.v1",
+            operation="deployment",
+            ready=True,
+            phase=phase,
+            request_id=request_id,
+            captured_at=captured,
+            target_sha256=target,
+            configuration_sha256=fingerprint(configuration),
+            budget_sha256=fingerprint(self.plan["phase_budget"]),
+            required_state_sha256=live["selected_state_sha256"],
+            filesystem=filesystem,
+            capacity=capacity,
+            sample_stage=phase,
+            root_total_bytes=filesystem["total_bytes"],
+            root_free_bytes=filesystem["available_bytes"],
+            root_usage_percent=usage,
+            projected_deploy_bytes=remaining,
+            projected_post_deploy_free_bytes=filesystem["available_bytes"] - remaining,
+            backup_dir_bytes=backup_bytes,
+            backups=backups,
+            images=images,
+            installed_image_ids=installed,
+            running_service_images=inv["running"],
+            service_images=inventory["service_images"],
+            rollback_service_images=inventory["rollback_service_images"],
+        )
+        self.latest = result
+        return result
+
+    def current_gate(self, owner):
+        self.guard(owner)
+        require(
+            self.latest is not None and self.latest["phase"] == "before_switch",
+            "No fresh switch gate",
+        )
+        inventory = self.plan["protected_inventory"]
+        return validate_production_deploy_gate(
+            self.latest,
+            expected_current_image_ids=inventory["current"],
+            expected_rollback_image_ids=inventory["rollback"],
+            expected_candidate_image_ids=[self.plan["candidate_image"]],
+            expected_retained_image_ids=inventory.get("retained", []),
+            retained_approval=inventory.get("retained_approval"),
+            expected_retained_approval_sha256=inventory.get("retained_approval_sha256", ""),
+            required_service_images=inventory["service_images"],
+            required_rollback_service_images=inventory["rollback_service_images"],
+            expected_backup_target_sha256=self.plan["backup_target_sha256"],
+            now=self.clock(),
+        )
+
+    def stage_and_verify(self, owner):
+        self.guard(owner)
+        require(
+            self.latest and self.latest["phase"] == "before_stage", "Stage lacks fresh preflight"
+        )
+        directory = Path(self.cfg["stage_directory"])
+        require(
+            directory.is_absolute()
+            and directory.parent == Path(self.cfg["paths"]["staging"]).resolve()
+            and directory.name.startswith("costflow-2426-")
+            and not directory.is_symlink(),
+            "Unsafe staging path or unmeasured staging parent",
+        )
+        require(not directory.exists(), "Existing staging attempt requires readback")
+        directory.mkdir(mode=0o700)
+        for role in ("recovery", "candidate"):
+            descriptor = self.descriptors[role]
+            target = directory / (role + ".tar.partial")
+            h, written = hashlib.sha256(), 0
+            source = self.cfg["artifacts"][role].get("source_path")
+            require(
+                not source or self.cfg.get("scope") == "isolated-rehearsal",
+                "Production source copies are not budgeted; use the single bounded input pipe",
+            )
+            incoming = Path(source).open("rb") if source else self.input_stream
+            require(incoming is not None, "Missing bounded archive input stream")
+            try:
+                with target.open("xb") as outgoing:
+                    while written < descriptor["archive_bytes"]:
+                        self.guard(owner)
+                        self.assert_reserve()
+                        # The production stream implements a deadline-bounded read.
+                        block = incoming.read(
+                            min(1024 * 1024, descriptor["archive_bytes"] - written)
+                        )
+                        require(block, "Archive input ended before fixed byte boundary")
+                        written += len(block)
+                        require(
+                            written <= descriptor["archive_bytes"],
+                            "Input exceeded approved archive size",
+                        )
+                        outgoing.write(block)
+                        h.update(block)
+                    outgoing.flush()
+                    os.fsync(outgoing.fileno())
+            finally:
+                if source:
+                    incoming.close()
+            require(
+                written == descriptor["archive_bytes"]
+                and h.hexdigest() == descriptor["archive_sha256"],
+                "Staging stream incomplete or changed",
+            )
+            require(
+                stable_file(target)[0] == descriptor["archive_sha256"],
+                "Target staging readback mismatch",
+            )
+            require(
+                inspect_archive(target, descriptor["archive_sha256"], descriptor["archive_bytes"])
+                == descriptor,
+                "Received archive disagrees with reviewed descriptor",
+            )
+            if role == "candidate" and not source:
+                require(incoming.read(1) == b"", "Extra bytes beyond the fixed two-archive stream")
+            target.rename(directory / (role + ".tar"))
+            self.archives[role] = directory / (role + ".tar")
+
+    def assert_reserve(self):
+        sample = os.statvfs(self.cfg["paths"]["staging"])
+        require(
+            sample.f_bavail * sample.f_frsize >= 12 * 1024**3,
+            "Actual staging reserve exhausted; stop before next mutation",
+        )
+
+    def load_and_verify(self, role, expected_image, owner):
+        self.guard(owner)
+        descriptor = self.descriptors[role]
+        require(
+            expected_image
+            == descriptor["config_id" if self.cfg["engine_mode"] == "classic" else "oci_index"],
+            "Engine/archive image plan mismatch",
+        )
+        installed = self.inventory()
+        require(
+            self.latest is not None
+            and {i["id"] for i in installed["images"]} == set(self.latest["installed_image_ids"]),
+            "Inventory changed after the fresh phase sample",
+        )
+        existing = expected_image in {i["id"] for i in installed["images"]}
+        if existing:
+            value = json.loads(self.docker("image", "inspect", expected_image))[0]
+            verify_engine_image(value, descriptor, self.cfg["engine_mode"])
+            self.loaded[role] = "verified-existing"
+            if not self.cfg.get("rehearsal_idempotent_load", False):
+                return
+            require(
+                self.cfg.get("scope") == "isolated-rehearsal",
+                "Idempotent rehearsal loading is not a production presence override",
+            )
+        require(
+            self.latest and self.latest["phase"] == "before_" + role + "_load",
+            "Load lacks fresh matching phase",
+        )
+        path = Path(self.cfg["stage_directory"]) / (role + ".tar")
+        require(stable_file(path)[0] == descriptor["archive_sha256"], "Archive drift before load")
+        for image in installed["images"]:
+            require(
+                not set(image.get("tags", [])) & set(descriptor["repo_tags"])
+                or image["id"] == expected_image,
+                "Archive tag would retarget another installed image",
+            )
+        self.check_import_temporary()
+        before = {i["id"] for i in installed["images"]}
+        try:
+            self.docker(
+                "image",
+                "load",
+                "--input",
+                str(path),
+                "--quiet",
+                timeout=self.cfg["load_timeout_seconds"],
+            )
+        except BaseException:
+            # A failed/timed-out client does not cancel daemon import. Keep the
+            # owner for a bounded readonly sample; never retry load or switch.
+            marker = {
+                "role": role,
+                "status": "uncertain-load-manual-readback-required",
+                "terminal_state_proven": False,
+                "automatic_retry_allowed": False,
+            }
+            try:
+                marker["observed_image_ids"] = sorted(
+                    set(
+                        self.docker("image", "ls", "--all", "--quiet", "--no-trunc", timeout=10)
+                        .decode()
+                        .split()
+                    )
+                )
+            except BaseException:
+                marker["observation_failed"] = True
+            with (Path(self.cfg["stage_directory"]) / "load-uncertain.json").open(
+                "x", encoding="utf-8"
+            ) as f:
+                json.dump(marker, f)
+                f.flush()
+                os.fsync(f.fileno())
+            raise RuntimeError(
+                "Image load outcome uncertain; manual terminal-state readback required"
+            ) from None
+        after = self.inventory()
+        require(
+            {i["id"] for i in after["images"]} == before | {expected_image},
+            "Load changed unexpected installed identities",
+        )
+        require(
+            {i["id"]: i["layers"] for i in installed["images"]}
+            == {i["id"]: i["layers"] for i in after["images"] if i["id"] in before},
+            "Existing installed layer chains changed during load",
+        )
+        verify_engine_image(
+            json.loads(self.docker("image", "inspect", expected_image))[0],
+            descriptor,
+            self.cfg["engine_mode"],
+        )
+        # Import temp must return to the reviewed pre-load directory listing.
+        self.check_import_temporary()
+        self.loaded[role] = (
+            "idempotently-loaded-and-read-back" if existing else "loaded-and-read-back"
+        )
+
+    def check_import_temporary(self):
+        require(
+            not list(Path(self.cfg["paths"]["temporary"]).glob("docker-import-*")),
+            "Unaccounted Docker import temporary remains",
+        )
+
+    def drained_readback(self, owner):
+        self.guard(owner)
+        require(self.backend is not None, "Controller is not bound")
+        for name in self.cfg["managed_names"] + [self.cfg["gateway_name"]]:
+            require(
+                not self.inspect(name)["State"]["Running"], "Required drain boundary not reached"
+            )
+        self.backup_evidence(drained=True)
+        captured = self.clock().isoformat()
+        filesystem, _ = self.filesystem("before_switch", captured)
+        require(
+            filesystem["available_bytes"]
+            - self.plan["phase_budget"]["before_switch"]["remaining_peak_bytes"]
+            >= 12 * 1024**3,
+            "Drained-boundary remaining reserve failed",
+        )
+        window = self.backup_window(captured, "before_switch")
+        require(
+            self.deadline < datetime.fromisoformat(window["next_start_at"]),
+            "Backup schedule boundary changed",
+        )
+
+    def final_readback(self, owner, reverse=False):
+        self.guard(owner)
+        require(self.backend is not None, "Controller is not bound")
+        self.backend.verify(reverse)
+        expected = self.plan["recovery_image" if reverse else "candidate_image"]
+        inv = self.inventory()
+        require(
+            {i["id"] for i in inv["images"]} == set(self.latest["installed_image_ids"]),
+            "Final installed inventory drift",
+        )
+        current = dict(self.plan["protected_inventory"]["service_images"])
+        for name in self.cfg["managed_names"]:
+            current[name] = expected
+        require(inv["running"] == current, "Final complete running-service inventory drift")
+        database = self.backup.read_database_identity()
+        require(
+            database == self.target_binding["target"]["database"], "Final database target drift"
+        )
+        archive_sha, archive_stat = stable_file(self.completion["backup"]["path"])
+        require(
+            archive_sha == self.completion["backup"]["sha256"]
+            and archive_stat.st_size == self.completion["backup"]["bytes"],
+            "Final recovery archive changed",
+        )
+        self.backend.hook("external")
+
+
+class BoundedInputPipe:
+    """One unbuffered pipe, concatenated recovery then candidate, no target source TAR.
+
+    A transport may feed this pipe only as part of the owner's invocation. This
+    module neither opens SSH nor uploads before ownership. Partial files remain
+    on failure for explicit readback; there is no automatic retry or deletion.
+    """
+
+    def __init__(self, deadline, *, fd=None, clock=lambda: datetime.now(UTC)):
+        self.fd = sys.stdin.fileno() if fd is None else fd
+        self.deadline, self.clock = deadline, clock
+
+    def read(self, size):
+        seconds = (self.deadline - self.clock()).total_seconds()
+        require(
+            seconds > 0 and select.select([self.fd], [], [], seconds)[0],
+            "Archive input deadline expired",
+        )
+        return os.read(self.fd, size)

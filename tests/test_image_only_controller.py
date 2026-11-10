@@ -1,0 +1,237 @@
+"""Synthetic control-flow checks only; never Docker/SSH/production."""
+
+import copy
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from image_only_controller import UncertainCommandOutcome, bound_json, runtime, transaction
+
+
+class Fake:
+    def __init__(self, fail=None, recovery_fail=False):
+        self.fail, self.recovery_fail, self.calls = fail, recovery_fail, []
+
+    def event(self, name):
+        self.calls.append(name)
+        if name == self.fail or (name == "replace-old" and self.recovery_fail):
+            raise TimeoutError("Outcome uncertain")
+
+    def preflight(self):
+        self.event("preflight")
+
+    def prepare(self):
+        self.event("prepare")
+
+    def drain(self):
+        self.event("drain")
+
+    def drained_readback(self):
+        self.event("drained-readback")
+
+    def resume_original(self):
+        self.event("resume-original")
+
+    def uncertain_readback(self):
+        self.event("bounded-uncertain-readback")
+
+    def replace(self, old):
+        self.replacement_started = True
+        self.event("replace-old" if old else "replace-new")
+
+    def verify(self, old):
+        self.event("verify-old" if old else "verify-new")
+
+    def restore_gateway(self):
+        # Inject once, since second invocation is the recovery action.
+        self.calls.append("gateway")
+        if self.fail == "gateway":
+            self.fail = None
+            raise TimeoutError("Outcome uncertain")
+
+    def smoke(self, old=False):
+        self.event("smoke-old" if old else "smoke")
+
+    def recover_ingress(self):
+        self.event("inspect-and-close-ingress")
+
+    def final_readback(self, old):
+        self.event("readback-old" if old else "readback")
+
+    def record(self, status):
+        self.calls.append(status)
+
+
+def test_success_order():
+    fake = Fake()
+    transaction(fake)
+    assert fake.calls == [
+        "preflight",
+        "prepare",
+        "drain",
+        "drained-readback",
+        "replace-new",
+        "verify-new",
+        "gateway",
+        "verify-new",
+        "smoke",
+        "readback",
+        "deployed",
+    ]
+
+
+@pytest.mark.parametrize("stage", ["preflight", "prepare"])
+def test_before_service_mutation_does_not_recreate(stage):
+    fake = Fake(stage)
+    with pytest.raises(TimeoutError):
+        transaction(fake)
+    assert "replace-old" not in fake.calls
+    assert "replace-new" not in fake.calls
+
+
+@pytest.mark.parametrize("stage", ["replace-new", "verify-new", "gateway", "smoke", "readback"])
+def test_failure_or_uncertain_outcome_reads_back_then_rolls_back_once(stage):
+    fake = Fake(stage)
+    with pytest.raises(TimeoutError):
+        transaction(fake)
+    assert fake.calls[-1] == "rolled_back"
+    assert fake.calls.count("replace-old") == 1
+    assert fake.calls.index("inspect-and-close-ingress") < fake.calls.index("replace-old")
+    assert "deployed" not in fake.calls
+    assert fake.calls.count("replace-new") <= 1
+
+
+def test_recovery_failure_is_not_success():
+    fake = Fake("verify-new", recovery_fail=True)
+    with pytest.raises(TimeoutError):
+        transaction(fake)
+    assert fake.calls[-1] == "recovery_incomplete"
+    assert "rolled_back" not in fake.calls
+    assert "deployed" not in fake.calls
+
+
+def test_hash_binding_rejects_changed_inputs(tmp_path):
+    path = tmp_path / "receipt.json"
+    path.write_text("{}")
+    with pytest.raises(RuntimeError):
+        bound_json(path, "a" * 64)
+
+
+def test_runtime_comparison_preserves_non_provenance_environment():
+    original = {
+        "Id": "a" * 64,
+        "Config": {
+            "Image": "old",
+            "Hostname": "a" * 12,
+            "Env": ["PASSWORD=never-output", "COSTFLOW_IMAGE_SOURCE_COMMIT=old"],
+            "Labels": {"com.costflow.source.commit": "old"},
+        },
+        "HostConfig": {"Privileged": False},
+    }
+    updated = copy.deepcopy(original)
+    updated["Id"] = "b" * 64
+    updated["Config"].update(
+        Image="new",
+        Hostname="b" * 12,
+        Env=["PASSWORD=never-output", "COSTFLOW_IMAGE_SOURCE_COMMIT=new"],
+    )
+    assert runtime(original, True) == runtime(updated, True)
+    updated["HostConfig"]["Privileged"] = True
+    assert runtime(original, True) != runtime(updated, True)
+    updated["HostConfig"]["Privileged"] = False
+    updated["Config"]["Env"][0] = "PASSWORD=drift"
+    assert runtime(original, True) != runtime(updated, True)
+
+
+def test_cli_missing_acceptance_has_no_production_action():
+    script = Path(__file__).resolve().parents[1] / "scripts" / "image_only_controller.py"
+    result = subprocess.run([sys.executable, str(script), "--apply"], capture_output=True)
+    assert result.returncode != 0
+    assert b"No success claimed" in result.stdout
+
+
+@pytest.mark.parametrize("stage", ["drain", "drained-readback"])
+def test_drain_failure_resumes_original_without_replacement(stage):
+    fake = Fake(stage)
+    with pytest.raises(TimeoutError):
+        transaction(fake)
+    assert fake.calls[-2:] == ["resume-original", "aborted_original_restored"]
+    assert "replace-new" not in fake.calls and "replace-old" not in fake.calls
+
+
+@pytest.mark.parametrize("stage", ["drain", "replace-new"])
+def test_uncertain_daemon_mutation_never_submits_opposite_operation(stage):
+    fake = Fake()
+    original_event = fake.event
+
+    def event(name):
+        original_event(name)
+        if name == stage:
+            raise UncertainCommandOutcome("synthetic uncertainty")
+
+    fake.event = event
+    with pytest.raises(UncertainCommandOutcome):
+        transaction(fake)
+    assert fake.calls[-1] == "uncertain_operation_manual_readback_required"
+    assert "replace-old" not in fake.calls and "resume-original" not in fake.calls
+
+
+def test_known_refusal_before_first_up_resumes_original():
+    fake = Fake()
+
+    def refuse(_):
+        raise RuntimeError("known pre-command drift")
+
+    fake.replace = refuse
+    with pytest.raises(RuntimeError):
+        transaction(fake)
+    assert fake.calls[-2:] == ["resume-original", "aborted_original_restored"]
+
+
+def test_resolved_base_drift_is_rejected_before_prepare(tmp_path):
+    from image_only_controller import DockerBackend, fingerprint
+
+    backend = DockerBackend.__new__(DockerBackend)
+    backend.hashes = {}
+    backend.commands = {"api": ["docker", "compose"]}
+    backend.plan = {"compose_sha256": {"api": fingerprint({"DB_HOST": "approved"})}}
+    backend.run = lambda *_: b'{"DB_HOST":"changed-after-preflight"}'
+    with pytest.raises(RuntimeError, match="effective Compose changed"):
+        backend.drift()
+
+
+@pytest.mark.parametrize("failure", ["interrupt", "timeout-exit-race", "cleanup-timeout"])
+def test_post_launch_interruption_always_remains_uncertain(monkeypatch, failure):
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    import image_only_controller as module
+
+    backend = module.DockerBackend.__new__(module.DockerBackend)
+    backend.lock_owner = SimpleNamespace(assert_owned=lambda: None)
+    backend.plan = {"transaction_deadline": (datetime.now(UTC) + timedelta(minutes=10)).isoformat()}
+
+    class Process:
+        pid = 123
+        calls = 0
+
+        def communicate(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1 and failure == "interrupt":
+                raise KeyboardInterrupt()
+            if self.calls == 1 or failure == "cleanup-timeout":
+                raise subprocess.TimeoutExpired("synthetic", 1)
+            return b"", b""
+
+    monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **kw: Process())
+
+    def kill(*_):
+        if failure == "timeout-exit-race":
+            raise ProcessLookupError()
+
+    monkeypatch.setattr(module.os, "killpg", kill, raising=False)
+    with pytest.raises(UncertainCommandOutcome):
+        backend.run(["docker", "compose", "up"], timeout=1)
