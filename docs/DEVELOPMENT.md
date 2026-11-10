@@ -432,7 +432,10 @@ The encoder still visits the actual content. Legacy 33-field business hashing
 reads retained column vectors directly instead of copying all display columns.
 FLOW block JSON parsing marks floating-point values through the existing strict
 bundle parser's float type, allowing the native row encoder to preserve Python's
-exact canonical bytes. Persisted bytes, schemas, old-reader compatibility,
+exact canonical bytes. The same bounded probe permits native canonical chunks
+only when every floating value has that marker; ordinary floats, custom values
+and unsupported native encodings retain the standard JSON behavior. No digest
+is cached or skipped. Persisted bytes, schemas, old-reader compatibility,
 complete manifests and all content/business checks remain unchanged. Ordinary
 cache encodings use the standard C encoder without a recursive preparation copy.
 These changes do not establish cold-start, first-input or full-query latency

@@ -1,4 +1,7 @@
+import json
 from types import MappingProxyType
+
+import pytest
 
 from costflow.services.bounded_json import canonical_json_parts, small_json_subtree
 from costflow.services.cloud_runtime import _canonical_flow_row_bytes
@@ -82,3 +85,45 @@ def test_flow_cache_float_parser_preserves_exact_index_and_logical_hash(tmp_path
         == envelope.payload["rows"].bucket_index.manifest()
     )
     assert canonical_snapshot_content_hash(loaded.payload) == envelope.manifest.content_hash
+
+
+def test_bounded_hash_uses_native_encoder_only_for_exact_float_bytes(monkeypatch):
+    from costflow.services.bounded_json import CanonicalJsonEncoder, CanonicalJsonFloat
+
+    calls = []
+    original = CanonicalJsonEncoder.encode
+
+    def observe(self, value):
+        calls.append(value)
+        return original(self, value)
+
+    monkeypatch.setattr(CanonicalJsonEncoder, "encode", observe)
+    marked = {"numbers": [CanonicalJsonFloat("1e-07"), CanonicalJsonFloat("-0.0")]}
+    assert b"".join(canonical_json_parts(marked)) == json.dumps(
+        marked, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode()
+    assert calls, "strictly parsed bounded facts should reuse the native encoder"
+    calls.clear()
+    ordinary = {"numbers": [1e-07, -0.0, float("nan"), float("inf")]}
+    assert b"".join(canonical_json_parts(ordinary)) == json.dumps(
+        ordinary, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode()
+    assert not calls, "unmarked floats must retain the original JSON byte contract"
+
+
+@pytest.mark.parametrize("value", [2**100, {1: "value"}, "\ud800", (1, "汉字")])
+def test_native_bounded_encoding_retains_standard_fallback(value):
+    try:
+        expected = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    except Exception as error:
+        with pytest.raises(type(error)):
+            b"".join(canonical_json_parts(value))
+    else:
+        assert b"".join(canonical_json_parts(value)) == expected
+
+
+def test_bounded_encoder_does_not_admit_extra_native_types():
+    from datetime import datetime
+
+    with pytest.raises(TypeError):
+        b"".join(canonical_json_parts({"time": datetime(2026, 11, 10)}))

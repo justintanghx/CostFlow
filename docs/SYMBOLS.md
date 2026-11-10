@@ -3349,8 +3349,8 @@ _Bound JSON encoder allocations without copying complete datasets.._
 | method | `CanonicalJsonEncoder.encode` | 37 |  |
 | method | `CanonicalJsonEncoder._parsed_default `(private)`` | 56 |  |
 | function | `canonical_json_parts` | 67 | Preserve sorted JSON bytes, encoding bounded whole facts in C. |
-| function | `_flat_small_json_subtree `(private)`` | 117 | Bound shallow scalar facts without emitting one Python token per value. |
-| function | `small_json_subtree` | 147 | Bound each C encoder call without traversing a large container twice. |
+| function | `_flat_small_json_subtree `(private)`` | 126 | Bound shallow scalar facts without emitting one Python token per value. |
+| function | `small_json_subtree` | 156 | Bound each C encoder call without traversing a large container twice. |
 
 ### `costflow/services/browser_runtime.py`
 

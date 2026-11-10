@@ -72,12 +72,21 @@ def canonical_json_parts(payload):
     oversized facts fall back to smaller pieces, including long text values.
     """
     encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=flow_json_default)
+    parsed_encoder = CanonicalJsonEncoder(parsed_floats=True)
+    # Keep this public hash function's historical NaN/error behavior on fallback.
+    parsed_encoder.encoder = encoder
     active = set()
     scalar_bounds = {}
 
     def visit(value):
-        if small_json_subtree(value, max_nodes=4096, scalar_bounds=scalar_bounds):
-            yield encoder.encode(value).encode("utf-8")
+        native_safe = [True]
+        if small_json_subtree(value, max_nodes=4096, scalar_bounds=scalar_bounds,
+                              native_safe=native_safe):
+            # The existing bound traversal proves that every floating value in
+            # this chunk has the strict parser marker. Arbitrary Python floats
+            # retain the standard encoder; no content digest is memoized.
+            yield (parsed_encoder.encode(value) if native_safe[0]
+                   else encoder.encode(value).encode("utf-8"))
         elif isinstance(value, str):
             yield b'"'
             characters = 65536 // 6
@@ -145,7 +154,7 @@ def _flat_small_json_subtree(value, limit):
 
 
 def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_bytes=65536,
-                       max_nodes=256, scalar_bounds=None):
+                       max_nodes=256, scalar_bounds=None, native_safe=None):
     """Bound each C encoder call without traversing a large container twice."""
     from .flow_row_store import FlowEditBindings, FlowValueDict, FlowValueList
 
@@ -186,6 +195,8 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
         elif kind is int:
             size += int.bit_length(item) + 5
         elif kind in (float, CanonicalJsonFloat):
+            if kind is float and native_safe is not None:
+                native_safe[0] = False
             size += 32
         elif isinstance(item, str):
             size += 2 + 6 * len(item)  # Worst-case JSON escaping exceeds UTF-8 width.
@@ -211,6 +222,8 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
                 return False
             length = len(item)
             if length * 2 + len(pending) > nodes:
+                if native_safe is not None:
+                    native_safe[0] = False
                 return item is value and kind is dict and _flat_small_json_subtree(item, limit)
             size += 2 + 2 * length
             try:
@@ -239,12 +252,16 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
                     elif child_kind is int:
                         size += int.bit_length(child) + 5
                     elif child_kind in (float, CanonicalJsonFloat):
+                        if child_kind is float and native_safe is not None:
+                            native_safe[0] = False
                         size += 32
                     else:
                         pending.append(child)
                         continue
                     nodes -= 1
         elif isinstance(item, (dict, FlowColumnValues)):
+            if native_safe is not None:
+                native_safe[0] = False
             if shared_subtrees and id(item) in shared_subtrees:
                 return False
             # Subclasses can expose different JSON content through items().
@@ -259,9 +276,13 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
             if shared_subtrees and id(item) in shared_subtrees:
                 return False
             if len(item) + len(pending) > nodes:
+                if native_safe is not None:
+                    native_safe[0] = False
                 return item is value and type(item) in (list, tuple) and _flat_small_json_subtree(item, limit)
             size += 2 + len(item)
             if kind not in (list, tuple, FlowValueList):
+                if native_safe is not None:
+                    native_safe[0] = False
                 pending.extend(item)
             else:
                 # Compact FLOW arrays contain mostly scalar cells. Account for
@@ -277,6 +298,8 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
                     elif child_kind is int:
                         size += int.bit_length(child) + 5
                     elif child_kind in (float, CanonicalJsonFloat):
+                        if child_kind is float and native_safe is not None:
+                            native_safe[0] = False
                         size += 32
                     else:
                         pending.append(child)
@@ -287,8 +310,12 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
         elif isinstance(item, int):
             size += int.bit_length(item) + 5
         elif isinstance(item, float):
+            if native_safe is not None:
+                native_safe[0] = False
             size += 32
         else:
+            if native_safe is not None:
+                native_safe[0] = False
             size += 5  # None/bools; the encoder still rejects unsupported values.
         if size > limit:
             return False
