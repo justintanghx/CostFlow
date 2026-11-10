@@ -73,9 +73,10 @@ def canonical_json_parts(payload):
     """
     encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=flow_json_default)
     active = set()
+    scalar_bounds = {}
 
     def visit(value):
-        if small_json_subtree(value, max_nodes=4096):
+        if small_json_subtree(value, max_nodes=4096, scalar_bounds=scalar_bounds):
             yield encoder.encode(value).encode("utf-8")
         elif isinstance(value, str):
             yield b'"'
@@ -127,7 +128,7 @@ def _flat_small_json_subtree(value, limit):
             size += 2 + 6 * len(item)
         elif scalar is int:
             size += int.bit_length(item) + 5
-        elif scalar is float:
+        elif scalar in (float, CanonicalJsonFloat):
             size += 32
         elif item is None or scalar is bool:
             size += 7
@@ -143,9 +144,10 @@ def _flat_small_json_subtree(value, limit):
     return size <= limit
 
 
-def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_bytes=65536, max_nodes=256):
+def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_bytes=65536,
+                       max_nodes=256, scalar_bounds=None):
     """Bound each C encoder call without traversing a large container twice."""
-    from .flow_row_store import FlowValueDict, FlowValueList
+    from .flow_row_store import FlowEditBindings, FlowValueDict, FlowValueList
 
     pending = [value]
     nodes, size = max_nodes, 0
@@ -158,16 +160,52 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
         # Most frame nodes are native scalars. Do not route each of them through
         # every container/subclass branch before accounting for its byte bound.
         kind = type(item)
+        if kind is FlowValueDict and scalar_bounds is not None:
+            if shared_subtrees and id(item) in shared_subtrees:
+                return False
+            bound = scalar_bounds.get(id(item))
+            if bound is None and len(scalar_bounds) < 256 and all(
+                type(key) is str and type(child) is str for key, child in item.items()
+            ):
+                # Only closed, string-only immutable leaves qualify. This is a
+                # bounded allocation estimate, not a digest or authority memo.
+                length = len(item)
+                bound = (item, 2 * length, 2 + 6 * length
+                         + 6 * sum(map(len, item)) + 6 * sum(map(len, item.values())))
+                scalar_bounds[id(item)] = bound
+            if bound is not None:
+                nodes -= bound[1]
+                size += bound[2]
+                if nodes < 0 or size > limit:
+                    return False
+                continue
         if kind is str:
             size += 2 + 6 * len(item)
         elif item is None or kind is bool:
             size += 7
         elif kind is int:
             size += int.bit_length(item) + 5
-        elif kind is float:
+        elif kind in (float, CanonicalJsonFloat):
             size += 32
         elif isinstance(item, str):
             size += 2 + 6 * len(item)  # Worst-case JSON escaping exceeds UTF-8 width.
+        elif kind is FlowEditBindings:
+            if shared_subtrees and id(item) in shared_subtrees:
+                return False
+            if len(item) * 2 + len(pending) > nodes:
+                return False
+            # Bound the expanded JSON descriptor without constructing it just
+            # for this probe. The encoder still visits every actual descriptor.
+            # Counting both payload pieces (and overridden template keys) is a
+            # conservative upper bound, never a cached content/hash decision.
+            size += 2 + 2 * len(item)
+            for key, (template, identity, revision, variable) in dict.items(item):
+                if canonical and not isinstance(key, str):
+                    raise TypeError("canonical project JSON requires string object keys")
+                pending.extend((key, template["descriptor"], template["payload"],
+                                variable, identity, revision))
+                size += 6 + 6 + 6 * (len("entity_id") + len("expected_revision") + len("payload"))
+                nodes -= 3  # The three expanded descriptor keys above.
         elif kind in (dict, FlowValueDict, FlowColumnValues):
             if shared_subtrees and id(item) in shared_subtrees:
                 return False
@@ -200,7 +238,7 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
                         size += 7
                     elif child_kind is int:
                         size += int.bit_length(child) + 5
-                    elif child_kind is float:
+                    elif child_kind in (float, CanonicalJsonFloat):
                         size += 32
                     else:
                         pending.append(child)
@@ -238,7 +276,7 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
                         size += 7
                     elif child_kind is int:
                         size += int.bit_length(child) + 5
-                    elif child_kind is float:
+                    elif child_kind in (float, CanonicalJsonFloat):
                         size += 32
                     else:
                         pending.append(child)
@@ -255,8 +293,3 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
         if size > limit:
             return False
     return True
-
-
-
-
-

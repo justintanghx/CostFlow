@@ -42,7 +42,7 @@ def write(conn, scope_key, payload, encode, *, previous=None):
             "metadata": {key: value for key, value in payload.items() if key != "rows"}}
 
 
-def read(conn, scope_key, stub, decode):
+def read(conn, scope_key, stub, decode, *, parsed_floats=False):
     reference = stub[REFERENCE]
     if reference.get("scope_key") != scope_key:
         raise ValueError("FLOW cache scope mismatch")
@@ -74,5 +74,5 @@ def read(conn, scope_key, stub, decode):
     payload = {key: freeze_flow_value(value) for key, value in stub["metadata"].items()}
     context = bundle_root_context(reference["context"], payload)
     payload["rows"] = FlowRowStore(context, (rows[identity] for identity in identities),
-                                   expected_manifest=reference["manifest"])
+                                   expected_manifest=reference["manifest"], parsed_floats=parsed_floats)
     return payload

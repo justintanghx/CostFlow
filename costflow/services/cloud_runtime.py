@@ -1403,10 +1403,14 @@ class VerifiedSnapshotStore:
             conn.commit()
         return envelope
 
-    def _decode_payload(self, protected: bytes) -> Any:
+    def _decode_payload(self, protected: bytes, *, parsed_floats=False) -> Any:
         encoded = self._protector.unprotect(protected)
         if encoded.startswith(_SNAPSHOT_CACHE_ZLIB_PREFIX):
             encoded = zlib.decompress(encoded[len(_SNAPSHOT_CACHE_ZLIB_PREFIX) :])
+        if parsed_floats:
+            from .bounded_json import CanonicalJsonFloat
+
+            return json.loads(encoded.decode("utf-8"), parse_float=CanonicalJsonFloat)
         return json.loads(encoded.decode("utf-8"))
 
     def _decode_stored_payload(self, conn, protected, scope_key):
@@ -1431,7 +1435,11 @@ class VerifiedSnapshotStore:
             object.__setattr__(store, "delta_sequence", head["delta_sequence"])
             return store
         if isinstance(payload, dict) and REFERENCE in payload:
-            return read(conn, scope_key, payload, self._decode_payload)
+            # As in the strict wire bundle parser, mark floats at JSON decode
+            # time so the native row encoder can preserve Python's exact bytes.
+            # No storage format, manifest or verification requirement changes.
+            return read(conn, scope_key, payload,
+                        lambda block: self._decode_payload(block, parsed_floats=True), parsed_floats=True)
         return payload
 
     def clear_scope(self, scope: CloudScope) -> None:
@@ -4424,9 +4432,15 @@ def canonical_flow_content_hash(rows: Iterable[Mapping[str, Any]]) -> str:
 
 
 def _canonical_flow_row_bytes(raw: Mapping[str, Any]) -> bytes:
+    from .flow_column_values import FlowColumnValues
+
     row = dict(raw)
     values = row.get("values")
-    values = dict(values) if isinstance(values, Mapping) else row
+    # The canonical surface reads a fixed set of fields. A verified column
+    # vector already supplies direct lookups; copying all unrelated cells for
+    # every row is unnecessary. Preserve legacy/custom mapping copy semantics.
+    if type(values) is not FlowColumnValues:
+        values = dict(values) if isinstance(values, Mapping) else row
     row_id = str(row.get("row_id") or values.get("row_id") or "")
     level = int(row.get("level", values.get("level", 0)) or 0)
 
