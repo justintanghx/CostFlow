@@ -17,7 +17,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from production_deploy_gate import load_production_deploy_gate
-from single_lock_release import locked_release, validate_inventory
+from release_io import LocalReleaseIO
+from single_lock_release import LOCK_PATH, locked_release, validate_inventory
 
 UTC = timezone.utc  # noqa: UP017 -- production Python 3.10 has no datetime.UTC.
 
@@ -58,6 +59,18 @@ ARTIFACT_SHA256 = {
     "candidate": "13993241e72944560fb1f54f3c4e476fd3e6efd7d38382240345557899b435ee",
     "recovery": "f97d81208c33e6984b22604cc30a0d8a4a0c5b281cbb72adf979af981b16f6d0",
 }
+
+
+OPERATIONAL_MODULES = (
+    "image_only_controller.py",
+    "single_lock_release.py",
+    "release_io.py",
+    "production_deploy_gate.py",
+    "artifact_identity.py",
+    "backup_collector.py",
+    "copy_extract.py",
+    "rehearsal_entry.py",
+)
 
 
 def require(condition, message):
@@ -677,18 +690,52 @@ class DockerBackend:
         self.hook("external")
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    for key in ("plan", "plan-sha256", "rehearsal", "rehearsal-sha256", "gate", "gate-sha256"):
-        p.add_argument("--" + key, required=True)
-    p.add_argument("--apply", action="store_true")
-    a = p.parse_args()
-    plan = bound_json(a.plan, a.plan_sha256)
-    evidence = bound_json(a.rehearsal, a.rehearsal_sha256)
+def validate_production_plan(plan):
+    """Fixed production lane only; this never admits the isolated fixture path."""
+    validate_bindings(plan)
+    require(
+        plan.get("operation") == "deployment" and plan.get("migration_free") is True,
+        "Only the reviewed migration-free deployment operation is supported",
+    )
+    cfg = plan["io"]
+    require(
+        cfg.get("scope") == "production"
+        and cfg.get("engine_mode") == "classic"
+        and tuple(cfg.get("managed_names", ())) == NAMES
+        and tuple(cfg.get("managed_services", ())) == SERVICES
+        and cfg.get("gateway_name") == GATEWAY
+        and cfg.get("docker_executable", "docker") == "docker"
+        and cfg.get("lock_path", LOCK_PATH) == LOCK_PATH,
+        "Production target/engine/lock binding mismatch",
+    )
+    require(
+        set(cfg["artifacts"]) == {"recovery", "candidate"}
+        and all(not item.get("source_path") for item in cfg["artifacts"].values()),
+        "Production requires the bounded two-archive input pipe, not target source copies",
+    )
+    inventory = validate_inventory(plan.get("protected_inventory"), CANDIDATE, RECOVERY)
+    require(
+        all(
+            inventory["service_images"].get(name) == CURRENT
+            and inventory["rollback_service_images"].get(name) == RECOVERY
+            for name in NAMES
+        ),
+        "Managed production current/rollback roles mismatch",
+    )
+    return inventory
+
+
+def validate_entry_inputs(plan, evidence, plan_sha256):
+    """Verify the coordinator-supplied review's existing plan/file bindings.
+
+    Hash equality is not reviewer authentication or a grant of approval. The
+    review's expected hash must be supplied from the independent review process;
+    this function never generates or upgrades an acceptance record.
+    """
+    inventory = validate_production_plan(plan)
     require(
         evidence.get("kind") == "independently-reviewed-real-rehearsal"
-        and evidence.get("plan_sha256") == a.plan_sha256
-        and evidence.get("controller_sha256") == digest(Path(__file__).read_bytes())
+        and evidence.get("plan_sha256") == plan_sha256
         and evidence.get("candidate_image") == plan["candidate_image"]
         and evidence.get("recovery_image") == RECOVERY
         and tuple(evidence.get("recovery_source", ())) == RECOVERY_SOURCE
@@ -696,20 +743,82 @@ def main():
         and evidence.get("evidence_files"),
         "Real rehearsal acceptance missing or mismatched",
     )
+    modules = evidence.get("operational_modules")
+    require(
+        isinstance(modules, dict) and set(modules) == set(OPERATIONAL_MODULES),
+        "Review must bind all eight operational module files",
+    )
+    root = Path(__file__).resolve().parent
+    for name in OPERATIONAL_MODULES:
+        require(digest((root / name).read_bytes()) == modules[name], "Operational module drift")
+    require(
+        evidence.get("controller_sha256") == modules["image_only_controller.py"],
+        "Controller review binding mismatch",
+    )
+    files = {}
     for entry in evidence["evidence_files"]:
+        key = str(Path(entry["path"]))
+        require(key not in files, "Duplicate reviewed evidence path")
+        require(digest(Path(key).read_bytes()) == entry["sha256"], "Rehearsal artifact drift")
+        files[key] = entry["sha256"]
+    require(
+        {inventory["source_report_sha256"], inventory["review_sha256"]}
+        | set(inventory["rollback_evidence"].values())
+        <= set(files.values()),
+        "Inventory source, role review or rollback proof is not a verified review file",
+    )
+    cfg = plan["io"]
+    required = (
+        "scope_review",
+        "completion",
+        "target",
+        "configuration",
+        "budget_assumptions",
+        "secondary_backup",
+    )
+    refs = [cfg["evidence"][key] for key in required]
+    refs += [cfg["artifacts"][role]["descriptor"] for role in ("recovery", "candidate")]
+    refs += [plan["probes"][name] for name in ("internal", "external", "drained")]
+    if inventory.get("retained"):
+        reference = {
+            "path": plan["retained_approval_path"],
+            "sha256": plan["retained_approval_file_sha256"],
+        }
+        refs.append(reference)
         require(
-            digest(Path(entry["path"]).read_bytes()) == entry["sha256"], "Rehearsal artifact drift"
+            bound_json(reference["path"], reference["sha256"]) == inventory["retained_approval"],
+            "Embedded retained roles differ from the reviewed approval file",
         )
-    validate_bindings(plan)
-    require(plan.get("migration_free") is True, "Migration-free review absent")
+    require(
+        all(files.get(str(Path(ref["path"]))) == ref["sha256"] for ref in refs),
+        "Plan input is outside the independently reviewed evidence files",
+    )
+
+
+def build_production_backend(plan):
+    """Construction only: the adapter's commands still require the one lock owner."""
+    validate_production_plan(plan)
+    io = LocalReleaseIO(plan)
+    # No cached gate file is accepted by this entry. current_gate validates the
+    # fresh observation made by this exact adapter under locked_release's owner.
+    return DockerBackend(plan, None, None, release_io=io)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    for key in ("plan", "plan-sha256", "rehearsal", "rehearsal-sha256"):
+        p.add_argument("--" + key, required=True)
+    p.add_argument("--apply", action="store_true")
+    a = p.parse_args()
+    plan = bound_json(a.plan, a.plan_sha256)
+    evidence = bound_json(a.rehearsal, a.rehearsal_sha256)
+    validate_entry_inputs(plan, evidence, a.plan_sha256)
     if not a.apply:
         print("Bound inputs checked only; no production readiness claimed")
         return
-    # Intentionally quarantined preparation. No operational adapter or accepted
-    # full protected inventory is supplied in this deliverable. Synthetic tests
-    # cannot remove this stop or create deploy-ready acceptance.
-    require(False, "LOCAL PREPARATION ONLY: actual adapter and exact-byte real rehearsal missing")
-    locked_release(DockerBackend(plan, a.gate, a.gate_sha256))
+    # Explicit apply follows the exact independent review and all input checks.
+    # No cached gate or alternative operation can enter this path.
+    locked_release(build_production_backend(plan))
 
 
 if __name__ == "__main__":

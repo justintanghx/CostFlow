@@ -1,10 +1,12 @@
-# Image-only release controller preparation
+# Image-only release controller
 
-The production `scripts/image_only_controller.py --apply` entry is disabled.
-These scripts are operational tooling, not an accepted deployment or permission
+The production `scripts/image_only_controller.py --apply` entry requires exact
+independently reviewed plan, source-module and evidence bindings before it can
+construct the adapter or acquire the existing lock. Without `--apply`, it checks
+inputs only. These scripts are operational tooling, not permission
 to operate a target. The release coordinator must review the final operational
 commit, exact artifacts, real rehearsal, complete roles and fresh target evidence
-before enabling a production path. Missing or inconsistent evidence refuses.
+before operating the production path. Missing or inconsistent evidence refuses.
 
 ## Fixed source correspondence
 
@@ -37,6 +39,14 @@ and running-container inventories, real configuration, database identity,
 selected backup content and current disk data. It computes referenced hashes
 from those actual observations. Arbitrary supplied hash syntax is not evidence.
 Plan/review hashes still require independent approval outside the controller.
+The entry binds all eight operational modules, inventory/role/rollback sources,
+every input document and the three read-only probe files. It accepts no cached
+gate file in place of the same owner's fresh observations.
+
+Docker may return mount arrays in different orders. The target reader requires
+unique destinations and the exact complete source/destination/read-write mapping,
+then encodes actual mounts in the already approved order. Missing, extra, duplicate
+or changed mounts still refuse; ordering alone does not change the target identity.
 
 Production staging receives the two exact archives directly from one bounded
 input pipe, recovery first and candidate second. There is no free second source
@@ -101,6 +111,10 @@ a real local dump and generates a local-only plan. It prints the matching
 pull, build, cleanup or production target. Use a separate workspace and
 `--fail-candidate` to exercise a determinate switch-failure/bridge-recovery case;
 that run must return nonzero with an independently read `rolled_back` state.
+If the desktop address pools are exhausted, `--existing-fixture-network` may
+reference an explicitly named empty bridge owned by this fixture family; it never
+deletes networks or changes daemon address pools. PostgreSQL readiness uses TCP,
+so the image's temporary initialization socket is not mistaken for its final server.
 
 Only the synthetic fixture's internal/external readiness probes wait up to 30
 seconds for HTTP 200, with each request limited to 3 seconds. Late HTTP 200 and
@@ -126,8 +140,13 @@ them into a production-equivalent acceptance or deploy-ready receipt.
 The real `8ececc2f` fixture attempt reached staging/load/drain and replacement,
 then recovered to the fixed bridge with HTTP 200 after its single-attempt candidate
 probe failed. Its unchanged switch/recovery mechanics remain separate evidence.
-The bounded-readiness revision still needs a coordinated successful Compose run;
-focused tests and four real Linux mechanics cases do not imply that result.
+The bounded-readiness revision subsequently completed the coordinated real Compose
+success run on 2026-11-10, with exit zero, independent fixed-candidate source/HTTP
+readback, and graceful stop of the four owned fixture containers. This remains
+mechanism evidence rather than a production deployment or authenticated business
+receipt. The target-mount ordering correction has separate focused checks and real
+read-only Python 3.10 target-function verification; it does not alter mutation or
+recovery methods. Independent review must bind the precise composed evidence.
 
 Keep private target/configuration/backup/role reports, actual container IDs,
 generated fixture instances and execution receipts outside Git. Store the final

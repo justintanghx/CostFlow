@@ -1,4 +1,4 @@
-"""LOCAL PREPARATION ONLY. Concrete release_io exists; production CLI is disabled.
+"""Single-owner release orchestration. The entry requires independently reviewed inputs.
 
 One owner holds the existing backup/deployment flock, without outer/nested flock,
 through fresh checks, staging, serial image loads, switch, recovery and readback.
@@ -220,7 +220,7 @@ def validate_refresh(
 def locked_release(backend, *, lock_factory=ProductionWriteLock, clock=lambda: datetime.now(UTC)):
     """No mutation is possible before acquire + refresh + full evidence validation.
 
-    The production CLI remains disabled until exact-byte real rehearsal and
+    The production CLI requires exact-byte real rehearsal and independent
     review. release_io supplies synchronous stage/readback/load/collect with
     exact artifact hashes, bounded outcomes and no nested lock or cleanup.
     """

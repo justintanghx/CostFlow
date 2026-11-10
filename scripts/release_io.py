@@ -1,4 +1,4 @@
-"""Concrete target-local release I/O. Import-safe; production CLI remains disabled.
+"""Concrete target-local release I/O. Import-safe; entry requires reviewed inputs.
 
 No SSH, upload, image pull/build, database write, cleanup or automatic approval.
 All commands run synchronously in the lock owner's target-local environment.
