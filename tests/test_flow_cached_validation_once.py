@@ -1,0 +1,380 @@
+"""Owned disk previews verify canonical content once without relaxing UI gates."""
+
+import sqlite3
+import threading
+from contextlib import nullcontext
+from dataclasses import replace
+
+import pytest
+
+from costflow.services import cloud_runtime, cloud_view_authority
+from costflow.services.cloud_runtime import (
+    HttpCloudRuntime,
+    SnapshotEnvelope,
+    SnapshotVerificationError,
+    VerifiedSnapshotStore,
+)
+from costflow.services.cloud_view_authority import SnapshotValidationError, validate_view_snapshot
+from costflow.services.flow_bucket_hash import bundle_root_context
+from costflow.services.flow_row_store import FlowRowStore
+from tests.test_cloud_runtime import _Adapter, _manifest, _Protector, _scope
+from tests.test_cloud_view_authority import _envelope
+
+
+def _cached_runtime(tmp_path, *, mutate=None, root=False, compact=True):
+    scope = _scope(project_id="project")
+    payload = _envelope(scope, flow_row_count=8).payload
+    payload["projection_revision"] = "r1"
+    payload["presentation"]["authority_evidence"]["project_row_counts"] = {
+        scope.project_id: len(payload["rows"])
+    }
+    if mutate is not None:
+        mutate(payload)
+    if compact:
+        payload["rows"] = FlowRowStore(
+            bundle_root_context(
+                {"scope_key": scope.project_id, "view_key": "flow", "revision": "r1"}, payload
+            ),
+            payload["rows"],
+        )
+    envelope = SnapshotEnvelope(_manifest("r1", payload, 7, scope=scope), payload)
+    if root:
+        envelope = replace(
+            envelope,
+            manifest=replace(
+                envelope.manifest,
+                content_hash_schema="flow_bucket_root.v1",
+                content_hash=payload["rows"].bucket_index.root,
+            ),
+        )
+    cache = VerifiedSnapshotStore(tmp_path / "preview.sqlite", protector=_Protector())
+    if compact:
+        cache.activate_page(envelope)
+    else:
+        cache.activate(envelope)
+    adapter = _Adapter([], [])
+    runtime = HttpCloudRuntime(adapter, cache=cache, authorized_project_ids=(scope.project_id,))
+    return runtime, cache, envelope
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_fresh_disk_preview_hashes_canonical_snapshot_once(tmp_path, monkeypatch, compact):
+    runtime, _cache, envelope = _cached_runtime(tmp_path, compact=compact)
+    calls = []
+    checksum_calls = []
+    canonical_hash = cloud_runtime.canonical_snapshot_content_hash
+    row_checksum = cloud_view_authority.canonical_flow_content_hash
+
+    def hash_content(payload):
+        calls.append(payload)
+        return canonical_hash(payload)
+
+    def checksum(rows):
+        checksum_calls.append(rows)
+        return row_checksum(rows)
+
+    monkeypatch.setattr(cloud_runtime, "canonical_snapshot_content_hash", hash_content)
+    monkeypatch.setattr(cloud_view_authority, "canonical_snapshot_content_hash", hash_content)
+    monkeypatch.setattr(cloud_view_authority, "canonical_flow_content_hash", checksum)
+    result = runtime.load_validated_view_snapshot(envelope.manifest.scope, last_known=True)
+    assert len(calls) == 1
+    assert checksum_calls == [result.rows]
+    if compact:
+        assert isinstance(result.rows, FlowRowStore)
+        assert result.rows is result.payload["rows"]
+    else:
+        assert result.rows is not result.payload["rows"]
+    assert runtime.peek_verified_snapshot(envelope.manifest.scope) is None
+    assert runtime._adapter.manifest_calls == runtime._adapter.snapshot_calls == 0
+
+
+@pytest.mark.parametrize("fault", ["hierarchy", "checksum", "preferences", "contract", "fields"])
+def test_hash_valid_disk_preview_keeps_ui_checks_and_does_not_evict(tmp_path, fault):
+    def mutate(payload):
+        if fault == "hierarchy":
+            row = payload["rows"][0]
+            row["parent_row_key"] = row["values"]["parent_row_key"] = row["row_key"]
+        elif fault == "checksum":
+            payload["paging"]["result_content_hash"] = "bad"
+        elif fault == "preferences":
+            payload["preferences"]["content_hash"] = "bad"
+        elif fault == "contract":
+            payload["presentation"]["contract"] = {}
+        else:
+            row = payload["rows"][0]
+            row["editable_fields"] = ["missing"]
+
+    runtime, cache, envelope = _cached_runtime(tmp_path, mutate=mutate)
+    error = (
+        SnapshotValidationError if fault in {"hierarchy", "checksum"} else SnapshotVerificationError
+    )
+    with pytest.raises(error):
+        runtime.load_validated_view_snapshot(envelope.manifest.scope, last_known=True)
+    assert cache.load_current(envelope.manifest.scope) is not None
+    assert runtime.peek_verified_snapshot(envelope.manifest.scope) is None
+
+
+@pytest.mark.parametrize("public_store", [False, True])
+@pytest.mark.parametrize("fault", ["hash", "footer"])
+def test_corrupt_disk_content_still_rejected_and_evicted(tmp_path, public_store, fault):
+    runtime, cache, envelope = _cached_runtime(tmp_path)
+    with sqlite3.connect(cache.path) as conn:
+        if fault == "hash":
+            conn.execute("UPDATE verified_snapshots SET content_hash='corrupt'")
+        else:
+            conn.execute("UPDATE verified_snapshots SET authoritative_footer='{}'")
+    result = (
+        cache.load_current(envelope.manifest.scope)
+        if public_store
+        else runtime.load_validated_view_snapshot(envelope.manifest.scope, last_known=True)
+    )
+    assert result is None
+    assert cache.current_manifest(envelope.manifest.scope) is None
+
+
+def test_returned_mutable_payload_never_carries_reusable_verification(tmp_path):
+    runtime, cache, envelope = _cached_runtime(tmp_path)
+    result = runtime.load_validated_view_snapshot(envelope.manifest.scope, last_known=True)
+    result.payload["projection_revision"] = "tampered"
+    with pytest.raises(SnapshotValidationError, match="content hash"):
+        validate_view_snapshot(
+            SnapshotEnvelope(envelope.manifest, result.payload),
+            expected_scope=envelope.manifest.scope,
+        )
+    again = runtime.load_validated_view_snapshot(envelope.manifest.scope, last_known=True)
+    assert again.presentation["metadata"]["project_id"] == envelope.manifest.scope.project_id
+    public = cache.load_current(envelope.manifest.scope)
+    public.payload["projection_revision"] = "tampered"
+    with pytest.raises(SnapshotValidationError, match="content hash"):
+        validate_view_snapshot(public, expected_scope=envelope.manifest.scope)
+
+
+@pytest.mark.parametrize("where", ["decode", "ui"])
+@pytest.mark.parametrize("boundary", ["invalidate", "close", "session"])
+@pytest.mark.parametrize("cycle", [False, True])
+def test_preview_fences_authority_changes_through_ui_validation(
+    tmp_path, monkeypatch, where, boundary, cycle
+):
+    runtime, cache, envelope = _cached_runtime(tmp_path)
+    scope = envelope.manifest.scope
+    changed = []
+    boundaries = []
+    monkeypatch.setattr(
+        runtime._adapter, "set_session_boundary_callback", boundaries.append, raising=False
+    )
+    runtime.set_session_boundary_callback(None)
+
+    def change():
+        if not changed:
+            changed.append(True)
+            if boundary == "close":
+                runtime.close()
+            elif boundary == "session":
+                boundaries[0](cloud_runtime.SessionReady("u1", "s2", True))
+            else:
+                runtime.invalidate_snapshot(scope)
+
+    owner, name = (
+        (cache._protector, "unprotect")
+        if where == "decode"
+        else (cloud_view_authority, "canonical_flow_content_hash")
+    )
+    original = getattr(owner, name)
+
+    def interrupted(*args, **kwargs):
+        result = original(*args, **kwargs)
+        change()
+        return result
+
+    monkeypatch.setattr(owner, name, interrupted)
+    with runtime.snapshot_load_cycle() if cycle else nullcontext():
+        with pytest.raises(SnapshotVerificationError, match="changed while"):
+            runtime.load_validated_view_snapshot(scope, last_known=True)
+        if cycle:
+            assert not runtime._snapshot_load_local.cycle
+    assert cache.current_manifest(scope) == envelope.manifest
+
+
+def test_ui_consumer_runs_after_cache_lock_and_propagates_failure(tmp_path, monkeypatch):
+    runtime, cache, envelope = _cached_runtime(tmp_path)
+    finished = threading.Event()
+
+    def fail_after_read(_rows):
+        def read_manifest():
+            cache.current_manifest(envelope.manifest.scope)
+            finished.set()
+
+        reader = threading.Thread(target=read_manifest, daemon=True)
+        reader.start()
+        reader.join(5)
+        assert finished.is_set(), "UI validation held the encrypted cache lock"
+        raise SnapshotValidationError("visible UI failure")
+
+    monkeypatch.setattr(cloud_view_authority, "canonical_flow_content_hash", fail_after_read)
+    with pytest.raises(SnapshotValidationError, match="visible UI failure"):
+        runtime.load_validated_view_snapshot(envelope.manifest.scope, last_known=True)
+    assert cache.current_manifest(envelope.manifest.scope) == envelope.manifest
+
+
+@pytest.mark.parametrize("source", ["memory", "root"])
+def test_memory_and_root_previews_still_enter_public_validation(tmp_path, monkeypatch, source):
+    runtime, _cache, envelope = _cached_runtime(tmp_path, root=source == "root")
+    if source == "memory":
+        runtime._adapter.manifests.append(envelope.manifest)
+        runtime.load_authoritative_snapshot(envelope.manifest.scope)
+    calls = []
+    validate = cloud_view_authority.validate_view_snapshot
+
+    def public_validate(candidate, *, expected_scope):
+        calls.append(candidate)
+        return validate(candidate, expected_scope=expected_scope)
+
+    monkeypatch.setattr(cloud_view_authority, "validate_view_snapshot", public_validate)
+    result = runtime.load_validated_view_snapshot(envelope.manifest.scope, last_known=True)
+    assert len(calls) == 1
+    assert result.rows is calls[0].payload["rows"]
+
+
+def test_owned_ui_preview_preserves_one_decode_online_confirmation(tmp_path, monkeypatch):
+    runtime, cache, envelope = _cached_runtime(tmp_path)
+    runtime._adapter.manifests.append(envelope.manifest)
+    from costflow.services import flow_block_cache
+
+    reads = []
+    read = flow_block_cache.read
+
+    def counted(*args, **kwargs):
+        reads.append(True)
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(flow_block_cache, "read", counted)
+    with runtime.snapshot_load_cycle():
+        preview = runtime.load_validated_view_snapshot(envelope.manifest.scope, last_known=True)
+        current = runtime.revalidate_authoritative_snapshot(envelope.manifest.scope)
+    assert reads == [True]
+    assert current.payload["rows"] is preview.rows
+    assert runtime._adapter.manifest_calls == 1
+    assert runtime._adapter.snapshot_calls == 0
+    assert cache.current_manifest(envelope.manifest.scope) == envelope.manifest
+
+
+@pytest.mark.parametrize(
+    "kind", ["duck", "public_override", "private_override", "instance_override"]
+)
+def test_custom_cache_loading_keeps_override_and_full_validation(tmp_path, monkeypatch, kind):
+    from types import SimpleNamespace
+
+    runtime, cache, envelope = _cached_runtime(tmp_path)
+    candidate = cache.load_current(envelope.manifest.scope)
+    candidate.payload["projection_revision"] = "tampered"
+    calls = []
+
+    def supplied(scope):
+        calls.append(scope)
+        return candidate
+
+    if kind == "duck":
+        replacement = SimpleNamespace(load_current=supplied)
+    elif kind == "instance_override":
+        replacement = cache
+        monkeypatch.setattr(replacement, "load_current", supplied)
+    else:
+
+        class CustomStore(VerifiedSnapshotStore):
+            pass
+
+        name = "load_current" if kind == "public_override" else "_load_current"
+        setattr(CustomStore, name, lambda self, scope, **kwargs: supplied(scope))
+        replacement = CustomStore(cache.path, protector=_Protector())
+    runtime = HttpCloudRuntime(runtime._adapter, cache=replacement)
+    with pytest.raises(SnapshotValidationError, match="content hash"):
+        runtime.load_validated_view_snapshot(envelope.manifest.scope, last_known=True)
+    assert calls == [envelope.manifest.scope]
+
+
+def test_runtime_authority_precedes_owned_ui_consumer(tmp_path, monkeypatch):
+    def mutate(payload):
+        payload["presentation"]["authority_evidence"]["project_row_counts"] = {"other": 8}
+
+    runtime, cache, envelope = _cached_runtime(tmp_path, mutate=mutate)
+    checks = []
+    checksum = cloud_view_authority.canonical_flow_content_hash
+
+    def checked(rows):
+        checks.append(True)
+        return checksum(rows)
+
+    monkeypatch.setattr(cloud_view_authority, "canonical_flow_content_hash", checked)
+    with runtime.snapshot_load_cycle():
+        with pytest.raises(SnapshotVerificationError, match="project completion evidence"):
+            runtime.load_validated_view_snapshot(envelope.manifest.scope, last_known=True)
+        assert not runtime._snapshot_load_local.cycle
+    assert not checks
+    assert cache.current_manifest(envelope.manifest.scope) == envelope.manifest
+
+
+def test_standard_reader_subclass_keeps_owned_decode_optimization(tmp_path, monkeypatch):
+    runtime, cache, envelope = _cached_runtime(tmp_path)
+    reads = []
+
+    class ObservedStore(VerifiedSnapshotStore):
+        def _connect(self):
+            return super()._connect()
+
+        def _decode_payload(self, *args, **kwargs):
+            reads.append(True)
+            return super()._decode_payload(*args, **kwargs)
+
+    runtime = HttpCloudRuntime(
+        runtime._adapter, cache=ObservedStore(cache.path, protector=_Protector())
+    )
+
+    def reject_duplicate(_payload):
+        raise AssertionError("fresh cache re-entered public canonical hash")
+
+    monkeypatch.setattr(cloud_view_authority, "canonical_snapshot_content_hash", reject_duplicate)
+    result = runtime.load_validated_view_snapshot(envelope.manifest.scope, last_known=True)
+    assert result.rows and reads
+
+
+def test_partial_cache_replacement_gets_full_public_validation(tmp_path, monkeypatch):
+    def partial(payload):
+        payload["rows"] = payload["rows"][:4]
+        payload["paging"].update(page_count=4, has_more=True, next_cursor="next-page")
+
+    runtime, cache, envelope = _cached_runtime(tmp_path / "partial", mutate=partial, compact=False)
+    _other, _other_cache, complete = _cached_runtime(tmp_path / "complete")
+    complete.payload["projection_revision"] = "tampered"
+    monkeypatch.setattr(cache, "load_complete_flow_delta", lambda manifest: None)
+    monkeypatch.setattr(cache, "load_complete_flow", lambda manifest: complete)
+    with pytest.raises(SnapshotValidationError, match="content hash"):
+        runtime.load_validated_view_snapshot(envelope.manifest.scope, last_known=True)
+
+
+def test_query_cache_cannot_be_consumed_as_complete_preview(tmp_path, monkeypatch):
+    runtime, _cache, envelope = _cached_runtime(
+        tmp_path, mutate=lambda payload: payload.update(query_hash="query")
+    )
+
+    def reject(_rows):
+        raise AssertionError("query snapshot reached complete UI validation")
+
+    monkeypatch.setattr(cloud_view_authority, "canonical_flow_content_hash", reject)
+    assert runtime.load_validated_view_snapshot(envelope.manifest.scope, last_known=True) is None
+
+
+@pytest.mark.parametrize("fault", ["account", "permission"])
+def test_preview_authorization_precedes_disk_decode(tmp_path, monkeypatch, fault):
+    runtime, cache, envelope = _cached_runtime(tmp_path)
+    scope = envelope.manifest.scope
+    if fault == "account":
+        scope = replace(scope, account_id="other")
+    else:
+        runtime._authorized_project_ids = ("other",)
+
+    def reject(_protected):
+        raise AssertionError("unauthorized preview decoded cache")
+
+    monkeypatch.setattr(cache._protector, "unprotect", reject)
+    with pytest.raises(SnapshotVerificationError):
+        runtime.load_validated_view_snapshot(scope, last_known=True)

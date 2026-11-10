@@ -76,7 +76,7 @@ def test_independent_runtime_reuses_disk_only_after_online_check(tmp_path, monke
     runtime = HttpCloudRuntime(adapter, cache=store)
     reads = []
     read = flow_block_cache.read
-    monkeypatch.setattr(flow_block_cache, "read", lambda *args: (reads.append(1), read(*args))[1])
+    monkeypatch.setattr(flow_block_cache, "read", lambda *args, **kwargs: (reads.append(1), read(*args, **kwargs))[1])
     with runtime.snapshot_load_cycle():
         preview = runtime.load_last_known_snapshot(scope)
         assert runtime.peek_verified_snapshot(scope) is None

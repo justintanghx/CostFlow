@@ -535,7 +535,7 @@ def validate_view_snapshot(
     scope = getattr(manifest, "scope", None)
     if _scope_signature(scope) != _scope_signature(expected_scope):
         raise SnapshotValidationError("cloud snapshot scope mismatch")
-    revision = _required_revision(
+    _required_revision(
         getattr(manifest, "revision", None),
         "cloud snapshot revision is missing",
     )
@@ -552,6 +552,33 @@ def validate_view_snapshot(
         actual_hash = canonical_snapshot_content_hash(payload)
         if not content_hash or content_hash != actual_hash:
             raise SnapshotValidationError("cloud snapshot content hash mismatch")
+    return _validate_view_snapshot_structure(envelope, expected_scope=expected_scope)
+
+
+def _validate_view_snapshot_structure(
+    envelope: Any,
+    *,
+    expected_scope: Any,
+) -> ValidatedViewSnapshot:
+    """Validate UI structure after content verification in the same owned read.
+
+    The public validator always verifies content first. The only other caller
+    consumes a fresh, verified legacy cache payload before its envelope escapes.
+    This function does not establish reusable trust for an arbitrary envelope.
+    """
+    manifest = getattr(envelope, "manifest", None)
+    payload = getattr(envelope, "payload", None)
+    if manifest is None or not isinstance(payload, dict):
+        raise SnapshotValidationError("cloud snapshot envelope is malformed")
+    scope = getattr(manifest, "scope", None)
+    if _scope_signature(scope) != _scope_signature(expected_scope):
+        raise SnapshotValidationError("cloud snapshot scope mismatch")
+    revision = _required_revision(
+        getattr(manifest, "revision", None),
+        "cloud snapshot revision is missing",
+    )
+    content_hash = str(getattr(manifest, "content_hash", "") or "")
+    root_flow = getattr(manifest, "content_hash_schema", "") == "flow_bucket_root.v1"
     try:
         _validate_project_view_source(envelope)
     except SnapshotVerificationError as exc:

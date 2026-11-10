@@ -194,6 +194,13 @@ class SnapshotEnvelope:
 
 
 @dataclass(frozen=True)
+class _LastKnownSnapshotLoad:
+    envelope: SnapshotEnvelope
+    authority_epoch: int
+    validated_view: Any = None
+
+
+@dataclass(frozen=True)
 class _CachedProjectView:
     identity: tuple[str, ...]
     manifest: SnapshotManifest
@@ -594,6 +601,10 @@ class VerifiedSnapshotStore:
 
     def load_current(self, scope: CloudScope) -> SnapshotEnvelope | None:
         """Return the self-verified active snapshot before consulting online metadata."""
+        return self._load_current(scope)
+
+    def _load_current(self, scope: CloudScope, *, consume_fresh=None) -> SnapshotEnvelope | None:
+        """Consume this read's owned payload before exposing its mutable envelope."""
         scope_key = _scope_key(scope)
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN")
@@ -628,13 +639,17 @@ class VerifiedSnapshotStore:
                 payload = self._decode_stored_payload(conn, bytes(row["payload"]), scope_key)
                 envelope = SnapshotEnvelope(manifest=manifest, payload=payload)
                 _verify_snapshot(envelope, expected=manifest)
-                return envelope
             except Exception:
                 conn.execute(
                     "DELETE FROM verified_snapshots WHERE cache_key=?",
                     (str(row["cache_key"]),),
                 )
                 return None
+        # A UI/authority failure is not cache corruption. Keep the consumer out
+        # of the eviction handler and release SQLite before walking UI rows.
+        if consume_fresh is not None:
+            consume_fresh(envelope)
+        return envelope
 
     def activate(self, envelope: SnapshotEnvelope) -> SnapshotEnvelope:
         _verify_snapshot(envelope, expected=envelope.manifest)
@@ -2087,11 +2102,38 @@ class HttpCloudRuntime:
         This accepts a scope, never caller-provided bytes or a wire trust flag.
         External envelopes still enter the complete public UI validator.
         """
-        from .cloud_view_authority import _validate_row, validate_view_snapshot
+        from .cloud_view_authority import (
+            _validate_row,
+            _validate_view_snapshot_structure,
+            validate_view_snapshot,
+        )
+
+        def consume_fresh(envelope):
+            payload = envelope.payload
+            if (scope.view_key != "flow" or envelope.source_manifest is not None
+                    or envelope.manifest.content_hash_schema != "snapshot_canonical.v1"
+                    or envelope.manifest.state not in {"ready", "verified_empty"}
+                    or not isinstance(payload, dict) or payload.get("complete") is not True
+                    or payload.get("query_hash")):
+                return None
+            rows, paging = payload.get("rows"), payload.get("paging")
+            if (not isinstance(rows, list) or len(rows) != envelope.manifest.total_count
+                    or not isinstance(paging, dict) or paging.get("query_hash")
+                    or paging.get("cursor") or paging.get("next_cursor") or paging.get("has_more")):
+                return None
+            # Only the cache's fresh decode can enter this consumer. No memory,
+            # root, assembled-page or caller-provided envelope inherits proof.
+            _validate_authoritative_snapshot_payload(
+                envelope, expected_scope=scope,
+                authorized_project_ids=self._authorized_project_ids,
+            )
+            return _validate_view_snapshot_structure(envelope, expected_scope=scope)
 
         with self._project_fact_lock(scope) if self._uses_project_facts(scope) else nullcontext():
+            preview = None
             if last_known:
-                envelope = self.load_last_known_snapshot(scope)
+                preview = self._load_last_known_snapshot(scope, consume_fresh=consume_fresh)
+                envelope = None if preview is None else preview.envelope
             elif revalidate:
                 envelope = self.revalidate_authoritative_snapshot(scope)
             else:
@@ -2099,12 +2141,16 @@ class HttpCloudRuntime:
             if envelope is None:
                 return None
             version, validated = self._scope_versions(scope)
+            if preview is not None:
+                version = preview.authority_epoch
             if not last_known and version != validated:
                 raise SnapshotVerificationError("cloud authority changed before UI validation")
             key = _scope_key(replace(scope, project_ids=()))
             with self._authority_lock:
                 cached = self._project_view_cache.get(key) if self._uses_project_facts(scope) else None
-            if (cached is not None and cached.validated_template is not None
+            if preview is not None and preview.validated_view is not None:
+                result = preview.validated_view
+            elif (cached is not None and cached.validated_template is not None
                     and envelope.source_manifest is not None
                     and cached.manifest.content_hash == envelope.manifest.content_hash
                     and cached.identity[:2] == (envelope.source_manifest.content_hash,
@@ -2192,10 +2238,18 @@ class HttpCloudRuntime:
         The current authenticated session and requested scope are still required.
         This never fills the writable runtime cache or validates its authority epoch.
         """
+        loaded = self._load_last_known_snapshot(scope)
+        return None if loaded is None else loaded.envelope
+
+    def _load_last_known_snapshot(self, scope: CloudScope, *, consume_fresh=None) -> _LastKnownSnapshotLoad | None:
         if self._uses_project_facts(scope):
             with self._project_fact_lock(scope):
-                facts = self.load_last_known_snapshot(self._project_facts_scope(scope))
-                return None if facts is None else self._materialize_project_facts(scope, facts, remember=False)
+                facts = self._load_last_known_snapshot(self._project_facts_scope(scope))
+                if facts is None:
+                    return None
+                envelope = self._materialize_project_facts(scope, facts.envelope, remember=False)
+                self._require_authority_epoch(facts.authority_epoch, scope)
+                return _LastKnownSnapshotLoad(envelope, facts.authority_epoch)
         ready = self.ensure_session_ready()
         _validate_requested_scope(
             scope, ready_user_id=ready.user_id,
@@ -2211,10 +2265,11 @@ class HttpCloudRuntime:
                     _validate_project_fact_preferences(candidate.payload)
                     # An invalidated memory generation is still only last-known;
                     # this path deliberately does not restore its freshness epoch.
-                    return candidate
                 except SnapshotVerificationError:
                     self.discard_candidate(scope)
                     raise
+                self._require_authority_epoch(preview_epoch, scope)
+                return _LastKnownSnapshotLoad(candidate, preview_epoch)
         if scope.view_key == "flow":
             from .flow_row_store import FlowRowStore
 
@@ -2229,8 +2284,23 @@ class HttpCloudRuntime:
                 # online manifest comparison can validate the new load cycle.
                 _verify_snapshot(candidate, expected=candidate.manifest)
                 envelope = candidate
+        prepared = None
         if envelope is None:
-            envelope = self._cache.load_current(scope)
+            owned_reader = getattr(self._cache, "_load_current", None)
+            if (consume_fresh is None
+                    or getattr(self._cache.load_current, "__func__", None) is not VerifiedSnapshotStore.load_current
+                    or getattr(owned_reader, "__func__", None) is not VerifiedSnapshotStore._load_current):
+                # Custom cache loaders retain their public behavior and cannot
+                # turn externally supplied envelopes into owned decode results.
+                envelope = self._cache.load_current(scope)
+            else:
+                def consume_current(fresh):
+                    nonlocal prepared
+                    view = consume_fresh(fresh)
+                    if view is not None:
+                        prepared = _LastKnownSnapshotLoad(fresh, preview_epoch, view)
+
+                envelope = owned_reader(scope, consume_fresh=consume_current)
         if envelope is None:
             return None
         paging = envelope.payload.get("paging") or {}
@@ -2243,10 +2313,12 @@ class HttpCloudRuntime:
             envelope = self._cache.load_complete_flow_delta(envelope.manifest) or self._cache.load_complete_flow(envelope.manifest)
         if envelope is None or envelope.manifest.state not in {"ready", "verified_empty"}:
             return None
-        _validate_authoritative_snapshot_payload(
-            envelope, expected_scope=scope,
-            authorized_project_ids=self._authorized_project_ids,
-        )
+        if prepared is None or prepared.envelope is not envelope:
+            _validate_authoritative_snapshot_payload(
+                envelope, expected_scope=scope,
+                authorized_project_ids=self._authorized_project_ids,
+            )
+        self._require_authority_epoch(preview_epoch, scope)
         cycle = getattr(self._snapshot_load_local, "cycle", None)
         if cycle is not None and scope.view_key == "flow":
             from .flow_row_store import FlowRowStore
@@ -2254,7 +2326,9 @@ class HttpCloudRuntime:
             if isinstance(envelope.payload.get("rows"), FlowRowStore):
                 self._require_authority_epoch(preview_epoch, scope)
                 cycle["preview"] = (preview_epoch, ready, self._authorized_project_ids, envelope)
-        return envelope
+        if prepared is not None and prepared.envelope is envelope:
+            return prepared
+        return _LastKnownSnapshotLoad(envelope, preview_epoch)
 
     def load_cached_complete_snapshot(self, scope: CloudScope) -> SnapshotEnvelope | None:
         """Return a fully closed FLOW cursor chain without any network request."""
