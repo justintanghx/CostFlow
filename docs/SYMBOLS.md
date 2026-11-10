@@ -4407,108 +4407,108 @@ _Single cloud-authority runtime used by every desktop business view.._
 | method | `HttpCloudRuntime.ensure_cached_view_authorized` | 2218 | Check cache-use authority on a worker; this does not grant freshness. |
 | method | `HttpCloudRuntime.load_last_known_snapshot` | 2235 | Read complete verified bytes for display only, without granting freshness. |
 | method | `HttpCloudRuntime._load_last_known_snapshot `(private)`` | 2244 |  |
-| method | `HttpCloudRuntime.load_cached_complete_snapshot` | 2333 | Return a fully closed FLOW cursor chain without any network request. |
-| method | `HttpCloudRuntime._ensure_flow_content_inventory `(private)`` | 2371 |  |
-| method | `HttpCloudRuntime._try_apply_complete_flow_event `(private)`` | 2422 |  |
-| method | `HttpCloudRuntime.load_authoritative_page` | 2684 | Load one verified continuation page from the same logical revision. |
-| method | `HttpCloudRuntime.submit_mutation` | 2776 |  |
-| method | `HttpCloudRuntime._prepare_committed_flow_candidates `(private)`` | 2801 |  |
-| method | `HttpCloudRuntime._prepare_committed_financial_candidates `(private)`` | 2859 |  |
-| method | `HttpCloudRuntime.get_edit_history` | 2954 |  |
-| method | `HttpCloudRuntime.get_mutation_receipt` | 2964 |  |
-| method | `HttpCloudRuntime.submit_mutations` | 2977 |  |
-| method | `HttpCloudRuntime.move_edit_history` | 2995 |  |
-| method | `HttpCloudRuntime.list_recoverable_mutations` | 3009 |  |
-| method | `HttpCloudRuntime._try_apply_source_flow_event `(private)`` | 3020 | Activate an authenticated source successor over its exact cached root. |
-| method | `HttpCloudRuntime._try_apply_scalar_flow_event `(private)`` | 3053 | Consume the same complete-root receipt over ACK or scoped SSE. |
-| method | `HttpCloudRuntime._try_apply_project_event `(private)`` | 3090 | Use the scalar ACK verifier for a scope-bound server notification. |
-| method | `HttpCloudRuntime._retain_metadata_cursor `(private)`` | 3129 | Bridge consumed metadata without blessing an unresolved business gap. |
-| method | `HttpCloudRuntime.start_job` | 3151 |  |
-| method | `HttpCloudRuntime.observe_job` | 3164 |  |
-| method | `HttpCloudRuntime.cancel_job` | 3175 |  |
-| method | `HttpCloudRuntime.subscribe_scope_changes` | 3185 |  |
-| class | `HttpxCloudRuntimeAdapter` | 3482 | Persistent HTTP/SSE adapter for the production Business API. |
-| method | `HttpxCloudRuntimeAdapter.__init__ `(private)`` | 3487 |  |
-| method | `HttpxCloudRuntimeAdapter.set_session_boundary_callback` | 3566 |  |
-| method | `HttpxCloudRuntimeAdapter._notify_session_boundary `(private)`` | 3572 |  |
-| method | `HttpxCloudRuntimeAdapter.close` | 3577 |  |
-| method | `HttpxCloudRuntimeAdapter.ensure_session_ready` | 3583 |  |
-| method | `HttpxCloudRuntimeAdapter.snapshot_transfer_progress` | 3593 |  |
-| method | `HttpxCloudRuntimeAdapter._stream_snapshot_response `(private)`` | 3601 |  |
-| method | `HttpxCloudRuntimeAdapter._request_published_snapshot `(private)`` | 3626 | Wait only for shared transfer preparation, without changing page identity. |
-| method | `HttpxCloudRuntimeAdapter.fetch_snapshot_manifest` | 3654 |  |
-| method | `HttpxCloudRuntimeAdapter.fetch_snapshot` | 3685 |  |
-| method | `HttpxCloudRuntimeAdapter.fetch_profile_snapshot` | 3700 | Read a committed display-only delta, or the ordinary complete response. |
-| method | `HttpxCloudRuntimeAdapter.fetch_authoritative_snapshot` | 3733 | Fetch one response whose embedded manifest binds its complete payload. |
-| method | `HttpxCloudRuntimeAdapter.fetch_authoritative_page` | 3749 | Fetch one revision-bound continuation page for a large flow view. |
-| method | `HttpxCloudRuntimeAdapter.get_edit_history` | 3765 |  |
-| method | `HttpxCloudRuntimeAdapter.get_mutation_receipt` | 3768 |  |
-| method | `HttpxCloudRuntimeAdapter.move_edit_history` | 3790 |  |
-| method | `HttpxCloudRuntimeAdapter.submit_mutation` | 3794 |  |
-| method | `HttpxCloudRuntimeAdapter.submit_mutations` | 3814 |  |
-| method | `HttpxCloudRuntimeAdapter._mutation_result `(private)`` | 3828 |  |
-| method | `HttpxCloudRuntimeAdapter.list_recoverable_mutations` | 3851 |  |
-| method | `HttpxCloudRuntimeAdapter.start_job` | 3869 |  |
-| method | `HttpxCloudRuntimeAdapter.observe_job` | 3887 |  |
-| method | `HttpxCloudRuntimeAdapter.cancel_job` | 3895 |  |
-| method | `HttpxCloudRuntimeAdapter.stream_scope_changes` | 3903 |  |
-| method | `HttpxCloudRuntimeAdapter._stream_scope_changes `(private)`` | 3919 |  |
-| method | `HttpxCloudRuntimeAdapter._stream_flow_response `(private)`` | 4002 |  |
-| method | `HttpxCloudRuntimeAdapter._request `(private)`` | 4052 |  |
-| method | `HttpxCloudRuntimeAdapter._token `(private)`` | 4172 |  |
-| method | `HttpxCloudRuntimeAdapter._headers `(private)`` | 4191 |  |
-| method | `HttpxCloudRuntimeAdapter._error_from_response `(private)`` | 4212 |  |
-| class | `MemoryCloudRuntime` | 4246 | In-memory implementation for UI tests; it shares the production contract. |
-| method | `MemoryCloudRuntime.__init__ `(private)`` | 4249 |  |
-| method | `MemoryCloudRuntime.ensure_session_ready` | 4278 |  |
-| method | `MemoryCloudRuntime.load_authoritative_snapshot` | 4281 |  |
-| method | `MemoryCloudRuntime.submit_mutation` | 4299 |  |
-| method | `MemoryCloudRuntime.submit_mutations` | 4326 |  |
-| method | `MemoryCloudRuntime.list_recoverable_mutations` | 4337 |  |
-| method | `MemoryCloudRuntime.start_job` | 4344 |  |
-| method | `MemoryCloudRuntime.observe_job` | 4350 |  |
-| method | `MemoryCloudRuntime.cancel_job` | 4356 |  |
-| method | `MemoryCloudRuntime.subscribe_scope_changes` | 4374 |  |
-| method | `MemoryCloudRuntime.append_event` | 4386 |  |
-| function | `build_cloud_runtime` | 4390 | Build production runtime; endpoint/CA overrides are explicit test/dev inputs. |
-| function | `canonical_content_hash` | 4465 |  |
-| function | `_canonical_json_bytes `(private)`` | 4472 | Keep the existing JSON contract while bounding temporary encoded buffers. |
-| function | `_compressed_snapshot_payload `(private)`` | 4489 |  |
-| function | `canonical_flow_content_hash` | 4498 | Hash the ordered 33-field FLOW business surface, including stable identity. |
-| function | `_canonical_flow_row_bytes `(private)`` | 4508 |  |
-| function | `canonical_snapshot_content_hash` | 4671 | Hash only shared business snapshot content, never user preferences. |
-| function | `_bind_authoritative_footer `(private)`` | 4689 |  |
-| function | `canonical_preferences_hash` | 4713 | Hash one account's preference envelope independently of business data. |
-| function | `_canonical_json `(private)`` | 4722 |  |
-| function | `_stored_missing_requirements `(private)`` | 4726 |  |
-| function | `_stored_authoritative_footer `(private)`` | 4736 |  |
-| function | `_scope_key `(private)`` | 4744 |  |
-| function | `_cache_key `(private)`` | 4748 |  |
-| function | `_page_cache_key `(private)`` | 4754 |  |
-| function | `_validate_flow_page_identity `(private)`` | 4770 |  |
-| function | `_validate_manifest `(private)`` | 4792 |  |
-| function | `_verify_snapshot `(private)`` | 4836 |  |
-| function | `_validate_project_view_source `(private)`` | 4906 | Bind a locally assembled view to its separately verified server facts. |
-| function | `_validate_requested_scope `(private)`` | 4937 |  |
-| function | `_validate_project_fact_preferences `(private)`` | 4985 |  |
-| function | `_validate_authoritative_snapshot_payload `(private)`` | 4996 | Reject incomplete normalized UI snapshots before cache/UI publication. |
-| function | `_validate_cloud_ui_row `(private)`` | 5180 |  |
-| function | `_validate_presentation_project_identity `(private)`` | 5225 |  |
-| function | `_require_edit_user `(private)`` | 5262 |  |
-| function | `_validate_mutation `(private)`` | 5267 |  |
-| function | `_validate_mutation_result `(private)`` | 5280 |  |
-| function | `_recoverable_mutation_from_payload `(private)`` | 5308 |  |
-| function | `_validate_recoverable_mutation `(private)`` | 5325 |  |
-| function | `_validate_change_event `(private)`` | 5337 |  |
-| function | `_scope_params `(private)`` | 5353 |  |
-| function | `_page_scope_params `(private)`` | 5368 |  |
-| function | `_snapshot_scope_params `(private)`` | 5378 |  |
-| function | `_validate_snapshot_response_scope `(private)`` | 5387 |  |
-| function | `_manifest_from_payload `(private)`` | 5397 |  |
-| function | `_job_from_payload `(private)`` | 5422 |  |
-| function | `_validate_job_status `(private)`` | 5458 |  |
-| function | `_response_payload `(private)`` | 5492 |  |
-| function | `_iter_sse_events `(private)`` | 5516 |  |
+| method | `HttpCloudRuntime.load_cached_complete_snapshot` | 2335 | Return a fully closed FLOW cursor chain without any network request. |
+| method | `HttpCloudRuntime._ensure_flow_content_inventory `(private)`` | 2373 |  |
+| method | `HttpCloudRuntime._try_apply_complete_flow_event `(private)`` | 2424 |  |
+| method | `HttpCloudRuntime.load_authoritative_page` | 2686 | Load one verified continuation page from the same logical revision. |
+| method | `HttpCloudRuntime.submit_mutation` | 2778 |  |
+| method | `HttpCloudRuntime._prepare_committed_flow_candidates `(private)`` | 2803 |  |
+| method | `HttpCloudRuntime._prepare_committed_financial_candidates `(private)`` | 2861 |  |
+| method | `HttpCloudRuntime.get_edit_history` | 2956 |  |
+| method | `HttpCloudRuntime.get_mutation_receipt` | 2966 |  |
+| method | `HttpCloudRuntime.submit_mutations` | 2979 |  |
+| method | `HttpCloudRuntime.move_edit_history` | 2997 |  |
+| method | `HttpCloudRuntime.list_recoverable_mutations` | 3011 |  |
+| method | `HttpCloudRuntime._try_apply_source_flow_event `(private)`` | 3022 | Activate an authenticated source successor over its exact cached root. |
+| method | `HttpCloudRuntime._try_apply_scalar_flow_event `(private)`` | 3055 | Consume the same complete-root receipt over ACK or scoped SSE. |
+| method | `HttpCloudRuntime._try_apply_project_event `(private)`` | 3092 | Use the scalar ACK verifier for a scope-bound server notification. |
+| method | `HttpCloudRuntime._retain_metadata_cursor `(private)`` | 3131 | Bridge consumed metadata without blessing an unresolved business gap. |
+| method | `HttpCloudRuntime.start_job` | 3153 |  |
+| method | `HttpCloudRuntime.observe_job` | 3166 |  |
+| method | `HttpCloudRuntime.cancel_job` | 3177 |  |
+| method | `HttpCloudRuntime.subscribe_scope_changes` | 3187 |  |
+| class | `HttpxCloudRuntimeAdapter` | 3484 | Persistent HTTP/SSE adapter for the production Business API. |
+| method | `HttpxCloudRuntimeAdapter.__init__ `(private)`` | 3489 |  |
+| method | `HttpxCloudRuntimeAdapter.set_session_boundary_callback` | 3568 |  |
+| method | `HttpxCloudRuntimeAdapter._notify_session_boundary `(private)`` | 3574 |  |
+| method | `HttpxCloudRuntimeAdapter.close` | 3579 |  |
+| method | `HttpxCloudRuntimeAdapter.ensure_session_ready` | 3585 |  |
+| method | `HttpxCloudRuntimeAdapter.snapshot_transfer_progress` | 3595 |  |
+| method | `HttpxCloudRuntimeAdapter._stream_snapshot_response `(private)`` | 3603 |  |
+| method | `HttpxCloudRuntimeAdapter._request_published_snapshot `(private)`` | 3628 | Wait only for shared transfer preparation, without changing page identity. |
+| method | `HttpxCloudRuntimeAdapter.fetch_snapshot_manifest` | 3656 |  |
+| method | `HttpxCloudRuntimeAdapter.fetch_snapshot` | 3687 |  |
+| method | `HttpxCloudRuntimeAdapter.fetch_profile_snapshot` | 3702 | Read a committed display-only delta, or the ordinary complete response. |
+| method | `HttpxCloudRuntimeAdapter.fetch_authoritative_snapshot` | 3735 | Fetch one response whose embedded manifest binds its complete payload. |
+| method | `HttpxCloudRuntimeAdapter.fetch_authoritative_page` | 3751 | Fetch one revision-bound continuation page for a large flow view. |
+| method | `HttpxCloudRuntimeAdapter.get_edit_history` | 3767 |  |
+| method | `HttpxCloudRuntimeAdapter.get_mutation_receipt` | 3770 |  |
+| method | `HttpxCloudRuntimeAdapter.move_edit_history` | 3792 |  |
+| method | `HttpxCloudRuntimeAdapter.submit_mutation` | 3796 |  |
+| method | `HttpxCloudRuntimeAdapter.submit_mutations` | 3816 |  |
+| method | `HttpxCloudRuntimeAdapter._mutation_result `(private)`` | 3830 |  |
+| method | `HttpxCloudRuntimeAdapter.list_recoverable_mutations` | 3853 |  |
+| method | `HttpxCloudRuntimeAdapter.start_job` | 3871 |  |
+| method | `HttpxCloudRuntimeAdapter.observe_job` | 3889 |  |
+| method | `HttpxCloudRuntimeAdapter.cancel_job` | 3897 |  |
+| method | `HttpxCloudRuntimeAdapter.stream_scope_changes` | 3905 |  |
+| method | `HttpxCloudRuntimeAdapter._stream_scope_changes `(private)`` | 3921 |  |
+| method | `HttpxCloudRuntimeAdapter._stream_flow_response `(private)`` | 4004 |  |
+| method | `HttpxCloudRuntimeAdapter._request `(private)`` | 4054 |  |
+| method | `HttpxCloudRuntimeAdapter._token `(private)`` | 4174 |  |
+| method | `HttpxCloudRuntimeAdapter._headers `(private)`` | 4193 |  |
+| method | `HttpxCloudRuntimeAdapter._error_from_response `(private)`` | 4214 |  |
+| class | `MemoryCloudRuntime` | 4248 | In-memory implementation for UI tests; it shares the production contract. |
+| method | `MemoryCloudRuntime.__init__ `(private)`` | 4251 |  |
+| method | `MemoryCloudRuntime.ensure_session_ready` | 4280 |  |
+| method | `MemoryCloudRuntime.load_authoritative_snapshot` | 4283 |  |
+| method | `MemoryCloudRuntime.submit_mutation` | 4301 |  |
+| method | `MemoryCloudRuntime.submit_mutations` | 4328 |  |
+| method | `MemoryCloudRuntime.list_recoverable_mutations` | 4339 |  |
+| method | `MemoryCloudRuntime.start_job` | 4346 |  |
+| method | `MemoryCloudRuntime.observe_job` | 4352 |  |
+| method | `MemoryCloudRuntime.cancel_job` | 4358 |  |
+| method | `MemoryCloudRuntime.subscribe_scope_changes` | 4376 |  |
+| method | `MemoryCloudRuntime.append_event` | 4388 |  |
+| function | `build_cloud_runtime` | 4392 | Build production runtime; endpoint/CA overrides are explicit test/dev inputs. |
+| function | `canonical_content_hash` | 4467 |  |
+| function | `_canonical_json_bytes `(private)`` | 4474 | Keep the existing JSON contract while bounding temporary encoded buffers. |
+| function | `_compressed_snapshot_payload `(private)`` | 4491 |  |
+| function | `canonical_flow_content_hash` | 4500 | Hash the ordered 33-field FLOW business surface, including stable identity. |
+| function | `_canonical_flow_row_bytes `(private)`` | 4510 |  |
+| function | `canonical_snapshot_content_hash` | 4673 | Hash only shared business snapshot content, never user preferences. |
+| function | `_bind_authoritative_footer `(private)`` | 4691 |  |
+| function | `canonical_preferences_hash` | 4715 | Hash one account's preference envelope independently of business data. |
+| function | `_canonical_json `(private)`` | 4724 |  |
+| function | `_stored_missing_requirements `(private)`` | 4728 |  |
+| function | `_stored_authoritative_footer `(private)`` | 4738 |  |
+| function | `_scope_key `(private)`` | 4746 |  |
+| function | `_cache_key `(private)`` | 4750 |  |
+| function | `_page_cache_key `(private)`` | 4756 |  |
+| function | `_validate_flow_page_identity `(private)`` | 4772 |  |
+| function | `_validate_manifest `(private)`` | 4794 |  |
+| function | `_verify_snapshot `(private)`` | 4838 |  |
+| function | `_validate_project_view_source `(private)`` | 4908 | Bind a locally assembled view to its separately verified server facts. |
+| function | `_validate_requested_scope `(private)`` | 4939 |  |
+| function | `_validate_project_fact_preferences `(private)`` | 4987 |  |
+| function | `_validate_authoritative_snapshot_payload `(private)`` | 4998 | Reject incomplete normalized UI snapshots before cache/UI publication. |
+| function | `_validate_cloud_ui_row `(private)`` | 5182 |  |
+| function | `_validate_presentation_project_identity `(private)`` | 5227 |  |
+| function | `_require_edit_user `(private)`` | 5264 |  |
+| function | `_validate_mutation `(private)`` | 5269 |  |
+| function | `_validate_mutation_result `(private)`` | 5282 |  |
+| function | `_recoverable_mutation_from_payload `(private)`` | 5310 |  |
+| function | `_validate_recoverable_mutation `(private)`` | 5327 |  |
+| function | `_validate_change_event `(private)`` | 5339 |  |
+| function | `_scope_params `(private)`` | 5355 |  |
+| function | `_page_scope_params `(private)`` | 5370 |  |
+| function | `_snapshot_scope_params `(private)`` | 5380 |  |
+| function | `_validate_snapshot_response_scope `(private)`` | 5389 |  |
+| function | `_manifest_from_payload `(private)`` | 5399 |  |
+| function | `_job_from_payload `(private)`` | 5424 |  |
+| function | `_validate_job_status `(private)`` | 5460 |  |
+| function | `_response_payload `(private)`` | 5494 |  |
+| function | `_iter_sse_events `(private)`` | 5518 |  |
 
 ### `costflow/services/cloud_view_authority.py`
 

@@ -313,17 +313,39 @@ def test_runtime_authority_precedes_owned_ui_consumer(tmp_path, monkeypatch):
     assert cache.current_manifest(envelope.manifest.scope) == envelope.manifest
 
 
+@pytest.mark.parametrize("decoder", ["_decode_payload", "_decode_stored_payload"])
+def test_custom_decoder_cannot_supply_shared_payload_to_owned_consumer(tmp_path, monkeypatch, decoder):
+    runtime, cache, envelope = _cached_runtime(tmp_path, compact=False)
+    shared = cache.load_current(envelope.manifest.scope).payload
+
+    class SharedDecoderStore(VerifiedSnapshotStore):
+        pass
+
+    setattr(SharedDecoderStore, decoder, lambda self, *args, **kwargs: shared)
+    runtime = HttpCloudRuntime(runtime._adapter,
+                              cache=SharedDecoderStore(cache.path, protector=_Protector()))
+    validate_authority = cloud_runtime._validate_authoritative_snapshot_payload
+
+    def change_external_payload(*args, **kwargs):
+        result = validate_authority(*args, **kwargs)
+        # A custom decoder can retain aliases. This unknown presentation field
+        # is committed by the canonical hash, not the business row checksum.
+        shared["presentation"]["external_metadata"] = "changed after cache verification"
+        return result
+
+    monkeypatch.setattr(cloud_runtime, "_validate_authoritative_snapshot_payload", change_external_payload)
+    with pytest.raises(SnapshotValidationError, match="content hash"):
+        runtime.load_validated_view_snapshot(envelope.manifest.scope, last_known=True)
+
+
 def test_standard_reader_subclass_keeps_owned_decode_optimization(tmp_path, monkeypatch):
     runtime, cache, envelope = _cached_runtime(tmp_path)
     reads = []
 
     class ObservedStore(VerifiedSnapshotStore):
         def _connect(self):
-            return super()._connect()
-
-        def _decode_payload(self, *args, **kwargs):
             reads.append(True)
-            return super()._decode_payload(*args, **kwargs)
+            return super()._connect()
 
     runtime = HttpCloudRuntime(
         runtime._adapter, cache=ObservedStore(cache.path, protector=_Protector())

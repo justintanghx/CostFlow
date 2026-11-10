@@ -530,7 +530,7 @@ project authority, the independent complete-row checksum, preferences, footer,
 presentation and row structure still validate. The consumer runs outside the
 SQLite transaction and corruption-eviction handler; UI errors remain visible
 without deleting hash-valid cache data. The pre-read authority epoch is fenced
-after UI validation. Public/custom cache loaders, shared memory candidates,
+after UI validation. Custom readers or decoder overrides, shared memory candidates,
 root-schema snapshots and assembled pages keep full public validation. No
 reusable trust marker or serialized whole-table copy is retained.
 

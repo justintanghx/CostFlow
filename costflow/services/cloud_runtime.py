@@ -2288,10 +2288,12 @@ class HttpCloudRuntime:
         if envelope is None:
             owned_reader = getattr(self._cache, "_load_current", None)
             if (consume_fresh is None
-                    or getattr(self._cache.load_current, "__func__", None) is not VerifiedSnapshotStore.load_current
-                    or getattr(owned_reader, "__func__", None) is not VerifiedSnapshotStore._load_current):
+                    or any(getattr(getattr(self._cache, name, None), "__func__", None)
+                           is not getattr(VerifiedSnapshotStore, name)
+                           for name in ("load_current", "_load_current", "_decode_payload", "_decode_stored_payload"))):
                 # Custom cache loaders retain their public behavior and cannot
                 # turn externally supplied envelopes into owned decode results.
+                # Decoder overrides can retain aliases even with standard readers.
                 envelope = self._cache.load_current(scope)
             else:
                 def consume_current(fresh):
