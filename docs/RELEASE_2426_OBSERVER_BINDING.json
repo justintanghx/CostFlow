@@ -1,0 +1,31 @@
+{
+  "scope": "Operator overlay provenance only; not deployment approval",
+  "controller_operational_commit": "d17983cd5cc0e7a81b308faf931fd822a700b2dd",
+  "application_source": [
+    "36f55ef607eb120d8b7337203f5581efa480f212",
+    "261a42fe5cce3d27679cd60ba6aa86eaa31de266",
+    "13c4bcdaf5854f31128a7a6eef566bf1dd0186967bf495c707c95e6746c0c6af"
+  ],
+  "observer_sha256": "af03fabf764bbbdc402fa0a9940a467bfb30313ec46e957773ddea32c48e6d41",
+  "observer_review_sha256": "797f89cd03ba1b0367a56e0f02634be09c66d951d360a1649e0657d1e2e56a10",
+  "adapter_old_sha256": "9891e3f22b35f06eb626b6b26dbcf678284091100f041b0f500fc4ddc67704a6",
+  "adapter_new_sha256": "4f83ca5b515dc0876ef21e9c3f1f48b860f87c85c5f51d7d79d26035af22fbdc",
+  "adapter_patch": {
+    "before": "fbcb67785cbffd53708097018274677fa1c9996f687faa5d808ae4e0977f7995",
+    "other_bytes": "unchanged",
+    "assignment": "OBSERVER_SHA256",
+    "after": "af03fabf764bbbdc402fa0a9940a467bfb30313ec46e957773ddea32c48e6d41"
+  },
+  "operator_dependencies": {
+    "release_226_tail.py": "ec5731f8b1347d668140eece3602a74a97c4c3a3cfe1e8a744cc80910671acd8",
+    "release_226_feed.py": "62a9b7a093c2120d10abc2d433b2dc34084660509197d103cfed146974f22b96"
+  },
+  "validation": {
+    "runtime": "Adapter requires existing reviewed 2.4.26 operator scripts import root, not application repository scripts",
+    "genuine_observations_created": 0,
+    "controller_identity": "This provenance commit does not replace d17983cd controller identity",
+    "previous_repo_import_attempt": "5 failures, 3 errors, 29 passed: canonical 2.4.6 tail correctly refused; evidence retained outside repository",
+    "observer_tests": 23,
+    "actual_operator_tests": 60
+  }
+}
