@@ -495,7 +495,9 @@ class SearchDialog(QDialog):
         self._replacement_refresh_timer.timeout.connect(self._refresh_replacement_results)
         self._local_search = None
         self._local_search_timer = QTimer(self)
-        self._local_search_timer.setInterval(1)
+        # A zero timer yields to pending GUI events without adding Windows'
+        # timer-resolution delay after every already bounded slice.
+        self._local_search_timer.setInterval(0)
         self._local_search_timer.timeout.connect(self._continue_local_search)
         self.finished.connect(self._cancel_local_search)
         self.setWindowTitle(_ui_t("tb.search_window"))

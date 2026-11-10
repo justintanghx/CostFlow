@@ -7368,55 +7368,55 @@ _Widget, dialog and table-model classes used by the CostFlow app shell.._
 | method | `RecordTableModel.retranslate` | 451 | Refresh owned system chrome without changing record business values. |
 | class | `SearchDialog` | 467 |  |
 | method | `SearchDialog.__init__ `(private)`` | 468 |  |
-| method | `SearchDialog.retranslate` | 541 | Refresh dialog chrome without changing query or business results. |
-| method | `SearchDialog._resolve_target_grid `(private)`` | 555 | 优先使用构造时绑定的 Grid（如拆分行独立窗口的 grid）， |
-| method | `SearchDialog._current_result_context `(private)`` | 562 | Identify the exact displayed rows searched by the current results. |
-| method | `SearchDialog.rebind_to_current_grid` | 596 | Keep query text, but never retain results from another grid state. |
-| method | `SearchDialog._scroll_grid_to `(private)`` | 610 |  |
-| method | `SearchDialog.search_all` | 628 |  |
-| method | `SearchDialog._start_local_search `(private)`` | 709 | Yield between bounded display scans; pending results are not actionable. |
-| method | `SearchDialog._release_local_search `(private)`` | 731 |  |
-| method | `SearchDialog._cancel_local_search `(private)`` | 744 |  |
-| method | `SearchDialog._continue_local_search `(private)`` | 752 |  |
-| method | `SearchDialog.jump_to_item` | 796 |  |
-| method | `SearchDialog.jump` | 815 |  |
-| method | `SearchDialog.replace_current` | 839 |  |
-| method | `SearchDialog.replace_all` | 858 |  |
-| method | `SearchDialog._replace_grid_matches `(private)`` | 879 | Use the same validated, atomic write boundary as grid paste. |
-| method | `SearchDialog.mutation_state_changed` | 932 | A dispatched or uncertain request is never a replacement success. |
-| method | `SearchDialog._schedule_replacement_refresh `(private)`` | 952 |  |
-| method | `SearchDialog._refresh_replacement_results `(private)`` | 956 |  |
-| method | `SearchDialog._replace_match `(private)`` | 983 |  |
-| class | `ColumnFilterDialog` | 1009 |  |
-| method | `ColumnFilterDialog.__init__ `(private)`` | 1010 |  |
-| method | `ColumnFilterDialog._resolve_value_entry `(private)`` | 1106 |  |
-| method | `ColumnFilterDialog.normalize_filter` | 1112 |  |
-| method | `ColumnFilterDialog.restore_date_filter` | 1127 |  |
-| method | `ColumnFilterDialog.mark_check_state_changed` | 1137 |  |
-| method | `ColumnFilterDialog.search_terms` | 1140 |  |
-| method | `ColumnFilterDialog.item_matches_terms` | 1143 |  |
-| method | `ColumnFilterDialog.filter_values` | 1152 |  |
-| method | `ColumnFilterDialog.set_visible_checked` | 1158 |  |
-| method | `ColumnFilterDialog.invert_visible_checked` | 1165 |  |
-| method | `ColumnFilterDialog.keep_search_matches_checked` | 1173 |  |
-| method | `ColumnFilterDialog.selected_values` | 1182 |  |
-| class | `CollapsiblePanel` | 1206 |  |
-| method | `CollapsiblePanel.__init__ `(private)`` | 1209 |  |
-| method | `CollapsiblePanel.toggle_content` | 1240 |  |
-| class | `V2GridDetachedDialog` | 1255 | Phase 12 — pop-out window mirroring the main v2 grid's authority. |
-| method | `V2GridDetachedDialog.__init__ `(private)`` | 1263 |  |
-| method | `V2GridDetachedDialog._sync_grid_from_authority `(private)`` | 1347 | Refresh this detached presentation from the current main-grid authority. |
-| method | `V2GridDetachedDialog.retranslate` | 1369 | Refresh detached system chrome while preserving shared row data. |
-| class | `TableViewerDialog` | 1382 |  |
-| method | `TableViewerDialog.__init__ `(private)`` | 1383 |  |
-| method | `TableViewerDialog.retranslate` | 1450 | Refresh detached table chrome without touching the shared model. |
-| method | `TableViewerDialog.apply_auto_row_height` | 1460 |  |
-| method | `TableViewerDialog.reset_row_height` | 1466 |  |
-| method | `TableViewerDialog.refresh_row_height` | 1473 |  |
-| method | `TableViewerDialog.copy_selection` | 1477 |  |
-| method | `TableViewerDialog.update_selection_stats` | 1480 |  |
-| method | `TableViewerDialog._refresh_filter_chip `(private)`` | 1483 |  |
-| method | `TableViewerDialog.eventFilter` | 1491 |  |
+| method | `SearchDialog.retranslate` | 543 | Refresh dialog chrome without changing query or business results. |
+| method | `SearchDialog._resolve_target_grid `(private)`` | 557 | 优先使用构造时绑定的 Grid（如拆分行独立窗口的 grid）， |
+| method | `SearchDialog._current_result_context `(private)`` | 564 | Identify the exact displayed rows searched by the current results. |
+| method | `SearchDialog.rebind_to_current_grid` | 598 | Keep query text, but never retain results from another grid state. |
+| method | `SearchDialog._scroll_grid_to `(private)`` | 612 |  |
+| method | `SearchDialog.search_all` | 630 |  |
+| method | `SearchDialog._start_local_search `(private)`` | 711 | Yield between bounded display scans; pending results are not actionable. |
+| method | `SearchDialog._release_local_search `(private)`` | 733 |  |
+| method | `SearchDialog._cancel_local_search `(private)`` | 746 |  |
+| method | `SearchDialog._continue_local_search `(private)`` | 754 |  |
+| method | `SearchDialog.jump_to_item` | 798 |  |
+| method | `SearchDialog.jump` | 817 |  |
+| method | `SearchDialog.replace_current` | 841 |  |
+| method | `SearchDialog.replace_all` | 860 |  |
+| method | `SearchDialog._replace_grid_matches `(private)`` | 881 | Use the same validated, atomic write boundary as grid paste. |
+| method | `SearchDialog.mutation_state_changed` | 934 | A dispatched or uncertain request is never a replacement success. |
+| method | `SearchDialog._schedule_replacement_refresh `(private)`` | 954 |  |
+| method | `SearchDialog._refresh_replacement_results `(private)`` | 958 |  |
+| method | `SearchDialog._replace_match `(private)`` | 985 |  |
+| class | `ColumnFilterDialog` | 1011 |  |
+| method | `ColumnFilterDialog.__init__ `(private)`` | 1012 |  |
+| method | `ColumnFilterDialog._resolve_value_entry `(private)`` | 1108 |  |
+| method | `ColumnFilterDialog.normalize_filter` | 1114 |  |
+| method | `ColumnFilterDialog.restore_date_filter` | 1129 |  |
+| method | `ColumnFilterDialog.mark_check_state_changed` | 1139 |  |
+| method | `ColumnFilterDialog.search_terms` | 1142 |  |
+| method | `ColumnFilterDialog.item_matches_terms` | 1145 |  |
+| method | `ColumnFilterDialog.filter_values` | 1154 |  |
+| method | `ColumnFilterDialog.set_visible_checked` | 1160 |  |
+| method | `ColumnFilterDialog.invert_visible_checked` | 1167 |  |
+| method | `ColumnFilterDialog.keep_search_matches_checked` | 1175 |  |
+| method | `ColumnFilterDialog.selected_values` | 1184 |  |
+| class | `CollapsiblePanel` | 1208 |  |
+| method | `CollapsiblePanel.__init__ `(private)`` | 1211 |  |
+| method | `CollapsiblePanel.toggle_content` | 1242 |  |
+| class | `V2GridDetachedDialog` | 1257 | Phase 12 — pop-out window mirroring the main v2 grid's authority. |
+| method | `V2GridDetachedDialog.__init__ `(private)`` | 1265 |  |
+| method | `V2GridDetachedDialog._sync_grid_from_authority `(private)`` | 1349 | Refresh this detached presentation from the current main-grid authority. |
+| method | `V2GridDetachedDialog.retranslate` | 1371 | Refresh detached system chrome while preserving shared row data. |
+| class | `TableViewerDialog` | 1384 |  |
+| method | `TableViewerDialog.__init__ `(private)`` | 1385 |  |
+| method | `TableViewerDialog.retranslate` | 1452 | Refresh detached table chrome without touching the shared model. |
+| method | `TableViewerDialog.apply_auto_row_height` | 1462 |  |
+| method | `TableViewerDialog.reset_row_height` | 1468 |  |
+| method | `TableViewerDialog.refresh_row_height` | 1475 |  |
+| method | `TableViewerDialog.copy_selection` | 1479 |  |
+| method | `TableViewerDialog.update_selection_stats` | 1482 |  |
+| method | `TableViewerDialog._refresh_filter_chip `(private)`` | 1485 |  |
+| method | `TableViewerDialog.eventFilter` | 1493 |  |
 
 ### `costflow/views/budget_detail_dialog.py`
 
