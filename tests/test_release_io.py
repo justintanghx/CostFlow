@@ -19,6 +19,33 @@ from artifact_identity import file_sha, inspect_archive, verify_engine_image
 NOW = datetime(2026, 11, 10, 12, tzinfo=UTC)
 
 
+def test_target_mount_order_changes_preserve_all_identity_fields_and_approved_encoding():
+    approved = [
+        {"source": "/data", "destination": "/db", "rw": True},
+        {"source": "/init", "destination": "/init.sql", "rw": False},
+    ]
+    assert r.ordered_target_mounts(list(reversed(approved)), approved) == approved
+    assert r.ordered_target_mounts([], []) == []
+
+
+@pytest.mark.parametrize("change", ["missing", "extra", "source", "rw", "bool_type", "duplicate"])
+def test_target_mount_order_normalization_does_not_hide_drift(change):
+    approved = [{"source": "/data", "destination": "/db", "rw": True}]
+    observed = copy.deepcopy(approved)
+    if change == "missing":
+        observed = []
+    elif change == "extra":
+        observed.append({"source": "/other", "destination": "/other", "rw": True})
+    elif change == "duplicate":
+        observed.append(dict(observed[0]))
+    elif change == "bool_type":
+        observed[0]["rw"] = 1
+    else:
+        observed[0][change] = "/other" if change == "source" else False
+    with pytest.raises(RuntimeError):
+        r.ordered_target_mounts(observed, approved)
+
+
 def tar_bytes(files):
     output = io.BytesIO()
     with tarfile.open(fileobj=output, mode="w") as archive:

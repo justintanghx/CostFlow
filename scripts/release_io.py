@@ -51,6 +51,31 @@ def stable_file(path):
     return result, after
 
 
+def ordered_target_mounts(observed, approved):
+    """Docker's mount array order is not identity; preserve the approved encoding."""
+    maps = []
+    for rows in (observed, approved):
+        require(isinstance(rows, list), "Invalid target mounts")
+        require(
+            all(
+                isinstance(row, dict)
+                and set(row) == {"source", "destination", "rw"}
+                and isinstance(row["source"], str)
+                and isinstance(row["destination"], str)
+                and bool(row["source"])
+                and bool(row["destination"])
+                and type(row["rw"]) is bool
+                for row in rows
+            ),
+            "Invalid target mount identity",
+        )
+        mapping = {row["destination"]: row for row in rows}
+        require(len(mapping) == len(rows), "Duplicate target mount destination")
+        maps.append(mapping)
+    require(maps[0] == maps[1], "Actual target mount set or attributes changed")
+    return [maps[0][row["destination"]] for row in approved]
+
+
 class LocalReleaseIO:
     def __init__(
         self, plan, *, runner=None, backup=None, clock=lambda: datetime.now(UTC), input_stream=None
@@ -220,10 +245,13 @@ class LocalReleaseIO:
                 container_id=d["Id"],
                 image=d["Image"],
                 state=state,
-                mounts=[
-                    dict(source=m["Source"], destination=m["Destination"], rw=m["RW"])
-                    for m in d["Mounts"]
-                ],
+                mounts=ordered_target_mounts(
+                    [
+                        dict(source=m["Source"], destination=m["Destination"], rw=m["RW"])
+                        for m in d["Mounts"]
+                    ],
+                    approved["mounts"],
+                ),
                 networks={
                     k: {"aliases": v["Aliases"]}
                     for k, v in d["NetworkSettings"]["Networks"].items()
