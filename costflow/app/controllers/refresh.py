@@ -294,6 +294,11 @@ def _source_import_failure_facts(error: object) -> dict:
     diagnostics_id = str(getattr(error, "diagnostics_id", "") or uuid.uuid4().hex).strip()
     operation_id = str(getattr(error, "operation_id", "") or "").strip()
     status = int(getattr(error, "status", 0) or 0)
+    batch = {}
+    completed = getattr(error, "completed_groups", None)
+    total = getattr(error, "total_groups", None)
+    if type(completed) is int and type(total) is int and 0 <= completed < total:
+        batch = {"completed_groups": completed, "total_groups": total}
     ramp_columns = {}
     if code == "invalid_import_file" and status == 400:
         # Deployed servers report this validation with the generic import code.
@@ -318,6 +323,7 @@ def _source_import_failure_facts(error: object) -> dict:
         "diagnostics_id": diagnostics_id,
         "operation_id": operation_id,
         "status": status,
+        **batch,
         **ramp_columns,
     }
 
@@ -331,11 +337,14 @@ def _render_source_import_failure(facts: dict) -> str:
     operation_id = str(facts.get("operation_id") or "")
     status = int(facts.get("status") or 0)
     form = str(facts.get("ramp_form") or "")
+    budget_batch = "completed_groups" in facts and "total_groups" in facts
     summary = t("import.failed.lifecycle")
     if code == "budget_project_catalog_unavailable":
         summary = t("import.failed.budget_project_catalog")
     if code in {"preview_file_required", "preview_file_mismatch"}:
         summary = t("import.failed.budget_original_file")
+    if code == "preview_result_pending" or (code == "preview_validating" and budget_batch):
+        summary = t("import.failed.budget_pending")
     if facts.get("source_conflicts"):
         summary = format_lark_source_conflicts(facts["source_conflicts"])
     if code == "ramp_form_undetermined":
@@ -345,11 +354,17 @@ def _render_source_import_failure(facts: dict) -> str:
             form=t("import.ramp.form.other" if form == "other_ramp" else "import.ramp.form.construction"),
             headers=", ".join(facts["ramp_missing_headers"]),
         )
-    lines = [
-        summary,
+    lines = [summary]
+    if budget_batch:
+        lines.append(t("import.failed.budget_batch").format(
+            completed=facts["completed_groups"], total=facts["total_groups"],
+            stopped=facts["completed_groups"] + 1))
+        if code == "network_error":
+            lines.append(t("import.failed.budget_pending"))
+    lines.extend([
         t("import.failed.code").format(code=code),
         t("import.failed.diagnostics").format(diagnostics_id=diagnostics_id),
-    ]
+    ])
     if operation_id:
         lines.append(t("import.failed.operation").format(operation_id=operation_id))
     if status:

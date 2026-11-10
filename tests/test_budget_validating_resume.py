@@ -100,7 +100,7 @@ def test_saved_identity_resumes_with_original_revision_after_response_loss(harne
     first = h.begin()
     with pytest.raises(raw.RawImportFailed) as caught:
         first.preview()
-    assert caught.value.code == "network_error" and caught.value.retryable
+    assert caught.value.code == "preview_validating" and caught.value.retryable
     assert first._worker.preview_outcome_unknown
     assert h.calls[0]["body"] == b"synthetic-only"
     original = dict(h.stored)
@@ -109,7 +109,8 @@ def test_saved_identity_resumes_with_original_revision_after_response_loss(harne
     assert h.begin().preview() == READY
     assert h.stored == original
     assert [call["path"] for call in h.calls] == [
-        "/imports/files", "/imports/files/resume", "/imports/files/resume"]
+        "/imports/files", "/imports/files/resume", "/imports/files/resume",
+        "/imports/files/resume", "/imports/files/resume"]
     assert len({(call["key"], call["revision"]) for call in h.calls}) == 1
     assert {call["revision"] for call in h.calls} == {"11"}
 
@@ -193,13 +194,11 @@ def test_cancel_racing_with_ready_reply_does_not_confirm_or_cancel_run(harness, 
     assert all(call["path"] in {"/imports/files", "/imports/files/resume"} for call in h.calls)
 
 
-def test_lost_upload_response_same_worker_next_call_only_resumes(harness):
+def test_lost_upload_response_automatically_only_resumes(harness):
     h = harness
     lifecycle = h.begin()
     original = dict(h.stored)
     h.replies.extend([TimeoutError("synthetic lost upload reply"), READY])
-    with pytest.raises(raw.RawImportFailed):
-        lifecycle.preview()
     assert lifecycle.preview() == READY
     assert h.stored == original
     assert [call["path"] for call in h.calls] == ["/imports/files", "/imports/files/resume"]
@@ -230,7 +229,9 @@ def test_uncertain_resume_failure_keeps_pending_without_upload_retry(harness, fa
     with pytest.raises(raw.RawImportFailed):
         lifecycle.preview()
     assert h.stored == original and h.events == []
-    assert [call["path"] for call in h.calls] == ["/imports/files", "/imports/files/resume"]
+    expected_lookups = 2 if isinstance(failure, Exception) else 1
+    assert [call["path"] for call in h.calls] == ["/imports/files"] + [
+        "/imports/files/resume"] * expected_lookups
 
 
 @pytest.mark.parametrize("status", ["failed", "cancelled"])
@@ -271,11 +272,11 @@ def test_explicit_file_required_recovers_only_exact_original_file(harness, valid
         h.replies.append(VALIDATING)
     h.replies.append(READY)
     assert h.begin().preview() == READY
-    expected = ["/imports/files", "/imports/files/resume", "/imports/files"]
+    expected = ["/imports/files"] + ["/imports/files/resume"] * 3 + ["/imports/files"]
     if validating_after_recovery:
         expected.append("/imports/files/resume")
     assert [call["path"] for call in h.calls] == expected
-    assert h.calls[2]["body"] == body
+    assert h.calls[4]["body"] == body
     assert len({(call["key"], call["revision"]) for call in h.calls}) == 1
     assert h.stored == original and h.events == []
 
@@ -294,7 +295,7 @@ def test_explicit_file_required_mismatch_retains_pending_without_upload(harness,
         h.begin().preview()
     assert caught.value.code == "preview_file_mismatch" and caught.value.retryable
     assert h.stored == original and h.events == []
-    assert [call["path"] for call in h.calls] == ["/imports/files", "/imports/files/resume"]
+    assert [call["path"] for call in h.calls] == ["/imports/files"] + ["/imports/files/resume"] * 3
 
 
 def test_file_required_during_active_validation_wait_never_uploads_automatically(harness):
@@ -366,7 +367,7 @@ def test_existing_unknown_budget_permission_denial_keeps_original_identity(harne
     assert caught.value.status == 403 and not caught.value.retryable
     assert lifecycle._worker.preview_outcome_unknown
     assert h.stored == original and h.events == []
-    assert [call["path"] for call in h.calls] == ["/imports/files", "/imports/files/resume"]
+    assert [call["path"] for call in h.calls] == ["/imports/files"] + ["/imports/files/resume"] * 3
     assert len({(call["key"], call["revision"]) for call in h.calls}) == 1
 
 

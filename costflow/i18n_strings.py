@@ -1699,6 +1699,14 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "请重新选择原预算 Excel 文件，以继续尚未完成的预览。",
         "en": "Select the original budget Excel file again to continue its unfinished preview.",
     },
+    "import.failed.budget_pending": {
+        "zh": "尚未核实当前预算组的处理结果，原请求已保留。请核对或恢复该组的原请求，不要重复创建导入或重新导入已确认的组。",
+        "en": "This budget group's result is not yet verified. Its original request is retained. Check or resume that request; do not create a duplicate import or re-import confirmed groups.",
+    },
+    "import.failed.budget_batch": {
+        "zh": "已确认 {completed}/{total} 组，停在第 {stopped} 组。此前已确认的组保留；后续组尚未执行。",
+        "en": "Confirmed {completed}/{total} groups; stopped at group {stopped}. Previously confirmed groups remain imported; later groups have not started.",
+    },
     "import.lark.conflicts": {
         "zh": "有 {count} 组 Lark 流程无法安全确定版本或合并身份，已保留原数据及人工修改。其他可确定流程继续处理。流程编号：{numbers}。请核对来源时间、内容及已有人工决定后重新导入。",
         "en": "{count} Lark groups have unresolved versions or identity conflicts. Existing data and manual changes were preserved; other resolved flows continue. Request numbers: {numbers}. Review source timestamps, content and existing decisions before importing again.",
