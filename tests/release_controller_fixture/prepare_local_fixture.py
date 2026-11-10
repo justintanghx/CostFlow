@@ -32,6 +32,23 @@ def run(argv, timeout=120):
     return p.stdout
 
 
+def existing_fixture_network(name):
+    """Reuse only an explicitly named, empty network from this fixture family."""
+    require(name.startswith("costflow-2426-rehearsal-"), "Not a fixture network")
+    value = json.loads(run(["docker", "network", "inspect", name]))[0]
+    project = value.get("Labels", {}).get("com.docker.compose.project", "")
+    require(
+        value.get("Name") == name
+        and value.get("Driver") == "bridge"
+        and value.get("Scope") == "local"
+        and project.startswith("costflow-2426-rehearsal-")
+        and name == project + "_default"
+        and value.get("Containers") == {},
+        "Network must be an empty, locally owned rehearsal bridge",
+    )
+    return {"default": {"external": True, "name": name}}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--workspace", required=True)
@@ -40,6 +57,7 @@ def main():
     parser.add_argument("--candidate-archive", required=True)
     parser.add_argument("--recovery-archive", required=True)
     parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--existing-fixture-network")
     parser.add_argument("--fail-candidate", action="store_true")
     parser.add_argument("--start-local-fixture", action="store_true")
     args = parser.parse_args()
@@ -119,7 +137,10 @@ def main():
         "mem_limit": "256m",
         "cpus": 0.5,
     }
-    compose = save("compose.json", {"services": services})
+    compose_value = {"services": services}
+    if args.existing_fixture_network:
+        compose_value["networks"] = existing_fixture_network(args.existing_fixture_network)
+    compose = save("compose.json", compose_value)
     base = ["docker", "compose", "-p", prefix, "-f", compose["path"]]
     run(base + ["up", "-d", "--no-build", "--pull", "never"])
     for _attempt in range(30):
