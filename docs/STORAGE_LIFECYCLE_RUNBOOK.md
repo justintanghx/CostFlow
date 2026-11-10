@@ -93,9 +93,11 @@ Information, WSL VHDX, Docker disks, or VM disks.
   equivalent coverage and restore are verified.
 - Treat existing server/OneDrive exports as secondary evidence, not a reason to
   accumulate duplicate archives indefinitely on the 40 GB system disk.
-- A deployment must stop if root free space is below 15 GiB, projected
-  post-deploy free space is below 12 GiB, accepted backup evidence is stale, or
-  current/rollback image identity is incomplete.
+- A deployment must stop if current available bytes minus the remaining
+  phase's additional peak is below 12 GiB, the complete same-filesystem budget
+  or accepted backup evidence is missing/stale, or current/rollback image
+  identity is incomplete. Utilization above 65% is a warning, not a replacement
+  for the byte-reserve calculation or a requirement to purchase capacity.
 - Prefer provider-side recovery or an isolated temporary environment for restore
   exercises; the developer computer need not be online.
 
@@ -126,8 +128,9 @@ provider's verified-completion state. Validate it with
 For a 2.2.8 image replacement, `images.current` identifies the images running
 before deployment and `images.rollback` identifies the previously retained
 rollback. The optional `images.candidate` set identifies the preloaded new image;
-all three sets must be disjoint and `images.installed` must equal their exact
-union. This is a temporary deployment inventory, not permission to retain extra
+all three sets must be disjoint. For the separately reviewed 2.4.26 retention
+change below, an approved disjoint `images.retained` set also participates in
+the exact full `images.installed` union. This is a temporary deployment inventory, not permission to retain extra
 releases indefinitely. The deployment checks every managed service's live image
 against current before the first write, verifies the candidate separately, and
 prepares rollback to the immediately preceding current image. After acceptance,
@@ -139,8 +142,8 @@ evidence must explicitly declare `operation: version_floor` and the caller must
 select the same operation. This step only changes the existing configuration
 and recreates the same verified API image after the signed update canary. It
 requires at least 13 GiB available, at least 1 GiB operation reserve, at least
-12 GiB projected afterward and at most 67% root usage. Full deployment retains
-the 15 GiB/65% thresholds and its approved deployment budget. A floor receipt
+12 GiB projected afterward and at most 67% root usage. Full deployment uses
+the separately reviewed remaining-peak budget below. A floor receipt
 cannot authorize a full deployment or introduce a candidate image. Backup,
 freshness, exact image identities, rollback and runtime checks are unchanged;
 the database recovery clone remains intact. The read-only gate CLI accepts
@@ -165,3 +168,89 @@ failed readback is a failed deployment, not permission to build on production.
 
 Success means all ordinary development and production recovery can proceed while
 the former C/D disks are offline.
+
+
+### 2.4.26 remaining-peak deployment capacity contract
+
+The user-authorized capacity change keeps `operation: deployment`, all backup,
+image/rollback, target and freshness checks, and the 12 GiB available-byte reserve.
+The fixed 15 GiB/65% blockers are replaced only by a complete
+`capacity.schema: costflow.remaining_peak_budget.v1` calculation. Legacy
+deployment evidence missing this budget fails closed; version-floor rules do
+not change. Historical release reports describe their original rules, not a
+current authorization to use a weaker operation.
+
+`filesystem` records one stage and timestamp, root mount and filesystem identity,
+all staging/Docker/temporary/backup path filesystem identities, total/used/free/
+available bytes, and the independently observed df percentage. Require
+`total = used + free` and `0 <= available <= free <= total`; reserved blocks in
+free are not available. The legacy `root_free_bytes` output means available
+bytes. df is checked against ceil(used / (used + available) * 100), then used
+only for the 65% warning. `capacity` binds the exact sample hash, same stage,
+full layer-inventory hash, measurement evidence and reviewed assumptions.
+
+The fixed serial order is recovery then candidate. The four phases are
+`before_stage`, `before_recovery_load`, `before_candidate_load`, `before_switch`.
+Each artifact binds its archive hash, config/image ID, allocated archive bytes,
+marginal unique layer bytes and import temporary bytes. Phase presence flags
+must match actual installed image readback. Remaining peak is absent archives
+plus not-yet-loaded marginal layers plus the maximum remaining serial import
+temporary allocation, plus explicitly reviewed metadata/runtime/recovery
+allowances. Completed staging and loads must not be charged again. At
+`before_switch`, archives/layers/import metadata are already in the fresh
+sample, import temporaries must have exited, and only remaining runtime/recovery
+growth is deducted. Zero runtime growth, negative/bool/out-of-range numbers,
+missing components, phase drift or inconsistent sums refuse deployment.
+
+Zero new backup output requires already completed accepted hourly and secondary
+records bound to the exact target, with one explicitly selected accepted
+recovery backup proving the required latest-state identity, verified coverage and the same production write-lock owner across refresh,
+staging, serial load, switch, recovery and readback. This validator does not
+create backups. If another backup is necessary, stop, complete it using the
+existing authorized flow, and take a fresh sample and budget. The lock does not
+stop application writes: the independently reviewed coverage collector must
+prove the required latest-state boundary, not equate file mtime with coverage.
+
+Every phase refreshes df, budget consumption, backup/target/image/configuration
+readback after lock acquisition. Observed consumption exceeding the reviewed
+phase bound stops before the next mutation. Budget assumptions are not measured
+production peaks. Exact-byte Linux controller rehearsal and externally reviewed
+real evidence remain required; synthetic tests cannot generate acceptance.
+
+The separate `/home/ubuntu/cf-backup.sh` daily job at 03:00 Asia/Shanghai
+does not hold the production flock. Zero new backup output additionally needs
+fresh schedule evidence and an inactive-process check at each sample, plus an
+explicit transaction deadline before the next run and a reviewed worst-case
+remaining duration covering failure/recovery. Missing, active, expired or
+overlapping windows refuse. The controller/real adapters must enforce that
+deadline; merely writing a future timestamp is not a runtime guarantee.
+
+Only the explicitly selected accepted `recovery_backup` must prove the required
+latest-state boundary. The other required backup retains its original target,
+completion, readback and age checks (hourly <=2h, daily/secondary <=26h); it need
+not cover an identical latest watermark. `new_backup_bytes != 0` is refused
+only by this reviewed zero-new-backup release flow: it is not a claim that a
+separately budgeted backup cannot fit. Complete a required backup first, then
+refresh the same operation's phase evidence using the existing backup system.
+
+### Reviewed retained inventory, without recovery eligibility
+
+For deployment, the complete installed set equals the disjoint union of current,
+rollback, optional candidate and independently approved retained identities.
+Retained is for historical or stopped-service images that must remain installed;
+it does not make them current, verified recovery, or safe after candidate writes.
+A required service/rollback mapping can never point at retained. Unknown extras,
+missing images and category overlap still block. No deletion is implied.
+
+The caller must explicitly supply the expected retained IDs and a separate
+`costflow.retained_image_approval.v1` file with its independently approved SHA.
+Its scope is `retain-only-not-rollback`, each exact image has a historical or
+stopped-service category and reason with `rollback_eligible: false`, and the
+review binds the full source inventory hash and review reference. The loader
+verifies the approval file's bytes independently of the gate hash. Direct
+validator use binds the approval's canonical JSON hash. Merely adding a retained
+array to a gate is insufficient; omitted caller approval refuses. The CLI
+exposes explicit `--expected-retained-image-id`, `--retained-approval` and
+`--expected-retained-approval-sha256` inputs. No production approval document is
+generated by tests or by the controller preparation. Version-floor inventory
+rules are unchanged and do not accept this deployment category.

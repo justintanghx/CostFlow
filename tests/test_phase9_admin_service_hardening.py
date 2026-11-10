@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from production_capacity_fixture import with_capacity
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -90,7 +91,7 @@ def test_apply_uses_gate_and_prebuilt_image_without_production_build(
     gate_path = tmp_path / "gate.json"
     gate_path.write_text(
         json.dumps(
-            {
+            with_capacity({
                 "schema": deploy_gate.SCHEMA,
                 "captured_at": "2026-09-02T07:55:00+00:00",
                 "root_total_bytes": 40 * 1024**3,
@@ -129,7 +130,7 @@ def test_apply_uses_gate_and_prebuilt_image_without_production_build(
                 "service_images": {"admin_service": CURRENT_IMAGE},
                 "rollback_service_images": {"admin_service": ROLLBACK_IMAGE},
                 "ready": True,
-            }
+            })
         ),
         encoding="utf-8",
     )
