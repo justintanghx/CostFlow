@@ -11,9 +11,11 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+UTC = timezone.utc  # noqa: UP017 -- production Python 3.10 has no datetime.UTC.
 
 SCHEMA = "costflow.production_deploy_gate.v1"
 MIN_PROJECTED_FREE_BYTES = 12 * 1024**3

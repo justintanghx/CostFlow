@@ -13,11 +13,13 @@ import os
 import signal
 import subprocess
 import time
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from production_deploy_gate import load_production_deploy_gate
 from single_lock_release import locked_release, validate_inventory
+
+UTC = timezone.utc  # noqa: UP017 -- production Python 3.10 has no datetime.UTC.
 
 CURRENT = "sha256:886e1924079b739989c04807eabee1eb0af6b2e91d13c8aaed0bed2ef47caae1"
 HISTORICAL = "sha256:06c9d894b73384f8bac59bcdb9e6506e82c6ede7e57c45b923810d3f2f399378"
@@ -226,7 +228,7 @@ class DockerBackend:
 
     def run(self, args, timeout=180):
         self.assert_locked()
-        deadline = datetime.fromisoformat(self.plan["transaction_deadline"])
+        deadline = datetime.fromisoformat(self.plan["transaction_deadline"].replace("Z", "+00:00"))
         require(
             deadline.tzinfo is not None
             and (deadline - datetime.now(UTC)).total_seconds() > timeout,

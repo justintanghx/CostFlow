@@ -427,14 +427,20 @@ def test_flock_adapter_requests_one_nonblocking_existing_inode_and_refuses_conte
     assert all(not row[2] & s.os.O_CREAT for row in calls if row[0] == "open")
 
 
-def test_integrated_gate_matches_reviewed_d144_bytes():
+@pytest.mark.parametrize("emulate_crlf_checkout", [False, True], ids=["working-tree", "CRLF"])
+def test_integrated_gate_matches_reviewed_python310_compatibility_content(emulate_crlf_checkout):
     root = Path(__file__).resolve().parents[1]
     import hashlib
 
     gate_bytes = (root / "scripts/production_deploy_gate.py").read_bytes()
+    if emulate_crlf_checkout:
+        gate_bytes = gate_bytes.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    # Source review identity tolerates checkout line endings. Runtime artifact
+    # and uploaded-file checks still bind their exact, unnormalized bytes.
+    reviewed_content = gate_bytes.replace(b"\r\n", b"\n")
     assert (
-        hashlib.sha256(gate_bytes).hexdigest()
-        == "5567d07bc08f088683d80bc966c997133cd9c13b5e5fd3bf81b1eaae1a85fb84"
+        hashlib.sha256(reviewed_content).hexdigest()
+        == "a53a597508b09d1604fcdb80d5b93fef842b7ef8c510cdb49c81f4d315eea7b0"
     )
     assert "validate_remaining_capacity" in (root / "scripts/production_deploy_gate.py").read_text(
         encoding="utf-8"

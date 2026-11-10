@@ -12,7 +12,7 @@ import json
 import os
 import stat
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 from production_deploy_gate import (
     MAX_BACKUP_DIR_BYTES,
@@ -24,6 +24,8 @@ from production_deploy_gate import (
     validate_remaining_capacity,
     validate_retained_approval,
 )
+
+UTC = timezone.utc  # noqa: UP017 -- production Python 3.10 has no datetime.UTC.
 
 LOCK_PATH = "/home/ubuntu/.costflow-production-write.lock"
 PHASES = ("before_stage", "before_recovery_load", "before_candidate_load", "before_switch")

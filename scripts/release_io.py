@@ -10,7 +10,7 @@ import os
 import select
 import stat
 import sys
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -18,6 +18,8 @@ from artifact_identity import chains, file_sha, inspect_archive, verify_engine_i
 from backup_collector import BackupCollector, StreamRunner
 from production_deploy_gate import validate_production_deploy_gate
 from single_lock_release import fingerprint, require
+
+UTC = timezone.utc  # noqa: UP017 -- production Python 3.10 has no datetime.UTC.
 
 
 def canonical(value):
@@ -102,7 +104,7 @@ class LocalReleaseIO:
             and self.completion["deployment_approved"] is False,
             "Unexpected evidence authority",
         )
-        self.deadline = datetime.fromisoformat(plan["transaction_deadline"])
+        self.deadline = datetime.fromisoformat(plan["transaction_deadline"].replace("Z", "+00:00"))
         require(self.deadline.tzinfo is not None, "Deadline timezone missing")
         if self.input_stream is None and self.cfg.get("scope") != "isolated-rehearsal":
             self.input_stream = BoundedInputPipe(self.deadline, clock=self.clock)

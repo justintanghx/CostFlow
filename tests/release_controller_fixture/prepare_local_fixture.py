@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from artifact_identity import file_sha, inspect_archive
 from backup_collector import BackupCollector
 from image_only_controller import ARTIFACT_SHA256, CANDIDATE, RECOVERY, RECOVERY_SOURCE, SOURCE
+from readiness_probe import build_readiness_program
 from release_io import canonical, fingerprint, require
 
 ROOT = Path(__file__).resolve().parent
@@ -264,12 +265,9 @@ def main():
                 + f"a=json.loads(subprocess.check_output(['docker','inspect',{names['api']!r}]))[0]\nassert not a['State']['Running']\nprint('PASS')\n"
             )
         elif role == "external":
-            code = f"from urllib.request import urlopen\nassert urlopen('http://127.0.0.1:{args.port}/',timeout=3).status==200\nprint('PASS')\n"
+            code = build_readiness_program(f"http://127.0.0.1:{args.port}/")
         else:
-            code = (
-                "import subprocess\n"
-                + f"subprocess.run(['docker','exec',{names['api']!r},'python','-c',\"from urllib.request import urlopen;assert urlopen('http://127.0.0.1:8080/',timeout=3).status==200\"],check=True,capture_output=True)\nprint('PASS')\n"
-            )
+            code = build_readiness_program("http://127.0.0.1:8080/", container_name=names["api"])
         p = workspace / ("probe-" + role + ".py")
         p.write_text(code, encoding="utf-8")
         probes[role] = {"path": str(p), "sha256": file_sha(p)}

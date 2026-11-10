@@ -16,8 +16,12 @@ identities are checked explicitly; existing images are never relabeled.
 This integration adds release operations and focused tests. It does not change
 application/UI code, Dockerfile or PyInstaller inputs, and does not rebuild or
 relabel the signed desktop package or images. The existing production capacity
-validator from operational commit `d1442d54cbe7d0b0ded0e8389e9e28df2014f76a` is
-unchanged. Its proof and the immutable application/full-Gate/A-B proofs remain
+validator logic from operational commit `d1442d54cbe7d0b0ded0e8389e9e28df2014f76a`
+is unchanged; its UTC import now uses the equivalent Python 3.10-compatible
+`timezone.utc` alias. All eight operational modules passed real Python 3.10.12
+in-memory compile/import checks, including UTC identity and normalized `Z`/offset
+deadlines, without invoking services. Those exact bytes and affected checks, plus
+the immutable application/full-Gate/A-B proofs, remain
 separate from the future operational controller commit and its affected checks.
 
 ## One owner and fresh evidence
@@ -98,6 +102,12 @@ pull, build, cleanup or production target. Use a separate workspace and
 `--fail-candidate` to exercise a determinate switch-failure/bridge-recovery case;
 that run must return nonzero with an independently read `rolled_back` state.
 
+Only the synthetic fixture's internal/external readiness probes wait up to 30
+seconds for HTTP 200, with each request limited to 3 seconds. Late HTTP 200 and
+permanent failures still refuse; the internal exec wrapper is bounded at 35
+seconds. This does not change production assertions or the fixture drain check.
+Regenerate and bind the fixture probe hashes for each reviewed attempt.
+
 The Desktop lane really loads the existing fixed TARs idempotently after checking
 that their tags cannot retarget another image. It preserves the full installed
 set, verifies all layer identities, and samples actual Docker backing storage
@@ -113,11 +123,11 @@ PostgreSQL business and unaffected authentication proofs remain the separately
 identified fixed-image A/B and full-Gate evidence. Do not automatically combine
 them into a production-equivalent acceptance or deploy-ready receipt.
 
-At integration time the first real Compose attempt had refused in read-only
-before-stage sampling, before staging/load/drain. The WSL stdin correction passed
-its affected tests and real read-only probe, but a full success/recovery Compose
-run remains pending resource coordination. Focused tests and the four completed
-real Linux mechanics cases do not imply that missing lifecycle result.
+The real `8ececc2f` fixture attempt reached staging/load/drain and replacement,
+then recovered to the fixed bridge with HTTP 200 after its single-attempt candidate
+probe failed. Its unchanged switch/recovery mechanics remain separate evidence.
+The bounded-readiness revision still needs a coordinated successful Compose run;
+focused tests and four real Linux mechanics cases do not imply that result.
 
 Keep private target/configuration/backup/role reports, actual container IDs,
 generated fixture instances and execution receipts outside Git. Store the final
