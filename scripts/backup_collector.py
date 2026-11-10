@@ -302,8 +302,17 @@ class BackupCollector:
                     device=st.st_dev,
                 )
 
-            if meta(before) != meta(after) or meta(after) != meta(os.stat(path)):
+            if meta(before) != meta(after):
                 raise CollectionError("archive_changed")
+            # Windows can give stat/fstat different ctime semantics. Compare
+            # descriptors, retaining the original handle and every identity field.
+            named_fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+            try:
+                named = os.fstat(named_fd)
+                if not stat.S_ISREG(named.st_mode) or meta(after) != meta(named):
+                    raise CollectionError("archive_changed")
+            finally:
+                os.close(named_fd)
             return meta(after), digest.hexdigest()
 
     def verify_archive(self, path, expected_sha256, spec):

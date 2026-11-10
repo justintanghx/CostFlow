@@ -3,10 +3,14 @@
 import hashlib
 import io
 import json
+import os
+import stat
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -97,6 +101,103 @@ class CollectorTests(unittest.TestCase):
 
             with self.assertRaises(CollectionError):
                 BackupCollector(CONFIG, FakeRunner(mutate=mutate)).verify_archive(path, sha, SPEC)
+
+    def test_file_identity_accepts_different_path_stat_ctime_semantics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "archive.zst"
+            path.write_bytes(b"synthetic archive")
+            with path.open("rb") as handle:
+                descriptor = os.fstat(handle.fileno())
+            # Windows Python 3.14 can expose creation time through stat but
+            # change time through fstat. The file and its descriptor are stable.
+            path_stat = SimpleNamespace(
+                **{name: getattr(descriptor, name) for name in (
+                    "st_size", "st_ino", "st_mtime_ns", "st_dev", "st_mode"
+                )},
+                st_ctime_ns=descriptor.st_ctime_ns - 1,
+            )
+            with patch("backup_collector.os.stat", return_value=path_stat):
+                metadata, digest = BackupCollector._file_identity(path, time.monotonic() + 5)
+            self.assertEqual(metadata["ctime_ns"], descriptor.st_ctime_ns)
+            self.assertEqual(digest, hashlib.sha256(b"synthetic archive").hexdigest())
+
+    def test_file_identity_rejects_descriptor_metadata_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "archive.zst"
+            path.write_bytes(b"synthetic archive")
+            with path.open("rb") as handle:
+                original = os.fstat(handle.fileno())
+            fields = ("st_size", "st_ino", "st_mtime_ns", "st_ctime_ns", "st_dev")
+            for field in fields:
+                for phase in ("hashed_handle", "named_path"):
+                    with self.subTest(field=field, phase=phase):
+                        values = {name: getattr(original, name) for name in (*fields, "st_mode")}
+                        values[field] += 1
+                        changed = SimpleNamespace(**values)
+                        observations = (
+                            [original, changed] if phase == "hashed_handle"
+                            else [original, original, changed]
+                        )
+                        with (
+                            patch("backup_collector.os.fstat", side_effect=observations),
+                            patch("backup_collector.os.open", return_value=12345) as reopen,
+                            patch("backup_collector.os.close") as close,
+                            self.assertRaisesRegex(CollectionError, "^archive_changed$"),
+                        ):
+                            BackupCollector._file_identity(path, time.monotonic() + 5)
+                        if phase == "named_path":
+                            reopen.assert_called_once()
+                            close.assert_called_once_with(12345)
+                        else:
+                            reopen.assert_not_called()
+                            close.assert_not_called()
+
+    def test_file_identity_reopened_descriptor_is_closed_on_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "archive.zst"
+            path.write_bytes(b"synthetic archive")
+            with path.open("rb") as handle:
+                original = os.fstat(handle.fileno())
+            for point in ("open", "fstat"):
+                with self.subTest(point=point):
+                    with (
+                        patch("backup_collector.os.fstat", side_effect=[
+                            original, original, OSError("SECRET descriptor failure")
+                        ]),
+                        patch("backup_collector.os.open", return_value=12345,
+                              side_effect=OSError("SECRET path failure") if point == "open" else None),
+                        patch("backup_collector.os.close") as close,
+                        self.assertRaisesRegex(CollectionError, "^archive_read_failed$"),
+                    ):
+                        BackupCollector(CONFIG, FakeRunner()).verify_archive(
+                            path, hashlib.sha256(b"synthetic archive").hexdigest(), SPEC
+                        )
+                    if point == "fstat":
+                        close.assert_called_once_with(12345)
+                    else:
+                        close.assert_not_called()
+
+    def test_file_identity_rejects_nonregular_reopened_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "archive.zst"
+            path.write_bytes(b"synthetic archive")
+            with path.open("rb") as handle:
+                original = os.fstat(handle.fileno())
+            replacement = SimpleNamespace(st_mode=stat.S_IFIFO)
+            with (
+                patch("backup_collector.os.fstat", side_effect=[original, original, replacement]),
+                patch("backup_collector.os.open", return_value=12345) as reopen,
+                patch("backup_collector.os.close") as close,
+                self.assertRaisesRegex(CollectionError, "^archive_changed$"),
+            ):
+                BackupCollector._file_identity(path, time.monotonic() + 5)
+            flags = reopen.call_args.args[1]
+            self.assertEqual(flags & os.O_WRONLY, 0)
+            self.assertEqual(flags & os.O_RDWR, 0)
+            for flag in ("O_NONBLOCK",):
+                if hasattr(os, flag):
+                    self.assertEqual(flags & getattr(os, flag), getattr(os, flag))
+            close.assert_called_once_with(12345)
 
     def test_config_rejects_unbounded_timeout(self):
         for timeout in (0, -1, float("inf"), float("nan"), 1801, True):
