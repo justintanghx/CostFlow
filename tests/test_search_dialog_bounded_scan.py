@@ -132,3 +132,38 @@ def test_slow_display_scan_keeps_event_loop_running(qapp, search_surface, monkey
     assert gap.snapshot().sample_count > 5
     assert gap.snapshot().maximum_ms < 150
     assert dialog.matches == [("v2", "2999", "probe")]
+
+
+def test_replacement_readback_message_waits_for_complete_rescan(qapp, search_surface):
+    from costflow.services.i18n import t
+
+    dialog, grid, rows = search_surface
+    owner = dialog.parent_window
+    owner._v2_dyn_grid = grid
+    owner._v2_cloud_snapshot = SimpleNamespace(scope=None)
+    dialog._authority_owner = owner
+    dialog._replacement_snapshot = SimpleNamespace(scope=None)
+    dialog._replacement_values = [("2999", "probe", "old", rows[-1].cells["probe"])]
+    dialog._replacement_pending = True
+    dialog._replacement_committed = True
+    dialog.txt_query.setText("needle")
+    dialog._refresh_replacement_results()
+    assert dialog._local_search is not None
+    assert dialog.status_label.text() != t("search.replace.results_refreshed")
+    _finish(qapp, dialog)
+    assert dialog.matches == [("v2", "2999", "probe")]
+    assert dialog.status_label.text() == t("search.replace.results_refreshed")
+
+
+def test_replace_after_completed_miss_cannot_dispatch_during_rescan(qapp, search_surface, monkeypatch):
+    dialog, grid, rows = search_surface
+    writes = []
+    monkeypatch.setattr(dialog, "_replace_grid_matches", lambda *args: writes.append(args))
+    dialog.txt_query.setText("needle")
+    dialog._matches_context = dialog._current_result_context()
+    dialog.matches = []
+    dialog.replace_all()
+    assert dialog._local_search is not None
+    assert not writes
+    _finish(qapp, dialog)
+    assert not writes
