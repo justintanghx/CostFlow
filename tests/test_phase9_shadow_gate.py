@@ -256,7 +256,7 @@ def test_default_plan_lists_ordered_hashes_and_never_opens(tmp_path, capsys):
 def test_repository_catalog_keeps_pg15_plpgsql_syntax_and_ordered_hashes():
     migrations = mod.discover_migrations()
 
-    expected_versions = tuple(f"{number:03d}" for number in range(13, 87)) + ("090",)
+    expected_versions = tuple(f"{number:03d}" for number in range(13, 87)) + ("090", "091", "092", "093")
     assert tuple(migration.version for migration in migrations) == expected_versions
     assert mod.MIGRATION_VERSIONS == expected_versions
     by_version = {migration.version: migration for migration in migrations}

@@ -1772,3 +1772,32 @@ def test_httpx_raw_transport_streams_the_original_iterable(monkeypatch) -> None:
     assert seen["client_kwargs"] == {
         "verify": "pinned-ca", "timeout": 7.5, "trust_env": False,
     }
+
+
+def test_collected_source_does_not_report_complete_when_original_forms_pending(loaded_window, qapp, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.services import business_api_read_models
+
+    path = tmp_path / "pending.xlsx"
+    path.write_bytes(b"fixture transport")
+    lifecycle = _Lifecycle()
+    original_confirm = lifecycle.confirm
+    monkeypatch.setattr(lifecycle, "confirm", lambda: {**original_confirm(),
+        "original_form_refresh": {"status": "pending", "remaining": 250, "error_code": "network_error"}})
+    _install_adapter(loaded_window, monkeypatch, _Adapter(lifecycle))
+    _forbid_local_authority(monkeypatch)
+    monkeypatch.setattr(SourceImportPreviewDialog, "question", lambda *_a, **_kw: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_a: None)
+    monkeypatch.setattr(QMessageBox, "information", lambda *_a: None)
+    monkeypatch.setattr(business_api_read_models, "business_api_read_models_enabled", lambda _db: True)
+    for name in ("finish_combined_refresh_if_ready", "_start_next_lark_source_refresh",
+                 "_start_business_api_flow_projection_refresh", "schedule_refresh_reload"):
+        monkeypatch.setattr(loaded_window, name, lambda: None)
+    loaded_window.refresh_pending = {"speed_lark"}
+    loaded_window.refresh_successes, loaded_window.refresh_failures, loaded_window.refresh_results = [], [], {}
+    loaded_window.on_source_refresh_succeeded("speed_lark", str(path), str(path))
+    assert not loaded_window.refresh_successes
+    assert loaded_window.refresh_results["speed_lark"][0] == "original_form_pending"
+    assert loaded_window.refresh_failures[0]["facts"]["source_committed"] is True
+    assert loaded_window.refresh_failures[0]["facts"]["original_form_refresh"]["remaining"] == 250

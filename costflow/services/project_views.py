@@ -1722,6 +1722,10 @@ def _leaf_split_assignments(
             continue
         flow = flow_by_record_id.get(int(row["record_id"] or 0), {})
         assignment = _assign_leaf_split(row, flow, mappings, project_ids, projects_by_name)
+        warnings = row["warning_flags"] if "warning_flags" in row.keys() else ""
+        if "source_currency_unsupported_or_ambiguous" in (warnings or ""):
+            from dataclasses import replace
+            assignment = replace(assignment, warning="source_currency_unsupported_or_ambiguous")
         out.append(assignment)
     out.extend(_flow_unconfirmed_without_split_rows(scoped_flow_rows, split_rows, project_ids))
     return out
@@ -1772,7 +1776,7 @@ def _commitment_incurred_by_project(
     #    _v2_compute_contract_match 同口径(它从 engine.all_rows level∈(0,3) + 跳过 is_off_process)。
     rows = db.fetchall(
         "SELECT row_id, record_id, parent_row_id, level, sort_order, record_key, "
-        "split_amount, cost_code, recognized_cost_code, recognized_project_name "
+        "split_amount, cost_code, recognized_cost_code, recognized_project_name, recognized_project_id, contract_allocation, warning_flags "
         "FROM split_rows WHERE COALESCE(is_deleted,0)=0 AND level IN (0,3) "
         "ORDER BY record_id ASC, sort_order ASC"
     )
@@ -1784,6 +1788,9 @@ def _commitment_incurred_by_project(
     }
     name_by_rowid = {str(r["row_id"]): str(r["recognized_project_name"] or "") for r in rows}
     parent_ids = {str(r["parent_row_id"]) for r in rows if r["parent_row_id"]}
+    from costflow.db import CellStateDAO
+    manual_vendor = {rid: value.value for (rid, column), value in CellStateDAO(db).all_overrides().items()
+                     if column == "recognized_vendor_id" and value.is_user_modified}
     flow_vd: dict[str, tuple[str, str]] = {}
     for f in flow_rows:
         vendor = str(f.get("vendor_name") or f.get("raw_payee") or "")
@@ -1795,6 +1802,8 @@ def _commitment_incurred_by_project(
         rkey = str(r["record_key"] or "")
         if rid in parent_ids or is_off_process_key(rkey):
             continue
+        if "source_currency_unsupported_or_ambiguous" in (r["warning_flags"] or ""):
+            continue
         vendor, detail = flow_vd.get(rkey, ("", ""))
         leaves.append(
             LeafKey(
@@ -1804,6 +1813,10 @@ def _commitment_incurred_by_project(
                 vendor=vendor,
                 amount=_to_float(r["split_amount"]),
                 detail=detail,
+                project_id=str(r["recognized_project_id"] or ""),
+                vendor_id=str(manual_vendor.get(r["record_id"]) or ""),
+                vendor_is_manual=r["record_id"] in manual_vendor,
+                contract_allocation=json.loads(r["contract_allocation"] or "{}"),
             )
         )
     # 2) 合同台账 + 人工归属覆盖。owner 2026-06-21: 台账装配 + 项目名归一(标准名)+ 去重(同一合同两种
@@ -1813,7 +1826,9 @@ def _commitment_incurred_by_project(
 
     contracts = load_ledger_contracts(db, org_id)
     overrides = ContractRowOverrideDAO(db).all_overrides(org_id)
-    contracts_by_row = match_contracts(leaves, contracts, overrides).contracts_by_row
+    from costflow.cost_code import load_cost_codes_from_db
+    contracts_by_row = match_contracts(leaves, contracts, overrides,
+        cost_code_dictionary=frozenset(load_cost_codes_from_db(db, org_id).by_code)).contracts_by_row
 
     # 2b) v18 合同口径(owner 2026-06-20): 建 ContractIndex 取每(项目,叶子码)**已签合同承诺额**。承诺
     #     口径已发生 = 每叶子码 max(承诺, 实付), 已签未付计全额(无流程合同也计, 如 Stucco)。失败回退旧口径。

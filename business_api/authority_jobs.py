@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 from costflow.project_map import ProjectIndex, ProjectResolver, make_project
 from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
+from costflow.services.contract_source_records import source_contract_packet_from_raw
 from costflow.services.project_facts import COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
 
+from .canonical_cost_facts import source_currency_cost_eligible_sql
 from .currency import BASE_CURRENCY
 from .flow_leaf_projection import source_record_scope
 from .job_control import checkpoint_job
@@ -486,7 +488,12 @@ async def _rebuild_contract_attributions(
           coalesce(leaf.recognized_project_name,'') as project_name,
           {effective_recognized_code_sql()} as cost_code,
           leaf.split_amount,
-          {leaf_override_sql("recognized_vendor_name", "coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'')")} as vendor_name,
+          leaf.contract_allocation,
+          {leaf_override_sql("recognized_vendor_id", "case when vendor.is_user_override then coalesce(vendor.recognized_vendor_id,'') else coalesce(nullif(leaf.contract_allocation->>'supplier_key',''),vendor.recognized_vendor_id,'') end")} as vendor_id,
+          {leaf_override_sql("recognized_vendor_name", "case when vendor.is_user_override then coalesce(vendor.recognized_vendor_name,'') else coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'') end")} as vendor_name,
+          (coalesce(vendor.is_user_override,false) or
+            (coalesce(nullif(manual.leaf_overrides_json,''),'{{}}')::jsonb
+              ?| array['recognized_vendor_id','recognized_vendor_name'])) as vendor_is_manual,
           concat_ws(' ',source.desc_details,source.desc_reason) as detail
         from business_flow_projection_leaf_rows leaf
         join source_transactions source using(source_key,record_key)
@@ -499,6 +506,7 @@ async def _rebuild_contract_attributions(
           on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
          and cell.column='include_in_dynamic' and coalesce(cell.is_deleted,0)=0
         where leaf.org_id=%s and leaf.is_leaf=true and coalesce(source.is_deleted,0)=0
+          and {source_currency_cost_eligible_sql()}
           and leaf.recognized_project_state in
               ('confirmed','suggested','manual_override','user')
           and (cardinality(%s::text[])=0 or leaf.recognized_project_id=any(%s::text[]))
@@ -514,6 +522,10 @@ async def _rebuild_contract_attributions(
             vendor=_text(row.get("vendor_name")),
             amount=float(_decimal(row.get("split_amount"))),
             detail=_text(row.get("detail")),
+            project_id=_text(row.get("recognized_project_id")),
+            vendor_id=_text(row.get("vendor_id")),
+            vendor_is_manual=bool(row.get("vendor_is_manual")),
+            contract_allocation=_json_object(row.get("contract_allocation")),
         )
         for row in leaf_rows
     ]
@@ -539,9 +551,10 @@ async def _rebuild_contract_attributions(
         """select c.id,c.contract_name,
           coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
                    c.vendor_name) as vendor_name,
-          c.project_id,l.id as line_id,l.project_id as line_project_id,
+          c.project_id,c.vendor_id,c.raw_json as contract_raw_json,
+          l.id as line_id,l.project_id as line_project_id,
           c.contract_amount,c.signed_date,c.contract_status,
-          c.contracting_method,
+          c.contracting_method,c.award_status,
           l.scope_cost_code,l.split_amount
         from cloud_contract_ledger c
         left join cloud_contract_ledger_lines l
@@ -564,8 +577,13 @@ async def _rebuild_contract_attributions(
         order by c.id,l.id""",
         (ORG_ID,),
     )
+    contract_rows = [dict(row) for row in await cur.fetchall()]
+    physical_lines = {}
+    for row in contract_rows:
+        if _text(row.get("line_id")):
+            physical_lines.setdefault(_text(row.get("id")), []).append(row)
     contracts_by_key: dict[tuple[str, str], LedgerContract] = {}
-    for row in await cur.fetchall():
+    for row in contract_rows:
         contract_id = _text(row.get("id"))
         project_name = canonical_project_name(
             row.get("line_project_id") or row.get("project_id")
@@ -581,8 +599,12 @@ async def _rebuild_contract_attributions(
                 amount=float(_decimal(row.get("contract_amount"))),
                 signed_date=_text(row.get("signed_date")),
                 contract_method=_text(row.get("contracting_method")),
-                award_status=_text(row.get("contract_status")),
+                award_status=_text(row.get("award_status") or row.get("contract_status")),
                 lines=[],
+                project_id=_text(row.get("line_project_id") or row.get("project_id")),
+                vendor_id=_text(row.get("vendor_id")),
+                source_packet=source_contract_packet_from_raw(row.get("contract_raw_json")),
+                physical_lines=physical_lines.get(contract_id, []),
             )
             contracts_by_key[contract_key] = contract
         scope_cost_code = _text(row.get("scope_cost_code"))
@@ -595,11 +617,13 @@ async def _rebuild_contract_attributions(
                 (scope_cost_code, float(_decimal(row.get("split_amount"))))
             )
     await cur.execute(
-        """select row_id,contract_ids_json from cloud_contract_row_overrides
+        """select row_id,contract_ids_json,raw_json from cloud_contract_row_overrides
         where org_id=%s and coalesce(is_deleted,0)=0""",
         (ORG_ID,),
     )
     overrides: dict[str, list[str]] = {}
+    from costflow.services.contract_override_state import pending_contract_restore
+
     for row in await cur.fetchall():
         try:
             values = json.loads(_text(row.get("contract_ids_json")) or "[]")
@@ -607,10 +631,21 @@ async def _rebuild_contract_attributions(
             raise RuntimeError("contract override JSON is invalid") from exc
         if not isinstance(values, list):
             raise RuntimeError("contract override JSON must be an array")
-        overrides[_text(row.get("row_id"))] = [_text(value) for value in values if _text(value)]
-    matched = match_contracts(
-        leaves, list(contracts_by_key.values()), overrides
-    ).contracts_by_row
+        # Keep the override present: unresolved choices lock out automatic
+        # matching without deleting the original IDs or excluding the expense.
+        overrides[_text(row.get("row_id"))] = (
+            [] if pending_contract_restore(row.get("raw_json")) is not None
+            else [_text(value) for value in values if _text(value)]
+        )
+    await cur.execute(
+        "select code from cloud_cost_code_dict where org_id=%s and coalesce(is_deleted,0)=0",
+        (ORG_ID,),
+    )
+    dictionary = frozenset(_text(row.get("code")) for row in await cur.fetchall())
+    matching = match_contracts(
+        leaves, list(contracts_by_key.values()), overrides, cost_code_dictionary=dictionary
+    )
+    matched = matching.contracts_by_row
     if project_ids:
         await cur.execute(
             """delete from business_contract_attribution_rows
@@ -622,27 +657,41 @@ async def _rebuild_contract_attributions(
             "delete from business_contract_attribution_rows where org_id=%s",
             (ORG_ID,),
         )
-    if matched:
+    if matched or matching.allocations_by_row:
         project_by_row = {
             _text(row.get("row_id")): _text(row.get("recognized_project_id"))
             for row in leaf_rows
         }
         await cur.executemany(
             """insert into business_contract_attribution_rows(
-              org_id,row_id,project_id,contract_ids_json,output_revision,updated_at
-            ) values(%s,%s,%s,%s,%s,now())""",
+              org_id,row_id,project_id,contract_ids_json,allocations_json,output_revision,updated_at
+            ) values(%s,%s,%s,%s,%s,%s,now())""",
             [
                 (
                     ORG_ID,
                     row_id,
                     project_by_row.get(row_id, ""),
-                    _json([_text(contract.get("contract_id"))]),
+                    _json(_matched_contract_ids(matched.get(row_id, {}))),
+                    _json([asdict(item) for item in matching.allocations_by_row.get(row_id, ())]),
                     output_revision,
                 )
-                for row_id, contract in sorted(matched.items())
-                if _text(contract.get("contract_id"))
+                for row_id in sorted(set(matched) | set(matching.allocations_by_row))
             ],
         )
+
+
+def _json_object(value):
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _matched_contract_ids(contract):
+    values = contract.get("contracts", []) if contract.get("multiple") else [contract]
+    return sorted({_text(item.get("contract_id")) for item in values if _text(item.get("contract_id"))})
 
 
 async def capture_cost_report_snapshot(

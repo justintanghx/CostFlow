@@ -186,6 +186,10 @@ class BusinessApiClient:
     def health(self) -> dict[str, Any]:
         return self._request("GET", "/health", auth_required=False)
 
+    def resolve_contract_proposals(self, contract_id: str) -> dict[str, Any]:
+        from urllib.parse import quote
+        return self._request("GET", f"/contracts/{quote(str(contract_id), safe='')}/proposals/resolve")
+
     def meta_version(self) -> dict[str, Any]:
         return self._request("GET", "/meta/version", auth_required=False)
 

@@ -104,8 +104,14 @@ def flow_amount(bucket: Sequence[Tuple[object, object]]) -> float:
 def split_amount(bucket: Sequence[Tuple[object, object]]) -> float:
     """Sum leaf split amounts once."""
     return round(
-        sum(to_float(getattr(sr, "split_amount", 0.0)) for _rec, sr in leaf_items(bucket)), 2
+        sum(to_float(getattr(sr, "split_amount", 0.0)) for _rec, sr in _usd_cost_leaf_items(bucket)), 2
     )
+
+
+def _usd_cost_leaf_items(bucket):
+    """Exclude proven currency blockers from USD sums, not from visible rows."""
+    return [(record, row) for record, row in leaf_items(bucket)
+            if "source_currency_unsupported_or_ambiguous" not in (getattr(row, "warning_flags", None) or [])]
 
 
 def contract_incurred_amount(
@@ -132,7 +138,7 @@ def contract_incurred_amount(
     把叶子映射到归属合同, ``amount``=该码台账拆分额, ``cost_code``=叶子码)。"""
     if commitment_by_code is not None:
         paid_by_code: Dict[str, float] = {}
-        for _rec, sr in leaf_items(bucket):
+        for _rec, sr in _usd_cost_leaf_items(bucket):
             code = str(
                 getattr(sr, "recognized_cost_code", "") or getattr(sr, "cost_code", "") or ""
             )
@@ -150,7 +156,7 @@ def contract_incurred_amount(
     ledger_by_key: Dict[Tuple[str, str], float] = {}
     flow_by_key: Dict[Tuple[str, str], float] = {}
     uncontracted = 0.0
-    for _rec, sr in leaf_items(bucket):
+    for _rec, sr in _usd_cost_leaf_items(bucket):
         split = to_float(getattr(sr, "split_amount", 0.0))
         contract = contracts_by_row.get(getattr(sr, "row_id", ""))
         cid = str(contract.get("contract_id") or "") if contract else ""

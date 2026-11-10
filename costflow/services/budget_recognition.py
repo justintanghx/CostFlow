@@ -403,6 +403,13 @@ def recognize_split_cost_code(
 def _recognize_split_impl(
     cost_code_cell, detail_text, index: CostCodeIndex
 ) -> tuple[str, str, str]:
+    from .cost_code_utils import dictionary_cost_code, source_has_code
+    if source_has_code(cost_code_cell):
+        explicit = dictionary_cost_code(cost_code_cell, index)
+        if not explicit:
+            return ("", "", "unmatched")
+        entry = index.get(explicit)
+        return (explicit, getattr(entry, "desc_zh", ""), "confirmed")
     raw = str(cost_code_cell or "").strip()
     if raw:
         entry = None
@@ -527,6 +534,19 @@ def recognize_contract_scope(scope_text, index: CostCodeIndex) -> List[Tuple[str
     整串切不出有效码时, 兜底对整串再识别一次。无任何命中 → 返回 ``[]``(合同台账渲空码行供手填)。"""
     if index is None:
         return []
+    if isinstance(scope_text, (list, tuple)):
+        return list(dict.fromkeys(hit for item in scope_text
+                                 for hit in recognize_contract_scope(item, index)))
+    if isinstance(scope_text, dict):
+        for key in ("code", "value", "text", "name"):
+            if key in scope_text:
+                return recognize_contract_scope(scope_text[key], index)
+        return []
+    from .cost_code_utils import exact_cost_code_entry, source_cost_code_items, source_has_code
+    if source_has_code(scope_text):
+        return [(code, getattr(exact_cost_code_entry(code, index), "desc_zh", ""))
+                for code in dict.fromkeys(source_cost_code_items(scope_text))
+                if exact_cost_code_entry(code, index) is not None]
     text = str(scope_text or "").strip()
     if not text:
         return []

@@ -960,6 +960,8 @@ class GridInteractionMixin:
             if not ok:
                 return False
             candidate = candidates[items.index(selected)]
+        if candidate.requires_resolution:
+            return self._v2_resolve_source_proposals(candidate.contract_id)
         try:
             self.statusBar().showMessage(t("link.opening"), 1500)
         except (AttributeError, RuntimeError):
@@ -973,6 +975,69 @@ class GridInteractionMixin:
             t(link_dispatch_message_key(result.error_code)),
         )
         return False
+
+    def _v2_resolve_source_proposals(self, contract_id):
+        from urllib.parse import urlsplit
+
+        from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+        from costflow.services.business_api_client import build_business_api_client_from_cloud
+        from costflow.services.link_opening import (
+            dispatch_authoritative_links,
+            normalize_authoritative_url,
+        )
+        from costflow.workers.contract_proposal_worker import ContractProposalWorker
+
+        workers = self.__dict__.setdefault("_contract_proposal_workers", {})
+        if contract_id in workers:
+            return False
+        try:
+            client = build_business_api_client_from_cloud(self._costflow_db, getattr(self, "_costflow_cloud", None))
+            if not client.is_available():
+                raise ValueError("api_unavailable")
+        except Exception:
+            QMessageBox.information(self, "Proposal", "Authorized API unavailable; attachment was not opened.")
+            return False
+        epoch = self.__dict__.get("_v2_cloud_transport_epoch")
+        user = self.__dict__.get("_v2_cloud_user_id")
+        worker = ContractProposalWorker(client, contract_id)
+        workers[contract_id] = worker
+        def current():
+            from PyQt6 import sip
+            if sip.isdeleted(self):
+                return False
+            return (epoch, user) == (self.__dict__.get("_v2_cloud_transport_epoch"), self.__dict__.get("_v2_cloud_user_id"))
+        def failed(code):
+            if current():
+                QMessageBox.information(self, "Proposal", "Attachment not opened. The official link is unavailable, access was denied, or the source changed.\n" + code)
+        def resolved(value):
+            if not current():
+                return
+            attachments = value.get("attachments", [])
+            if not attachments:
+                failed("contract_proposal_official_link_unavailable")
+                return
+            index = 0
+            if len(attachments) > 1:
+                names = [f"{i+1}. {a.get('name', 'Proposal')}" for i, a in enumerate(attachments)]
+                selection, ok = QInputDialog.getItem(self, "Proposal", "Select original attachment", names, 0, False)
+                if not ok:
+                    return
+                index = names.index(selection)
+            url = normalize_authoritative_url(attachments[index].get("url"))
+            host = urlsplit(url).hostname or ""
+            if not url.startswith("https://") or not (host == "larksuite.com" or host.endswith(".larksuite.com")):
+                failed("contract_proposal_unapproved_link")
+                return
+            if not dispatch_authoritative_links([url]).ok:
+                failed("contract_proposal_browser_open_failed")
+        worker.resolved.connect(resolved)
+        worker.failed.connect(failed)
+        worker.finished.connect(lambda: workers.pop(contract_id, None))
+        worker.finished.connect(worker.deleteLater)
+        self.statusBar().showMessage("Resolving original Proposal attachment...", 5000)
+        worker.start()
+        return True
 
     def _v2_grid_context_stub(self, row_id, col_key, global_pos, *, grid=None):
         """Phase 11+ — unified right-click menu for the main v2 grid."""

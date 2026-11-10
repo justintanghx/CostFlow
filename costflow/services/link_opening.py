@@ -21,6 +21,7 @@ class ContractLinkCandidate:
     contract_id: str
     name: str
     url: str
+    requires_resolution: bool = False
 
 
 def link_dispatch_message_key(error_code: str) -> str:
@@ -161,10 +162,12 @@ def contract_link_candidates(
             continue
         contract_id = str(_row_value(row, "id") or _row_value(row, "contract_id") or "").strip()
         url = normalize_authoritative_url(_row_value(row, url_field))
-        if not url or (contract_id and contract_id in seen_ids) or url in seen_urls:
+        resolve = bool(url_field == "preview_url" and _row_value(row, "has_source_proposals"))
+        if (not url and not resolve) or (contract_id and contract_id in seen_ids) or (url and url in seen_urls):
             continue
         if contract_id:
             seen_ids.add(contract_id)
         seen_urls.add(url)
-        candidates.append(ContractLinkCandidate(contract_id=contract_id, name=name, url=url))
+        candidates.append(ContractLinkCandidate(contract_id=contract_id, name=name, url=url,
+                                                requires_resolution=resolve))
     return candidates

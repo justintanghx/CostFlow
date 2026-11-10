@@ -1320,6 +1320,13 @@ def _runtime_style_defaults(
                 tip("recognized_vendor_name", "grid.tooltip.vendor.unmatched")
 
         warning_flags = _text(value("warning_flags")).casefold()
+        from costflow.services.contract_override_state import contract_restore_reason
+
+        pending_reason = contract_restore_reason(value("warning_flags"))
+        if pending_reason:
+            backgrounds["attributed_contract"] = ui_colors.WARN
+            tips["attributed_contract"] = {
+                "message_key": "grid.tooltip.contract.pending_restore", "params": {}}
         if "legacy_manual_amount_unknown" in warning_flags:
             backgrounds["split_amount"] = ui_colors.WARN
             tips.setdefault("split_amount", {"message_key": "grid.tooltip.cell.user_modified",

@@ -1,0 +1,229 @@
+import asyncio
+import json
+from copy import deepcopy
+from dataclasses import asdict
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from business_api.source_import_changes import (
+    plan_source_import_changes,
+    retain_original_form_evidence,
+)
+from costflow.integrations.lark_api_registry import registered_sources
+from costflow.integrations.original_form_evidence_binding import bind_original_form_evidence
+
+
+def source():
+    return {
+        "source_key": "payment_lark",
+        "source_record_id": "stable",
+        "record_key": "payment:one",
+        "request_no": "R1",
+        "amount": "10",
+        "raw_json": {"Project": "975 Berry Ave"},
+    }
+
+
+def packet():
+    return {
+        "schema": "costflow.original-form.v1",
+        "source_identity": ["payment_lark", "stable"],
+        "unique_request_match": True,
+        "source_id": "payment",
+        "record": {"record_id": "api1", "fields": {"Request No.": "R1"}},
+    }
+
+
+def test_ordinary_source_import_cannot_forge_or_replace_evidence():
+    incoming = source()
+    incoming["raw_json"]["_original_form"] = packet()
+    with pytest.raises(ValueError, match="verified_server_refresh"):
+        retain_original_form_evidence(None, incoming, "payment_lark")
+    old = deepcopy(incoming)
+    incoming["raw_json"]["_original_form"]["record"]["record_id"] = "forged"
+    with pytest.raises(ValueError, match="verified_server_refresh"):
+        retain_original_form_evidence(old, incoming, "payment_lark")
+
+
+def test_actual_change_planner_retains_then_invalidates_original_evidence():
+    old = source()
+    old["raw_json"]["_original_form"] = packet()
+
+    async def run():
+        body = SimpleNamespace(
+            source_key="payment_lark", rows=[source()], import_mode="incremental"
+        )
+        unchanged = await plan_source_import_changes(None, body, existing_rows=[old])
+        assert not unchanged.changed_rows
+        changed = source()
+        changed["amount"] = "11"
+        body.rows = [changed]
+        result = await plan_source_import_changes(None, body, existing_rows=[old])
+        evidence = result.changed_rows[0]["raw_json"]["_original_form"]
+        assert evidence["record"] == packet()["record"]
+        assert evidence["unique_request_match"] is False
+        assert evidence["binding_invalidated_reason"] == "source_business_values_changed"
+        assert old["raw_json"]["_original_form"]["unique_request_match"] is True
+
+    asyncio.run(run())
+
+
+def test_transport_and_location_only_changes_do_not_invalidate():
+    old = source()
+    old["raw_json"]["_original_form"] = packet()
+    new = source()
+    new.update(source_row=40, source_artifact_path="new-path", imported_at="later")
+    retained = retain_original_form_evidence(old, new, "payment_lark")
+    assert retained["raw_json"]["_original_form"] == packet()
+
+
+def group(sid="payment", request="R1"):
+    spec = json.loads(
+        Path("costflow/integrations/original_form_whitelist.json").read_text(encoding="utf8")
+    )[sid]
+    registration = next(s for s in registered_sources() if s.source_id == sid)
+    return {
+        "source_id": sid,
+        "schema": spec["fields"],
+        "records": [
+            {
+                "record_id": sid + "api",
+                "fields": {"Request No.": request, "Bank Secret": "must discard"},
+            }
+        ],
+        "capture": {
+            "target": asdict(registration.bitable_target()),
+            "unique_count": 1,
+            "provider_total": 1,
+            "duplicate_count": 0,
+            "state": "captured",
+            "pages": [{"page": 1, "records": 1}],
+        },
+    }
+
+
+def test_binder_uses_existing_identity_and_drops_non_whitelisted_fields():
+    result = bind_original_form_evidence([source()], [group()])
+    assert len(result) == 1 and result[0]["source_identity"] == ["payment_lark", "stable"]
+    assert result[0]["original_form"]["record"]["fields"] == {"Request No.": "R1"}
+    assert not result[0]["pending_binding_reasons"]
+    # API-only source records cannot become new flows.
+    assert bind_original_form_evidence([], [group()]) == ()
+
+
+def test_speed_binding_requires_all_three_tables_and_bidirectional_uniqueness():
+    old = source()
+    old["source_key"] = "speed_lark"
+    with pytest.raises(ValueError, match="complete_source_set"):
+        bind_original_form_evidence([old], [group("speed_1")])
+    result = bind_original_form_evidence(
+        [old], [group("speed_1"), group("speed_2"), group("speed_3", "other")]
+    )
+    assert result[0]["original_form"] is None
+    assert "api_request_not_unique_across_tables" in result[0]["pending_binding_reasons"]
+    result = bind_original_form_evidence([source(), source()], [group()])
+    assert all("persisted_request_not_unique" in r["pending_binding_reasons"] for r in result)
+
+
+def test_registered_collector_emits_only_whitelisted_evidence(monkeypatch):
+    import costflow.integrations.lark_nightly_collector as collector
+    spec = json.loads(
+        Path("costflow/integrations/original_form_whitelist.json").read_text(encoding="utf8")
+    )["payment"]
+    schema = spec["fields"]
+    envelope = {
+        "code": 0,
+        "data": {
+            "items": [
+                {
+                    "record_id": "api1",
+                    "fields": {
+                        "Request No.": "R1",
+                        "Confirm Total Amount": 10,
+                        "Bank Secret": "secret",
+                    },
+                }
+            ],
+            "has_more": False,
+            "total": 1,
+        },
+    }
+    class Transport:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+    class Reader:
+        def __init__(self, transport):
+            pass
+
+        async def base(self, source, page, *, schema_observer, projector):
+            await schema_observer(schema)
+            receipt = SimpleNamespace(semantic_hash="hash", unique_count=1, provider_total=1)
+            await page(1, None, projector(envelope), receipt)
+            return source, schema, receipt, "schema"
+
+    monkeypatch.setattr(collector, "LarkLiveCapture", Reader)
+
+    class Sink:
+        original = None
+        legacy = None
+
+        async def base_schema(self, *args):
+            pass
+
+        async def base_page(self, sid, page, cursor, envelope, receipt):
+            self.legacy = envelope
+
+        async def original_form_schema(self, *args):
+            pass
+
+        async def original_form_page(self, sid, page, cursor, envelope, receipt):
+            self.original = envelope
+
+        async def original_form_complete(self, *args):
+            pass
+
+        def persists_projected_flow(self, sid):
+            return True
+
+    sink = Sink()
+    result = asyncio.run(
+        collector.LarkNightlyCollector(
+            transport_factory=Transport, sink=sink, capture_unit="flow:payment"
+        )(None)
+    )
+    assert result["capture_only"] is True
+    assert sink.original["data"]["items"][0]["fields"] == {
+        "Request No.": "R1",
+        "Confirm Total Amount": 10,
+    }
+    assert sink.legacy is None  # Evidence-only capability does not pretend to publish legacy candidates.
+
+
+def test_verified_cache_not_original_business_signature_but_changes_content_hash():
+    from business_api.lark_source_identity import business_signature
+    from business_api.source_import_changes import source_content_hash
+    original = source()
+    enriched = deepcopy(original)
+    enriched["raw_json"]["_original_form"] = packet()
+    assert business_signature(original) == business_signature(enriched)
+    assert source_content_hash(original, "payment_lark") != source_content_hash(enriched, "payment_lark")
+
+
+def test_inventory_comparison_ignores_only_server_proof_not_business_change():
+    from business_api.source_import_changes import _matches_source_upload_hash, source_content_hash
+    original = source()
+    enriched = deepcopy(original)
+    enriched["raw_json"]["_original_form"] = packet()
+    full_hash = source_content_hash(enriched, "payment_lark")
+    client_hash = source_content_hash(original, "payment_lark")
+    assert _matches_source_upload_hash(enriched, "payment_lark", client_hash)
+    assert _matches_source_upload_hash(enriched, "payment_lark", full_hash)
+    enriched["amount"] = "11"
+    assert not _matches_source_upload_hash(enriched, "payment_lark", client_hash)
+    assert not _matches_source_upload_hash(enriched, "payment_lark", full_hash)

@@ -235,7 +235,7 @@ def test_proofs_batch_check_only_inputs_and_reject_foreign_or_incomplete_guard(p
                 financial_proof = financial["A"]["proof"]
                 assert set(financial_proof["inputs"]["versions"]) == {"global", "project:A"}
                 assert "B" in financial_proof["inputs"]["scope"]["project_ids"]
-                assert financial_proof["inputs"]["rules"] == "costflow.project-financial-inputs.v2"
+                assert financial_proof["inputs"]["rules"] == "costflow.project-financial-inputs.v3"
                 assert guard.scope.comparison_write
                 versions = (await cur.execute("select scope_key,revision from business_dependency_revisions where org_id='local'"))
                 rows = await versions.fetchall()

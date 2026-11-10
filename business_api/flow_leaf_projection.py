@@ -13,7 +13,8 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from costflow.constants import (
@@ -38,6 +39,7 @@ from costflow.project_map import (
 from costflow.schema import Record, record_id_for_key, split_multi_token
 from costflow.services.contract_index import ContractIndex, _dedup_ledger_contracts
 from costflow.services.contract_matching import LedgerContract
+from costflow.services.contract_source_records import source_contract_packet_from_raw
 from costflow.services.retained_recognition import apply_retained_recognition
 from costflow.split_engine import SplitEngine, SplitRow
 
@@ -91,6 +93,9 @@ class FlowLeafProjectionRow:
     source_batch_id: str
     output_revision: int
     amount_origin: str = "legacy_unknown"
+    attribution_locked: bool = False
+    protected_fields: tuple[str, ...] = ()
+    contract_allocation: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -122,6 +127,9 @@ _PACKED_MANUAL_ROW_FIELDS = (
     "is_user_modified",
     "is_deleted",
     "leaf_overrides_json",
+    "has_manual_contract_override",
+    "contract_override_raw_json",
+    "raw_json",
 )
 PackedManualProjectionRow = tuple[Any, ...]
 
@@ -175,15 +183,24 @@ async def rebuild_flow_leaf_projection(
     cost_code_rows = await _cost_code_rows(cur)
     vendor_rows = await _vendor_authority_rows(cur)
     contract_rows = await _contract_authority_rows(cur)
+    source_bound = any("_source_contract" in _json_dict(row.get("contract_raw_json")) for row in contract_rows)
     manual_sources: list[tuple[int, dict[str, Any]]] = []
     manual_rows_by_index: dict[int, list[dict[str, Any]]] = {}
     automatic_sources: list[tuple[int, dict[str, Any]]] = []
     for index, source in enumerate(sources):
+        if source_bound:
+            from costflow.integrations.source_flow_evidence import source_currency_blocking_reason
+
+            # Evidence is checked against the untouched source, not a user's
+            # editable amount/project. Missing evidence is not a currency veto.
+            source["_source_currency_blocked"] = source_currency_blocking_reason(
+                source.get("_original_source") or source
+            )
         record = _record_from_source(source)
         persisted = manual_by_key.get(record.record_key) or manual_by_record_id.get(
             record.record_id
         )
-        if persisted and _reuse_persisted_tree(source, persisted):
+        if persisted and _reuse_persisted_tree(source, persisted, source_bound=source_bound):
             manual_sources.append((index, source))
             manual_rows_by_index[index] = persisted
         else:
@@ -268,6 +285,7 @@ async def rebuild_flow_leaf_projection(
                         automatic_manual_rows.get(index, []),
                         manual_rows,
                         deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[index]),
+                        source_bound=source_bound,
                     )
                     manual_projection_by_index[index] = annotate_manual_source_amounts(
                         manual_projection_by_index[index], source.get("amount"))
@@ -1109,7 +1127,8 @@ def _project_initialized_copy_lane(
                 manual_rows=manual_rows_by_index[source_index],
                 output_revision=output_revision,
             )
-            if _manual_tree_needs_automatic_overlay(record.record_id, manual_rows):
+            if (_manual_tree_needs_automatic_overlay(record.record_id, manual_rows)
+                    or getattr(_WORKER_ENGINE.contract_index, "source_mode", False)):
                 automatic_rows = _automatic_projection_rows(
                     source,
                     _WORKER_ENGINE.auto_split(record),
@@ -1120,6 +1139,7 @@ def _project_initialized_copy_lane(
                     automatic_rows,
                     manual_rows,
                     deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[source_index]),
+                    source_bound=bool(getattr(_WORKER_ENGINE.contract_index, "source_mode", False)),
                 )
             else:
                 completed_rows = manual_rows
@@ -1323,7 +1343,8 @@ def _project_manual_copy_chunk(
             manual_rows=manual_rows_by_index[source_index],
             output_revision=output_revision,
         )
-        if _manual_tree_needs_automatic_overlay(record.record_id, manual_rows):
+        if (_manual_tree_needs_automatic_overlay(record.record_id, manual_rows)
+                or getattr(engine.contract_index, "source_mode", False)):
             _stamp_record_vendor(record, vendor_resolver)
             automatic_rows = _automatic_projection_rows(
                 source,
@@ -1332,7 +1353,8 @@ def _project_manual_copy_chunk(
                 project_identities=project_identities,
             )
             completed_rows = _merge_manual_projection_rows(automatic_rows, manual_rows,
-                deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[source_index]))
+                deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[source_index]),
+                source_bound=bool(getattr(engine.contract_index, "source_mode", False)))
         else:
             completed_rows = manual_rows
         completed_rows = annotate_manual_source_amounts(completed_rows, source.get("amount"))
@@ -1509,7 +1531,8 @@ async def _source_rows(
           attachment_count,desc_reason,desc_details,desc_cost_code,sw_cost_code,
           payer,payee,amount,flow_split_amount,sw_split_amount,d_door_numbers,
           fg_door_numbers,desc_project_addr,sw_project_addr,split_row_type,
-          split_basis,remark,source_sheet,source_record_id
+          split_basis,remark,source_sheet,source_record_id,
+          coalesce(nullif(source.raw_json::text,''),'{}')::jsonb->'_original_form' as original_form
         from source_transactions source"""
     if source_records is not None:
         if not source_records:
@@ -1535,6 +1558,8 @@ async def _source_rows(
             (source_key, source_key),
         )
     sources = [dict(row) for row in await cur.fetchall()]
+    for source in sources:
+        source["_original_source"] = deepcopy(source)
     sources = await _apply_source_overrides(
         cur,
         sources,
@@ -1560,13 +1585,13 @@ async def _apply_source_overrides(
         return sources
     if full_scope:
         await cur.execute(
-            """select record_id,"column",value from cell_state
+            """select record_id,"column",value,is_user_modified from cell_state
             where org_id=%s and coalesce(is_deleted,0)=0""",
             (ORG_ID,),
         )
     else:
         await cur.execute(
-            """select record_id,"column",value from cell_state
+            """select record_id,"column",value,is_user_modified from cell_state
             where org_id=%s and coalesce(is_deleted,0)=0 and record_id=any(%s)""",
             (ORG_ID, record_ids),
         )
@@ -1581,10 +1606,15 @@ async def _apply_source_overrides(
         row = dict(raw)
         field = _text(row.get("column"))
         source = source_by_record_id.get(_int(row.get("record_id")))
+        if (source is not None and field in {"recognized_vendor_id", "recognized_vendor_name"}
+                and _int(row.get("is_user_modified")) == 1):
+            source.setdefault("_manual_vendor_override", {})[field] = row.get("value")
         if source is not None and field in editable_fields:
             source[field] = row.get("value")
             if field == "amount":
                 source["_amount_override_applied"] = True
+                if _int(row.get("is_user_modified")) == 1:
+                    source["_manual_source_amount"] = row.get("value")
     return sources
 
 
@@ -1597,7 +1627,6 @@ async def _manual_rows(
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[int, list[dict[str, Any]]]]:
     from .split_edit_inputs import (
         automatic_materialization,
-        projection_materialization,
         retired_automatic_alias,
     )
 
@@ -1613,7 +1642,10 @@ async def _manual_rows(
               is_user_modified,is_deleted,raw_json,leaf_overrides_json,
               exists(select 1 from cloud_contract_row_overrides assignment
                      where assignment.org_id=selected.org_id and assignment.row_id=selected.row_id
-                       and coalesce(assignment.is_deleted,0)=0) as has_manual_contract_override
+                       and coalesce(assignment.is_deleted,0)=0) as has_manual_contract_override,
+              (select assignment.raw_json from cloud_contract_row_overrides assignment
+               where assignment.org_id=selected.org_id and assignment.row_id=selected.row_id
+                 and coalesce(assignment.is_deleted,0)=0) as contract_override_raw_json
             from split_rows selected
             where selected.org_id=%s
               and (record_key=any(%s) or record_id=any(%s))
@@ -1630,10 +1662,14 @@ async def _manual_rows(
                 _text(row.get("record_key")) in record_key_scope
                 or _int(row.get("record_id")) in record_id_scope
             )
-            and (not manual_only or bool(_int(row.get("is_user_modified"))) or bool(_int(row.get("is_deleted"))))
+            and (not manual_only or bool(_int(row.get("is_user_modified")))
+                 or bool(_int(row.get("is_deleted"))) or row.get("has_manual_contract_override"))
         ]
     else:
-        manual_predicate = "and (coalesce(is_user_modified,0)=1 or coalesce(is_deleted,0)=1)" if manual_only else ""
+        manual_predicate = """and (coalesce(is_user_modified,0)=1 or coalesce(is_deleted,0)=1
+            or exists(select 1 from cloud_contract_row_overrides assignment
+                      where assignment.org_id=split_rows.org_id and assignment.row_id=split_rows.row_id
+                        and coalesce(assignment.is_deleted,0)=0))""" if manual_only else ""
         await cur.execute(
             f"""select distinct record_key,record_id
             from split_rows
@@ -1660,7 +1696,10 @@ async def _manual_rows(
               is_user_modified,is_deleted,raw_json,leaf_overrides_json,
               exists(select 1 from cloud_contract_row_overrides assignment
                      where assignment.org_id=selected.org_id and assignment.row_id=selected.row_id
-                       and coalesce(assignment.is_deleted,0)=0) as has_manual_contract_override
+                       and coalesce(assignment.is_deleted,0)=0) as has_manual_contract_override,
+              (select assignment.raw_json from cloud_contract_row_overrides assignment
+               where assignment.org_id=selected.org_id and assignment.row_id=selected.row_id
+                 and coalesce(assignment.is_deleted,0)=0) as contract_override_raw_json
             from split_rows selected
             where selected.org_id=%s
               and (record_key=any(%s) or record_id=any(%s))
@@ -1685,13 +1724,20 @@ async def _manual_rows(
     source_key_by_record_id = {
         record_id_for_key(record_key): record_key for record_key in record_keys
     }
-    # An explicit restructure needs its complete persisted topology, including
-    # unchanged materialized ancestors. Field-only edits can overlay individual
-    # leaves and let their automatic siblings be regenerated.
+    # A protected group needs its complete persisted topology. New source-item
+    # IDs may no longer match the old automatic siblings, so dropping them here
+    # would discard money before the merge can preserve the user's tree. Their
+    # automatic provenance remains intact; loading them does not make them manual.
     restructured_records = {_int(row.get("record_id")) for row in selected_rows
-                            if not projection_materialization(row) or _int(row.get("is_deleted"))}
+                            if not automatic_materialization(row)
+                            or row.get("has_manual_contract_override")
+                            or _json_dict(row.get("leaf_overrides_json")).keys() - {"__amount_origin_v1"}
+                            or _json_dict(row.get("leaf_overrides_json")).get("__amount_origin_v1") == "manual"
+                            or row.get("recognized_project_state") in {"user", "manual_override"}
+                            or row.get("recognized_cost_code_state") == "user"}
     for row in selected_rows:
-        if automatic_materialization(row) and _int(row.get("record_id")) not in restructured_records:
+        if (automatic_materialization(row) and not row.get("has_manual_contract_override")
+                and _int(row.get("record_id")) not in restructured_records):
             continue
         record_id = _int(row.get("record_id"))
         by_record_id.setdefault(record_id, []).append(row)
@@ -1706,8 +1752,22 @@ async def _manual_rows(
 def _reuse_persisted_tree(
     source: Mapping[str, Any],
     rows: list[dict[str, Any]],
+    *,
+    source_bound: bool = False,
 ) -> bool:
-    """Keep mature P1 trees, except automatic Ramp rows repaired from source."""
+    """Retain manual inputs, never historic automatic splits in source mode."""
+    if source_bound:
+        from costflow.services.contract_manual_migration import manual_allocation_protection
+
+        for row in rows:
+            protection = manual_allocation_protection(
+                {**row, "is_user_modified": bool(_int(row.get("is_user_modified")))},
+                contract_override={} if row.get("has_manual_contract_override") else None,
+            )
+            if (_int(row.get("is_deleted")) or _int(row.get("is_user_modified"))
+                    or protection.protected_fields or protection.amount_locked):
+                return True
+        return False
 
     if _text(source.get("source_key")) in FLOW_PROJECTION_REUSED_SOURCE_KEYS:
         return True
@@ -1844,7 +1904,8 @@ async def _contract_authority_rows(cur: Any) -> list[dict[str, Any]]:
         """select contract.id as contract_id,contract.contract_name,
           coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
                    contract.vendor_name) as vendor_name,
-          contract.project_id,contract.contract_amount,
+          contract.project_id,contract.contract_amount,contract.vendor_id,
+          contract.raw_json as contract_raw_json,
           contract.signed_date,contract.contracting_method,contract.award_status,
           line.id as line_id,line.project_id as line_project_id,
           line.scope_cost_code,line.split_amount,
@@ -1902,6 +1963,10 @@ def _contract_index_from_rows(
         if _text(row.get("project_id"))
     }
     contracts: dict[tuple[str, str], LedgerContract] = {}
+    physical_lines = {}
+    for row in rows:
+        if _text(row.get("line_id")):
+            physical_lines.setdefault(_text(row.get("contract_id")), []).append(dict(row))
     for row in rows:
         contract_id = _text(row.get("contract_id"))
         project_id = (
@@ -1924,6 +1989,10 @@ def _contract_index_from_rows(
                 contract_method=_text(row.get("contracting_method")),
                 award_status=_text(row.get("award_status")),
                 lines=[],
+                project_id=project_id,
+                vendor_id=_text(row.get("vendor_id")),
+                source_packet=source_contract_packet_from_raw(row.get("contract_raw_json")),
+                physical_lines=physical_lines.get(contract_id, []),
             )
             contracts[key] = contract
         if _text(row.get("line_id")):
@@ -1992,15 +2061,18 @@ def _projection_engine_from_rows(
     project_index, _project_identities = _project_recognition_authority_from_rows(project_rows)
     cost_code_index = _cost_code_index_from_rows(cost_code_rows)
     vendor_resolver = _vendor_resolver_from_rows(vendor_rows)
-    engine = SplitEngine(project_index, cost_code_index)
-    engine.set_contract_index(
-        _contract_index_from_rows(
-            rows=contract_rows,
-            project_rows=project_rows,
-            cost_code_index=cost_code_index,
-            vendor_resolver=vendor_resolver,
-        )
+    contract_index = _contract_index_from_rows(
+        rows=contract_rows,
+        project_rows=project_rows,
+        cost_code_index=cost_code_index,
+        vendor_resolver=vendor_resolver,
     )
+    if contract_index.source_mode:
+        # Source packets carry real project UIDs. The legacy name-compatibility
+        # index uses synthetic ids and cannot be used for exact attribution.
+        project_index = ProjectIndex([_project_from_row(row) for row in project_rows])
+    engine = SplitEngine(project_index, cost_code_index)
+    engine.set_contract_index(contract_index)
     return engine, vendor_resolver
 
 
@@ -2048,19 +2120,33 @@ def _record_from_source(source: dict[str, Any]) -> Record:
     raw_json = _json_dict(source.get("raw_json"))
     for key, value in raw_json.items():
         normalized.setdefault(str(key), "" if value is None else str(value))
-    return Record(
+    record = Record(
         record_id=record_id,
         excel_row=_int(source.get("source_row")),
         raw=dict(normalized),
         effective=dict(normalized),
         record_key=record_key,
     )
+    record.derived["original_source"] = deepcopy(source.get("_original_source", source))
+    if "_manual_source_amount" in source:
+        record.derived["source_amount_is_manual"] = True
+        record.derived["source_amount_manual_value"] = source["_manual_source_amount"]
+    if source.get("_manual_vendor_override"):
+        record.derived.update({key: _text(value) for key, value in source["_manual_vendor_override"].items()})
+        record.derived.setdefault("recognized_vendor_id", "")
+        record.derived.setdefault("recognized_vendor_name", "")
+        record.derived["recognized_vendor_state"] = "user"
+    return record
 
 
 def _stamp_record_vendor(record: Record, resolver: VendorResolver) -> None:
+    from costflow.integrations.source_flow_evidence import source_supplier_name
     from costflow.project_map import _name_text
 
-    raw_payee = _name_text(record.get("payee"))
+    if (record.derived or {}).get("recognized_vendor_state") == "user":
+        return
+    original = (record.derived or {}).get("original_source") or record.raw
+    raw_payee = _name_text(source_supplier_name(original))
     resolution = resolver.resolve(raw_payee)
     if resolution.state not in {"confirmed", "suggested"} or not resolution.vendor_id:
         return
@@ -2103,11 +2189,12 @@ def _automatic_projection_rows(
             recognized_cost_code_desc=row.recognized_cost_code_desc,
             split_amount=float(row.split_amount),
             split_basis=_text(row.split_basis),
-            warning_flags=tuple(_text(value) for value in row.warning_flags if _text(value)),
+            warning_flags=_source_currency_warnings(source, row.warning_flags),
             is_user_modified=False,
             amount_origin="auto",
             source_batch_id=_text(source.get("source_batch_id")),
             output_revision=output_revision,
+            contract_allocation=deepcopy(getattr(row, "contract_allocation", {}) or {}),
         )
         for row in split_rows
     ]
@@ -2182,10 +2269,19 @@ def _manual_projection_rows(
     manual_rows: list[dict[str, Any]] | tuple[PackedManualProjectionRow, ...],
     output_revision: int,
 ) -> list[FlowLeafProjectionRow]:
+    from costflow.services.contract_manual_migration import manual_allocation_protection
+    from costflow.services.contract_override_state import contract_restore_warning_flags
+
     from .manual_source_amounts import amount_origin
 
     retained_rows = [_unpack_manual_projection_row(packed) for packed in manual_rows]
     unpacked_rows = [row for row in retained_rows if not _int(row.get("is_deleted"))]
+    protections = {
+        _text(row.get("row_id")): manual_allocation_protection(
+            row, contract_override={} if row.get("has_manual_contract_override") else None
+        )
+        for row in unpacked_rows
+    }
     # Deleting the last child leaves an empty group, not a resurrected expense.
     # Tombstones retain the parent relationship needed to preserve that meaning.
     parent_ids = {
@@ -2214,11 +2310,15 @@ def _manual_projection_rows(
             recognized_cost_code_desc=_text(row.get("recognized_cost_code_desc")),
             split_amount=_float(row.get("split_amount")),
             split_basis=_text(row.get("split_basis")),
-            warning_flags=_warning_flags(row.get("warning_flags")),
+            warning_flags=_source_currency_warnings(source, contract_restore_warning_flags(
+                _warning_flags(row.get("warning_flags")), row.get("contract_override_raw_json"))),
             is_user_modified=bool(_int(row.get("is_user_modified"))),
             amount_origin=amount_origin(row),
+            attribution_locked=protections[_text(row.get("row_id"))].attribution_locked,
+            protected_fields=tuple(sorted(protections[_text(row.get("row_id"))].protected_fields)),
             source_batch_id=_text(source.get("source_batch_id")),
             output_revision=output_revision,
+            contract_allocation=deepcopy(_json_dict(row.get("raw_json")).get("contract_allocation") or {}),
         )
         for row in sorted(
             unpacked_rows,
@@ -2259,7 +2359,8 @@ def annotate_manual_source_amounts(rows, source_amount):
                 for row in rows]
 
     leaves = [row for row in rows if row.is_leaf]
-    protected = any(row.is_user_modified and row.amount_origin != "auto" for row in leaves)
+    protected = any(row.attribution_locked or row.recognized_cost_code_state == "user"
+                    or row.is_user_modified and row.amount_origin != "auto" for row in leaves)
     difference = split_difference(source_amount, [row.split_amount for row in leaves]) if protected else None
     result = []
     for row in rows:
@@ -2278,17 +2379,29 @@ def annotate_manual_source_amounts(rows, source_amount):
 def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProjectionRow) -> FlowLeafProjectionRow:
     from .manual_source_amounts import effective_amount
 
+    attribution_locked = manual.attribution_locked or manual.recognized_cost_code_state == "user"
     # A note/project edit does not own the amount. Preserve topology and each
     # explicitly manual field, without freezing unrelated automatic values.
     project_is_manual = manual.recognized_project_state in {
         "user",
         "manual_override",
-    }
-    cost_code_is_manual = manual.recognized_cost_code_state == "user"
+    } or "recognized_project_id" in manual.protected_fields
+    cost_code_is_manual = (manual.recognized_cost_code_state == "user"
+                           or attribution_locked
+                           or "recognized_cost_code" in manual.protected_fields)
+    amount = (manual.split_amount if attribution_locked else
+        effective_amount(automatic.split_amount, manual.split_amount, manual.amount_origin)
+        if manual.is_user_modified else automatic.split_amount)
+    allocation = deepcopy(manual.contract_allocation if attribution_locked else automatic.contract_allocation)
+    if allocation:
+        from costflow.services.contract_source_allocation import money_minor
+
+        # The manual amount is independent authority. Keep source identity and
+        # chosen contract evidence, but do not publish an obsolete leaf amount.
+        allocation["amount_minor"] = money_minor(amount)
     return replace(
         manual,
-        split_amount=effective_amount(automatic.split_amount, manual.split_amount, manual.amount_origin)
-            if manual.is_user_modified else automatic.split_amount,
+        split_amount=amount,
         recognized_project_id=(
             manual.recognized_project_id
             if project_is_manual
@@ -2319,6 +2432,7 @@ def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProject
             if cost_code_is_manual
             else automatic.recognized_cost_code_desc
         ),
+        contract_allocation=allocation,
     )
 
 
@@ -2327,6 +2441,7 @@ def _merge_manual_projection_rows(
     manual_rows: list[FlowLeafProjectionRow],
     *,
     deleted_row_ids: set[str] | frozenset[str] = frozenset(),
+    source_bound: bool = False,
 ) -> list[FlowLeafProjectionRow]:
     """Overlay manual edits while refreshing matching automatic recognition fields.
 
@@ -2357,15 +2472,48 @@ def _merge_manual_projection_rows(
     if any(row.level not in {0, 1, 2, 3} for row in manual_rows):
         return manual_rows
     automatic_by_id = {row.row_id: row for row in automatic_rows}
-    if manual_ids.issubset(automatic_ids):
+    source_bound = source_bound or any(row.contract_allocation for row in automatic_rows)
+    preserve_source_tree = source_bound and (
+        not manual_ids.issubset(automatic_ids) or bool(deleted_row_ids)
+        or any(row.row_id in automatic_by_id and
+               (row.is_leaf, row.parent_row_id) !=
+               (automatic_by_id[row.row_id].is_leaf, automatic_by_id[row.row_id].parent_row_id)
+               for row in manual_rows))
+    if manual_ids.issubset(automatic_ids) and not preserve_source_tree:
         merged = dict(automatic_by_id)
     else:
         merged = {row.row_id: row for row in manual_rows}
+    # Identity-free recognition is safe only when every authoritative source
+    # leaf proves the same result. Never infer an item match from amount, order,
+    # or display text, and never carry a new allocation identity onto an old row.
+    consensus = {}
+    if preserve_source_tree:
+        leaves = [row for row in automatic_rows if row.is_leaf and row.contract_allocation]
+        if leaves and len(leaves) == sum(row.is_leaf for row in automatic_rows):
+            for fields in (("recognized_project_id", "recognized_project_state", "recognized_project_name"),
+                           ("recognized_cost_code", "recognized_cost_code_state", "recognized_cost_code_desc")):
+                values = {tuple(getattr(row, key) for key in fields) for row in leaves}
+                if len(values) == 1:
+                    consensus.update(zip(fields, next(iter(values)), strict=True))
     for manual in manual_rows:
         automatic = automatic_by_id.get(manual.row_id)
-        if automatic is None:
-            continue
-        merged[manual.row_id] = _merge_manual_leaf(automatic, manual)
+        if preserve_source_tree:
+            # Even a reused root ID can now represent a different source item.
+            # Retain every amount and relationship until mapping is explicit.
+            item_id = manual.contract_allocation.get("source_item_id")
+            if (automatic is not None and item_id and
+                    item_id == automatic.contract_allocation.get("source_item_id")
+                    and (manual.is_leaf, manual.parent_row_id) == (automatic.is_leaf, automatic.parent_row_id)):
+                automatic = replace(automatic, split_amount=manual.split_amount,
+                                    contract_allocation=deepcopy(manual.contract_allocation))
+            else:
+                automatic = replace(manual, **consensus) if manual.is_leaf else manual
+        if automatic is not None:
+            merged[manual.row_id] = _merge_manual_leaf(automatic, manual)
+    if preserve_source_tree:
+        merged = {key: replace(row, warning_flags=tuple(dict.fromkeys(
+            (*row.warning_flags, "manual_source_item_mapping_required"))))
+            for key, row in merged.items()}
     # Leaf membership belongs to the final tree. A retained parent can look
     # like a leaf in the partial manual input before automatic children return.
     # Preserve its identity/amount while preventing it from contributing again.
@@ -2394,8 +2542,8 @@ async def _insert_leaf_rows(
           recognized_project_name,recognized_cost_code,recognized_cost_code_state,
           recognized_cost_code_desc,split_amount,split_basis,warning_flags,
           is_user_modified,source_batch_id,
-          output_revision
-        ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s)""",
+          contract_allocation,output_revision
+        ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s::jsonb,%s)""",
         [_leaf_values(row) for row in rows],
     )
 
@@ -2421,7 +2569,7 @@ async def _copy_leaf_rows(
           recognized_project_name,recognized_cost_code,recognized_cost_code_state,
           recognized_cost_code_desc,split_amount,split_basis,warning_flags,
           is_user_modified,source_batch_id,
-          output_revision
+          contract_allocation,output_revision
         ) from stdin"""
     ) as copy:
         buffer = bytearray()
@@ -2509,8 +2657,18 @@ def _leaf_values(row: FlowLeafProjectionRow) -> tuple[Any, ...]:
         json.dumps(list(row.warning_flags), ensure_ascii=False, separators=(",", ":")),
         row.is_user_modified,
         row.source_batch_id,
+        json.dumps(row.contract_allocation, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
         row.output_revision,
     )
+
+
+def _source_currency_warnings(source: Mapping[str, Any], flags) -> tuple[str, ...]:
+    values = tuple(_text(flag) for flag in flags if _text(flag))
+    if "_source_currency_blocked" not in source:
+        return values
+    reason = _text(source["_source_currency_blocked"])
+    values = tuple(flag for flag in values if flag != "source_currency_unsupported_or_ambiguous")
+    return tuple(dict.fromkeys((*values, reason))) if reason else values
 
 
 def _warning_flags(value: Any) -> tuple[str, ...]:

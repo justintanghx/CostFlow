@@ -30,6 +30,7 @@ from .analysis_projections import (
     exact_metrics_widget_payload,
     read_analysis_projection,
 )
+from .canonical_cost_facts import effective_contract_ids_sql
 from .currency import BASE_CURRENCY
 from .financial_authority import p1_effective_in_dynamic_sql
 from .financial_consistency import build_financial_contract
@@ -2513,8 +2514,9 @@ class PostgresReadModelProvider:
                        {split_amount_sql} as split_amount,
                         coalesce(nullif(manual.split_basis, ''), leaf.split_basis,
                                  source.split_basis, '') as split_basis,
-                       coalesce(manual.warning_flags, leaf.warning_flags::text, '[]') as warning_flags,
+                       coalesce(leaf.warning_flags::text, manual.warning_flags, '[]') as warning_flags,
                        leaf.is_user_modified, leaf.source_batch_id, leaf.output_revision,
+                       leaf.contract_allocation,
                        coalesce(manual.revision, leaf.output_revision, 0) as row_revision,
                        {_flow_effective_in_dynamic_value_sql()} as include_in_dynamic,
                        coalesce(cell.value, '') as _source_include_in_dynamic,
@@ -2522,8 +2524,8 @@ class PostgresReadModelProvider:
                        {leaf_override_sql("remark", "coalesce(remark_override.value, source.remark, '')")} as remark,
                        coalesce(remark_override.revision, 0)
                          as remark_state_revision,
-                       coalesce(override.contract_ids_json,
-                                attribution.contract_ids_json, '[]') as contract_ids_json,
+                       {effective_contract_ids_sql()} as contract_ids_json,
+                       coalesce(attribution.allocations_json, '[]') as contract_allocations_json,
                        (
                          select coalesce(jsonb_agg(jsonb_build_object(
                            'id', selected.contract_id,
@@ -2534,10 +2536,8 @@ class PostgresReadModelProvider:
                            'contract_method', contract.contracting_method,
                            'total_amount', contract.contract_amount
                          ) order by selected.position), '[]'::jsonb)
-                         from jsonb_array_elements_text(coalesce(
-                           nullif(override.contract_ids_json, ''),
-                           nullif(attribution.contract_ids_json, ''), '[]'
-                         )::jsonb) with ordinality selected(contract_id, position)
+                         from jsonb_array_elements_text(({effective_contract_ids_sql()})::jsonb)
+                           with ordinality selected(contract_id, position)
                          left join cloud_contract_ledger contract
                            on contract.org_id=leaf.org_id and contract.id=selected.contract_id
                           and coalesce(contract.is_deleted,0)=0{contract_scope_sql}
@@ -4804,6 +4804,8 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "cell_state_revision": _int(row.get("cell_state_revision")),
         "remark_state_revision": _int(row.get("remark_state_revision")),
         "contract_ids": _json_value(row.get("contract_ids_json")),
+        "contract_allocation": _json_value(row.get("contract_allocation")) or {},
+        "contract_allocations": _json_value(row.get("contract_allocations_json")) or [],
         "attributed_contract_entries": [
             {"id": entry["id"], "resolved": False} if not entry.get("resolved") else {
                 "id": entry["id"], "resolved": True,
@@ -5333,10 +5335,7 @@ def _flow_query_cell_sql(
     recognized_project_name_sql: str = "leaf.recognized_project_name",
 ) -> str:
     if key == "attributed_contract":
-        raw = (
-            "coalesce(nullif(override.contract_ids_json, ''), "
-            "nullif(attribution.contract_ids_json, ''), '[]')"
-        )
+        raw = effective_contract_ids_sql()
         return (
             "coalesce((select string_agg(value, ' | ' order by ordinal) "
             f"from jsonb_array_elements_text(({raw})::jsonb) "

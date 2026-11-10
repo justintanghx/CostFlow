@@ -11,7 +11,7 @@ import json
 from dataclasses import dataclass
 from decimal import Decimal
 
-from .canonical_cost_facts import canonical_flow_cost_facts_cte
+from .canonical_cost_facts import canonical_flow_cost_facts_cte, effective_contract_ids_sql
 from .change_events import canonical_content_hash
 
 
@@ -164,7 +164,7 @@ async def publish_resolved_financial_leaf_outputs(cur, *, org_id, source_key, so
             when nullif(btrim(coalesce(nullif(fact.leaf_vendor_name,''),resolution.raw_payee)), '') is not null
               then 'unmatched:'||btrim(coalesce(nullif(fact.leaf_vendor_name,''),resolution.raw_payee))
             else 'empty:' end as supplier_group,
-          coalesce(override.contract_ids_json,attribution.contract_ids_json,'[]') as contract_ids_json
+          {effective_contract_ids_sql()} as contract_ids_json
         from canonical_flow_cost_facts fact
         join business_vendor_resolution_rows resolution on resolution.org_id=fact.org_id
           and resolution.source_key=fact.source_key and resolution.record_key=fact.record_key

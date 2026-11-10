@@ -29,6 +29,7 @@ from costflow.services.cloud_dropdown_candidates import (
     parse_candidate_source,
     source_key_for_field,
 )
+from costflow.services.contract_override_state import contract_restore_reason
 from costflow.services.download_selection import (
     DOWNLOAD_CHECK_KEY,
     DownloadSelection,
@@ -1299,7 +1300,13 @@ class GridModel(QAbstractTableModel):
             display_label = getattr(source, "display_label", None)
             if callable(display_label):
                 new_display = display_label(new)
-        if old == new and not ((r.row_id, c.key) in self._pending_retry_cells and old_display != new_display):
+        # An explicit choice/clear resolves pending restore even when its
+        # effective contract token is unchanged (commonly an empty token).
+        pending_contract_choice = (
+            c.key == "attributed_contract"
+            and contract_restore_reason(r.raw_cells.get("warning_flags")) is not None
+        )
+        if old == new and not pending_contract_choice and not ((r.row_id, c.key) in self._pending_retry_cells and old_display != new_display):
             return True
         r.cells[c.key] = new_display
         r.semantic_edit_values[c.key] = new
@@ -1897,6 +1904,12 @@ class GridDelegate(QStyledItemDelegate):
             ed._grid_choices = typed_choices
             ed._grid_choice_mode = bool(typed_choices) or cloud_contract is not None
             _apply_dropdown_candidate_state(ed, candidate_state, candidate_message)
+            if (col.key == "attributed_contract"
+                    and contract_restore_reason(row.raw_cells.get("warning_flags")) is not None):
+                # Opening a pending dropdown and leaving it is not confirmation.
+                # The single-choice signal covers item click, Enter and clear.
+                ed._grid_pending_restore_choice = False
+                ed.list_item_clicked.connect(lambda: setattr(ed, "_grid_pending_restore_choice", True))
             # 点击列表项 → 立即提交(WPS 式: 选中即完成)
             ed.list_item_clicked.connect(lambda: self.commitData.emit(ed))
             return ed
@@ -1942,6 +1955,11 @@ class GridDelegate(QStyledItemDelegate):
             model.setData(index, editor.selected_text(), Qt.ItemDataRole.EditRole)
             return
         if isinstance(editor, (FilterDropdownEditor, MultiFilterDropdownEditor)):
+            if hasattr(editor, "_grid_pending_restore_choice"):
+                if not editor._grid_pending_restore_choice:
+                    return
+                # Consume the intent so a later focus-loss commit cannot repeat it.
+                editor._grid_pending_restore_choice = False
             text = editor.currentText()
             choices = getattr(editor, "_grid_choices", {})
             if text in choices:

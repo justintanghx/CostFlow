@@ -132,8 +132,10 @@ def _copy_db_readonly(src_path: str) -> Optional[str]:
 
 
 def _build_contracts_by_row(db, records, engine, project_resolver) -> dict:
-    from ..db import ContractLedgerDAO, ContractRowOverrideDAO
-    from .contract_matching import LeafKey, LedgerContract, match_contracts
+    from ..cost_code import load_cost_codes_from_db
+    from ..db import ContractRowOverrideDAO
+    from .contract_index import load_ledger_contracts
+    from .contract_matching import LeafKey, match_contracts
 
     rec_by_id = {r.record_id: r for r in records}
 
@@ -162,6 +164,8 @@ def _build_contracts_by_row(db, records, engine, project_resolver) -> dict:
             if rec is not None
             else ""
         )
+        if "source_currency_unsupported_or_ambiguous" in (getattr(sr, "warning_flags", None) or []):
+            continue
         leaves.append(
             LeafKey(
                 row_id=sr.row_id,
@@ -170,29 +174,16 @@ def _build_contracts_by_row(db, records, engine, project_resolver) -> dict:
                 vendor=vendor,
                 amount=float(getattr(sr, "split_amount", 0.0) or 0.0),
                 detail=detail,
+                project_id=sr.recognized_project_id,
+                vendor_id=str(derived.get("recognized_vendor_id") or "") if derived.get("recognized_vendor_state") == "user" else str((sr.contract_allocation or {}).get("supplier_key") or (derived.get("recognized_vendor_id") if derived.get("recognized_vendor_state") == "confirmed" else "") or ""),
+                        vendor_is_manual=derived.get("recognized_vendor_state") == "user",
+                contract_allocation=dict(sr.contract_allocation),
             )
         )
-    contracts: list = []
-    for c, lines in ContractLedgerDAO(db).list_with_lines(ORG_ID):
-        contracts.append(
-            LedgerContract(
-                contract_id=str(c["id"]),
-                name=str(c["contract_name"] or ""),
-                vendor=str(c["vendor_name"] or ""),
-                project=_canon_project(c["project_id"]),
-                amount=float(c["contract_amount"] or 0.0),
-                signed_date=str(c["signed_date"] or ""),
-                contract_method=str(
-                    (c["contracting_method"] if "contracting_method" in c.keys() else "") or ""
-                ),
-                lines=[
-                    (str(ln["scope_cost_code"] or ""), float(ln["split_amount"] or 0.0))
-                    for ln in lines
-                ],
-            )
-        )
+    contracts = load_ledger_contracts(db, ORG_ID, _canon_project)
     overrides = ContractRowOverrideDAO(db).all_overrides(ORG_ID)
-    result = match_contracts(leaves, contracts, overrides)
+    result = match_contracts(leaves, contracts, overrides,
+        cost_code_dictionary=frozenset(load_cost_codes_from_db(db, ORG_ID).by_code))
     return dict(result.contracts_by_row)
 
 

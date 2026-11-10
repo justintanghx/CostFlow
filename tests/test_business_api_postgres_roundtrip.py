@@ -64,6 +64,20 @@ def _fixture_projection_migrations(migrations, migration_ceiling):
                                   sha256=hashlib.sha256(sql.encode("utf-8")).hexdigest(), sql=sql)]
         if recovery[0] not in selected:
             selected.append(recovery[0])
+    # Current transport includes source-bound allocation evidence. Its additive
+    # columns do not adopt the unrelated output migrations above a legacy ceiling.
+    evidence = [migration for migration in migrations if migration.version == "091"]
+    if len(evidence) > 1:
+        raise ValueError("fixture requires exactly one source evidence migration 091")
+    if not evidence:
+        from scripts.phase9_shadow_gate import Migration
+
+        path = Path(__file__).resolve().parents[1] / "business_api/sql/091_source_contract_allocations.sql"
+        sql = path.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        evidence = [Migration(version="091", filename=path.name,
+                              sha256=hashlib.sha256(sql.encode("utf-8")).hexdigest(), sql=sql)]
+    if evidence[0] not in selected:
+        selected.append(evidence[0])
     return tuple(sorted(selected, key=lambda migration: migration.version))
 
 
@@ -433,7 +447,7 @@ def postgres_dsn(request):
     production_occ = migration_ceiling in {"production_occ", "060_production_occ", "086_production_occ"}
     if production_occ:
         migration_ceiling = "077" if migration_ceiling == "production_occ" else migration_ceiling.split("_", 1)[0]
-    assert migration_ceiling in {"055", "056", "057", "058", "059", "060", "061", "062", "063", "064", "065", "066", "067", "068", "069", "070", "071", "072", "073", "074", "075", "076", "077", "078", "079", "080", "081", "082", "083", "084", "085", "086"}
+    assert migration_ceiling in {"055", "056", "057", "058", "059", "060", "061", "062", "063", "064", "065", "066", "067", "068", "069", "070", "071", "072", "073", "074", "075", "076", "077", "078", "079", "080", "081", "082", "083", "084", "085", "086", "091", "092", "093"}
     base_dsn = os.environ.get(_RUNTIME_DSN_ENV)
     if not base_dsn:
         pytest.skip(f"{_RUNTIME_DSN_ENV} is required for real PostgreSQL acceptance")
@@ -505,6 +519,7 @@ def postgres_dsn(request):
                     adu_exterior_wall_area numeric, adu_roof_area numeric, show_in_cost_summary text,
                     created_at timestamptz, updated_at timestamptz, revision integer not null default 0,
                     is_deleted integer not null default 0, deleted_at timestamptz,
+                    raw_json text, content_hash text,
                     primary key(org_id, project_id)
                 );
                 create table cloud_worker_master(
@@ -623,6 +638,7 @@ def postgres_dsn(request):
                     org_id text not null, row_id text not null, contract_ids_json text,
                     created_at text, updated_at text, revision integer not null default 1,
                     is_deleted integer not null default 0, deleted_at text, raw_json text,
+                    content_hash text,
                     primary key(org_id,row_id)
                 );
                 create table cell_state(
@@ -661,6 +677,9 @@ def postgres_dsn(request):
                     assert match is not None, f"missing retained schema definition: {table}"
                     conn.execute(match.group().replace("public.", f'"{schema}".'))
             conn.execute(
+                _schema_scoped_sql("business_api/sql/008_phase9_import_compat_columns.sql", schema)
+            )
+            conn.execute(
                 _schema_scoped_sql("business_api/sql/009_phase9_business_role_rls.sql", schema)
             )
             conn.execute(
@@ -681,6 +700,12 @@ def postgres_dsn(request):
                 # otherwise a public policy can suppress the required RLS rule.
                 scoped_sql = scoped_sql.replace("schemaname='public'", f"schemaname='{schema}'")
                 conn.execute(scoped_sql)
+            # The retained sync schema has this nullable recovery/readback field.
+            # Migration 008 predates creation of split_rows in isolated fixtures.
+            conn.execute("alter table split_rows add column if not exists content_hash text")
+            if migration_ceiling >= "092":
+                conn.execute((Path(__file__).parent / "fixtures" /
+                              "source_contract_rebuild_production_inputs.sql").read_text(encoding="utf-8"))
             assert conn.execute("select exists(select 1 from pg_policies where schemaname=%s "
                                 "and tablename='business_contract_attribution_rows' "
                                 "and policyname='costflow_business_contract_attribution')", (schema,)).fetchone()[0]

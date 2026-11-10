@@ -60,6 +60,10 @@ class LeafKey:
     vendor: str = ""  # 识别供应商名称
     amount: float = 0.0  # split_amount
     detail: str = ""  # 流程详情文本(多候选兜底)
+    project_id: str = ""
+    vendor_id: str = ""
+    contract_allocation: dict | None = None
+    vendor_is_manual: bool = False
 
 
 @dataclass
@@ -75,6 +79,11 @@ class LedgerContract:
     contract_method: str = ""  # contracting_method 承包方式(Task#45 owner: 科目视角合同范围列显示)
     award_status: str = ""  # 投标状态(owner 2026-06-20 承诺口径: 仅「已中标」计已发生)
     lines: List[Tuple[str, float]] = field(default_factory=list)  # (裸 scope_cost_code, split_amount)
+
+    project_id: str = ""
+    vendor_id: str = ""
+    source_packet: dict | None = None
+    physical_lines: list[dict] | None = None
 
     def codes(self) -> Set[str]:
         return {str(c).strip() for c, _ in self.lines if str(c).strip()}
@@ -97,6 +106,7 @@ class ContractMatchResult:
     # 同 key 下的**完整合同 dict 列表**(_contract_dict 形状), 供 presenter Branch B 走与 Branch A 同款
     # formatter。一个 contract_id 在同一 (proj, code) 只入一次。
     dicts_by_project_code: Dict[Tuple[str, str], List[dict]] = field(default_factory=dict)
+    allocations_by_row: dict[str, tuple] = field(default_factory=dict)
 
 
 def _contract_dict(c: LedgerContract, code: str = "", amount_override=None) -> dict:
@@ -155,7 +165,10 @@ def match_contracts(
     leaves: Sequence[LeafKey],
     contracts: Sequence[LedgerContract],
     overrides: Optional[Dict[str, List[str]]] = None,
+    *, cost_code_dictionary=None,
 ) -> ContractMatchResult:
+    if any(c.source_packet is not None for c in contracts):
+        return _match_source_contracts(leaves, contracts, overrides or {}, cost_code_dictionary)
     overrides = overrides or {}
     # 索引按 (合同号, 归一项目): 一个合同跨多项目时 load_ledger_contracts 拆成多份(同 contract_id 不同
     # project), 用元组键不撞(否则 by_id/codes_by_id 只剩最后一个项目, 别项目流程静默错配)。单项目合同
@@ -293,3 +306,179 @@ def match_contracts(
         names_by_project_code=dict(names_by_project_code),
         dicts_by_project_code=dict(dicts_by_project_code),
     )
+
+
+def assess_ledger_source_contract(contract, dictionary):
+    """Source eligibility plus current physical ledger agreement, fail closed."""
+    from dataclasses import replace
+
+    from .contract_source_records import assess_source_contract_packet, cost_eligible_contract_rows
+    assessment = assess_source_contract_packet(contract.source_packet,
+        contract_id=contract.contract_id, dictionary=frozenset(dictionary))
+    if not assessment.eligible:
+        return assessment
+    lines = contract.physical_lines
+    expected = {d.line_id for d in assessment.contract.details}
+    valid = (isinstance(lines, list) and bool(lines) and all(isinstance(line, dict) for line in lines)
+             and (not contract.project_id or contract.project_id in assessment.contract.projects))
+    if valid:
+        expected_header_project = assessment.contract.projects[0] if len(assessment.contract.projects) == 1 else ""
+        valid = all(str(line.get("contract_project_id", line.get("project_id", contract.project_id)) or "")
+                    == expected_header_project for line in lines)
+    if valid:
+        rows = [{**line, "contract_id": contract.contract_id,
+            "contract_project_id": line.get("contract_project_id", line.get("project_id", contract.project_id)),
+            "contract_amount": contract.amount,
+            "vendor_id": contract.vendor_id,
+            "contract_raw_json": {"_source_contract": contract.source_packet}} for line in lines]
+        valid = ({str(r.get("line_id") or "") for r in rows} == expected
+                 and len(rows) == len(expected)
+                 and len(cost_eligible_contract_rows(rows, frozenset(dictionary))) == len(rows))
+    if not valid:
+        return replace(assessment, reasons=assessment.reasons + ("source_contract_physical_ledger_mismatch",))
+    return assessment
+
+
+def _match_source_contracts(leaves, contracts, overrides, dictionary):
+    from .contract_source_allocation import (
+        FlowAllocation,
+        FlowDetail,
+        allocate_source_detail,
+        money_minor,
+    )
+    def decode(value):
+        if not isinstance(value, dict):
+            raise ValueError("allocation_invalid")
+        allocation = FlowAllocation(**{key: item for key, item in value.items() if key not in {
+            "supplier_key", "amount_origin", "observed_source_total_minor",
+            "effective_source_total_minor", "manual_source_delta_minor"}})
+        if (type(allocation.amount_minor) is not int
+                or not isinstance(allocation.contract_id, str)
+                or not isinstance(allocation.source_item_id, str) or not allocation.source_item_id
+                or not isinstance(allocation.contract_line_ids, (list, tuple))
+                or any(not isinstance(line_id, str) for line_id in allocation.contract_line_ids)):
+            raise ValueError("allocation_invalid")
+        return allocation
+    result = ContractMatchResult({}, {}, {}, {}, set())
+    if dictionary is None:
+        result.ambiguous_row_ids.update(leaf.row_id for leaf in leaves)
+        return result
+    assessed = {}
+    by_id = {}
+    for contract in contracts:
+        if contract.source_packet is None:
+            continue
+        item = assess_ledger_source_contract(contract, dictionary)
+        if contract.contract_id in assessed and assessed[contract.contract_id] != item:
+            raise ValueError("source_contract_duplicate_conflict")
+        assessed[contract.contract_id] = item
+        by_id[contract.contract_id] = contract
+    for item in assessed.values():
+        if not item.eligible:
+            continue
+        for line in item.contract.details:
+            key = (line.project_id, line.code)
+            amount = line.amount_minor / 100
+            result.incurred_by_code[line.code] = result.incurred_by_code.get(line.code, 0) + amount
+            result.incurred_by_project_code[key] = result.incurred_by_project_code.get(key, 0) + amount
+            contract = by_id[item.contract.contract_id]
+            names = result.contract_names_by_code.setdefault(line.code, [])
+            project_names = result.names_by_project_code.setdefault(key, [])
+            if contract.name and contract.name not in names:
+                names.append(contract.name)
+            if contract.name and contract.name not in project_names:
+                project_names.append(contract.name)
+            metadata = result.dicts_by_project_code.setdefault(key, [])
+            if not any(row["contract_id"] == contract.contract_id for row in metadata):
+                total = sum(detail.amount_minor for detail in item.contract.details
+                            if detail.project_id == line.project_id and detail.code == line.code) / 100
+                metadata.append(_contract_dict(contract, line.code, amount_override=total))
+    for leaf in leaves:
+        if leaf.row_id in overrides:
+            chosen = overrides[leaf.row_id]
+            if not isinstance(chosen, (list, tuple)) or any(not isinstance(cid, str) or not cid for cid in chosen):
+                result.ambiguous_row_ids.add(leaf.row_id)
+                continue
+            chosen = tuple(dict.fromkeys(chosen))
+            if not chosen:
+                allocations = (FlowAllocation(leaf.row_id, leaf.project_id, leaf.code,
+                    money_minor(leaf.amount), basis="manual_contract_cleared"),)
+            else:
+                lines_by_contract = {}
+                for cid in chosen:
+                    item = assessed.get(cid)
+                    lines_by_contract[cid] = tuple(line.line_id for line in item.contract.details
+                        if line.project_id == leaf.project_id and line.code == leaf.code) if item and item.eligible else ()
+                if any(not ids for ids in lines_by_contract.values()):
+                    result.ambiguous_row_ids.add(leaf.row_id)
+                    continue
+                if len(chosen) == 1:
+                    cid = chosen[0]
+                    allocations = (FlowAllocation(leaf.row_id, leaf.project_id, leaf.code,
+                        money_minor(leaf.amount), cid, lines_by_contract[cid], "manual_contract_selection"),)
+                else:
+                    # More than one manual choice needs observed persisted amounts.
+                    # Never infer equal shares from a list of contract IDs.
+                    saved = (leaf.contract_allocation or {}).get("allocations")
+                    try:
+                        allocations = tuple(decode(value) for value in saved) if isinstance(saved, list) else ()
+                    except (TypeError, ValueError, AttributeError):
+                        allocations = ()
+                    if (not allocations or any(type(a.amount_minor) is not int or not a.source_item_id
+                            or not isinstance(a.contract_line_ids, (list, tuple)) or a.assumed_average for a in allocations)
+                            or {a.contract_id for a in allocations} != set(chosen)
+                            or sum(a.amount_minor for a in allocations) != money_minor(leaf.amount)
+                            or any(a.project_id != leaf.project_id or a.code != leaf.code
+                                or not a.contract_line_ids or not set(a.contract_line_ids) <= set(lines_by_contract[a.contract_id])
+                                for a in allocations)):
+                        result.ambiguous_row_ids.add(leaf.row_id)
+                        continue
+        elif leaf.contract_allocation:
+            try:
+                metadata = dict(leaf.contract_allocation)
+                supplier_key = metadata.pop("supplier_key", "")
+                effective_supplier = leaf.vendor_id if leaf.vendor_is_manual else (leaf.vendor_id or supplier_key)
+                allocation = decode(metadata)
+            except (TypeError, ValueError, AttributeError):
+                result.ambiguous_row_ids.add(leaf.row_id)
+                continue
+            assessment = assessed.get(allocation.contract_id)
+            valid_line_ids = {line.line_id for line in assessment.contract.details
+                              if line.project_id == leaf.project_id and line.code == leaf.code} if assessment else set()
+            if (allocation.amount_minor != money_minor(leaf.amount)
+                    or allocation.project_id != leaf.project_id
+                    or allocation.code != leaf.code
+                    or (allocation.contract_id and (assessment is None or not assessment.eligible
+                        or assessment.contract.supplier_key != effective_supplier
+                        or not allocation.contract_line_ids
+                        or not set(allocation.contract_line_ids) <= valid_line_ids))):
+                result.ambiguous_row_ids.add(leaf.row_id)
+                continue
+            allocations = (allocation,)
+        else:
+            allocations = allocate_source_detail(FlowDetail(leaf.row_id, leaf.project_id,
+                leaf.vendor_id, money_minor(leaf.amount), leaf.code, leaf.detail), tuple(assessed.values()))
+            if any(row.project_id != leaf.project_id or row.code != leaf.code for row in allocations):
+                # Original-form allocation may legitimately infer/split codes.
+                # This matcher receives an already-persisted leaf, including
+                # protected manual codes and explicit clears. It may not move
+                # that cost into another scope without rebuilding the leaf.
+                result.ambiguous_row_ids.add(leaf.row_id)
+                allocations = (FlowAllocation(leaf.row_id, leaf.project_id, leaf.code,
+                    money_minor(leaf.amount), basis="persisted_leaf_scope_conflict"),)
+        result.allocations_by_row[leaf.row_id] = allocations
+        matched = []
+        for row in allocations:
+            if row.contract_id:
+                contract = by_id[row.contract_id]
+                source = assessed[row.contract_id].contract
+                line_amount = sum(line.amount_minor for line in source.details
+                                  if line.project_id == row.project_id and line.code == row.code) / 100
+                matched.append(_contract_dict(contract, row.code, amount_override=line_amount))
+            else:
+                result.uncontracted_by_code[row.code] = result.uncontracted_by_code.get(row.code, 0) + row.amount_minor / 100
+        if len(matched) == 1:
+            result.contracts_by_row[leaf.row_id] = matched[0]
+        elif matched:
+            result.contracts_by_row[leaf.row_id] = {"contracts": matched, "multiple": True}
+    return result

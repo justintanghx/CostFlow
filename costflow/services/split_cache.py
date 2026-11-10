@@ -28,6 +28,7 @@ astronomically unlikely).
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import time
@@ -94,7 +95,10 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # v19(owner 2026-06-21「显性所算」): 合同归属码不再按承包方式换码(recognize_contract_leaf_code 去掉
 # 0010/0020/0030 换码)→ 合同对齐目标 = 登记码本身。受影响合同(段码登记被旧规则挪到 -0030 的)对齐
 # 目标变化, **必须 +1** 强制全量重拆(否则旧库 hydrate 仍把流程对齐到旧的 -0030, 与新承诺码不同码→双计)。
-_SPLIT_ALGORITHM_VERSION = "split-rules-v19"
+# v20: source-bound physical contracts, verified original forms, exact currency
+# gates and field-level manual protection invalidate legacy automatic splits.
+# Manual inputs remain protected by the existing cache migration rules.
+_SPLIT_ALGORITHM_VERSION = "split-rules-v20"
 
 # 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户
 # 编辑/插入/删除过，应作为整体保留：否则重导/版本升级时会删掉它们的同级自动兄弟
@@ -759,9 +763,9 @@ class SplitCacheService:
                 project_name, cost_code, split_amount, split_basis,
                 warning_flags, is_user_modified, updated_at,
                 recognized_project_id, recognized_project_state, recognized_project_name,
-                recognized_cost_code, recognized_cost_code_state, recognized_cost_code_desc,
+                recognized_cost_code, recognized_cost_code_state, recognized_cost_code_desc, contract_allocation,
                 org_id, is_deleted
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 r.row_id,
@@ -783,6 +787,7 @@ class SplitCacheService:
                 r.recognized_cost_code or "",
                 r.recognized_cost_code_state or "",
                 r.recognized_cost_code_desc or "",
+                json.dumps(r.contract_allocation),
                 "local",
                 0,
             ),
@@ -814,6 +819,7 @@ def split_row_to_persist_dict(row: SplitRow) -> dict:
         "recognized_cost_code": row.recognized_cost_code or "",
         "recognized_cost_code_state": row.recognized_cost_code_state or "",
         "recognized_cost_code_desc": row.recognized_cost_code_desc or "",
+        "contract_allocation": dict(row.contract_allocation),
     }
 
 

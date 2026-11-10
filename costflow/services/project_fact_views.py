@@ -55,7 +55,9 @@ def normalize_project_flow_input(raw_row: Mapping[str, Any], *, entries: Mapping
     # Visible process fields are immutable source facts.  The leaf
     # ``cost_code`` is a split/recognition token and must never replace the
     # source flow cost-code cell in downstream Cost Code views.
-    flow_code = "" if row.get("is_off_process") else _text(row.get("flow_cost_code") or row.get("cost_code"))
+    # An explicit empty source cell is still authoritative. Only legacy inputs
+    # that omit the source field altogether may use the compatibility fallback.
+    flow_code = "" if row.get("is_off_process") else _text(row.get("flow_cost_code", row.get("cost_code")))
     flow_code_tokens = split_multi_token(flow_code) or ([flow_code] if flow_code else [])
     flow_code_descriptions = [
         _text((entries.get(token) or {}).get("description"))
@@ -264,6 +266,7 @@ def _p1_presenter_rows(
             ),
             recognized_cost_code_state=_text(flow.get("recognized_cost_code_state")),
             recognized_cost_code_desc=_text(flow.get("recognized_cost_code_desc")),
+            contract_allocation=dict(flow.get("contract_allocation") or {}),
             is_off_process=bool(flow.get("is_off_process")),
         )
         rows_by_record[record_id].append(split)

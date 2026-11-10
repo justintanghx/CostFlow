@@ -1,0 +1,285 @@
+"""Offline boundary checks. These doubles do not establish live API/PG acceptance."""
+
+import asyncio
+import hashlib
+import json
+from copy import deepcopy
+from dataclasses import asdict
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from pydantic import ValidationError
+
+from business_api.api_source_nightly_schedule import (
+    ApiSourceNightlySchedule,
+    SourceClaim,
+    _backend_configuration,
+    original_import_key,
+)
+from business_api.api_source_nightly_worker import ApiSourceNightlyWorker
+from business_api.file_imports import apply_business_file_import
+from business_api.impact import ImpactGraph
+from business_api.import_lifecycle import _scheduled_preview_identity
+from business_api.models import UserContext
+from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.secure_file_imports import ImportRequest, SecureImportService, _parsed_fingerprint
+from business_api.source_contract_authorization import (
+    BACKEND_PROTOCOL,
+    COMPUTE_JOBS,
+    RUNTIME_FEATURE,
+    SOURCE_ID,
+    ScheduledSourceContractImport,
+    require_source_binding,
+    source_binding,
+)
+from business_api.source_contract_sync import (
+    ContractScheduleConfig,
+    SourceContractImportAdapter,
+    install_source_contract_runtime,
+)
+from tests.test_source_contract_import import manifest, parse
+
+USER = UserContext(user_id="configured-test-admin", role="super_admin")
+GATES = (RUNTIME_FEATURE, "BUSINESS_API_LARK_API_SYNC_ENABLED",
+         "BUSINESS_API_LARK_SOURCE_NIGHTLY_ENABLED", "BUSINESS_API_LARK_ATOMIC_PUBLISH_ENABLED")
+
+
+@pytest.fixture
+def enabled(monkeypatch):
+    for name in GATES:
+        monkeypatch.setenv(name, "1")
+
+
+def request_and_claim():
+    claim = SourceClaim(SOURCE_ID, date(2026, 11, 10), 2, 1, str(uuid4()), str(uuid4()))
+    payload = json.dumps(manifest()).encode()
+    binding = source_binding(hashlib.sha256(payload).hexdigest())
+    key = original_import_key("local", USER.user_id, SOURCE_ID, claim.slot_date.isoformat(), 2, claim.run_id)
+    request = ImportRequest(import_type="contract_ledger", filename="source.json", org_id="local",
+        idempotency_key=key, source_binding=binding, operation_id="operation", diagnostics_id="diagnostics",
+        scheduled_authorization={"protocol": BACKEND_PROTOCOL, "source_id": SOURCE_ID,
+            "slot_date": claim.slot_date.isoformat(), "config_revision": 2, "generation": 1,
+            "claim_id": claim.claim_id, "run_id": claim.run_id, "configured_by": USER.user_id,
+            "backend_actor": "api-source-nightly:sfh-contracts"})
+    return request, claim, payload
+
+
+class Cursor:
+    def __init__(self, claim, request, payload):
+        self.calls = []
+        self.now = datetime.now(UTC)
+        self.config = {"enabled": True, "publish_enabled": True, "config_revision": 2}
+        self.audit = {"user_id": USER.user_id, "actor_session_id": "configured-real-session",
+                      "payload": _backend_configuration(SOURCE_ID, USER, 2, True, True)}
+        self.slot = {"state": "running", "generation": 1, "claim_id": claim.claim_id,
+                     "lease_until": self.now + timedelta(minutes=5)}
+        parsed = parse()
+        self.run = {"run_id": str(uuid4()), "org_id": "local", "user_id": USER.user_id,
+            "status": "applying", "apply_live": True, "apply_claim_id": str(uuid4()),
+            "import_type": "contract_ledger", "file_hash": request.source_binding["file_hash"],
+            "file_bytes": len(payload), "upload_payload": payload, "parser_version": "test",
+            "preview_metadata": {"request": asdict(request), "parsed_fingerprint": _parsed_fingerprint(parsed)},
+            "parsed_state": asdict(parsed), "preview_report": {"rows": 1}}
+
+    async def execute(self, sql, args=()):
+        self.calls.append((sql, args))
+        if "source_schedule_configs" in sql:
+            self.result = self.config
+        elif "business_mutations" in sql:
+            self.result = [self.audit]
+        elif "source_schedule_slots" in sql:
+            self.result = self.slot
+        elif "file_import_runs" in sql:
+            self.result = self.run
+        elif "clock_timestamp() as db_now" in sql:
+            self.result = {"db_now": self.now}
+        else:
+            raise AssertionError(sql)
+
+    async def fetchone(self):
+        return deepcopy(self.result)
+
+    async def fetchall(self):
+        return deepcopy(self.result)
+
+
+def setup_boundary():
+    request, claim, payload = request_and_claim()
+    repo = PostgresBusinessRepository("postgresql://unused-offline-test", connection_pool=object())
+
+    async def resolver(_uid):
+        return USER
+
+    schedule = ApiSourceNightlySchedule(repo._pool, repository=repo, current_actor_resolver=resolver)
+    cur = Cursor(claim, request, payload)
+    capability = ScheduledSourceContractImport(schedule, request, claim,
+        cur.run["run_id"], cur.run["apply_claim_id"])
+    return repo, schedule, cur, capability
+
+
+def test_default_off_never_creates_worker_or_reads_configuration(monkeypatch):
+    monkeypatch.delenv(RUNTIME_FEATURE, raising=False)
+    app = SimpleNamespace(state=SimpleNamespace())
+    install_source_contract_runtime(app, None)
+    assert app.state.source_contract_worker is None and app.state.source_contract_task is None
+
+
+def test_configuration_requires_explicit_upsert_protocol_and_revision():
+    fields = dict(enabled=True, time_zone="UTC", local_time="02:00", expected_config_revision=0,
+                  import_protocol="costflow.source-contract-import.v1", mode="upsert")
+    assert ContractScheduleConfig(**fields).mode == "upsert"
+    for key in ("mode", "import_protocol", "expected_config_revision"):
+        missing = {k: v for k, v in fields.items() if k != key}
+        with pytest.raises(ValidationError):
+            ContractScheduleConfig(**missing)
+    with pytest.raises(ValidationError):
+        ContractScheduleConfig(**{**fields, "mode": "replace_all_recoverable"})
+
+
+@pytest.mark.parametrize("change", ["legacy_protocol", "master_source", "other_owner", "session", "other_key"])
+def test_durable_structural_guard_cannot_reuse_master_or_foreign_identity(change):
+    request, _claim, _payload = request_and_claim()
+    saved = asdict(request)
+    assert _scheduled_preview_identity(saved, user_id=USER.user_id, import_type="contract_ledger",
+                                       org_id="local", idempotency_key=request.idempotency_key)
+    if change == "legacy_protocol":
+        saved["scheduled_authorization"]["protocol"] = "source-config-import-v1"
+    elif change == "master_source":
+        saved["scheduled_authorization"]["source_id"] = "vendor_master"
+    elif change == "other_owner":
+        saved["scheduled_authorization"]["configured_by"] = "other"
+    elif change == "session":
+        saved["actor_session_id"] = "invented"
+    else:
+        saved["idempotency_key"] = "other"
+    assert not _scheduled_preview_identity(saved, user_id=USER.user_id, import_type="contract_ledger",
+                                           org_id="local", idempotency_key=request.idempotency_key)
+
+
+@pytest.mark.parametrize("change", ["missing_capability", "replacement", "target", "config_revision", "registration"])
+def test_existing_or_changed_configuration_never_grants_contract_authority(enabled, change):
+    _repo, schedule, cur, _cap = setup_boundary()
+    payload = cur.audit["payload"]
+    if change == "missing_capability":
+        payload.pop("source_contract_import")
+    elif change == "replacement":
+        payload["source_contract_import"]["mode"] = "replace_all_recoverable"
+    elif change == "target":
+        payload["source_contract_import"]["target"]["table_id"] = "other"
+    elif change == "config_revision":
+        cur.config["config_revision"] += 1
+    else:
+        payload["registration_hash"] = "f" * 64
+    with pytest.raises(ValueError, match="authorization_denied"):
+        asyncio.run(schedule.configured_import_actor(SOURCE_ID, cursor=cur))
+
+
+def test_owned_live_apply_is_checked_again_under_writer_cursor(enabled):
+    repo, _schedule, cur, cap = setup_boundary()
+    asyncio.run(cap.require_authorized(repo, user=USER, parsed=parse(), cursor=cur))
+    assert any("file_import_runs" in sql and "for update" in sql for sql, _ in cur.calls)
+    assert {"rebuild_split_rows", "rebuild_vendor_resolution"}.issubset(COMPUTE_JOBS)
+    cur.config["enabled"] = False
+    with pytest.raises(ValueError, match="authorization_denied"):
+        asyncio.run(cap.require_authorized(repo, user=USER, parsed=parse(), cursor=cur))
+
+
+@pytest.mark.parametrize("change", ["expired_apply", "apply_claim", "parsed", "raw_bytes", "expired_slot", "stale_claim", "disabled_gate", "downgraded_actor"])
+def test_scheduled_writer_rejects_drift_and_revocation(enabled, monkeypatch, change):
+    repo, schedule, cur, cap = setup_boundary()
+    parsed = parse()
+    if change == "expired_apply":
+        cur.run["apply_live"] = False
+    elif change == "apply_claim":
+        cur.run["apply_claim_id"] = str(uuid4())
+    elif change == "parsed":
+        parsed.rows[0]["fields"]["final"] = 999
+    elif change == "raw_bytes":
+        cur.run["upload_payload"] = b"other"
+    elif change == "expired_slot":
+        cur.slot["lease_until"] = cur.now - timedelta(seconds=1)
+    elif change == "stale_claim":
+        cur.slot["generation"] = 2
+    elif change == "disabled_gate":
+        monkeypatch.setenv(RUNTIME_FEATURE, "0")
+    else:
+        async def revoked(_uid):
+            return USER.model_copy(update={"role": "guest"})
+        schedule.current_actor_resolver = revoked
+    with pytest.raises((ValueError, RuntimeError)):
+        asyncio.run(cap.require_authorized(repo, user=USER, parsed=parsed, cursor=cur))
+
+
+def test_callback_cannot_replace_real_scheduled_authorization(enabled):
+    request, _claim, _payload = request_and_claim()
+    repo, _schedule, _cur, _cap = setup_boundary()
+    async def allow(*_args, **_kwargs):
+        raise AssertionError("An arbitrary callback must never run")
+    service = SecureImportService(repository=repo, org_id="local", lifecycle_store=object(), scheduled_authorizer=allow)
+    with pytest.raises(ValueError, match="authorization_denied"):
+        asyncio.run(service.authorize(user=USER, request=request))
+
+
+def test_runtime_reuses_the_exact_app_owned_authorizer_object():
+    repo, schedule, _cur, _cap = setup_boundary()
+    async def revision(_request):
+        return 0
+    authorizer = schedule.require_backend_import_authorization
+    service = SecureImportService(repository=repo, org_id="local", lifecycle_store=object(),
+        current_revision=revision, scheduled_authorizer=authorizer)
+    app = SimpleNamespace(state=SimpleNamespace(repository=repo, secure_import_service=service,
+        scheduled_original_import_authorizer=authorizer, session_checker=None, impact_graph=ImpactGraph()))
+    adapter = SourceContractImportAdapter(app)
+    assert adapter.scheduled_authorizer is service._scheduled_authorizer
+    # A fresh bound-method object is deliberately not interchangeable at this binding boundary.
+    app.state.scheduled_original_import_authorizer = schedule.require_backend_import_authorization
+    with pytest.raises(ValueError, match="service_binding_changed"):
+        SourceContractImportAdapter(app)
+
+
+def test_publication_callback_cannot_replace_schedule_receipt_writer():
+    adapter = object.__new__(SourceContractImportAdapter)
+    adapter.schedule = object()
+    async def forbidden(*_args, **_kwargs):
+        raise AssertionError("arbitrary receipt writer was called")
+    with pytest.raises(ValueError, match="publication_binding_invalid"):
+        asyncio.run(adapter.publish(claim=None, captured=None, receipt=None, user=USER,
+                                    mark_published=forbidden))
+
+
+def test_no_session_and_fake_capability_cannot_enter_writer():
+    async def run(capability):
+        return await apply_business_file_import(SimpleNamespace(), parse(), user=USER,
+            impact=ImpactGraph().resolve("import", "contract_ledger"), operation_id="o", diagnostics_id="d",
+            scheduled_contract_import=capability)
+    for capability in (None, SimpleNamespace(require_authorized=lambda *_: None)):
+        with pytest.raises(ValueError):
+            asyncio.run(run(capability))
+
+
+def test_request_binding_is_entire_sfh_upsert_only():
+    binding = source_binding("a" * 64)
+    require_source_binding(binding)
+    for bad in ({**binding, "mode": "replace_all_recoverable"},
+                {**binding, "source_id": "adu_contracts"}, {**binding, "view_id": "filtered"}):
+        with pytest.raises(ValueError):
+            require_source_binding(bad)
+
+
+def test_job_receipt_accepts_bounded_repeated_types_but_rejects_unknown_jobs():
+    jobs = [{"job_id": "a" * 32, "job_type": "rebuild_split_rows"},
+            {"job_id": "b" * 32, "job_type": "rebuild_split_rows"}]
+    assert SourceContractImportAdapter._job_ids({"queued_jobs": jobs}, COMPUTE_JOBS) == ("a" * 32, "b" * 32)
+    with pytest.raises(ValueError):
+        SourceContractImportAdapter._job_ids({"queued_jobs": [{"job_id": "c" * 32, "job_type": "unknown"}]}, COMPUTE_JOBS)
+
+
+def test_worker_default_off_never_resolves_actor(monkeypatch):
+    monkeypatch.setenv("BUSINESS_API_LARK_SOURCE_NIGHTLY_ENABLED", "0")
+    async def forbidden():
+        raise AssertionError("disabled worker touched current identity")
+    worker = ApiSourceNightlyWorker(None, user=None, source_id=SOURCE_ID,
+        collector=None, publisher=None, schedule=object(), actor_resolver=forbidden)
+    assert asyncio.run(worker.run_once()) == {"status": "disabled"}

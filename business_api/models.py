@@ -398,6 +398,8 @@ class SourceImportResponse(BaseModel):
     authoritative_readback: dict[str, Any] = Field(default_factory=dict)
     source_conflicts: list[dict[str, Any]] = Field(default_factory=list)
     source_identity_mappings: list[dict[str, Any]] = Field(default_factory=list)
+    changed_record_keys: list[str] = Field(default_factory=list)
+    original_form_record_keys: list[str] = Field(default_factory=list)
 
 
 class ClientDiagnosticRequest(BaseModel):

@@ -16,8 +16,13 @@ from collections.abc import Mapping
 
 from psycopg.errors import LockNotAvailable, QueryCanceled
 
-from .api_source_nightly_schedule import ApiSourceNightlySchedule, original_import_key, BACKEND_IMPORT_PROTOCOL
 from .api_source_nightly_failure import persist_nightly_failure
+from .api_source_nightly_schedule import (
+    ApiSourceNightlySchedule,
+    original_import_key,
+    source_import_protocol,
+    source_import_type,
+)
 from .api_source_staging import digest
 
 LOGGER = logging.getLogger(__name__)
@@ -96,7 +101,7 @@ class OriginalMasterImportAdapter:
     def __init__(self, repository, *, user, source_id, import_service,
                  session_checker, actor_session_id, capture_excel, verify_preview,
                  impact_graph, schedule=None, scheduled_authorizer=None):
-        if source_id not in {"project_master", "vendor_master"}:
+        if source_id not in {"project_master", "vendor_master", "sfh_contracts"}:
             raise ValueError("api_original_file_source_unapproved")
         if ((not actor_session_id and not callable(scheduled_authorizer)) or not callable(verify_preview)
                 or import_service._durable_lifecycle is None
@@ -109,6 +114,7 @@ class OriginalMasterImportAdapter:
             raise ValueError("api_original_file_service_binding_changed")
         self.scheduled_authorizer = scheduled_authorizer
         self.repository, self.user, self.source_id = repository, user, source_id
+        self.import_type = source_import_type(source_id)
         self.service, self.store = import_service, import_service._durable_lifecycle
         self.sessions, self.session_id = session_checker, actor_session_id
         self.capture_excel, self.verify_preview = capture_excel, verify_preview
@@ -144,10 +150,11 @@ class OriginalMasterImportAdapter:
     async def _run(self, claim):
         return await self.store.find_idempotent_preview(
             org_id=self.user.org_id, user_id=self.user.user_id,
-            import_type=self.source_id, idempotency_key=self._key(claim))
+            import_type=self.import_type, idempotency_key=self._key(claim))
 
     def _verify_run(self, claim, row):
         import hashlib
+
         from .secure_file_imports import _request_from_durable
 
         if not isinstance(row, dict):
@@ -155,7 +162,7 @@ class OriginalMasterImportAdapter:
         request = _request_from_durable(row)
         binding = request.source_binding
         if (row.get("org_id") != self.user.org_id or row.get("user_id") != self.user.user_id
-                or request.import_type != self.source_id
+                or request.import_type != self.import_type
                 or request.actor_session_id != self.session_id
                 or request.idempotency_key != self._key(claim)
                 or request.org_id != self.user.org_id or request.project_ids
@@ -170,7 +177,7 @@ class OriginalMasterImportAdapter:
         elif (not isinstance(origin, dict)
                 or set(origin) != {"protocol", "source_id", "slot_date", "config_revision", "generation",
                                    "claim_id", "run_id", "configured_by", "backend_actor"}
-                or origin.get("protocol") != BACKEND_IMPORT_PROTOCOL
+                or origin.get("protocol") != source_import_protocol(self.source_id)
                 or origin.get("configured_by") != self.user.user_id
                 or origin.get("backend_actor") != "api-source-nightly:" + self.source_id.replace("_", "-")
                 or origin.get("run_id") != claim.run_id
@@ -187,7 +194,10 @@ class OriginalMasterImportAdapter:
             raise SourceQualificationError("api_original_file_bytes_changed")
         parsed = row.get("parsed_state") or {}
         rows = parsed.get("rows") or []
-        if not rows or {item.get("source_sheet") for item in rows} != {binding["worksheet_title"]}:
+        if self.source_id == "sfh_contracts":
+            from .source_contract_authorization import require_source_binding
+            require_source_binding(binding)
+        elif not rows or {item.get("source_sheet") for item in rows} != {binding["worksheet_title"]}:
             raise SourceQualificationError("api_original_file_target_sheet_changed")
         return request
 
@@ -196,7 +206,6 @@ class OriginalMasterImportAdapter:
 
     async def collect(self, claim):
         from dataclasses import replace
-        from .secure_file_imports import ImportRequest
 
         await self._active(claim=claim)
         key = self._key(claim)
@@ -204,7 +213,7 @@ class OriginalMasterImportAdapter:
         if row is None:
             if self.scheduled_authorizer is not None and await self.store.has_unresolved_prior_import(
                     org_id=self.user.org_id, user_id=self.user.user_id,
-                    import_type=self.source_id, idempotency_key=key):
+                    import_type=self.import_type, idempotency_key=key):
                 raise SourceQualificationError("api_original_file_prior_run_unresolved")
             from costflow.integrations.lark_api_capture import CaptureError
             from costflow.integrations.lark_read_transport import LarkReadError
@@ -220,24 +229,8 @@ class OriginalMasterImportAdapter:
                 if str(error) == "lark_master_excel_export_timeout":
                     raise SourceRetryableError("capture_failed") from None
                 raise SourceQualificationError("api_original_file_capture_unverified") from None
-            payload, binding = capture["payload"], capture["source_binding"]
-            request = ImportRequest(
-                import_type=self.source_id,
-                filename=capture.get("filename", f"{self.source_id}-{binding['registered_sheet_id']}.xlsx"),
-                org_id=self.user.org_id, actor_session_id=self.session_id,
-                idempotency_key=key, source_binding=binding,
-                scheduled_authorization=({"protocol": BACKEND_IMPORT_PROTOCOL,
-                    "source_id": claim.source_id, "slot_date": claim.slot_date.isoformat(),
-                    "config_revision": claim.config_revision, "generation": claim.generation,
-                    "claim_id": claim.claim_id, "run_id": claim.run_id,
-                    "configured_by": self.user.user_id,
-                    "backend_actor": "api-source-nightly:" + self.source_id.replace("_", "-")}
-                    if self.scheduled_authorizer is not None else None),
-                operation_id=digest([key, "operation"])[:32],
-                diagnostics_id=digest([key, "diagnostics"])[:32],
-                column_mapping=({"sheet": binding["worksheet_title"], "header_row": 1,
-                                 "columns": {"vendor_id": 0, "vendor_name": 1}}
-                                if self.source_id == "vendor_master" else None))
+            payload = capture["payload"]
+            request = self._capture_request(claim, capture, key)
             request = replace(request, base_revision=await self.service._current_revision(request))
 
             async def stream():
@@ -259,6 +252,29 @@ class OriginalMasterImportAdapter:
         if row["status"] != "succeeded" and await self.verify_preview(claim=claim, run=row) is not True:
             raise SourceQualificationError("api_original_file_preview_unverified")
         return self._captured_run(claim, row, request)
+
+
+    def _capture_request(self, claim, capture, key):
+        from .secure_file_imports import ImportRequest
+        binding = capture["source_binding"]
+        return ImportRequest(
+            import_type=self.import_type,
+            filename=("sfh-contracts.json" if self.source_id == "sfh_contracts" else
+                      capture.get("filename", f"{self.source_id}-{binding['registered_sheet_id']}.xlsx")),
+            org_id=self.user.org_id, actor_session_id=self.session_id,
+            idempotency_key=key, source_binding=binding,
+            scheduled_authorization=({"protocol": source_import_protocol(self.source_id),
+                "source_id": claim.source_id, "slot_date": claim.slot_date.isoformat(),
+                "config_revision": claim.config_revision, "generation": claim.generation,
+                "claim_id": claim.claim_id, "run_id": claim.run_id,
+                "configured_by": self.user.user_id,
+                "backend_actor": "api-source-nightly:" + self.source_id.replace("_", "-")}
+                if self.scheduled_authorizer is not None else None),
+            operation_id=digest([key, "operation"])[:32],
+            diagnostics_id=digest([key, "diagnostics"])[:32],
+            column_mapping=({"sheet": binding["worksheet_title"], "header_row": 1,
+                             "columns": {"vendor_id": 0, "vendor_name": 1}}
+                            if self.source_id == "vendor_master" else None))
 
     def _captured_run(self, claim, row, request):
         return {"source_id": self.source_id, "claim_id": claim.claim_id,
@@ -312,7 +328,7 @@ class OriginalMasterImportAdapter:
                     or run.user_id != user.user_id or run.request != request
                     or not run.apply_claim_id):
                 raise SourceQualificationError("api_original_file_apply_changed")
-            impact = self.impact_graph.resolve("import", parsed.entity_type)
+            impact = self._impact(parsed.entity_type)
             if impact.operation == "*":
                 raise SourceQualificationError("api_original_file_impact_unapproved")
 
@@ -334,10 +350,9 @@ class OriginalMasterImportAdapter:
                 self.repository, parsed, user=user, impact=impact,
                 operation_id=request.operation_id, diagnostics_id=request.diagnostics_id,
                 idempotency_key=idempotency_key, actor_session_id=request.actor_session_id,
-                base_revision=request.base_revision, source_binding=request.source_binding,
+                base_revision=request.base_revision,
                 finalize_in_transaction=finalize, validate_in_transaction=validate,
-                **({"project_directory": self.project_directory, "import_run_id": run.run_id}
-                   if self.source_id == "project_master" and parsed.source_kind == "project_directory_json" else {}))
+                **self._apply_options(claim, request, run, parsed))
 
         try:
             result = await self.service.confirm(
@@ -355,6 +370,15 @@ class OriginalMasterImportAdapter:
         self.last_import_result = dict(result)
         self._published = (claim, receipt)
         return result
+
+    def _apply_options(self, claim, request, run, parsed):
+        options = {"source_binding": request.source_binding}
+        if self.source_id == "project_master" and parsed.source_kind == "project_directory_json":
+            options.update(project_directory=self.project_directory, import_run_id=run.run_id)
+        return options
+
+    def _impact(self, entity_type):
+        return self.impact_graph.resolve("import", entity_type)
 
     @staticmethod
     def _job_ids(result, allowed_types):
@@ -375,6 +399,7 @@ class OriginalMasterImportAdapter:
         # Recover durable publications each time: a newer import must not hide
         # unfinished jobs belonging to an older publication under the current configuration.
         from datetime import date
+
         from .api_source_nightly_schedule import SourceClaim
 
         await self._active()
@@ -454,7 +479,7 @@ class OriginalMasterImportAdapter:
             raise SourceQualificationError("api_original_file_commit_unbound")
         result = dict(row.get("result") or {})
         self.last_import_result = result
-        impact = self.impact_graph.resolve("import", result.get("entity_type"))
+        impact = self._impact(result.get("entity_type"))
         ids = self._job_ids(result, impact.compute_jobs)
         await authorize(job_types=impact.compute_jobs)
 
@@ -508,6 +533,8 @@ def build_original_master_import_factory(*, user, actor_session_id, scheduled_au
         raise ValueError("api_original_file_import_unwired")
 
     def factory(*, app, source_id):
+        if source_id not in {"project_master", "vendor_master"}:
+            raise ValueError("api_original_file_source_unapproved")
         repository = app.state.repository
 
         async def capture(source):
@@ -579,8 +606,8 @@ def build_scheduled_original_master_import_factory(*, app, source_id):
 async def _check_original_master_rows(cur, parsed, source_binding):
     """Reuse original identity/parent checks; refuse unattended manual overwrites."""
     if parsed.import_type == "project_master":
-        from .file_imports import _resolve_project_import_bindings, _project_import_parent_uids
         from .api_project_directory_publication import apply_project_parent_uids
+        from .file_imports import _project_import_parent_uids, _resolve_project_import_bindings
 
         allowed = {"project_name", "project_number", "project_id", "parent_source_id",
                    "source_sheet", "source_row"}
@@ -641,12 +668,15 @@ async def _check_original_master_rows(cur, parsed, source_binding):
 
 
 class ApiSourceNightlyWorker:
-    def __init__(self, repository, *, user, source_id, collector, publisher, schedule=None):
+    def __init__(self, repository, *, user, source_id, collector, publisher, schedule=None,
+                 actor_resolver=None, reconcile=None):
         self.repo = repository
         self.user = user
         self.source_id = source_id
         self.collector = collector
         self.publisher = publisher
+        self.actor_resolver, self.reconcile = actor_resolver, reconcile
+        self.last_result = {"status": "not_started"}
         self.schedule = (ApiSourceNightlySchedule(repository._pool)
                          if schedule is None else schedule)
 
@@ -680,6 +710,10 @@ class ApiSourceNightlyWorker:
             return {"status": "disabled"}
         if self.collector is None or self.publisher is None:
             raise ValueError("api_source_nightly_unwired")
+        if self.actor_resolver is not None:
+            self.user = await self.actor_resolver()
+            if self.user is None:
+                return {"status": "not_configured"}
         claim = await self.schedule.claim(self.source_id, user=self.user)
         if claim is None:
             return {"status": "not_due"}
@@ -759,10 +793,14 @@ class ApiSourceNightlyWorker:
                     await asyncio.gather(running, return_exceptions=True)
                     return
                 try:
-                    running.result()
+                    self.last_result = running.result()
+                    if self.reconcile is not None and self.user is not None:
+                        await self.reconcile()
                 except Exception:
+                    self.last_result = {"status": "blocked", "error": "source_worker_check_failed"}
                     LOGGER.error("api_source_nightly_loop_error source=%s", self.source_id)
-                    raise
+                    if self.actor_resolver is None:
+                        raise
             finally:
                 if not stopping.done():
                     stopping.cancel()

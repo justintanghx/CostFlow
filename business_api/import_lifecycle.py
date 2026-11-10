@@ -1088,18 +1088,21 @@ def _scheduled_preview_identity(request, *, user_id, import_type, org_id="", ide
     if not isinstance(request, dict):
         return False
     grant = request.get("scheduled_authorization")
-    if isinstance(grant, dict) and grant.get("protocol") == "source-config-import-v1":
+    source_id = "sfh_contracts" if import_type == "contract_ledger" else import_type
+    protocol = ("source-config-contract-import-v1" if source_id == "sfh_contracts"
+                else "source-config-import-v1")
+    if isinstance(grant, dict) and grant.get("protocol") == protocol:
         if (set(grant) != {"protocol", "source_id", "slot_date", "config_revision", "generation",
                           "claim_id", "run_id", "configured_by", "backend_actor"}
-                or import_type not in {"project_master", "vendor_master"}
+                or import_type not in {"project_master", "vendor_master", "contract_ledger"}
                 or not isinstance(user_id, str) or not user_id.strip()
                 or not isinstance(org_id, str) or not org_id.strip()
                 or request.get("org_id") != org_id or request.get("import_type") != import_type
                 or request.get("actor_session_id") != ""
                 or request.get("project_ids") not in ((), [])
                 or request.get("import_mode") != "incremental"
-                or grant["source_id"] != import_type or grant["configured_by"] != user_id
-                or grant["backend_actor"] != "api-source-nightly:" + import_type.replace("_", "-")
+                or grant["source_id"] != source_id or grant["configured_by"] != user_id
+                or grant["backend_actor"] != "api-source-nightly:" + source_id.replace("_", "-")
                 or type(grant["config_revision"]) is not int or grant["config_revision"] <= 0
                 or type(grant["generation"]) is not int or grant["generation"] <= 0
                 or not isinstance(grant["claim_id"], str) or not grant["claim_id"]
@@ -1115,7 +1118,7 @@ def _scheduled_preview_identity(request, *, user_id, import_type, org_id="", ide
         # Same original_import_key contract without importing the scheduler
         # back into its import lifecycle dependency.
         expected_key = "source-master-run-" + hashlib.sha256(json.dumps(
-            [org_id, user_id, import_type, grant["run_id"]], sort_keys=True,
+            [org_id, user_id, source_id, grant["run_id"]], sort_keys=True,
             ensure_ascii=False, separators=(",", ":"), allow_nan=False,
         ).encode("utf-8")).hexdigest()
         return request.get("idempotency_key") == idempotency_key == expected_key

@@ -1,0 +1,380 @@
+"""Isolated PostgreSQL scheduling/import acceptance, with no provider/network calls."""
+
+import asyncio
+import hashlib
+import json
+import os
+from datetime import time
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from business_api.api_source_nightly_schedule import ApiSourceNightlySchedule
+from business_api.api_source_nightly_worker import ApiSourceNightlyWorker, _receipt
+from business_api.impact import ImpactGraph
+from business_api.import_lifecycle import PostgresImportLifecycleStore
+from business_api.models import UserContext
+from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.secure_file_imports import SecureImportService
+from business_api.source_contract_authorization import SOURCE_ID, source_binding
+from business_api.source_contract_sync import SourceContractImportAdapter
+from tests.test_business_api_postgres_roundtrip import _run_async
+from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_source_contract_import import manifest
+from tests.test_source_contract_sync import GATES
+
+postgres_dsn = _postgres_dsn
+USER = UserContext(user_id="isolated-schedule-configurer", role="super_admin")
+
+
+@pytest.fixture
+def gates(monkeypatch):
+    for name in GATES:
+        monkeypatch.setenv(name, "1")
+
+
+@pytest.fixture
+def import_dsn(postgres_dsn):
+    """Install the original durable-import DDL omitted by the projection fixture."""
+    from psycopg import Connection, conninfo, sql
+
+    from tests.test_business_api_postgres_roundtrip import _SHADOW_SCHEMA_RE
+
+    with Connection.connect(postgres_dsn) as connection:
+        schema = connection.execute("select current_schema()").fetchone()[0]
+    assert _SHADOW_SCHEMA_RE.fullmatch(schema), "only the isolated fixture schema may be initialized"
+    admin_dsn = conninfo.make_conninfo(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"],
+                                     options=f"-c search_path={schema}")
+    with Connection.connect(admin_dsn) as admin:
+        for name in ("020_secure_file_import_runs.sql", "023_import_lifecycle.sql", "024_import_lifecycle_payload.sql"):
+            admin.execute(Path("business_api/sql", name).read_text(encoding="utf-8")
+                          .replace("public.", f'"{schema}".'))
+        admin.execute(sql.SQL("grant select,insert,update on {}.file_import_runs to costflow_business")
+                      .format(sql.Identifier(schema)))
+    return postgres_dsn
+
+
+async def setup(dsn):
+    repo = PostgresBusinessRepository(dsn)
+    identity = {"user": USER}
+
+    async def current_actor(user_id):
+        return identity["user"] if user_id == USER.user_id else None
+
+    schedule = ApiSourceNightlySchedule(repo._pool, repository=repo, current_actor_resolver=current_actor)
+    await schedule.configure(SOURCE_ID, user=USER, enabled=True, time_zone="UTC", local_time=time(2),
+        expected_config_revision=0, bind_import_actor=True, actor_session_id="isolated-config-session")
+    store = PostgresImportLifecycleStore(dsn, connection_pool=repo._pool)
+
+    async def revision(request):
+        return await repo.source_revision(source_kind="file_import", source_key=request.import_type)
+
+    authorizer = schedule.require_backend_import_authorization
+    service = SecureImportService(repository=repo, org_id="local", lifecycle_store=store,
+        current_revision=revision, scheduled_authorizer=authorizer)
+    app = SimpleNamespace(state=SimpleNamespace(repository=repo, secure_import_service=service,
+        session_checker=None, impact_graph=ImpactGraph(),
+        scheduled_original_import_authorizer=authorizer))
+    adapter = SourceContractImportAdapter(app)
+    worker = ApiSourceNightlyWorker(repo, user=None, source_id=SOURCE_ID, collector=adapter.collect,
+        publisher=adapter.publish, schedule=schedule, actor_resolver=adapter.resolve_actor)
+    return repo, schedule, store, service, adapter, worker, identity
+
+
+@pytest.mark.parametrize("postgres_dsn", ["093"], indirect=True)
+def test_source_schedule_persistent_claim_competition_expiry_and_cancellation(postgres_dsn, import_dsn, gates):
+    async def scenario():
+        repo, schedule, _store, _service, _adapter, _worker, _identity = await setup(postgres_dsn)
+        try:
+            request_id = str(uuid4())
+            first = await schedule.request_update(SOURCE_ID, request_id, user=USER,
+                requested_by=USER, actor_session_id="isolated-request-session")
+            again = await schedule.request_update(SOURCE_ID, request_id, user=USER,
+                requested_by=USER, actor_session_id="isolated-request-session")
+            assert first == again
+            claims = await asyncio.gather(*(schedule.claim(SOURCE_ID, user=USER) for _ in range(2)))
+            live = [claim for claim in claims if claim is not None]
+            assert len(live) == 1 and live[0].run_id == request_id
+            claim = live[0]
+            await schedule.heartbeat(claim, user=USER)
+            async with repo._pool.connection() as conn:
+                await conn.execute("update business_api_source_schedule_slots set lease_until=clock_timestamp()-interval '1 second' "
+                                   "where run_id=%s", (request_id,))
+            with pytest.raises(ValueError, match="claim_expired"):
+                await schedule.require_backend_import_authorization(SOURCE_ID, user=USER, claim=claim)
+            resumed = await schedule.claim(SOURCE_ID, user=USER)
+            assert resumed.run_id == request_id and resumed.generation == claim.generation + 1
+            with pytest.raises(ValueError, match="stale_claim"):
+                await schedule.heartbeat(claim, user=USER)
+            status = await schedule.status(SOURCE_ID, user=USER)
+            await schedule.configure(SOURCE_ID, user=USER, enabled=False, time_zone="UTC", local_time=time(2),
+                expected_config_revision=status["config"]["config_revision"], bind_import_actor=True,
+                actor_session_id="isolated-config-session")
+            assert (await schedule.lookup_run(SOURCE_ID, request_id, user=USER))["state"] == "cancelled"
+            assert await schedule.claim(SOURCE_ID, user=USER) is None
+            with pytest.raises(ValueError, match="authorization_denied"):
+                await schedule.require_backend_import_authorization(SOURCE_ID, user=USER, claim=resumed)
+        finally:
+            await repo._pool.close()
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["093"], indirect=True)
+def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(postgres_dsn, import_dsn, gates, monkeypatch):
+    data = manifest()
+    captured_count = []
+    failures = []
+
+    async def capture(source_id):
+        assert source_id == SOURCE_ID
+        captured_count.append(1)
+        payload = json.dumps(data, sort_keys=True).encode()
+        return {"payload": payload, "filename": "sfh-contracts.json",
+                "source_binding": source_binding(hashlib.sha256(payload).hexdigest())}
+
+    async def verify(parsed):
+        assert parsed.source_metadata["mode"] == "upsert"
+        return parsed.rows
+
+    monkeypatch.setattr("business_api.source_contract_sync.capture_source_contracts", capture)
+    monkeypatch.setattr("business_api.source_contract_import.verify_current_capture", verify)
+    monkeypatch.setattr("business_api.api_source_nightly_worker.persist_nightly_failure",
+                        lambda exc, *args, **kwargs: failures.append((type(exc).__name__, str(exc))))
+
+    async def scenario():
+        repo, schedule, store, _service, adapter, worker, _identity = await setup(postgres_dsn)
+        try:
+            manual_raw = json.dumps({"allocation_line_id": ""}, separators=(",", ":"))
+            manual_query = ("select contract_ids_json,raw_json,revision,is_deleted "
+                            "from cloud_contract_row_overrides where row_id='manual-clear'")
+            async with repo._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_number,project_name,raw_json) "
+                                   "values('local','S0047','S0047','975 Berry Ave','{}')")
+                await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_number,vendor_name) "
+                                   "values('local','V1','V1','Supplier')")
+                await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level,sort_index) "
+                                   "values('local','06-11-0030','Framing',3,0)")
+                await conn.execute("insert into source_transactions(record_key,source_key,amount,raw_json) "
+                                   "values('schedule-flow','payment_lark','100','{}')")
+                await conn.execute("insert into cloud_contract_row_overrides(org_id,row_id,contract_ids_json,raw_json) "
+                                   "values('local','manual-clear',%s,%s)", ("[]", manual_raw))
+                async with conn.cursor() as cur:
+                    await cur.execute(manual_query)
+                    manual_before = dict(await cur.fetchone())
+                assert manual_before == {"contract_ids_json": "[]", "raw_json": manual_raw,
+                                         "revision": 1, "is_deleted": 0}
+                await conn.execute("insert into cloud_contract_ledger(org_id,id,project_id,vendor_id,contract_name,contract_amount,raw_json) "
+                                   "values('local','unrelated-kept','S0047','V1','Keep me',777,'{}')")
+            imported = []
+            for amount in (100, 100, 150):
+                data["capture"]["records"][0]["fields"]["final"] = amount
+                request_id = str(uuid4())
+                await schedule.request_update(SOURCE_ID, request_id, user=USER,
+                    requested_by=USER, actor_session_id="isolated-request-session")
+                result = await worker.run_once()
+                assert result["status"] == "published", failures
+                slot = await schedule.lookup_run(SOURCE_ID, request_id, user=USER)
+                assert slot["state"] == "published"
+                saved = await store.load(slot["publication_receipt"]["batch_id"], org_id="local", user_id=USER.user_id)
+                assert saved["status"] == "succeeded" and saved["actor_session_id"] == ""
+                assert saved["result"] == adapter.last_import_result
+                imported.append(saved["result"])
+                # The next read never needs a new capture to establish prior success.
+                assert (await schedule.lookup_run(SOURCE_ID, request_id, user=USER))["publication_receipt"] == slot["publication_receipt"]
+            assert len(captured_count) == 3
+            assert imported[0]["business_changed"] is True and imported[2]["business_changed"] is True
+            assert imported[1]["business_changed"] is False and imported[1]["queued_jobs"] == []
+            for result in (imported[0], imported[2]):
+                assert {"rebuild_split_rows", "rebuild_vendor_resolution"}.issubset(
+                    {job["job_type"] for job in result["queued_jobs"]})
+            async with repo._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("select id,contract_amount from cloud_contract_ledger order by id")
+                    rows = await cur.fetchall()
+                    assert len(rows) == 2
+                    assert next(r for r in rows if r["id"] == "unrelated-kept")["contract_amount"] == 777
+                    assert next(r for r in rows if r["id"] != "unrelated-kept")["contract_amount"] == 150
+                    await cur.execute(manual_query)
+                    assert dict(await cur.fetchone()) == manual_before
+                    await cur.execute("select count(*) as count from business_source_contract_rebuilds")
+                    assert (await cur.fetchone())["count"] == 0
+            pending = await schedule.recoverable_publications(SOURCE_ID, user=USER)
+            assert len(pending) >= 2  # Both changed runs remain visible until their own jobs finish.
+            # A first pass can legitimately defer the older project's publish
+            # while the newer import's inputs are still queued. The original
+            # periodic consumer revisits the same durable receipts, not new runs.
+            completed = await adapter.reconcile_pending()
+            for _ in range(len(pending)):
+                if completed["status"] == "succeeded":
+                    break
+                assert completed["status"] == "pending", completed
+                completed = await adapter.reconcile_pending()
+            assert completed["status"] == "succeeded", completed
+            job_ids = [job["job_id"] for result in imported for job in result["queued_jobs"]]
+            async with repo._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("select job_id,status from business_compute_jobs where job_id=any(%s::text[])", (job_ids,))
+                    jobs = await cur.fetchall()
+                    assert len(jobs) == len(job_ids) and all(job["status"] == "succeeded" for job in jobs)
+                    await cur.execute(manual_query)
+                    assert dict(await cur.fetchone()) == manual_before
+        finally:
+            await repo._pool.close()
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["093"], indirect=True)
+@pytest.mark.parametrize("blocker", ["cancelled_preview", "disabled_configuration", "revoked_actor", "tampered_preview"])
+def test_scheduled_contract_preview_does_not_authorize_later_write(postgres_dsn, import_dsn, gates, monkeypatch, blocker):
+    async def capture(_source_id):
+        payload = json.dumps(manifest()).encode()
+        return {"payload": payload, "filename": "sfh-contracts.json",
+                "source_binding": source_binding(hashlib.sha256(payload).hexdigest())}
+
+    async def never_verify(_parsed):
+        raise AssertionError("Invalid authorization reached the official API verification")
+
+    monkeypatch.setattr("business_api.source_contract_sync.capture_source_contracts", capture)
+    monkeypatch.setattr("business_api.source_contract_import.verify_current_capture", never_verify)
+
+    async def scenario():
+        repo, schedule, _store, service, adapter, _worker, identity = await setup(postgres_dsn)
+        try:
+            await adapter.resolve_actor()
+            await schedule.request_update(SOURCE_ID, str(uuid4()), user=USER,
+                requested_by=USER, actor_session_id="isolated-request-session")
+            claim = await schedule.claim(SOURCE_ID, user=USER)
+            captured = await adapter.collect(claim)
+            if blocker == "cancelled_preview":
+                await service.cancel(captured["batch_id"], user=USER, org_id="local")
+            elif blocker == "disabled_configuration":
+                await schedule.configure(SOURCE_ID, user=USER, enabled=False, time_zone="UTC", local_time=time(2),
+                    expected_config_revision=claim.config_revision, bind_import_actor=True,
+                    actor_session_id="isolated-config-session")
+            elif blocker == "revoked_actor":
+                identity["user"] = USER.model_copy(update={"role": "guest"})
+            else:
+                async with repo._pool.connection() as conn:
+                    await conn.execute("update file_import_runs set parsed_state=jsonb_set(parsed_state, "
+                        "'{source_metadata,mode}','\"replace_all_recoverable\"') where run_id=%s", (captured["batch_id"],))
+            with pytest.raises((ValueError, PermissionError, RuntimeError)):
+                await adapter.publish(claim=claim, captured=captured, receipt=_receipt(claim, captured),
+                    user=USER, mark_published=schedule.mark_published)
+            async with repo._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    for table in ("cloud_contract_ledger", "cloud_contract_ledger_lines", "business_compute_jobs"):
+                        await cur.execute(f"select count(*) as count from {table}")
+                        assert (await cur.fetchone())["count"] == 0
+                    await cur.execute("select state,publication_receipt from business_api_source_schedule_slots where run_id=%s", (claim.run_id,))
+                    slot = await cur.fetchone()
+                    assert slot["state"] != "published" and slot["publication_receipt"] is None
+        finally:
+            await repo._pool.close()
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["093"], indirect=True)
+@pytest.mark.parametrize("revoked_at", ["claimed", "fenced", "output_written"])
+def test_scheduled_compute_revocation_rolls_back_original_outputs(
+        postgres_dsn, import_dsn, gates, monkeypatch, revoked_at):
+    """Use the real receipt consumer, current actor resolver, claim and FLOW writer."""
+    from business_api import compute_projection_jobs as engine
+
+    async def capture(_source_id):
+        payload = json.dumps(manifest()).encode()
+        return {"payload": payload, "filename": "sfh-contracts.json",
+                "source_binding": source_binding(hashlib.sha256(payload).hexdigest())}
+
+    async def verify(parsed):
+        return parsed.rows
+
+    monkeypatch.setattr("business_api.source_contract_sync.capture_source_contracts", capture)
+    monkeypatch.setattr("business_api.source_contract_import.verify_current_capture", verify)
+
+    async def scenario():
+        repo, schedule, store, _service, adapter, worker, identity = await setup(postgres_dsn)
+        try:
+            async with repo._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_number,project_name,raw_json) "
+                                   "values('local','S0047','S0047','975 Berry Ave','{}')")
+                await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_number,vendor_name) "
+                                   "values('local','V1','V1','Supplier')")
+                await conn.execute("insert into source_transactions(record_key,source_key,amount,raw_json) "
+                                   "values('revocation-flow','payment_lark','100','{}')")
+            request_id = str(uuid4())
+            await schedule.request_update(SOURCE_ID, request_id, user=USER,
+                requested_by=USER, actor_session_id="isolated-request-session")
+            assert (await worker.run_once())["status"] == "published"
+            slot = await schedule.lookup_run(SOURCE_ID, request_id, user=USER)
+            original = await store.load(slot["publication_receipt"]["batch_id"], org_id="local", user_id=USER.user_id)
+            target = next(job["job_id"] for job in original["result"]["queued_jobs"]
+                          if job["job_type"] == "rebuild_split_rows")
+
+            async def snapshot():
+                values = {}
+                async with repo._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        for table in ("business_flow_projection_outputs", "business_flow_projection_rows",
+                                      "business_flow_projection_leaf_rows", "business_change_events",
+                                      "source_transactions", "cloud_contract_ledger", "cloud_contract_ledger_lines"):
+                            await cur.execute(f"select to_jsonb(t) as value from {table} t order by to_jsonb(t)::text")
+                            values[table] = [row["value"] for row in await cur.fetchall()]
+                return values
+
+            before = await snapshot()
+            revoked = []
+
+            def revoke(job):
+                assert job["job_id"] == target and not revoked
+                identity["user"] = USER.model_copy(update={"role": "guest"})
+                revoked.append(revoked_at)
+
+            original_claim = engine.claim_compute_job
+            original_lock = engine.lock_running_flow_job
+            original_handler = engine.PERSISTED_OUTPUT_HANDLERS["rebuild_split_rows"]
+
+            async def claim(cur, **kwargs):
+                job = await original_claim(cur, **kwargs)
+                if job is not None and revoked_at == "claimed":
+                    revoke(job)
+                return job
+
+            async def lock(cur, job):
+                await original_lock(cur, job)
+                if revoked_at == "fenced":
+                    revoke(job)
+
+            async def handler(cur, job):
+                result = await original_handler(cur, job)
+                if revoked_at == "output_written":
+                    assert result.output_revision > 0
+                    await cur.execute("select count(*) as count from business_flow_projection_outputs")
+                    assert (await cur.fetchone())["count"] > len(before["business_flow_projection_outputs"])
+                    revoke(job)
+                return result
+
+            monkeypatch.setattr(engine, "claim_compute_job", claim)
+            monkeypatch.setattr(engine, "lock_running_flow_job", lock)
+            monkeypatch.setitem(engine.PERSISTED_OUTPUT_HANDLERS, "rebuild_split_rows", handler)
+            if revoked_at == "claimed":
+                with pytest.raises(ValueError, match="^api_schedule_forbidden$"):
+                    await adapter.reconcile_pending()
+            else:
+                result = await adapter.reconcile_pending()
+                assert result["status"] == "pending", result
+            assert revoked == [revoked_at]
+            assert await snapshot() == before
+            saved = await store.load(original["run_id"], org_id="local", user_id=USER.user_id)
+            assert saved["status"] == "succeeded" and saved["result"] == original["result"]
+            async with repo._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("select status,attempts,lease_token from business_compute_jobs where job_id=%s", (target,))
+                    job = await cur.fetchone()
+                    assert job["status"] == ("queued" if revoked_at == "claimed" else "failed")
+                    assert job["attempts"] == (0 if revoked_at == "claimed" else 1)
+                    assert job["lease_token"] is None
+        finally:
+            await repo._pool.close()
+    _run_async(scenario())

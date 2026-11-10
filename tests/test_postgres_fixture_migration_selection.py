@@ -27,7 +27,7 @@ def test_fixture_preserves_ceiling_and_applies_input_counter_once(ceiling, expec
                             "057", "077", "086", "089", "090", "091")
     selected = _fixture_projection_migrations(available, ceiling)
 
-    assert tuple(migration.version for migration in selected) == expected
+    assert tuple(migration.version for migration in selected) == tuple(sorted(set(expected) | {"091"}))
     assert sum(migration.version == "090" for migration in selected) == int(ceiling >= "057")
     assert all(any(migration is original for original in available) for migration in selected)
 
@@ -44,7 +44,7 @@ def test_restricted_catalog_loads_actual_input_migration_once(ceiling):
     root = Path(__file__).resolve().parents[1]
     current_catalog = discover_migrations(root)
     assert tuple(migration.version for migration in current_catalog) == (
-        *(f"{number:03d}" for number in range(13, 87)), "090")
+        *(f"{number:03d}" for number in range(13, 87)), "090", "091", "092", "093")
     # Keep exercising the archived 013-086 fallback and the now-explicit 090.
     catalog = tuple(migration for migration in current_catalog if migration.version <= "086")
     selected = _fixture_projection_migrations(catalog, ceiling)
@@ -56,7 +56,7 @@ def test_restricted_catalog_loads_actual_input_migration_once(ceiling):
     expected_sql = expected_sql.replace("\r\n", "\n").replace("\r", "\n")
     assert recovery[0].sql == expected_sql
     assert recovery[0].sha256 == hashlib.sha256(expected_sql.encode("utf-8")).hexdigest()
-    assert all(migration.version <= ceiling or migration.version == "090" for migration in selected)
+    assert all(migration.version <= ceiling or migration.version in {"090", "091"} for migration in selected)
     assert [migration.version for migration in selected].index("057") < len(selected) - 1
 
     # If discovery gains 090 later, use that exact object once, with no second
@@ -69,3 +69,8 @@ def test_restricted_catalog_loads_actual_input_migration_once(ceiling):
 def test_fixture_requires_dependency_table_before_input_counter():
     with pytest.raises(ValueError, match="requires migration 057"):
         _fixture_projection_migrations(_migrations("056", "090"), "077")
+
+
+def test_fixture_rejects_duplicate_source_evidence_migration():
+    with pytest.raises(ValueError, match="exactly one.*091"):
+        _fixture_projection_migrations(_migrations("057", "090", "091", "091"), "091")

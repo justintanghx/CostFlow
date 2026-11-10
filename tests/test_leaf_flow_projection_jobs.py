@@ -424,6 +424,7 @@ def test_flow_projection_persists_exact_local_oracle_leaf_tree() -> None:
             "is_user_modified": False,
             "source_batch_id": "batch-7",
             "output_revision": 0,
+            "contract_allocation": "{}",
         }
     assert sum(row["split_amount"] for row in persisted if row["is_leaf"]) == 100.0
     assert result.output_revision == 5
@@ -1400,7 +1401,7 @@ def test_cost_code_scan_does_not_exclude_a_persisted_automatic_tree(
     )
 
     assert scanned == 1
-    assert staged_sources == [(0, source)]
+    assert staged_sources == [(0, {**source, "_original_source": source})]
     assert staged_rows == automatic
     manual_lookups = [
         (sql, params) for sql, params in cursor.calls if "from split_rows selected" in sql.lower()
@@ -2091,6 +2092,7 @@ def test_worker_source_payload_applies_only_permitted_business_overrides() -> No
         {
             "amount": "700",
             "_amount_override_applied": True,
+            "_original_source": source,
         }
     )
     assert rows == [expected]
@@ -2122,7 +2124,8 @@ def test_worker_source_payload_applies_only_permitted_business_overrides() -> No
         "source_record_id",
     ):
         assert field in sql
-    assert "source.raw_json" not in sql
+    assert "source.raw_json as raw_json" not in sql
+    assert "::jsonb->'_original_form' as original_form" in sql
     assert "jsonb_strip_nulls" not in sql
     assert "source_artifact_path" not in sql
     assert "imported_at" not in sql

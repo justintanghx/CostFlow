@@ -15,6 +15,15 @@ def explicit_cost_code(value: str) -> str:
     return ""
 
 
+def exact_cost_code_entry(token, index):
+    """Look up the complete source identity, bypassing display-label peeling."""
+    mapping = getattr(index, "by_code", index)
+    entry = mapping.get(token)
+    if entry is not None and str(getattr(entry, "code", token)) == token:
+        return entry
+    return None
+
+
 def dictionary_cost_code(value: str, index) -> str:
     """Resolve an existing dictionary identity, never a guessed parent or name.
 
@@ -22,17 +31,13 @@ def dictionary_cost_code(value: str, index) -> str:
     may include their display suffix; normalization still has to match a full
     existing code. Multiple distinct codes are not one financial identity.
     """
-    text = str(value or "").strip()
-    if not text or "|" in text:
+    items = source_cost_code_items(value)
+    if len(set(items)) != 1:
         return ""
-    token = text.split()[0]
-    for candidate in dict.fromkeys((text, token, explicit_cost_code(token))):
-        if not candidate:
-            continue
-        entry = index.get(candidate)
-        if entry is not None:
-            return str(getattr(entry, "code", candidate))
-    return ""
+    token = items[0]
+    # Exact dictionary identity only: no width repair or prefix truncation.
+    entry = exact_cost_code_entry(token, index)
+    return str(getattr(entry, "code", token)) if entry is not None else ""
 
 
 def normalise_cost_code(value: str) -> str:
@@ -56,3 +61,42 @@ def normalise_cost_code(value: str) -> str:
 
 def looks_like_cost_code(value: str) -> bool:
     return bool(re.match(r"^\d{2}-\d{2}-\d{4}$", value or ""))
+
+
+# Capture the whole numeric token, including malformed widths, before validation.
+_SOURCE_CODE = re.compile(r"(?<![\w-])(?:\d+(?:\s*-\s*\d+){2,}|\d{2,}\s*-\s*\d{4,})(?:[A-Za-z_][\w.-]*|\.[\w.-]+|-[A-Za-z_][\w.-]*)?(?![\w-])")
+
+
+def source_cost_code_items(value, *, preserve_empty=False):
+    """Read ordered source items without splitting a code's display description.
+
+    Repeated codes and explicit empty array slots remain positional. Unknown or
+    malformed numeric codes remain raw, never padded or truncated. Text-only
+    entries retain the existing text recognition path.
+    """
+    if isinstance(value, (list, tuple)):
+        return [item for entry in value for item in
+                source_cost_code_items(entry, preserve_empty=preserve_empty)]
+    if isinstance(value, dict):
+        for key in ("code", "value", "text", "name"):
+            if key in value:
+                return source_cost_code_items(value[key], preserve_empty=preserve_empty)
+        return []
+    text = str(value or "").strip()
+    if not text:
+        return [""] if preserve_empty else []
+    parts = text.split("|")
+    if preserve_empty and len(parts) > 1 and all(
+        not part.strip() or _SOURCE_CODE.fullmatch(part.strip()) for part in parts
+    ):
+        return [part.strip() for part in parts]
+    matches = list(_SOURCE_CODE.finditer(text))
+    if matches:
+        return [re.sub(r"\s+", "", match.group()) for match in matches]
+    from ..schema import split_multi_token
+    return split_multi_token(text)
+
+
+def source_has_code(value):
+    """Whether this source explicitly supplies code-shaped identities."""
+    return any(_SOURCE_CODE.fullmatch(item) for item in source_cost_code_items(value))

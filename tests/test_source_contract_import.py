@@ -1,0 +1,379 @@
+import asyncio
+import json
+from dataclasses import asdict
+from io import BytesIO
+
+import pytest
+
+from business_api.file_imports import _apply_rows, parse_import_file
+from business_api.models import UserContext
+from business_api.source_contract_import import PROTOCOL, TARGET, prepare_packets
+from costflow.integrations.sfh_contract_mapping import SFH_BINDINGS
+
+
+def manifest():
+    schema = [
+        {
+            "field_id": f.field_id,
+            "field_name": f.role,
+            "type": f.field_type,
+            "property": {"currency_code": "USD"} if f.field_type == 2 else {},
+        }
+        for f in SFH_BINDINGS
+    ]
+    record = {
+        "record_id": "recOne",
+        "fields": {
+            "scope": ["Framing"],
+            "method": "Subcontractor",
+            "codes": "06-11-0030 | Framing Subcontractor",
+            "final": 100,
+            "bid": 200,
+            "vendor": "Supplier",
+            "project": "975 Berry Ave",
+            "date": 1704067200000,
+            "awarded": True,
+            "change_order": False,
+        },
+    }
+    return {
+        "schema": PROTOCOL,
+        "capture": {
+            "schema": schema,
+            "records": [record],
+            "capture": {
+                "target": asdict(TARGET),
+                "unique_count": 1,
+                "provider_total": 1,
+                "duplicate_count": 0,
+                "state": "captured",
+                "pages": [{"page": 1, "records": 1}],
+            },
+        },
+    }
+
+
+def parse(data=None):
+    return parse_import_file(
+        import_type="contract_ledger",
+        filename="source.json",
+        stream=BytesIO(json.dumps(data or manifest()).encode()),
+    )
+
+
+PROJECTS = [
+    {
+        "project_id": "S0047",
+        "project_number": "S0047",
+        "project_name": "975 Berry Ave",
+        "raw_json": {},
+    }
+]
+VENDORS = [
+    {
+        "vendor_id": "V1",
+        "vendor_number": "V1",
+        "vendor_name": "Supplier",
+        "recognition_aliases": "",
+        "is_supplemental": False,
+    }
+]
+CODES = [{"code": "06-11-0030", "description": "Framing", "level": 3, "sort_index": 0}]
+
+
+def test_source_mapping_releases_read_transaction_before_cpu_work(monkeypatch):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    import business_api.source_contract_import as module
+
+    active = []
+
+    class Cur:
+        async def execute(self, query):
+            assert query == "set transaction isolation level repeatable read read only"
+
+    class Conn:
+        @asynccontextmanager
+        async def cursor(self):
+            yield Cur()
+
+    class Pool:
+        @asynccontextmanager
+        async def connection(self):
+            active.append(True)
+            try:
+                yield Conn()
+            finally:
+                active.pop()
+
+    async def masters(cur):
+        assert active
+        return {"projects": PROJECTS, "vendors": VENDORS, "codes": CODES}
+
+    original = module.prepare_packets
+
+    def prepare(*args, **kwargs):
+        assert not active, "Expensive mapping must not own a transaction or writer fence"
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(module, "_mapping_masters", masters)
+    monkeypatch.setattr(module, "prepare_packets", prepare)
+    parsed = parse()
+    prepared = asyncio.run(module.prepare_source_contract_import(SimpleNamespace(_pool=Pool()), parsed))
+    assert prepared.source_hash == parsed.source_metadata["source_hash"]
+    assert prepared.packets[0]["source_contract"]["total_minor"] == 10000
+
+
+@pytest.mark.parametrize("drift", ["masters", "source", "packets"])
+def test_prepared_contract_import_rejects_drift_before_any_write(monkeypatch, drift):
+    from copy import deepcopy
+
+    import business_api.dependency_scopes as scopes
+    import business_api.source_contract_import as module
+
+    parsed = parse()
+    masters = {"projects": deepcopy(PROJECTS), "vendors": deepcopy(VENDORS), "codes": deepcopy(CODES)}
+    packets = prepare_packets(parsed.rows, parsed.source_metadata["schema"], **masters)
+    prepared = module.PreparedSourceContracts(module.digest(parsed.rows), module.digest(parsed.source_metadata["schema"]),
+        module.digest(masters), module.digest(packets), packets)
+    if drift == "masters":
+        masters["projects"][0]["project_name"] = "A newer manual project name"
+    elif drift == "source":
+        parsed.rows[0]["fields"]["final"] = 90
+    else:
+        packets[0]["source_contract"]["total_minor"] = 9000
+
+    async def current(_):
+        return masters
+
+    async def guard(*args, **kwargs):
+        pass
+
+    monkeypatch.setattr(module, "_mapping_masters", current)
+    monkeypatch.setattr(scopes, "lock_global_scope", guard)
+    cur = Cursor()
+    with pytest.raises(ValueError, match="preparation_changed"):
+        asyncio.run(module.apply_source_contract_rows(cur, parsed,
+            user=UserContext(user_id="actor", role="admin"), changed_rows=[], prepared=prepared))
+    assert cur.writes == 0
+
+
+def test_actual_json_import_parser_and_shared_mapper_keep_source_uuid():
+    parsed = parse()
+    assert parsed.source_kind == "verified_lark_contract_capture"
+    packets = prepare_packets(
+        parsed.rows,
+        parsed.source_metadata["schema"],
+        projects=PROJECTS,
+        vendors=VENDORS,
+        codes=CODES,
+    )
+    assert not packets[0]["pending_reasons"]
+    assert packets[0]["source_contract"]["details"][0]["amount_minor"] == 10000
+    changed = manifest()
+    changed["capture"]["records"][0]["fields"].update(date=1704153600000, awarded=False)
+    other = parse(changed)
+    packets2 = prepare_packets(
+        other.rows, other.source_metadata["schema"], projects=PROJECTS, vendors=VENDORS, codes=CODES
+    )
+    assert (
+        packets2[0]["source_contract"]["contract_id"]
+        == packets[0]["source_contract"]["contract_id"]
+    )
+    assert "not_awarded" in packets2[0]["pending_reasons"]
+
+
+@pytest.mark.parametrize("change", ["duplicate", "missing_page", "wrong_target", "wrong_currency"])
+def test_parser_refuses_incomplete_or_changed_source(change):
+    data = manifest()
+    if change == "duplicate":
+        data["capture"]["records"] *= 2
+    elif change == "missing_page":
+        data["capture"]["capture"]["pages"] = []
+    elif change == "wrong_target":
+        data["capture"]["capture"]["target"]["table_id"] = "other"
+    else:
+        next(f for f in data["capture"]["schema"] if f["field_id"] == "fld73ZYkks")["property"][
+            "currency_code"
+        ] = "CNY"
+    with pytest.raises(ValueError):
+        parse(data)
+
+
+class Cursor:
+    def __init__(self):
+        self.heads = {}
+        self.lines = {}
+        self.result = []
+        self.writes = 0
+
+    async def execute(self, sql, params=()):
+        sql = sql if isinstance(sql, str) else sql.as_string()
+        self.result = []
+        if sql.startswith("select id,org_id,raw_json"):
+            self.result = [
+                {"id": key, "org_id": "local", "raw_json": row[-1]}
+                for key, row in self.heads.items()
+                if key in params[0]
+            ]
+        elif sql.startswith("select id,org_id,contract_id"):
+            self.result = [
+                {"id": key, "org_id": "local", "contract_id": row[2]}
+                for key, row in self.lines.items()
+                if key in params[0]
+            ]
+        elif sql.startswith('insert into "cloud_contract_ledger"'):
+            for row in params[0].obj:
+                old = self.heads.get(row["id"])
+                self.heads[row["id"]] = tuple(row.values())
+                if old is None or old[-1] != row["raw_json"]:
+                    self.result.append({"id": row["id"], "revision": 1})
+                    self.writes += 1
+        elif sql.startswith('insert into "cloud_contract_ledger_lines"'):
+            for row in params[0].obj:
+                old = self.lines.get(row["id"])
+                self.lines[row["id"]] = tuple(row.values())
+                if old is None or old[-1] != row["raw_json"]:
+                    self.result.append({"id": row["id"], "revision": 1,
+                                        "contract_id": row["contract_id"]})
+                    self.writes += 1
+        elif sql.startswith("update cloud_contract_ledger_lines"):
+            self.result = []
+        else:
+            raise AssertionError(sql)
+
+    async def fetchone(self):
+        return self.result.pop(0) if self.result else None
+
+    async def fetchall(self):
+        result = self.result
+        self.result = []
+        return result
+
+
+def test_actual_apply_dispatch_writes_source_head_and_true_line_once(monkeypatch):
+    import business_api.contract_edit_history as history
+    import business_api.dependency_scopes as scopes
+    import business_api.flow_leaf_projection as flows
+
+    async def projects(cur):
+        return PROJECTS
+
+    async def vendors(cur):
+        return VENDORS
+
+    async def codes(cur):
+        return CODES
+
+    async def noop(*args, **kwargs):
+        pass
+
+    monkeypatch.setattr(flows, "_project_authority_rows", projects)
+    monkeypatch.setattr(flows, "_vendor_authority_rows", vendors)
+    monkeypatch.setattr(flows, "_cost_code_rows", codes)
+    monkeypatch.setattr(scopes, "lock_global_scope", noop)
+    monkeypatch.setattr(history, "publish_cascade_line_revisions", noop)
+
+    async def run():
+        cur = Cursor()
+        user = UserContext(user_id="real-user", role="admin")
+        changed = []
+        assert await _apply_rows(cur, parse(), user=user, changed_master_rows=changed) == 1
+        assert len(cur.heads) == len(cur.lines) == len(changed) == 1
+        raw = json.loads(next(iter(cur.heads.values()))[-1])
+        assert raw["_source_contract"]["source_identity"][-1] == "recOne"
+        changed = []
+        assert await _apply_rows(cur, parse(), user=user, changed_master_rows=changed) == 1
+        assert not changed and cur.writes == 2
+        pending = manifest()
+        pending["capture"]["records"][0]["fields"]["codes"] = "06-11-0030 | 08-50-0030"
+        await _apply_rows(cur, parse(pending), user=user, changed_master_rows=[])
+        assert json.loads(next(iter(cur.heads.values()))[-1])["_source_contract"]["pending_reasons"]
+        with pytest.raises(ValueError, match="global_import_actor"):
+            await _apply_rows(
+                cur,
+                parse(),
+                user=UserContext(user_id="local", role="admin"),
+                changed_master_rows=[],
+            )
+
+    asyncio.run(run())
+
+
+def test_existing_file_apply_refuses_unverified_actor_before_source_read(monkeypatch):
+    import business_api.source_contract_import as source_import
+    from business_api.file_imports import apply_business_file_import
+    from business_api.models import ImpactRule
+    from business_api.repository import InMemoryBusinessRepository
+
+    async def forbidden(_):
+        raise AssertionError("must not read source before actor checks")
+
+    monkeypatch.setattr(source_import, "verify_current_capture", forbidden)
+    impact = ImpactRule(
+        operation="import",
+        entity_type="contract_ledger",
+        direct_tables=[],
+        read_models=[],
+        compute_jobs=[],
+        cache_scopes=[],
+    )
+    with pytest.raises(ValueError, match="authenticated_global_actor"):
+        asyncio.run(
+            apply_business_file_import(
+                InMemoryBusinessRepository(),
+                parse(),
+                user=UserContext(user_id="real-user", role="editor"),
+                impact=impact,
+                operation_id="op",
+                diagnostics_id="diag",
+                actor_session_id="session",
+            )
+        )
+
+
+def test_current_official_source_validation_detects_changed_record(monkeypatch):
+    from dataclasses import make_dataclass
+
+    import costflow.integrations.lark_live_capture as capture_module
+    import costflow.integrations.lark_read_transport as transport_module
+    from business_api.source_contract_import import verify_current_capture
+
+    data = manifest()["capture"]
+    Receipt = make_dataclass(
+        "Receipt",
+        [
+            ("target", object),
+            ("unique_count", int),
+            ("provider_total", int),
+            ("duplicate_count", int),
+            ("state", str),
+            ("pages", list),
+        ],
+    )
+    receipt = Receipt(TARGET, 1, 1, 0, "captured", [{"page": 1, "records": 1}])
+
+    class Transport:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+    class Capture:
+        def __init__(self, transport):
+            pass
+
+        async def base(self, source, page):
+            assert source.source_id == "sfh_contracts"
+            await page(1, None, {"data": {"items": data["records"]}}, None)
+            return TARGET, data["schema"], receipt, "schema-hash"
+
+    monkeypatch.setattr(transport_module, "LarkReadTransport", Transport)
+    monkeypatch.setattr(capture_module, "LarkLiveCapture", Capture)
+    parsed = parse()
+    assert len(asyncio.run(verify_current_capture(parsed))) == 1
+    data["records"][0]["fields"]["final"] = 99
+    with pytest.raises(ValueError, match="source_changed_repreview"):
+        asyncio.run(verify_current_capture(parsed))

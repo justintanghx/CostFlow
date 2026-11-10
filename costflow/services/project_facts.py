@@ -17,7 +17,8 @@ from datetime import UTC, datetime
 
 SCHEMA_VERSION = "project_facts.v2"
 CANONICAL_FINANCIAL_SCHEMA = "project_facts.v3"
-COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION = "costflow.project_cost_code_financial_fact.v16"
+# v17: source-bound contract allocations and verified currency eligibility.
+COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION = "costflow.project_cost_code_financial_fact.v17"
 ASSEMBLER_VERSION = "project_fact_views.v1"
 VIEW_KEYS = frozenset({"cost_code", "fee_category", "supplier", "cost_summary_detail", "payment", "cost_summary"})
 
@@ -95,13 +96,25 @@ def cost_code_dictionary_ref(rows) -> dict:
         {"rows": sorted(selected, key=lambda row: row["code"])})}
 
 
-def project_contract_context_ref(rows, *, project_id: str) -> dict:
-    """Bind the exact project contract display rows, including effective amounts."""
+def project_contract_display_rows(rows, *, project_id: str) -> list[dict]:
+    """Detach project display fields from complete server-side contract proof."""
     rows = list(rows)
+    if any(not isinstance(row, Mapping) for row in rows):
+        raise ReadModelUnavailable("project contract context identity is ambiguous")
     keys = [(str(row.get("contract_id") or ""), str(row.get("line_id") or "")) for row in rows]
     if (not project_id or any(not key[0] for key in keys) or len(set(keys)) != len(keys)
             or any(str(row.get("line_project_id") or row.get("contract_project_id") or "") != project_id for row in rows)):
         raise ReadModelUnavailable("project contract context identity is ambiguous")
+    # These are needed to validate a multi-project contract as a whole, but are
+    # not part of any one project's authorized display context.
+    server_fields = {"contract_raw_json", "physical_lines"}
+    return [{key: value for key, value in row.items() if key not in server_fields} for row in rows]
+
+
+def project_contract_context_ref(rows, *, project_id: str) -> dict:
+    """Bind the exact project contract display rows, including effective amounts."""
+    rows = project_contract_display_rows(rows, project_id=project_id)
+    keys = [(str(row.get("contract_id") or ""), str(row.get("line_id") or "")) for row in rows]
     return {"schema_version": "project_contract_context.v1", "project_id": project_id,
             "content_hash": project_facts_content_hash({"rows": [row for _, row in sorted(zip(keys, rows, strict=True))]})}
 
@@ -196,6 +209,9 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
     # The final JSON freeze below detaches the complete payload, including all
     # nested scope values. Copy only the containers changed while assembling it.
     compact_scope = {key: scope[key] for key in _SCOPE_FIELDS if key in scope}
+    if "contract_rows" in compact_scope:
+        compact_scope["contract_rows"] = project_contract_display_rows(
+            compact_scope["contract_rows"], project_id=project_id)
     if comparisons is not None:
         compact_scope["ledger_comparisons"] = [comparisons[key] for key in sorted(comparisons)]
     if canonical_financial_values:
