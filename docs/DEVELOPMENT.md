@@ -447,6 +447,10 @@ and unsupported native encodings retain the standard JSON behavior. No digest
 is cached or skipped. Persisted bytes, schemas, old-reader compatibility,
 complete manifests and all content/business checks remain unchanged. Ordinary
 cache encodings use the standard C encoder without a recursive preparation copy.
+The native encoder expands exact retained edit bindings directly into its JSON
+mapping, avoiding temporary frozen wrappers and their second copies. It still
+encodes every descriptor and variable value; custom binding subclasses retain
+their public mapping behavior, and no serialized descriptor is memoized.
 These changes do not establish cold-start, first-input or full-query latency
 targets; complete cached presentation still waits for full validation.
 The bundle encoder consumes retained edit bindings directly and validates each

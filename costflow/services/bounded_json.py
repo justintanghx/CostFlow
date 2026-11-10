@@ -56,7 +56,15 @@ class CanonicalJsonEncoder:
     def _parsed_default(self, value):
         if type(value) is CanonicalJsonFloat:
             return self.native.Fragment(self.encoder.encode(float(value)).encode("utf-8"))
-        if type(value) in (FlowColumnValues, self.bindings, self.immutable[0]):
+        if type(value) is self.bindings:
+            # Match FlowEditBindings.__getitem__ exactly, without constructing
+            # two frozen descriptor wrappers only to copy them in this callback.
+            # Every actual binding is still encoded; no route or digest is cached.
+            return {field: {**template["descriptor"], "entity_id": identity,
+                           "expected_revision": revision,
+                           "payload": {**template["payload"], **variable}}
+                    for field, (template, identity, revision, variable) in dict.items(value)}
+        if type(value) in (FlowColumnValues, self.immutable[0]):
             return dict(value.items())
         if isinstance(value, self.immutable[1]):
             return list(value)
