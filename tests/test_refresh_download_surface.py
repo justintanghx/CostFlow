@@ -7,10 +7,15 @@ from costflow.integrations.download import download_error_event
 
 
 def test_download_status_is_structured_sanitized_and_retranslatable(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path,
+    request,
 ):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     import costflow.services.error_guard as error_guard
-    from costflow.services.i18n import set_language
 
     raw = "Lark 未登录: browser-secret-sentinel"
     monkeypatch.setattr(error_guard, "_log_dir", str(tmp_path))
@@ -36,14 +41,18 @@ def test_download_status_is_structured_sanitized_and_retranslatable(
         assert "diagnostics ID" in en
         assert raw not in en
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
-def test_download_dashboard_retranslates_from_semantic_state(qapp):
+def test_download_dashboard_retranslates_from_semantic_state(qapp, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from PyQt6.QtWidgets import QLabel, QWidget
 
     from costflow.app.controllers.download_controller import DownloadMixin
-    from costflow.services.i18n import set_language
 
     class _FakeWin(QWidget):
         MAX_AUTO_RETRIES = 4
@@ -91,15 +100,19 @@ def test_download_dashboard_retranslates_from_semantic_state(qapp):
         assert "7 succeeded" in win.lbl_file_stats.text()
         assert "00:00:20 elapsed" in win.lbl_time_stats.text()
     finally:
-        set_language("zh")
+        set_language(previous_language)
         win.deleteLater()
 
 
-def test_idle_and_active_download_rows_retranslate_from_semantic_state(qapp):
+def test_idle_and_active_download_rows_retranslate_from_semantic_state(qapp, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from PyQt6.QtWidgets import QWidget
 
     from costflow.app.controllers.download_controller import DownloadMixin
-    from costflow.services.i18n import set_language
 
     class _Model:
         def __init__(self):
@@ -168,7 +181,7 @@ def test_idle_and_active_download_rows_retranslate_from_semantic_state(qapp):
         assert "Lark download complete" in win.filtered_records[1]["task_status_text"]
         assert win.filtered_records[1]["validation_text"] == "Counts match"
     finally:
-        set_language("zh")
+        set_language(previous_language)
         win.deleteLater()
 
 
@@ -218,13 +231,17 @@ def test_record_table_status_colors_use_semantic_events_not_display_text(qapp):
     )
 
 
-def test_refresh_failures_hide_raw_cause_and_retranslate(qapp, monkeypatch, tmp_path):
+def test_refresh_failures_hide_raw_cause_and_retranslate(qapp, monkeypatch, tmp_path, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from PyQt6.QtWidgets import QLabel, QMessageBox, QWidget
 
     import costflow.services.error_guard as error_guard
     from costflow.app.controllers.refresh import RefreshMixin
     from costflow.constants import SOURCE_RAMP, SOURCE_SPEED_LARK
-    from costflow.services.i18n import set_language
 
     details = []
     monkeypatch.setattr(error_guard, "_log_dir", str(tmp_path))
@@ -277,11 +294,17 @@ def test_refresh_failures_hide_raw_cause_and_retranslate(qapp, monkeypatch, tmp_
         assert "Speed Lark" in win.lbl_excel_status.toolTip()
         assert "登录失效" not in win.lbl_excel_status.toolTip()
     finally:
-        set_language("zh")
+        set_language(previous_language)
     win.deleteLater()
 
 
-def test_refresh_partial_failure_preserves_source_identity_not_raw_cause(qapp, monkeypatch):
+def test_refresh_partial_failure_preserves_source_identity_not_raw_cause(qapp, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     from PyQt6.QtWidgets import QLabel, QMessageBox, QWidget
 
     from costflow.app.controllers.refresh import RefreshMixin

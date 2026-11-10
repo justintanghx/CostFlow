@@ -69,8 +69,12 @@ def test_controller_builds_read_only_actions_from_cloud_row_identity() -> None:
     assert actions[1].project_id == "p-1"
 
 
-def test_controller_disables_project_action_when_row_has_no_exact_project() -> None:
-    from costflow.services.i18n import set_language
+def test_controller_disables_project_action_when_row_has_no_exact_project(request) -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
 
     row = GridRow(
         row_id="flow-projection-speed-rk",
@@ -92,7 +96,7 @@ def test_controller_disables_project_action_when_row_has_no_exact_project() -> N
         zh_actions = _Window()._v2_source_data_menu_actions(_Grid([row]), row.row_id)
         assert "项目 id" in zh_actions[1].disabled_reason.casefold()
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
 def test_controller_never_recovers_missing_cloud_identity_from_local_runtime() -> None:
@@ -111,7 +115,13 @@ def test_controller_never_recovers_missing_cloud_identity_from_local_runtime() -
     assert actions[1].enabled is False
 
 
-def test_grid_context_menu_entries_open_the_exact_authoritative_row_and_project() -> None:
+def test_grid_context_menu_entries_open_the_exact_authoritative_row_and_project(request) -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     row = GridRow(
         row_id="flow-projection-payment-rk",
         record_id=8,
@@ -155,8 +165,12 @@ def test_grid_context_menu_disables_project_entry_without_exact_project_id() -> 
     assert actions[1][2] is False
 
 
-def test_source_row_dialog_repaints_authoritative_payload(qapp) -> None:
-    from costflow.services.i18n import set_language
+def test_source_row_dialog_repaints_authoritative_payload(qapp, request) -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
 
     set_language("zh")
     dialog = SourceRowDataDialog()
@@ -197,12 +211,16 @@ def test_source_row_dialog_repaints_authoritative_payload(qapp) -> None:
             )
         )
     finally:
-        set_language("zh")
+        set_language(previous_language)
         dialog.close()
 
 
-def test_project_dialog_filters_sources_and_emits_keyset_page_request(qapp) -> None:
-    from costflow.services.i18n import set_language
+def test_project_dialog_filters_sources_and_emits_keyset_page_request(qapp, request) -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
 
     set_language("zh")
     dialog = ProjectSourceDataDialog(project_id="p-1")
@@ -245,7 +263,7 @@ def test_project_dialog_filters_sources_and_emits_keyset_page_request(qapp) -> N
         assert dialog.table.horizontalHeaderItem(4).text() == "Payee"
         assert dialog.table.item(0, 4).text() == "Vendor"
     finally:
-        set_language("zh")
+        set_language(previous_language)
         dialog.close()
 
 
@@ -281,7 +299,13 @@ def test_source_data_worker_is_cancellable_and_never_runs_on_ui_thread(qapp) -> 
     assert cancelled_results == []
 
 
-def test_row_entry_opens_immediately_then_repaints_from_worker(qapp) -> None:
+def test_row_entry_opens_immediately_then_repaints_from_worker(qapp, request) -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     payload = {
         "source_type": "speed_lark",
         "record_key": "speed_lark:request:cf-1",

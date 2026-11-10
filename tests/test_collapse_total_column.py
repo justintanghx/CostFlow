@@ -73,6 +73,11 @@ class CollapseKeepsHeadlineTest(unittest.TestCase):
 
 class CollapsedTotalLabelTest(unittest.TestCase):
     def test_headline_shows_total_when_collapsed(self):
+        from costflow.services.i18n import current_language, set_language
+
+        self.addCleanup(set_language, current_language())
+        set_language("zh")
+
         self.assertEqual(
             collapsed_total_label("budget_band", "bg_amount", {"budget_band"}, "预算金额"), "合计"
         )
@@ -93,6 +98,11 @@ class GroupedHeaderLeafLabelTest(unittest.TestCase):
     def test_header_relabels_supergroup_headline_to_total(self):
         # 科目视角重做 A: COST_CODE 列已 remap 到 5 大类; 折叠「动态成本」大类 → 代表列
         # subject_dynamic_cost 第二行改显「合计」(横向折叠收成合计列), 其余列/别大类不变。
+        from costflow.services.i18n import current_language, set_language
+
+        self.addCleanup(set_language, current_language())
+        set_language("zh")
+
         cols = visible_columns(ViewMode.COST_CODE)
         hdr = GroupedHeader(cols)
         self.addCleanup(hdr.deleteLater)

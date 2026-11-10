@@ -48,7 +48,13 @@ class _Window(GridInteractionMixin):
         return self._status
 
 
-def test_contract_link_user_entry_chooses_one_distinct_link(monkeypatch, qapp) -> None:
+def test_contract_link_user_entry_chooses_one_distinct_link(monkeypatch, qapp, request) -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     heads = [
         ({"id": "c1", "contract_name": "A", "preview_url": "https://example.test/a"}, []),
         ({"id": "c2", "contract_name": "B", "preview_url": "https://example.test/b"}, []),

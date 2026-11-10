@@ -313,7 +313,14 @@ def test_cloud_double_click_opens_only_verified_row_payload(column_key: str) -> 
 def test_cloud_double_click_missing_verified_link_is_visible_and_never_reads_local(
     monkeypatch,
     column_key: str,
+    request,
 ) -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     harness = _DoubleClickHarness()
     harness._v2_grid_row_values_for_context = lambda _row_id, *, grid=None: {"record_key": "cloud-row-missing"}
     messages = []

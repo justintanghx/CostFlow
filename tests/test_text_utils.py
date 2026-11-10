@@ -58,13 +58,20 @@ def test_parse_int(value, expected):
         (False, "", "无"),
     ],
 )
-def test_attachment_display_parses_lark_count_text(has_attachment, attachment_count, expected):
+def test_attachment_display_parses_lark_count_text(has_attachment, attachment_count, expected, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     assert tu.attachment_display(has_attachment, attachment_count) == expected
 
 
 def test_attachment_display_uses_current_language_without_changing_presence():
-    from costflow.services.i18n import set_language
+    from costflow.services.i18n import current_language, set_language
 
+    previous_language = current_language()
     try:
         set_language("en")
         assert tu.attachment_display("Y", 2) == "Yes/2"
@@ -72,7 +79,7 @@ def test_attachment_display_uses_current_language_without_changing_presence():
         assert tu.attachment_present("Y") is True
         assert tu.attachment_present("N") is False
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
 def test_normalize_for_search():

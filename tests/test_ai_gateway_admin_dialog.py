@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import re
 
-from costflow.services.i18n import set_language
-
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
@@ -38,7 +36,13 @@ class _FakeClient:
         return {"ok": True}
 
 
-def test_dialog_populates_from_config(qapp):
+def test_dialog_populates_from_config(qapp, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     from costflow.views.ai_gateway_admin_dialog import AiGatewayAdminDialog
 
     dlg = AiGatewayAdminDialog(_FakeClient())
@@ -120,7 +124,12 @@ def test_add_provider_saves_base_url_and_key(qapp, monkeypatch):
     assert ("kimi", "sk-k") in c.key_sets
 
 
-def test_gateway_action_prompts_are_english_in_english_mode(qapp, monkeypatch):
+def test_gateway_action_prompts_are_english_in_english_mode(qapp, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
     from costflow.views.ai_gateway_admin_dialog import AiGatewayAdminDialog
@@ -159,7 +168,7 @@ def test_gateway_action_prompts_are_english_in_english_mode(qapp, monkeypatch):
         )
         dlg._on_set_key("glm", "Zhipu GLM")
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
     assert prompts, "expected prompt capture for add provider / set key"
     assert infos, "expected information message capture for add provider / set key"
@@ -171,14 +180,26 @@ def test_gateway_action_prompts_are_english_in_english_mode(qapp, monkeypatch):
         assert not CJK_RE.search(text), f"info text still contains Chinese: {text!r}"
 
 
-def test_no_client_does_not_crash(qapp):
+def test_no_client_does_not_crash(qapp, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     from costflow.views.ai_gateway_admin_dialog import AiGatewayAdminDialog
 
     dlg = AiGatewayAdminDialog(None)  # 没网关/没登录 → 友好提示, 不崩
     assert "未连接" in dlg._default_label.text()
 
 
-def test_unknown_gateway_error_is_sanitized(monkeypatch):
+def test_unknown_gateway_error_is_sanitized(monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     from costflow.views.ai_gateway_admin_dialog import AiGatewayAdminDialog
 
     monkeypatch.setattr(
@@ -190,7 +211,12 @@ def test_unknown_gateway_error_is_sanitized(monkeypatch):
     assert "secret gateway detail" not in message
 
 
-def test_key_and_quota_load_failures_are_not_reported_as_missing_or_blank(qapp, monkeypatch):
+def test_key_and_quota_load_failures_are_not_reported_as_missing_or_blank(qapp, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.views.ai_gateway_admin_dialog import AiGatewayAdminDialog
 
     class _FailingReadClient(_FakeClient):

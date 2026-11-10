@@ -8,8 +8,9 @@ from costflow.services import i18n
 
 
 class UiLabelTranslationTest(unittest.TestCase):
-    def tearDown(self):
-        i18n.set_language("zh")  # 隔离: 复位全局语言, 不影响其它用例
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(i18n.set_language, i18n.current_language())
 
     def test_stable_keys_render_in_both_languages(self):
         cases = {
@@ -116,10 +117,12 @@ class UiLabelTranslationTest(unittest.TestCase):
 class RibbonI18nTest(unittest.TestCase):
     """条4: 功能区标签页(开始/数据源/组合筛选/下载)切语言重译。"""
 
-    def tearDown(self):
-        i18n.set_language("zh")
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(i18n.set_language, i18n.current_language())
 
     def test_ribbon_tabs_retranslate(self):
+        i18n.set_language("zh")
         import os
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -140,8 +143,9 @@ class RibbonI18nTest(unittest.TestCase):
 
 
 class ChangeLogDialogI18nTest(unittest.TestCase):
-    def tearDown(self):
-        i18n.set_language("zh")
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(i18n.set_language, i18n.current_language())
 
     def test_dialog_headers_and_title_translate(self, *_):
         import os

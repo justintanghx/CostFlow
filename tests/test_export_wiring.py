@@ -5,7 +5,6 @@ import re
 from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QLabel, QMessageBox, QPushButton
 
 from costflow.services.excel_workbook_export import ExportCell, ExportColumn, ExportSheet
-from costflow.services.i18n import current_language, set_language
 from costflow.views.grid_columns import ViewMode
 
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
@@ -124,8 +123,14 @@ def test_cost_report_generic_export_never_falls_through_to_hidden_grid(
     assert "Word/PDF" in messages[0][1]
 
 
-def test_current_view_label_falls_back():
+def test_current_view_label_falls_back(request):
     # 取不到 mode 时回退"数据"(不抛)。
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     from costflow.app.main_window import MainWindow
 
     win = MainWindow.__new__(MainWindow)
@@ -133,7 +138,12 @@ def test_current_view_label_falls_back():
     assert win._v2_current_view_label() == "数据"
 
 
-def test_export_language_picker_is_english_in_english_mode(loaded_window, monkeypatch):
+def test_export_language_picker_is_english_in_english_mode(loaded_window, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     captured = {}
 
     def _fake_get_item(parent, title, prompt, items, current, editable):
@@ -150,7 +160,7 @@ def test_export_language_picker_is_english_in_english_mode(loaded_window, monkey
     try:
         choice = loaded_window._v2_pick_export_language()
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
     assert choice == "en"
     _assert_no_cjk(
@@ -159,7 +169,12 @@ def test_export_language_picker_is_english_in_english_mode(loaded_window, monkey
     )
 
 
-def test_export_column_picker_dialog_is_english(loaded_window, monkeypatch):
+def test_export_column_picker_dialog_is_english(loaded_window, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     captured = {}
 
     def _fake_exec(self, *args, **kwargs):
@@ -174,7 +189,7 @@ def test_export_column_picker_dialog_is_english(loaded_window, monkeypatch):
             [(ViewMode.FLOW, "流程视角"), (ViewMode.COST_SUMMARY, "成本汇总")]
         )
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
     assert result is None
     dialog = captured["dialog"]
@@ -187,8 +202,14 @@ def test_export_column_picker_dialog_is_english(loaded_window, monkeypatch):
 
 
 def test_export_cancel_language_choice_keeps_language_and_skips_save_dialog(
-    loaded_window, sample_projects, monkeypatch
+    loaded_window, sample_projects, monkeypatch,
+    request,
 ):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     win = loaded_window
     win._v2_project_filter.set_confirmed_names(sample_projects, emit=False)
     win._v2_apply_filters(immediate=True)
@@ -211,15 +232,21 @@ def test_export_cancel_language_choice_keeps_language_and_skips_save_dialog(
         win.export_data("excel")
         after = current_language()
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
     assert before == "en"
     assert after == "en"
 
 
 def test_hierarchy_export_failure_prompt_uses_current_ui_language_after_restore(
-    loaded_window, monkeypatch, tmp_path
+    loaded_window, monkeypatch, tmp_path,
+    request,
 ):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     warnings = []
     win = loaded_window
 
@@ -255,7 +282,7 @@ def test_hierarchy_export_failure_prompt_uses_current_ui_language_after_restore(
         win._v2_export_project_hierarchy("selected")
         assert current_language() == "en"
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
     assert warnings
     _assert_no_cjk([text for pair in warnings for text in pair], where="hierarchy export warning")
@@ -263,7 +290,12 @@ def test_hierarchy_export_failure_prompt_uses_current_ui_language_after_restore(
     assert "diagnostic ID" in warnings[0][1]
 
 
-def test_export_resolve_all_projects_prompt_is_english(loaded_window, monkeypatch):
+def test_export_resolve_all_projects_prompt_is_english(loaded_window, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     questions = []
 
     monkeypatch.setattr(
@@ -283,7 +315,7 @@ def test_export_resolve_all_projects_prompt_is_english(loaded_window, monkeypatc
             {f"P{i:02d}": f"项目{i:02d}" for i in range(21)},
         )
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
     assert questions
     _assert_no_cjk(
@@ -291,7 +323,12 @@ def test_export_resolve_all_projects_prompt_is_english(loaded_window, monkeypatc
     )
 
 
-def test_export_selected_projects_picker_title_is_english(loaded_window, monkeypatch):
+def test_export_selected_projects_picker_title_is_english(loaded_window, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     import costflow.views.project_picker_dialog as project_picker_dialog
 
     seen = {}
@@ -309,6 +346,6 @@ def test_export_selected_projects_picker_title_is_english(loaded_window, monkeyp
     try:
         loaded_window._v2_export_resolve_pids("selected", {"P1": "项目一"})
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
     _assert_no_cjk([seen["title"]], where="export selected project picker title")

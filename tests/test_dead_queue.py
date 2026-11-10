@@ -99,7 +99,13 @@ def test_dead_queue_count_helper(tmp_path):
     db.close()
 
 
-def test_dead_queue_dialog_renders_and_retries(qapp, tmp_path):
+def test_dead_queue_dialog_renders_and_retries(qapp, tmp_path, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     from costflow.views.dead_queue_dialog import DeadQueueDialog
 
     db = open_db(str(tmp_path / "t.db"))

@@ -45,8 +45,14 @@ def test_resolve_all_clears_then_count_zero(tmp_path):
     db.close()
 
 
-def test_inbox_renders_reimport_conflict(qapp, tmp_path):
+def test_inbox_renders_reimport_conflict(qapp, tmp_path, request):
     """R2/R3: flow_transaction 重导冲突 → 位置显示「流程·重导」、说明按事实/解释列分语气。"""
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     from costflow.views.conflict_inbox_dialog import ConflictInboxDialog
 
     db = open_db(str(tmp_path / "t.db"))
@@ -84,7 +90,13 @@ def test_inbox_renders_reimport_conflict(qapp, tmp_path):
     db.close()
 
 
-def test_inbox_renders_split_conflict_with_business_context(qapp, tmp_path):
+def test_inbox_renders_split_conflict_with_business_context(qapp, tmp_path, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     from costflow.views.conflict_inbox_dialog import ConflictInboxDialog
 
     db = open_db(str(tmp_path / "t.db"))
@@ -235,7 +247,13 @@ def test_inbox_force_local_requires_edit_permission(qapp, tmp_path):
     db.close()
 
 
-def test_inbox_dialog_renders_and_resolves(qapp, tmp_path):
+def test_inbox_dialog_renders_and_resolves(qapp, tmp_path, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     from costflow.views.conflict_inbox_dialog import (
         ConflictInboxDialog,
         unresolved_conflict_count,

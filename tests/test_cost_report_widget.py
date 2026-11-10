@@ -32,6 +32,11 @@ def _snaps():
 
 class CostReportWidgetTest(unittest.TestCase):
     def test_tabs_and_load(self):
+        from costflow.services.i18n import current_language, set_language
+
+        self.addCleanup(set_language, current_language())
+        set_language("zh")
+
         w = CostReportWidget()
         self.addCleanup(w.deleteLater)
         self.assertEqual(
@@ -135,6 +140,11 @@ class CostReportWidgetTest(unittest.TestCase):
 
     def test_filter_by_author(self):
         # req#2: 左栏「编制人」筛选下拉(全部 + distinct 作者)。
+        from costflow.services.i18n import current_language, set_language
+
+        self.addCleanup(set_language, current_language())
+        set_language("zh")
+
         w = CostReportWidget()
         self.addCleanup(w.deleteLater)
         w.load_snapshots(_snaps())

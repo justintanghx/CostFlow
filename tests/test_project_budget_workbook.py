@@ -349,11 +349,15 @@ def test_authoritative_org_workbook_renders_each_project_current_budget(qapp, db
         wb.deleteLater()
 
 
-def test_workbook_retranslate_updates_summary_labels(qapp, db, monkeypatch):
+def test_workbook_retranslate_updates_summary_labels(qapp, db, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     import types
 
     from costflow.services import business_api_read_models as read_models
-    from costflow.services.i18n import set_language
     from costflow.services.project_views import PresentedRow, PresentedView
     from costflow.views.budget_workbook import BudgetSummaryWidget, ProjectBudgetWorkbookWidget
 
@@ -395,16 +399,20 @@ def test_workbook_retranslate_updates_summary_labels(qapp, db, monkeypatch):
         assert summary._budget_cb.itemText(2) == "No Budget"
         assert summary.src.item(0, 8).text() == "View Version"
     finally:
-        set_language("zh")
+        set_language(previous_language)
         wb.deleteLater()
 
 
-def test_workbook_action_prompts_retranslate_to_english(qapp, db, monkeypatch):
+def test_workbook_action_prompts_retranslate_to_english(qapp, db, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     import types
 
     from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
-    from costflow.services.i18n import set_language
     from costflow.views.budget_workbook import ProjectBudgetWorkbookWidget
 
     MasterDataMirrorDAO(db).upsert_project(LOCAL_ORG_ID, "P1", "100 Main St")
@@ -459,7 +467,7 @@ def test_workbook_action_prompts_retranslate_to_english(qapp, db, monkeypatch):
         wb._hard_delete_tab("P1")
         wb._on_restore_clicked()
     finally:
-        set_language("zh")
+        set_language(previous_language)
         wb.deleteLater()
 
     for title, text in infos + warnings + questions + pickers:
@@ -1271,7 +1279,13 @@ def test_soft_delete_restore_and_deleted_tabs(db):
     assert dao.deleted_tabs(LOCAL_ORG_ID) == []
 
 
-def test_version_history_dialog_lists_and_marks_current(qapp, db):
+def test_version_history_dialog_lists_and_marks_current(qapp, db, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     import copy
 
     from costflow.views.budget_sheet import parse_version_row

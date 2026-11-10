@@ -198,10 +198,14 @@ def test_scoped_authority_state_rerenders_without_exposing_raw_failure(loaded_wi
     assert "diag-scope" in chinese and "diag-scope" in english
 
 
-def test_language_toggle_retranslates_view_bar(main_window):
+def test_language_toggle_retranslates_view_bar(main_window, request):
     # 大改造III E-M0b(req#4): 点中/EN 按钮 → 常用视角栏文字中英互切 + 存 SettingsDAO。
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.db import SettingsDAO
-    from costflow.services.i18n import set_language
 
     set_language("zh")
     win = main_window
@@ -218,11 +222,15 @@ def test_language_toggle_retranslates_view_bar(main_window):
 
     win._v2_toggle_language()  # → 中文(复原, 不影响其它用例)
     assert flow_btn.text() == "流程视角"
-    set_language("zh")
+    set_language(previous_language)
 
 
-def test_language_toggle_retranslates_without_heavy_widget_reload(main_window, monkeypatch):
-    from costflow.services.i18n import set_language
+def test_language_toggle_retranslates_without_heavy_widget_reload(main_window, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
 
     class _StubView:
         def __init__(self):
@@ -305,11 +313,15 @@ def test_language_toggle_retranslates_without_heavy_widget_reload(main_window, m
     ]
     assert legacy_panel.title == legacy_panel.lbl_title.text()
     assert not CJK_RE.search(legacy_panel.title)
-    set_language("zh")
+    set_language(previous_language)
 
 
-def test_language_toggle_retranslates_main_toolbar_buttons(main_window):
-    from costflow.services.i18n import set_language
+def test_language_toggle_retranslates_main_toolbar_buttons(main_window, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
 
     win = main_window
 
@@ -335,14 +347,18 @@ def test_language_toggle_retranslates_main_toolbar_buttons(main_window):
             win._v2_columns_btn.toolTip(),
         ]
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
     for text in texts:
         assert not CJK_RE.search(text), f"toolbar text still contains Chinese: {text!r}"
 
 
-def test_toolbar_stateful_buttons_stay_english_while_clicking(main_window, monkeypatch):
-    from costflow.services.i18n import set_language
+def test_toolbar_stateful_buttons_stay_english_while_clicking(main_window, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
 
     win = main_window
     monkeypatch.setattr(win, "apply_filters", lambda: None)
@@ -365,12 +381,16 @@ def test_toolbar_stateful_buttons_stay_english_while_clicking(main_window, monke
         win._toggle_row_height(False)
         assert win.btn_row_height.text() == "Row Height: Default"
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
-def test_header_and_table_menus_retranslate_to_english(loaded_window, monkeypatch):
+def test_header_and_table_menus_retranslate_to_english(loaded_window, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.app import main_window as main_window_module
-    from costflow.services.i18n import set_language
 
     win = loaded_window
     section = _first_filterable_section(win)
@@ -423,7 +443,7 @@ def test_header_and_table_menus_retranslate_to_english(loaded_window, monkeypatc
         monkeypatch.setattr(win, "_v2_can_resolve_record_link", lambda _record: False)
         win.show_table_context_menu(QPoint(0, 0), table=_FakeTable())
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
     texts = [text for group in captured for text in group]
     assert any("Sort Ascending" in text for text in texts)
@@ -434,9 +454,13 @@ def test_header_and_table_menus_retranslate_to_english(loaded_window, monkeypatc
         assert not CJK_RE.search(text), f"menu text still contains Chinese: {text!r}"
 
 
-def test_header_filter_dialog_english_title_and_blank_option(loaded_window, monkeypatch):
+def test_header_filter_dialog_english_title_and_blank_option(loaded_window, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.app import main_window as main_window_module
-    from costflow.services.i18n import set_language
 
     captured: dict[str, object] = {}
     win = loaded_window
@@ -463,7 +487,7 @@ def test_header_filter_dialog_english_title_and_blank_option(loaded_window, monk
         win._v2_retranslate_ui()
         win.show_header_filter_dialog(section)
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
     assert "Filter" in str(captured["title"])
     values = captured["values"]
@@ -474,8 +498,12 @@ def test_header_filter_dialog_english_title_and_blank_option(loaded_window, monk
         )
 
 
-def test_legacy_blank_header_filter_survives_language_switch(main_window):
-    from costflow.services.i18n import set_language
+def test_legacy_blank_header_filter_survives_language_switch(main_window, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
 
     win = main_window
     section = _first_filterable_section(win)
@@ -494,13 +522,17 @@ def test_legacy_blank_header_filter_survives_language_switch(main_window):
         assert win.accepts_column_filters({field: ""})
         assert not win.accepts_column_filters({field: "Alpha"})
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
-def test_account_menu_prompts_retranslate_to_english(main_window, monkeypatch):
+def test_account_menu_prompts_retranslate_to_english(main_window, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from PyQt6.QtWidgets import QMessageBox
 
-    from costflow.services.i18n import set_language
 
     infos: list[tuple[str, str]] = []
     questions: list[tuple[str, str]] = []
@@ -532,7 +564,7 @@ def test_account_menu_prompts_retranslate_to_english(main_window, monkeypatch):
         win._v2_change_password()
         win._v2_logout()
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
     for title, text in infos + questions:
         assert not CJK_RE.search(title), f"account prompt title still contains Chinese: {title!r}"
@@ -911,9 +943,14 @@ def test_cost_summary_permission_denies_edit_visibility_and_save(
     assert saved is None
 
 
-def test_cost_summary_modify_details_formatter_shows_formula_lineage(loaded_window):
+def test_cost_summary_modify_details_formatter_shows_formula_lineage(loaded_window, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     from costflow.db import FlowTransactionDAO, SettingsDAO
-    from costflow.services.i18n import set_language
 
     window = loaded_window
     SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "0")
@@ -988,7 +1025,7 @@ def test_cost_summary_modify_details_formatter_shows_formula_lineage(loaded_wind
         set_language("en")
         en_text = window._v2_format_modify_details_payload(mapping_payload)
     finally:
-        set_language("zh")
+        set_language(previous_language)
     assert "公式：paid + approved" in zh_text
     assert "Formula: paid + approved" in en_text
     assert "201-L1" in zh_text and "201-L1" in en_text
@@ -998,9 +1035,13 @@ def test_cost_summary_modify_details_formatter_shows_formula_lineage(loaded_wind
     assert "Type: formula" not in en_text
 
 
-def test_project_info_view_edits_profile_fields(loaded_window):
+def test_project_info_view_edits_profile_fields(loaded_window, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.db import SettingsDAO
-    from costflow.services.i18n import set_language
     from costflow.views.grid import GridChoice
 
     window = loaded_window
@@ -1045,7 +1086,7 @@ def test_project_info_view_edits_profile_fields(loaded_window):
             Qt.ItemDataRole.EditRole,
         )
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
     saved = window._costflow_db.fetchone(
         """
@@ -1098,7 +1139,13 @@ def test_project_info_area_edit_refreshes_cost_summary_metric(loaded_window):
     assert summary.cells["summary_dynamic_unit_metric"] == "10.00"
 
 
-def test_project_info_custom_columns_preferences_and_formula_details(loaded_window):
+def test_project_info_custom_columns_preferences_and_formula_details(loaded_window, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     from costflow.db import SettingsDAO
     from costflow.services.project_views import (
         VIEW_PROJECT_INFO,
@@ -1263,12 +1310,16 @@ def test_project_info_permission_denies_edit_visibility_and_save(loaded_window):
     assert saved is None
 
 
-def test_project_mapping_editor_commits_service_layer(loaded_window, monkeypatch, qapp):
+def test_project_mapping_editor_commits_service_layer(loaded_window, monkeypatch, qapp, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from PyQt6.QtWidgets import QDialog, QListWidget, QPushButton
 
     from costflow.db import FlowTransactionDAO, SettingsDAO, SyncQueueDAO
     from costflow.project_map import Project, ProjectIndex, VendorIndex
-    from costflow.services.i18n import set_language
 
     window = loaded_window
     db = window._costflow_db
@@ -1495,7 +1546,7 @@ def test_project_mapping_editor_commits_service_layer(loaded_window, monkeypatch
             window._v2_open_mapping_editor = original_open_mapping_editor
         assert opened == [summary_row.row_id]
     finally:
-        set_language("zh")
+        set_language(previous_language)
         window._v2_retranslate_ui()
 
 
@@ -1654,7 +1705,14 @@ def test_cloud_project_mapping_editor_fails_visibly_before_dialog_without_sqlite
     loaded_window,
     monkeypatch,
     qapp,
+    request,
 ):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     from costflow.services import business_api_read_models as read_models
 
     window = loaded_window
@@ -2127,7 +2185,13 @@ def test_scoped_window_and_right_click_service_integration(loaded_window, sample
     assert opened == [summary_row.row_id]
 
 
-def test_header_menu_sort_and_filter_renders_fewer_rows(loaded_window, sample_projects):
+def test_header_menu_sort_and_filter_renders_fewer_rows(loaded_window, sample_projects, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     from costflow.views.excel_header_menu import TEXT_CONTAINS, HeaderFilterSpec
 
     window = loaded_window
@@ -2151,7 +2215,13 @@ def test_header_menu_sort_and_filter_renders_fewer_rows(loaded_window, sample_pr
     assert "排序" in window._v2_sort_status.text()
 
 
-def test_unified_context_menu_actions_visible(loaded_window, sample_projects):
+def test_unified_context_menu_actions_visible(loaded_window, sample_projects, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     window = loaded_window
     _select_projects(window, sample_projects)
     window._v2_on_view_mode_changed(ViewMode.FLOW)
@@ -2321,7 +2391,13 @@ def test_scoped_window_header_filter_and_context_menu(loaded_window, sample_proj
     assert menu.actions()
 
 
-def test_filter_sort_channel_ui_and_clear(loaded_window, sample_projects):
+def test_filter_sort_channel_ui_and_clear(loaded_window, sample_projects, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     from costflow.views.excel_header_menu import TEXT_CONTAINS, HeaderFilterSpec
 
     window = loaded_window

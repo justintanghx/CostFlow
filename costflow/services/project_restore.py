@@ -31,6 +31,7 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import quote
 
 from .mirror_write import (
     _NON_BUSINESS_COMMON,
@@ -103,7 +104,8 @@ def open_snapshot_db(zip_path: str) -> Tuple[sqlite3.Connection, str]:
     with zipfile.ZipFile(zip_path) as zf:
         zf.extract(_SNAP_DB_ARCNAME, tmpdir)
     db_path = os.path.join(tmpdir, _SNAP_DB_ARCNAME)
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    uri_path = quote(db_path, safe=":/\\")
+    conn = sqlite3.connect(f"file:{uri_path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     return conn, db_path
 

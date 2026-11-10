@@ -75,21 +75,31 @@ def test_rejected_recalled_and_soft_cost_are_defaults_not_locked_values():
         assert effective_in_dynamic(flow_type, status, "否") is False
 
 
-def test_display_flag():
+def test_display_flag(request):
     # owner 2026-06-24: 计入显「是」, 不计入显「否」, 永不留空(两视角口径统一)。
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     assert display_flag(True) == "是"
     assert display_flag(False) == "否"
 
 
-def test_display_flag_uses_current_ui_language():
-    from costflow.services.i18n import set_language
+def test_display_flag_uses_current_ui_language(request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
 
     try:
         set_language("en")
         assert display_flag(True) == "Yes"
         assert display_flag(False) == "No"
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
 def test_cost_summary_gated_by_include_in_dynamic_and_user_override(tmp_path):

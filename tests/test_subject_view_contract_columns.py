@@ -83,6 +83,11 @@ class ContractScopeMetadataTest(unittest.TestCase):
 
     def test_no_flow_contract_shows_full_metadata(self):
         # Plastering(无流程)合同进入 dicts_by_code → 合同范围 cell 含金额/供应商/承包方式。
+        from costflow.services.i18n import current_language, set_language
+
+        self.addCleanup(set_language, current_language())
+        set_language("zh")
+
         cdict = _contract_dict(
             "C-PLAS",
             "Plastering / Stucco",
@@ -466,6 +471,11 @@ class ParentRowAggregationTest(unittest.TestCase):
         return _build_nested(recs, contracts_by_row=contracts_by_row)
 
     def test_l1_row_sums_amount_and_paid_single_line(self):
+        from costflow.services.i18n import current_language, set_language
+
+        self.addCleanup(set_language, current_language())
+        set_language("zh")
+
         rows = self._build_with_two_contracts()
         l1 = next(r for r in rows if r.row_id == "cc-06-00-0000")
         amount = l1.cells["subject_contract_amount"]
