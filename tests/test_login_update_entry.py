@@ -21,7 +21,12 @@ def local_update_feed(monkeypatch):
                         lambda *_args, **_kwargs: {"latest_version": installed_application_version()})
 
 
-def test_login_shows_installed_version_before_authentication(qapp, monkeypatch):
+def test_login_shows_installed_version_before_authentication(qapp, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     import costflow
     from costflow.services import velopack_bridge
     from costflow.views.shell.login_window import LoginWindow
@@ -37,7 +42,12 @@ def test_login_shows_installed_version_before_authentication(qapp, monkeypatch):
         dialog.close()
 
 
-def test_failed_check_is_visible_and_never_guesses_an_old_installer(qapp, monkeypatch):
+def test_failed_check_is_visible_and_never_guesses_an_old_installer(qapp, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.services import update_checker
     from costflow.views.shell.login_window import LoginWindow
 
@@ -57,7 +67,12 @@ def test_failed_check_is_visible_and_never_guesses_an_old_installer(qapp, monkey
         dialog.close()
 
 
-def test_server_version_rejection_reaches_pre_auth_update_without_admitting_session(qapp, monkeypatch):
+def test_server_version_rejection_reaches_pre_auth_update_without_admitting_session(qapp, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.services import update_checker
     from costflow.services.business_api_client import BusinessApiClientVersionError
     from costflow.services.updater import check_for_update
@@ -96,7 +111,12 @@ def test_server_version_rejection_reaches_pre_auth_update_without_admitting_sess
         dialog.close()
 
 
-def test_update_button_runs_existing_download_worker_and_apply_helper_before_login(qapp, monkeypatch, tmp_path):
+def test_update_button_runs_existing_download_worker_and_apply_helper_before_login(qapp, monkeypatch, tmp_path, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     import sys
 
     from costflow.services import update_checker, velopack_bridge
@@ -159,7 +179,12 @@ def test_login_update_failure_keeps_diagnostic_and_retry_visible(qapp):
         panel.close()
 
 
-def test_login_starts_update_check_and_exposes_update_before_authentication(qapp, monkeypatch):
+def test_login_starts_update_check_and_exposes_update_before_authentication(qapp, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.services import update_checker
     from costflow.services.updater import check_for_update
     from costflow.views.shell.login_window import LoginWindow
@@ -194,7 +219,12 @@ def test_login_starts_update_check_and_exposes_update_before_authentication(qapp
         dialog.close()
 
 
-def test_lark_primary_and_password_only_inside_about(qapp):
+def test_lark_primary_and_password_only_inside_about(qapp, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.views.shell.login_window import LoginWindow
 
     client = _login_client()

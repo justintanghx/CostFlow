@@ -58,6 +58,9 @@ def _create_snapshot(win, *, project_id: str = "P1", label: str = "Latest") -> s
 
 
 def test_cost_report_titles_are_english_in_english_mode(main_window):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     set_language("en")
     try:
         texts = [
@@ -69,10 +72,13 @@ def test_cost_report_titles_are_english_in_english_mode(main_window):
         ]
         _assert_no_cjk(texts, where="cost report titles")
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
 def test_cost_report_capture_picker_and_prompt_are_english(main_window, monkeypatch):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     import costflow.views.project_picker_dialog as project_picker_dialog
 
     seen: dict[str, object] = {}
@@ -112,10 +118,13 @@ def test_cost_report_capture_picker_and_prompt_are_english(main_window, monkeypa
         texts.extend(text for pair in prompts for text in pair)
         _assert_no_cjk(texts, where="cost report capture picker/prompt")
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
 def test_cost_report_generate_picker_is_english(main_window, monkeypatch):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     _create_snapshot(main_window)
     captured: dict[str, QDialog] = {}
 
@@ -136,10 +145,13 @@ def test_cost_report_generate_picker_is_english(main_window, monkeypatch):
                 texts.append(text)
         _assert_no_cjk(texts, where="cost report generate picker")
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
 def test_cost_report_version_choice_labels_are_english(main_window, monkeypatch):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     import costflow.views.report_version_dialog as report_version_dialog
 
     snapshot_id = _create_snapshot(main_window)
@@ -177,10 +189,13 @@ def test_cost_report_version_choice_labels_are_english(main_window, monkeypatch)
         texts.extend(budget["label"] for budget in project["budget_versions"])
         _assert_no_cjk(texts, where="cost report version labels")
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
 def test_cost_report_delete_prompt_is_english(main_window, monkeypatch):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     snapshot_id = _create_snapshot(main_window, label="Latest")
     prompts: list[tuple[str, str]] = []
     monkeypatch.setattr(
@@ -198,10 +213,13 @@ def test_cost_report_delete_prompt_is_english(main_window, monkeypatch):
         main_window._v2_on_cost_report_delete_snapshot(snapshot_id)
         _assert_no_cjk([text for pair in prompts for text in pair], where="delete snapshot prompt")
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
 def test_cost_report_export_dialogs_are_english(main_window, monkeypatch):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     dialogs: list[tuple[str, str, str]] = []
     infos: list[tuple[str, str]] = []
 
@@ -236,10 +254,13 @@ def test_cost_report_export_dialogs_are_english(main_window, monkeypatch):
             texts.extend([title, name, file_filter])
         _assert_no_cjk(texts, where="cost report export dialogs")
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
 def test_cost_report_history_dialog_is_english(main_window, monkeypatch):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     from costflow.db import SettingsDAO
 
     SettingsDAO(main_window._costflow_db).set("cloud.business_api_read_models", "0")
@@ -272,4 +293,4 @@ def test_cost_report_history_dialog_is_english(main_window, monkeypatch):
             texts.append(lst.item(row).text())
         _assert_no_cjk(texts, where="cost report history dialog")
     finally:
-        set_language("zh")
+        set_language(previous_language)

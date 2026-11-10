@@ -28,6 +28,9 @@ def _assert_no_cjk(texts: list[str], *, where: str) -> None:
 
 
 def test_conflict_inbox_dialog_is_english_in_english_mode(qapp, tmp_path):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     db = open_db(str(tmp_path / "conflict_i18n.db"))
     dialogs = []
     try:
@@ -95,13 +98,16 @@ def test_conflict_inbox_dialog_is_english_in_english_mode(qapp, tmp_path):
                     texts.append(item.text())
         _assert_no_cjk(texts, where="conflict inbox dialog")
     finally:
-        set_language("zh")
+        set_language(previous_language)
         for dlg in dialogs:
             dlg.close()
         db.close()
 
 
 def test_conflict_inbox_prompts_are_english_in_english_mode(qapp, tmp_path, monkeypatch):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     infos: list[tuple[str, str]] = []
     warnings: list[tuple[str, str]] = []
     questions: list[tuple[str, str]] = []
@@ -157,7 +163,7 @@ def test_conflict_inbox_prompts_are_english_in_english_mode(qapp, tmp_path, monk
         dialogs.append(dlg_no_permission)
         dlg_no_permission._on_force_local()
     finally:
-        set_language("zh")
+        set_language(previous_language)
         for dlg in dialogs:
             dlg.close()
         db.close()

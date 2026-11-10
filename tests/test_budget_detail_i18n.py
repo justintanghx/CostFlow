@@ -14,6 +14,9 @@ def _assert_no_cjk(texts: list[str], *, where: str) -> None:
 
 
 def test_budget_detail_dialog_is_english_in_english_mode(qapp):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     dialogs = []
     try:
         set_language("en")
@@ -41,6 +44,6 @@ def test_budget_detail_dialog_is_english_in_english_mode(qapp):
                     texts.append(item.text())
         _assert_no_cjk(texts, where="budget detail dialog")
     finally:
-        set_language("zh")
+        set_language(previous_language)
         for dlg in dialogs:
             dlg.close()

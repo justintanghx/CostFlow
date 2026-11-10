@@ -40,6 +40,9 @@ class TranslatorTest(unittest.TestCase):
         )
 
     def test_safe_error_detail_logs_raw_text_but_does_not_render_it(self):
+        from costflow.services.i18n import current_language
+
+        previous_language = current_language()
         from costflow.services.error_guard import safe_error_detail
         from costflow.services.i18n import set_language
 
@@ -49,13 +52,16 @@ class TranslatorTest(unittest.TestCase):
             try:
                 text = safe_error_detail(error, context="unit-test")
             finally:
-                set_language("zh")
+                set_language(previous_language)
         self.assertIn("diagnostics ID", text)
         self.assertNotIn("secret backend response", text)
         log.assert_called_once()
         self.assertIs(log.call_args.args[0], error)
 
     def test_safe_error_message_sanitizes_legacy_error_placeholder(self):
+        from costflow.services.i18n import current_language
+
+        previous_language = current_language()
         from costflow.services.error_guard import safe_error_message
         from costflow.services.i18n import set_language
 
@@ -69,7 +75,7 @@ class TranslatorTest(unittest.TestCase):
                     context="unit-test-delete",
                 )
             finally:
-                set_language("zh")
+                set_language(previous_language)
         self.assertIn("Delete failed", text)
         self.assertIn("diagnostics ID", text)
         self.assertNotIn("raw database response", text)
@@ -131,14 +137,14 @@ class StringRegistryTest(unittest.TestCase):
 
     def test_install_registers_view_names_into_singleton(self):
         import costflow.i18n_strings  # noqa: F401 — 导入即 install()
-        from costflow.services.i18n import set_language, t
+        from costflow.services.i18n import current_language, set_language, t
 
+        self.addCleanup(set_language, current_language())
         set_language("zh")
         self.assertEqual(t("view.cost_report"), "成本报告")
         set_language("en")
         self.assertEqual(t("view.cost_report"), "Cost Report")
         self.assertEqual(t("view.flow"), "Workflow")
-        set_language("zh")  # 复原, 不影响其它用例
 
     def test_t_for_language_does_not_mutate_global_language(self):
         import costflow.i18n_strings  # noqa: F401
@@ -148,6 +154,7 @@ class StringRegistryTest(unittest.TestCase):
             t_for_language,
         )
 
+        self.addCleanup(set_language, current_language())
         set_language("zh")
         self.assertEqual(current_language(), "zh")
         self.assertEqual(t_for_language("view.flow", "en"), "Workflow")
@@ -431,9 +438,10 @@ class ExplicitPresentationKeyTest(unittest.TestCase):
 
     def test_batch4_change_log_and_master_actions_use_explicit_keys(self):
         import costflow.i18n_strings  # noqa: F401
-        from costflow.services.i18n import set_language, t_for_language
+        from costflow.services.i18n import current_language, set_language, t_for_language
         from costflow.views.change_log_dialog import _source_window_label
 
+        previous_language = current_language()
         assert t_for_language("master.project.add.title", "zh") == "新增项目"
         assert t_for_language("master.project.add.title", "en") == "Add Project"
         assert t_for_language("master.delete.title", "en") == "Delete Selected Rows"
@@ -451,7 +459,7 @@ class ExplicitPresentationKeyTest(unittest.TestCase):
             assert _source_window_label("project_info") == "项目信息"
             assert _source_window_label("Company Standard Ω") == "Company Standard Ω"
         finally:
-            set_language("zh")
+            set_language(previous_language)
 
 
 if __name__ == "__main__":

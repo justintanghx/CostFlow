@@ -53,6 +53,9 @@ def _assert_no_cjk(texts: list[str], *, where: str) -> None:
 
 
 def test_local_rescue_dialog_is_english_in_english_mode(qapp, tmp_path):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     db = Database(str(tmp_path / "rescue_i18n.db"))
     dialogs = []
     try:
@@ -85,13 +88,16 @@ def test_local_rescue_dialog_is_english_in_english_mode(qapp, tmp_path):
                 texts.append(item.text())
         _assert_no_cjk(texts, where="local rescue dialog")
     finally:
-        set_language("zh")
+        set_language(previous_language)
         for dlg in dialogs:
             dlg.close()
         db.close()
 
 
 def test_local_rescue_dialog_prompts_are_english_in_english_mode(qapp, tmp_path, monkeypatch):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     infos: list[tuple[str, str]] = []
     warnings: list[tuple[str, str]] = []
     questions: list[tuple[str, str]] = []
@@ -142,7 +148,7 @@ def test_local_rescue_dialog_prompts_are_english_in_english_mode(qapp, tmp_path,
         admin_dlg._approve_selected()
         admin_dlg._reject_selected()
     finally:
-        set_language("zh")
+        set_language(previous_language)
         for dlg in dialogs:
             dlg.close()
         db.close()

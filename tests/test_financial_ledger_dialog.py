@@ -12,7 +12,7 @@ from costflow.app.controllers.financial_ledger import FinancialLedgerMixin
 from costflow.services.business_api_client import BusinessApiUnavailable
 from costflow.services.financial_ledger import PaymentLine, group_flow_leaves
 from costflow.services.financial_ledger_draft import LedgerDraftStore
-from costflow.services.i18n import set_language
+from costflow.services.i18n import current_language, set_language
 from costflow.views.financial_ledger_dialog import LedgerAnalysisDialog, LedgerMappingDialog
 from costflow.views.grid_columns import ViewMode
 from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
@@ -286,7 +286,9 @@ def test_mapping_dialog_keeps_actions_bounded_and_requires_explicit_sheet_ranges
     dialog.deleteLater()
 
 
-def test_ledger_comparison_shows_recipient_totals_and_masks_bank_card(qapp):
+def test_ledger_comparison_shows_recipient_totals_and_masks_bank_card(qapp, request):
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
     set_language("zh")
     dialog = LedgerAnalysisDialog(_draft())
     dialog.show()
@@ -303,7 +305,9 @@ def test_ledger_comparison_shows_recipient_totals_and_masks_bank_card(qapp):
     dialog.deleteLater()
 
 
-def test_comparison_failure_is_visible_and_cannot_submit_a_stale_result(qapp, monkeypatch):
+def test_comparison_failure_is_visible_and_cannot_submit_a_stale_result(qapp, monkeypatch, request):
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
     set_language("zh")
     dialog = LedgerAnalysisDialog(_draft())
     assert dialog.next_button.isEnabled()
@@ -321,7 +325,10 @@ def test_comparison_failure_is_visible_and_cannot_submit_a_stale_result(qapp, mo
     dialog.deleteLater()
 
 
-def test_partial_capacity_failure_is_visible_and_preserves_saved_draft(qapp, tmp_path, monkeypatch):
+def test_partial_capacity_failure_is_visible_and_preserves_saved_draft(qapp, tmp_path, monkeypatch, request):
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.services import financial_ledger_limits as limits
 
     monkeypatch.setattr(limits, "MAX_LEDGER_ROWS", 1)
@@ -356,7 +363,6 @@ def test_partial_capacity_failure_is_visible_and_preserves_saved_draft(qapp, tmp
         window._v2_ledger_failed(identity, limits.LedgerCapacityError("request is too large"))
         assert expected in warnings[-1]
         assert window.store.load(org_id="local", user_id="user", project_id="p1") == json.loads(json.dumps(original))
-    set_language("zh")
     assert draft == original
     window.deleteLater()
 

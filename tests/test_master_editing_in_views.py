@@ -238,7 +238,7 @@ def test_project_master_rename_and_subrow_persist(loaded_window):
 
     from costflow.db import MasterDataMirrorDAO
     from costflow.master_data_sync import LOCAL_ORG_ID, load_projects_from_db
-    from costflow.services.i18n import set_language
+    from costflow.services.i18n import current_language, set_language
     from costflow.views.grid import GridChoice
     from costflow.views.grid_columns import ViewMode
 
@@ -254,6 +254,7 @@ def test_project_master_rename_and_subrow_persist(loaded_window):
     assert "新名字" in names
 
     # 标记为子行只写展示元数据，不制造项目编号推导出来的业务父级。
+    previous_language = current_language()
     try:
         set_language("en")
         model = window._v2_dyn_grid.grid_model()
@@ -270,7 +271,7 @@ def test_project_master_rename_and_subrow_persist(loaded_window):
             Qt.ItemDataRole.EditRole,
         )
     finally:
-        set_language("zh")
+        set_language(previous_language)
     idx = load_projects_from_db(window._costflow_db)
     proj = next(p for p in idx.all if p.project_id == "S0500")
     assert proj.is_parent is True

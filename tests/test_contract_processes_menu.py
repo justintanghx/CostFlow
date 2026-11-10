@@ -16,7 +16,9 @@ from types import SimpleNamespace
 def test_engine_none_shows_honest_loading_message(loaded_window, monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
 
-    from costflow.services.i18n import set_language
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
 
     win = loaded_window
     win._costflow_split_engine = None  # 模拟台账视角下引擎未建
@@ -32,7 +34,7 @@ def test_engine_none_shows_honest_loading_message(loaded_window, monkeypatch):
         set_language("en")
         win._v2_show_contract_processes("some-cid", "Some Contract")
     finally:
-        set_language("zh")
+        set_language(previous_language)
     assert "流程数据尚未加载" in captured[-2]
     assert "Flow data has not been loaded" in captured[-1]
 
@@ -61,7 +63,9 @@ class _Grid:
 
 def test_ledger_menu_passes_contract_label():
     from costflow.app.controllers.grid_interaction import GridInteractionMixin
-    from costflow.services.i18n import set_language, t
+    from costflow.services.i18n import current_language, set_language, t
+
+    previous_language = current_language()
 
     calls = []
     fake = SimpleNamespace(
@@ -88,7 +92,7 @@ def test_ledger_menu_passes_contract_label():
             )
             callback()
     finally:
-        set_language("zh")
+        set_language(previous_language)
     assert calls == [
         ("CT99", "Asbestos Removal"),
         ("CT99", "Asbestos Removal"),

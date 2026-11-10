@@ -16,7 +16,7 @@ from costflow.services.grid_filter_sort import (
     deserialize_header_filters,
     serialize_header_filters,
 )
-from costflow.services.i18n import t, t_for_language
+from costflow.services.i18n import current_language, set_language, t, t_for_language
 from costflow.services.right_click_actions import (
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
@@ -107,6 +107,10 @@ class GridContextMenuTest(unittest.TestCase):
         cls._app = QApplication.instance() or QApplication([])
 
     def test_standard_menu_uses_chinese_top_level_labels(self):
+        previous_language = current_language()
+        self.addCleanup(set_language, previous_language)
+        set_language("zh")
+
         parent = QWidget()
         menu_actions = (
             MenuAction(ACTION_MODIFY_DETAILS, "Modify details", True),
@@ -140,7 +144,7 @@ class GridContextMenuTest(unittest.TestCase):
         from costflow.services.i18n import set_language
         from costflow.views.grid_context_menu import GridContextMenuSection
 
-        self.addCleanup(lambda: set_language("zh"))
+        self.addCleanup(set_language, current_language())
         parent = QWidget()
         set_language("en")
         from PyQt6.QtWidgets import QMenu

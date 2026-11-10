@@ -187,11 +187,15 @@ def test_worker_cancellation_and_untrusted_browser_target_do_not_publish(qapp, m
 
 
 def test_pending_dialog_has_no_business_entry_and_lark_login_defaults_visible(
-    qapp, tmp_path, monkeypatch
+    qapp, tmp_path, monkeypatch, request
 ):
+    from costflow.services.i18n import current_language, set_language
     from costflow.views import lark_login_dialog
     from costflow.views.cloud_login_dialog import LoginForm
     from costflow.views.lark_login_dialog import LarkPermissionsPendingDialog
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
 
     monkeypatch.setattr(lark_login_dialog, "revoke_lark_receipt", lambda *args: (True, ""))
     db = open_db(str(tmp_path / "device.db"))

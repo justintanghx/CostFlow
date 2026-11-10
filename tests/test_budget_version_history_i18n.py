@@ -67,6 +67,9 @@ def _sample_version(vid="v1", amount=3000.0, summary_idx=3):
 
 
 def test_budget_version_history_dialog_is_english_in_english_mode(qapp, db, monkeypatch):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     dao = ProjectBudgetVersionDAO(db)
     dao.add_version(LOCAL_ORG_ID, "P1", _sample_version("v1", 3000.0))
     dao.add_version(LOCAL_ORG_ID, "P1", _sample_version("v2", 5000.0))
@@ -106,6 +109,6 @@ def test_budget_version_history_dialog_is_english_in_english_mode(qapp, db, monk
         _assert_no_cjk(texts, where="budget version history dialog")
     finally:
         monkeypatch.setattr(QDialog, "exec", original_exec)
-        set_language("zh")
+        set_language(previous_language)
         for dlg in dialogs:
             dlg.close()

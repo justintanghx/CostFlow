@@ -124,9 +124,10 @@ class CostCodeDictTest(unittest.TestCase):
         )
 
     def test_dictionary_business_text_is_never_translated_by_ui_language(self):
-        from costflow.services.i18n import set_language
+        from costflow.services.i18n import current_language, set_language
         from costflow.views.presenter import build_cost_code_dict_rows
 
+        self.addCleanup(set_language, current_language())
         dao = CostCodeDictDAO(self.db)
         dao.upsert(
             "local",
@@ -144,7 +145,6 @@ class CostCodeDictTest(unittest.TestCase):
             self.assertEqual(row.cells["ccd_desc_zh"], "公司标准中文释义")
             self.assertEqual(row.cells["ccd_scope_en"], "Explanation of Scope")
             self.assertEqual(row.cells["ccd_scope_zh"], "公司标准范围")
-        set_language("zh")
 
     def test_subject_view_uses_normalized_cost_code_order_for_manual_additions(self):
         from costflow.project_map import ProjectIndex, ProjectResolver

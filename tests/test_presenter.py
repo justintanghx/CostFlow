@@ -76,6 +76,10 @@ class PresenterSmokeTest(unittest.TestCase):
         self.assertEqual(row.cells["split_amount"], "300.00")
 
     def test_build_rows_displays_lark_attachment_count_text(self):
+        previous_language = current_language()
+        self.addCleanup(set_language, previous_language)
+        set_language("zh")
+
         record = Record(
             record_id=2,
             excel_row=3,

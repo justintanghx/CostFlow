@@ -89,6 +89,9 @@ class _MfaClient:
 
 
 def test_change_password_dialog_is_english_in_english_mode(qapp, monkeypatch):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     infos: list[tuple[str, str]] = []
     monkeypatch.setattr(
         QMessageBox,
@@ -114,7 +117,7 @@ def test_change_password_dialog_is_english_in_english_mode(qapp, monkeypatch):
         dlg.edt_confirm.setText("NewPass1!")
         dlg._on_submit()
     finally:
-        set_language("zh")
+        set_language(previous_language)
         dlg.deleteLater()
 
     assert infos == [("Success", "Password changed. Use the new password next time you sign in.")]
@@ -155,6 +158,9 @@ def test_change_password_dialog_passes_totp_for_mfa_account(qapp, monkeypatch):
 def test_change_password_dialog_localizes_pending_security_outcomes(
     qapp, language, code, expected
 ):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     class _FailingPasswordClient(_PasswordClient):
         def change_password(self, current, new, *, mfa_totp_code=""):
             del current, new, mfa_totp_code
@@ -169,7 +175,7 @@ def test_change_password_dialog_localizes_pending_security_outcomes(
         dlg._on_submit()
         message = dlg.lbl_error.text()
     finally:
-        set_language("zh")
+        set_language(previous_language)
         dlg.deleteLater()
 
     assert expected in message
@@ -178,6 +184,9 @@ def test_change_password_dialog_localizes_pending_security_outcomes(
 
 
 def test_online_sessions_dialog_is_english_in_english_mode(qapp, monkeypatch):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     infos: list[tuple[str, str]] = []
     questions: list[tuple[str, str]] = []
     monkeypatch.setattr(
@@ -210,7 +219,7 @@ def test_online_sessions_dialog_is_english_in_english_mode(qapp, monkeypatch):
         dlg.table.selectRow(0)
         dlg._on_force_offline()
     finally:
-        set_language("zh")
+        set_language(previous_language)
         dlg.deleteLater()
 
     _assert_no_cjk(
@@ -220,6 +229,9 @@ def test_online_sessions_dialog_is_english_in_english_mode(qapp, monkeypatch):
 
 
 def test_admin_mfa_dialog_is_english_in_english_mode(qapp, monkeypatch):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     infos: list[tuple[str, str]] = []
     monkeypatch.setattr(
         QMessageBox,
@@ -249,7 +261,7 @@ def test_admin_mfa_dialog_is_english_in_english_mode(qapp, monkeypatch):
         dlg.edt_code.setText("123456")
         dlg._on_submit()
     finally:
-        set_language("zh")
+        set_language(previous_language)
         dlg.deleteLater()
 
     assert client.calls == [("factor-1", "123456")]

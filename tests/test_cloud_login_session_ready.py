@@ -79,7 +79,12 @@ def _wait(qapp, predicate, timeout_ms=1500):
     return bool(predicate())
 
 
-def test_login_form_authenticates_and_establishes_active_session_off_ui_thread(qapp):
+def test_login_form_authenticates_and_establishes_active_session_off_ui_thread(qapp, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.views.cloud_login_dialog import LoginForm
 
     ui_thread = threading.get_ident()
@@ -158,7 +163,12 @@ def test_login_form_authenticates_and_establishes_active_session_off_ui_thread(q
         form.close()
 
 
-def test_login_form_surfaces_session_diagnostics_and_does_not_submit(qapp, monkeypatch):
+def test_login_form_surfaces_session_diagnostics_and_does_not_submit(qapp, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.services.cloud import CloudSessionReadyError
     from costflow.services.i18n import t
     from costflow.views.cloud_login_dialog import LoginForm
@@ -231,7 +241,12 @@ def test_legacy_login_dialog_without_cloud_client_fails_closed(qapp, monkeypatch
         dialog.close()
 
 
-def test_login_form_rejects_active_heartbeat_without_authoritative_identity(qapp, monkeypatch):
+def test_login_form_rejects_active_heartbeat_without_authoritative_identity(qapp, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.services.i18n import t
     from costflow.views.cloud_login_dialog import LoginForm
 
@@ -284,7 +299,12 @@ def test_login_form_rejects_active_heartbeat_without_authoritative_identity(qapp
         form.close()
 
 
-def test_login_worker_clears_exact_attempt_when_mfa_readiness_fails(qapp, monkeypatch):
+def test_login_worker_clears_exact_attempt_when_mfa_readiness_fails(qapp, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.services.cloud import CloudSessionReadyError
     from costflow.views.cloud_login_dialog import LoginForm
 
@@ -351,7 +371,12 @@ def test_login_worker_clears_exact_attempt_when_mfa_readiness_fails(qapp, monkey
         form.close()
 
 
-def test_login_form_ignores_repeat_submit_while_worker_is_in_flight(qapp):
+def test_login_form_ignores_repeat_submit_while_worker_is_in_flight(qapp, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from PyQt6.QtCore import QThread
 
     from costflow.views.cloud_login_dialog import LoginForm
@@ -414,7 +439,12 @@ def test_login_form_ignores_repeat_submit_while_worker_is_in_flight(qapp):
         form.close()
 
 
-def test_closing_login_form_cancels_worker_callbacks_without_stale_submit(qapp):
+def test_closing_login_form_cancels_worker_callbacks_without_stale_submit(qapp, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.views.cloud_login_dialog import LoginForm
 
     started = threading.Event()

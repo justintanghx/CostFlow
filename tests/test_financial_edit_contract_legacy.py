@@ -450,7 +450,13 @@ def test_local_controller_routes_only_standard_cost_code_header_pending_writes()
     assert not any(call[0] == "legacy" for call in calls)
 
 
-def test_multi_project_cost_code_pending_is_visibly_read_only() -> None:
+def test_multi_project_cost_code_pending_is_visibly_read_only(request) -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     from costflow.app.main_window import MainWindow
 
     window = MainWindow.__new__(MainWindow)
@@ -467,7 +473,13 @@ def test_multi_project_cost_code_pending_is_visibly_read_only() -> None:
     assert "single project" in row.tooltips["subject_unincurred_dynamic_cost"].lower() or "单个项目" in row.tooltips["subject_unincurred_dynamic_cost"]
 
 
-def test_failed_pending_save_restores_cell_and_shows_failure(monkeypatch) -> None:
+def test_failed_pending_save_restores_cell_and_shows_failure(monkeypatch, request) -> None:
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     import costflow.app.controllers.editing as editing
     from costflow.app.main_window import MainWindow
 

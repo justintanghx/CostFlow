@@ -198,6 +198,9 @@ def test_link_user_entry_dispatches_each_source_without_slow_lookup(
 
 
 def test_link_user_entry_reports_missing_authoritative_link(monkeypatch) -> None:
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     from costflow.app.controllers.download_controller import DownloadMixin
     from costflow.services.i18n import set_language
 
@@ -216,7 +219,7 @@ def test_link_user_entry_reports_missing_authoritative_link(monkeypatch) -> None
         assert Window()._v2_open_authoritative_record_link({"source_key": "payment_lark"}) is False
         assert messages == [("Open Link", "No valid current link is available for this record.")]
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
 def test_flow_presentation_preserves_authoritative_url_outside_display_cell() -> None:

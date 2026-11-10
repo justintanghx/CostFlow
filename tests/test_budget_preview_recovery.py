@@ -148,6 +148,9 @@ def test_uncertain_apply_is_never_restarted_as_validation(uncertain):
 
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_required_file_hint_is_localized_and_does_not_show_raw_error(language):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     from costflow.app.controllers.refresh import _render_source_import_failure
     from costflow.services.i18n import set_language, t
     set_language(language)
@@ -156,4 +159,4 @@ def test_required_file_hint_is_localized_and_does_not_show_raw_error(language):
         assert t("import.failed.budget_original_file") in text
         assert "synthetic-id" in text
     finally:
-        set_language("zh")
+        set_language(previous_language)

@@ -12,6 +12,9 @@ from costflow.views.cloud_jobs_dialog import CloudJobsDialog
 
 
 def test_cloud_jobs_dialog_refreshes_rows_loads_detail_and_filters_source_scope(qtbot) -> None:
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     seen = []
     items = [
         {
@@ -111,12 +114,18 @@ def test_cloud_jobs_dialog_refreshes_rows_loads_detail_and_filters_source_scope(
         assert ("read", "job-2") in seen
         assert ("list", 100, 0, "", "", "speed_lark", "batch-1") in seen
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
 def test_cloud_jobs_dialog_translates_headers_and_internal_enums_without_touching_detail_json(
     qtbot,
+    request,
 ) -> None:
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     class _Client:
         def list_jobs(self, **_kwargs):
             return {
@@ -148,6 +157,9 @@ def test_cloud_jobs_dialog_translates_headers_and_internal_enums_without_touchin
 
 
 def test_cloud_jobs_dialog_surfaces_sanitized_api_errors(qtbot, monkeypatch) -> None:
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     monkeypatch.setattr(
         "costflow.services.error_guard.log_exception",
         lambda _exc, context="": "error.log",
@@ -181,7 +193,7 @@ def test_cloud_jobs_dialog_surfaces_sanitized_api_errors(qtbot, monkeypatch) -> 
         assert "diag-job-1" in dlg.lbl_status.text()
         assert "diag-job-1" in dlg.detail.toPlainText()
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
 @pytest.mark.parametrize(
@@ -196,6 +208,9 @@ def test_cloud_jobs_dialog_maps_known_failures_without_raw_backend_text(
     error,
     expected,
 ) -> None:
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     class _Client:
         def list_jobs(self, **_kwargs):
             raise error
@@ -209,4 +224,4 @@ def test_cloud_jobs_dialog_maps_known_failures_without_raw_backend_text(
         assert str(error) not in dlg.lbl_status.text()
         assert str(error) not in dlg.detail.toPlainText()
     finally:
-        set_language("zh")
+        set_language(previous_language)

@@ -30,7 +30,12 @@ def test_server_login_counts_reach_worker_without_changing_failure_signal(qapp, 
     assert worker._password == ""
 
 
-def test_password_visibility_and_server_countdown(qapp, monkeypatch):
+def test_password_visibility_and_server_countdown(qapp, monkeypatch, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.views import cloud_login_dialog as module
 
     now = [100.0]

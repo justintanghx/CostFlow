@@ -91,6 +91,12 @@ class SubjectM4Test(unittest.TestCase):
         self.assertEqual(header.cells.get("subject_contract_amount", ""), "")
 
     def test_task45_contract_block_per_contract_commit_paid(self):
+        from costflow.services.i18n import current_language, set_language
+
+        previous_language = current_language()
+        self.addCleanup(set_language, previous_language)
+        set_language("zh")
+
         # Task #45 + J1(owner 2026-06-23): 一个码下 2 合同(甲/乙, 各 1 笔) + 1 笔散付 = 3 流程行。
         # J1 起合同范围/合同金额按**合同台账码**整块竖向合并(block_shared+merge_group), 该码所有
         # 流程行(含散付行)显同一组合同(块共享值), 不再按各流程归属合同分段(旧 span ct-A/ct-none)。

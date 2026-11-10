@@ -1,8 +1,9 @@
 from costflow.app.controllers.cloud_authority import _display_value
-from costflow.services.i18n import set_language
+from costflow.services.i18n import current_language, set_language
 
 
 def test_subject_scope_renders_details_even_for_old_count_mode():
+    previous_language = current_language()
     entry = {
         "id": "opaque-contract-id",
         "name": "Demolition",
@@ -25,10 +26,14 @@ def test_subject_scope_renders_details_even_for_old_count_mode():
             )
             assert "opaque-contract-id" not in value
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
-def test_attribution_preserves_separate_leaf_identities_and_unknown_relationships():
+def test_attribution_preserves_separate_leaf_identities_and_unknown_relationships(request):
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
+
     entries = [
         {"id": "contract-a", "name": "Demolition", "vendor": "Randazzo", "total_amount": 51000},
         {"id": "contract-b", "name": "Framing", "vendor": "ABC", "total_amount": 260000},

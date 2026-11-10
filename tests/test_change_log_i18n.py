@@ -17,6 +17,9 @@ def _assert_no_cjk(texts: list[str], *, where: str) -> None:
 
 
 def test_change_log_dialog_is_english_in_english_mode(qapp):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     records = [
         {
             "id": 1,
@@ -63,12 +66,15 @@ def test_change_log_dialog_is_english_in_english_mode(qapp):
                     texts.append(item.text())
         _assert_no_cjk(texts, where="change log dialog")
     finally:
-        set_language("zh")
+        set_language(previous_language)
         for dlg in dialogs:
             dlg.close()
 
 
 def test_cell_history_dialog_is_english_in_english_mode(qapp):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     dialogs = []
     try:
         set_language("en")
@@ -104,6 +110,6 @@ def test_cell_history_dialog_is_english_in_english_mode(qapp):
                     texts.append(item.text())
         _assert_no_cjk(texts, where="cell history dialog")
     finally:
-        set_language("zh")
+        set_language(previous_language)
         for dlg in dialogs:
             dlg.close()

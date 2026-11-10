@@ -214,9 +214,12 @@ def _collect_grid_header_texts(grid: Any) -> list[str]:
 
 @pytest.fixture(autouse=True)
 def _english_ui():
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     set_language("en")
     yield
-    set_language("zh")
+    set_language(previous_language)
 
 
 class _QuotaClient:

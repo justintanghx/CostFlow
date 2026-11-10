@@ -143,6 +143,9 @@ def test_business_api_cloud_client_does_not_wire_legacy_local_ui(qapp, tmp_path,
 
 
 def test_manual_cloud_sync_business_api_mode_is_noop(qapp, tmp_path, monkeypatch):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     import CostFlow
     from costflow.db import SettingsDAO
     from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
@@ -172,7 +175,7 @@ def test_manual_cloud_sync_business_api_mode_is_noop(qapp, tmp_path, monkeypatch
         assert w._costflow_db.is_outbox_enabled() is False
     finally:
         w.close()
-        set_language("zh")
+        set_language(previous_language)
 
 
 def test_session_context_defaults_to_local():
@@ -694,7 +697,12 @@ def test_cloud_client_builds_supabase_httpx_client_with_system_ca(tmp_path, monk
     db.close()
 
 
-def test_login_gate_dialog_prefills_password_when_remembered(qapp):
+def test_login_gate_dialog_prefills_password_when_remembered(qapp, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.views.cloud_login_dialog import LoginGateDialog
 
     class _Cli:
@@ -755,7 +763,12 @@ def test_login_lockout_tells_the_user_to_wait_in_both_languages():
         set_language(original)
 
 
-def test_login_form_has_no_phase9a_registration_entry(qapp):
+def test_login_form_has_no_phase9a_registration_entry(qapp, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.views.cloud_login_dialog import LoginForm
 
     class _Cli:
@@ -876,10 +889,15 @@ def test_run_login_gate_blocks_when_session_context_rejects_identity(qapp, monke
     assert "诊断编号" in warnings[-1]
 
 
-def test_run_login_gate_always_shows_dialog_even_when_remembered(qapp, tmp_path, monkeypatch):
+def test_run_login_gate_always_shows_dialog_even_when_remembered(qapp, tmp_path, monkeypatch, request):
     """A remembered user is NO LONGER silently auto-admitted — the login window is
     always shown. Under the conftest (exec→Rejected), the gate returns False and the
     session is not filled, proving no silent entry happened."""
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     import CostFlow
     from costflow.views.cloud_login_dialog import run_login_gate
@@ -900,8 +918,13 @@ def test_run_login_gate_always_shows_dialog_even_when_remembered(qapp, tmp_path,
         w.close()
 
 
-def test_login_gate_dialog_prefills_remembered_but_never_offers_offline_authority(qapp):
+def test_login_gate_dialog_prefills_remembered_but_never_offers_offline_authority(qapp, request):
     """A remembered username is only a convenience; 2.2.2 still requires cloud."""
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.views.cloud_login_dialog import LoginGateDialog
 
     class _Cli:
@@ -922,7 +945,12 @@ def test_login_gate_dialog_prefills_remembered_but_never_offers_offline_authorit
         dlg.close()
 
 
-def test_login_gate_dialog_hides_offline_when_password_change_required(qapp):
+def test_login_gate_dialog_hides_offline_when_password_change_required(qapp, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.views.cloud_login_dialog import LoginGateDialog
 
     class _Cli:
@@ -1163,9 +1191,14 @@ def test_cloud_authority_composition_accepts_empty_edit_scope_for_org_snapshot(m
         }
 
 
-def test_run_login_gate_returns_false_when_dialog_cancelled(qapp, tmp_path, monkeypatch):
+def test_run_login_gate_returns_false_when_dialog_cancelled(qapp, tmp_path, monkeypatch, request):
     """Configured + not remembered → modal gate shown; conftest makes exec()
     Rejected → gate returns False (main() would exit), session untouched."""
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     import CostFlow
     from costflow.views.cloud_login_dialog import run_login_gate

@@ -4,14 +4,13 @@ import unittest
 
 from costflow.app.controllers.refresh import format_ingest_summary
 from costflow.db import Database, FlowTransactionDAO
-from costflow.services.i18n import set_language
+from costflow.services.i18n import current_language, set_language
 
 
 class FormatIngestSummaryTest(unittest.TestCase):
     def setUp(self):
-        set_language("zh")
-
-    def tearDown(self):
+        previous_language = current_language()
+        self.addCleanup(set_language, previous_language)
         set_language("zh")
 
     def test_no_new(self):

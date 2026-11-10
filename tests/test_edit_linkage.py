@@ -89,7 +89,9 @@ def test_parent_row_popup_edit_propagates_to_main_grid(loaded_window):
 def test_parent_row_popup_chrome_is_bilingual_without_translating_project(
     loaded_window, monkeypatch
 ):
-    from costflow.services.i18n import set_language
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
 
     window = loaded_window
     _select_projects(window, ["100 Main St"])
@@ -111,7 +113,7 @@ def test_parent_row_popup_chrome_is_bilingual_without_translating_project(
         retranslated_title, retranslated_hint = captured[0]["chrome_text_factory"]()
         window._v2_show_parent_row_content(child.row_id)
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
     assert len(captured) == 2
     assert "100 Main St" in captured[0]["title"] and "100 Main St" in captured[1]["title"]
@@ -127,6 +129,9 @@ def test_parent_row_popup_chrome_is_bilingual_without_translating_project(
 def test_split_parent_popup_retranslates_persistent_chrome_without_business_values(
     loaded_window,
 ):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     from PyQt6.QtWidgets import QPushButton
 
     from costflow.services.i18n import set_language
@@ -155,5 +160,5 @@ def test_split_parent_popup_retranslates_persistent_chrome_without_business_valu
         assert "Show/Hide Columns" in button_texts
         assert any("100 Main St" in value for value in business_values)
     finally:
-        set_language("zh")
+        set_language(previous_language)
         dialog.close()

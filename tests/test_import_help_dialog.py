@@ -27,8 +27,11 @@ EXPECTED_IMPORT_TYPES = (
 
 @pytest.fixture(autouse=True)
 def _restore_language():
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     yield
-    set_language("zh")
+    set_language(previous_language)
 
 
 def test_help_types_match_formal_cloud_import_contract() -> None:

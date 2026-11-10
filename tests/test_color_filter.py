@@ -58,6 +58,9 @@ def test_menu_no_color_tab_when_single_color(qapp):
 
 
 def test_color_labels_translate_without_changing_color_identity(qapp):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     from PyQt6.QtCore import Qt
 
     from costflow.services.i18n import set_language
@@ -83,4 +86,4 @@ def test_color_labels_translate_without_changing_color_identity(qapp):
         assert zh_labels != en_labels
         assert zh_ids == en_ids == ["", "#FFF59D"]
     finally:
-        set_language("zh")
+        set_language(previous_language)

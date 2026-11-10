@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from costflow.services.i18n import set_language, t
+from costflow.services.i18n import current_language, set_language, t
 
 pytestmark = pytest.mark.ui
 
@@ -58,6 +58,7 @@ def test_quota_dialog_no_client(qapp):
 
 
 def test_quota_dialog_unknown_error_is_sanitized_and_bilingual(monkeypatch):
+    previous_language = current_language()
     from costflow.views.ai_quota_dialog import AiQuotaDialog
 
     monkeypatch.setattr(
@@ -72,10 +73,13 @@ def test_quota_dialog_unknown_error_is_sanitized_and_bilingual(monkeypatch):
             assert marker in rendered
             assert "secret backend detail" not in message
     finally:
-        set_language("zh")
+        set_language(previous_language)
 
 
-def test_quota_dialog_load_failure_uses_load_copy(qapp, monkeypatch):
+def test_quota_dialog_load_failure_uses_load_copy(qapp, monkeypatch, request):
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+
     from costflow.views.ai_quota_dialog import AiQuotaDialog
 
     class _FailingClient:

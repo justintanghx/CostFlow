@@ -35,6 +35,9 @@ def _snaps():
 
 
 def test_cost_report_widget_is_english_in_english_mode(qapp):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     widgets = []
     try:
         set_language("en")
@@ -68,6 +71,6 @@ def test_cost_report_widget_is_english_in_english_mode(qapp):
         texts.extend(widget._snap_list.item(i).text() for i in range(widget._snap_list.count()))
         _assert_no_cjk(texts, where="cost report widget")
     finally:
-        set_language("zh")
+        set_language(previous_language)
         for widget in widgets:
             widget.close()

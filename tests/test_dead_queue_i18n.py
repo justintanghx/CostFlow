@@ -24,6 +24,9 @@ def _assert_no_cjk(texts: list[str], *, where: str) -> None:
 
 
 def test_dead_queue_dialog_is_english_in_english_mode(qapp, tmp_path, monkeypatch):
+    from costflow.services.i18n import current_language
+
+    previous_language = current_language()
     infos: list[tuple[str, str]] = []
     questions: list[tuple[str, str]] = []
 
@@ -68,7 +71,7 @@ def test_dead_queue_dialog_is_english_in_english_mode(qapp, tmp_path, monkeypatc
 
         dlg._on_retry_all()
     finally:
-        set_language("zh")
+        set_language(previous_language)
         for dlg in dialogs:
             dlg.close()
         db.close()
