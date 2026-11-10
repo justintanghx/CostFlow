@@ -1897,6 +1897,11 @@ async def run_compute_projection_jobs(
                         handler_task.cancel()
                         try:
                             await handler_task
+                        except ComputeJobCancelled:
+                            # A handler checkpoint may finish before the monitor
+                            # wakes this worker. It is already safely cancelled,
+                            # not a failure while draining task cancellation.
+                            raise
                         except asyncio.CancelledError as exc:
                             raise ComputeJobCancelled(
                                 "compute job cancellation observed"

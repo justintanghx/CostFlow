@@ -283,6 +283,70 @@ def test_running_handler_polls_durable_cancel_fast_enough_for_end_to_end_budget(
     )
 
 
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+def test_checkpoint_and_monitor_cancellation_race_preserves_terminal_outcome(cleanup_fails) -> None:
+    from business_api.job_control import checkpoint_job
+
+    cursor = _Cursor([_job(), {"job_id": "job-1"}, _job(status="running")])
+    connection = _Connection(cursor)
+    checkpoint_reached = asyncio.Event()
+
+    class ConcurrentCancellationControl(_PollingControl):
+        async def checkpoint(self, job, *, stage, current, total):
+            self.checkpoints.append((stage, current, total))
+            if stage == "project_facts":
+                checkpoint_reached.set()
+                return True
+            return False
+
+        async def observe_cancellation(self, job):
+            # The handler completes its checkpoint synchronously after waking
+            # the monitor. Both see cancellation before the worker resumes.
+            await checkpoint_reached.wait()
+            self.polls += 1
+            return True
+
+        async def finalize_cancelled(self, job):
+            assert connection.rollbacks == 1
+            await super().finalize_cancelled(job)
+
+    control = ConcurrentCancellationControl()
+
+    async def handler(_cursor, job):
+        try:
+            await checkpoint_job(job, stage="project_facts", current=2, total=3)
+        finally:
+            if cleanup_fails:
+                raise RuntimeError("projection cancellation drain failed")
+
+    async def scenario():
+        current = asyncio.current_task()
+        baseline = asyncio.all_tasks() - {current}
+        try:
+            return await run_compute_projection_jobs(
+                connection, max_jobs=1, worker_id="worker-1",
+                handlers={"fingerprint_source_rows": handler}, control=control,
+            )
+        finally:
+            assert not (asyncio.all_tasks() - {current} - baseline)
+
+    if cleanup_fails:
+        with pytest.raises(RuntimeError, match="cancellation cleanup failed closed") as raised:
+            asyncio.run(scenario())
+        assert str(raised.value.__cause__.__cause__) == "projection cancellation drain failed"
+        assert control.finalized == []
+    else:
+        result = asyncio.run(scenario())
+        assert result.attempted == 1 and result.completed == 0 and result.failed == 0
+        assert [item.status for item in result.items] == ["cancelled"]
+        assert control.finalized == ["job-1"]
+    assert control.polls == 1
+    assert ("project_facts", 2, 3) in control.checkpoints
+    assert connection.rollbacks == 1
+    assert not any("status='succeeded'" in sql.lower() for sql, _params in cursor.calls)
+    assert not any("insert into business_change_events" in sql.lower() for sql, _params in cursor.calls)
+
+
 def test_handler_cancel_cleanup_failure_is_not_finalized_as_cancelled() -> None:
     cursor = _Cursor([_job(), {"job_id": "job-1"}, _job(status="running")])
     connection = _Connection(cursor)
