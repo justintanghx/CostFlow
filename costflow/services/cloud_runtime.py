@@ -3684,10 +3684,11 @@ class HttpxCloudRuntimeAdapter:
         return self._request("GET", "/edit-history", expected_user_id=expected_user_id)
 
     def get_mutation_receipt(self, request: dict[str, Any], *, expected_user_id: str = "") -> dict[str, Any]:
+        from .mutation_receipt_query import compact_receipt_query
         from .pending_edit import edit_commands
 
         commands = edit_commands(request)
-        payload = self._request("POST", "/mutations/receipt", json_body=dict(request), expected_user_id=expected_user_id)
+        payload = self._request("POST", "/mutations/receipt/compact", json_body=compact_receipt_query(request), expected_user_id=expected_user_id)
         if payload.get("idempotency_key") != request["idempotency_key"]:
             raise SnapshotVerificationError("mutation receipt identity mismatch")
         confirmations = payload.get("confirmations")

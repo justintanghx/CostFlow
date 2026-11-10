@@ -15,9 +15,9 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QAbstractItemView, QApplication, QLineEdit, QWidget
 
 from costflow.services.i18n import t
 from costflow.services.permission_contract import (
@@ -222,6 +222,196 @@ class PermissionRefreshLifecycleTests(unittest.TestCase):
 
         self.assertEqual(self.window.deleted, 1)
         self.assertTrue(grid.selectionModel().selectedIndexes())
+
+    def test_expired_same_permission_renewal_does_not_reset_grid(self):
+        grid = Grid()
+        self.addCleanup(grid.close)
+        grid.set_view_mode(ViewMode.CONTRACT_LEDGER)
+        row = GridRow(
+            row_id="contract-1", record_id=-1, level=0, is_group=False,
+            cells={"contract_name": "Test contract"},
+            raw_cells={"id": "contract-1", "row_kind": "contract"},
+        )
+        self.window._v2_dyn_grid = grid
+        self.window._v2_repaint_current_authoritative_view = lambda: (grid.set_rows([row]), True)[1]
+        self.login()
+        grid.selectRow(0)
+        resets = []
+        grid.grid_model().modelReset.connect(lambda: resets.append(True))
+        self.clock += 31
+        self.window._v2_prefetch_business_permissions(force=True)
+        self.assertIsNone(self.window._v2_permission_snapshot)
+        self.assertFalse(self.window._v2_permission_decision(ACTION_EDIT_BUSINESS).allowed)
+
+        self.complete()
+
+        self.assertEqual(resets, [], "An unchanged expired lease must not reinstall all rows")
+        self.assertTrue(grid.selectionModel().selectedIndexes())
+        self.assertTrue(self.window._v2_permission_decision(ACTION_EDIT_BUSINESS).allowed)
+
+    def test_repeated_expired_renewals_preserve_active_editor_and_draft(self):
+        grid = Grid()
+        self.addCleanup(grid.close)
+        grid.set_view_mode(ViewMode.FLOW)
+        row = GridRow(
+            row_id="flow-1", record_id=1, level=0, is_group=False,
+            cells={"remark": "Saved remark"}, raw_cells={},
+        )
+        self.window._v2_dyn_grid = grid
+        self.window._v2_repaint_current_authoritative_view = lambda: (grid.set_rows([row]), True)[1]
+        self.login()
+        model = grid.grid_model()
+        column = next(i for i, col in enumerate(model.columns()) if col.key == "remark")
+        index = model.index(0, column)
+        grid.setCurrentIndex(index)
+        grid.edit(index)
+        editor = grid.findChild(QLineEdit)
+        self.assertIsNotNone(editor)
+        self.assertEqual(grid.state(), QAbstractItemView.State.EditingState)
+        editor.setText("Uncommitted draft")
+        resets = []
+        model.modelReset.connect(lambda: resets.append(True))
+
+        for _ in range(12):
+            self.clock += 31
+            self.window._v2_prefetch_business_permissions(force=True)
+            self.assertFalse(self.window._v2_permission_decision(ACTION_EDIT_BUSINESS).allowed)
+            self.complete()
+            self.assertEqual(grid.state(), QAbstractItemView.State.EditingState)
+            self.assertEqual(editor.text(), "Uncommitted draft")
+            self.assertEqual(grid.currentIndex(), index)
+            self.assertTrue(grid.selectionModel().isSelected(index))
+        self.assertEqual(resets, [])
+        self.assertIs(model.rows()[0], row)
+        self.assertEqual(row.cells["remark"], "Saved remark")
+
+    def test_expired_revocation_with_unchanged_version_repaints_and_blocks(self):
+        w = self.window
+        repaints = []
+        w._v2_repaint_current_authoritative_view = lambda: (repaints.append(True), True)[1]
+        self.login()
+        repaints.clear()
+        self.clock += 31
+        w._v2_prefetch_business_permissions(force=True)
+        self.complete(allowed=False)
+        self.assertEqual(repaints, [True])
+        self.assertFalse(w._v2_permission_decision(ACTION_EDIT_BUSINESS).allowed)
+        w._v2_master_delete_selected()
+        self.assertEqual(w.deleted, 0)
+
+    def test_expired_changed_version_identity_or_scope_repaints(self):
+        w = self.window
+        repaints = []
+        w._v2_repaint_current_authoritative_view = lambda: (repaints.append(True), True)[1]
+        self.login()
+        changes = (
+            ("revision", "revision-2"), ("session_id", "replacement-session"),
+            ("user", "replacement-user"), ("_v2_cloud_transport_epoch", 2),
+            ("projects", ("new-project",)),
+        )
+        revision, projects = "revision-1", ()
+        for field, value in changes:
+            with self.subTest(change=field):
+                self.clock += 31
+                repaints.clear()
+                if field == "revision":
+                    revision = value
+                elif field == "projects":
+                    projects = value
+                else:
+                    setattr(w, field, value)
+                w._v2_prefetch_business_permissions(projects, force=True)
+                self.assertFalse(w._v2_permission_decision(ACTION_EDIT_BUSINESS).allowed)
+                self.complete(revision=revision, projects=projects)
+                self.assertEqual(repaints, [True])
+
+    def test_expired_timeout_late_allow_cannot_restore_or_skip_recovery_repaint(self):
+        w = self.window
+        repaints = []
+        w._v2_repaint_current_authoritative_view = lambda: (repaints.append(True), True)[1]
+        self.login()
+        self.clock += 31
+        w._v2_prefetch_business_permissions(force=True)
+        generation = w._v2_permission_snapshot_guard.generation
+        w._v2_permission_snapshot_timeout(generation)
+        self.assertEqual(w._v2_permission_snapshot_state, "unavailable")
+        repaints.clear()
+        self.complete(generation=generation)
+        self.assertEqual(repaints, [])
+        self.assertFalse(w._v2_permission_decision(ACTION_EDIT_BUSINESS).allowed)
+        w._v2_prefetch_business_permissions(force=True)
+        self.complete()
+        self.assertEqual(repaints, [True])
+        self.assertTrue(w._v2_permission_decision(ACTION_EDIT_BUSINESS).allowed)
+
+    def test_restricted_project_rows_regain_flags_after_expiry_and_failure(self):
+        w = self.window
+        grid = Grid()
+        self.addCleanup(grid.close)
+        grid.set_view_mode(ViewMode.PROJECT_INFO)
+        w._v2_dyn_grid = grid
+        def repaint():
+            row = GridRow(
+                row_id="project-1", record_id=-1, level=0, is_group=False,
+                cells={"project_info_project_type": "Residential"},
+                raw_cells={"project_id": "project-1"},
+                editable_override={"project_info_project_type"},
+            )
+            w._v2_apply_project_info_ui_permissions([row])
+            grid.set_rows([row])
+            return True
+        w._v2_repaint_current_authoritative_view = repaint
+        w._v2_prefetch_business_permissions(("project-1",))
+        self.complete(projects=("project-1",))
+        model = grid.grid_model()
+        column = next(i for i, col in enumerate(model.columns()) if col.key == "project_info_project_type")
+        self.assertTrue(model.flags(model.index(0, column)) & Qt.ItemFlag.ItemIsEditable)
+        self.clock += 31
+        w._v2_prefetch_business_permissions(force=True)
+        with patch.object(authority_access, "record_error_diagnostic", return_value="synthetic-diagnostic"):
+            repaint()
+        self.assertFalse(model.flags(model.index(0, column)) & Qt.ItemFlag.ItemIsEditable)
+        self.complete(projects=("project-1",))
+        self.assertTrue(model.flags(model.index(0, column)) & Qt.ItemFlag.ItemIsEditable)
+        w._v2_refresh_grid = repaint
+        w._v2_prefetch_business_permissions(force=True)
+        generation = w._v2_permission_snapshot_guard.generation
+        with patch.object(authority_access, "record_error_diagnostic", return_value="synthetic-diagnostic"):
+            w._v2_on_permission_snapshot_failed(generation, RuntimeError("synthetic offline"))
+        self.assertFalse(model.flags(model.index(0, column)) & Qt.ItemFlag.ItemIsEditable)
+        self.complete(projects=("project-1",), generation=generation)
+        self.assertFalse(model.flags(model.index(0, column)) & Qt.ItemFlag.ItemIsEditable)
+        w._v2_prefetch_business_permissions(force=True)
+        self.complete(projects=("project-1",))
+        self.assertTrue(model.flags(model.index(0, column)) & Qt.ItemFlag.ItemIsEditable)
+
+    def test_failed_repaint_is_not_cached_as_current_presentation(self):
+        w = self.window
+        self.login()
+        w._v2_prefetch_business_permissions(force=True)
+        with patch.object(w, "_v2_repaint_permission_view_preserving_selection", side_effect=RuntimeError("synthetic repaint error")):
+            with self.assertRaises(RuntimeError):
+                self.complete(revision="revision-2")
+        w._v2_prefetch_business_permissions(force=True)
+        with patch.object(w, "_v2_repaint_permission_view_preserving_selection") as repaint:
+            self.complete(revision="revision-2")
+        repaint.assert_called_once()
+
+    def test_inflight_response_after_identity_change_is_rejected_before_repaint(self):
+        w = self.window
+        self.login()
+        original = w._v2_permission_snapshot
+        for field, value in (("user", "replacement-user"), ("session_id", "replacement-session"), ("_v2_cloud_transport_epoch", 1)):
+            with self.subTest(change=field):
+                w.user, w.session_id, w._v2_cloud_transport_epoch = "synthetic-editor", "synthetic-session", 0
+                w._v2_prefetch_business_permissions(force=True)
+                generation = w._v2_permission_snapshot_guard.generation
+                setattr(w, field, value)
+                with patch.object(w, "_v2_repaint_permission_view_preserving_selection") as repaint:
+                    w._v2_on_permission_snapshot_loaded(generation, original)
+                self.assertEqual(w._v2_permission_snapshot_state, "unavailable")
+                self.assertIsNone(w._v2_permission_snapshot)
+                repaint.assert_not_called()
 
     def test_initial_delete_waits_without_modal_then_resumes_same_selection(self):
         self.window._v2_master_delete_selected()

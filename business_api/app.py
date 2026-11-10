@@ -50,6 +50,7 @@ from .models import (
     ClientDiagnosticListResponse,
     ClientDiagnosticRequest,
     ClientDiagnosticResponse,
+    CompactMutationReceiptRequest,
     ComputeJobListResponse,
     ComputeJobResponse,
     ComputeJobRunResponse,
@@ -2417,6 +2418,19 @@ def create_app(
         except RevisionConflict as exc:
             raise HTTPException(409, detail={"code": "edit_history_conflict",
                                             "message": "a selected record changed; nothing was restored"}) from exc
+
+    @app.post("/mutations/receipt/compact")
+    async def read_compact_mutation_receipt(
+        body: CompactMutationReceiptRequest, user: UserContext = Depends(_require_user),
+    ) -> dict:
+        from .mutation_receipts import read_compact_mutation_receipt as read
+
+        if not hasattr(app.state.repository, "_pool"):
+            raise HTTPException(503, detail={"code": "mutation_receipt_unavailable"})
+        try:
+            return await read(app.state.repository, body, user=user)
+        except MutationRejected as exc:
+            raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
 
     @app.post("/mutations/receipt")
     async def read_mutation_receipt(

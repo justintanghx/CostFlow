@@ -12,12 +12,11 @@ class CanonicalJsonFloat(float):
 
 
 class CanonicalJsonEncoder:
-    """Encode the existing canonical bytes, sharing only immutable subtrees.
+    """Encode canonical bytes without copying already-frozen row trees.
 
-    Native JSON float formatting is not the Python canonical contract. Encode
-    those scalars with the original encoder; unsupported native values fall
-    back to that encoder for the whole fact, preserving legacy rejection rules.
-    The cache belongs to one complete index build and is strictly bounded.
+    Ordinary cache values use the original C encoder, including its exact
+    float and subclass contract. Strict bundle-parser values retain their
+    native traversal path and use Python's bytes for marked float scalars.
     """
 
     def __init__(self, *, parsed_floats=False):
@@ -28,14 +27,19 @@ class CanonicalJsonEncoder:
         except ImportError:
             orjson = None
         self.native = orjson
+        self.shared = {}  # Compatibility accounting; no prepared tree is retained.
         self.encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True,
             separators=(",", ":"), allow_nan=False, default=flow_json_default)
-        self.shared = {}
         self.immutable = (FlowValueDict, FlowValueList)
         self.bindings = FlowEditBindings
         self.parsed_floats = parsed_floats
 
     def encode(self, value):
+        # Native preparation duplicates every already-frozen row subtree.
+        # The standard C encoder traverses compact mappings directly and is
+        # already the byte contract for arbitrary Python floats/subclasses.
+        if not self.parsed_floats:
+            return self.encoder.encode(value).encode("utf-8")
         if self.native is not None:
             try:
                 if self.parsed_floats:
@@ -45,7 +49,6 @@ class CanonicalJsonEncoder:
                     return self.native.dumps(value,
                         option=self.native.OPT_SORT_KEYS | self.native.OPT_PASSTHROUGH_SUBCLASS,
                         default=self._parsed_default)
-                return self.native.dumps(self._prepare(value), option=self.native.OPT_SORT_KEYS)
             except (TypeError, ValueError, RecursionError):
                 pass
         return self.encoder.encode(value).encode("utf-8")
@@ -59,34 +62,6 @@ class CanonicalJsonEncoder:
             return list(value)
         raise TypeError("native parsed canonical value is unsupported")
 
-    def _prepare(self, value):
-        kind = type(value)
-        if value is None or kind in (str, int, bool):
-            return value
-        if kind in (float, CanonicalJsonFloat):
-            return self.native.Fragment(self.encoder.encode(value).encode("utf-8"))
-        shared = kind in self.immutable and len(value) <= 64
-        if shared:
-            saved = self.shared.get(id(value))
-            if saved is not None and saved[0] is value:
-                return saved[1]
-        if kind is self.bindings:
-            result = {}
-            for key, (template, identity, revision, variable) in dict.items(value):
-                result[key] = {**self._prepare(template["descriptor"]), "entity_id": self._prepare(identity),
-                    "expected_revision": self._prepare(revision),
-                    "payload": {**self._prepare(template["payload"]), **self._prepare(variable)}}
-        elif kind in (dict, FlowColumnValues, self.immutable[0]):
-            if any(type(key) is not str for key in value):
-                raise TypeError("native canonical objects require string keys")
-            result = {key: self._prepare(item) for key, item in value.items()}
-        elif kind in (list, tuple, self.immutable[1]):
-            result = [self._prepare(item) for item in value]
-        else:
-            raise TypeError("native canonical value is unsupported")
-        if shared and len(self.shared) < 256:
-            self.shared[id(value)] = (value, result)
-        return result
 
 
 def canonical_json_parts(payload):
@@ -170,6 +145,8 @@ def _flat_small_json_subtree(value, limit):
 
 def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_bytes=65536, max_nodes=256):
     """Bound each C encoder call without traversing a large container twice."""
+    from .flow_row_store import FlowValueDict, FlowValueList
+
     pending = [value]
     nodes, size = max_nodes, 0
     limit = min(chunk_bytes, 64 * 1024)
@@ -191,12 +168,12 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
             size += 32
         elif isinstance(item, str):
             size += 2 + 6 * len(item)  # Worst-case JSON escaping exceeds UTF-8 width.
-        elif type(item) is dict:
+        elif kind in (dict, FlowValueDict, FlowColumnValues):
             if shared_subtrees and id(item) in shared_subtrees:
                 return False
             length = len(item)
             if length * 2 + len(pending) > nodes:
-                return item is value and _flat_small_json_subtree(item, limit)
+                return item is value and kind is dict and _flat_small_json_subtree(item, limit)
             size += 2 + 2 * length
             try:
                 # Authority descriptors repeat these string keys at every row.
@@ -213,7 +190,22 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
             else:
                 nodes -= length
                 size += key_bytes
-                pending.extend(item.values())
+                # Most FLOW fields are scalar cells. Account for their bounds
+                # here, rather than allocating and popping a second work stack.
+                for child in item.values():
+                    child_kind = type(child)
+                    if child_kind is str:
+                        size += 2 + 6 * len(child)
+                    elif child is None or child_kind is bool:
+                        size += 7
+                    elif child_kind is int:
+                        size += int.bit_length(child) + 5
+                    elif child_kind is float:
+                        size += 32
+                    else:
+                        pending.append(child)
+                        continue
+                    nodes -= 1
         elif isinstance(item, (dict, FlowColumnValues)):
             if shared_subtrees and id(item) in shared_subtrees:
                 return False
@@ -231,7 +223,7 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
             if len(item) + len(pending) > nodes:
                 return item is value and type(item) in (list, tuple) and _flat_small_json_subtree(item, limit)
             size += 2 + len(item)
-            if type(item) not in (list, tuple):
+            if kind not in (list, tuple, FlowValueList):
                 pending.extend(item)
             else:
                 # Compact FLOW arrays contain mostly scalar cells. Account for
@@ -263,5 +255,8 @@ def small_json_subtree(value, shared_subtrees=None, *, canonical=False, chunk_by
         if size > limit:
             return False
     return True
+
+
+
 
 

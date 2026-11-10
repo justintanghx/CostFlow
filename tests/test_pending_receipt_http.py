@@ -27,8 +27,10 @@ def test_receipt_http_is_read_only_and_rejects_unbound_confirmations(tmp_path, r
 
     def handle(message):
         messages.append(message)
-        assert message.url.path == "/mutations/receipt"
-        assert json.loads(message.content) == pending
+        assert message.url.path == "/mutations/receipt/compact"
+        from costflow.services.mutation_receipt_query import compact_receipt_query
+        assert json.loads(message.content) == compact_receipt_query(pending)
+        assert b"Synthetic" not in message.content
         assert message.headers["X-CostFlow-Expected-User-Id"] == "alice"
         if reply == "unknown":
             return httpx.Response(200, json={"state": "unknown", "idempotency_key": "original", "confirmations": []})

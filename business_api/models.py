@@ -152,6 +152,32 @@ class MutationReceiptRequest(MutationBatchRequest):
         return self
 
 
+class CompactReceiptCommand(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    idempotency_key: str = Field(min_length=1, max_length=200)
+    client_mutation_id: str = Field(min_length=1, max_length=200)
+
+
+class CompactMutationReceiptRequest(BaseModel):
+    """Versioned identity-only query; never accepts business input values."""
+    model_config = {"extra": "forbid"}
+
+    kind: Literal["mutation_single", "mutation_batch"]
+    idempotency_key: str = Field(min_length=1, max_length=200)
+    request_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    commands: list[CompactReceiptCommand] = Field(min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def exact_identities(self):
+        keys = [command.idempotency_key for command in self.commands]
+        if len(set(keys)) != len(keys):
+            raise ValueError("receipt requires distinct command identities")
+        if self.kind == "mutation_single" and (len(keys) != 1 or keys[0] != self.idempotency_key):
+            raise ValueError("single receipt requires the original identity")
+        return self
+
+
 class QueuedJob(BaseModel):
     job_id: str
     job_type: str

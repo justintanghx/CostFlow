@@ -10,6 +10,7 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtGui import QUndoStack
 from PyQt6.QtWidgets import QApplication, QLineEdit, QMessageBox, QPlainTextEdit, QTextEdit
 
+from costflow.services.cloud_runtime import CloudRuntimeAuthError
 from costflow.services.edit_history_pending import PendingHistoryStore
 from costflow.services.i18n import current_language, t
 from costflow.services.pending_edit import FORWARD_EDIT_KINDS, pending_edit_request
@@ -74,10 +75,20 @@ class PersonalEditHistory(QObject):
         self.drafts_available = False
         self.block_reason = None
         self.retry_after_read = None
+        self.refresh_again = False
+        self.receipt_retry_ms = 1000
         self._notify()
 
     def request_refresh(self):
-        self.timer.start()
+        if self.worker is not None:
+            self.refresh_again = True
+        elif not self.timer.isActive() or self.timer.remainingTime() > 100:
+            self.timer.start(100)
+
+    def _ensure_pending_refresh(self):
+        """Passive editability checks cannot restart or duplicate recovery work."""
+        if self.worker is None and not self.timer.isActive():
+            self.timer.start(self.receipt_retry_ms)
 
     def blocks_new_edits(self):
         return self.blocks_command(None)
@@ -127,7 +138,7 @@ class PersonalEditHistory(QObject):
                             if request_projects(request) is None or request_projects(request) & project_ids)
         if pending:
             self.pending = pending[0]
-            self.request_refresh()
+            self._ensure_pending_refresh()
             if navigation and all(request_projects(request) for request in pending):
                 # Reading a freshly verified scope cannot replay the original write.
                 # Actual submissions still pass target conflict and server OCC checks.
@@ -306,6 +317,10 @@ class PersonalEditHistory(QObject):
                 else:
                     self.identity = None
                     self._hint(t("undo_history.load_failed"))
+                    if isinstance(worker.error, CloudRuntimeAuthError) or getattr(worker.error, "status_code", None) == 401:
+                        handler = getattr(self.window, "_v2_handle_cloud_auth_failure", None)
+                        if callable(handler):
+                            handler(worker.error)
             self._notify()
             worker.deleteLater()
             retry = self.retry_after_read
@@ -320,7 +335,10 @@ class PersonalEditHistory(QObject):
             if self.refresh_again:
                 self.refresh_again = False
                 self.request_refresh()
-            elif (valid and worker.error is None and self.pending
+            elif (valid and self.pending
+                    and not isinstance(worker.error, CloudRuntimeAuthError)
+                    and (worker.error is None or getattr(worker.error, "status_code", None) in {None, 0, 408, 429}
+                         or getattr(worker.error, "status_code", 0) >= 500)
                     and self.pending.get("kind") in FORWARD_EDIT_KINDS
                     and callable(getattr(self.window.__dict__.get("_v2_cloud_runtime"), "get_mutation_receipt", None))):
                 self.timer.start(self.receipt_retry_ms)

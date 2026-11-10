@@ -35,6 +35,49 @@ TransportResponse = tuple[int, str] | tuple[int, str, dict[str, str]]
 Transport = Callable[[str, str, dict[str, str], bytes | None], TransportResponse]
 
 
+_cloud_tls_owner_lock = Lock()
+
+
+class _TLSContextCache:
+    """One trust snapshot per client owner; never retain requests or credentials.
+
+    SSLContext supports concurrent use once configured. Openers do not have that
+    contract, so each request still owns its opener and closes its response.
+    Trust configuration changes replace this single entry, bounding retention.
+    System trust-store changes take effect when a new CloudClient is created.
+    """
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._key: tuple | None = None
+        self._context: ssl.SSLContext | None = None
+
+    def get(self, *, verify_tls: bool, ca_cert: str | None) -> ssl.SSLContext:
+        key = (
+            verify_tls, ca_cert,
+            os.environ.get("SSL_CERT_FILE"), os.environ.get("SSL_CERT_DIR"),
+            os.environ.get("SSLKEYLOGFILE"),
+        )
+        with self._lock:
+            if self._context is not None and self._key == key:
+                return self._context
+            if ca_cert:
+                context = ssl.create_default_context(cadata=ca_cert)
+                context.check_hostname = True
+            elif not verify_tls:
+                context = ssl._create_unverified_context()
+            else:
+                context = ssl.create_default_context()
+                # Match urllib's default HTTP/1.1 context configuration.
+                context.set_alpn_protocols(["http/1.1"])
+                if context.post_handshake_auth is not None:
+                    context.post_handshake_auth = True
+            # Publish only after every configuration step succeeds. A failure
+            # never falls back to the previous trust configuration.
+            self._key, self._context = key, context
+            return context
+
+
 class _LazyHTTPSHandler(urllib.request.BaseHandler):
     """Defer platform TLS initialization until an HTTPS URL is actually opened."""
 
@@ -152,6 +195,7 @@ class BusinessApiClient:
         self._timeout = timeout
         self._verify_tls = verify_tls
         self._ca_cert = ca_cert
+        self._tls_context_cache = _TLSContextCache()
         self._diagnostics_enabled = (
             transport is None if diagnostics_enabled is None else diagnostics_enabled
         )
@@ -923,11 +967,7 @@ class BusinessApiClient:
         request = urllib.request.Request(url, data=body, headers=headers, method=method)
         context = None
         if url.lower().startswith("https"):
-            if self._ca_cert:
-                context = ssl.create_default_context(cadata=self._ca_cert)
-                context.check_hostname = True
-            elif not self._verify_tls:
-                context = ssl._create_unverified_context()
+            context = self._tls_context_cache.get(verify_tls=self._verify_tls, ca_cert=self._ca_cert)
         if url.lower().startswith("http://"):
             opener = _plain_http_opener()
         else:
@@ -1151,7 +1191,7 @@ def build_business_api_client_from_cloud(
                 None,
             )
     bound_base_url = str(getattr(cloud, "_costflow_verified_business_api_url", "") or "").strip()
-    return build_business_api_client(
+    client = build_business_api_client(
         db,
         token_provider,
         token_refresher=getattr(cloud, "refresh_access_token", None),
@@ -1166,6 +1206,17 @@ def build_business_api_client_from_cloud(
         session_boundary_callback=session_boundary_callback,
         auth_failure_callback=auth_failure_callback,
     )
+    if cloud is not None and transport is None:
+        # Permission/diagnostic refreshes construct short-lived API clients.
+        # Share only their TLS trust snapshot through the existing CloudClient
+        # lifetime, not a process-global cache or an authenticated transport.
+        with _cloud_tls_owner_lock:
+            cache = getattr(cloud, "_costflow_business_api_tls_context_cache", None)
+            if cache is None:
+                cache = _TLSContextCache()
+                cloud._costflow_business_api_tls_context_cache = cache
+            client._tls_context_cache = cache
+    return client
 
 
 def bind_business_api_session_callbacks(

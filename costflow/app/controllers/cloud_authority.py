@@ -4846,25 +4846,7 @@ class CloudAuthorityMixin:
             and repaint_state.get("generation") == generation
             and repaint_state.get("scope") == _cloud_scope_identity(scope)
         ):
-            from PyQt6.QtCore import QItemSelectionModel
-
-            model = self._v2_dyn_grid.grid_model()
-            wanted_ids = set(repaint_state.get("identity_candidates") or ())
-            selection = self._v2_dyn_grid.selectionModel()
-            first = True
-            for row_index, row in enumerate(model.rows()):
-                if not (_cloud_grid_row_identity_candidates(row) & wanted_ids):
-                    continue
-                flag = (
-                    QItemSelectionModel.SelectionFlag.ClearAndSelect
-                    if first
-                    else QItemSelectionModel.SelectionFlag.Select
-                )
-                selection.select(model.index(row_index, 0), flag)
-                first = False
-            self._v2_dyn_grid.verticalScrollBar().setValue(
-                int(repaint_state.get("scroll") or 0)
-            )
+            _restore_cloud_grid_repaint_state(self._v2_dyn_grid, repaint_state)
         if mode in {ViewMode.FLOW, ViewMode.COST_CODE}:
             self.__dict__.pop("_v2_cloud_pending_repaint_state", None)
         self._v2_cloud_snapshot = snapshot

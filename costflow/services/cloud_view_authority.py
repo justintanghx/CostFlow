@@ -25,7 +25,7 @@ from .cloud_runtime import (
     canonical_snapshot_content_hash,
 )
 from .flow_column_values import FlowColumnValues
-from .flow_row_store import FlowValueDict, FlowValueList
+from .flow_row_store import FlowRowStore, FlowValueDict, FlowValueList
 from .runtime_presentation import (
     COST_CODE_DISPLAY_FIELDS,
     PRESENTATION_STRUCTURE_FIELDS,
@@ -630,7 +630,10 @@ def validate_view_snapshot(
             row["values"] = values
             expanded_rows.append(row)
         rows = expanded_rows
-    if root_flow:
+    # Storage representation is independent of the wire hash schema. Keep
+    # legacy canonical snapshots compact too, after the same hash verification.
+    retain_flow = expected_view_key == "flow" and isinstance(rows, FlowRowStore)
+    if root_flow or retain_flow:
         for row in rows:
             _validate_row(row, preserve_verified=True)
         validated_rows = rows
@@ -646,7 +649,7 @@ def validate_view_snapshot(
             validated_rows = validate_runtime_presentation_rows(
                 expected_view_key,
                 validated_rows,
-                preserve_verified=root_flow,
+                preserve_verified=root_flow or retain_flow,
                 allow_external_parents=(
                     expected_view_key == ViewMode.FLOW.value
                     and bool((payload.get("paging") or {}).get("cursor"))
@@ -786,7 +789,7 @@ def validate_view_snapshot(
         raise SnapshotValidationError("cloud snapshot row count is invalid")
     elif total_count != int(getattr(manifest, "total_count", total_count) or 0):
         raise SnapshotValidationError("cloud snapshot manifest row count is invalid")
-    if root_flow:
+    if root_flow or retain_flow:
         # Both validators retain the exact immutable verified store.
         validated_rows = rows
     return ValidatedViewSnapshot(

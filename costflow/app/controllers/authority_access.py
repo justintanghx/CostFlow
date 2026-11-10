@@ -262,6 +262,7 @@ class AuthorityAccessMixin:
         if (
             str(getattr(result, "source", "")) != "api_live"
             or str(getattr(result, "user_id", "")) != user_id
+            or self._current_user_id() != user_id
             or tuple(getattr(result, "project_uids", ()) or ()) != tuple(project_uids)
             or request
             != self._v2_permission_request_identity(user_id, tuple(project_uids))
@@ -274,7 +275,6 @@ class AuthorityAccessMixin:
             )
             return
         loaded_at = time.monotonic()
-        previous_snapshot = self.__dict__.get("_v2_permission_snapshot")
         previous_binding = self.__dict__.get("_v2_permission_snapshot_binding") or {}
         previous_ledger_revision = previous_binding.get("permission_revision")
         next_ledger_revision = tuple(sorted((str(key), str(value)) for key, value in versions.items()))
@@ -284,12 +284,11 @@ class AuthorityAccessMixin:
                 for key, value in (getattr(snapshot, "decisions", None) or {}).items()
             ))
 
-        same_authority = (
-            previous_snapshot is not None
-            and previous_binding.get("request_identity") == request
-            and previous_ledger_revision == next_ledger_revision
-            and decisions(previous_snapshot) == decisions(result)
-        )
+        # Presentation identity is not an authorization lease. It may survive
+        # lease expiry, when the usable snapshot is deliberately discarded.
+        # A fresh, validated response is still required before any write.
+        presentation_signature = (request, next_ledger_revision, decisions(result))
+        same_authority = self.__dict__.get("_v2_permission_presentation_signature") == presentation_signature
         reset_ledger = getattr(self, "_v2_reset_financial_ledger", None)
         if previous_ledger_revision != next_ledger_revision and callable(reset_ledger):
             reset_ledger()
@@ -316,7 +315,13 @@ class AuthorityAccessMixin:
         # the unchanged grid here resets Qt selection and can close an active
         # dropdown before commitData, so the user's edit never reaches HTTP.
         if not same_authority:
+            self.__dict__.pop("_v2_permission_presentation_signature", None)
             self._v2_repaint_permission_view_preserving_selection()
+            # Repainting can discover a new scope and start another read. Do
+            # not mark that temporarily restricted presentation as up to date.
+            if (self.__dict__.get("_v2_permission_snapshot") is result
+                    and self.__dict__.get("_v2_permission_snapshot_state") == "ready"):
+                self._v2_permission_presentation_signature = presentation_signature
         self._v2_resume_pending_edit_authorization()
         pending = self.__dict__.pop("_v2_pending_import_authorization", None)
         if not isinstance(pending, tuple) or len(pending) != 4:
@@ -401,6 +406,7 @@ class AuthorityAccessMixin:
         self._v2_set_permission_snapshot_unavailable(str(error))
 
     def _v2_set_permission_snapshot_unavailable(self, error: str) -> None:
+        self.__dict__.pop("_v2_permission_presentation_signature", None)
         # Fence a late success after timeout/failure. A cancelled worker may
         # finish its HTTP read, but cannot restore permissions for this request.
         guard = self.__dict__.get("_v2_permission_snapshot_guard")
@@ -468,6 +474,7 @@ class AuthorityAccessMixin:
             )
 
     def _v2_clear_permission_snapshot(self) -> None:
+        self.__dict__.pop("_v2_permission_presentation_signature", None)
         worker = self.__dict__.get("_v2_permission_snapshot_worker")
         if worker is not None:
             cancel = getattr(worker, "cancel", None)
@@ -809,6 +816,9 @@ class AuthorityAccessMixin:
             )
             if decision.allowed:
                 continue
+            # A view rendered while verification is pending has lost editable
+            # row metadata. Even an unchanged later lease must restore it.
+            self.__dict__.pop("_v2_permission_presentation_signature", None)
             row.editable_override.difference_update(editable_keys)
             row.editable_override.difference_update(
                 key for key in list(row.editable_override) if key.startswith("custom_")

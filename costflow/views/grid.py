@@ -2722,10 +2722,10 @@ class Grid(QTableView):
                 if row.row_id in checked]
 
     def setRowHidden(self, row: int, hide: bool) -> None:
-        changed = self.isRowHidden(row) != bool(hide)
+        if self.isRowHidden(row) == bool(hide):
+            return
         super().setRowHidden(row, hide)
-        if changed:
-            self._queue_download_rebind()
+        self._queue_download_rebind()
 
     def set_view_mode(self, mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> None:
         # 视角切换时清理旧 overlay 状态：不同视角的列结构不同，沿用旧 _frozen_count
@@ -3476,17 +3476,22 @@ class Grid(QTableView):
                 for row in rows
             ):
                 self._apply_spans()
-            if any(int(getattr(row, "cost_code_level", 0) or 0) for row in rows):
-                self._apply_outline_visibility()
-            else:
-                self._outline_was_active = False
             mode_key = self._mode_key(mode)
             row_level, column_level = self._levels_by_mode.get(mode_key, (4, 4))
             self._cc_row_level = row_level
             self._cc_col_level = column_level
+            has_outline = self._corner_has_rows()
+            restore_level = has_outline and 1 <= int(row_level or 0) <= 4
+            if has_outline and not restore_level:
+                # Manual folds use the retained identity-bound collapsed set.
+                # A saved level below applies its final visibility itself; do
+                # not walk every row once here and then immediately overwrite it.
+                self._apply_outline_visibility()
+            elif not has_outline:
+                self._outline_was_active = False
             if self._corner_has_cols():
                 self.apply_column_level(column_level)
-            if self._corner_has_rows() and 1 <= int(row_level or 0) <= 4:
+            if restore_level:
                 self.collapse_to_level(row_level)
             self._sync_frozen_view()
             self._update_footer_geometry()
