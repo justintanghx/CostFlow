@@ -145,7 +145,8 @@ def main():
     run(base + ["up", "-d", "--no-build", "--pull", "never"])
     for _attempt in range(30):
         p = subprocess.run(
-            ["docker", "exec", names["db"], "pg_isready", "-U", "postgres"], capture_output=True
+            ["docker", "exec", names["db"], "pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
+            capture_output=True,
         )
         if p.returncode == 0:
             break

@@ -63,3 +63,16 @@ def test_active_unowned_or_wrong_network_refused(key, value):
 def test_nonfixture_name_refused_before_inspection():
     with pytest.raises(RuntimeError, match="Not a fixture"):
         call(NETWORK, "bridge")
+
+
+def test_postgres_readiness_uses_tcp_not_temporary_init_socket():
+    tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
+    commands = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.List)
+        and any(isinstance(x, ast.Constant) and x.value == "pg_isready" for x in node.elts)
+    ]
+    assert len(commands) == 1
+    values = [x.value if isinstance(x, ast.Constant) else None for x in commands[0].elts]
+    assert values[values.index("-h") + 1] == "127.0.0.1"
