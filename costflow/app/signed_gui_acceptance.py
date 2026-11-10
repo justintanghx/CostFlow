@@ -29,13 +29,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from costflow import __version__
+
 PLAN_SCHEMA = "costflow.signed_gui_acceptance.plan.v1"
 PROCESS_RECEIPT_SCHEMA = "costflow.signed_gui_process_receipt.v1"
 CANDIDATE_SCHEMA = "costflow.product_candidate_behavior.report.v1"
 ENTRY_INVENTORY_SCHEMA = "costflow.product_behavior_entry_inventory.v1"
 RUNTIME_MANIFEST_SCHEMA = "costflow.product_behavior_runtime_required.v1"
 ACTION_MANIFEST_SCHEMA = "costflow.signed_gui_action_manifest.v1"
-RELEASE_VERSION = "2.2.2"
+RELEASE_VERSION = __version__
 _IMPORT_MODAL_TIMEOUT_SECONDS = 120.0
 
 RELEASE_BINDING_FIELDS = (

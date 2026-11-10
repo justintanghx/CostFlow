@@ -15,6 +15,12 @@ from costflow.app import signed_gui_acceptance as signed_gui
 from costflow.app.bootstrap import dispatch_packaged_mode
 
 
+def test_packaged_acceptance_version_matches_application() -> None:
+    from costflow import __version__
+
+    assert signed_gui.RELEASE_VERSION == __version__
+
+
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -279,7 +285,7 @@ def _build_plan(tmp_path: Path) -> tuple[Path, str, str, dict]:
         },
     )
     binding = {
-        "release_version": "2.2.2",
+        "release_version": signed_gui.RELEASE_VERSION,
         "commit": "a" * 40,
         "tree": "b" * 40,
         "source_archive_path": "C:/immutable/source.tar",
@@ -390,7 +396,7 @@ def _build_plan(tmp_path: Path) -> tuple[Path, str, str, dict]:
             "status": "GREEN",
             "ready": True,
             "candidate_behavior_ready": True,
-            "release_version": "2.2.2",
+            "release_version": signed_gui.RELEASE_VERSION,
             "release_binding": binding,
             "signed_gui_input_binding": {
                 "candidate_fixture": _descriptor(fixture),
@@ -410,7 +416,7 @@ def _build_plan(tmp_path: Path) -> tuple[Path, str, str, dict]:
     challenge = "4" * 64
     plan = {
         "schema": signed_gui.PLAN_SCHEMA,
-        "release_version": "2.2.2",
+        "release_version": signed_gui.RELEASE_VERSION,
         "challenge_sha256": hashlib.sha256(challenge.encode("ascii")).hexdigest(),
         "binding": binding,
         "candidate_endpoint": {
@@ -470,6 +476,19 @@ def test_load_plan_reopens_every_input_and_accepts_exact_matrix(tmp_path: Path) 
     )
     assert plan.credential_refs["password"].name == "COSTFLOW_SIGNED_GUI_PASSWORD"
     assert plan.credential_refs["anon_key"].kind == "dpapi_ref"
+
+
+@pytest.mark.parametrize("field", ["plan", "binding"])
+def test_load_plan_rejects_historical_release_version(tmp_path: Path, field: str) -> None:
+    path, _old_sha, challenge, payload = _build_plan(tmp_path)
+    target = payload if field == "plan" else payload["binding"]
+    target["release_version"] = "2.2.2"
+    _write_json(path, payload)
+
+    with pytest.raises(signed_gui.SignedGuiAcceptanceError, match="release_version_invalid"):
+        signed_gui.load_plan(
+            plan_path=path, expected_sha256=_sha256(path), challenge=challenge,
+        )
 
 
 def test_load_plan_rejects_production_or_non_loopback_endpoint(tmp_path: Path) -> None:

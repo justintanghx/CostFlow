@@ -1118,37 +1118,37 @@ _Fail-closed signed-process GUI acceptance driver.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `SignedGuiAcceptanceError` | 168 | Raised when the signed-process evidence contract cannot be proven. |
-| class | `CredentialReference` | 173 | A secret lookup reference; never the secret value itself. |
-| class | `SignedGuiPlan` | 183 |  |
-| function | `_sha256_file `(private)`` | 195 |  |
-| function | `_canonical_sha256 `(private)`` | 203 |  |
-| function | `_json_object `(private)`` | 213 |  |
-| function | `_normalized_binding `(private)`` | 223 |  |
-| function | `_validated_descriptor `(private)`` | 245 |  |
-| function | `_loopback_url `(private)`` | 270 |  |
-| function | `_assert_no_inline_secrets `(private)`` | 287 |  |
-| function | `_credential_reference `(private)`` | 302 |  |
-| function | `_runtime_manifest_unsigned `(private)`` | 326 |  |
-| function | `_operation_semantic_id `(private)`` | 334 |  |
-| function | `build_action_manifest` | 341 | Derive the signed-byte high-risk plan from the PRODUCT inventory. |
-| function | `_validate_action_manifest `(private)`` | 604 |  |
-| function | `_validate_import_fixtures `(private)`` | 716 |  |
-| function | `load_plan` | 816 | Reopen and validate one immutable, one-challenge acceptance plan. |
-| function | `_resolve_credential `(private)`` | 1038 |  |
-| function | `_credential_receipt `(private)`` | 1055 |  |
-| function | `_window_state `(private)`` | 1065 |  |
-| function | `_qt_snapshot `(private)`` | 1090 |  |
-| function | `_resolve_qt_target `(private)`` | 1118 |  |
-| function | `_activate_prerequisite_view `(private)`` | 1189 |  |
-| function | `_perform_grid_context_action `(private)`` | 1216 |  |
-| function | `_perform_import_preview_action `(private)`` | 1382 |  |
-| function | `_perform_qt_action `(private)`` | 1853 | Perform one manifest-bound Qt interaction and return its raw receipt. |
-| function | `_drive_real_signed_window `(private)`` | 2030 | Construct the real cloud-authoritative MainWindow and drive its Qt entries. |
-| function | `_process_receipt `(private)`` | 2232 |  |
-| function | `run_signed_gui_acceptance` | 2318 | Run once from the actual frozen process and atomically create its receipt. |
-| function | `build_parser` | 2362 |  |
-| function | `run_cli` | 2372 |  |
+| class | `SignedGuiAcceptanceError` | 170 | Raised when the signed-process evidence contract cannot be proven. |
+| class | `CredentialReference` | 175 | A secret lookup reference; never the secret value itself. |
+| class | `SignedGuiPlan` | 185 |  |
+| function | `_sha256_file `(private)`` | 197 |  |
+| function | `_canonical_sha256 `(private)`` | 205 |  |
+| function | `_json_object `(private)`` | 215 |  |
+| function | `_normalized_binding `(private)`` | 225 |  |
+| function | `_validated_descriptor `(private)`` | 247 |  |
+| function | `_loopback_url `(private)`` | 272 |  |
+| function | `_assert_no_inline_secrets `(private)`` | 289 |  |
+| function | `_credential_reference `(private)`` | 304 |  |
+| function | `_runtime_manifest_unsigned `(private)`` | 328 |  |
+| function | `_operation_semantic_id `(private)`` | 336 |  |
+| function | `build_action_manifest` | 343 | Derive the signed-byte high-risk plan from the PRODUCT inventory. |
+| function | `_validate_action_manifest `(private)`` | 606 |  |
+| function | `_validate_import_fixtures `(private)`` | 718 |  |
+| function | `load_plan` | 818 | Reopen and validate one immutable, one-challenge acceptance plan. |
+| function | `_resolve_credential `(private)`` | 1040 |  |
+| function | `_credential_receipt `(private)`` | 1057 |  |
+| function | `_window_state `(private)`` | 1067 |  |
+| function | `_qt_snapshot `(private)`` | 1092 |  |
+| function | `_resolve_qt_target `(private)`` | 1120 |  |
+| function | `_activate_prerequisite_view `(private)`` | 1191 |  |
+| function | `_perform_grid_context_action `(private)`` | 1218 |  |
+| function | `_perform_import_preview_action `(private)`` | 1384 |  |
+| function | `_perform_qt_action `(private)`` | 1855 | Perform one manifest-bound Qt interaction and return its raw receipt. |
+| function | `_drive_real_signed_window `(private)`` | 2032 | Construct the real cloud-authoritative MainWindow and drive its Qt entries. |
+| function | `_process_receipt `(private)`` | 2234 |  |
+| function | `run_signed_gui_acceptance` | 2320 | Run once from the actual frozen process and atomically create its receipt. |
+| function | `build_parser` | 2364 |  |
+| function | `run_cli` | 2374 |  |
 
 ## Cluster: `costflow/app/controllers` {#cluster-costflow-app-controllers}
 
