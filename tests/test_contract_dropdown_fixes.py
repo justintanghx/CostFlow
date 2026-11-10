@@ -8,13 +8,16 @@
 """
 
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QStyleOptionViewItem
 
+from costflow.services.i18n import current_language, set_language
 from costflow.views.grid import (
     _EDITOR_FONT_PT,
     FilterDropdownEditor,
@@ -28,6 +31,24 @@ from costflow.views.grid import (
 from costflow.views.grid_columns import ViewMode
 
 _app = QApplication.instance() or QApplication([])
+
+
+@contextmanager
+def _test_language(language):
+    """Set only this test's UI language and restore its caller's state."""
+    previous = current_language()
+    try:
+        set_language(language)
+        yield
+    finally:
+        set_language(previous)
+
+
+@pytest.fixture
+def chinese_loaded_window(loaded_window):
+    # MainWindow startup may choose a language, so set this after it is loaded.
+    with _test_language("zh"):
+        yield loaded_window
 
 
 class SelectedFirstTest(unittest.TestCase):
@@ -44,6 +65,10 @@ class SelectedFirstTest(unittest.TestCase):
 
 
 class FilterDropdownEditorTest(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(_test_language("zh"))
+
     def test_contract_scope_explicit_unknown_reaches_cell_edit(self):
         known = "01-01-0010 Known"
         unknown = "01-10-9999 Unmatched scope"
@@ -258,11 +283,8 @@ class FilterDropdownEditorTest(unittest.TestCase):
 def test_system_dropdown_provider_uses_explicit_bilingual_keys_and_stable_values(
     loaded_window,
 ):
-    from costflow.services.i18n import set_language
-
     row = GridRow(row_id="project-1", record_id=-1, level=0)
-    try:
-        set_language("en")
+    with _test_language("en"):
         yes_no = loaded_window._dropdown_options("yes_no", row)
         project_areas = loaded_window._dropdown_options("project_area_types", row)
         sub_row = loaded_window._dropdown_options("sub_row", row)
@@ -277,11 +299,13 @@ def test_system_dropdown_provider_uses_explicit_bilingual_keys_and_stable_values
         assert [(item.label, item.semantic_value) for item in sub_row] == [
             ("Sub-row", "yes")
         ]
-    finally:
-        set_language("zh")
 
 
 class MultiFilterDropdownEditorTest(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(_test_language("zh"))
+
     def test_search_focus_is_deferred_until_qt_installs_the_editor(self):
         with patch("costflow.views.grid.QTimer.singleShot") as defer_focus:
             ed = MultiFilterDropdownEditor(["A", "B"], "A")
@@ -302,6 +326,34 @@ class MultiFilterDropdownEditorTest(unittest.TestCase):
         assert "未选" in ed._summary.text()
         assert ed._clear_btn.text() == "清空选项"
         assert ed._search.font().pointSize() >= _EDITOR_FONT_PT  # bug4
+
+
+class DropdownLanguageIsolationTest(unittest.TestCase):
+    def test_chinese_dropdown_cases_restore_each_incoming_language(self):
+        self.addCleanup(set_language, current_language())
+        cases = (
+            (FilterDropdownEditorTest, "test_has_clear_button_and_summary_shows_current"),
+            (FilterDropdownEditorTest, "test_clear_empties_value_and_commits"),
+            (MultiFilterDropdownEditorTest, "test_summary_live_and_clear_unchecks_all"),
+        )
+        for language in ("en", "zh"):
+            for case_type, method in cases:
+                with self.subTest(language=language, method=method):
+                    set_language(language)
+                    result = unittest.TestResult()
+                    case_type(method).run(result)
+                    self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+                    self.assertEqual(current_language(), language)
+
+    def test_language_scope_restores_after_failure(self):
+        self.addCleanup(set_language, current_language())
+        for language in ("en", "zh"):
+            with self.subTest(language=language):
+                set_language(language)
+                with self.assertRaisesRegex(RuntimeError, "test failure"):
+                    with _test_language("zh" if language == "en" else "en"):
+                        raise RuntimeError("test failure")
+                self.assertEqual(current_language(), language)
 
 
 class GridDeleteKeyTest(unittest.TestCase):
@@ -364,10 +416,10 @@ def test_ledger_add_contract_global_no_prefill(loaded_window):
     assert str(new[0]["project_id"] or "") == ""  # 全局新增不预挂项目
 
 
-def test_cloud_ledger_add_contract_requires_exact_single_project_scope(loaded_window, monkeypatch):
+def test_cloud_ledger_add_contract_requires_exact_single_project_scope(chinese_loaded_window, monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
 
-    window = loaded_window
+    window = chinese_loaded_window
     monkeypatch.setattr(window, "_v2_cloud_authority_active", lambda: True)
     submissions = []
     monkeypatch.setattr(
@@ -403,10 +455,10 @@ def test_cloud_ledger_add_contract_requires_exact_single_project_scope(loaded_wi
     ]
 
 
-def test_cloud_ledger_add_contract_cancel_or_blank_name_does_not_submit(loaded_window, monkeypatch):
+def test_cloud_ledger_add_contract_cancel_or_blank_name_does_not_submit(chinese_loaded_window, monkeypatch):
     from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
-    window = loaded_window
+    window = chinese_loaded_window
     window._nav_scope = SimpleNamespace(scope_type="project_id", keys=lambda: ("P-A",))
     monkeypatch.setattr(window, "_v2_cloud_authority_active", lambda: True)
     answers = iter([("ignored", False), ("   ", True)])
