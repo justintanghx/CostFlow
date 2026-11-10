@@ -25,12 +25,12 @@ UTC = timezone.utc  # noqa: UP017 -- production Python 3.10 has no datetime.UTC.
 CURRENT = "sha256:886e1924079b739989c04807eabee1eb0af6b2e91d13c8aaed0bed2ef47caae1"
 HISTORICAL = "sha256:06c9d894b73384f8bac59bcdb9e6506e82c6ede7e57c45b923810d3f2f399378"
 # Classic Docker config IDs, not OCI index digests. Target load readback is pending.
-CANDIDATE = "sha256:f0f860cb58d4fcb5fb14f60222008095f5310ba1bc0203b3523fb52df6bd09f6"
+CANDIDATE = "sha256:c1d55f1818e3c65d2ea4ae2462b1b34845199006f655dce573a77eded70ffc06"
 RECOVERY = "sha256:611961328f949190c6f9aee6d8556077fadafdf34b5a2d54c790f8a43c3fd69d"
 SOURCE = (
-    "5f0faa4db928ef81e2c94ce57e791ef8f196de02",
-    "5178b5ecfcace3c1991a6d5bb4b0f551822f3fff",
-    "9e412c4a4d6f6b38f3fad6e3e405c019f442b2bf34af9e5050573c41145d5a10",
+    "36f55ef607eb120d8b7337203f5581efa480f212",
+    "261a42fe5cce3d27679cd60ba6aa86eaa31de266",
+    "13c4bcdaf5854f31128a7a6eef566bf1dd0186967bf495c707c95e6746c0c6af",
 )
 RECOVERY_SOURCE = (
     "c0fdf09500e5f3901141df434a5ab18b2ccd85f5",
@@ -56,7 +56,7 @@ LABEL_KEYS = (
     "com.costflow.source.archive-sha256",
 )
 ARTIFACT_SHA256 = {
-    "candidate": "13993241e72944560fb1f54f3c4e476fd3e6efd7d38382240345557899b435ee",
+    "candidate": "4b7f292a573b81d005f185870602cc3040bc9ed8a5423f82ede7d90dca089e93",
     "recovery": "f97d81208c33e6984b22604cc30a0d8a4a0c5b281cbb72adf979af981b16f6d0",
 }
 

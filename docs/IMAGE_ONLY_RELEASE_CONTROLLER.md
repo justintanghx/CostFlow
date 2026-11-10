@@ -11,9 +11,28 @@ before operating the production path. Missing or inconsistent evidence refuses.
 ## Fixed source correspondence
 
 The 2.4.26 application artifacts remain bound to application commit
-`5f0faa4db928ef81e2c94ce57e791ef8f196de02`. The compatible bridge remains bound to
+`36f55ef607eb120d8b7337203f5581efa480f212`. The compatible bridge remains bound to
 `c0fdf09500e5f3901141df434a5ab18b2ccd85f5`. Their archive, source and config/OCI
 identities are checked explicitly; existing images are never relabeled.
+The new candidate's classic Docker config ID is
+`sha256:c1d55f1818e3c65d2ea4ae2462b1b34845199006f655dce573a77eded70ffc06`;
+its immutable TAR SHA-256 is
+`4b7f292a573b81d005f185870602cc3040bc9ed8a5423f82ede7d90dca089e93`.
+Do not substitute its Desktop OCI index for the production config ID.
+
+The exact application full Gate, signed artifact verification and new-image
+serial A/B have passed separately. The A/B uses synthetic authentication and
+preserved an explicitly bound empty internal fixture network; it does not prove
+genuine login or production controller readiness. The original failed network
+allocation attempt remains preserved. A fresh target/backup/capacity window,
+independently reviewed plan and exact operational source bindings are still
+required before production. The expired prior-application plan is not reusable.
+
+The application candidate already includes the backup collector's descriptor
+identity correction. It compares two open descriptors rather than mixing Windows
+path-stat and fstat ctime semantics, retaining changed/replaced/nonregular-file
+rejection. Its exact-candidate Gate cases passed; this operational rebind does not
+change that implementation or repeat the full application Gate.
 
 This integration adds release operations and focused tests. It does not change
 application/UI code, Dockerfile or PyInstaller inputs, and does not rebuild or

@@ -379,8 +379,8 @@ def test_production_backend_without_owner_refuses_before_subprocess():
 
 
 def test_current_candidate_and_cancel_bridge_bindings_are_pinned():
-    assert c.SOURCE[0] == "5f0faa4db928ef81e2c94ce57e791ef8f196de02"
-    assert c.CANDIDATE == "sha256:f0f860cb58d4fcb5fb14f60222008095f5310ba1bc0203b3523fb52df6bd09f6"
+    assert c.SOURCE[0] == "36f55ef607eb120d8b7337203f5581efa480f212"
+    assert c.CANDIDATE == "sha256:c1d55f1818e3c65d2ea4ae2462b1b34845199006f655dce573a77eded70ffc06"
     assert c.RECOVERY_SOURCE[0] == "c0fdf09500e5f3901141df434a5ab18b2ccd85f5"
     assert c.RECOVERY == "sha256:611961328f949190c6f9aee6d8556077fadafdf34b5a2d54c790f8a43c3fd69d"
     assert (
