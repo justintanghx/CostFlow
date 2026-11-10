@@ -1,0 +1,134 @@
+import time
+from types import SimpleNamespace
+
+import pytest
+from PyQt6.QtCore import QTimer
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QWidget
+
+from costflow.views.app_widgets import SearchDialog
+from costflow.views.grid import Grid
+from costflow.views.grid_columns import GridColumn, GridRow
+
+
+@pytest.fixture
+def search_surface(qapp):
+    parent = QWidget()
+    grid = Grid(parent=parent)
+    grid.set_matrix_columns([GridColumn("probe", "Probe", "test")])
+    rows = [GridRow(str(n), n, 0, cells={"probe": "ordinary"}) for n in range(3000)]
+    rows[-1].cells["probe"] = "末行 NEED-LE"
+    grid.set_rows(rows)
+    dialog = SearchDialog(parent, target_grid=grid)
+    yield dialog, grid, rows
+    dialog.close()
+    parent.close()
+
+
+def _finish(qapp, dialog):
+    deadline = time.monotonic() + 5
+    while dialog._local_search is not None and time.monotonic() < deadline:
+        qapp.processEvents()
+        QTest.qWait(2)
+    assert dialog._local_search is None
+
+
+def test_large_search_yields_and_reaches_last_row(qapp, search_surface):
+    dialog, grid, rows = search_surface
+    dialog.txt_query.setText("needle")
+    dialog.search_all()
+    assert getattr(dialog, "_local_search", None) is not None
+    assert dialog.matches == []
+    assert not dialog.lst_results.isEnabled()
+    _finish(qapp, dialog)
+    assert dialog.matches == [("v2", "2999", "probe")]
+    assert dialog.lst_results.isEnabled()
+    assert dialog._matches_context == dialog._current_result_context()
+
+
+@pytest.mark.parametrize("change", ["data", "reset", "query", "close"])
+def test_obsolete_partial_search_cannot_publish(qapp, search_surface, change):
+    dialog, grid, rows = search_surface
+    dialog.txt_query.setText("needle")
+    dialog.search_all()
+    assert getattr(dialog, "_local_search", None) is not None
+    if change == "data":
+        grid.grid_model().patch_cells({"2999": {"probe": "changed"}})
+    elif change == "reset":
+        grid.set_rows(rows[:10])
+    elif change == "query":
+        dialog.txt_query.setText("new query")
+    else:
+        dialog.reject()
+    qapp.processEvents()
+    assert dialog._local_search is None
+    assert dialog.matches == []
+    assert dialog._matches_context is None
+    assert dialog.lst_results.isEnabled()
+
+
+def test_completed_large_miss_is_not_published_before_scan(qapp, search_surface):
+    dialog, grid, rows = search_surface
+    dialog.txt_query.setText("never-present")
+    dialog.search_all()
+    assert getattr(dialog, "_local_search", None) is not None
+    assert dialog._matches_context is None
+    _finish(qapp, dialog)
+    assert dialog.matches == []
+    assert dialog._matches_context == dialog._current_result_context()
+    assert dialog.lst_results.count() == 1
+
+
+def test_same_authority_renewal_does_not_cancel_search(qapp, search_surface):
+    dialog, grid, rows = search_surface
+    dialog.parent_window._v2_cloud_snapshot = SimpleNamespace()
+    dialog.txt_query.setText("needle")
+    dialog.search_all()
+    dialog.parent_window._v2_cloud_snapshot = SimpleNamespace()
+    _finish(qapp, dialog)
+    assert dialog.matches == [("v2", "2999", "probe")]
+
+
+def test_new_query_owns_results_and_pending_replace_does_nothing(qapp, search_surface, monkeypatch):
+    dialog, grid, rows = search_surface
+    writes = []
+    monkeypatch.setattr(dialog, "_replace_grid_matches", lambda *args: writes.append(args))
+    dialog.txt_query.setText("needle")
+    dialog.search_all()
+    dialog.replace_all()
+    dialog.replace_current()
+    assert not writes
+    dialog.txt_query.setText("missing")
+    dialog.search_all()
+    _finish(qapp, dialog)
+    assert not dialog.matches
+    assert dialog._matches_context == dialog._current_result_context()
+
+
+def test_slow_display_scan_keeps_event_loop_running(qapp, search_surface, monkeypatch):
+    from costflow.services.ui_responsiveness import UiEventLoopGapProbe
+    from costflow.views import app_widgets
+
+    dialog, grid, rows = search_surface
+    original = app_widgets.normalize_for_search
+
+    def slow_display(value):
+        if value == "ordinary":
+            time.sleep(0.0002)
+        return original(value)
+
+    monkeypatch.setattr(app_widgets, "normalize_for_search", slow_display)
+    gap = UiEventLoopGapProbe()
+    timer = QTimer(dialog)
+    timer.setInterval(10)
+    timer.timeout.connect(gap.record)
+    gap.record()
+    timer.start()
+    dialog.txt_query.setText("needle")
+    dialog.search_all()
+    _finish(qapp, dialog)
+    gap.record()
+    timer.stop()
+    assert gap.snapshot().sample_count > 5
+    assert gap.snapshot().maximum_ms < 150
+    assert dialog.matches == [("v2", "2999", "probe")]

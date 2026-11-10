@@ -8,6 +8,7 @@ into the monolith.
 
 from __future__ import annotations
 
+import time
 from datetime import datetime
 
 from PyQt6.QtCore import (
@@ -492,6 +493,11 @@ class SearchDialog(QDialog):
         self._replacement_refresh_timer = QTimer(self)
         self._replacement_refresh_timer.setInterval(100)
         self._replacement_refresh_timer.timeout.connect(self._refresh_replacement_results)
+        self._local_search = None
+        self._local_search_timer = QTimer(self)
+        self._local_search_timer.setInterval(1)
+        self._local_search_timer.timeout.connect(self._continue_local_search)
+        self.finished.connect(self._cancel_local_search)
         self.setWindowTitle(_ui_t("tb.search_window"))
         self.resize(520, 360)
         self.setWindowModality(Qt.WindowModality.NonModal)
@@ -530,6 +536,7 @@ class SearchDialog(QDialog):
         self.btn_replace_all.clicked.connect(self.replace_all)
         self.lst_results.itemClicked.connect(self.jump_to_item)
         self.txt_query.returnPressed.connect(self.search_all)
+        self.txt_query.textChanged.connect(self._cancel_local_search)
 
     def retranslate(self) -> None:
         """Refresh dialog chrome without changing query or business results."""
@@ -552,7 +559,7 @@ class SearchDialog(QDialog):
             return self._target_grid
         return getattr(self.parent_window, "_v2_dyn_grid", None)
 
-    def _current_result_context(self):
+    def _current_result_context(self, *, include_rows=True):
         """Identify the exact displayed rows searched by the current results.
 
         The main window deliberately reuses one non-modal search dialog across
@@ -566,7 +573,7 @@ class SearchDialog(QDialog):
             model = getattr(self.parent_window, "table_model", None)
             return ("legacy", id(model), len(getattr(model, "records", ()) or ()))
         model = grid.grid_model()
-        rows = tuple(str(row.row_id or "") for row in model.rows())
+        rows = tuple(str(row.row_id or "") for row in model.rows()) if include_rows else ()
         columns = tuple(str(column.key or "") for column in model.columns())
         mode = str(
             getattr(getattr(self.parent_window, "_v2_view_mode", None), "value", "")
@@ -619,6 +626,8 @@ class SearchDialog(QDialog):
         grid.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def search_all(self):
+        self._cancel_local_search()
+        self.status_label.clear()
         query = normalize_for_search(self.txt_query.text())
         self.lst_results.clear()
         self.matches = []
@@ -646,6 +655,9 @@ class SearchDialog(QDialog):
             model = grid.grid_model()
             rows = model.rows()
             cols = model.columns()
+            if len(rows) > 1000:
+                self._start_local_search(grid, rows, cols, query)
+                return
             for row_idx, row in enumerate(rows):
                 if getattr(row, "is_group", False):
                     continue
@@ -694,7 +706,96 @@ class SearchDialog(QDialog):
             self._matches_context = self._current_result_context()
             self.jump(1)
 
+    def _start_local_search(self, grid, rows, cols, query):
+        """Yield between bounded display scans; pending results are not actionable."""
+        model = grid.grid_model()
+        signals = (model.modelReset, model.dataChanged, model.rowsInserted,
+                   model.rowsRemoved, model.layoutChanged)
+        controls = (self.lst_results, self.btn_prev, self.btn_next,
+                    self.btn_replace, self.btn_replace_all)
+        self._local_search = {
+            "grid": grid, "query": query,
+            "cells": ((index, row, col) for index, row in enumerate(rows)
+                      if not getattr(row, "is_group", False) for col in cols),
+            "context": self._current_result_context(), "matches": [], "signals": signals,
+            "controls": [(control, control.isEnabled()) for control in controls],
+        }
+        self._matches_context = None
+        for signal in signals:
+            signal.connect(self._cancel_local_search)
+        for control in controls:
+            control.setEnabled(False)
+        self.status_label.setText(_ui_t("ui.view.app_widgets.search_all.item_3"))
+        self._local_search_timer.start()
+
+    def _release_local_search(self):
+        state, self._local_search = self._local_search, None
+        self._local_search_timer.stop()
+        if state is not None:
+            for signal in state["signals"]:
+                try:
+                    signal.disconnect(self._cancel_local_search)
+                except (RuntimeError, TypeError):
+                    pass  # The source model may have been destroyed by navigation.
+            for control, enabled in state["controls"]:
+                control.setEnabled(enabled)
+        return state
+
+    def _cancel_local_search(self, *_):
+        if self._release_local_search() is not None:
+            self.matches = []
+            self.match_index = -1
+            self._matches_context = None
+            self.lst_results.clear()
+            self.status_label.setText(_ui_t("search.cancelled"))
+
+    def _continue_local_search(self):
+        state = self._local_search
+        if state is None:
+            return
+        if (self._resolve_target_grid() is not state["grid"]
+                or self._current_result_context(include_rows=False)[:-1] != state["context"][:-1]
+                or normalize_for_search(self.txt_query.text()) != state["query"]):
+            self._cancel_local_search()
+            return
+        deadline = time.perf_counter() + 0.012
+        try:
+            while time.perf_counter() < deadline:
+                entry = next(state["cells"], None)
+                if entry is None:
+                    if state["context"] != self._current_result_context():
+                        self._cancel_local_search()
+                        return
+                    self._release_local_search()
+                    self.matches = state["matches"]
+                    self._matches_context = state["context"]
+                    self.status_label.clear()
+                    if self.matches:
+                        self.jump(1)
+                    else:
+                        self.lst_results.addItem(_ui_t("search.no_matches"))
+                    if state.get("completion_message"):
+                        self.status_label.setText(_ui_t(state["completion_message"]))
+                    return
+                row_idx, row, col = entry
+                display = row.cells.get(col.key, "")
+                if state["query"] not in normalize_for_search(display):
+                    continue
+                pos = ("v2", row.row_id, col.key)
+                state["matches"].append(pos)
+                item = QListWidgetItem(_ui_t("search.result.row").format(
+                    row_number=row_idx + 1, column=column_title(col.key, col.label),
+                    value=clean_text(display)[:120]))
+                item.setData(Qt.ItemDataRole.UserRole, pos)
+                self.lst_results.addItem(item)
+        except Exception as error:
+            self._cancel_local_search()
+            self.status_label.setText(_ui_error_message(
+                "status.cloud.flow_query_unavailable", error, context="search.local_display_scan"))
+
     def jump_to_item(self, item):
+        if self._local_search is not None:
+            return
         if self._matches_context != self._current_result_context():
             self.search_all()
             return
@@ -712,6 +813,8 @@ class SearchDialog(QDialog):
             self.parent_window.jump_to_cell(*pos)
 
     def jump(self, step):
+        if self._local_search is not None:
+            return
         if self._matches_context != self._current_result_context():
             self.search_all()
             return
@@ -734,7 +837,7 @@ class SearchDialog(QDialog):
         self.lst_results.setCurrentRow(self.match_index)
 
     def replace_current(self):
-        if self._replacement_pending:
+        if self._replacement_pending or self._local_search is not None:
             return
         if self._matches_context != self._current_result_context():
             self.search_all()
@@ -753,7 +856,7 @@ class SearchDialog(QDialog):
             self.search_all()
 
     def replace_all(self):
-        if self._replacement_pending:
+        if self._replacement_pending or self._local_search is not None:
             return
         if self._matches_context != self._current_result_context():
             self.search_all()
@@ -761,6 +864,8 @@ class SearchDialog(QDialog):
             return
         if not self.matches:
             self.search_all()
+        if self._local_search is not None:
+            return
         if self._resolve_target_grid() is not None:
             self._replace_grid_matches(list(self.matches))
             return
@@ -870,7 +975,10 @@ class SearchDialog(QDialog):
         self.btn_replace.setEnabled(True)
         self.btn_replace_all.setEnabled(True)
         self.search_all()
-        self.status_label.setText(_ui_t("search.replace.results_refreshed"))
+        if self._local_search is not None:
+            self._local_search["completion_message"] = "search.replace.results_refreshed"
+        else:
+            self.status_label.setText(_ui_t("search.replace.results_refreshed"))
 
     def _replace_match(self, pos) -> bool:
         query = self.txt_query.text()

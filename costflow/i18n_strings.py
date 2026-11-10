@@ -4744,6 +4744,7 @@ DYNAMIC_UI_TEMPLATES: dict[str, dict[str, str]] = {
     "scope_file.open_current": {"zh": "打开当前版本", "en": "Open current version"},
     "scope_file.open_failed.message": {"zh": "无法打开文件:\n{error}", "en": "Unable to open the file:\n{error}"},
     "search.no_matches": {"zh": "没有找到匹配内容。", "en": "No matching content was found."},
+    "search.cancelled": {"zh": "搜索已取消，请重新搜索当前结果。", "en": "Search cancelled. Search again for the current results."},
     "search.replace.no_editable_matches": {"zh": "没有可替换的可编辑单元格；只读字段未修改。", "en": "No editable cells to replace; read-only fields were unchanged."},
     "search.replace.awaiting_save": {"zh": "正在等待服务器确认保存，请勿重复替换。", "en": "Waiting for the server to confirm the save. Do not repeat the replacement."},
     "search.replace.results_refreshed": {"zh": "服务器已确认保存，搜索结果已重新读取。", "en": "The server confirmed the save and search results were reloaded."},
