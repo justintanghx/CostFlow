@@ -68,6 +68,9 @@ class ObjectStore(Protocol):
 
     def acquire_lock(self, key: str, owner: Mapping[str, Any]) -> None: ...
 
+    def adopt_orphan_lock(self, key: str, owner: Mapping[str, Any], *,
+                          expected_body_sha256: str) -> None: ...
+
     def assert_lock_owned(self, key: str, owner: Mapping[str, Any]) -> None: ...
 
     def release_lock(self, key: str, owner: Mapping[str, Any]) -> None: ...
@@ -837,7 +840,104 @@ def _complete_locked_publication(
     return complete
 
 
-def promote_assets(
+def promote_assets(prepared_manifest_path: Path, *, object_store: ObjectStore,
+                   prefix: str | None = None, apply: bool = False,
+                   confirmation: str | None = None, output_path: Path | None = None,
+                   recovery: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Explicitly approved orphan adoption; evidence is a reviewed attestation.
+
+    Terminal records do not prove possession of the original nonce.
+    A consumed nonce must never be reset by deleting its marker.
+    Operators must independently review the exact command, executor exit record and
+    cross-machine exclusive control. No remote lock is replaced or deleted here.
+    """
+    if recovery is None:
+        return _promote_assets(prepared_manifest_path, object_store=object_store,
+                               prefix=prefix, apply=apply, confirmation=confirmation,
+                               output_path=output_path)
+    if (not apply or confirmation != APPLY_CONFIRMATION
+            or recovery.get("approval") != "ADOPT ORPHAN LOCK UNDER EXCLUSIVE CONTROL"
+            or recovery.get("exclusive_publishers_stopped") is not True):
+        raise ValueError("explicit exclusive orphan recovery approval required")
+    nonce = recovery.get("owner", {}).get("nonce", "")
+    if re.fullmatch(r"[0-9a-f]{32}", str(nonce)) is None:
+        raise ValueError("recovery lock nonce invalid")
+    terminal = recovery.get("failed_execution", {})
+    if (terminal.get("state") != "exited" or terminal.get("exit_code") != 1
+            or not all(isinstance(terminal.get(k), str) and terminal[k].strip()
+                       for k in ("executor_session", "command", "exit_record"))):
+        raise ValueError("reviewed failed execution terminal evidence required")
+    record_path = Path(terminal["exit_record"])
+    record_sha = _sha256(record_path)
+    if (terminal.get("exit_record_sha256") != record_sha
+            or terminal.get("failure_stage") != "payload_readback"
+            or terminal.get("release_attempted") is not False):
+        raise ValueError("failed execution record or pre-release stage mismatch")
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    if (str(record.get("native_exec_session")) != terminal["executor_session"]
+            or record.get("actual_exit_code") != 1
+            or record.get("module") != "scripts.release_226_cos"
+            or record.get("operation") != terminal["command"]
+            or Path(record.get("prepared_manifest", "")).resolve() != Path(prepared_manifest_path).resolve()
+            or not terminal.get("output")
+            or Path(record.get("output", "")).resolve() != Path(terminal["output"]).resolve()
+            or Path(terminal["output"]).exists()
+            or Path(str(terminal["output"]) + ".locked.json").exists()
+            or record.get("failure_type") != "CosObjectStoreError"
+            or record.get("failure_message") != "COS public HEAD verification failed"
+            or not any("object_store.readback" in str(frame) for frame in record.get("stack_frames", []))):
+        raise ValueError("terminal record conflicts with reviewed failed promotion")
+    prepared = load_prepared_manifest(Path(prepared_manifest_path).resolve())
+    destination = prepared["destination"]
+    target = "prod" if destination["environment"] == "production" else "staging"
+    expected_operation = f"promote --target {target} --prefix {destination['prefix']} --apply"
+    if record["operation"] != expected_operation:
+        raise ValueError("terminal operation differs from recovery destination")
+    if recovery.get("prepared_manifest_sha256") != _sha256(Path(prepared_manifest_path)):
+        raise ValueError("recovery prepared manifest changed")
+    if recovery.get("owner", {}).get("destination") != prepared["destination"]:
+        raise ValueError("recovery destination mismatch")
+    if not isinstance(recovery.get("existing_assets"), list) or not recovery["existing_assets"]:
+        raise ValueError("explicit existing immutable assets required")
+    identity = hashlib.sha256(json.dumps(prepared["destination"], sort_keys=True).encode()).hexdigest()
+    claim_root = Path.home() / ".costflow-release-recovery"
+    claim_root.mkdir(exist_ok=True)
+    claim = claim_root / (identity + ".lock")
+    # OS-held lock covers preflight, adoption, publication and final release.
+    # Files are never unlinked, so waiters cannot lock a different inode.
+    with claim.open("a+b") as handle:
+        handle.seek(0)
+        if not handle.read(1):
+            handle.write(b"0")
+            handle.flush()
+        handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            # Consume before any remote work. A failure needs fresh review;
+            # the same nonce must never re-arm an uncertain DELETE, even
+            # with a different terminal record. Further recovery is manual.
+            consumed = claim.with_name(claim.name + "." + nonce + ".consumed")
+            with consumed.open("x", encoding="utf-8") as evidence:
+                json.dump(dict(recovery), evidence, sort_keys=True)
+                evidence.flush()
+                os.fsync(evidence.fileno())
+            return _promote_assets(prepared_manifest_path, object_store=object_store,
+                                   prefix=prefix, apply=apply, confirmation=confirmation,
+                                   output_path=output_path, recovery=recovery)
+        finally:
+            handle.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _promote_assets(
     prepared_manifest_path: Path,
     *,
     object_store: ObjectStore,
@@ -845,6 +945,7 @@ def promote_assets(
     apply: bool = False,
     confirmation: str | None = None,
     output_path: Path | None = None,
+    recovery: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Preflight, hold the channel lock, publish feed last, persist, then release."""
 
@@ -938,7 +1039,20 @@ def promote_assets(
         "previous_feed_sha256": prepared["expected_previous_feed_sha256"],
         "target_feed_sha256": by_name[FEED_NAME]["sha256"],
     }
-    object_store.acquire_lock(lock_key, owner)
+    if recovery is None:
+        object_store.acquire_lock(lock_key, owner)
+    else:
+        prior_owner = dict(recovery["owner"])
+        if any(prior_owner.get(k) != v for k, v in owner.items() if k != "nonce"):
+            raise ValueError("orphan lock differs from prepared promotion")
+        if feed_action["expected_remote_sha256"] != owner["previous_feed_sha256"]:
+            raise ValueError("recovery requires unchanged prior feed")
+        existing = [a["name"] for a in actions[:-1] if a["action"] == "skip"]
+        if existing != recovery["existing_assets"]:
+            raise ValueError("recovery asset presence changed")
+        owner = prior_owner
+        object_store.adopt_orphan_lock(
+            lock_key, owner, expected_body_sha256=recovery["lock_body_sha256"])
     # No finally-unlock: an interrupted write or failed readback is uncertain.
     object_store.assert_lock_owned(lock_key, owner)
     current_feed = object_store.inspect(str(feed_action["remote_key"]))

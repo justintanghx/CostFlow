@@ -501,6 +501,22 @@ class TencentCosObjectStore:
             raise CosObjectStoreError("COS promotion lock owner readback mismatch")
         self._owned_locks[key] = content
 
+    def adopt_orphan_lock(self, key: str, owner: Mapping[str, Any], *,
+                          expected_body_sha256: str) -> None:
+        """Read-only adoption after the coordinator validates exclusive recovery."""
+        content = self._lock_bytes(key, owner)
+        if (not self._strict_transport or self._owned_locks
+                or (key, content) in self._release_attempted
+                or hashlib.sha256(content).hexdigest() != expected_body_sha256):
+            raise CosObjectStoreError("orphan lock adoption evidence mismatch")
+        versioning = self._client.get_bucket_versioning(Bucket=self._bucket)
+        if not isinstance(versioning, Mapping) or "Status" in versioning:
+            raise CosObjectStoreError("COS bucket versioning must be never enabled")
+        _descriptor, actual = self._readback(key, cache_bypass=True, capture=True)
+        if actual != content:
+            raise CosObjectStoreError("orphan lock changed before adoption")
+        self._owned_locks[key] = content
+
     def assert_lock_owned(self, key: str, owner: Mapping[str, Any]) -> None:
         content = self._lock_bytes(key, owner)
         if self._owned_locks.get(key) != content or (key, content) in self._release_attempted:
@@ -1107,6 +1123,7 @@ def main(argv: list[str] | None = None) -> int:
     promote.add_argument("--prefix", default="")
     promote.add_argument("--apply", action="store_true")
     promote.add_argument("--confirm")
+    promote.add_argument("--recovery-request", type=Path)
     promote.add_argument("--json-out", type=Path, required=True)
     restore = commands.add_parser("restore-feed", help="Restore the bound prior feed only")
     restore.add_argument("--phase9-env", type=Path, required=True)
@@ -1171,6 +1188,8 @@ def main(argv: list[str] | None = None) -> int:
         prefix=args.prefix,
         apply=args.apply,
         confirmation=args.confirm,
+        **({"recovery": json.loads(args.recovery_request.read_text(encoding="utf-8"))}
+           if args.command == "promote" and args.recovery_request else {}),
         **({"output_path": args.json_out} if args.apply else {}),
     )
     if args.apply:

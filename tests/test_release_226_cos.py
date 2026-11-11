@@ -1429,7 +1429,9 @@ def test_cli_baseline_builds_the_executable_prepare_input(
     }
 
 
+@pytest.mark.parametrize("recovery_enabled", [False, True])
 def test_cli_forwards_production_apply_and_confirmation_to_the_tail(
+    recovery_enabled: bool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1439,6 +1441,8 @@ def test_cli_forwards_production_apply_and_confirmation_to_the_tail(
     output_path = tmp_path / "receipt.json"
     object_store = FakeDestinationStore()
     observed: dict[str, Any] = {}
+    recovery_path = tmp_path / "recovery.json"
+    recovery_path.write_text(json.dumps({"reviewed": True}))
 
     monkeypatch.setattr(
         module,
@@ -1485,6 +1489,7 @@ def test_cli_forwards_production_apply_and_confirmation_to_the_tail(
             "PROMOTE COSTFLOW 2.4.6 FEED LAST",
             "--json-out",
             str(output_path),
+            *(["--recovery-request", str(recovery_path)] if recovery_enabled else []),
         ]
     )
 
@@ -1498,6 +1503,7 @@ def test_cli_forwards_production_apply_and_confirmation_to_the_tail(
         "apply": True,
         "confirmation": "PROMOTE COSTFLOW 2.4.6 FEED LAST",
         "output_path": output_path,
+        **({"recovery": {"reviewed": True}} if recovery_enabled else {}),
     }
     written = json.loads(output_path.read_text(encoding="utf-8"))
     assert written["destination"] == object_store.destination_identity("")
@@ -1516,3 +1522,36 @@ def test_cli_forwards_production_apply_and_confirmation_to_the_tail(
         "no-cache, no-store, max-age=0"
     )
     assert written["feed_readback"]["cache_control"] == "no-cache, no-store, max-age=0"
+
+
+@pytest.mark.parametrize("drift", [False, True])
+def test_explicit_orphan_adoption_is_read_only_and_checks_body(drift):
+    module = _load_module()
+    client = LockCosClient()
+    store = module.TencentCosObjectStore(client, "release-bucket-123", region="ap-shanghai", environment="staging")
+    owner, key = _lock_owner(), "probe/release-promotion.lock.json"
+    content = store._lock_bytes(key, owner)
+    client.objects[key] = content + (b" " if drift else b"")
+    if drift:
+        with pytest.raises(module.CosObjectStoreError, match="changed"):
+            store.adopt_orphan_lock(key, owner, expected_body_sha256=_sha256(content))
+        assert not store._owned_locks
+    else:
+        store.adopt_orphan_lock(key, owner, expected_body_sha256=_sha256(content))
+        store.assert_lock_owned(key, owner)
+    assert not any(name in {"put", "delete"} for name, _ in client.calls)
+
+
+def test_adoption_cannot_rearm_uncertain_delete():
+    module = _load_module()
+    client = LockCosClient()
+    store = module.TencentCosObjectStore(client, "release-bucket-123", region="ap-shanghai", environment="staging")
+    owner, key = _lock_owner(), "probe/release-promotion.lock.json"
+    store.acquire_lock(key, owner)
+    content = store._lock_bytes(key, owner)
+    client.delete_unknown = True
+    with pytest.raises(module.CosObjectStoreError):
+        store.release_lock(key, owner)
+    with pytest.raises(module.CosObjectStoreError):
+        store.adopt_orphan_lock(key, owner, expected_body_sha256=_sha256(content))
+    assert len([1 for name, _ in client.calls if name == "delete"]) == 1

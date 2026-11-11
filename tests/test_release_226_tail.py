@@ -1223,3 +1223,87 @@ def test_image_patch_retains_only_bound_compatible_floor(tmp_path: Path, fault: 
     else:
         assert module._validate_floor(paths["floor"], prepared=prepared,
                                       canary_path=paths["canary"])["sha256"] == _sha256(paths["floor"])
+
+@pytest.mark.parametrize("fault", [None, "owner", "feed", "record", "record_identity", "locked", "readback", "delete", "concurrent"])
+def test_orphan_recovery_integration(tmp_path, monkeypatch, fault):
+    module, inputs, prepared_path, manifest = _prepare(tmp_path)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    prefix = "costflow/velopack/"
+    setup = manifest["assets"][0]
+    feed = next(a for a in manifest["assets"] if a["name"] == module.FEED_NAME)
+    owner = {"schema": "costflow.release_promotion_lock.v1", "nonce": "1" * 32,
+             "binding": manifest["binding"], "destination": manifest["destination"],
+             "prepared_manifest_sha256": _sha256(prepared_path),
+             "previous_feed_sha256": manifest["expected_previous_feed_sha256"],
+             "target_feed_sha256": feed["sha256"]}
+    record = tmp_path / "terminal.json"
+    record.write_text(json.dumps({"native_exec_session": 28126, "actual_exit_code": 1,
+        "module": "scripts.release_226_cos", "operation": "promote --target prod --prefix costflow/velopack --apply",
+        "prepared_manifest": str(prepared_path), "output": str(tmp_path / "original-result.json"),
+        "failure_type": "CosObjectStoreError", "failure_message": "COS public HEAD verification failed",
+        "stack_frames": ["promote_assets -> object_store.readback(key)"]}))
+    recovery = {"approval": "ADOPT ORPHAN LOCK UNDER EXCLUSIVE CONTROL",
+                "exclusive_publishers_stopped": True, "owner": owner,
+                "prepared_manifest_sha256": _sha256(prepared_path),
+                "lock_body_sha256": "a" * 64, "existing_assets": [setup["name"]],
+                "failed_execution": {"state": "exited", "exit_code": 1,
+                    "executor_session": "28126", "command": "promote --target prod --prefix costflow/velopack --apply",
+                    "output": str(tmp_path / "original-result.json"),
+                    "exit_record": str(record), "exit_record_sha256": _sha256(record),
+                    "failure_stage": "payload_readback", "release_attempted": False}}
+    class RecoveryStore(FakeObjectStore):
+        def adopt_orphan_lock(self, key, supplied, **kwargs):
+            assert self.locks[key] == supplied
+            self.lock_events.append("adopt")
+        def readback(self, key, **kwargs):
+            if fault == "readback":
+                raise RuntimeError("readback uncertain")
+            return super().readback(key, **kwargs)
+        def release_lock(self, key, supplied):
+            if fault == "delete":
+                self.lock_events.append("delete uncertain")
+                raise RuntimeError("DELETE uncertain")
+            return super().release_lock(key, supplied)
+    store = RecoveryStore({prefix + module.FEED_NAME: inputs["previous_feed"],
+                           prefix + setup["name"]: Path(setup["path"]).read_bytes()})
+    store.locks[prefix + module.PROMOTION_LOCK_NAME] = dict(owner)
+    if fault == "owner":
+        owner["target_feed_sha256"] = "f" * 64
+    if fault == "feed":
+        store.objects[prefix + module.FEED_NAME] = b"drift"
+    if fault == "record":
+        record.write_text("tampered")
+    if fault == "locked":
+        Path(str(recovery["failed_execution"]["output"]) + ".locked.json").write_text("prior release started")
+    if fault == "record_identity":
+        data = json.loads(record.read_text())
+        data["native_exec_session"] = 999
+        record.write_text(json.dumps(data))
+        recovery["failed_execution"]["exit_record_sha256"] = _sha256(record)
+    def run():
+        return module.promote_assets(prepared_path, object_store=store, apply=True,
+            confirmation=module.APPLY_CONFIRMATION, output_path=tmp_path / "result.json", recovery=recovery)
+    if fault == "concurrent":
+        original = module._promote_assets
+        def nested(*args, **kwargs):
+            with pytest.raises(OSError):
+                run()
+            return original(*args, **kwargs)
+        monkeypatch.setattr(module, "_promote_assets", nested)
+    if fault in {None, "concurrent"}:
+        assert run()["ready"]
+        assert prefix + setup["name"] not in store.uploads
+        assert store.uploads[-1] == prefix + module.FEED_NAME
+        assert store.lock_events == ["adopt", "release"]
+    else:
+        with pytest.raises((ValueError, RuntimeError)):
+            run()
+        assert store.locks
+        if fault in {"owner", "feed", "record", "record_identity", "locked"}:
+            assert not store.uploads
+    assert "acquire" not in store.lock_events
+    if fault not in {"record", "record_identity", "locked"}:
+        before = list(store.lock_events)
+        with pytest.raises(FileExistsError):
+            run()
+        assert store.lock_events == before
