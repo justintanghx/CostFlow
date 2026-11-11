@@ -40,7 +40,7 @@ MODULES = {"image_only_controller.py", "single_lock_release.py", "release_io.py"
 API, WORKER, GATEWAY = "costflow-business-api", "costflow-projection-job-executor", "supabase-kong"
 UTC = timezone.utc  # noqa: UP017 - retain Python 3.10 runtime compatibility
 MAX_AGE = timedelta(minutes=10)
-ENVELOPE_SHA256 = "f5e618d0b2a146281bca7d8a0fbf1bad305e6d229386f8a679a46e10ac7b1ca9"
+ENVELOPE_SHA256 = "e776bcda690f0ceb80e4221ec9dcff2a8b02b7e1008efa75be928b8bc0ffe401"
 SSH_PREFIX = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', 'costflow-prod']
 
 
