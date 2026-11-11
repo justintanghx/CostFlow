@@ -225,6 +225,73 @@ def test_close_retry_never_force_terminates_a_pending_write_worker():
     assert calls == ["transport", "retry"]
 
 
+def test_close_retry_finishes_after_pending_history_worker_is_deleted(
+    main_window, monkeypatch
+):
+    from threading import Event
+
+    from PyQt6 import sip
+    from PyQt6.QtCore import QCoreApplication, QEvent
+    from PyQt6.QtGui import QCloseEvent
+
+    from costflow.app import main_window as main_window_module
+    from costflow.workers.edit_history_worker import EditHistoryWorker
+
+    entered = Event()
+    release = Event()
+
+    def operation():
+        entered.set()
+        release.wait(5)
+
+    worker = EditHistoryWorker(operation, main_window)
+    main_window._v2_edit_history_worker = worker
+    callbacks = []
+    close_calls = []
+    monkeypatch.setattr(
+        main_window_module.QTimer,
+        "singleShot",
+        staticmethod(lambda _delay, callback: callbacks.append(callback)),
+    )
+    monkeypatch.setattr(main_window, "close", lambda: close_calls.append(True))
+    worker.start()
+    try:
+        assert entered.wait(2)
+        event = QCloseEvent()
+        main_window.closeEvent(event)
+        assert not event.isAccepted()
+        assert worker in main_window._v2_close_pending_workers
+        assert worker.isInterruptionRequested()
+
+        release.set()
+        assert worker.wait(2000)
+        # The queued close retry retains its Python wrapper after Qt deletes it.
+        worker.deleteLater()
+        QCoreApplication.sendPostedEvents(worker, QEvent.Type.DeferredDelete)
+        assert sip.isdeleted(worker)
+        main_window._v2_edit_history_worker = None
+        retries = [
+            callback for callback in callbacks
+            if getattr(callback, "__name__", "") == "_v2_retry_close_after_workers_stop"
+        ]
+        assert len(retries) == 1
+        retries[0]()
+
+        assert close_calls == [True]
+        assert main_window._v2_close_pending_workers == ()
+        assert not main_window._v2_close_retry_scheduled
+        event = QCloseEvent()
+        main_window.closeEvent(event)
+        assert event.isAccepted()
+    finally:
+        release.set()
+        main_window._v2_edit_history_worker = None
+        main_window._v2_close_pending_workers = ()
+        if not sip.isdeleted(worker):
+            assert worker.wait(2000)
+            worker.deleteLater()
+
+
 def test_close_retry_callback_retries_sanitized_transport_failure(
     main_window, monkeypatch
 ):

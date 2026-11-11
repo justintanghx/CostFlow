@@ -290,8 +290,10 @@ GitHub release. Already shipped binaries without this entry require the verified
 official Full Setup. First-party login, session/admin/SDK and business API
 transports use the same explicit direct policy while retaining TLS certificate
 and hostname validation; they do not change machine proxy settings. Window close
-retains owned threads until they finish;
-closing a detached view hides that child while preserving its owner's session.
+retains owned threads until they finish. Close/update polling treats an already
+deleted Qt worker as stopped, including deletion detected during method lookup.
+Running workers still finish cooperatively before teardown. Closing a detached
+view hides that child while preserving its owner's session.
 
 Project publication schema `project_analysis.v9` carries budget quantity, unit
 price and source detail, plus project/child-code contract candidates. Contract

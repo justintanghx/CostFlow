@@ -523,6 +523,26 @@ def test_close_poll_treats_deleted_qthread_wrapper_as_stopped() -> None:
     assert logs[-1] == "update_shutdown close.deleted_already_deleted"
 
 
+@pytest.mark.parametrize("worker_kind", ["qthread", "edit_history"])
+def test_close_poll_handles_deleted_real_qthread_method_lookup(qapp, worker_kind) -> None:
+    from PyQt6 import sip
+    from PyQt6.QtCore import QThread
+
+    from costflow.workers.edit_history_worker import EditHistoryWorker
+
+    worker = QThread() if worker_kind == "qthread" else EditHistoryWorker(lambda: None)
+    sip.delete(worker)
+    assert sip.isdeleted(worker)
+    logs = []
+    harness = SimpleNamespace(_v2_log_update_apply_shutdown=logs.append)
+
+    for _ in range(2):
+        assert MainWindow._v2_stop_worker_for_update_apply(
+            harness, worker, "close.deleted", wait_ms=0
+        )
+    assert logs == ["update_shutdown close.deleted_already_deleted"] * 2
+
+
 class _ScopedWorker:
     def __init__(self, **kwargs) -> None:
         self.kwargs = kwargs

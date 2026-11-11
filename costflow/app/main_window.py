@@ -773,17 +773,18 @@ class MainWindow(
     ) -> bool:
         if worker is None:
             return True
-        for method_name in ("stop", "cancel", "request_abort", "requestInterruption"):
-            method = getattr(worker, method_name, None)
-            if not callable(method):
-                continue
-            try:
-                method()
-            except Exception as e:  # noqa: BLE001
-                self._v2_log_update_apply_shutdown(
-                    f"update_shutdown {label}.{method_name}_failed {type(e).__name__}: {e}"
-                )
         try:
+            # A deleted Qt wrapper can raise during method lookup, not only calls.
+            for method_name in ("stop", "cancel", "request_abort", "requestInterruption"):
+                method = getattr(worker, method_name, None)
+                if not callable(method):
+                    continue
+                try:
+                    method()
+                except Exception as e:  # noqa: BLE001
+                    self._v2_log_update_apply_shutdown(
+                        f"update_shutdown {label}.{method_name}_failed {type(e).__name__}: {e}"
+                    )
             is_running = getattr(worker, "isRunning", None)
             should_wait = True
             if callable(is_running):
