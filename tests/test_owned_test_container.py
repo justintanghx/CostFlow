@@ -41,7 +41,7 @@ class FakeDocker:
                 "labels": labels, "auto_remove": False,
                 "created": datetime.now(UTC).isoformat(), "running": False,
                 "exit_code": 0, "oom_killed": False,
-                "network_mode": "bridge" if reserved["purpose"] == "policy" else "default",
+                "network_mode": "bridge",  # Observed Linux Docker default, not copied from reservation.
                 "read_only": reserved["purpose"] == "policy",
                 "cap_drop": ["ALL"] if reserved["purpose"] == "policy" else None,
                 "memory": 512 * 1024**2 if reserved["purpose"] == "policy" else 0,
@@ -102,6 +102,49 @@ def creation_command(container):
 
 def create(container):
     return container.create(creation_command(container))
+
+
+@pytest.mark.parametrize("message", [
+    "error: no such object: {target}\n", "Error: No such object: {target}",
+    "Error: No such container: {target}\r\n",
+])
+def test_exact_docker_absence_diagnostic_accepts_observed_case(tmp_path, message):
+    docker = FakeDocker()
+    container = owned(tmp_path, docker)
+    docker.inspect_error = message.format(target=CID)
+    assert container._inspect(CID) is None
+    assert all(call[1] == "inspect" for call in docker.calls)
+
+
+@pytest.mark.parametrize("message", [
+    "error: no such object: {target}0\n", "error: no such object: bbbbbbbb\n",
+    "error: no such object: {target}\npermission denied\n",
+    "permission denied\nerror: no such object: {target}\n",
+    "error: no such object: {target}\nerror: no such object: other\n",
+    "unexpected prefix error: no such object: {target}\n",
+    "Error response from daemon: permission denied for {target}",
+    "error: no such object: {target}\n\n",
+])
+def test_absence_diagnostic_rejects_wrong_target_or_extra_error(tmp_path, message):
+    docker = FakeDocker()
+    container = owned(tmp_path, docker)
+    docker.inspect_error = message.format(target=CID)
+    with pytest.raises(RuntimeError, match="outcome unknown"):
+        container._inspect(CID)
+    assert all(call[1] == "inspect" for call in docker.calls)
+
+
+def test_recovery_default_bridge_is_reserved_before_create(tmp_path):
+    docker = FakeDocker()
+    container = owned(tmp_path, docker, purpose="recovery")
+    assert container.record["network_mode"] == "bridge"
+    assert "--network" not in creation_command(container)  # Original restore argv unchanged.
+    assert create(container) == CID
+    assert docker.actual["network_mode"] == "bridge"
+    docker.actual["network_mode"] = "host"
+    with pytest.raises(ExceptionGroup):
+        container.cleanup()
+    assert not any(call[1] in ("start", "stop", "rm") for call in docker.calls)
 
 
 def test_registered_before_attached_start_and_removed(tmp_path, monkeypatch):

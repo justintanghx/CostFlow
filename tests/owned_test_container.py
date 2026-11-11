@@ -106,7 +106,9 @@ class OwnedTestContainer:
                        "costflow.test.purpose": purpose, "costflow.test.run_id": run_id,
                        **({"costflow.test.source_commit": source_commit} if source_commit else {})},
             "source_commit": source_commit,
-            "network_mode": "bridge" if purpose == "policy" else "default",
+            # Linux Docker resolves the original omitted network to bridge.
+            # Bind that expected mode before create, never learn it from inspect.
+            "network_mode": "bridge",
             "mounts": None, "configuration": None,
             "reserved_at": datetime.now(UTC).isoformat(), "owner_pid": os.getpid(),
             "cidfile": str(self.cidfile), "container_id": None,
@@ -187,7 +189,9 @@ class OwnedTestContainer:
         result = self._run(["docker", "inspect", "--format", _INSPECT, target])
         if result.returncode:
             # Permission/daemon/transport failures are NOT evidence of absence.
-            if any(f"No such {kind}: {target}" in (result.stderr or "") for kind in ("object", "container")):
+            message = (result.stderr or "").removesuffix("\n").removesuffix("\r")
+            if (result.returncode == 1 and not (result.stdout or "").strip()
+                and re.fullmatch(r"(?i:Error: No such (?:object|container): )" + re.escape(target), message)):
                 return None
             raise RuntimeError("owned container inspect failed; outcome unknown")
         actual = json.loads(result.stdout)
