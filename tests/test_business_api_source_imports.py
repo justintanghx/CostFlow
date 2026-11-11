@@ -453,10 +453,17 @@ def test_business_adapter_reuses_unknown_preview_identity_until_terminal(
     path = tmp_path / f"{import_type}.xlsx"
     path.write_bytes(b"same-business-import")
     resume_flags = []
+    transport_calls = []
 
     class _RawClient:
         def upload(self, _request, **_kwargs):
+            transport_calls.append(("upload", _request.idempotency_key))
             raise RawImportFailed("response lost", code="network_error", retryable=True)
+
+        def resume(self, _request, **_kwargs):
+            transport_calls.append(("resume", _request.idempotency_key))
+            raise RawImportFailed("response lost; result lookup unavailable",
+                                  status=503, code="service_unavailable", retryable=True)
 
     class _Worker(module.RawFileImportWorker):
         def __init__(self, client, request, *, resume_existing=False):
@@ -485,3 +492,6 @@ def test_business_adapter_reuses_unknown_preview_identity_until_terminal(
     assert resume_flags == [False, True]
     assert first._worker._request.idempotency_key == second._worker._request.idempotency_key
     assert first._worker._request.base_revision == second._worker._request.base_revision == 11
+    expected = ["upload", "resume"] if import_type == "project_budget" else ["upload"]
+    assert [kind for kind, _key in transport_calls] == expected
+    assert {key for _kind, key in transport_calls} == {first._worker._request.idempotency_key}

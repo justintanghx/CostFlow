@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from production_capacity_fixture import with_capacity
 
 from costflow import __version__ as CLIENT_RELEASE_VERSION
 
@@ -988,6 +989,7 @@ def _write_deploy_gate(tmp_path: Path, *, candidate: str | None = None) -> tuple
     if candidate is not None:
         payload["images"]["candidate"] = [candidate]
         payload["images"]["installed"].append(candidate)
+    with_capacity(payload)
     path.write_text(json.dumps(payload), encoding="utf-8")
     return path, _sha256(path)
 

@@ -3489,9 +3489,10 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
                             pass
                     if status == "close_cancelled":
                         return status, payload
-                    return "failed", RuntimeError(
-                        f"{index}/{len(groups)} groups completed; stopped at group {index + 1}. "
-                        f"Completed groups remain imported. {payload or status}")
+                    from costflow.services.budget_import_selection import BudgetImportBatchFailed
+
+                    return "failed", BudgetImportBatchFailed(
+                        payload or status, completed_groups=index, total_groups=len(groups))
                 response = payload if isinstance(payload, dict) else {}
                 combined["rows_imported"] += int(response.get("rows_imported") or response.get("records_imported") or 0)
                 combined["rows_skipped"] += int(response.get("rows_skipped") or 0)

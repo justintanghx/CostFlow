@@ -715,7 +715,7 @@ class RawFileImportWorker:
                 raise
             except RawImportFailed as exc:
                 if budget:
-                    if exc.code == "preview_validating":
+                    if exc.code in {"preview_validating", "network_error"}:
                         return self._wait_budget_preview(exc)
                     if exc.code == "preview_file_required" and not self._resume_only:
                         # This is an explicit durable missing-body response,
@@ -745,7 +745,7 @@ class RawFileImportWorker:
                             raise _BudgetPreviewWaitCancelled(
                                 "Budget preview recovery cancelled; the original request is retained") from cancelled
                         except RawImportFailed as recovered:
-                            if recovered.code == "preview_validating":
+                            if recovered.code in {"preview_validating", "network_error"}:
                                 return self._wait_budget_preview(recovered)
                             raise
                         if self._cancelled.is_set():
@@ -800,7 +800,7 @@ class RawFileImportWorker:
                     self._preview_outcome_unknown = not rejected
                     if rejected:
                         self._resume_existing = False
-                    if exc.code == "preview_validating":
+                    if exc.code in {"preview_validating", "network_error"}:
                         return self._wait_budget_preview(exc)
                 raise
             except (OSError, ValueError):
@@ -829,8 +829,9 @@ class RawFileImportWorker:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise RawImportFailed(
-                    "Budget preview is still validating; retry its result lookup",
-                    code="preview_validating", retryable=True,
+                    "Budget preview result is not yet verified; resume the original request",
+                    code=("preview_validating" if last_error.code == "preview_validating"
+                          else "preview_result_pending"), retryable=True,
                     operation_id=last_error.operation_id, diagnostics_id=last_error.diagnostics_id,
                 ) from last_error
             try:
@@ -840,7 +841,7 @@ class RawFileImportWorker:
                 raise _BudgetPreviewWaitCancelled(
                     "Budget preview lookup cancelled; the original request is retained") from exc
             except RawImportFailed as exc:
-                if exc.code != "preview_validating":
+                if exc.code not in {"preview_validating", "network_error"}:
                     self._preview_outcome_unknown = exc.code not in {"preview_failed", "preview_cancelled"}
                     raise
                 last_error = exc

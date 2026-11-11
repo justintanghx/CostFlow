@@ -5,13 +5,15 @@
       "Make Lark primary sign-in; move native password login into About.",
       "Hide native password changes for Lark sessions without changing account permissions.",
       "Refresh project type and cost-owner display without recomputing financial facts.",
-      "Use verified small grid deltas for Project Info and Cost Summary when the matching API is deployed; keep safe full-response fallback."
+      "Use verified small grid deltas for Project Info and Cost Summary when the matching API is deployed; keep safe full-response fallback.",
+      "Recover budget preview results after timeouts or lost replies using the original request, with no duplicate import or automatic confirmation; preserve batch progress and diagnostics."
     ],
     "zh-CN": [
       "以飞书作为主登录入口，账号密码登录移至软件信息。",
       "飞书会话不再显示原生修改密码按钮；不改变账号权限。",
       "项目类型与成本经办人修改仅刷新展示，不再重复计算财务事实。",
-      "配套API部署后，项目信息与成本汇总采用核验过的小量差分；不满足条件仍安全回退完整响应。"
+      "配套API部署后，项目信息与成本汇总采用核验过的小量差分；不满足条件仍安全回退完整响应。",
+      "预算预览超时或响应丢失后沿用原请求恢复结果，不重复创建导入或自动确认；保留批次进度与诊断信息。"
     ]
   },
   "source_paths": [
@@ -22,7 +24,11 @@
     "costflow/services/profile_snapshot_delta.py",
     "costflow/services/cloud_runtime.py",
     "business_api/runtime_snapshot_transfer.py",
-    "business_api/project_rollup_jobs.py"
+    "business_api/project_rollup_jobs.py",
+    "costflow/services/raw_file_import_client.py",
+    "costflow/services/budget_import_selection.py",
+    "costflow/app/controllers/analysis.py",
+    "costflow/app/controllers/refresh.py"
   ],
   "review_sha256": {
     "README.md": "512a65287691a00e555115838ec35b0e2e7e6f1b12fcd3277e80161c08d4a06c",

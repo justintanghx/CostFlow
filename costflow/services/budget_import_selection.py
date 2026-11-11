@@ -14,6 +14,24 @@ class BudgetProjectCatalogUnavailable(RuntimeError):
     code = "budget_project_catalog_unavailable"
 
 
+class BudgetImportBatchFailed(RuntimeError):
+    """Keep the failed group's diagnostics and the confirmed batch progress."""
+
+    def __init__(self, error, *, completed_groups: int, total_groups: int):
+        super().__init__(
+            f"{completed_groups}/{total_groups} groups completed; "
+            f"stopped at group {completed_groups + 1}. "
+            f"Completed groups remain imported. {error}"
+        )
+        self.completed_groups = completed_groups
+        self.total_groups = total_groups
+        self.code = str(getattr(error, "code", "") or type(error).__name__)
+        self.status = int(getattr(error, "status", 0) or 0)
+        self.operation_id = str(getattr(error, "operation_id", "") or "")
+        self.diagnostics_id = str(getattr(error, "diagnostics_id", "") or "")
+        self.retryable = bool(getattr(error, "retryable", False))
+
+
 def _amount(value):
     try:
         result = Decimal(str(value).replace("$", "").replace(",", "").strip())
