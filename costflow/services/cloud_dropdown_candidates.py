@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from hashlib import sha256
 from typing import Any
 
@@ -312,7 +313,8 @@ __all__ = [
 
 
 def _contract_cost_code(value):
-    return normalise_cost_code(str(value or "").split()[0]) if str(value or "").split() else ""
+    parts = str(value or "").split()
+    return normalise_cost_code(parts[0]) if parts else ""
 
 
 def applicable_contract(entry, project_id, cost_code):
@@ -340,6 +342,14 @@ def bind_contract_candidates(rows, sources, *, allocation_lines=False):
 
 def iter_bound_contract_candidates(rows, sources, *, allocation_lines=False, retain_flow_values=False):
     """Store one typed list per project/code scope, reused by every split row."""
+    # These bounded caches live only for this binding pass. They retain no
+    # catalog or permission state across snapshots, and preserve wire keys.
+    normalize_code = lru_cache(maxsize=4096)(_contract_cost_code)
+
+    @lru_cache(maxsize=4096)
+    def source_key(project_id, scope):
+        return "contract_ledger:" + sha256(json.dumps([project_id, scope]).encode()).hexdigest()[:20]
+
     catalog = sources.get("contract_ledger") or unavailable_source_payload("contract_ledger")
     entries = {entry["id"]: entry for entry in catalog.get("entries") or ()}
     entries_by_project = {}
@@ -362,25 +372,18 @@ def iter_bound_contract_candidates(rows, sources, *, allocation_lines=False, ret
         use_allocations = allocation_lines and not values.get("is_off_process")
         values["_contract_allocation_selection"] = use_allocations
         project_id = str(values.get("recognized_project_id") or values.get("project_id") or "")
-        code = _contract_cost_code(
+        code = "allocation_lines" if use_allocations else normalize_code(str(
             values.get("recognized_cost_code_key")
             or values.get("_source_recognized_cost_code")
             or values.get("recognized_cost_code")
             or values.get("scope_cost_code")
-            or values.get("cost_code")
-        )
-        scope_identity = [project_id, "allocation_lines"] if use_allocations else [project_id, code]
-        key = "contract_ledger:" + sha256(json.dumps(scope_identity).encode()).hexdigest()[:20]
+            or values.get("cost_code") or ""
+        ))
+        key = source_key(project_id, code)
         if CONTRACT_SOURCE in sources and key not in sources:
             if catalog.get("state") not in {"ready", "ready_empty"}:
                 sources[key] = unavailable_source_payload("contract_ledger")
             else:
-                choices = [
-                    entry
-                    for entry in entries_by_project.get(project_id, ())
-                    if applicable_contract(entry, project_id, code)
-                ]
-                options = [{"label": entry["label"], "value": entry["id"]} for entry in choices]
                 if use_allocations:
                     from .contract_display import contract_allocation_text
 
@@ -397,6 +400,10 @@ def iter_bound_contract_candidates(rows, sources, *, allocation_lines=False, ret
                     for index, option in enumerate(options, 1):
                         if counts[option["label"]] > 1:
                             option["label"] += f" [{index}]"
+                else:
+                    options = [{"label": entry["label"], "value": entry["id"]}
+                               for entry in entries_by_project.get(project_id, ())
+                               if applicable_contract(entry, project_id, code)]
                 sources[key] = {
                     "state": "ready" if options else "ready_empty",
                     "revision": catalog.get("revision", ""),

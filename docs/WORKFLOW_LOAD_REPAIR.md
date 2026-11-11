@@ -35,12 +35,23 @@ their existing invalidation rules. Only one projection generation is retained.
 
 Changing only local filters reuses the complete canonical base rows and their
 isolated display children. It does not reuse a previously filtered source as the
-complete table. The existing display helper still rebuilds group headers and
-recomputes record-deduplicated amounts, filtered metadata and footer totals.
+complete table. Changed subsets rebuild group headers, record-deduplicated
+amounts, filtered metadata and footer totals. The same generation retains at
+most one complete display alongside the current subset. Clearing a filter can
+restore its verified headers, totals and metadata without rebuilding all rows;
+the exact ordered source identities and unchanged display/authority context
+must match. Edits and unknown model changes invalidate this complete display
+too. This is display reuse, not renewed permission or an editable cache lease.
 Canonical row count, unique IDs and metadata coverage must match; otherwise
 preparation falls back to the original conversion. Keeping the complete current
 generation before applying filters also avoids a second full child copy on GUI
 publication. Raw row data and nested editable display data remain isolated.
+
+Contract candidate binding memoizes normalized cost codes and source keys only
+within one conversion, with a 4,096-entry bound per memo. Candidate content still
+comes from that conversion's current catalog. Allocation-line candidates skip
+the legacy cost-code choice calculation they would otherwise discard. Wire
+identities, candidate revisions and money calculations are unchanged.
 
 Pure grouping and split-visibility changes now compare a canonical-base identity
 in that same projection. This preserves exact snapshot, scope, version, columns,

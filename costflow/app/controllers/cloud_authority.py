@@ -4392,6 +4392,20 @@ class CloudAuthorityMixin:
             "footer": footer_rows[0] if footer_rows else None,
             "download_filter_key": self.__dict__.get("_v2_download_external_filter_key", ""),
         }
+        projection = self._v2_flow_display_projection
+        source_rows = projection["source_rows"]
+        base_rows = projection["base_rows"]
+        # Keep one complete working set, not an unbounded history of filters.
+        # It shares this generation's isolated children and preserves the
+        # already validated totals/group headers when a filter is cleared.
+        if (len(source_rows) == len(base_rows)
+                and all(row.row_id == base.row_id for row, base in zip(source_rows, base_rows, strict=True))):
+            projection["complete_projection"] = {name: projection[name] for name in (
+                "source_rows", "rows", "display_flat_layout", "metadata", "derived_ids", "display", "footer",
+            )}
+        elif (previous is not None and previous["key"][:-1] == key[:-1]
+                and not previous.get("dirty_row_ids")):
+            projection["complete_projection"] = previous.get("complete_projection")
 
     def _v2_invalidate_flow_display_projection(self, *args):
         if self._v2_view_mode == ViewMode.FLOW:
@@ -7517,13 +7531,18 @@ class CloudAuthorityMixin:
         # The existing reuse guard binds the snapshot, permissions, grouping,
         # language and absence of edits/errors. Reuse its whole projection only
         # for that exact working set; changed subsets still rebuild their totals.
-        same_projection = bool(complete and retained_projection is not None
-            and len(rows) == len(retained_projection["source_rows"])
-            and all(row.row_id == previous.row_id for row, previous in
-                zip(rows, retained_projection["source_rows"], strict=True)))
+        matching_projection = None
+        if complete and retained_projection is not None:
+            for candidate in (retained_projection, retained_projection.get("complete_projection")):
+                if (candidate is not None and len(rows) == len(candidate["source_rows"])
+                        and all(row.row_id == previous.row_id for row, previous in
+                            zip(rows, candidate["source_rows"], strict=True))):
+                    matching_projection = candidate
+                    break
+        same_projection = matching_projection is not None and matching_projection is retained_projection
         try:
-            if same_projection:
-                display, footer = retained_projection["display"], retained_projection["footer"]
+            if matching_projection is not None:
+                display, footer = matching_projection["display"], matching_projection["footer"]
             else:
                 display, footer = self._v2_cloud_financial_binding(
                     snapshot, mode, rows,
@@ -7553,8 +7572,10 @@ class CloudAuthorityMixin:
                 complete=complete,
                 flat_layout=flat_layout,
             )
-            if same_projection:
-                display_rows, flat_layout = retained_projection["rows"], retained_projection["display_flat_layout"]
+            if matching_projection is not None:
+                display_rows, flat_layout = matching_projection["rows"], matching_projection["display_flat_layout"]
+                self._v2_cloud_row_metadata = dict(matching_projection["metadata"])
+                self._v2_cloud_derived_row_ids = set(matching_projection["derived_ids"])
             else:
                 if retained_projection is not None:
                     retained_children = retained_projection.get("private_children")

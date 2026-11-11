@@ -314,6 +314,44 @@ def test_flow_hash_binds_allocation_identity_and_retains_legacy_empty_identity()
     assert _decode_flow_inventory_values(encoded + "x") == {}
 
 
+@pytest.mark.parametrize("allocations", [False, True])
+def test_contract_candidate_scope_work_is_shared_only_within_one_binding(monkeypatch, allocations):
+    import copy
+    import hashlib
+    import json
+
+    from costflow.services import cloud_dropdown_candidates as candidates
+
+    rows = [{"values": {"project_id": project, "recognized_cost_code": "01-01-0010 Labor"}}
+            for project in ("p1", "p2") for _ in range(100)]
+    original = copy.deepcopy(rows)
+    hashes = []
+    normalizations = []
+    normalize = candidates._contract_cost_code
+
+    def hash_scope(value):
+        hashes.append(value)
+        return hashlib.sha256(value)
+
+    def normalize_code(value):
+        normalizations.append(value)
+        return normalize(value)
+
+    monkeypatch.setattr(candidates, "sha256", hash_scope)
+    monkeypatch.setattr(candidates, "_contract_cost_code", normalize_code)
+    for revision in ("first", "second"):
+        sources = {"contract_ledger": {"state": "ready_empty", "revision": revision, "entries": []}}
+        bound = candidates.bind_contract_candidates(rows, sources, allocation_lines=allocations)
+        for raw, row in zip(rows, bound, strict=True):
+            scope = [raw["values"]["project_id"], "allocation_lines" if allocations else "01-01-0010"]
+            expected = "contract_ledger:" + hashlib.sha256(json.dumps(scope).encode()).hexdigest()[:20]
+            assert row["values"]["_contract_options_source"] == expected
+            assert sources[expected] == {"state": "ready_empty", "revision": revision, "message_key": "", "options": []}
+        assert rows == original
+    assert len(hashes) == 4
+    assert len(normalizations) == (0 if allocations else 2)
+
+
 def test_allocation_candidates_use_project_wide_line_identity_and_full_difference():
     from business_api.contract_candidates import contract_candidate_catalog
     from costflow.services.cloud_dropdown_candidates import bind_contract_candidates

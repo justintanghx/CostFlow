@@ -442,6 +442,44 @@ def test_filter_only_revisit_retains_private_children_from_the_complete_generati
         assert window._v2_cloud_row_metadata[row.row_id] == window._v2_cloud_row_metadata[canonical.row_id]
 
 
+@pytest.mark.parametrize("invalidate", [False, True])
+def test_clearing_filter_reuses_only_untouched_complete_display(
+    loaded_window, qapp, monkeypatch, invalidate,
+):
+    window = loaded_window
+    flow, _supplier, runtime = _cached_views(window, qapp, monkeypatch)
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+        and window._v2_cloud_snapshot.scope == flow and window._v2_cloud_loading_scope is None)
+    original_rows = list(window._v2_dyn_grid.grid_model().rows())
+    original_footer = dict(window._v2_cloud_financial_display.footer_raw_cells)
+    original_metadata = dict(window._v2_cloud_row_metadata)
+    downloads = list(runtime.scopes)
+    assert window._v2_apply_current_cloud_rows_locally(row_ids=set())
+    assert window._v2_dyn_grid.grid_model().rowCount() == 0
+    if invalidate:
+        window._v2_invalidate_flow_display_projection()
+    preparations = []
+    original_prepare = cloud_authority._prepare_flow_display
+
+    def prepare(*args, **kwargs):
+        preparations.append(len(args[0]))
+        return original_prepare(*args, **kwargs)
+
+    monkeypatch.setattr(cloud_authority, "_prepare_flow_display", prepare)
+    assert window._v2_apply_current_cloud_rows_locally()
+    rows = window._v2_dyn_grid.grid_model().rows()
+    assert [row.row_id for row in rows] == [row.row_id for row in original_rows]
+    assert window._v2_cloud_financial_display.footer_raw_cells == original_footer
+    assert window._v2_cloud_row_metadata == original_metadata
+    assert runtime.scopes == downloads
+    if invalidate:
+        assert preparations
+    else:
+        assert not preparations
+        assert all(row is old for row, old in zip(rows, original_rows, strict=True))
+
+
 @pytest.mark.parametrize("protocol", ["shipping", "root"])
 @pytest.mark.parametrize("change", ["group", "hide", "both"])
 @pytest.mark.parametrize("money", [False, True], ids=["empty-amounts", "nonzero-amounts"])
