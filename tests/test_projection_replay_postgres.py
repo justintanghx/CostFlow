@@ -15,6 +15,7 @@ from psycopg import sql
 from business_api.impact import ImpactGraph
 from business_api.models import UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
+from tests.owned_test_container import OwnedTestContainer, cleanup_containers
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 from tests.test_master_edit_history_postgres import _commit
@@ -414,10 +415,14 @@ asyncio.run(main())
             process.stdin.flush()
 
         async def start(image, policy, pins):
-            process = subprocess.Popen(["docker", "run", "--pull=never", "--rm", "-i", "--read-only", "--cap-drop", "ALL",
-                "--network", "bridge", "--entrypoint", "python", image, "-B", "-I", "-u", "-c", script],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            children.append(process)
+            name = "costflow-test-policy-" + uuid.uuid4().hex
+            owned = OwnedTestContainer(name=name, image_id=image, labels={}, purpose="policy")
+            children.append((owned, None))
+            owned.create(["docker", "create", "--pull=never", "--name", name, "-i", "--read-only", "--cap-drop", "ALL",
+                "--memory", "512m", "--cpus", "1", "--network", "bridge", "--entrypoint", "python",
+                image, "-B", "-I", "-u", "-c", script])
+            process = owned.start_attached()
+            children[-1] = (owned, process)
             signal(process, json.dumps({"dsn": container_dsn, "policy": policy, "pins": pins}))
             assert await line(process, "READY") == policy
             return process
@@ -504,12 +509,17 @@ asyncio.run(main())
             assert await _business_hashes(repository, inputs) == protected
             print("CONTAINER_ROUNDTRIP_OK", forward, rollback, "legacy-auto->A->legacy-auto", "total=70")
         finally:
-            for process in children:
-                if process.stdin:
-                    process.stdin.close()
-                if process.poll() is None:
-                    await asyncio.to_thread(process.wait, timeout=30)
-            await repository._pool.close()
+            primary_error = sys.exception()
+            try:
+                await asyncio.to_thread(cleanup_containers, children, primary_error)
+            finally:
+                prior_error = primary_error or sys.exception()
+                try:
+                    await repository._pool.close()
+                except Exception as error:
+                    if prior_error is None:
+                        raise
+                    prior_error.add_note(f"Repository cleanup also failed: {type(error).__name__}")
     _run_async(scenario())
 
 

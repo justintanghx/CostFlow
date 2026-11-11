@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.owned_test_container import OwnedTestContainer, cleanup_containers
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -123,26 +125,24 @@ def recovery_cluster(tmp_path_factory):
     container_name = restore.CONTAINER_PREFIX + run_id
     image_id, _ = restore._image_provenance(runner=subprocess.run, image=IMAGE, timeout=30)
     password = restore._default_secret()
-    container_id = restore._create_container(
-        runner=subprocess.run,
-        dump_path=seed.resolve(),
-        dump_sha256=seed_sha256,
-        image=IMAGE,
-        container_name=container_name,
-        run_id=run_id,
-        password=password,
-        timeout=45,
-    )
-    cluster = RecoveryCluster(
-        container_id,
-        container_name,
-        image_id,
-        run_id,
-        seed_sha256,
-        0,
-        password,
+    owned = OwnedTestContainer(
+        name=container_name, image_id=image_id, purpose="recovery",
+        labels={"costflow.restore.run_id": run_id, "costflow.restore.dump_sha256": seed_sha256},
     )
     try:
+        container_id = restore._create_container(
+            runner=owned.recovery_runner,
+            dump_path=seed.resolve(),
+            dump_sha256=seed_sha256,
+            image=IMAGE,
+            container_name=container_name,
+            run_id=run_id,
+            password=password,
+            timeout=45,
+        )
+        cluster = RecoveryCluster(
+            container_id, container_name, image_id, run_id, seed_sha256, 0, password,
+        )
         cluster.verify()
         cluster.port = restore._loopback_port(
             runner=subprocess.run,
@@ -184,14 +184,9 @@ def recovery_cluster(tmp_path_factory):
         yield cluster
     finally:
         # No name-based cleanup, shared container termination, volume prune, or
-        # filesystem deletion: verify the exact ID/image/both labels again.
-        cluster.verify()
-        removed = restore._run(
-            subprocess.run,
-            ["docker", "rm", "--force", container_id],
-            timeout=45,
-        )
-        assert removed.returncode == 0, restore._command_summary(removed)
+        # filesystem deletion: verify exact ID/image/both restore labels plus
+        # the reservation owner and creation identity, including failed setup.
+        cleanup_containers([(owned, None)], sys.exception())
 
 
 @pytest.fixture
