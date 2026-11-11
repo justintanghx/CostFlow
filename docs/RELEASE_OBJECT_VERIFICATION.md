@@ -91,7 +91,26 @@ feed and required rollback/baseline assets remain intact.
 CRC64 response semantics and the known vector are documented by Tencent:
 https://cloud.tencent.com/document/practice/436/40334
 
-## Prepared local entry for the next release
+## 2.4.27 candidate preparation boundary
+
+The next application candidate is 2.4.27; its published rollback baseline is
+2.4.26 at `36f55ef607eb120d8b7337203f5581efa480f212`. This source preparation
+does not select or modify an executable publication operator. A separate
+2.4.27/2.4.26 profile must be prepared and reviewed against actual baseline
+assets and receipts before any authorized build or release. Existing 2.4.26/2.4.25
+operators and the historical 2.4.20/2.4.19 example below are not that profile.
+The shared `scripts/release_226_*` modules retain their historical 2.4.6/2.4.5
+contract; never repin those shared modules or import an unrelated operator branch.
+
+Any later Build must explicitly select `-Version 2.4.27 -PreviousVersion 2.4.26`,
+the verified baseline/feed inputs, and Gate evidence whose source commit/tree
+exactly match the frozen candidate. Finalization still requires current `main`
+to be an ancestor of that candidate and a separate clean documentation checkout.
+The new editorial review is not a publication receipt. Preserve the real 2.4.26
+homepage/generated metadata until a separately authorized publication verifies
+new feed, tag and immutable assets; only then generate its documentation successor.
+
+## Historical prepared local entry for 2.4.20
 
 The standalone publication operator is pinned to **2.4.20**, with **2.4.19**
 as its rollback baseline. The application's shared `scripts/release_226_*`

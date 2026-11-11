@@ -1,5 +1,45 @@
 # CostFlow_X 版本演进
 
+## 2.4.27
+
+Status: source candidate, not yet published. The homepage and published metadata
+remain at the immutable 2.4.26 release. Final-candidate Gate, signed build,
+installed-client acceptance and publication are pending.
+
+- Coalesce passive receipt polling and use compact receipt queries with the
+  matching server endpoint. Preserve original uncertain requests and authority
+  checks; never replay a mutation or infer success from missing historical scope.
+- Avoid reinstalling an unchanged grid on permission renewal. Retry the guarded
+  installed-ledger receipt transition when fresh, unchanged authority returns.
+- Retain compact FLOW rows through verified cache reads, avoid redundant encoding
+  and validation work, and reuse the complete same-generation filter display.
+  These mechanisms do not establish a first-paint or whole-query latency gain.
+- Yield between bounded display-search slices and await the complete verified
+  FLOW base. Cancel stale scans and keep incomplete results unavailable for edits.
+- Tolerate an already-deleted Qt worker during close/update stop-method lookup;
+  continue cooperative shutdown for live workers without changing the UI layout.
+- Align hosted PostgreSQL C-lane selection with the retained routine lane, prepare
+  the isolated budget-preview fixture, and retain explicit container ownership
+  and immutable image requirements. This is test wiring, not production repair.
+
+本节为未发布的源码候选，首页及已发布元数据仍指向不可变的 2.4.26。
+最终候选 Gate、签名构建、安装版验收及发布仍待完成。
+
+- 合并被动回执轮询，配套服务端使用紧凑回执查询；保留原始不确定请求与权限校验，不重放修改，也不把历史范围缺失推定为成功。
+- 同权限续期不再重复安装表格；获得新的有效权限后，重试已显示台账的受保护回执终态，不改变界面布局。
+- 已校验 FLOW 缓存保持紧凑行结构，减少重复编码与校验，复用同一代完整筛选展示；不据此宣称首屏或完整查询时延已经改善。
+- 大表显示检索分片让出事件循环，等待完整已校验 FLOW 数据；取消过期检索，不允许用未完成结果执行编辑。
+- 关闭或更新时，容忍获取停止方法期间已被删除的 Qt worker；仍等待活动 worker 协作结束。
+- CI 的 PostgreSQL C 分区沿用常规门禁选择，准备独立预算预览测试库，保留容器归属和不可变镜像要求；不代表生产修复。
+
+Full contract recovery/fidelity, Payment recovery and attachment HTTP 403 repair
+are not completed by this candidate. No significant first-paint improvement or
+performance percentage is claimed. The matching compact-receipt API and its
+database migrations must be verified before distributing the client.
+
+本候选未完成全量合同恢复与保真、Payment 恢复或附件 HTTP 403 修复，
+也未证明首屏显著加速。分发客户端前仍须核验配套紧凑回执 API 及数据库迁移。
+
 ## 2.4.26
 
 Status: candidate, not yet published.

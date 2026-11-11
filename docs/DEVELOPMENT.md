@@ -59,7 +59,29 @@ repeat transfer, not initial loading or every Qt repaint; publication remains a
 background task. The local synthetic PostgreSQL checks do not establish production
 RLS/owner equivalence, installed-client acceptance or a released update.
 
-### 2.4.26 candidate integration
+### 2.4.27 candidate integration
+
+The next patch candidate retains the published 2.4.26 baseline and integrates
+the receipt/permission lifecycle, verified FLOW cache/filter/search and Qt
+shutdown repairs described below. It preserves the established interface.
+Hosted C-lane selection and budget-preview fixtures are test infrastructure,
+not new production functionality. The retired canonical-row join experiment
+does not establish a performance gain. First-paint and whole-query latency
+targets, full contract recovery/fidelity, Payment recovery and attachment HTTP
+403 repair remain outside completed claims.
+
+`costflow/__init__.py` is the single application version source: 2.4.27.
+The bilingual homepage and `docs/releases/published.json` still describe the
+actual 2.4.26 release at `36f55ef607eb120d8b7337203f5581efa480f212`.
+The 2.4.27 editorial review binds unchanged homepage bodies and diagrams, not
+published assets or passed product acceptance. Run the final retained Gate only
+after the candidate is committed, and bind its exact source commit/tree to any
+later authorized Build. The matching compact-receipt server and migration set
+remain a distribution prerequisite. Prepare a separately reviewed 2.4.27/2.4.26
+operator profile; do not repin the shared historical `release_226_*` modules.
+Publication and its generated documentation successor require separate authority.
+
+### 2.4.26 candidate integration (historical source preparation)
 
 The 2.4.26 candidate combines the Lark-first login interface with matched API
 and client support for project-profile display-only preparation and verified

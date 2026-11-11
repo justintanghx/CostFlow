@@ -1,0 +1,52 @@
+{
+  "version": "2.4.27",
+  "highlights": {
+    "en": [
+      "Coalesce idle receipt polling and use compact queries with the matching API; retain original uncertain requests and authority checks.",
+      "Keep unchanged grids during permission renewal and retry the guarded installed-ledger receipt transition after fresh authority returns.",
+      "Retain compact verified FLOW rows, reduce redundant encoding and validation, and reuse same-generation filter displays; first-paint gains remain unproven.",
+      "Run large display searches in bounded slices over complete verified data; cancel stale scans and prevent editing from incomplete results.",
+      "Handle already-deleted Qt workers during close/update method lookup while preserving cooperative shutdown and the existing interface.",
+      "Align hosted PostgreSQL C-lane selection and isolated budget-preview fixtures with the retained Gate; preserve container ownership and image requirements."
+    ],
+    "zh-CN": [
+      "合并空闲回执轮询，配套 API 使用紧凑查询；保留原始不确定请求及权限校验。",
+      "同权限续期保留原表格，获得新的有效权限后重试已显示台账的受保护回执终态。",
+      "已校验 FLOW 数据保持紧凑行结构，减少重复编码与校验，复用同一代筛选展示；首屏加速仍未证实。",
+      "基于完整已校验数据分片检索大表，取消过期检索，不允许用未完成结果执行编辑。",
+      "关闭或更新时容忍获取方法期间已删除的 Qt worker，保留协作退出及既定界面。",
+      "CI 的 PostgreSQL C 分区与独立预算预览测试库遵循现有门禁，保留容器归属及镜像要求。"
+    ]
+  },
+  "source_paths": [
+    "costflow/app/controllers/edit_history.py",
+    "costflow/services/mutation_receipt_query.py",
+    "business_api/mutation_receipts.py",
+    "costflow/app/controllers/authority_access.py",
+    "costflow/services/bounded_json.py",
+    "costflow/services/cloud_runtime.py",
+    "costflow/services/cloud_view_authority.py",
+    "costflow/services/flow_block_cache.py",
+    "costflow/views/grid.py",
+    "costflow/views/app_widgets.py",
+    "costflow/app/main_window.py",
+    ".github/workflows/ci.yml",
+    "scripts/ci_postgres_partition.py",
+    "scripts/prepare_ci_postgres.py",
+    "tests/owned_test_container.py",
+    "tests/test_permission_refresh_lifecycle.py",
+    "tests/test_qt_authority_lifecycle.py",
+    "tests/test_search_dialog_bounded_scan.py",
+    "tests/test_ci_budget_preview_prepare.py",
+    "tests/test_ci_postgres_partition.py"
+  ],
+  "review_sha256": {
+    "README.md": "512a65287691a00e555115838ec35b0e2e7e6f1b12fcd3277e80161c08d4a06c",
+    "README.zh-CN.md": "ed7922c8ed20123161d9e4ee78805a15aca646c023a3f33aa4dc0393ed728467",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
+    "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
+    "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
+    "docs/assets/costflow-architecture-en.svg": "e3f32a306143579e3f0aef804bc22a1fa56c3a81106ae860f0a2dee4713eb857",
+    "docs/assets/costflow-architecture-zh.svg": "9ab738593b74235b40f376fc0daa0fc3a53326e23b9739fb094798e69c54f233"
+  }
+}
