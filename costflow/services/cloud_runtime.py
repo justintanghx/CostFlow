@@ -4533,7 +4533,7 @@ def _canonical_flow_row_bytes(raw: Mapping[str, Any]) -> bytes:
             return code
         return f"{code} {description}"
 
-    serialized = []
+    serialized = bytearray()
     for field_name in FLOW_CANONICAL_CONTENT_FIELDS:
         if field_name == "row_key":
             value = row.get(field_name) or row_id
@@ -4658,16 +4658,16 @@ def _canonical_flow_row_bytes(raw: Mapping[str, Any]) -> bytes:
         else:
             canonical = str(value)
         encoded = canonical.encode("utf-8")
-        serialized.append(str(len(encoded)).encode("ascii"))
-        serialized.append(b":")
-        serialized.append(encoded)
+        serialized.extend(str(len(encoded)).encode("ascii"))
+        serialized.extend(b":")
+        serialized.extend(encoded)
     # v1 rows without an explicit allocation retain their exact byte identity.
     # Two allocations under the same contract/code are different leaf inputs.
     allocation = str(values.get("allocation_line_id") or "")
     if allocation:
         encoded = allocation.encode("utf-8")
-        serialized.append(b"allocation_line_id:" + str(len(encoded)).encode("ascii") + b":" + encoded)
-    return b"".join(serialized)
+        serialized.extend(b"allocation_line_id:" + str(len(encoded)).encode("ascii") + b":" + encoded)
+    return bytes(serialized)
 
 
 def canonical_snapshot_content_hash(payload: Any) -> str:

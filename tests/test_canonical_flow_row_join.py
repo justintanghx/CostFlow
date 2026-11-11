@@ -41,3 +41,53 @@ def test_mutable_mapping_is_read_again_without_cached_bytes():
 def test_canonical_row_rejects_invalid_values(row, error):
     with pytest.raises(error):
         _canonical_flow_row_bytes(row)
+
+@pytest.mark.parametrize("kind", ["list", "bytearray", "memoryview", "custom"])
+def test_custom_string_encode_retains_extend_contract(kind):
+    class Encoded:
+        def __len__(self):
+            return 2
+
+        def __iter__(self):
+            return iter([65, 66])
+
+        def __bytes__(self):
+            raise AssertionError("must use extend, not __bytes__")
+
+    class Text(str):
+        def encode(self, *args, **kwargs):
+            return {"list": [65, 66], "bytearray": bytearray(b"AB"),
+                    "memoryview": memoryview(b"AB"), "custom": Encoded()}[kind]
+
+    class Value:
+        def __str__(self):
+            return Text("custom")
+
+    expected = _canonical_flow_row_bytes({"values": {"remark": "AB"}})
+    assert _canonical_flow_row_bytes({"values": {"remark": Value()}}) == expected
+
+
+def test_custom_encoding_length_precedes_iteration_failure():
+    events = []
+
+    class Encoded:
+        def __len__(self):
+            events.append("length")
+            return 1
+
+        def __iter__(self):
+            events.append("iterate")
+            raise ValueError("encoding iteration failed")
+
+    class Text(str):
+        def encode(self, *args, **kwargs):
+            events.append("encode")
+            return Encoded()
+
+    class Value:
+        def __str__(self):
+            return Text("custom")
+
+    with pytest.raises(ValueError, match="encoding iteration failed"):
+        _canonical_flow_row_bytes({"values": {"remark": Value()}})
+    assert events[:3] == ["encode", "length", "iterate"]
