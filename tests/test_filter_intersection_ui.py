@@ -299,6 +299,9 @@ def test_complete_shared_flow_queries_all_rows_locally(loaded_window, qapp, monk
     dialog = window.search_dialog
     dialog.txt_query.setText("REQ-40002")
     dialog.search_all()
+    assert dialog._local_search is not None
+    assert _wait_until(qapp, lambda: dialog._local_search is None, timeout=30.0)
+    assert dialog._matches_context == dialog._current_result_context()
     assert dialog.matches == [("v2", "flow-40002", "request_no")]
     assert window._v2_dyn_grid.currentIndex().row() == 40_002
     dialog.close()
