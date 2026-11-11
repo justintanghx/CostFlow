@@ -57,7 +57,7 @@ class Repository:
         for index, command in enumerate(request['commands']):
             self.rows.append({**command, 'expected_revision': int(command['expected_revision']),
                               'revision': 8, 'audit_id': f'audit-{index}', 'user_id': 'alice'})
-        self.events = [{'org_id': 'local', 'scope_key': 'project-0'}]
+        self.events = [{'event_sequence': 1, 'org_id': 'local', 'scope_key': 'project-0'}]
         self.sql = []
         self.batch = {'request_hash': compact_receipt_query(request)['request_hash'],
                       'result': {'mutations': [{'audit_id': row['audit_id'], 'revision': 8} for row in self.rows]}}
@@ -130,6 +130,137 @@ def test_batch_order_and_member_link_are_not_forged():
     with pytest.raises(MutationRejected):
         asyncio.run(read_compact_mutation_receipt(repository, CompactMutationReceiptRequest.model_validate(value),
             user=UserContext(user_id='alice', role='admin')))
+
+
+class ScopeEvidenceRepository(Repository):
+    """Keep immutable event evidence separate from today's movable row scope."""
+
+    def __init__(self, request, *, events, current_projects):
+        super().__init__(request)
+        self.events = events
+        self.current_projects = current_projects
+
+    async def fetchall(self):
+        if 'business_change_events' in self.sql[-1]:
+            return self.events
+        assert 'from split_rows' in self.sql[-1]
+        return [{'project_id': project} for project in self.current_projects]
+
+
+@pytest.mark.parametrize('entity_type,event_scopes,current_projects,authorized,role,status', [
+    pytest.param('split_row', [(10, None)], [], [], 'editor', 503, id='expired-original-row-missing'),
+    pytest.param('split_row', [(10, None)], ['project-b'], ['project-b'], 'editor', 503,
+                 id='expired-original-row-moved'),
+    pytest.param('split_row', [(10, 'project-a')], ['project-b'], ['project-b'], 'editor', 403,
+                 id='live-original-project-revoked'),
+    pytest.param('split_row', [(10, 'project-a')], ['project-b'], ['project-a', 'project-b'], 'editor', 200,
+                 id='live-original-and-current-project-authorized'),
+    pytest.param('split_row', [(10, None), (10, 'project-a')], ['project-b'],
+                 ['project-a', 'project-b'], 'editor', 200, id='live-same-event-binds-legacy-receipt'),
+    pytest.param('split_row', [(10, None), (11, 'project-b')], ['project-b'], ['project-b'], 'editor', 503,
+                 id='different-live-event-cannot-bind-missing-scope'),
+    pytest.param('user_column_pref', [(10, '__org__')], [], [], 'editor', 200,
+                 id='explicit-organization-scope-is-valid'),
+    pytest.param('user_column_pref', [(10, None), (10, '__org__')], [], [], 'editor', 200,
+                 id='live-same-organization-event-binds-legacy-receipt'),
+    pytest.param('user_column_pref', [(10, None)], [], [], 'editor', 503,
+                 id='unproven-legacy-organization-scope-stays-pending'),
+    pytest.param('project_profile', [(10, None)], [], ['synthetic-row'], 'editor', 503,
+                 id='unproven-legacy-fixed-project-scope-stays-pending'),
+    pytest.param('split_row', [(10, None)], ['project-b'], [], 'admin', 200,
+                 id='administrator-does-not-require-project-membership'),
+])
+def test_legacy_receipt_requires_its_own_original_scope_evidence(
+    entity_type, event_scopes, current_projects, authorized, role, status,
+):
+    # The old request contains no project hint. A later reassignment or removal
+    # must not substitute today's project for the expired original event scope.
+    command = MutationCommand(operation='update' if entity_type == 'split_row' else 'upsert',
+        entity_type=entity_type, entity_id='synthetic-row', field_key='remark', expected_revision='7',
+        payload={'field_key': 'remark', 'new_value': 'Original input'},
+        idempotency_key='legacy-original', client_mutation_id='legacy-original-client')
+    request = pending_edit_request((command,))
+    saved = deepcopy(request)
+    repository = ScopeEvidenceRepository(request, current_projects=current_projects, events=[
+        {'event_sequence': sequence, 'org_id': 'local', 'scope_key': scope}
+        for sequence, scope in event_scopes])
+    user = UserContext(user_id='alice', role=role, project_ids=authorized)
+
+    async def run():
+        body = CompactMutationReceiptRequest.model_validate(compact_receipt_query(request))
+        if status != 200:
+            with pytest.raises(MutationRejected) as caught:
+                await read_compact_mutation_receipt(repository, body, user=user)
+            assert caught.value.status_code == status
+            assert caught.value.code == ('mutation_receipt_incomplete' if status == 503 else 'project_access_denied')
+        else:
+            result = await read_compact_mutation_receipt(repository, body, user=user)
+            assert result['state'] == 'committed'
+            assert result['confirmations'] == [{'idempotency_key': command.idempotency_key,
+                'client_mutation_id': command.client_mutation_id, 'revision': '8'}]
+        assert repository.sql[0].endswith('read only')
+
+    asyncio.run(run())
+    assert request == saved
+
+
+def test_incomplete_scope_receipt_preserves_only_its_original_pending_target():
+    import json
+    from dataclasses import replace
+
+    import httpx
+
+    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter, SessionReady
+    from costflow.services.pending_edit import pending_requests_conflict, reconcile_pending_edits
+
+    command = MutationCommand(operation='update', entity_type='split_row', entity_id='original-row',
+        field_key='remark', expected_revision='7', payload={'field_key': 'remark', 'new_value': 'Retained input'},
+        idempotency_key='uncertain-original', client_mutation_id='uncertain-original-client')
+    request = pending_edit_request((command,))
+    saved = deepcopy(request)
+    repository = ScopeEvidenceRepository(request, current_projects=['project-b'], events=[
+        {'event_sequence': 10, 'org_id': 'local', 'scope_key': None}])
+    user = UserContext(user_id='alice', project_ids=['project-b'])
+    calls = []
+
+    class Store:
+        def read_all(self, identity):
+            assert identity == ('local', 'alice')
+            return (request,)
+
+        def clear(self, identity, pending):
+            raise AssertionError('an incomplete receipt must not clear the original request')
+
+    def handle(message):
+        assert message.method == 'POST' and message.url.path == '/mutations/receipt/compact'
+        assert message.headers['X-CostFlow-Expected-User-Id'] == 'alice'
+        value = json.loads(message.content)
+        assert value == compact_receipt_query(saved) and b'Retained input' not in message.content
+        calls.append(value)
+        try:
+            result = asyncio.run(read_compact_mutation_receipt(repository,
+                CompactMutationReceiptRequest.model_validate(value), user=user))
+        except MutationRejected as error:
+            return httpx.Response(error.status_code, json={'detail': {'code': error.code, 'message': error.message}})
+        return httpx.Response(200, json=result)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        adapter = HttpxCloudRuntimeAdapter(base_url='https://synthetic.invalid', token_provider=lambda: 'synthetic',
+            session_id_provider=lambda: 'new-session', session_registrar=lambda: SessionReady('alice', 'new-session', True),
+            client=client)
+        store = Store()
+        for _ in range(2):
+            assert reconcile_pending_edits(adapter, store, ('local', 'alice')) == ((), (), True)
+            assert store.read_all(('local', 'alice')) == (saved,)
+    assert calls == [compact_receipt_query(saved)] * 2
+    assert request == saved
+    independent = pending_edit_request((replace(command, entity_id='independent-row',
+        idempotency_key='independent', client_mutation_id='independent-client'),))
+    same_target = pending_edit_request((replace(command,
+        idempotency_key='same-target-new-input', client_mutation_id='same-target-new-input-client'),))
+    assert not pending_requests_conflict(request, independent)
+    assert pending_requests_conflict(request, same_target)
+
 
 @pytest.mark.parametrize('status', [404, 405, 422, 503])
 def test_old_server_never_falls_back_to_full_content(status):

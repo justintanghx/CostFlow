@@ -284,3 +284,34 @@ one private child copied: preparation took 617ms versus 10.07s for a complete
 preparation in that process. Those numbers exclude live authorization and GUI
 publication. Installed-client acceptance and full-product qualification remain
 separate; this change does not claim that the entire incident is resolved.
+
+## Integrated 2.4.26 candidate and receipt compatibility
+
+The separate performance integration starts at merge `5f07f5cf`: its parents
+are performance `a2df4be8` and the fixed release baseline `36f55ef6`. This keeps
+the release's budget recovery and release-controller work alongside the idle
+receipt, permission-refresh, bounded-search and verified-cache changes. It does
+not replace or publish the independent signed `36f55ef6` assets.
+
+The compact receipt client requires the matching server route
+`POST /mutations/receipt/compact`. Apply and verify the complete database
+migration set, including the persistent receipt and event-scope migrations
+047/050/071, before deploying a server that retains both receipt interfaces.
+Verify that server with the isolated PostgreSQL/API tests before distributing
+the new client. A missing or failing compact endpoint preserves pending work;
+the client does not fall back to uploading the original business payload.
+
+Legacy receipts whose original event scope cannot be proven remain pending
+for non-administrators. An existing event with the same event sequence may fill
+a legacy NULL scope, and explicit organization scope remains valid. A current
+row's project cannot replace missing evidence of its previous project. This
+conservative 503 response can leave individual old requests unconfirmed; it
+does not authorize replay, clear their original input or lock unrelated views.
+
+The normal source-Qt measurement of integrated `5f07f5cf` used the unchanged
+50,212-row encrypted cache, loopback authority and no detailed phase probes.
+First data paint was 56.42 seconds; filtering plus restoring the complete table
+was 0.744 seconds. A preceding instrumented `a2df4be8` sample was 48.77 seconds
+and 0.754 seconds respectively. These single runs do not establish a stable
+first-paint improvement. The whole-run event-loop budgets still fail. Neither
+source-Qt run is frozen-client, real-account or two-computer acceptance.

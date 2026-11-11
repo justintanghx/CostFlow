@@ -89,8 +89,8 @@ async def read_compact_mutation_receipt(repository, request, *, user):
                 # The historical audit schema has no org_id. Events are inserted
                 # in the SAME transaction and bind this audit to its organization.
                 # Never infer tenancy from caller-provided project identifiers.
-                await cur.execute("select org_id,scope_key from business_change_events where audit_id=%s "
-                                  "union select org_id,scope_key from business_mutation_event_receipts where audit_id=%s",
+                await cur.execute("select event_sequence,org_id,scope_key from business_change_events where audit_id=%s "
+                                  "union select event_sequence,org_id,scope_key from business_mutation_event_receipts where audit_id=%s",
                                   (row["audit_id"], row["audit_id"]))
                 events = await cur.fetchall()
                 if not events:
@@ -111,6 +111,13 @@ async def read_compact_mutation_receipt(repository, request, *, user):
                                                        allow_nan=False).encode()).hexdigest()
                     if digest != request.request_hash:
                         raise mismatch
+                if user.role not in {"admin", "super_admin"}:
+                    # Legacy receipts have no scope. Only the same retained
+                    # event can bind it; today's row may have moved projects.
+                    # Explicit __org__ is valid, but absent evidence stays pending.
+                    bound_events = {event["event_sequence"] for event in events if event["scope_key"]}
+                    if any(event["event_sequence"] not in bound_events for event in events):
+                        raise incomplete
                 # Resolve scope from saved server input AND current authoritative
                 # rows, so omitted/changed client scope cannot bypass read access.
                 command = MutationDryRunRequest.model_validate({key: row[key] for key in (

@@ -131,3 +131,136 @@ def test_compact_batch_real_postgres_preserves_atomic_original(postgres_dsn):
                 assert await inventory() == before
         assert original == saved
     _run_async(_split_history(postgres_dsn, scenario=scenario))
+
+
+def test_compact_client_recovers_lost_ack_without_reverting_a_later_edit(postgres_dsn, tmp_path):
+    import asyncio
+    import copy
+    import json
+    import uuid
+    from dataclasses import replace
+
+    from costflow.services.cloud_runtime import (
+        CloudRuntimeError,
+        HttpxCloudRuntimeAdapter,
+        MutationCommand,
+        SessionReady,
+    )
+    from costflow.services.edit_history_pending import PendingHistoryStore
+    from costflow.services.pending_edit import (
+        pending_edit_request,
+        reconcile_pending_edits,
+        submit_pending_edit,
+    )
+    from tests.test_cloud_runtime import _Protector
+
+    async def scenario(repository, user, edit, state):
+        # Preserve the actual desktop input. Never reconstruct it from an audit
+        # row, which would hide differences in server normalization and hashing.
+        command = MutationCommand(operation='update', entity_type='split_row', entity_id='history-split-0',
+            field_key='recognized_cost_code', expected_revision='1', revision_scope='row',
+            payload={'row_id': 'history-split-0', 'project_id': 'project-1',
+                     'field_key': 'recognized_cost_code', 'new_value': '02-00-0000'},
+            idempotency_key=uuid.uuid4().hex, client_mutation_id=uuid.uuid4().hex)
+        original = pending_edit_request((command,))
+        saved = copy.deepcopy(original)
+        identity = (user.org_id, user.user_id)
+        store = PendingHistoryStore(tmp_path, protector=_Protector())
+        acting_user = user.model_copy(update={'role': 'editor'})
+
+        class Auth:
+            async def user_from_bearer(self, token):
+                assert token == acting_user.user_id
+                return acting_user
+
+        app = create_app(Settings(api_version='0.1.0', min_client_version='2.2.0',
+            supabase_url='http://unused-auth', supabase_anon_key='synthetic'), auth_backend=Auth(),
+            session_checker=FakeSessionChecker(), repository=repository)
+        tables = ('split_rows', 'business_flow_projection_leaf_rows', 'source_transactions', 'business_revisions',
+                  'business_mutations', 'business_change_events', 'business_mutation_event_receipts',
+                  'business_event_delivery_counter', 'business_event_scope_heads', 'business_compute_jobs',
+                  'business_edit_history', 'business_mutation_batches')
+
+        async def inventory():
+            async with repository._pool.connection() as connection:
+                await connection.execute('set transaction isolation level repeatable read read only')
+                return {table: (await (await connection.execute(
+                    f"select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text), '[]'::jsonb) as rows from {table} t"
+                )).fetchone())['rows'] for table in tables}
+
+        loop = asyncio.get_running_loop()
+        calls, lost_ack_revisions = [], []
+        session_id = ['before-lost-ack']
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://isolated') as server:
+            def transport(message):
+                assert message.method == 'POST' and message.url.path in {'/mutations', '/mutations/receipt/compact'}
+                assert message.headers['X-CostFlow-Expected-User-Id'] == user.user_id
+                body = json.loads(message.content)
+                calls.append((message.url.path, body))
+                # The adapter runs in a worker thread. ASGI and psycopg stay on
+                # this scenario's Windows-compatible loop; no loop is blocked.
+                response = asyncio.run_coroutine_threadsafe(server.request(message.method, str(message.url),
+                    headers=message.headers, content=message.content), loop).result(timeout=30)
+                assert response.status_code == 200, response.text
+                if message.url.path == '/mutations' and body['idempotency_key'] == command.idempotency_key:
+                    assert not lost_ack_revisions, 'an uncertain mutation was replayed'
+                    lost_ack_revisions.append(str(response.json()['revision']))
+                    raise httpx.ReadTimeout('synthetic ACK lost after the real commit', request=message)
+                if message.url.path == '/mutations/receipt/compact':
+                    assert 'payload' not in body and all(set(item) == {'idempotency_key', 'client_mutation_id'}
+                        for item in body['commands'])
+                # ASGI's response body is already decoded; do not attach its
+                # former compression header to the synchronous transport copy.
+                headers = {key: value for key, value in response.headers.items()
+                           if key not in {'content-encoding', 'content-length'}}
+                return httpx.Response(response.status_code, content=response.content, headers=headers, request=message)
+
+            with httpx.Client(transport=httpx.MockTransport(transport)) as client:
+                adapter = HttpxCloudRuntimeAdapter(base_url='http://isolated', token_provider=lambda: user.user_id,
+                    session_id_provider=lambda: session_id[0],
+                    session_registrar=lambda: SessionReady(user.user_id, session_id[0], True), client=client)
+                with pytest.raises(CloudRuntimeError) as caught:
+                    await asyncio.to_thread(submit_pending_edit, adapter, original, store, identity)
+                assert caught.value.code == 'transport_unavailable'
+                assert lost_ack_revisions == ['2']
+                assert store.read_all(identity) == (saved,)
+                first, _ = await state()
+                assert first['revision'] == 2 and first['recognized_cost_code'] == '02-00-0000'
+
+                # A separate explicit intent wins after the lost ACK. The old
+                # confirmation must not rebase its saved input or write it back.
+                later = replace(command, expected_revision='2',
+                    payload={**command.payload, 'new_value': '01-00-0000'},
+                    idempotency_key=uuid.uuid4().hex, client_mutation_id=uuid.uuid4().hex)
+                session_id[0] = 'after-lost-ack'
+                later_result = await asyncio.to_thread(adapter.submit_mutation, later, expected_user_id=user.user_id)
+                assert later_result.revision == '3'
+                newest = await state()
+                assert newest[0]['recognized_cost_code'] == '01-00-0000' and newest[0]['revision'] == 3
+                unrelated = pending_edit_request((replace(command, entity_id='history-split-1',
+                    payload={**command.payload, 'row_id': 'history-split-1'},
+                    idempotency_key=uuid.uuid4().hex, client_mutation_id=uuid.uuid4().hex),))
+                assert store.claim(identity, unrelated) == unrelated
+                baseline = await inventory()
+
+                for _ in range(3):
+                    receipt = await asyncio.to_thread(adapter.get_mutation_receipt, original,
+                                                     expected_user_id=user.user_id)
+                    assert receipt['state'] == 'committed'
+                    assert [item.revision for item in receipt['results']] == ['2']
+                    assert store.read_all(identity) == (saved, unrelated)
+                    assert await inventory() == baseline
+                    assert await state() == newest
+
+                confirmed, results, checked = await asyncio.to_thread(reconcile_pending_edits, adapter, store, identity)
+                assert checked and confirmed == (command,) and [item.revision for item in results] == ['2']
+                assert PendingHistoryStore(tmp_path, protector=_Protector()).read_all(identity) == (unrelated,)
+                assert original == saved
+                assert await inventory() == baseline
+                assert await state() == newest
+                assert [body['idempotency_key'] for path, body in calls if path == '/mutations'] == [
+                    command.idempotency_key, later.idempotency_key]
+                assert [body for path, body in calls if path == '/mutations/receipt/compact'] == [
+                    *([compact_receipt_query(saved)] * 4), compact_receipt_query(unrelated)]
+
+    _run_async(_split_history(postgres_dsn, scenario=scenario))
