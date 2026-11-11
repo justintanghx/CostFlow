@@ -19,6 +19,10 @@ IMAGE_IDS = (
     "sha256:ae469dbc8bfcf72c8513ac06b6148bd4dbc7000ba7cd9d4e31f7f1287e7d69ca",
     "sha256:bd839f907fce60ec68236c0742ba5dd82b7a7293e26a38fafd8aaf96a5ab58b1",
 )
+CONFIG_DIGESTS = {
+    IMAGE_IDS[0]: "sha256:e480a4a6a6de19fecfce8ef8abaae057cfd2adb5f7e8435ee637c93c24f6b2f1",
+    IMAGE_IDS[1]: "sha256:29146c5ec13ddb7146d3717d65d120b58b066625aaaa6bd67a29f9dc7f541ad9",
+}
 PIN_ROOT = ROOT / "tests/fixtures/retained_policy_images"
 MAX_BYTES = 2 * 1024**3
 LOCAL_DOCKER = "unix:///var/run/docker.sock"
@@ -177,6 +181,20 @@ def load_archive(path: Path, archive: dict, *, run=subprocess.run) -> None:
         ):
             env.pop(key, None)
         env["DOCKER_HOST"] = LOCAL_DOCKER
+        status = run(
+            ["docker", "--host", LOCAL_DOCKER, "info", "--format", "{{json .DriverStatus}}"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        if status.returncode or ["driver-type", "io.containerd.snapshotter.v1"] not in json.loads(
+            status.stdout
+        ):
+            raise RuntimeError(
+                "Original OCI manifest identities require the containerd image store"
+            )
         # The same open, verified file is streamed to the fixed local daemon.
         result = run(
             ["docker", "--host", LOCAL_DOCKER, "image", "load"],
@@ -197,7 +215,7 @@ def load_archive(path: Path, archive: dict, *, run=subprocess.run) -> None:
                 "image",
                 "inspect",
                 "--format",
-                "{{.Id}}|{{.Os}}|{{.Architecture}}",
+                '{{.Id}}|{{.Os}}|{{.Architecture}}|{{.Descriptor.digest}}|{{index .Descriptor.annotations "config.digest"}}',
                 image,
             ],
             env=env,
@@ -206,7 +224,11 @@ def load_archive(path: Path, archive: dict, *, run=subprocess.run) -> None:
             timeout=30,
             check=False,
         )
-        if result.returncode or result.stdout.strip() != image + "|linux|amd64":
+        if (
+            result.returncode
+            or result.stdout.strip()
+            != image + "|linux|amd64|" + image + "|" + CONFIG_DIGESTS[image]
+        ):
             raise RuntimeError("Loaded retained-image identity or platform mismatch")
 
 
@@ -228,6 +250,7 @@ def main() -> int:
                 "bytes": archive["bytes"],
                 "sha256": archive["sha256"],
                 "image_ids": list(IMAGE_IDS),
+                "config_digests": CONFIG_DIGESTS,
                 "pins": archive["pins"],
                 "audit_report_sha256": archive["review"]["audit_report_sha256"],
                 "loaded": True,

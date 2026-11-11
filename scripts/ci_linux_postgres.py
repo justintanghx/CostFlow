@@ -20,9 +20,10 @@ from scripts import ci_postgres_partition  # noqa: E402
 from tests.owned_test_container import cleanup_recorded_containers  # noqa: E402
 
 PG_ID = "sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809"
-# Separate registry reference from the daemon's image identity, even when the
-# retained local metadata reports the same digest. Remote availability is a
-# preparation requirement and must be verified before claiming hosted readiness.
+# This is a verified public OCI index, retained as .Id by the containerd store.
+# Its linux/amd64 manifest is 68c8f729caca8638396647002948c0ab753fda787cbee9e887f7166169c6b87e;
+# config is 0b42deb40e1694f2595be402b1c3d9f0ab132aef0912f0904d1f3efc94edc9e1 (PG 15.8).
+# Do not substitute the config ID for the original containerd image identity.
 PG_REFERENCE = "postgres@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809"
 LOCAL_DOCKER = "unix:///var/run/docker.sock"
 INSPECT = (

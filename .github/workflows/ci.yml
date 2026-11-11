@@ -112,6 +112,11 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
+      - name: Prepare the original-manifest image store on the empty hosted runner
+        run: >-
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS,GITHUB_REPOSITORY,RUNNER_TEMP
+          "$(command -v python)" -B scripts/prepare_hosted_containerd.py
+          --evidence "$RUNNER_TEMP/costflow-containerd-store.json"
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -132,6 +137,14 @@ jobs:
       - name: Reconcile owned PostgreSQL containers
         if: always()
         run: python -B scripts/ci_linux_postgres.py --cleanup --output "$RUNNER_TEMP/costflow-c-linux"
+      - name: Upload fixture preparation evidence without raw archives
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: costflow-linux-fixture-preparation
+          path: |
+            ${{ runner.temp }}/costflow-containerd-store.json
+            ${{ runner.temp }}/costflow-policy-supply/receipt.json
       - name: Upload PostgreSQL evidence
         if: always()
         uses: actions/upload-artifact@v6

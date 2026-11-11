@@ -75,13 +75,22 @@ def test_hash_verified_before_any_docker_load_and_exact_ids_checked(tmp_path):
         assert "DOCKER_CONTEXT" not in kwargs["env"]
         if "load" in command:
             assert kwargs["stdin"].read() == payload
+        if "info" in command:
+            return subprocess.CompletedProcess(
+                command, 0, '[["driver-type","io.containerd.snapshotter.v1"]]', ""
+            )
         return subprocess.CompletedProcess(
-            command, 0, command[-1] + "|linux|amd64" if "inspect" in command else "", ""
+            command,
+            0,
+            command[-1] + "|linux|amd64|" + command[-1] + "|" + supply.CONFIG_DIGESTS[command[-1]]
+            if "inspect" in command
+            else "",
+            "",
         )
 
     supply.load_archive(path, archive_record(), run=run)
-    assert commands[0][3:] == ["image", "load"]
-    assert [command[-1] for command in commands[1:]] == list(supply.IMAGE_IDS)
+    assert commands[1][3:] == ["image", "load"]
+    assert [command[-1] for command in commands[2:]] == list(supply.IMAGE_IDS)
     commands.clear()
     path.write_bytes(b"x" * len(payload))
     with pytest.raises(RuntimeError, match="hash mismatch"):
@@ -94,10 +103,28 @@ def test_wrong_loaded_image_platform_cannot_pass(tmp_path):
     path.write_bytes(b"synthetic-reviewed-archive")
 
     def run(command, **kwargs):
+        if "info" in command:
+            return subprocess.CompletedProcess(
+                command, 0, '[["driver-type","io.containerd.snapshotter.v1"]]', ""
+            )
         return subprocess.CompletedProcess(command, 0, command[-1] + "|windows|amd64", "")
 
     with pytest.raises(RuntimeError, match="platform mismatch"):
         supply.load_archive(path, archive_record(), run=run)
+
+
+def test_classic_image_store_is_refused_before_load(tmp_path):
+    path = tmp_path / "original.tar"
+    path.write_bytes(b"synthetic-reviewed-archive")
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, '[["Backing Filesystem","extfs"]]', "")
+
+    with pytest.raises(RuntimeError, match="containerd"):
+        supply.load_archive(path, archive_record(), run=run)
+    assert len(calls) == 1 and "info" in calls[0]
 
 
 def test_private_redirect_never_forwards_token(tmp_path, monkeypatch):

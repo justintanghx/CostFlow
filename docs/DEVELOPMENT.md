@@ -3611,8 +3611,19 @@ verifies a specific release asset and byte hash, then loads the same open file
 into the local Docker daemon and checks both original Linux image identities.
 Raw archives and tokens are excluded from CI evidence uploads. The independent
 local audit does not require a release asset and is not performed by the loader.
-The retained main PostgreSQL registry reference must also be confirmed remotely
-before claiming hosted readiness; local inspect metadata alone is insufficient.
+The original policy IDs identify OCI manifests, not image-config blobs. Archive
+review binds each original manifest to its actual config and ordered layer graph,
+then verifies DiffIDs and effective source pins. The loader requires the
+containerd image store and checks both original manifest and config identities.
+Only the fresh GitHub-hosted Linux job may enable that storage feature, before
+any image-loading or test work. The preparation refuses desktop/self-hosted jobs,
+existing containers/volumes/non-default networks, and unusual configuration
+ownership or extended permissions. It preserves other daemon settings, Unix
+permissions, the local socket and token/repository permissions. No local desktop
+daemon is reconfigured. An already enabled store is verified without a restart.
+The retained PostgreSQL index `8b963ea3...` was verified through the public
+registry to Linux/amd64 manifest `68c8f729...` and config `0b42deb4...` (15.8);
+these are distinct identities for the same pinned content.
 These are preparation requirements, not proof that the final Gate or CI passed.
 Ruff gates
 all retained tests plus diagnostics newly introduced by Python files changed
