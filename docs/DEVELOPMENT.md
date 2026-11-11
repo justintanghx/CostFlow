@@ -179,7 +179,11 @@ server endpoint before this client.
 Permission lease renewal and unchanged effective decisions do not reinstall
 the grid. Lease expiry still rejects writes, and identity, scope, version,
 decision changes or failed permission reads invalidate the retained presentation
-signature. That signature is never a write authorization. HTTPS business reads
+signature. That signature is never a write authorization.
+Unchanged permission renewal also retries an installed ledger's guarded
+committed-to-saved transition without rebuilding the grid. Loading, last-known,
+failed, wrong-view and older-ledger displays cannot finish that receipt.
+HTTPS business reads
 reuse one fully configured SSL context per CloudClient owner; requests retain
 separate headers, responses and deadlines. Trust-configuration value changes
 replace the context. Changing certificate-file contents at the same path or
@@ -3560,7 +3564,13 @@ compact aggregate plus process exit are the gating result. Compile, Ruff and
 generated-doc verification remain separate Gate steps. Candidate and release
 invocations require an explicit-DSN PostgreSQL lane with at least one executed
 test and zero failures, errors or skips; only the explicit
-`-AllowMissingPostgres` local-development escape hatch may omit it. Ruff gates
+`-AllowMissingPostgres` local-development escape hatch may omit it. Hosted CI
+partitions reuse the routine C expression, including exclusion of separately
+authorized `performance_experiment` tests. The Windows fixture prepares a
+separate empty `budget_preview_test` database with import migrations 020/023/024.
+Policy-container replay still requires the retained immutable image identities
+and source-pin evidence; a missing image is a configuration failure, not a skip.
+Ruff gates
 all retained tests plus diagnostics newly introduced by Python files changed
 since the preceding release tag. The delta check compares structured Ruff
 results on both source versions, so historical debt stays advisory while a new

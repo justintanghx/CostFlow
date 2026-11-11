@@ -11,6 +11,10 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from scripts.phase7s_pytest_lanes import LANE_PYTEST_ARGS  # noqa: E402
+
 DOCKER_RECOVERY = "tests/test_phase9_database_recovery_postgres.py"
 
 
@@ -27,9 +31,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool) -> int:
             "pytest",
             "--collect-only",
             "-q",
-            "--strict-markers",
-            "-m",
-            "gate_c",
+            *LANE_PYTEST_ARGS["c"],
         ],
         cwd=ROOT,
         capture_output=True,
@@ -73,9 +75,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool) -> int:
             sys.executable,
             "-m",
             "pytest",
-            "--strict-markers",
-            "-m",
-            "gate_c",
+            *LANE_PYTEST_ARGS["c"],
             *selection,
             "--junitxml=" + str(output.resolve() / "junit.xml"),
             "--durations=10",

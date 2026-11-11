@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import json
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from scripts import ci_postgres_partition as partition
 from scripts.ci_postgres_partition import verify
+from scripts.phase7s_pytest_lanes import LANE_PYTEST_ARGS
 
 
 def _receipts(tmp_path):
@@ -56,3 +61,37 @@ def test_incomplete_or_mismatched_ci_partition_cannot_pass(tmp_path, defect):
     _write(values, paths)
     with pytest.raises(AssertionError):
         verify(paths)
+
+
+@pytest.mark.parametrize("platform", ["windows", "linux"])
+def test_ci_collection_and_execution_keep_routine_c_experiment_boundary(tmp_path, monkeypatch, platform):
+    commands = []
+    recovery = partition.DOCKER_RECOVERY + "::test_recovery"
+    desktop = "tests/test_desktop_postgres.py::test_desktop"
+    selected = recovery if platform == "linux" else desktop
+
+    def run(command, **kwargs):
+        commands.append(command)
+        if "--collect-only" in command:
+            return subprocess.CompletedProcess(command, 0, desktop + "\n" + recovery + "\n", "")
+        junit = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("--junitxml=")))
+        module, name = selected.split("::")
+        classname = module[:-3].replace("/", ".")
+        junit.write_text(
+            '<testsuite tests="1" failures="0" errors="0" skipped="0">'
+            f'<testcase classname="{classname}" name="{name}"/></testsuite>', encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(partition.subprocess, "run", run)
+    monkeypatch.setattr(partition, "git", lambda *args: "a" * 40)
+    monkeypatch.setattr(partition, "os", SimpleNamespace(
+        name="nt" if platform == "windows" else "posix",
+        environ={"COSTFLOW_TEST_POSTGRES_DSN": "runtime", "COSTFLOW_TEST_POSTGRES_ADMIN_DSN": "admin",
+                 "COSTFLOW_RUN_V2_BASELINE": "1", "COSTFLOW_RUN_PRESEED_BASELINE": "1"}))
+    assert partition.run_partition(platform, tmp_path / "evidence", collect_only=False) == 0
+    assert len(commands) == 2
+    expected = LANE_PYTEST_ARGS["c"]
+    for command in commands:
+        marker = command.index("-m", command.index("pytest") + 1)
+        assert command[marker + 1] == expected[expected.index("-m") + 1]
+        assert "--strict-markers" in command

@@ -322,6 +322,20 @@ class AuthorityAccessMixin:
             if (self.__dict__.get("_v2_permission_snapshot") is result
                     and self.__dict__.get("_v2_permission_snapshot_state") == "ready"):
                 self._v2_permission_presentation_signature = presentation_signature
+        elif (self.__dict__.get("_v2_cloud_snapshot") is not None
+                and not self.__dict__.get("_v2_cloud_loading_scope")
+                and not self.__dict__.get("_v2_cloud_showing_last_known")
+                and not self.__dict__.get("_v2_cloud_page_unavailable_reason")
+                and not self.__dict__.get("_v2_cloud_publication_error")):
+            # Installation may have reached the ledger terminal while this
+            # lease was refreshing. Retry that guarded receipt transition
+            # without resetting the unchanged grid or waiting for another SSE.
+            ledger_displayed = getattr(self, "_v2_ledger_authority_displayed", None)
+            snapshot = self._v2_cloud_snapshot
+            if (callable(ledger_displayed)
+                    and getattr(getattr(snapshot, "scope", None), "view_key", None)
+                    == getattr(self.__dict__.get("_v2_view_mode"), "value", None)):
+                ledger_displayed(snapshot)
         self._v2_resume_pending_edit_authorization()
         pending = self.__dict__.pop("_v2_pending_import_authorization", None)
         if not isinstance(pending, tuple) or len(pending) != 4:

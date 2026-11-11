@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import psycopg
-from psycopg.conninfo import conninfo_to_dict
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -19,6 +19,30 @@ from scripts.phase9_shadow_gate import (  # noqa: E402
     discover_migrations,
 )
 from tests import test_business_api_postgres_roundtrip as seed  # noqa: E402
+
+
+def prepare_budget_preview(runtime: str, admin: str, budget: str) -> None:
+    """Apply the retained import migrations to CI's separately created database."""
+    runtime_parts, admin_parts, budget_parts = map(conninfo_to_dict, (runtime, admin, budget))
+    expected_runtime = {
+        "host": "127.0.0.1", "port": runtime_parts.get("port"),
+        "user": "costflow_business", "dbname": "costflow_shadow",
+    }
+    if (not runtime_parts.get("port") or runtime_parts != expected_runtime
+            or admin_parts != {**expected_runtime, "user": "postgres"}
+            or budget_parts != {**expected_runtime, "dbname": "budget_preview_test"}
+            or os.environ.get("PGSERVICE")
+            or os.environ.get("PGHOSTADDR", "") not in ("", "127.0.0.1")):
+        raise RuntimeError("CI budget-preview preparation requires the same isolated loopback fixture")
+    with psycopg.connect(make_conninfo(admin, dbname="budget_preview_test")) as connection:
+        if connection.execute("select current_database(),current_user").fetchone() != (
+                "budget_preview_test", "postgres"):
+            raise RuntimeError("CI budget-preview database identity mismatch")
+        if connection.execute("select count(*) from pg_tables where schemaname='public'").fetchone()[0]:
+            raise RuntimeError("CI budget-preview database must be newly empty")
+        sql_root = Path(__file__).resolve().parents[1] / "business_api" / "sql"
+        for name in ("020_secure_file_import_runs.sql", "023_import_lifecycle.sql", "024_import_lifecycle_payload.sql"):
+            connection.execute((sql_root / name).read_text(encoding="utf-8"))
 
 
 def main():
@@ -82,6 +106,8 @@ def main():
                 _apply_migrations(connection, migrations, database="costflow_shadow")
         finally:
             lifecycle.close()
+    if budget := os.environ.get("BUDGET_PREVIEW_PG_DSN"):
+        prepare_budget_preview(runtime, admin, budget)
     print("Empty loopback shadow prepared with retained synthetic DDL and migrations through 060")
 
 

@@ -249,6 +249,67 @@ class PermissionRefreshLifecycleTests(unittest.TestCase):
         self.assertTrue(grid.selectionModel().selectedIndexes())
         self.assertTrue(self.window._v2_permission_decision(ACTION_EDIT_BUSINESS).allowed)
 
+    def test_same_permission_renewal_finishes_installed_ledger_without_repaint(self):
+        self._assert_permission_renewal_finishes_ledger(5)
+
+    def test_expired_permission_renewal_finishes_installed_ledger_without_repaint(self):
+        self._assert_permission_renewal_finishes_ledger(31)
+
+    def _assert_permission_renewal_finishes_ledger(self, elapsed):
+        from costflow.app.controllers.financial_ledger import FinancialLedgerMixin
+
+        w = self.window
+        w._v2_cloud_org_id, w._v2_cloud_account_id, w._v2_cloud_project_id = "local", w.user, "p1"
+        w._v2_view_mode = ViewMode.COST_CODE
+        saved = {"phase": "committed", "published_revision": 1, "published_event_sequence": 20}
+        store = SimpleNamespace(load=lambda **kwargs: dict(saved), save=lambda **kwargs: saved.update(kwargs["draft"]))
+        w._v2_financial_ledger_store = lambda: store
+        for name in ("_v2_financial_ledger_identity", "_v2_save_ledger_draft", "_v2_ledger_authority_displayed"):
+            setattr(w, name, getattr(FinancialLedgerMixin, name).__get__(w, type(w)))
+        repaints = []
+        w._v2_repaint_current_authoritative_view = lambda: (repaints.append(True), True)[1]
+        w._v2_prefetch_business_permissions(("p1",))
+        self.complete(projects=("p1",))
+        repaints.clear()
+        self.clock += elapsed
+        w._v2_prefetch_business_permissions(force=True)
+        generation = w._v2_permission_snapshot_guard.generation
+        snapshot = SimpleNamespace(
+            scope=SimpleNamespace(view_key="cost_code", project_id="p1", org_id="local", account_id=w.user),
+            state="ready", content_hash="verified-grid", revision=4, event_sequence=25,
+            presentation={"metadata": {"component_revisions": {"financial_ledger": 1}}})
+        # This is the real installed-grid terminal hook. A load during renewal
+        # cannot finish yet; only the actual permission callback may resume it.
+        w._v2_cloud_snapshot = snapshot
+        w._v2_ledger_authority_displayed(snapshot)
+        self.assertEqual(saved["phase"], "committed")
+        self.complete(projects=("p1",), generation=generation - 1)
+        self.assertEqual(saved["phase"], "committed", "A stale response cannot finish the ledger")
+        for flag, value in (
+            ("_v2_cloud_showing_last_known", True),
+            ("_v2_cloud_loading_scope", snapshot.scope),
+            ("_v2_cloud_page_unavailable_reason", {"message_key": "unavailable"}),
+            ("_v2_cloud_publication_error", "publication failed"),
+            ("_v2_view_mode", ViewMode.PROJECT_INFO),
+        ):
+            previous = w.__dict__.get(flag)
+            setattr(w, flag, value)
+            self.complete(projects=("p1",), generation=generation)
+            self.assertEqual(saved["phase"], "committed", flag)
+            setattr(w, flag, previous)
+            w._v2_prefetch_business_permissions(force=True)
+            generation = w._v2_permission_snapshot_guard.generation
+        snapshot.presentation["metadata"]["component_revisions"]["financial_ledger"] = 0
+        self.complete(projects=("p1",), generation=generation)
+        self.assertEqual(saved["phase"], "committed", "An older ledger revision cannot finish the receipt")
+        snapshot.presentation["metadata"]["component_revisions"]["financial_ledger"] = 1
+        w._v2_prefetch_business_permissions(force=True)
+        generation = w._v2_permission_snapshot_guard.generation
+        self.complete(projects=("p1",), generation=generation)
+        self.assertEqual(saved["phase"], "saved")
+        self.assertEqual(saved["displayed_content_hash"], "verified-grid")
+        self.assertEqual(repaints, [], "Receipt completion must not rebuild the unchanged grid")
+
     def test_repeated_expired_renewals_preserve_active_editor_and_draft(self):
         grid = Grid()
         self.addCleanup(grid.close)
