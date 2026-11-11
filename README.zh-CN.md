@@ -9,9 +9,9 @@
 整合项目预算、合同、审批及付款数据，支持动态成本追踪、多维度分析与成本核对。
 
 <!-- release:start -->
-**桌面端已发布版本：[2.4.25](https://github.com/justintanghx/CostFlow/tree/v2.4.25) · Windows x64**
+**桌面端已发布版本：[2.4.26](https://github.com/justintanghx/CostFlow/tree/v2.4.26) · Windows x64**
 
-[下载 Windows 安装程序（Full Setup）](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.25.exe) · [源码标签](https://github.com/justintanghx/CostFlow/tree/v2.4.25)
+[下载 Windows 安装程序（Full Setup）](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.26.exe) · [源码标签](https://github.com/justintanghx/CostFlow/tree/v2.4.26)
 
 首次安装请使用上方 Full Setup；已安装用户请使用软件内的更新提示。
 <!-- release:end -->
@@ -73,15 +73,15 @@ CostFlow 将 Lark 和 Ramp 导出的记录整理到共享成本工作台。团�
 ## 已发布版本与后续方向
 
 <!-- highlights:start -->
-**2.4.25 已发布能力**
+**2.4.26 已发布能力**
 
-- 避免项目资料编辑后重复加载完整导航目录。
-- 明确历史待确认提示，并自动恢复临时网关故障后的视图读取。
-- 目录字段缺失时保留已验证飞书姓名头像；需配套服务器更新并重新登录。
-- 历史未知编辑仅保护冲突目标，原请求继续保留核对。
-- 科目视角在同一范围的云端刷新后保留定位。
+- 以飞书作为主登录入口，账号密码登录移至软件信息。
+- 飞书会话不再显示原生修改密码按钮；不改变账号权限。
+- 项目类型与成本经办人修改仅刷新展示，不再重复计算财务事实。
+- 配套API部署后，项目信息与成本汇总采用核验过的小量差分；不满足条件仍安全回退完整响应。
+- 预算预览超时或响应丢失后沿用原请求恢复结果，不重复创建导入或自动确认；保留批次进度与诊断信息。
 
-已发布源码: [`85f76b26c625`](https://github.com/justintanghx/CostFlow/commit/85f76b26c62571ca4dd990fc896939560c5dda02).
+已发布源码: [`36f55ef607eb`](https://github.com/justintanghx/CostFlow/commit/36f55ef607eb120d8b7337203f5581efa480f212).
 <!-- highlights:end -->
 
 **后续方向：** 持续改善审阅清晰度、大数据量响应、整合可靠性及账户体验。3.0 仍在开发，不属于本文列出的已发布能力；具体优先级与发版时间以验证结果为准。

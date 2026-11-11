@@ -9,9 +9,9 @@
 Integrates project budgets, contracts, approvals, and payments to support cost tracking, multidimensional analysis, and reconciliation.
 
 <!-- release:start -->
-**Published desktop release: [2.4.25](https://github.com/justintanghx/CostFlow/tree/v2.4.25) · Windows x64**
+**Published desktop release: [2.4.26](https://github.com/justintanghx/CostFlow/tree/v2.4.26) · Windows x64**
 
-[Download Windows installer (Full Setup)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.25.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.25)
+[Download Windows installer (Full Setup)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.26.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.26)
 
 For a new installation, use Full Setup above. For an existing installation, use the in-app update prompt.
 <!-- release:end -->
@@ -73,15 +73,15 @@ The repository is private, so source and GitHub release pages require repository
 ## Published version and direction
 
 <!-- highlights:start -->
-**Available in 2.4.25**
+**Available in 2.4.26**
 
-- Avoid duplicate project directory reads after profile edits.
-- Clarify historical pending edits and recover from temporary gateway failures.
-- Retain verified OAuth name/avatar when directory fields are omitted; requires matching server and fresh login.
-- Limit unknown edit protection to the affected target; retain original requests for reconciliation.
-- Preserve subject-view position during same-scope verified refresh.
+- Make Lark primary sign-in; move native password login into About.
+- Hide native password changes for Lark sessions without changing account permissions.
+- Refresh project type and cost-owner display without recomputing financial facts.
+- Use verified small grid deltas for Project Info and Cost Summary when the matching API is deployed; keep safe full-response fallback.
+- Recover budget preview results after timeouts or lost replies using the original request, with no duplicate import or automatic confirmation; preserve batch progress and diagnostics.
 
-Published source: [`85f76b26c625`](https://github.com/justintanghx/CostFlow/commit/85f76b26c62571ca4dd990fc896939560c5dda02).
+Published source: [`36f55ef607eb`](https://github.com/justintanghx/CostFlow/commit/36f55ef607eb120d8b7337203f5581efa480f212).
 <!-- highlights:end -->
 
 **Planned work:** continue improving review clarity, large-data responsiveness, integration reliability, and account experience. Version 3.0 work is in development; it is not included in the published capabilities described here. Priorities and release timing remain subject to verification.
