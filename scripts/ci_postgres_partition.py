@@ -16,6 +16,14 @@ sys.path.insert(0, str(ROOT))
 from scripts.phase7s_pytest_lanes import LANE_PYTEST_ARGS  # noqa: E402
 
 DOCKER_RECOVERY = "tests/test_phase9_database_recovery_postgres.py"
+DOCKER_POLICY = "tests/test_projection_replay_postgres.py"
+LINUX_MODULES = (DOCKER_RECOVERY, DOCKER_POLICY)
+
+
+def select_nodes(universe: list[str], platform: str) -> list[str]:
+    linux = {node for node in universe if node.split("::", 1)[0] in LINUX_MODULES}
+    assert linux and len(linux) < len(universe), "C partition is empty or incomplete"
+    return sorted(linux if platform == "linux" else set(universe) - linux)
 
 
 def git(*args: str) -> str:
@@ -49,9 +57,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool) -> int:
             if line.startswith("tests/") and "::" in line
         }
     )
-    recovery = {node for node in universe if node.split("::", 1)[0] == DOCKER_RECOVERY}
-    assert recovery and len(recovery) < len(universe), "C partition is empty or incomplete"
-    selected = sorted(recovery if platform == "linux" else set(universe) - recovery)
+    selected = select_nodes(universe, platform)
     receipt = {
         "source_commit": git("rev-parse", "HEAD"),
         "source_tree": git("rev-parse", "HEAD^{tree}"),
@@ -69,7 +75,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool) -> int:
     assert os.environ.get("COSTFLOW_TEST_POSTGRES_DSN")
     assert os.environ.get("COSTFLOW_TEST_POSTGRES_ADMIN_DSN")
     # The complementary selection is checked again across both CI artifacts.
-    selection = [DOCKER_RECOVERY] if platform == "linux" else ["--ignore=" + DOCKER_RECOVERY]
+    selection = list(LINUX_MODULES) if platform == "linux" else ["--ignore=" + module for module in LINUX_MODULES]
     result = subprocess.run(
         [
             sys.executable,

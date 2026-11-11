@@ -90,8 +90,22 @@ def test_ci_collection_and_execution_keep_routine_c_experiment_boundary(tmp_path
                  "COSTFLOW_RUN_V2_BASELINE": "1", "COSTFLOW_RUN_PRESEED_BASELINE": "1"}))
     assert partition.run_partition(platform, tmp_path / "evidence", collect_only=False) == 0
     assert len(commands) == 2
+    for module in partition.LINUX_MODULES:
+        assert (module if platform == "linux" else "--ignore=" + module) in commands[1]
     expected = LANE_PYTEST_ARGS["c"]
     for command in commands:
         marker = command.index("-m", command.index("pytest") + 1)
         assert command[marker + 1] == expected[expected.index("-m") + 1]
         assert "--strict-markers" in command
+
+
+def test_linux_modules_include_policy_replay_without_losing_windows_nodes():
+    policy = "tests/test_projection_replay_postgres.py"
+    universe = [partition.DOCKER_RECOVERY + "::test_recovery", policy + "::test_policy[False]",
+                policy + "::test_policy[True]", "tests/test_desktop_postgres.py::test_desktop"]
+    linux = partition.select_nodes(universe, "linux")
+    windows = partition.select_nodes(universe, "windows")
+    assert linux == sorted(universe[:3])
+    assert windows == universe[3:]
+    assert set(linux).isdisjoint(windows)
+    assert set(linux) | set(windows) == set(universe)

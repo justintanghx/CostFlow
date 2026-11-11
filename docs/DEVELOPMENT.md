@@ -3590,8 +3590,30 @@ test and zero failures, errors or skips; only the explicit
 partitions reuse the routine C expression, including exclusion of separately
 authorized `performance_experiment` tests. The Windows fixture prepares a
 separate empty `budget_preview_test` database with import migrations 020/023/024.
+Linux owns both the recovery and projection-replay modules; Windows executes
+its exact complement. Both receipts bind the same routine C universe and source
+tree, require each selected node exactly once and reject every skip. Linux creates
+an independent default-bridge PostgreSQL container with an exact CID/name,
+loopback-only ephemeral port, an unprivileged role and the retained synthetic
+schema. Main-container cleanup stops and retains it; only registered test sidecars
+are removed after complete identity checks. A failed sidecar cleanup cannot
+prevent the main-container stop attempt.
+
 Policy-container replay still requires the retained immutable image identities
 and source-pin evidence; a missing image is a configuration failure, not a skip.
+The hosted supply contract is `config/ci_retained_policy_images.json`; an unset
+archive deliberately blocks the Linux job before any download or Docker load.
+It may be filled only after all historical image layers and configuration have
+been reviewed, the exact original archive size/hash and source pins are verified,
+and sharing with the private repository's existing readers and Actions is
+approved. The loader uses the existing job token without expanding permissions,
+verifies a specific release asset and byte hash, then loads the same open file
+into the local Docker daemon and checks both original Linux image identities.
+Raw archives and tokens are excluded from CI evidence uploads. The independent
+local audit does not require a release asset and is not performed by the loader.
+The retained main PostgreSQL registry reference must also be confirmed remotely
+before claiming hosted readiness; local inspect metadata alone is insufficient.
+These are preparation requirements, not proof that the final Gate or CI passed.
 Ruff gates
 all retained tests plus diagnostics newly introduced by Python files changed
 since the preceding release tag. The delta check compares structured Ruff

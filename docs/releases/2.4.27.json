@@ -38,7 +38,12 @@
     "tests/test_qt_authority_lifecycle.py",
     "tests/test_search_dialog_bounded_scan.py",
     "tests/test_ci_budget_preview_prepare.py",
-    "tests/test_ci_postgres_partition.py"
+    "tests/test_ci_postgres_partition.py",
+    "config/ci_retained_policy_images.json",
+    "scripts/ci_retained_policy_images.py",
+    "scripts/ci_linux_postgres.py",
+    "tests/test_ci_retained_policy_images.py",
+    "tests/test_ci_linux_postgres.py"
   ],
   "review_sha256": {
     "README.md": "512a65287691a00e555115838ec35b0e2e7e6f1b12fcd3277e80161c08d4a06c",
