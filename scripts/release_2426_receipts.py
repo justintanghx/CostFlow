@@ -7,9 +7,11 @@ Hashes authenticate bytes, not who created them. Never use test fixtures here.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import re
+import shlex
 import stat
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
@@ -38,6 +40,8 @@ MODULES = {"image_only_controller.py", "single_lock_release.py", "release_io.py"
 API, WORKER, GATEWAY = "costflow-business-api", "costflow-projection-job-executor", "supabase-kong"
 UTC = timezone.utc  # noqa: UP017 - retain Python 3.10 runtime compatibility
 MAX_AGE = timedelta(minutes=10)
+ENVELOPE_SHA256 = "f5e618d0b2a146281bca7d8a0fbf1bad305e6d229386f8a679a46e10ac7b1ca9"
+SSH_PREFIX = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', 'costflow-prod']
 
 
 def require(value, message):
@@ -70,6 +74,165 @@ def interval(record):
     start, end = timestamp(record["started_at"]), timestamp(record["finished_at"])
     require(start <= end, "Reversed time interval")
     return start, end
+
+
+def successful_local(record, *, now=None, recent=False):
+    """Local UTC is only compared with other actual local UTC samples."""
+    start, end = interval(record)
+    require(type(record['exit_code']) is int and record['exit_code'] == 0
+            and record['outcome'] == 'completed' and record['transport_status'] == 'success'
+            and record['readback_required'] is False and record['timeout'] is False
+            and record['stream_errors'] == [], 'Process incomplete; unknown/readback required')
+    if now is not None:
+        require(end <= now and (not recent or now - end <= MAX_AGE), 'Local execution/readback stale')
+    for key in ('stdout', 'stderr'):
+        bound(record[key], parse=False)
+    return start, end
+
+
+def clock_interval(start, end):
+    """Validate ordered server clock samples, never estimate a host clock offset."""
+    for sample in (start, end):
+        require(type(sample['monotonic_before_ns']) is int
+                and type(sample['monotonic_after_ns']) is int
+                and 0 <= sample['monotonic_before_ns'] <= sample['monotonic_after_ns'],
+                'Invalid server monotonic clock sample')
+    a, b = timestamp(start['utc']), timestamp(end['utc'])
+    require(a <= b and start['monotonic_after_ns'] <= end['monotonic_before_ns'],
+            'Reversed server clock')
+    # datetime ISO timestamps have microsecond precision. This is its exact
+    # quantization bound, not an allowed clock skew or a host offset tolerance.
+    elapsed = (b - a) // timedelta(microseconds=1) * 1000
+    lower = end['monotonic_before_ns'] - start['monotonic_after_ns']
+    upper = end['monotonic_after_ns'] - start['monotonic_before_ns']
+    require(lower - 1000 <= elapsed <= upper + 1000, 'Inconsistent server UTC/monotonic clocks')
+    return a, b
+
+
+def readback_context(value, *, plan, plan_digest, review_digest, target_root, now):
+    """Validate an actual current original-SSH fetch, including its raw stdout.
+
+    A read-only observer rehearsal passes review_digest=None. This API does not
+    approve a deployment and cannot substitute for prepare_receipts().
+    """
+    record, desc = bound(value)
+    require(record['schema'] == 'costflow.server_evidence_readback_execution.v1'
+            and record['scope'] == 'production' and record['synthetic'] is False
+            and record['producer'] == 'actual_process_supervisor', 'Not an actual server readback')
+    successful_local(record, now=now, recent=True)
+    require(record['transport_argv'] == SSH_PREFIX + ['sudo -n python3 -I -B -'],
+            'Readback must use original SSH identity')
+    script, script_desc = bound(record['script'], parse=False)
+    require(record['bytes_written_to_pipe'] == len(script)
+            and record['script_sha256'] == script_desc['sha256'], 'Readback script binding mismatch')
+    payload, stdout = bound(record['stdout'])
+    require(payload['schema'] == 'costflow.server_evidence_readback.v1'
+            and payload['target_root'] == target_root
+            and payload['plan_sha256'] == plan_digest
+            and payload['review_sha256'] == review_digest
+            and payload['daemon_id'] == plan['io']['daemon_id'], 'Readback target/plan mismatch')
+    require(payload['captured_at'] == payload['captured_clock']['utc']
+            and isinstance(payload['boot_id'], str) and bool(payload['boot_id']),
+            'Missing current server clock')
+    files = {}
+    for entry in payload['files'].values():
+        path = entry['path']
+        require(path not in files and isinstance(path, str) and path.startswith('/')
+                and '\\' not in path and all(p not in ('', '.', '..') for p in path.split('/')[1:]),
+                'Duplicate/noncanonical readback path')
+        raw = base64.b64decode(entry['base64'], validate=True)
+        require(type(entry['bytes']) is int and entry['bytes'] == len(raw)
+                and entry['sha256'] == hashlib.sha256(raw).hexdigest(), 'Readback raw bytes mismatch')
+        files[path] = raw
+    require(files, 'Empty current server readback')
+    return {'payload': payload, 'files': files, 'execution': record, 'descriptor': desc, 'stdout': stdout}
+
+
+def readback_file(context, local, remote):
+    raw, desc = bound(local, parse=False)
+    require(context['files'].get(remote) == raw, 'Evidence absent/drifted in current server readback')
+    return desc
+
+
+def server_envelope(value, *, role, phase, plan, plan_digest, review_digest,
+                    target_root, envelope_digest, readback):
+    started, sd = bound(value['started'])
+    final, fd = bound(value['final'])
+    require(started['schema'] == 'costflow.server_process_started.v1'
+            and final['schema'] == 'costflow.server_process_final.v1', 'Missing server process envelope')
+    for name in ('scope', 'role', 'phase', 'target_root', 'daemon_id', 'plan_sha256',
+                 'review_sha256', 'source', 'operational_commit', 'producer_sha256',
+                 'argv', 'started_clock', 'child_pid', 'boot_id', 'output_dir', 'timeout_seconds'):
+        require(started[name] == final[name], 'Server envelope identity drift')
+    require(final['scope'] == 'production' and final['role'] == role and final['phase'] == phase
+            and final['target_root'] == target_root and final['daemon_id'] == plan['io']['daemon_id']
+            and final['plan_sha256'] == plan_digest and final['review_sha256'] == review_digest
+            and final['source'] == SOURCE and final['operational_commit'] == OPERATIONAL
+            and final['producer_sha256'] == envelope_digest
+            and final['boot_id'] == readback['payload']['boot_id'], 'Server process target/source mismatch')
+    require(type(final['child_pid']) is int and final['child_pid'] > 0
+            and final['started_sha256'] == sd['sha256'], 'Server process started binding mismatch')
+    require(type(final['timeout_seconds']) in (int, float) and 0 < final['timeout_seconds'] <= 5400,
+            'Invalid server process timeout')
+    root = PurePosixPath(target_root)
+    output = PurePosixPath(final['output_dir'])
+    require(str(output) == final['output_dir'] and '..' not in output.parts
+            and output.is_relative_to(root / 'process-envelopes') and output != root / 'process-envelopes',
+            'Unapproved server envelope output')
+    readback_file(readback, sd, str(output / 'started.json'))
+    readback_file(readback, fd, str(output / 'final.json'))
+    argv = final['argv']
+    if role == 'controller':
+        expected = ['python3', '-B', target_root + '/scripts/image_only_controller.py',
+                    '--plan', target_root + '/plan.json', '--plan-sha256', plan_digest,
+                    '--rehearsal', target_root + '/review.json', '--rehearsal-sha256', review_digest, '--apply']
+    else:
+        require(role == 'observer' and phase in {'before_deploy', 'after_deploy', 'after_canary'},
+                'Unknown server process role')
+        output = PurePosixPath(argv[-1])
+        require(str(output) == argv[-1] and output.parent == root / 'observations'
+                and output.suffix == '.json', 'Unapproved observer output')
+        expected = ['python3', '-I', '-B', target_root + '/scripts/release_2426_observe.py',
+                    '--plan', target_root + '/plan.json', '--plan-sha256', plan_digest,
+                    '--phase', phase, '--output', str(output)]
+    require(argv == expected, 'Server command differs from exact reviewed entry')
+    require(type(final['exit_code']) is int and final['exit_code'] == 0
+            and final['outcome'] == 'completed' and final['readback_required'] is False,
+            'Server process failed/incomplete; unknown/readback required')
+    a, b = clock_interval(final['started_clock'], final['finished_clock'])
+    clock_interval(final['finished_clock'], readback['payload']['captured_clock'])
+    return final, {'started': sd, 'final': fd}, (a, b)
+
+
+def envelope_transport(argv, envelope):
+    require(argv[:7] == SSH_PREFIX and len(argv) == 8, 'Wrong original SSH transport')
+    command = shlex.split(argv[7])
+    root = envelope['target_root']
+    require(command[:5] == ['sudo', '-n', 'python3', '-B', root + '/scripts/release_2426_envelope.py']
+            and len(command[5:]) % 2 == 0, 'Wrong server envelope command')
+    flags = command[5::2]
+    require(len(flags) == len(set(flags)), 'Duplicate server envelope argument')
+    actual = dict(zip(flags, command[6::2], strict=True))
+    expected = {'--role': envelope['role'], '--root': root, '--plan-sha256': envelope['plan_sha256'],
+                '--output-dir': envelope['output_dir'], '--timeout': str(float(envelope['timeout_seconds'])),
+                '--expected-helper-sha256': envelope['producer_sha256']}
+    if envelope['review_sha256'] is not None:
+        expected['--review-sha256'] = envelope['review_sha256']
+    if envelope['role'] == 'observer':
+        expected.update({'--phase': envelope['phase'], '--observation-output': envelope['argv'][-1]})
+    require(actual == expected, 'Server envelope transport arguments drifted')
+
+
+def observer_transport(value, envelope, *, now):
+    record, desc = bound(value)
+    require(record['schema'] == 'costflow.observer_execution.v1'
+            and record['producer'] == 'actual_process_supervisor' and record['synthetic'] is False
+            and record['scope'] == 'production' and record['argv'] == envelope['argv'],
+            'Observer transport identity mismatch')
+    envelope_transport(record['transport_argv'], envelope)
+    require(record['server_envelope_output'] == envelope['output_dir']
+            and record['envelope_sha256'] == envelope['producer_sha256'], 'Observer SSH binding mismatch')
+    return successful_local(record, now=now), desc
 
 
 def signed_identity(path):
@@ -212,6 +375,16 @@ def prepare_receipts(inputs, *, now=None):
     plan, review, pd, rd = review_bundle(inputs)
     _, observer = bound(inputs["observer_code"], parse=False)
     require(observer["sha256"] == OBSERVER_SHA256, "Unreviewed observer code")
+    _, helper = bound(inputs['envelope_code'], parse=False)
+    require(helper['sha256'] == ENVELOPE_SHA256, 'Unreviewed server envelope code')
+    root = review['target_local_input_root'].rstrip('/')
+    readback = readback_context(inputs['current_readback'], plan=plan, plan_digest=pd['sha256'],
+                               review_digest=rd['sha256'], target_root=root, now=now)
+    server, server_desc, (server_start, server_end) = server_envelope(
+        inputs['server_envelopes']['controller'], role='controller', phase=None, plan=plan,
+        plan_digest=pd['sha256'], review_digest=rd['sha256'], target_root=root,
+        envelope_digest=helper['sha256'], readback=readback)
+    server_now = timestamp(readback['payload']['captured_at'])
     execution, ed = bound(inputs["execution"])
     require(execution["schema"] == "costflow.production_controller_execution.v1"
             and execution["scope"] == "production"
@@ -225,16 +398,16 @@ def prepare_receipts(inputs, *, now=None):
             and execution["operational_commit"] == OPERATIONAL
             and execution["daemon_id"] == plan["io"]["daemon_id"], "Execution binding mismatch")
     argv = execution["argv"]
-    root = review["target_local_input_root"].rstrip("/")
     require(argv == ["python3", "-B", root + "/scripts/image_only_controller.py",
                      "--plan", root + "/plan.json", "--plan-sha256", pd["sha256"],
                      "--rehearsal", root + "/review.json", "--rehearsal-sha256", rd["sha256"],
                      "--apply"], "Execution command differs from exact reviewed entry")
-    started, finished = interval(execution)
-    require(started <= finished <= now and now - finished <= MAX_AGE
-            and finished <= timestamp(plan["transaction_deadline"]), "Execution time stale/outside window")
-    for key in ("stdout", "stderr"):
-        bound(execution[key], parse=False)
+    started, finished = successful_local(execution, now=now, recent=True)
+    envelope_transport(execution['transport_argv'], server)
+    require(execution['envelope_helper'] == helper and execution['envelope_output_dir'] == server['output_dir'],
+            'Execution server envelope binding mismatch')
+    require(server_end <= timestamp(plan['transaction_deadline'])
+            and server_now - server_end <= MAX_AGE, 'Server execution stale/outside window')
     state, sd = bound(inputs["state"])
     require(state["status"] == "deployed" and state["source"] == SOURCE
             and state["candidate"] == CANDIDATE and state["recovery"] == RECOVERY
@@ -242,20 +415,37 @@ def prepare_receipts(inputs, *, now=None):
     require(state["current"] == plan["protected_inventory"]["service_images"][API],
             "Original image mismatch")
     require(type(state["time"]) in (int, float), "Missing terminal timestamp")
-    require(started <= datetime.fromtimestamp(state["time"], UTC) <= finished,
+    readback_file(readback, sd, plan['receipt_directory'].rstrip('/') + '/state.json')
+    require(server_start <= datetime.fromtimestamp(state["time"], UTC) <= server_end,
             "Terminal state outside actual execution")
     before, bd = observation(inputs["before"], phase="before_deploy", plan=plan,
-                             plan_digest=pd["sha256"], observer_digest=observer["sha256"], now=now, materialization=inputs["probe_materialization"])
+                             plan_digest=pd["sha256"], observer_digest=observer["sha256"], now=server_now, materialization=inputs["probe_materialization"])
     after, ad = observation(inputs["after"], phase="after_deploy", plan=plan,
-                            plan_digest=pd["sha256"], observer_digest=observer["sha256"], now=now, materialization=inputs["probe_materialization"])
-    require(started - MAX_AGE <= timestamp(before["finished_at"]) <= started
-            and finished <= timestamp(after["started_at"]), "Before/after execution order invalid")
+                            plan_digest=pd["sha256"], observer_digest=observer["sha256"], now=server_now, materialization=inputs["probe_materialization"])
+    envelope_evidence = {'controller': server_desc}
+    transport_evidence, transports = {}, {}
+    for phase, obj, desc in [('before_deploy', before, bd), ('after_deploy', after, ad)]:
+        env, env_desc, (a, b) = server_envelope(inputs['server_envelopes'][phase], role='observer',
+            phase=phase, plan=plan, plan_digest=pd['sha256'], review_digest=rd['sha256'],
+            target_root=root, envelope_digest=helper['sha256'], readback=readback)
+        require(a <= timestamp(obj['started_at']) <= timestamp(obj['finished_at']) <= b,
+                'Observation outside server process envelope')
+        readback_file(readback, desc, env['argv'][-1])
+        transports[phase], transport_evidence[phase] = observer_transport(inputs['observer_executions'][phase], env, now=now)
+        envelope_evidence[phase] = env_desc
+    require(server_start - MAX_AGE <= timestamp(before["finished_at"]) <= server_start
+            and server_end <= timestamp(after["started_at"]), "Before/after execution order invalid")
+    require(transports['before_deploy'][1] <= started <= finished <= transports['after_deploy'][0]
+            and transports['after_deploy'][1] <= interval(readback['execution'])[0],
+            'Local observer/controller/readback causality invalid')
     require(before["services"][GATEWAY]["id"] == after["services"][GATEWAY]["id"],
             "Gateway replaced")
     require(all(before["services"][n]["id"] != after["services"][n]["id"] for n in (API, WORKER)),
             "Managed service replacement not observed")
     evidence = {"execution": ed, "state": sd, "before": bd, "after": ad,
                 "plan": pd, "review": rd, "observer_code": observer,
+                "envelope_code": helper, "server_envelopes": envelope_evidence,
+                "observer_executions": transport_evidence, "current_readback": readback['descriptor'],
                 "roles": descriptor(inputs["roles"]["path"]),
                 "roles_review": descriptor(inputs["roles_review"]["path"])}
     common = {"release_version": "2.4.26", "binding": binding, "asset_set_sha256": aset,
@@ -294,11 +484,35 @@ def prepare_floor(inputs, *, now=None):
     _, observer = bound(inputs["observer_code"], parse=False)
     require(observer["sha256"] == OBSERVER_SHA256, "Unreviewed observer code")
     require(observer == deployment["evidence"]["observer_code"], "Floor observer differs from deployment")
+    _, helper = bound(inputs['envelope_code'], parse=False)
+    require(helper['sha256'] == ENVELOPE_SHA256 and helper == deployment['evidence']['envelope_code'],
+            'Unreviewed/different server envelope code')
+    root = review['target_local_input_root'].rstrip('/')
+    readback = readback_context(inputs['current_readback'], plan=plan, plan_digest=pd['sha256'],
+                               review_digest=rd['sha256'], target_root=root, now=now)
     after, ad = observation(inputs["after_canary"], phase="after_canary", plan=plan,
-                            plan_digest=pd["sha256"], observer_digest=observer["sha256"], now=now, materialization=inputs["probe_materialization"])
+                            plan_digest=pd["sha256"], observer_digest=observer["sha256"],
+                            now=timestamp(readback['payload']['captured_at']), materialization=inputs["probe_materialization"])
+    env, env_desc, (a, b) = server_envelope(inputs['server_envelopes']['after_canary'], role='observer',
+        phase='after_canary', plan=plan, plan_digest=pd['sha256'], review_digest=rd['sha256'],
+        target_root=root, envelope_digest=helper['sha256'], readback=readback)
+    require(a <= timestamp(after['started_at']) <= timestamp(after['finished_at']) <= b,
+            'Observation outside server process envelope')
+    readback_file(readback, ad, env['argv'][-1])
+    after_times, after_transport = observer_transport(inputs['observer_executions']['after_canary'], env, now=now)
+    prior_env, _ = bound(deployment['evidence']['server_envelopes']['after_deploy']['final'])
+    require(prior_env['boot_id'] == env['boot_id'], 'Server boot changed since deployment')
+    clock_interval(prior_env['finished_clock'], env['started_clock'])
+    prior_times, prior_transport = observer_transport(deployment['evidence']['observer_executions']['after_deploy'], prior_env, now=now)
+    canary_execution, cd = bound(inputs['canary_execution'])
+    require(canary_execution['schema'] == 'costflow.local_canary_execution.v1'
+            and canary_execution['producer'] == 'actual_process_supervisor'
+            and canary_execution['synthetic'] is False and canary_execution['canary'] == descriptor(cp),
+            'Canary local execution binding mismatch; observation predates canary')
+    canary_start, canary_end = successful_local(canary_execution, now=now)
     prior, _ = bound(deployment["evidence"]["after"])
-    require(timestamp(prior["finished_at"]) <= timestamp(canary["verified_at"])
-            <= timestamp(after["started_at"]),
+    require(prior_times[1] <= canary_start <= timestamp(canary['verified_at']) <= canary_end <= after_times[0]
+            and after_times[1] <= interval(readback['execution'])[0],
             "Floor observation predates canary")
     require(all(after["services"][n]["id"] == prior["services"][n]["id"] for n in (API, WORKER, GATEWAY)),
             "Service replaced since deployment")
@@ -310,7 +524,10 @@ def prepare_floor(inputs, *, now=None):
             "verified_after_canary": True, "verified_at": after["captured_at"],
             "feed_sha256": prepared["feed"]["sha256"], "deployment_evidence": prepared["evidence"]["deploy"],
             "post_promotion_canary": descriptor(cp), "server_image": CANDIDATE,
-            "observation": ad, "observer_code": observer}
+            "observation": ad, "observer_code": observer, "envelope_code": helper,
+            "server_envelope": env_desc, "current_readback": readback['descriptor'],
+            "observer_execution": after_transport, "prior_observer_execution": prior_transport,
+            "canary_execution": cd}
 
 
 def write_new(path, payload):

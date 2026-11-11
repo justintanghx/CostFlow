@@ -114,13 +114,13 @@ def test_module_identity_rejected(real_inputs, tmp_path):
         supervise(*save(), tmp_path / 'missing', tmp_path / 'missing', tmp_path / 'run', 5400)
 
 
-def test_deadline_budget_rejected(real_inputs, tmp_path):
+def test_local_deadline_not_compared_to_server(real_inputs, tmp_path):
     from datetime import datetime, timedelta, timezone
 
     from scripts.release_2426_supervise import supervise
     plan, review, save = real_inputs
     plan['transaction_deadline'] = (datetime.now(timezone.utc) + timedelta(seconds=100)).isoformat()  # noqa: UP017 - Python 3.10 compatibility
-    with pytest.raises(ValueError, match='Timeout exceeds'):
+    with pytest.raises(ValueError, match='Archive must be a regular file'):
         supervise(*save(), tmp_path / 'missing', tmp_path / 'missing', tmp_path / 'run', 5400)
 
 

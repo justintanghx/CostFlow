@@ -134,18 +134,19 @@ def supervise(plan_path, plan_sha, review_path, review_sha, recovery, candidate,
                    ('candidate_image', 'recovery_image', 'recovery_source'))):
         raise ValueError('Unreviewed production inputs')
     deadline = datetime.fromisoformat(plan['transaction_deadline'].replace('Z', '+00:00'))
-    if deadline.tzinfo is None or deadline <= datetime.now(timezone.utc):  # noqa: UP017 - Python 3.10 compatibility
-        raise ValueError('Expired transaction deadline')
-    if not 0 < timeout <= 5400 or timeout > (deadline - datetime.now(timezone.utc)).total_seconds():  # noqa: UP017 - Python 3.10 compatibility
-        raise ValueError('Timeout exceeds remaining transaction window')
+    if deadline.tzinfo is None or not 0 < timeout <= 5400:
+        raise ValueError('Invalid deadline or timeout')
     root = review['target_local_input_root'].rstrip('/')
     if not root.startswith('/') or '..' in root.split('/'):
         raise ValueError('Invalid target root')
     argv = ['python3', '-B', root + '/scripts/image_only_controller.py',
             '--plan', root + '/plan.json', '--plan-sha256', plan_sha,
             '--rehearsal', root + '/review.json', '--rehearsal-sha256', review_sha, '--apply']
+    envelope = descriptor(Path(__file__).with_name('release_2426_envelope.py'))
+    remote_output = root + '/process-envelopes/' + output.name
+    helper_argv = ['python3', '-B', root + '/scripts/release_2426_envelope.py', '--role', 'controller', '--root', root, '--plan-sha256', plan_sha, '--review-sha256', review_sha, '--output-dir', remote_output, '--timeout', str(float(timeout)), '--expected-helper-sha256', envelope['sha256']]
     transport = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', 'costflow-prod',
-                 shlex.join(['sudo', '-n', *argv])]
+                 shlex.join(['sudo', '-n', *helper_argv])]
     with ExitStack() as stack:
         handles = []
         archives = {}
@@ -162,9 +163,6 @@ def supervise(plan_path, plan_sha, review_path, review_sha, recovery, candidate,
                 raise ValueError('Archive identity/size/source mismatch')
             handles.append((handle, size))
             archives[role] = {'path': str(path.resolve()), 'sha256': sha, 'bytes': size}
-        # Recheck the launch boundary after potentially lengthy archive hashing.
-        if timeout > (deadline - datetime.now(timezone.utc)).total_seconds():  # noqa: UP017 - Python 3.10 compatibility
-            raise ValueError('Timeout exceeds remaining transaction window')
         if descriptor(Path(__file__))['sha256'] != supervisor_sha:
             raise ValueError('Supervisor changed before launch')
         result = run_process(transport, handles, output, timeout)
@@ -181,7 +179,7 @@ def supervise(plan_path, plan_sha, review_path, review_sha, recovery, candidate,
                       transport_argv=transport, plan_sha256=plan_sha, review_sha256=review_sha,
                       operational_commit=OPERATIONAL, operational_modules=review['operational_modules'],
                       daemon_id=plan['io']['daemon_id'], archives=archives,
-                      supervisor_sha256=supervisor_sha)
+                      supervisor_sha256=supervisor_sha, envelope_helper=envelope, envelope_output_dir=remote_output)
         try:
             if descriptor(Path(__file__))['sha256'] != supervisor_sha:
                 result.update(outcome='uncertain', readback_required=True, supervisor_changed=True)
