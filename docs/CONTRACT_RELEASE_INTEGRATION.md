@@ -1,0 +1,183 @@
+# Contract release integration preparation
+
+This is local preparation, not a frozen release candidate or deployment receipt.
+The base is b74dc299dcf5b2a151f0ca54ccd70ac8385e78ea. Contract source is frozen
+ece86f8060d818184f80dfb79c59bff59385e28a; comparison base is
+36f55ef607eb120d8b7337203f5581efa480f212. Neither source worktree is edited.
+
+## Implemented preparation boundary
+
+The exact 091 and 092 SQL bytes are retained with pinned canonical checksums.
+`business_api/source_contract_schema.py` supplies read-only schema probes,
+immutable-trigger body verification, complete ledger comparison, and a shared
+async readiness probe. `phase9_business_api_deploy._source_contract_preparation`
+binds those checks and exact migration identity without a version argument.
+Its result always says `ready=false` and `release_authorized=false`. No CLI,
+migration executor, scheduler switch or production-ready route is added.
+
+The existing shadow default remains 013–086 plus 090. The preparation function
+rejects expansion of that admitted baseline list rather than inheriting 093.
+An additional 093 file in the source directory is filtered by the existing
+shadow catalog and is neither selected nor executed by this preparation. Baseline
+ledger comparison requires every expected entry, no unknown/duplicate entry,
+and exact filename/checksum. A production ledger that differs, including a
+historically compatible checksum, must be reconciled against actual accepted
+evidence before qualification; it must not be rewritten to satisfy this check.
+
+091 persists allocation evidence. 092 persists the guarded replacement journal.
+Both are additive; rollback preparation retains their schema and requires the
+actual recovery image to be tested against it. Synthetic readbacks cannot mark
+rollback qualified. No destructive down migration is generated.
+
+## Actual single release entry
+
+Desktop release identity is distinct from the legacy server migration-chain
+identity. The old server `_migration_contracts` whitelist (including 2.4.6)
+must not be extended merely by putting a desktop version in it.
+
+The operated `image_only_controller` calls `single_lock_release.locked_release`.
+Its production plan explicitly requires `migration_free=true`; its transaction
+drains, replaces, verifies and recovers images, and does not call the legacy
+migration executor. The new preparation cannot enter that controller. A later
+reviewed extension must add the fixed contract migration operation under the
+same owner, preserve prewrite/review/source/image bindings, define pre/post
+migration failure recovery, and bind all changed operational modules. Do not
+turn `migration_free` off without that implementation and real qualification.
+
+The signed-build manifest currently infers database migration identity from the
+highest SQL filename. The fixed preparation identity is explicitly 092, never
+093. Production manifest and `/ready` wiring remain pending until the contract
+product closure and controller operation are integrated. The shared readiness
+probe is tested synthetically, not yet called by the running API. No release
+version has been selected, and existing product version metadata is unchanged.
+
+## Hunk selection rules
+
+All ranges below refer to old-side line numbers in the common 36f baseline.
+They identify candidate hunks, not permission to copy whole mixed files.
+
+- `app.py`: select recovery route at 3480 and Proposal route within the 3483
+  hunk. Preserve the original-form handler if retaining ordinary verification.
+  Exclude scheduler flag expansion at 1376 and runtime installation at 3681;
+  exclude Payment capture-file special cases at 3501 and 3537. Keep b74's
+  compact receipt at 52/2420.
+- `models.py`: source response fields at 400 support ordinary original-form
+  continuation; keep b74's compact request at 154.
+- `cloud_authority.py`: contract import at 36 and pending display/explicit edit
+  hunks at 7914/7933/8181; retain all b74 projection/repaint hunks.
+- `main_window.py`: contract matching/pending hunks at 3144–3220; retain b74
+  Qt-deleted-wrapper shutdown protection at 776–786.
+- `business_api_client.py`: Proposal resolver at 188; retain owner TLS cache.
+- `grid.py`: pending choice/import hunks at 31/1302/1899/1944; retain b74
+  outline/hidden-row optimization at 2725/3479–3489.
+- `i18n_strings.py`: new contract/original-form strings at 4378; retain search
+  cancellation text at 4754.
+- `prepare_ci_postgres.py`: consider 091 seed tracking at 72 only together
+  with the matching seed changes; retain b74 budget fixture and isolation checks.
+- `file_imports`, `secure_file_imports`, `postgres_repository`, `source_refresh`
+  and `original_form_refresh` are mixed and require function-level integration.
+  Preserve session-bound ordinary imports and evidence refresh. Remove only the
+  new scheduled capability branches, not their ordinary transaction guards.
+  In particular, `import_source` currently imports `scheduled_receipt_authority`
+  and later `queue_original_form_followup`; dropping scheduler modules alone
+  would leave runtime import dependencies.
+
+There is no overlapping edited line range in the eight shared non-document
+files above. This is not proof that an actual merge or semantic integration
+passes. Generated DEVELOPMENT section 8 and SYMBOLS overlap and must be generated
+once after final costflow code shape, not copied from either candidate.
+
+## Required product closure, not yet transplanted
+
+1. SFH mapper and contract_source_records/allocation/dedup, manual_migration,
+   override_state, cost_shares, matching/index/display.
+2. Native file import, source_contract_import/rebuild/recovery/router; complete
+   official capture revalidation, permission/session/fence and journal atomicity.
+3. Persisted FLOW and financial projection, source-bound allocations,
+   canonical_cost_facts, authority/vendor/compute jobs, project publication and
+   transport, read models and scoped input revisions.
+4. Manual allocation invalidation, financial edits, history/undo and dispatcher;
+   pending original IDs must not remain effective cost-eligible IDs.
+5. Existing UI pending warnings, explicit clears/same-ID reselection and
+   Proposal resolution worker/session boundary; retain b74 shutdown/TLS/cache/
+   compact receipt/OCC-SSE behavior.
+6. Original-form evidence core and ordinary refresh/continuation: Payment
+   supplier approval, Speed currency proof, input status/summary, source detail
+   mapping, evidence retention, whitelist/projector and packaging. These are
+   real contract dependencies and must not be confused with nightly activation.
+
+Exclude the extra Payment capture-file import interface, scheduler 093 and new
+nightly capabilities, and local archive lifecycle/external-sort tools. Do not
+alter the frozen legacy transformer. The archive capture/verify and business
+terminal results may be reused only with documented unchanged inputs and
+relevant branches; no repeated 626-job rehearsal is implied by this preparation.
+
+## Remaining qualification
+
+Synthetic tests validate fail-closed preparation, not PostgreSQL parser/catalog
+equivalence, live privileges, image compatibility, migration execution or API
+startup. These require the separately authorized focused real environment after
+the final integrated code exists. Run no full gate until that final shape is
+ready; all source/image/evidence bindings must refer to that new candidate.
+
+The isolated PG15.8 fixture subsequently exercised the fixed 091/092 schema.
+Its original run retains 11 passed/one CRLF comparison failure, not a rewritten
+green report. After canonical CRLF handling was fixed, a separately authorized
+same-instance continuation recorded 13 explicitly attributed passing checks and
+full per-case readbacks against helper SHA-256
+`0e1052a37ab050e6ed951ec4252c6c947bff04c857b66b9e697f43677dbefcfa`.
+It did not reapply migrations or recreate the database, and ended stopped.
+The later exact one-user-trigger inventory check is a separate static tightening:
+the 13-check result must not be represented as real-PG coverage of that addition.
+None of these fixture results qualifies the business candidate or recovery image.
+
+The journal's direct safety closure also rejects rewrite rules, additional user
+triggers, table/column grants outside its actual owner and runtime role, and
+runtime grant options or privileges beyond SELECT/INSERT/UPDATE. Owner identity
+comes from the catalog, not a guessed role name. The runtime RLS check evaluates
+`row_security_active` as the actual `costflow_business` current role. The shared
+probe never switches roles; the isolated test explicitly uses SET LOCAL ROLE
+and records both current_user and session_user. Maintenance-role readbacks must
+not be presented as runtime RLS evidence.
+
+Migration 014 revokes defaults for anon/authenticated for its current creator,
+not every creator or role. Fixed 092 revokes PUBLIC and runtime DELETE but does
+not revoke arbitrary existing/default grants. The archive schema profile
+explicitly makes no owner/ACL assertion. Therefore these source facts cannot
+prove that production defaults produce the expected journal ACL. Any extra
+grant discovered there blocks qualification for review; this preparation never
+revokes it or changes pinned 092 to manufacture a passing result.
+
+Existing archived schema text (SHA-256
+`3f20786de76eb74e6b0e771c21a88b250b8365c6d94a4aa0cbb949c2ca135e5e`)
+records postgres/public default TABLE ALL grants to anon, authenticated and
+service_role, and supabase_admin/public defaults to postgres and service_role.
+If the actual creation identity and current defaults match that historical
+state, unchanged 092 retains these grants and the strict journal ACL guard
+rejects them. This is conditional historical evidence, not a current production
+exposure finding. Current session identity, creator/default ACL and inherited
+membership must be read back before selecting a migration remedy. Changing 092
+or adding a permission migration requires separate review and new identities.
+
+The first unified journal-closure fixture batch failed at its initial positive
+readback: aclexplode rejected an empty zero-dimensional aclitem array introduced
+by the new column-ACL probe. No negative cases ran. The same owned container was
+stopped and retained; the failure evidence remains unchanged. The narrow repair
+passes absent/empty column ACLs as NULL to aclexplode while still evaluating all
+table grants and nonempty column grants. Its real-PG qualification is separate
+from the earlier 13 attributed checks.
+
+After independent static review, the same stopped fixture ran one corrected
+batch with helper SHA-256
+`85d45913e3ba06ca646354f259a87538651ef97645ed4d56672c43f5447919db`
+and PostgreSQL test SHA-256
+`a087d8dd653d3de62feef3ad610d1f1d30fbceb97a86e9f3b5ab0ab09315fba0`.
+All ten test groups passed: NULL/empty/normal ACL inputs and runtime/maintenance
+identity, six direct journal-closure cases, and three earlier cases whose
+expected failed predicates changed (RLS, DELETE and PUBLIC). The batch lasted
+4.08 seconds and did not reapply migrations or rerun the other earlier cases.
+Each negative case was rolled back. A final positive readback passed. Independent
+inspection confirmed the original container exited successfully, without OOM,
+at 2026-11-11T20:32:22.777237363Z and remains retained. Extra trigger/rule tests
+prove catalog rejection, not execution of an exploit. Historical defaults and
+real recovery compatibility remain unqualified.

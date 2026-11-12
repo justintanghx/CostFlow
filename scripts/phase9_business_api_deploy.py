@@ -2795,6 +2795,54 @@ alter database postgres allow_connections {'true' if source['datallowconn'] else
 """ + _database_recovery_capture_sql()
 
 
+def _source_contract_preparation() -> dict[str, Any]:
+    """Version-independent preparation only, never an executable deploy plan.
+
+    Keep the release whitelist and existing migration executor unchanged until
+    the exact release identity is reviewed. In particular, this is not a new
+    candidate_migration_profile accepted by the CLI.
+    """
+    from phase9_shadow_gate import discover_migrations
+
+    from business_api.source_contract_schema import (
+        PROFILE,
+        migration_contracts,
+        schema_readback_sql,
+    )
+
+    baseline = discover_migrations(ROOT)
+    expected = tuple(f"{n:03d}" for n in range(13, 87)) + ("090",)
+    if tuple(item.version for item in baseline) != expected:
+        raise ValueError("source contract preparation requires the reviewed 090 baseline")
+    contracts = migration_contracts(ROOT)
+    return {
+        "schema": "costflow.source_contract_release_preparation.v1",
+        "profile": PROFILE,
+        "ready": False,
+        "release_authorized": False,
+        "release_version": None,
+        "reason": "contract_profile_production_wiring_and_real_qualification_pending",
+        "server_migration_profile": PROFILE,
+        "desktop_release_version": None,
+        "baseline": [dict(version=item.version, filename=item.filename,
+                          ledger_sha256=item.sha256) for item in baseline],
+        "migrations": [{key: item[key] for key in
+                        ("version", "filename", "raw_sha256", "ledger_sha256")}
+                       for item in contracts],
+        "database_migration": {"version": contracts[-1]["version"],
+                               "filename": contracts[-1]["filename"]},
+        "schema_readback_sql": schema_readback_sql(),
+        "ledger_readback_sql": (
+            "select migration_version,filename,sha256 from public.phase9_shadow_migrations "
+            "order by migration_version"
+        ),
+        "rollback": {"strategy": "retain_additive_schema_and_verify_recovery_image",
+                     "destructive_down_migration": False,
+                     "qualified": False},
+        "scheduler_093": {"included": False, "activation_authorized": False},
+    }
+
+
 def _migration_contracts(
     release_version: str = "2.2.2", *, candidate_migration_profile: str | None = None,
 ) -> tuple[dict[str, str], ...]:
