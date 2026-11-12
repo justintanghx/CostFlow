@@ -43,6 +43,10 @@ def _schema_scoped_sql(path: str, schema: str) -> str:
 def _fixture_projection_migrations(migrations, migration_ceiling):
     """Keep the output-schema ceiling and include its input counter exactly once."""
     migrations = tuple(migrations)
+    if migration_ceiling not in {*(f"{n:03d}" for n in range(55, 87)), "090", "091", "092"}:
+        raise ValueError("fixture migration ceiling is not approved")
+    if any(m.version >= "093" for m in migrations):
+        raise ValueError("fixture catalog contains unapproved migration")
     required_projection = {"019", "025", "026", "027", "028"}
     selected = [migration for migration in migrations
                 if migration.version <= migration_ceiling
@@ -64,6 +68,27 @@ def _fixture_projection_migrations(migrations, migration_ceiling):
                                   sha256=hashlib.sha256(sql.encode("utf-8")).hexdigest(), sql=sql)]
         if recovery[0] not in selected:
             selected.append(recovery[0])
+    # 091 remains an input dependency of the current test code. The dedicated
+    # 092 lane adds the journal as well, without changing discover_migrations.
+    from business_api.source_contract_schema import migration_contracts
+    from scripts.phase9_shadow_gate import Migration
+
+    contracts = migration_contracts(Path(__file__).resolve().parents[1])
+    for item in contracts[:2 if migration_ceiling == "092" else 1]:
+        version = item["version"]
+        present = [m for m in migrations if m.version == version]
+        if len(present) > 1:
+            raise ValueError(f"fixture requires exactly one source migration {version}")
+        if present:
+            candidate = present[0]
+            if (candidate.filename != item["filename"] or candidate.sha256 != item["ledger_sha256"]
+                    or candidate.sql != item["sql"]):
+                raise ValueError("fixture source migration identity differs")
+        else:
+            candidate = Migration(version=version, filename=item["filename"],
+                                  sha256=item["ledger_sha256"], sql=item["sql"])
+        if candidate not in selected:
+            selected.append(candidate)
     return tuple(sorted(selected, key=lambda migration: migration.version))
 
 
@@ -433,7 +458,7 @@ def postgres_dsn(request):
     production_occ = migration_ceiling in {"production_occ", "060_production_occ", "086_production_occ"}
     if production_occ:
         migration_ceiling = "077" if migration_ceiling == "production_occ" else migration_ceiling.split("_", 1)[0]
-    assert migration_ceiling in {"055", "056", "057", "058", "059", "060", "061", "062", "063", "064", "065", "066", "067", "068", "069", "070", "071", "072", "073", "074", "075", "076", "077", "078", "079", "080", "081", "082", "083", "084", "085", "086"}
+    assert migration_ceiling in {"055", "056", "057", "058", "059", "060", "061", "062", "063", "064", "065", "066", "067", "068", "069", "070", "071", "072", "073", "074", "075", "076", "077", "078", "079", "080", "081", "082", "083", "084", "085", "086", "091", "092"}
     base_dsn = os.environ.get(_RUNTIME_DSN_ENV)
     if not base_dsn:
         pytest.skip(f"{_RUNTIME_DSN_ENV} is required for real PostgreSQL acceptance")
@@ -460,6 +485,11 @@ def postgres_dsn(request):
         admin.execute("set lock_timeout = '2s'")
         admin.execute("set statement_timeout = '15s'")
         admin.execute("set application_name = 'costflow-lane-a-tests'")
+        if migration_ceiling == "092":
+            roles = {r[0] for r in admin.execute("select rolname from pg_roles where rolname=any(%s)",
+                     (["anon", "authenticated", "service_role"],))}
+            if roles != {"anon", "authenticated", "service_role"}:
+                raise RuntimeError("092 fixture requires existing baseline roles")
         if not precreated_schema:
             admin.execute(f'create schema "{schema}"')
         admin_schema_dsn = conninfo.make_conninfo(admin_dsn, options=f"-c search_path={schema}")
@@ -505,6 +535,7 @@ def postgres_dsn(request):
                     adu_exterior_wall_area numeric, adu_roof_area numeric, show_in_cost_summary text,
                     created_at timestamptz, updated_at timestamptz, revision integer not null default 0,
                     is_deleted integer not null default 0, deleted_at timestamptz,
+                    raw_json text, content_hash text,
                     primary key(org_id, project_id)
                 );
                 create table cloud_worker_master(
@@ -623,6 +654,7 @@ def postgres_dsn(request):
                     org_id text not null, row_id text not null, contract_ids_json text,
                     created_at text, updated_at text, revision integer not null default 1,
                     is_deleted integer not null default 0, deleted_at text, raw_json text,
+                    content_hash text,
                     primary key(org_id,row_id)
                 );
                 create table cell_state(
@@ -661,6 +693,9 @@ def postgres_dsn(request):
                     assert match is not None, f"missing retained schema definition: {table}"
                     conn.execute(match.group().replace("public.", f'"{schema}".'))
             conn.execute(
+                _schema_scoped_sql("business_api/sql/008_phase9_import_compat_columns.sql", schema)
+            )
+            conn.execute(
                 _schema_scoped_sql("business_api/sql/009_phase9_business_role_rls.sql", schema)
             )
             conn.execute(
@@ -681,6 +716,12 @@ def postgres_dsn(request):
                 # otherwise a public policy can suppress the required RLS rule.
                 scoped_sql = scoped_sql.replace("schemaname='public'", f"schemaname='{schema}'")
                 conn.execute(scoped_sql)
+            # The retained sync schema has this nullable recovery/readback field.
+            # Migration 008 predates creation of split_rows in isolated fixtures.
+            conn.execute("alter table split_rows add column if not exists content_hash text")
+            if migration_ceiling == "092":
+                conn.execute((Path(__file__).parent / "fixtures" /
+                              "source_contract_rebuild_production_inputs.sql").read_text(encoding="utf-8"))
             assert conn.execute("select exists(select 1 from pg_policies where schemaname=%s "
                                 "and tablename='business_contract_attribution_rows' "
                                 "and policyname='costflow_business_contract_attribution')", (schema,)).fetchone()[0]
@@ -696,9 +737,15 @@ def postgres_dsn(request):
                         conn.execute(sql.SQL("create or replace trigger cf_reject_stale_write before update on {} "
                                              "for each row execute function cf_reject_stale_write()").format(sql.Identifier(table)))
         admin.execute(f'grant usage on schema "{schema}" to costflow_business')
-        admin.execute(
-            f'grant select, insert, update on all tables in schema "{schema}" to costflow_business'
-        )
+        if migration_ceiling == "092":
+            from psycopg import sql
+            tables = admin.execute("select tablename from pg_tables where schemaname=%s "
+                                   "and tablename<>'business_source_contract_rebuilds'", (schema,))
+            for (table,) in tables.fetchall():
+                admin.execute(sql.SQL("grant select, insert, update on {}.{} to costflow_business")
+                              .format(sql.Identifier(schema), sql.Identifier(table)))
+        else:
+            admin.execute(f'grant select, insert, update on all tables in schema "{schema}" to costflow_business')
         if migration_ceiling >= "056":
             admin.execute(f'revoke insert, update, delete on "{schema}".business_retired_worker_master from costflow_business')
             for table in ("business_supplier_retirement", "business_supplier_retirement_links", "business_retained_flow_recognition"):
@@ -735,6 +782,21 @@ def postgres_dsn(request):
         with Connection.connect(dsn) as runtime:
             if runtime.execute("select current_user").fetchone()[0] != "costflow_business":
                 raise RuntimeError("runtime PostgreSQL binding must use costflow_business")
+            if migration_ceiling == "092":
+                from psycopg.rows import dict_row
+
+                from business_api.source_contract_schema import (
+                    schema_readback_sql,
+                    validate_schema_readback,
+                )
+                with runtime.cursor(row_factory=dict_row) as cur:
+                    cur.execute(schema_readback_sql().replace("public.", f'"{schema}".'))
+                    checks = cur.fetchone()
+                    cur.execute("select prosrc from pg_proc where oid=to_regprocedure(%s)",
+                                (f'"{schema}".protect_source_contract_recovery()',))
+                    body = cur.fetchone()
+                    validate_schema_readback(checks, trigger_body=body["prosrc"],
+                                             root=Path(__file__).resolve().parents[1])
         yield dsn
     finally:
         # Test-only handoff option for an isolated synthetic database. Keep the

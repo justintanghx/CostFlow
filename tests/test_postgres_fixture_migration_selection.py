@@ -10,7 +10,13 @@ from tests.test_business_api_postgres_roundtrip import _fixture_projection_migra
 
 
 def _migrations(*versions):
-    return tuple(SimpleNamespace(version=version, sql=f"migration {version}") for version in versions)
+    from business_api.source_contract_schema import migration_contracts
+    from scripts.phase9_shadow_gate import Migration
+    fixed = {item["version"]: Migration(version=item["version"], filename=item["filename"],
+             sha256=item["ledger_sha256"], sql=item["sql"])
+             for item in migration_contracts(Path(__file__).resolve().parents[1])}
+    return tuple(fixed.get(version) or SimpleNamespace(version=version, sql=f"migration {version}")
+                 for version in versions)
 
 
 @pytest.mark.parametrize(("ceiling", "expected"), [
@@ -44,7 +50,7 @@ def test_restricted_catalog_loads_actual_input_migration_once(ceiling):
     root = Path(__file__).resolve().parents[1]
     current_catalog = discover_migrations(root)
     assert tuple(migration.version for migration in current_catalog) == (
-        *(f"{number:03d}" for number in range(13, 87)), "090", "091", "092", "093")
+        *(f"{number:03d}" for number in range(13, 87)), "090")
     # Keep exercising the archived 013-086 fallback and the now-explicit 090.
     catalog = tuple(migration for migration in current_catalog if migration.version <= "086")
     selected = _fixture_projection_migrations(catalog, ceiling)
@@ -74,3 +80,39 @@ def test_fixture_requires_dependency_table_before_input_counter():
 def test_fixture_rejects_duplicate_source_evidence_migration():
     with pytest.raises(ValueError, match="exactly one.*091"):
         _fixture_projection_migrations(_migrations("057", "090", "091", "091"), "091")
+
+
+def test_dedicated_092_lane_adds_exact_fixed_pair_without_catalog_expansion():
+    from business_api.source_contract_schema import MIGRATIONS
+    from scripts.phase9_shadow_gate import discover_migrations
+    catalog = discover_migrations(Path(__file__).resolve().parents[1])
+    assert len(catalog) == 75
+    result = _fixture_projection_migrations(catalog, "092")
+    for version, filename, checksum in MIGRATIONS:
+        matches = [m for m in result if m.version == version]
+        assert len(matches) == 1
+        assert (matches[0].filename, matches[0].sha256) == (filename, checksum)
+    assert len(discover_migrations(Path(__file__).resolve().parents[1])) == 75
+
+
+@pytest.mark.parametrize("ceiling", ["093", "094", "999", "092_extra"])
+def test_fixture_rejects_unapproved_ceiling(ceiling):
+    with pytest.raises(ValueError, match="ceiling"):
+        _fixture_projection_migrations(_migrations("057", "090"), ceiling)
+
+
+def test_fixture_rejects_future_catalog_even_with_old_ceiling():
+    with pytest.raises(ValueError, match="unapproved migration"):
+        _fixture_projection_migrations(_migrations("057", "090", "093"), "092")
+
+
+def test_fixture_rejects_modified_fixed_journal_sql():
+    from dataclasses import replace
+    journal = _migrations("092")[0]
+    with pytest.raises(ValueError, match="identity differs"):
+        _fixture_projection_migrations((*_migrations("057", "090"), replace(journal, sql=journal.sql+'-- drift')), "092")
+
+
+def test_fixture_rejects_duplicate_journal():
+    with pytest.raises(ValueError, match="exactly one.*092"):
+        _fixture_projection_migrations(_migrations("057", "090", "092", "092"), "092")
