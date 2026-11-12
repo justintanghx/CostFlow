@@ -21,6 +21,7 @@ class ContractLinkCandidate:
     contract_id: str
     name: str
     url: str
+    requires_resolution: bool = False
 
 
 def link_dispatch_message_key(error_code: str) -> str:
@@ -161,10 +162,27 @@ def contract_link_candidates(
             continue
         contract_id = str(_row_value(row, "id") or _row_value(row, "contract_id") or "").strip()
         url = normalize_authoritative_url(_row_value(row, url_field))
-        if not url or (contract_id and contract_id in seen_ids) or url in seen_urls:
+        if url_field in {"source_record_url", "preview_url"}:
+            from costflow.services.contract_source_links import (
+                contract_source_record_url,
+                is_source_record_page,
+                validated_source_record_url,
+            )
+            raw = _row_value(row, "raw_json")
+            source_url = (contract_source_record_url(raw, contract_id) if raw else
+                          validated_source_record_url(_row_value(row, "source_record_url"), contract_id))
+            if url_field == "source_record_url":
+                url = source_url
+            elif not url or is_source_record_page(url):
+                url = source_url
+        # Default navigation never attempts media resolution. Source pages are
+        # explicit browser navigation and are not temporary attachment links.
+        resolve = False
+        if (not url and not resolve) or (contract_id and contract_id in seen_ids) or (url and url in seen_urls):
             continue
         if contract_id:
             seen_ids.add(contract_id)
         seen_urls.add(url)
-        candidates.append(ContractLinkCandidate(contract_id=contract_id, name=name, url=url))
+        candidates.append(ContractLinkCandidate(contract_id=contract_id, name=name, url=url,
+                                                requires_resolution=resolve))
     return candidates

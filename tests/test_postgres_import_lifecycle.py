@@ -19,7 +19,7 @@ from business_api.import_lifecycle import (
 )
 from business_api.models import UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
-from business_api.secure_file_imports import SecureImportService
+from business_api.secure_file_imports import SecureImportService, _parsed_fingerprint
 from business_api.sessions import PostgresSessionChecker
 
 
@@ -788,7 +788,10 @@ def test_concurrent_live_confirm_invokes_domain_apply_only_once() -> None:
             preview_token="preview-token",
             preview_report={"rows": 1},
             preview_metadata={
-                "parsed_fingerprint": "ea130915bbc952c1fe85abda05698e74eacfa233e619a7e51ef318b17138cd2b",
+                "parsed_fingerprint": _parsed_fingerprint(ParsedImportFile(
+                    import_type="project_master", entity_type="project_master",
+                    rows=[{"project_id": "project-1"}],
+                )),
                 "request": {
                     "import_type": "project_master",
                     "filename": "projects.xlsx",

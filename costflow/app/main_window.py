@@ -3143,6 +3143,15 @@ class MainWindow(
 
         from costflow.views import presenter as _presenter  # noqa: F401 (上层已设上下文)
 
+        def refresh_pending_warnings():
+            from costflow.db import ContractRowOverrideDAO
+            from costflow.services.contract_override_state import contract_restore_warning_flags
+
+            pending = ContractRowOverrideDAO(self._costflow_db).pending_restores("local")
+            for row in (getattr(split_engine, "all_rows", {}) or {}).values():
+                row.warning_flags = list(contract_restore_warning_flags(
+                    row.warning_flags or [], {"contract_rebuild": pending.get(row.row_id)}))
+
         _cache_on = _os.environ.get("COSTFLOW_CONTRACT_MATCH_CACHE", "1") != "0"
         _fp = None
         if _cache_on and split_engine is not None and self._costflow_db is not None:
@@ -3150,6 +3159,7 @@ class MainWindow(
                 _fp = self._v2_contract_match_fingerprint(split_engine)
                 _cached = getattr(self, "_v2_contract_match_cache", None)
                 if _cached is not None and _cached[0] == _fp:
+                    refresh_pending_warnings()
                     return _cached[1]
             except Exception:
                 _fp = None
@@ -3195,6 +3205,8 @@ class MainWindow(
                     if rec is not None
                     else ""
                 )
+                if "source_currency_unsupported_or_ambiguous" in (getattr(sr, "warning_flags", None) or []):
+                    continue
                 leaves.append(
                     LeafKey(
                         row_id=sr.row_id,
@@ -3207,6 +3219,10 @@ class MainWindow(
                         vendor=vendor,
                         amount=float(getattr(sr, "split_amount", 0.0) or 0.0),
                         detail=detail,
+                        project_id=str(getattr(sr, "recognized_project_id", "") or ""),
+                        vendor_id=str(derived.get("recognized_vendor_id") or "") if derived.get("recognized_vendor_state") == "user" else str((sr.contract_allocation or {}).get("supplier_key") or (derived.get("recognized_vendor_id") if derived.get("recognized_vendor_state") == "confirmed" else "") or ""),
+                        vendor_is_manual=derived.get("recognized_vendor_state") == "user",
+                        contract_allocation=dict(sr.contract_allocation),
                     )
                 )
             # owner 2026-06-21: 合同金额/归属合同也走去重(同一合同两种项目名拼写不再翻倍; 顺带消除
@@ -3217,8 +3233,10 @@ class MainWindow(
             contracts = load_ledger_contracts(self._costflow_db, "local", _canon_project)
             _t_ledger = _t_mod.perf_counter()
             overrides = ContractRowOverrideDAO(self._costflow_db).all_overrides("local")
+            refresh_pending_warnings()
             _t_ov = _t_mod.perf_counter()
-            result = match_contracts(leaves, contracts, overrides)
+            result = match_contracts(leaves, contracts, overrides,
+                cost_code_dictionary=frozenset(self._costflow_cost_codes.by_code))
             _t_match = _t_mod.perf_counter()
             # Wave7 instrument A: 把 25s/次 的合同匹配拆 4 段写 perf.log, 下次卡顿一回放即知瓶颈在
             # 收叶子 / 读台账 / 读 override / 匹配本体哪段。0 行为变化, 仅缓存失效真算时记一行。

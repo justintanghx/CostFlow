@@ -484,23 +484,28 @@ def test_financial_identity_ignores_unrelated_project_catalog_revision() -> None
         attach_financial_contract(payload, after, scope_key="P-1", project_ids=("P-1",))
 
 
-def test_cost_code_projection_publishes_revision_bound_postgres_contract_links() -> None:
+def test_cost_code_projection_publishes_revision_bound_postgres_contract_links(monkeypatch, qapp) -> None:
     from business_api.project_analysis_outputs import (
         SCHEMA_VERSION,
         read_contract_links,
     )
+    from costflow.services.contract_source_links import contract_source_record_url
+    from tests.test_contract_source_links import evidence
 
+    cid, raw = evidence()
+    source_url = contract_source_record_url(raw, cid)
     calls = []
     expected = {
-        "contract_id": "contract-1", "contract_name": "Main contract",
+        "contract_id": cid, "contract_name": "A",
         "preview_url": "https://api.costflowx.com/contracts/1/preview",
         "download_url": "https://api.costflowx.com/contracts/1/download", "revision": 9,
+        "source_record_url": source_url, "has_source_proposals": False,
     }
 
     def source_runner(sql, params):
         calls.append((sql, params))
         assert "from cloud_contract_ledger" in sql
-        return [expected]
+        return [{**expected, "raw_json": raw}]
 
     # Publication reads the contract once and persists its revision-bound extra.
     published_links = read_contract_links(source_runner, org_id="org-1", project_ids=("project-1",))
@@ -534,10 +539,53 @@ def test_cost_code_projection_publishes_revision_bound_postgres_contract_links()
     assert links["revision"] == published_links["revision"] and len(links["revision"]) == 24
     assert len(payload["canonical_hash"]) == 64
 
+    # Use the real publication envelope at the actual desktop consumer boundary.
+    from types import SimpleNamespace
+
+    from tests.test_contract_link_opening import _Grid, _Window
+
+    window = _Window()
+    window._v2_cloud_authority_active = lambda: True
+    window._v2_cloud_snapshot = SimpleNamespace(
+        presentation=snapshot["presentation"], projection_revision=snapshot["projection_revision"])
+    window._v2_resolve_source_proposals = lambda *a: pytest.fail("media resolver must not run")
+    opened, errors = [], []
+    monkeypatch.setattr("costflow.services.link_opening.dispatch_authoritative_links",
+                        lambda urls: opened.extend(urls) or SimpleNamespace(ok=True))
+    monkeypatch.setattr("PyQt6.QtWidgets.QMessageBox.information", lambda *a: errors.append(a))
+    assert window._v2_open_contract_links(_Grid(), "cc-1", "subject_contract_names", "preview_url")
+    assert opened == [expected["preview_url"]]
+    assert window._v2_open_contract_links(_Grid(), "cc-1", "subject_contract_names", "source_record_url")
+    assert opened[-1] == source_url
+    # Republish a source-only contract, rather than manufacturing a list snapshot.
+    expected["preview_url"] = ""
+    facts["contract_links"] = read_contract_links(source_runner, org_id="org-1", project_ids=("project-1",))
+    digest = project_facts_content_hash(facts)
+    refreshed = normalize_runtime_snapshot("cost_code", provider.analysis_projection(
+        view_key="cost_code", project_ids=("project-1",)))
+    window._v2_cloud_snapshot = SimpleNamespace(
+        presentation=refreshed["presentation"], projection_revision=refreshed["projection_revision"])
+    for _ in range(2):
+        assert window._v2_open_contract_links(_Grid(), "cc-1", "subject_contract_names", "preview_url")
+    assert opened[-2:] == [source_url, source_url] and not errors
+    window._v2_cloud_snapshot.projection_revision = "stale"
+    before = list(opened)
+    assert not window._v2_open_contract_links(_Grid(), "cc-1", "subject_contract_names", "preview_url")
+    assert opened == before and errors
+    window._v2_cloud_snapshot.projection_revision = refreshed["projection_revision"]
+    envelope = window._v2_cloud_snapshot.presentation["metadata"]["contract_links"]
+    for key, invalid in (("schema_version", "unknown"), ("revision", ""), ("items", {})):
+        original = envelope[key]
+        envelope[key] = invalid
+        assert not window._v2_open_contract_links(_Grid(), "cc-1", "subject_contract_names", "preview_url")
+        assert opened == before
+        envelope[key] = original
+    calls_before_failure = len(calls)
+
     terminal_blocked = True
     with pytest.raises(ReadModelUnavailable, match="failed or cancelled"):
         provider.analysis_projection(view_key="cost_code", project_ids=("project-1",))
-    assert len(calls) == 2, "terminal failure must be checked even after a successful read"
+    assert len(calls) == calls_before_failure + 1, "terminal failure must be checked even after a successful read"
 
 
 def test_cost_code_pagination_rejects_contract_link_revision_drift() -> None:

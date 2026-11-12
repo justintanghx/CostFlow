@@ -12,8 +12,8 @@ The exact 091 and 092 SQL bytes are retained with pinned canonical checksums.
 immutable-trigger body verification, complete ledger comparison, and a shared
 async readiness probe. `phase9_business_api_deploy._source_contract_preparation`
 binds those checks and exact migration identity without a version argument.
-Its result always says `ready=false` and `release_authorized=false`. No CLI,
-migration executor, scheduler switch or production-ready route is added.
+Its result always says `ready=false` and `release_authorized=false`. The subsequent isolated executor and candidate readiness wiring are described below;
+production admission and scheduler activation remain unavailable.
 
 The existing shadow default remains 013–086 plus 090. The preparation function
 rejects expansion of that admitted baseline list rather than inheriting 093.
@@ -44,12 +44,12 @@ same owner, preserve prewrite/review/source/image bindings, define pre/post
 migration failure recovery, and bind all changed operational modules. Do not
 turn `migration_free` off without that implementation and real qualification.
 
-The signed-build manifest currently infers database migration identity from the
-highest SQL filename. The fixed preparation identity is explicitly 092, never
-093. Production manifest and `/ready` wiring remain pending until the contract
-product closure and controller operation are integrated. The shared readiness
-probe is tested synthetically, not yet called by the running API. No release
-version has been selected, and existing product version metadata is unchanged.
+The signed-build manifest now binds fixed 091/092 identities and a separate
+contract server profile. Candidate production /ready calls the contract guard
+on the existing runtime cursor. Actual ASGI positive/negative routing and the
+isolated runtime schema were verified separately. This does not qualify a
+production deployment: controller migration admission and recovery compatibility
+remain outstanding. Product version metadata has not been assigned a new release.
 
 ## Hunk selection rules
 
@@ -87,7 +87,7 @@ files above. This is not proof that an actual merge or semantic integration
 passes. Generated DEVELOPMENT section 8 and SYMBOLS overlap and must be generated
 once after final costflow code shape, not copied from either candidate.
 
-## Required product closure, not yet transplanted
+## Transplanted ordinary product closure, reviewed locally
 
 1. SFH mapper and contract_source_records/allocation/dedup, manual_migration,
    override_state, cost_shares, matching/index/display.

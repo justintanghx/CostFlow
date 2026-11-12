@@ -85,11 +85,119 @@ _STREET_SUFFIX_MAP = {
     "pkwy": "pkwy",
 }
 _STREET_SUFFIX_VALUES = frozenset(_STREET_SUFFIX_MAP.values())
+_DESCRIPTION_ADDRESS_LABEL_RE = re.compile(
+    r"\d+[a-z]? (?:[^\W\d_]+|\d+(?:st|nd|rd|th))(?: (?:[^\W\d_]+|\d+(?:st|nd|rd|th))){0,7}"
+)
 _ADDRESS_DOOR_RE = re.compile(
     r"(?<!\w)(\d+[a-z]?)\s+(?:(?:[^\W\d_]+|\d+(?:st|nd|rd|th))\.?\s+){1,8}(?:"
     + "|".join(sorted(_STREET_SUFFIX_MAP, key=len, reverse=True)) + r")\b"
 )
 _DOOR_RE = re.compile(r"^(\d+[a-z]?)\b", re.IGNORECASE)
+
+
+def is_project_placeholder(value: str) -> bool:
+    """A multi-project heading is not a fuzzy alias for a directory entry."""
+    return _name_key(value) in {"multiple projects", "multiple project"}
+
+
+def project_label_address(value, resolver):
+    """Recognize a source's address || annotation without discarding a project.
+
+    Neither an empty positional cell nor a second address/name is annotation.
+    Raw source and detail labels remain unchanged for evidence/display.
+    """
+    parts = re.split(r"\s+\|\|\s+", value)
+    if len(parts) != 2 or not all(part.strip() for part in parts):
+        return value
+    if resolver.resolve_token(value).method in {"alias", "user_ignore"}:
+        return value
+    address, annotation = parts
+    mentions = explicit_description_addresses(address)
+    resolved = resolver.resolve_token(address)
+    other = resolver.resolve_token(annotation)
+    if (len(mentions) != 1 or re.search(r"\d|[|]", annotation) or is_project_placeholder(annotation)
+            or resolved.state not in {"confirmed", "suggested"}
+            or not resolved.project_id or resolved.method == "fuzzy"
+            or other.state != "unmatched"):
+        return value
+    return address
+
+
+def project_label_positions(value, resolver, count=None):
+    ordinary = list(value) if isinstance(value, (list, tuple)) else str(value or "").split("|")
+    if not isinstance(value, str) or (count is not None and len(ordinary) in (0, 1, count)):
+        # Exact positional alignment wins, including an empty middle item.
+        return ordinary
+    labels = re.split(r"(?<!\|)\|(?!\|)", value)
+    if count is not None and len(labels) not in (1, count):
+        return ordinary
+    if all("||" not in label or project_label_address(label, resolver) != label
+           or resolver.resolve_token(label).method in {"alias", "user_ignore"}
+           for label in labels):
+        return labels
+    return ordinary
+
+
+def _spaced_address_door(value: str) -> str:
+    """Repair a joined numeric door/street only for a complete street address.
+
+    A single letter remains a possible door suffix, not a guessed street. The
+    resolver accepts repaired input only through an exact unique street core.
+    """
+    match = re.match(r"^(\d+)([^\W\d_]{2,})(?=\s)", value, re.UNICODE)
+    if not match or match[2].casefold() in {"st", "nd", "rd", "th", "adu", "unit", "lot", "suite"}:
+        return value
+    candidate = match[1] + " " + value[len(match[1]):]
+    return candidate if _ADDRESS_DOOR_RE.match(candidate.casefold()) else value
+
+
+def explicit_description_addresses(value: str, resolver=None) -> list[str]:
+    """Extract address mentions, never invoice numbers or bare door guesses.
+
+    A source may abbreviate a named address as '123 Oak project'. Its street
+    prefix still has to uniquely resolve at the caller; no fuzzy-only match is
+    sufficient. Keep every mention so an unknown/conflicting one blocks use.
+    """
+    lines = str(value or "").splitlines()
+    if resolver is not None and len(lines) > 1:
+        mentions = []
+        for line in lines:
+            found = explicit_description_addresses(line, resolver)
+            if not found and _DESCRIPTION_ADDRESS_LABEL_RE.fullmatch(_name_key(line)):
+                # An unknown standalone address cannot disappear beside a known
+                # one, including an ambiguous name or an incorrect street suffix.
+                return []
+            mentions.extend(found)
+        return mentions
+    text = _name_key(value)
+    # The complete description, or a complete address before the observed
+    # "Gas for <person>" annotation, must resolve as one exact name. Never
+    # truncate an unknown street suffix or select one address out of a list.
+    candidate = text
+    if resolver is not None and " gas for " in text:
+        annotation = re.fullmatch(r"(.+?)\s+(?:-\s+)?gas for ([^\W\d_]+(?: [^\W\d_]+)*)", text)
+        if not annotation:
+            return []
+        candidate = annotation[1]
+    if resolver is not None and _DESCRIPTION_ADDRESS_LABEL_RE.fullmatch(candidate):
+        resolved = resolver.resolve_token(candidate)
+        if (resolved.project_id and resolved.method == "exact_name"
+                and resolved.state in {"confirmed", "suggested"}):
+            return [candidate]
+    if candidate != text:
+        # A complete suffix-bearing address can use the established core path,
+        # but only when the whole pre-annotation value is a single address.
+        if not _ADDRESS_DOOR_RE.fullmatch(candidate):
+            return []
+        return [candidate]
+    matches = [(match.start(), match.end(), match.group(0))
+               for match in _ADDRESS_DOOR_RE.finditer(text)]
+    for match in re.finditer(
+        r"(?<!\w)\d+[a-z]?\s+(?:[^\W\d_]+\s+){1,5}project\b", text
+    ):
+        if not any(start <= match.start() < end for start, end, _ in matches):
+            matches.append((match.start(), match.end(), match.group(0)))
+    return [address for _, _, address in sorted(matches)]
 
 # 卡顿·修#13(2026-06-24): _normalized_core_hits 原对每个 token 全量扫 _norm_core_choices(真库 469 条)
 # 各调 _doors_compatible(门牌号正则×2)。绝大多数候选门牌号不同被丢=纯浪费。按门牌号预分桶后, 有门牌号的
@@ -275,13 +383,13 @@ def _address_tokens(text: str) -> List[str]:
     """Split an address string into normalized tokens."""
     if not text:
         return []
-    cleaned = re.sub(r"[,，\.;#/\\\-_#]+", " ", _name_key(text)).replace("&", " & ")
+    cleaned = re.sub(r"[,，\.;#/\\\-_#]+", " ", _spaced_address_door(_name_key(text))).replace("&", " & ")
     raw = re.split(r"\s+", cleaned.strip())
     return [_normalize_token(t) for t in raw if t]
 
 
 def _door_number(text: str) -> str:
-    m = _DOOR_RE.match(_name_key(text))
+    m = _DOOR_RE.match(_spaced_address_door(_name_key(text)))
     return m.group(1).lower() if m else ""
 
 
@@ -468,7 +576,6 @@ class ProjectIndex:
         token = _name_text(token)
         if not token:
             return ProjectMatch(token="", matched=None, method="none")
-
         # 2) exact Name (case insensitive) — direct dict, then substring
         low = _name_key(token)
         if low in self.by_name_lower:
@@ -478,6 +585,27 @@ class ProjectIndex:
                 match.ambiguous = exact_name_hits
                 return match
             return self._wrap(token, self.by_name_lower[low], "exact_name", 1.0)
+        if _spaced_address_door(_name_key(token)) != _name_key(token):
+            # A missing lexical boundary is not permission to use fuzzy names.
+            hits = self._exact_core_projects.get(normalize_address_core(token), [])
+            if len(hits) == 1:
+                return self._wrap(token, hits[0], "norm_core", 0.92)
+            match = ProjectMatch(token=token, matched=None, method="norm_core")
+            match.ambiguous = hits
+            return match
+
+        if is_project_placeholder(token):
+            return ProjectMatch(token=token, matched=None, method="project_placeholder")
+        label = re.split(r"\s+\|\|\s+", token)
+        if (len(label) == 2 and all(part.strip() for part in label)
+                and len(explicit_description_addresses(label[0])) == 1
+                and not re.search(r"\d|[|]", label[1])
+                and not is_project_placeholder(label[1])):
+            address_match = self.resolve_one(label[0])
+            annotation_match = self.resolve_one(label[1])
+            if (address_match.is_matched and address_match.method != "fuzzy"
+                    and not annotation_match.is_matched and not annotation_match.ambiguous):
+                return replace(address_match, token=token)
         if len({_name_key(part) for part in token.split("|") if part.strip()}) > 1:
             return ProjectMatch(token=token, matched=None, method="multiple_names")
         door_token = re.fullmatch(r"\d+[a-z]?", low) is not None
@@ -669,6 +797,11 @@ class ProjectIndex:
         return None
 
     def _wrap(self, token: str, project: Project, method: str, score: float) -> ProjectMatch:
+        # A global bucket is not an approximate address/name. Explicit manual
+        # aliases are handled separately by ProjectResolver before this index.
+        global_labels = {"all project", "all projects"}
+        if _name_key(project.name) in global_labels and _name_key(token) not in global_labels:
+            return ProjectMatch(token=token, matched=None, method="global_label_requires_literal")
         return ProjectMatch(
             token=token,
             matched=project,

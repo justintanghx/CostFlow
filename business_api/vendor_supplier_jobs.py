@@ -44,6 +44,14 @@ _POLICY_MATCHER_HASHES = {
     "vendor_names.v4": {("2ae01f467be8fbb768bd6c9d900f863ea2dd826e78fecd4f036f7f72d0e30e35",
                          "2e42184648100267108638d6074c63652a899145ef7e1c591e9f6652ac6f9900")},
     "vendor_names.v5": {("0bdca306f9a346a4e64bb5931277b00473f5d4da5b36d16f447b2f0770149dc2",
+                         "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f"),
+                        # Project-label/address parsing only; vendor core/name
+                        # helpers unchanged, retained vendor regression/oracle.
+                        ("eae6576270105e11412489ced3849f476e90892f4cfb1dd3689b42dc123fe73a",
+                         "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f"),
+                        # Exact description/global-project matching changes only;
+                        # vendor definitions remain unchanged and regression-bound.
+                        ("dab8447006f348c1020e6b8cf03e39b1de47715638b9716974ea114271a872d8",
                          "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f")},
 }
 
@@ -121,7 +129,7 @@ with active_identities as (
          source.source_batch_id,leaf.output_revision as flow_output_revision
   from business_flow_projection_leaf_rows leaf
   join source_transactions source
-    on source.source_key=leaf.source_key
+    on source.org_id=leaf.org_id and source.source_key=leaf.source_key
    and source.record_key=leaf.record_key
    and coalesce(source.is_deleted,0)=0
   where leaf.org_id=%s and leaf.is_leaf=true
@@ -138,6 +146,11 @@ resolution_identity_constraint as (
           'PRIMARY KEY (org_id, source_key, record_key)'
 )
 select (select count(*)::integer from active_identities) as organization_active_identity_count,
+       (select count(*)::integer from business_vendor_resolution_rows extra
+        where extra.org_id='{ORG_ID}' and not exists (
+          select 1 from active_identities active where active.org_id=extra.org_id
+            and active.source_key=extra.source_key and active.record_key=extra.record_key
+        )) as extra_resolution_count,
        count(*)::integer as active_identity_count,
        count(*) filter (
          where resolution.record_key is not null
@@ -185,6 +198,103 @@ VENDOR_RESOLUTION_COVERAGE_FIELDS = (
     "stale_revision_count",
     "missing_match_key_count",
 )
+
+
+async def _require_record_flow_provenance(cur, job, records):
+    """Bind each selected record to its completed FLOW work and current leaves.
+
+    A bounded operation has several FLOW generations. Later overlapping work
+    may supersede one record without superseding its peers. Neither the global
+    head nor an unrelated successful job proves that any selected row is ready.
+    The caller holds the existing record/publication guards throughout.
+    """
+    await cur.execute("""/* vendor_record_flow_provenance */
+      with selected(source_key,record_key) as (
+        select * from unnest(%s::text[],%s::text[])
+      ), selected_leaves as materialized (
+        select leaf.* from business_flow_projection_leaf_rows leaf
+        join selected using(source_key,record_key) where leaf.org_id=%s and leaf.is_leaf
+      ), completed_flow as materialized (
+        select flow_job.* from business_compute_jobs flow_job
+        join business_flow_projection_outputs output using(output_revision)
+        where flow_job.job_type in ('rebuild_split_rows','rebuild_project_resolution')
+          and flow_job.status='succeeded' and flow_job.cancel_requested_at is null
+          and flow_job.output_revision>0
+          and output.source_key=flow_job.source_key
+          and output.source_batch_id=flow_job.source_batch_id
+          and (flow_job.operation_id=%s or flow_job.output_revision in (
+            select output_revision from selected_leaves))
+      ), completed_records as materialized (
+        select flow_job.operation_id,flow_job.output_revision,selected.source_key,selected.record_key
+        from completed_flow flow_job cross join lateral jsonb_array_elements(case
+          when jsonb_typeof(flow_job.request_scope->'source_records')='array'
+          then flow_job.request_scope->'source_records' else '[]'::jsonb end) scoped
+        join selected on selected.source_key=scoped->>'source_key' and selected.record_key=scoped->>'record_key'
+        union all
+        select flow_job.operation_id,flow_job.output_revision,selected.source_key,selected.record_key
+        from completed_flow flow_job join selected
+          on flow_job.source_key='' or flow_job.source_key=selected.source_key
+        where not (flow_job.request_scope ? 'source_records')
+      ), expected as (
+        select selected.*,max(flow_job.output_revision) as required_revision
+        from selected left join completed_records flow_job
+          on flow_job.operation_id=%s and flow_job.source_key=selected.source_key
+            and flow_job.record_key=selected.record_key
+        group by selected.source_key,selected.record_key
+      )
+      select expected.source_key,expected.record_key,expected.required_revision,
+        source.record_key is not null and coalesce(source.is_deleted,0)=0 as active_source,
+        count(leaf.row_id)::integer as leaf_count,
+        count(leaf.row_id) filter(where source.record_key is null or coalesce(source.is_deleted,0)<>0
+          or leaf.source_batch_id is distinct from source.source_batch_id
+          or leaf.output_revision<expected.required_revision)::integer as stale_leaf_count,
+        count(leaf.row_id) filter(where not exists (
+          select 1 from completed_records flow_job where flow_job.output_revision=leaf.output_revision
+            and flow_job.source_key=leaf.source_key and flow_job.record_key=leaf.record_key
+        ) and not exists (
+          select 1 from business_mutations mutation
+          join business_flow_projection_outputs output
+            on output.output_revision=leaf.output_revision
+          where mutation.entity_type='split_row' and mutation.entity_id=leaf.row_id
+            and output.source_key=leaf.source_key and output.source_batch_id=leaf.source_batch_id
+            and mutation.authoritative_result->'committed_delta'->>'schema_version'='scalar_edit.v1'
+            and mutation.authoritative_result->'committed_delta'->'flow_publication'->>'output_revision'
+                =leaf.output_revision::text
+            and exists (
+              select 1 from jsonb_each(mutation.authoritative_result->'committed_delta'->'projects') project
+              where project.value->'upserted_leaves' @> jsonb_build_array(jsonb_build_object(
+                'org_id',leaf.org_id,'source_key',leaf.source_key,'record_key',leaf.record_key,
+                'row_id',leaf.row_id,'output_revision',leaf.output_revision))
+            )
+        ))::integer as unproven_leaf_count
+      from expected left join source_transactions source
+        on source.org_id=%s and source.source_key=expected.source_key and source.record_key=expected.record_key
+      left join selected_leaves leaf
+        on leaf.source_key=expected.source_key and leaf.record_key=expected.record_key
+      group by expected.source_key,expected.record_key,expected.required_revision,source.record_key,source.is_deleted
+      order by expected.source_key,expected.record_key""",
+      ([record[0] for record in records], [record[1] for record in records], ORG_ID,
+       _text(job.get('operation_id')), _text(job.get('operation_id')), ORG_ID))
+    rows = [dict(row) for row in await cur.fetchall()]
+    if ({(row['source_key'], row['record_key']) for row in rows} != set(records)
+            or any(int(row.get('required_revision') or 0) <= 0 for row in rows)):
+        raise RuntimeError("vendor resolution requires this operation's persisted flow projection for every selected record")
+    stale = sum(int(row['stale_leaf_count']) for row in rows)
+    unproven = sum(int(row['unproven_leaf_count']) for row in rows)
+    if stale or unproven:
+        raise RuntimeError("vendor resolution requires current proven flow leaves for every selected record "
+                           f"(stale={stale}, unproven={unproven})")
+    missing = tuple((row['source_key'], row['record_key']) for row in rows
+                    if row['active_source'] and not row['leaf_count'])
+    if missing:
+        from .empty_flow_coverage import proven_empty_sources
+        from .project_analysis_outputs import _build_with_transaction_reader
+
+        empty = await _build_with_transaction_reader(cur, lambda fetchall:
+            proven_empty_sources(fetchall, org_id=ORG_ID, source_records=missing))
+        if set(empty) != set(missing):
+            raise RuntimeError("vendor resolution requires current complete persisted flow coverage")
+    return max(row['required_revision'] for row in rows)
 
 
 def validate_vendor_resolution_coverage(row: dict[str, Any]) -> dict[str, int]:
@@ -400,7 +510,11 @@ async def rebuild_vendor_resolution(
         from .supplier_master import supplement_refresh_suppliers
 
         await supplement_refresh_suppliers(cur, job, source_key=source_key)
-    if source_records is not None:
+    record_flow_proven = False
+    if source_records and not scope.get("vendor_input_repair"):
+        required_flow_revision = await _require_record_flow_provenance(cur, job, source_records)
+        record_flow_proven = True
+    elif source_records is not None:
         await cur.execute(
             """
             select output_revision
@@ -634,6 +748,7 @@ async def rebuild_vendor_resolution(
     )
     if (
         required_flow_revision
+        and not record_flow_proven
         and not repairing_stale_scope
         and any(row.flow_output_revision != required_flow_revision for row in resolved_rows)
     ):
@@ -648,7 +763,7 @@ async def rebuild_vendor_resolution(
     identity = await cur.fetchone() or {}
     row_count = int(identity.get("row_count") or 0)
     record_scoped_coverage = bool(
-        source_records and job.get("project_ids") and not repairing_stale_scope
+        source_records and (job.get("project_ids") or record_flow_proven) and not repairing_stale_scope
         and not maintain_master and not scope.get("bootstrap")
         and scope.get("mutation_entity_type") not in {
             "project_master", "project_mapping", "vendor_master", "cost_code_dict",
@@ -663,7 +778,9 @@ async def rebuild_vendor_resolution(
     coverage = validate_vendor_resolution_coverage(coverage_row)
     organization_active_count = int(coverage_row.get("organization_active_identity_count", -1)) \
         if record_scoped_coverage else coverage["active_identity_count"]
-    if row_count != organization_active_count:
+    extra_count = int(coverage_row.get("extra_resolution_count", -1))
+    if (record_scoped_coverage and (extra_count != 0 or row_count > organization_active_count)
+            or not record_scoped_coverage and row_count != organization_active_count):
         raise RuntimeError(
             "vendor resolution published extra identities "
             f"(rows={row_count}, active={organization_active_count})"
@@ -948,7 +1065,16 @@ async def recalculate_supplier_rollups(
     upstream = await cur.fetchone()
     if upstream is None:
         raise RuntimeError("supplier rollup requires this operation's persisted vendor resolution")
-    vendor_resolution_revision = int(upstream.get("output_revision") or 0)
+    vendor_resolution_revision = await _lock_current_vendor_resolution_revision(
+        cur, minimum_revision=int(upstream.get("output_revision") or 0))
+    if source_records is None:
+        # Final project publications consume complete current vendor inputs,
+        # never an intermediate bounded vendor output as organization authority.
+        await cur.execute(VENDOR_RESOLUTION_COVERAGE_SQL, (ORG_ID,))
+        coverage_row = dict(await cur.fetchone() or {})
+        validate_vendor_resolution_coverage(coverage_row)
+        if int(coverage_row.get("extra_resolution_count", -1)) != 0:
+            raise RuntimeError("supplier rollup requires exact current vendor resolution coverage")
     if source_records is not None:
         await cur.execute(
             """select project_ids,request_scope from business_compute_jobs
@@ -1091,6 +1217,25 @@ async def recalculate_supplier_rollups(
     )
 
 
+async def _lock_current_vendor_resolution_revision(cur, *, minimum_revision):
+    # The operation receipt proves its prerequisite completed, not that its
+    # generation is still the organization head. Freeze the existing counter
+    # while consuming current rows; later independent manual publications must
+    # neither be overwritten nor rejected as unbound future supplier inputs.
+    await cur.execute("""/* supplier_current_vendor_revision */
+        select head.revision from business_projection_revisions head
+        join business_vendor_resolution_outputs output on output.output_revision=head.revision
+        join business_compute_jobs job on job.job_id=output.job_id
+          and job.output_revision=output.output_revision and job.status='succeeded'
+          and job.job_type='rebuild_vendor_resolution' and job.cancel_requested_at is null
+        where head.projection_key=%s and head.revision>0 and head.revision>=%s
+        for share of head""", (VENDOR_RESOLUTION_KEY, minimum_revision))
+    current = await cur.fetchone()
+    if current is None or int(current['revision']) < minimum_revision:
+        raise RuntimeError("supplier rollup requires the current persisted vendor resolution head")
+    return int(current['revision'])
+
+
 async def _validate_supplier_row_versions(cur, *, output_revision, vendor_resolution_revision):
     # Unchanged rows retain their real derivation versions. Each older version
     # must have a persisted publication covering that row's project; a newer
@@ -1226,6 +1371,8 @@ async def _projected_source_rows(
         f"""
         {scope_cte}
         select source.source_key,source.record_key,coalesce(source.payee,'') as payee,
+               source.source_record_id,source.request_no,
+               coalesce(nullif(source.raw_json::text,''),'{{}}')::jsonb->'_original_form' as original_form,
                source.source_batch_id,max(leaf.output_revision) as flow_output_revision
         from source_transactions source
         {scope_join}
@@ -1233,7 +1380,9 @@ async def _projected_source_rows(
           on leaf.org_id=%s and leaf.source_key=source.source_key
          and leaf.record_key=source.record_key and leaf.is_leaf=true
         where {scope_predicate}
-        group by source.source_key,source.record_key,source.payee,source.source_batch_id
+        group by source.source_key,source.record_key,source.payee,source.source_batch_id,
+                 source.source_record_id,source.request_no,
+                 coalesce(nullif(source.raw_json::text,''),'{{}}')::jsonb->'_original_form'
         order by source.source_key,source.record_key
         """,
         params,
@@ -1424,7 +1573,10 @@ def _resolve_row(
             flow_output_revision=int(row.get("flow_output_revision") or 0),
         )
 
-    resolution = resolver.resolve(raw_payee)
+    from costflow.integrations.source_flow_evidence import source_supplier_name
+
+    observed_supplier = _name_text(source_supplier_name(row))
+    resolution = resolver.resolve(observed_supplier)
     vendor_id = _text(getattr(resolution, "vendor_id", ""))
     resolved_master = master_by_id.get(vendor_id, {})
     return _ResolvedVendor(
@@ -1434,7 +1586,7 @@ def _resolve_row(
         raw_payee=raw_payee,
         vendor_id=vendor_id,
         vendor_number=_text(resolved_master.get("vendor_number")),
-        vendor_name=_text(getattr(resolution, "vendor_name", "")),
+        vendor_name=_text(getattr(resolution, "vendor_name", "")) or (observed_supplier if observed_supplier != raw_payee else ""),
         state=_text(getattr(resolution, "state", "")) or "unmatched",
         method=_text(getattr(resolution, "method", "")),
         score=float(getattr(resolution, "score", 0.0) or 0.0),

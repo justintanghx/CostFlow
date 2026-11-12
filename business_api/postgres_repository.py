@@ -1204,7 +1204,17 @@ class PostgresBusinessRepository:
         # Its inverse may restore automatic/unmatched text, which is not a new
         # selection from today's project master. Lock the original typed edit;
         # restore_effects still validates OCC and restores the guarded inputs.
-        await lock_accounting_mutation_scope(cur, restore["original"] if restore is not None else body, user)
+        if restore is not None:
+            from .financial_ledger_accounting import lock_accounting_mutation_scopes
+
+            # Only the internal history mover supplies this scope, after its
+            # action permission check. The normal lock helper rechecks access.
+            # Keep both restored owners even when the original command names
+            # the project the row is currently leaving during undo.
+            await lock_accounting_mutation_scopes(cur, (restore["original"],), user,
+                extra_project_ids=restore.get("authorized_project_ids", ()))
+        else:
+            await lock_accounting_mutation_scope(cur, body, user)
         contract_projects = set()
         if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
             from .contract_edit_history import contract_project_scope
@@ -1519,6 +1529,12 @@ class PostgresBusinessRepository:
         compute_jobs = impact.compute_jobs
         if scalar_edit is not None:
             compute_jobs = []  # Required FLOW/financial authority already committed with this mutation.
+        elif body.entity_type == "split_row" and (not request_scope["financial_change"]
+                or not project_ids and request_scope.get("scope_kind") == "records"):
+            # This legacy consumer interprets [] as all projects. An explicit
+            # empty leaf ownership scope has no contract attribution to rebuild;
+            # notes also retain their existing non-financial path.
+            compute_jobs = [kind for kind in compute_jobs if kind != "recalculate_contract_rollups"]
         if body.entity_type == "financial_ledger" and not authoritative.get("financial_changed"):
             from .ledger_projection import comparison_published_or_pending
 
@@ -2614,7 +2630,15 @@ class PostgresBusinessRepository:
         impact: ImpactRule,
         operation_id: str,
         diagnostics_id: str,
+        original_form_receipt=None,
     ) -> SourceImportResponse:
+        from .original_form_refresh import scheduled_receipt_authority
+        scheduled_original_forms = scheduled_receipt_authority(original_form_receipt)
+        if scheduled_original_forms is not None and (body.source_key not in {"payment_lark", "speed_lark"}
+                or body.actor_session_id != "" or body.capture is None or body.rows):
+            raise ValueError("scheduled_original_form_authorization_denied")
+        refresh_options = ({"scheduled_original_forms": scheduled_original_forms}
+                           if scheduled_original_forms is not None else {})
         if impact.operation == "*":
             raise UnknownImpact
         source_key = str(body.source_key or "").strip()
@@ -2650,6 +2674,10 @@ class PostgresBusinessRepository:
                 await self._lock_mutation_idempotency_key(cur, idempotency_key)
                 existing = await self._mutation_by_idempotency_key(cur, idempotency_key)
                 if existing is not None:
+                    if scheduled_original_forms is not None:
+                        from .original_form_authorization import require_scheduled_owner
+                        await require_scheduled_owner(scheduled_original_forms, self.source_refresh,
+                            user=user, session_id=body.actor_session_id, source_key=source_key, cursor=cur)
                     _assert_idempotent_request_matches(
                         existing,
                         user_id=user.user_id,
@@ -2675,7 +2703,7 @@ class PostgresBusinessRepository:
                 if source_key in {"speed_lark", "payment_lark"}:
                     if refresh_store is not None:
                         refresh_context = await refresh_store.validate(cur, body, user=user,
-                            session_id=body.actor_session_id)
+                            session_id=body.actor_session_id, **refresh_options)
                     elif body.capture is not None:
                         raise MutationRejected(409, "source_refresh_unavailable", "Collection coordination is unavailable")
                 await cur.execute(
@@ -2725,6 +2753,10 @@ class PostgresBusinessRepository:
                     # Roll back rather than let them display an ambiguous success.
                     raise MutationRejected(409, "lark_source_conflict_requires_client_update",
                         "Lark source conflicts require a client that supports explicit conflict results")
+                if original_form_receipt is not None:
+                    from .original_form_refresh import admit_original_form_receipt
+                    changes = await admit_original_form_receipt(
+                        cur, original_form_receipt, body=body, user=user, changes=changes)
                 payload["source_conflicts"] = source_conflicts
                 payload["source_identity_mappings"] = source_identity_mappings
                 payload["source_change_counts"] = changes.observation(
@@ -3239,6 +3271,11 @@ class PostgresBusinessRepository:
                         authoritative={"source_meta": meta_values},
                         content_hash=hashlib.sha256(_authoritative_json_dump(meta_values).encode()).hexdigest(),
                     )
+                original_form_readback = {}
+                if original_form_receipt is not None:
+                    from .original_form_refresh import original_form_commit_state
+                    original_form_readback["original_form_refresh"] = await original_form_commit_state(
+                        cur, original_form_receipt, user=user, source_key=source_key)
                 response = SourceImportResponse(
                     revision=next_revision,
                     source_kind=body.source_kind,
@@ -3255,6 +3292,9 @@ class PostgresBusinessRepository:
                     receipt_status=receipt_status,
                     source_conflicts=source_conflicts,
                     source_identity_mappings=source_identity_mappings,
+                    changed_record_keys=sorted({str(item["record_key"]) for item in changes.changed_rows}),
+                    original_form_record_keys=sorted(original_form_receipt.packets) if original_form_receipt is not None else [],
+                    authoritative_readback=original_form_readback,
                 )
                 payload = _source_import_payload_with_response(payload, response)
                 await cur.execute(
@@ -3264,7 +3304,8 @@ class PostgresBusinessRepository:
                 )
                 if refresh_context is not None:
                     await refresh_store.finish(cur, refresh_context, user=user,
-                        session_id=body.actor_session_id, audit_id=audit_id, source_batch_id=source_batch_id)
+                        session_id=body.actor_session_id, audit_id=audit_id, source_batch_id=source_batch_id,
+                        **refresh_options)
         return response
 
     async def source_delta_result(self, body, *, user):
@@ -3289,29 +3330,35 @@ class PostgresBusinessRepository:
         return await self.import_source(body, user=user, impact=impact,
             operation_id=operation_id, diagnostics_id=diagnostics_id)
 
-    async def preview_source_delta(self, body, *, user):
+    async def preview_source_delta(self, body, *, user, scheduled_original_forms=None):
         from .lark_source_reconciliation import reconcile_lark_import
         from .source_import_changes import plan_source_delta_changes, source_delta_preview
+
+        if scheduled_original_forms is not None and (body.source_key not in {"payment_lark", "speed_lark"}
+                or body.actor_session_id != "" or body.capture is None or body.rows):
+            raise ValueError("scheduled_original_form_authorization_denied")
 
         if body.source_key == "ramp":
             raise ValueError("Ramp requires its dedicated identity reconciliation preview")
         conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
-                await cur.execute("set transaction isolation level repeatable read read only")
+                if scheduled_original_forms is None:
+                    await cur.execute("set transaction isolation level repeatable read read only")
                 refresh_context = None
                 store = getattr(self, "source_refresh", None)
                 if body.capture is not None and store is None:
                     raise MutationRejected(409, "source_refresh_unavailable", "Collection coordination is unavailable")
                 if store is not None and body.source_key in {"speed_lark", "payment_lark"}:
                     refresh_context = await store.validate(cur, body, user=user,
-                        session_id=body.actor_session_id, lock=False)
+                        session_id=body.actor_session_id, lock=False,
+                        **({"scheduled_original_forms": scheduled_original_forms} if scheduled_original_forms is not None else {}))
                 changes = await plan_source_delta_changes(cur, body, org_id=user.org_id)
                 changes, conflicts, mappings = await reconcile_lark_import(
                     cur, body, changes, org_id=user.org_id, lock_rows=False, refresh_context=refresh_context)
                 return source_delta_preview(body, changes, conflicts, mappings)
 
-    async def compare_source_inventory(self, body, *, user, actor_session_id=""):
+    async def compare_source_inventory(self, body, *, user, actor_session_id="", scheduled_original_forms=None):
         from .source_import_changes import compare_source_inventory
 
         conn = await self._pool.acquire()
@@ -3324,8 +3371,11 @@ class PostgresBusinessRepository:
                     if store is None:
                         raise MutationRejected(409, "source_refresh_unavailable", "Collection coordination is unavailable")
                     await lock_source_import_inputs(cur, org_id=user.org_id)
-                    await store.validate(cur, body, user=user, session_id=actor_session_id, seal=True)
+                    await store.validate(cur, body, user=user, session_id=actor_session_id, seal=True,
+                        **({"scheduled_original_forms": scheduled_original_forms} if scheduled_original_forms is not None else {}))
                 else:
+                    if scheduled_original_forms is not None:
+                        raise ValueError("scheduled_original_form_capture_required")
                     await cur.execute("set transaction isolation level repeatable read read only")
                     store = getattr(self, "source_refresh", None)
                     if store is not None and body.source_key in {"speed_lark", "payment_lark"}:

@@ -25,7 +25,7 @@ from .dependency_scopes import (
 from .read_models import ReadModelUnavailable
 
 _SCOPE_RULES = "costflow.project-publication-inputs.v1"
-_FINANCIAL_SCOPE_RULES = "costflow.project-financial-inputs.v2"
+_FINANCIAL_SCOPE_RULES = "costflow.project-financial-inputs.v3"
 
 
 class ProjectPublicationInputsChanged(Exception):

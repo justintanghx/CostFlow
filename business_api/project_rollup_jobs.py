@@ -13,7 +13,7 @@ from costflow.services.project_facts import (
     COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION as COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
 )
 
-from .canonical_cost_facts import canonical_flow_cost_facts_cte
+from .canonical_cost_facts import canonical_flow_cost_facts_cte, effective_contract_ids_sql
 from .change_events import canonical_content_hash
 from .currency import BASE_CURRENCY
 from .dependency_scopes import lock_projection_scope, validate_projection_scope
@@ -524,9 +524,13 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], 
         f"""
         with {canonical_flow_cost_facts_cte(project_scoped=True)}
         select fact.project_id,fact.cost_code,
-               coalesce(override.contract_ids_json,
-                        attribution.contract_ids_json,'[]') as contract_ids_json,
-               sum(fact.split_amount) as paid_amount,count(*) as row_count
+               {effective_contract_ids_sql()} as contract_ids_json,
+               sum(fact.split_amount) as paid_amount,count(*) as row_count,
+               coalesce(jsonb_agg(jsonb_build_object(
+                 'row_id',fact.row_id,'split_amount',fact.split_amount,
+                 'allocations',attribution.allocations_json) order by fact.row_id)
+                 filter(where jsonb_array_length(({effective_contract_ids_sql()})::jsonb)>1),
+                 '[]'::jsonb) as contract_allocation_leaves
         from canonical_flow_cost_facts fact
         left join cloud_contract_row_overrides override
           on override.org_id=fact.org_id and override.row_id=fact.row_id
@@ -537,7 +541,7 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], 
         where fact.project_id=any(%s::text[])
           and fact.include_in_dynamic='yes'
         group by fact.project_id,fact.cost_code,
-                 coalesce(override.contract_ids_json,attribution.contract_ids_json,'[]')
+                 {effective_contract_ids_sql()}
         order by project_id,cost_code
         """,
         (org_id, list(project_ids), org_id, list(project_ids)),
@@ -578,13 +582,16 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], 
 
     cost_code_rows = await load_project_cost_code_rows(cur, org_id=org_id)
 
+    from .analysis_projections import _ANALYSIS_INPUT_ROW_LIMIT
+
     await cur.execute(
         """
         select c.id as contract_id,c.contract_name,
                coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
                         c.vendor_name) as vendor_name,
                c.contract_amount,c.signed_date,c.contracting_method,
-               c.award_status,c.project_id as contract_project_id,
+               c.award_status,c.vendor_id,c.raw_json as contract_raw_json,
+               c.project_id as contract_project_id,
                l.id as line_id,l.project_id as line_project_id,
                l.scope_cost_code,l.split_amount,
                l.raw_json as line_raw_json
@@ -609,13 +616,20 @@ async def load_project_financial_inputs(cur: Any, project_ids: tuple[str, ...], 
         where c.org_id=%s and coalesce(c.is_deleted,0)=0
           and (
             c.project_id=any(%s::text[])
-            or coalesce(nullif(l.project_id,''),c.project_id)=any(%s::text[])
+            or exists(select 1 from cloud_contract_ledger_lines selected_line
+              where selected_line.org_id=c.org_id and selected_line.contract_id=c.id
+                and coalesce(selected_line.is_deleted,0)=0
+                and coalesce(nullif(selected_line.project_id,''),c.project_id)=any(%s::text[]))
           )
-        order by c.id,l.id
+        order by c.id,l.id limit %s
         """,
-        (org_id, list(project_ids), list(project_ids)),
+        (org_id, list(project_ids), list(project_ids), _ANALYSIS_INPUT_ROW_LIMIT + 1),
     )
     contract_rows = [dict(row) for row in await cur.fetchall()]
+    if len(contract_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
+        from .read_models import ReadModelUnavailable
+
+        raise ReadModelUnavailable("financial contract physical lines exceed bounded analysis input")
     await cur.execute(
         """
         select project_id,cost_code,field_key,override_value,revision
@@ -671,7 +685,17 @@ def _compute_project_financial_variants(inputs, flow_variants):
         return tuple(({}, {}, {}, {}) for _ in flow_variants)
     current_budgets = require_single_current_budget_versions(project_ids, inputs.budget_versions)
     off_process_rows, cost_code_rows = inputs.off_process_rows, inputs.cost_code_rows
-    contract_rows = reconcile_effective_contract_line_amounts(inputs.contract_rows)
+    from costflow.services.contract_source_records import cost_eligible_contract_rows
+
+    physical_contract_rows = reconcile_effective_contract_line_amounts(inputs.contract_rows)
+    contract_rows = cost_eligible_contract_rows(
+        physical_contract_rows, {str(row.get("code") or "") for row in cost_code_rows},
+        complete_contract_rows=physical_contract_rows,
+    )
+    contract_lines = {str(row.get("line_id")): (
+        str(row.get("contract_id") or ""),
+        str(row.get("line_project_id") or row.get("contract_project_id") or ""),
+        str(row.get("scope_cost_code") or "")) for row in contract_rows if row.get("line_id")}
     overrides_by_project = _cost_code_overrides_by_project(project_ids, inputs.override_rows)
     cost_code_index = _cost_code_index(cost_code_rows)
     legacy_budget_rows = _legacy_budget_rows_by_project(inputs.legacy_budget_rows, cost_code_index)
@@ -713,10 +737,12 @@ def _compute_project_financial_variants(inputs, flow_variants):
             flow_paid[key] = flow_paid.get(key, Decimal("0")) + _decimal(
                 row.get("paid_amount")
             )
-            _add_linked_contract_cost(
-                linked_costs, contract_scopes, contract_aliases, unclassified_contracts, key,
-                row.get("contract_ids_json"), _decimal(row.get("paid_amount")),
-            )
+            shares = _flow_contract_cost_shares(row, key, contract_lines)
+            for contract_ids, amount in shares:
+                _add_linked_contract_cost(
+                    linked_costs, contract_scopes, contract_aliases, unclassified_contracts,
+                    key, contract_ids, amount,
+                )
             row_counts[key] += int(row.get("row_count") or 0)
         for row in off_process_rows:
             key = (
@@ -1240,6 +1266,12 @@ def _legacy_budget_rows_by_project(
     return {project_id: dict(by_code) for project_id, by_code in grouped.items()}
 
 
+def _source_contract_packet(row):
+    from costflow.services.contract_source_records import source_contract_packet_from_raw
+
+    return source_contract_packet_from_raw(row.get("contract_raw_json"))
+
+
 def _contract_commitments_by_scope(
     rows: list[dict[str, Any]],
     *,
@@ -1275,6 +1307,9 @@ def _contract_commitments_by_scope(
                 "signed_date": str(row.get("signed_date") or ""),
                 "contract_method": str(row.get("contracting_method") or ""),
                 "award_status": str(row.get("award_status") or ""),
+                "project_id": project_id,
+                "vendor_id": str(row.get("vendor_id") or ""),
+                "source_packet": _source_contract_packet(row),
                 "lines": [],
             },
         )
@@ -1292,6 +1327,8 @@ def _contract_commitments_by_scope(
     contracts = _dedup_ledger_contracts(all_contracts)
 
     def identity(contract):
+        if contract.source_packet is not None:
+            return (contract.contract_id, contract.project_id)
         return (_norm(contract.project), _norm(contract.name), _norm(contract.vendor),
                 round(contract.amount, 2))
 
@@ -1305,14 +1342,49 @@ def _contract_commitments_by_scope(
         if not _is_signed(contract.award_status) or contract.project not in project_ids:
             continue
         for raw_code, amount in contract.lines:
-            code, _description = recognize_contract_leaf_code(
-                raw_code, contract.contract_method, contract.name, cost_code_index
-            )
+            if contract.source_packet is not None:
+                code = raw_code if raw_code in cost_code_index.by_code else ""
+            else:
+                code, _description = recognize_contract_leaf_code(
+                    raw_code, contract.contract_method, contract.name, cost_code_index
+                )
             # An unresolved scope is a classification warning, never permission
             # to remove a signed liability. Keep it in the same visible unmatched
             # bucket as other cost sources, without rewriting the ledger text.
             scopes[(contract.project, contract.contract_id, code or "(unrecognized)")] += _decimal(amount)
     return dict(scopes), aliases
+
+
+def _contract_ids(value):
+    from costflow.services.contract_cost_shares import ContractAllocationError
+    from costflow.services.contract_cost_shares import _contract_ids as parse
+
+    try:
+        return parse(value)
+    except ContractAllocationError as exc:
+        raise FinancialAuthorityError(str(exc)) from exc
+
+
+def _allocation_array(value):
+    from costflow.services.contract_cost_shares import ContractAllocationError
+    from costflow.services.contract_cost_shares import _allocation_array as parse
+
+    try:
+        return parse(value)
+    except ContractAllocationError as exc:
+        raise FinancialAuthorityError(str(exc)) from exc
+
+
+def _flow_contract_cost_shares(row, scope, contract_lines):
+    from costflow.services.contract_cost_shares import (
+        ContractAllocationError,
+        flow_contract_cost_shares,
+    )
+
+    try:
+        return flow_contract_cost_shares(row, scope, contract_lines)
+    except ContractAllocationError as exc:
+        raise FinancialAuthorityError(str(exc)) from exc
 
 
 def _add_linked_contract_cost(
@@ -1327,15 +1399,7 @@ def _add_linked_contract_cost(
     """Consume one persisted attribution against its most specific scope."""
     from costflow.cost_rollup import code_ancestors
 
-    try:
-        ids = json.loads(raw_contract_ids) if isinstance(raw_contract_ids, str) else raw_contract_ids
-    except (TypeError, json.JSONDecodeError) as exc:
-        raise FinancialAuthorityError("contract attribution JSON is invalid") from exc
-    if ids is None:
-        ids = []
-    if not isinstance(ids, list) or any(not isinstance(value, str) or not value.strip() for value in ids):
-        raise FinancialAuthorityError("contract attribution must contain contract identities")
-    ids = list(dict.fromkeys(ids))
+    ids = _contract_ids(raw_contract_ids)
     if len(ids) > 1:
         raise FinancialAuthorityError("cost row has multiple contract attributions without an allocation")
     if not ids:

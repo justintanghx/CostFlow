@@ -234,10 +234,10 @@ def test_cost_code_scope_requires_complete_dictionary_identity() -> None:
         "32-17-0000": {"description": "Driveway Approach", "desc_zh": "车道入口"},
     }
 
-    assert _scope_cost_code("001-2100 Allowances", entries) == "01-21-0000"
+    assert _scope_cost_code("001-2100 Allowances", entries) == "(unrecognized)"
     assert _scope_cost_code("legacy 预留金", entries) == "(unrecognized)"
     assert _cost_code_parent_key("cc-001-2100 Allowances", entries) == (
-        "scope:01-21-0000"
+        "scope:__costflow_bucket__:cost_code:uncategorized"
     )
     assert _scope_cost_code(
         "32-17-0030 Exterior Improvements - Driveway Approach - Driveway Approach Subcontractor",
@@ -246,7 +246,7 @@ def test_cost_code_scope_requires_complete_dictionary_identity() -> None:
     assert _scope_cost_code(
         "010-1400 Signage",
         {"10-14-0000": {"description": "Signage"}, "10-14-0030": {"description": "Signage"}},
-    ) == "10-14-0000"
+    ) == "(unrecognized)"
 
 
 def test_cost_code_scope_alias_does_not_publish_a_duplicate_header(
@@ -282,7 +282,7 @@ def test_cost_code_scope_alias_does_not_publish_a_duplicate_header(
         raw_cells={},
         cost_code_level=4,
         level=3,
-        merge_group="cc-001-2100 Allowances",
+        merge_group="cc-01-21-0000 | Allowances",
         cells={},
         span_overrides={"legacy_alias": "legacy_alias"},
         default_collapsed=False,
@@ -300,7 +300,7 @@ def test_cost_code_scope_alias_does_not_publish_a_duplicate_header(
         "project_id": "project-1",
         "recognized_cost_code": "01-21-0000",
         "scope_cost_code": "01-21-0000",
-        "cost_code": "001-2100 Allowances",
+        "cost_code": "01-21-0000 | Allowances",
         "split_amount": 10,
     }
 
@@ -315,7 +315,7 @@ def test_cost_code_scope_alias_does_not_publish_a_duplicate_header(
                     level=2,
                     span_overrides={"bg_amount": "scope:01-21-0000"},
                 ),
-                group("cc-001-2100 Allowances", "001-2100 Allowances", level=3),
+                group("cc-01-21-0000 | Allowances", "01-21-0000 | Allowances", level=3),
                 detail,
             ],
             {"leaf-allowance": flow},
@@ -3389,7 +3389,7 @@ def test_cost_code_runtime_keeps_ambiguous_unsplit_source_in_one_unclassified_sc
     assert display.footer_raw_cells["split_amount"] == 55.0
 
 
-def test_cost_code_runtime_rejoins_legacy_alias_details_to_canonical_parent() -> None:
+def test_cost_code_runtime_rejoins_description_alias_details_to_canonical_parent() -> None:
     runner = _AnalysisRunner()
     replacements = {
         "01": "01",
@@ -3403,9 +3403,9 @@ def test_cost_code_runtime_rejoins_legacy_alias_details_to_canonical_parent() ->
         for fact in project["values"]["financial_by_cost_code"]:
             if fact["cost_code"] in replacements:
                 fact["cost_code"] = replacements[fact["cost_code"]]
-    runner.flow_rows[0]["recognized_cost_code"] = "001-2100 Allowances"
-    runner.flow_rows[0]["cost_code"] = "001-2100 Allowances"
-    runner.flow_rows[0]["flow_cost_code"] = "001-2100 Allowances"
+    runner.flow_rows[0]["recognized_cost_code"] = "01-21-0000 | Allowances"
+    runner.flow_rows[0]["cost_code"] = "01-21-0000 | Allowances"
+    runner.flow_rows[0]["flow_cost_code"] = "01-21-0000 | Allowances"
     runner.flow_rows[1]["recognized_cost_code"] = "01-21-0016"
     runner.flow_rows[1]["cost_code"] = "01-21-0016"
     runner.flow_rows[2]["recognized_cost_code"] = "01-21-0016"

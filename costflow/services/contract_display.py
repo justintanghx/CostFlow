@@ -45,6 +45,11 @@ def contract_allocation_text(entry, line, *, language: str | None = None) -> str
 def attributed_contract_text(values: Mapping, *, language: str | None = None) -> str:
     language = language or current_language()
     t = partial(t_for_language, lang=language)
+    from costflow.services.contract_override_state import contract_restore_reason
+
+    pending_reason = contract_restore_reason(values.get("warning_flags"))
+    if pending_reason:
+        return t("contract.restore.pending").format(reason=t(pending_reason))
     ids = values.get("contract_ids") or ()
     if not ids:
         return ""

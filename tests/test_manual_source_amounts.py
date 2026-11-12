@@ -99,9 +99,10 @@ def test_scalar_note_edit_reads_derived_provenance_without_a_database_column(mon
         record_id=42, row_id="42-L3-1", parent_row_id="42-L1", level=3, sort_order=1,
         is_leaf=True, project_name="A", cost_code="08", recognized_project_id="a",
         recognized_project_state="user", recognized_project_name="A", recognized_cost_code="08",
-        recognized_cost_code_state="user", recognized_cost_code_desc="Work", split_amount=10000,
+        recognized_cost_code_state="confirmed", recognized_cost_code_desc="Work", split_amount=10000,
         split_basis="manual", warning_flags=(), is_user_modified=True, source_batch_id="batch",
         output_revision=4)
+    # A note-only edit does not imply a protected manual cost-code decision.
     persisted = asdict(leaf)
     persisted.pop("amount_origin")  # This is derived from split_rows, never a projection-table column.
     manual = {**persisted, "revision": 6, "is_deleted": 0, "split_amount": 2000,

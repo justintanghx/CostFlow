@@ -1310,6 +1310,7 @@ def test_flow_snapshot_edits_recognition_fields_without_exposing_source_fields()
         "rebuild_split_rows",
         "rebuild_vendor_resolution",
         "recalculate_supplier_rollups",
+        "recalculate_contract_rollups",
         "recalculate_project_rollups",
     ]
 

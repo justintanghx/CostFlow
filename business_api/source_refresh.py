@@ -39,10 +39,13 @@ class RefreshLease:
     manifest_hash: str = ""
     audit_id: str = ""
     source_batch_id: str = ""
+    scheduled_authorization: dict | None = None
 
     @classmethod
-    def begin(cls, head, *, run_id, user_id, session_id, source_key, base_revision, now):
-        if source_key not in SOURCES or not session_id:
+    def begin(cls, head, *, run_id, user_id, session_id, source_key, base_revision, now,
+              scheduled_authorization=None):
+        if (source_key not in SOURCES or not session_id and scheduled_authorization is None
+                or session_id and scheduled_authorization is not None):
             raise RefreshRejected("source_refresh_invalid_scope")
         if head.active_run_id and head.lease_until > now:
             raise RefreshRejected("source_refresh_busy")
@@ -50,7 +53,8 @@ class RefreshLease:
         head.active_run_id = run_id
         head.lease_until = now + LEASE_SECONDS
         return cls(run_id, user_id, session_id, source_key, base_revision,
-                   head.issued_generation, head.lease_until, now + MAX_SECONDS)
+                   head.issued_generation, head.lease_until, now + MAX_SECONDS,
+                   scheduled_authorization=scheduled_authorization)
 
     def require_current(self, head, *, user_id, session_id):
         if (self.user_id != user_id or self.session_id != session_id
@@ -111,8 +115,17 @@ class RefreshLease:
             raise RefreshRejected("source_refresh_input_changed")
 
     def public(self):
-        return {**asdict(self), "export_scope_id": SOURCES[self.source_key],
+        return {**self.state(), "export_scope_id": SOURCES[self.source_key],
                 "heartbeat_seconds": 30, "commit_idempotency_key": f"lark-refresh:{self.run_id}"}
+
+    def state(self):
+        # Keep ordinary human rows readable by the existing pre-extension
+        # RefreshLease(**state) decoder. Only explicitly scheduled rows carry
+        # the new authority field and require the matching runtime.
+        value = asdict(self)
+        if self.scheduled_authorization is None:
+            value.pop("scheduled_authorization")
+        return value
 
 
 @dataclass(frozen=True)
@@ -134,6 +147,14 @@ class PostgresSourceRefresh:
     """Short collection transactions, with final fencing on the caller's cursor."""
     def __init__(self, pool):
         self.pool = pool
+
+    async def _require_owner(self, cur, *, user, session_id, source_key, capability=None, lease=None):
+        if capability is not None:
+            from .original_form_authorization import require_scheduled_owner
+            await require_scheduled_owner(capability, self, user=user, session_id=session_id,
+                source_key=source_key, cursor=cur, lease=lease)
+        elif not session_id or lease is not None and lease.scheduled_authorization is not None:
+            raise RefreshRejected("source_refresh_session_required")
 
     async def available(self):
         from .source_refresh_schema import ready
@@ -174,14 +195,14 @@ class PostgresSourceRefresh:
         from psycopg.types.json import Jsonb
 
         await cur.execute("update business_source_refresh_runs set state=%s where org_id=%s and run_id=%s",
-                          (Jsonb(asdict(lease)), org_id, lease.run_id))
+                          (Jsonb(lease.state()), org_id, lease.run_id))
         await cur.execute("update business_source_refresh_heads set issued_generation=%s,"
                           "committed_generation=%s,active_run_id=%s,lease_until=%s "
                           "where org_id=%s and source_key=%s",
                           (head.issued_generation, head.committed_generation, head.active_run_id,
                            head.lease_until, org_id, lease.source_key))
 
-    async def begin(self, *, user, session_id, source_key, begin_key):
+    async def begin(self, *, user, session_id, source_key, begin_key, scheduled_original_forms=None):
         import uuid
 
         from psycopg.types.json import Jsonb
@@ -191,6 +212,8 @@ class PostgresSourceRefresh:
         async with self.pool.connection() as conn:
             async with conn.cursor() as cur:
                 await lock_source_import_inputs(cur, org_id=user.org_id)
+                await self._require_owner(cur, user=user, session_id=session_id, source_key=source_key,
+                                          capability=scheduled_original_forms)
                 head = await self._head(cur, user.org_id, source_key)
                 await cur.execute("select state from business_source_refresh_runs where org_id=%s "
                                   "and user_id=%s and source_key=%s and begin_key=%s",
@@ -198,6 +221,8 @@ class PostgresSourceRefresh:
                 previous = await cur.fetchone()
                 if previous:
                     lease = RefreshLease(**dict(previous["state"]))
+                    await self._require_owner(cur, user=user, session_id=session_id, source_key=source_key,
+                                              capability=scheduled_original_forms, lease=lease)
                     if lease.session_id != session_id:
                         raise RefreshRejected("source_refresh_session_changed")
                     if lease.status in {"collecting", "sealed"}:
@@ -216,19 +241,24 @@ class PostgresSourceRefresh:
                 revision = await cur.fetchone()
                 lease = RefreshLease.begin(head, run_id=str(uuid.uuid4()), user_id=user.user_id,
                     session_id=session_id, source_key=source_key,
-                    base_revision=int(revision["revision"]) if revision else 0, now=now)
+                    base_revision=int(revision["revision"]) if revision else 0, now=now,
+                    scheduled_authorization=(scheduled_original_forms.binding if scheduled_original_forms is not None else None))
                 await cur.execute("insert into business_source_refresh_runs(run_id,org_id,source_key,"
                                   "generation,user_id,begin_key,state) values(%s,%s,%s,%s,%s,%s,%s)",
                                   (lease.run_id, user.org_id, source_key, lease.generation,
-                                   user.user_id, begin_key, Jsonb(asdict(lease))))
+                                   user.user_id, begin_key, Jsonb(lease.state())))
                 await self._save(cur, user.org_id, head, lease)
                 return lease.public()
 
-    async def operate(self, *, user, session_id, source_key, run_id, action):
+    async def operate(self, *, user, session_id, source_key, run_id, action, scheduled_original_forms=None):
         async with self.pool.connection() as conn:
             async with conn.cursor() as cur:
+                await self._require_owner(cur, user=user, session_id=session_id, source_key=source_key,
+                                          capability=scheduled_original_forms)
                 head = await self._head(cur, user.org_id, source_key)
                 lease = await self._run(cur, user.org_id, source_key, run_id)
+                await self._require_owner(cur, user=user, session_id=session_id, source_key=source_key,
+                                          capability=scheduled_original_forms, lease=lease)
                 if (lease.user_id, lease.session_id) != (user.user_id, session_id):
                     raise RefreshRejected("source_refresh_session_changed")
                 if action == "renew":
@@ -246,8 +276,11 @@ class PostgresSourceRefresh:
                 await self._save(cur, user.org_id, head, lease)
                 return lease.public()
 
-    async def validate(self, cur, body, *, user, session_id, seal=False, lock=True):
+    async def validate(self, cur, body, *, user, session_id, seal=False, lock=True, scheduled_original_forms=None):
         capture = getattr(body, "capture", None)
+        if scheduled_original_forms is not None or capture is not None and not session_id:
+            await self._require_owner(cur, user=user, session_id=session_id, source_key=body.source_key,
+                                      capability=scheduled_original_forms)
         head = await self._head(cur, user.org_id, body.source_key, lock=lock)
         now = await self._clock(cur)
         if capture is None:
@@ -262,6 +295,8 @@ class PostgresSourceRefresh:
         if body.import_mode != "incremental":
             raise RefreshRejected("source_refresh_incremental_required")
         lease = await self._run(cur, user.org_id, body.source_key, capture.run_id)
+        await self._require_owner(cur, user=user, session_id=session_id, source_key=body.source_key,
+                                  capability=scheduled_original_forms, lease=lease)
         inventory = getattr(body, "inventory", body)
         if not hasattr(inventory, "items") or not hasattr(inventory, "protocol"):
             raise RefreshRejected("source_refresh_delta_required")
@@ -282,10 +317,12 @@ class PostgresSourceRefresh:
                 idempotency_key=body.idempotency_key, **identity)
         return ValidatedRefresh(head, lease, lease.hard_deadline if lock and not seal else None)
 
-    async def finish(self, cur, context, *, user, session_id, audit_id, source_batch_id):
+    async def finish(self, cur, context, *, user, session_id, audit_id, source_batch_id, scheduled_original_forms=None):
         # Called after all business work, on exactly the same transaction cursor.
         if context.commit_deadline is None:
             raise RefreshRejected("source_refresh_commit_not_admitted")
+        await self._require_owner(cur, user=user, session_id=session_id, source_key=context.lease.source_key,
+                                  capability=scheduled_original_forms, lease=context.lease)
         context.lease.complete(context.head, now=await self._clock(cur),
                                user_id=user.user_id, session_id=session_id,
                                commit_deadline=context.commit_deadline)

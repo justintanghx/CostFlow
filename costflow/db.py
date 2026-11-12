@@ -118,6 +118,7 @@ SPLIT_COST_CODE_RECOGNITION_COLUMNS = {
     "recognized_cost_code": "TEXT",
     "recognized_cost_code_state": "TEXT",
     "recognized_cost_code_desc": "TEXT",
+    "contract_allocation": "TEXT",
 }
 
 # 来源标记(第二批 base): 标准项目/供应商每行记 'manual'(用户在管理界面手动新增/
@@ -3155,9 +3156,9 @@ class SplitRowDAO:
                         project_name, cost_code, split_amount, split_basis,
                         warning_flags, is_user_modified, updated_at,
                         recognized_project_id, recognized_project_state, recognized_project_name,
-                        recognized_cost_code, recognized_cost_code_state, recognized_cost_code_desc,
+                        recognized_cost_code, recognized_cost_code_state, recognized_cost_code_desc, contract_allocation,
                         org_id, is_deleted
-                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """,
                     (
                         r["row_id"],
@@ -3178,6 +3179,7 @@ class SplitRowDAO:
                         r.get("recognized_cost_code") or "",
                         r.get("recognized_cost_code_state") or "",
                         r.get("recognized_cost_code_desc") or "",
+                        json.dumps(r.get("contract_allocation") or {}),
                         "local",
                         0,
                     ),
@@ -3193,9 +3195,9 @@ class SplitRowDAO:
                 project_name, cost_code, split_amount, split_basis,
                 warning_flags, is_user_modified, updated_at,
                 recognized_project_id, recognized_project_state, recognized_project_name,
-                recognized_cost_code, recognized_cost_code_state, recognized_cost_code_desc,
+                recognized_cost_code, recognized_cost_code_state, recognized_cost_code_desc, contract_allocation,
                 org_id, is_deleted
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 row["row_id"],
@@ -3216,6 +3218,7 @@ class SplitRowDAO:
                 row.get("recognized_cost_code") or "",
                 row.get("recognized_cost_code_state") or "",
                 row.get("recognized_cost_code_desc") or "",
+                json.dumps(row.get("contract_allocation") or {}),
                 "local",
                 0,
             ),
@@ -4982,9 +4985,12 @@ class ContractRowOverrideDAO:
         self.db = db
 
     def all_overrides(self, org_id: str) -> "Dict[str, List[str]]":
+        """Effective choices; pending originals remain stored but lock out matching."""
+        from .services.contract_override_state import pending_contract_restore
+
         out: Dict[str, List[str]] = {}
         for r in self.db.fetchall(
-            "SELECT row_id, contract_ids_json FROM cloud_contract_row_overrides "
+            "SELECT row_id, contract_ids_json, raw_json FROM cloud_contract_row_overrides "
             "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
             (org_id,),
         ):
@@ -4992,8 +4998,39 @@ class ContractRowOverrideDAO:
                 ids = json.loads(r["contract_ids_json"] or "[]")
             except (ValueError, TypeError):
                 ids = []
-            out[str(r["row_id"])] = [str(i) for i in ids if str(i).strip()]
+            out[str(r["row_id"])] = (
+                [] if pending_contract_restore(r["raw_json"]) is not None
+                else [str(i) for i in ids if str(i).strip()]
+            )
         return out
+
+    def pending_restores(self, org_id: str) -> dict[str, dict]:
+        """Read the retained original choice and its explicit recovery reason."""
+        from .services.contract_override_state import pending_contract_restore
+
+        result = {}
+        for row in self.db.fetchall(
+            "SELECT row_id, raw_json FROM cloud_contract_row_overrides "
+            "WHERE org_id=? AND COALESCE(is_deleted,0)=0", (org_id,),
+        ):
+            diagnostic = pending_contract_restore(row["raw_json"])
+            if diagnostic is not None:
+                result[str(row["row_id"])] = diagnostic
+        return result
+
+    def _reassigned_metadata(self, org_id: str, row_id: str) -> str | None:
+        from .services.contract_override_state import contract_override_metadata
+
+        row = self.db.fetchone(
+            "SELECT raw_json FROM cloud_contract_row_overrides WHERE org_id=? AND row_id=?",
+            (org_id, str(row_id)),
+        )
+        original = row["raw_json"] if row is not None else None
+        raw = contract_override_metadata(original)
+        if "contract_rebuild" not in raw:
+            return original
+        raw.pop("contract_rebuild")
+        return json.dumps(raw, ensure_ascii=False, sort_keys=True)
 
     def set(self, org_id: str, row_id: str, contract_ids: "Sequence[str]") -> None:
         now = str(time.time())
@@ -5002,7 +5039,8 @@ class ContractRowOverrideDAO:
         # 业务列 = contract_ids_json/is_deleted(is_deleted=0 → 软删态因不等而照写复活)。
         from .services import mirror_write
 
-        resulting = {"contract_ids_json": payload, "is_deleted": 0}
+        raw = self._reassigned_metadata(org_id, row_id)
+        resulting = {"contract_ids_json": payload, "is_deleted": 0, "raw_json": raw}
         skip, chash = mirror_write.evaluate_upsert(
             self.db,
             "cloud_contract_row_overrides",
@@ -5017,24 +5055,26 @@ class ContractRowOverrideDAO:
                 """
                 INSERT INTO cloud_contract_row_overrides(
                     org_id, row_id, contract_ids_json,
-                    created_at, updated_at, revision, is_deleted, deleted_at, content_hash
-                ) VALUES(?,?,?,?,?,1,0,NULL,?)
+                    created_at, updated_at, revision, is_deleted, deleted_at, content_hash, raw_json
+                ) VALUES(?,?,?,?,?,1,0,NULL,?,?)
                 ON CONFLICT(org_id, row_id) DO UPDATE SET
                     contract_ids_json=excluded.contract_ids_json,
                     updated_at=excluded.updated_at,
                     revision=cloud_contract_row_overrides.revision+1,
-                    is_deleted=0, deleted_at=NULL, content_hash=excluded.content_hash
+                    is_deleted=0, deleted_at=NULL, content_hash=excluded.content_hash,
+                    raw_json=excluded.raw_json
                 """,
-                (org_id, str(row_id), payload, now, now, chash),
+                (org_id, str(row_id), payload, now, now, chash, raw),
             )
 
     def clear(self, org_id: str, row_id: str) -> None:
         now = str(time.time())
+        raw = self._reassigned_metadata(org_id, row_id)
         with self.db.transaction() as conn:
             conn.execute(
                 "UPDATE cloud_contract_row_overrides SET is_deleted=1, deleted_at=?, updated_at=?, "
-                "revision=revision+1 WHERE org_id=? AND row_id=?",
-                (now, now, org_id, str(row_id)),
+                "revision=revision+1, raw_json=? WHERE org_id=? AND row_id=?",
+                (now, now, raw, org_id, str(row_id)),
             )
 
 

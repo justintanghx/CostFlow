@@ -93,7 +93,7 @@ def main():
                     "001", "003", "007", "009", "010", "013", "015", "016",
                     "017", "019", "025", "026", "027", "028",
                     *[f"{version:03d}" for version in range(31, 61)],
-                    "090",  # The retained seed also applies the recovery input counter.
+                    "090", "091",  # Independent recovery/input and source-evidence columns.
                 }
                 connection.execute(LEDGER_SQL)
                 for migration in migrations:

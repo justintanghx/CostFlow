@@ -33,6 +33,7 @@ from .constants import EMPTY_PROJECT_LABEL, UNMATCHED_PROJECT_LABEL
 from .cost_code import CostCodeIndex
 from .project_map import ProjectIndex, ProjectMatch
 from .schema import Record, split_multi_token
+from .services.cost_code_utils import source_cost_code_items
 
 # P3(增补15/16) 增量重识别 + un-sign 回退 总开关。默认开('1'); 置 "0" 退回原行为(align-only
 # 不回退)做全量对照。同一 flag 管 re_recognize_flows 里 is_user_modified 自动码行在「合同被取消/
@@ -166,6 +167,7 @@ class SplitRow:
     # 无流程成本(off-process cost): True 表示这是从「无流程成本」表合成的虚拟拆分行(不是 Lark/Ramp
     # 流程数据)。用于在 流程视角 / 合同匹配 / 拆分缓存持久化 处把它滤掉(它本就没有流程, 也无合同,
     # 也不该被写进 split_rows 表——每次从 OffProcessCostDAO 重建)。别复用 is_synthetic(那是未拆分主行)。
+    contract_allocation: dict = field(default_factory=dict)
     is_off_process: bool = False
 
     @property
@@ -258,6 +260,8 @@ class SplitEngine:
         self.all_rows: Dict[str, SplitRow] = {}
         self.warn_callback = warn_callback or (lambda msg: None)
         self._project_resolver = None  # lazily built ProjectResolver (item 1C-2)
+        self._source_project_index = None
+        self._source_project_resolver = None
         # 合同口径(owner 2026-06-20): 已签合同索引。非 None 时, 识别叶子码后按「同二级 + 识别供应商名称
         # 匹配」向合同对齐(_align_to_contract)。None ⇒ 识别行为与本批落地前完全一致(零改变)。
         self.contract_index = None
@@ -265,6 +269,13 @@ class SplitEngine:
     def set_contract_index(self, contract_index) -> None:
         """注入/刷新已签合同索引(ContractIndex)。台账变了重建后调本方法即可重对齐(配合 re_recognize_flows)。"""
         self.contract_index = contract_index
+
+    def set_source_project_index(self, project_index) -> None:
+        """Bind actual master UIDs for original-form rows in a mixed legacy batch."""
+        from .project_map import ProjectResolver
+
+        self._source_project_index = project_index
+        self._source_project_resolver = ProjectResolver(project_index)
 
     # ---- recognition (item 1C-2) ------------------------------------------
     def _ensure_project_resolver(self):
@@ -348,6 +359,8 @@ class SplitEngine:
         「无 hit」恒等价于「无可对齐合同」(含合同被取消/删除使该 section 不再有签约)。state=='user'
         显式行不在此判定内(调用方已先跳过)。"""
         ci = self.contract_index
+        if getattr(ci, "source_mode", False) or row.contract_allocation:
+            return None
         if ci is None:
             return None
         code = str(row.recognized_cost_code or "").strip()
@@ -1241,6 +1254,161 @@ class SplitEngine:
         return changed
 
     # ---- public API --------------------------------------------------------
+    def _source_contract_split(self, record, source):
+        from hashlib import sha256
+
+        from .services.source_flow_details import SourceFlowResult
+        if not isinstance(source, SourceFlowResult):
+            raise ValueError("source_flow_result_type_invalid")
+        from dataclasses import asdict, replace
+
+        from .services.contract_index import ContractIndex
+        from .services.contract_manual_migration import manual_allocation_protection
+
+        contract_index = self.contract_index or ContractIndex([])
+        project_index = self._source_project_index or self.project_index
+        derived = record.derived or {}
+        if derived.get("recognized_vendor_state") == "user" or derived.get("vendor_is_manual") is True:
+            # Explicit manual blank is authority, not absence. Only supplier
+            # identity changes here; observed payee, source amounts and raw
+            # approval proof remain untouched.
+            supplier = str(derived.get("recognized_vendor_id") or "")
+            source = replace(source, details=tuple(replace(detail, supplier_key=supplier)
+                                                  for detail in source.details))
+        existing = self.rows_by_record.get(record.record_id, [])
+        locks = (record.derived or {}).get("contract_manual_locks", {})
+        if not isinstance(locks, dict):
+            raise ValueError("contract_manual_locks_invalid")
+        by_id = {row.row_id: row for row in existing}
+        protected = set()
+        guards = {}
+        for row in existing:
+            values = asdict(row)
+            values["leaf_overrides_json"] = getattr(row, "leaf_overrides_json", {})
+            guard = manual_allocation_protection(values)
+            guards[row.row_id] = guard
+            if guard.protected_fields or guard.amount_locked or guard.legacy_amount_unknown:
+                protected.add(row.row_id)
+        mapped = [rid for ids in locks.values() for rid in ids]
+        if (len(mapped) != len(set(mapped)) or any(rid not in by_id for rid in mapped)
+                or any(item not in {d.source_item_id for d in source.details} for item in locks)):
+            raise ValueError("contract_manual_source_mapping_invalid")
+        if protected - set(mapped):
+            # New source IDs cannot replace a partially manual tree. Independent
+            # recognition can still refresh when every new allocation proves the
+            # same value; no amount/order/name matching establishes item identity.
+            allocations = ([allocation for detail in source.details
+                            for allocation in contract_index.allocate_source_detail(detail)]
+                           if source.ready and sum(item.amount_minor for item in source.details) == source.total_minor
+                           else [])
+            project_ids = {allocation.project_id for allocation in allocations}
+            codes = {allocation.code for allocation in allocations}
+            parent_ids = {row.parent_row_id for row in existing if row.parent_row_id}
+            for row in existing:
+                guard = guards[row.row_id]
+                if row.row_id not in parent_ids:
+                    if len(project_ids) == 1 and "recognized_project_id" not in guard.protected_fields:
+                        project_id = next(iter(project_ids))
+                        project = project_index.by_id.get(project_id.upper())
+                        row.recognized_project_id = project_id
+                        row.recognized_project_state = "confirmed" if project_id else "unmatched"
+                        row.recognized_project_name = project.name if project else ""
+                    if len(codes) == 1 and not guard.attribution_locked:
+                        code = next(iter(codes))
+                        row.recognized_cost_code = code
+                        row.recognized_cost_code_state = "confirmed" if code else "unmatched"
+                        row.recognized_cost_code_desc = ""
+                if "manual_source_item_mapping_required" not in row.warning_flags:
+                    row.warning_flags.append("manual_source_item_mapping_required")
+            return existing
+        observed_total_minor = source.total_minor
+        manual_source_amount_applied = False
+        if derived.get("source_amount_is_manual") is True:
+            from .services.contract_source_allocation import money_minor
+            try:
+                manual_total = money_minor(derived.get("source_amount_manual_value"))
+            except ValueError:
+                source = replace(source, total_minor=None,
+                    reasons=tuple(dict.fromkeys((*source.reasons, "manual_source_amount_invalid"))))
+            else:
+                if source.ready and len(source.details) == 1:
+                    # A single real source item has an unambiguous edited total.
+                    # Change only the effective copy, never the approval evidence.
+                    source = replace(source, total_minor=manual_total,
+                        details=(replace(source.details[0], amount_minor=manual_total),))
+                    manual_source_amount_applied = True
+                    record.derived["source_amount_diagnostic"] = {
+                        "amount_origin": "manual_source_amount",
+                        "observed_total_minor": observed_total_minor,
+                        "effective_total_minor": manual_total,
+                        "delta_minor": manual_total - observed_total_minor}
+                elif source.ready:
+                    source = replace(source, total_minor=manual_total,
+                        reasons=("manual_source_amount_allocation_required",))
+                else:
+                    source = replace(source, total_minor=manual_total)
+        if not source.ready:
+            record.derived["contract_manual_delta_minor"] = (
+                source.total_minor - observed_total_minor
+                if source.total_minor is not None and observed_total_minor is not None else None)
+            row = SplitRow(f"{record.record_id}-L1", record.record_id, None, 0, 0,
+                split_amount=(source.total_minor / 100 if source.total_minor is not None else 0),
+                split_basis="source_flow_pending", warning_flags=list(source.reasons))
+            self._install(record.record_id, [row])
+            return [row]
+        if sum(item.amount_minor for item in source.details) != source.total_minor:
+            raise ValueError("source_flow_total_mismatch")
+        allocations = [allocation for detail in source.details if detail.source_item_id not in locks
+                       for allocation in contract_index.allocate_source_detail(detail)]
+        rows = []
+        root_id = f"{record.record_id}-L1"
+        leaf_count = len(allocations) + len(mapped)
+        if leaf_count > 1:
+            rows.append(SplitRow(root_id, record.record_id, None, 1, 0,
+                                 split_amount=source.total_minor / 100))
+        for index, allocation in enumerate(allocations):
+            identity = repr((allocation.source_item_id, allocation.project_id,
+                             allocation.code, allocation.contract_id))
+            row_id = (root_id if leaf_count == 1 else
+                      f"{record.record_id}-SRC-" + sha256(identity.encode()).hexdigest()[:20])
+            project = project_index.by_id.get(allocation.project_id.upper())
+            project_name = project.name if project else allocation.project_id
+            row = SplitRow(row_id, record.record_id,
+                root_id if leaf_count > 1 else None,
+                3 if leaf_count > 1 else 0, index + 1,
+                project_name=project_name, cost_code=allocation.code,
+                split_amount=allocation.amount_minor / 100, split_basis=allocation.basis,
+                recognized_project_id=allocation.project_id,
+                recognized_project_name=project_name if project else "",
+                recognized_project_state="confirmed" if allocation.project_id else "unmatched",
+                recognized_cost_code=allocation.code,
+                recognized_cost_code_state="confirmed" if allocation.code else "unmatched",
+                warning_flags=["assumed_average"] if allocation.assumed_average else [])
+            row.contract_allocation = asdict(allocation)
+            row.contract_allocation["amount_origin"] = (
+                "manual_source_amount" if manual_source_amount_applied else "original_source")
+            if manual_source_amount_applied:
+                row.contract_allocation["observed_source_total_minor"] = observed_total_minor
+                row.contract_allocation["effective_source_total_minor"] = source.total_minor
+                row.contract_allocation["manual_source_delta_minor"] = source.total_minor - observed_total_minor
+            row.contract_allocation["supplier_key"] = next(
+                item.supplier_key for item in source.details
+                if item.source_item_id == allocation.source_item_id)
+            rows.append(row)
+        for rid in mapped:
+            original = by_id[rid]
+            if leaf_count > 1 and rid == root_id:
+                # An old unsplit locked row cannot also become its own parent.
+                return existing
+            rows.append(replace(original, parent_row_id=root_id if leaf_count > 1 else None,
+                                level=3 if leaf_count > 1 else 0))
+        leaves_total = sum(round(row.split_amount * 100) for row in rows if row.level in (0, 3))
+        record.derived["contract_manual_delta_minor"] = leaves_total - observed_total_minor
+        if leaf_count > 1:
+            rows[0].split_amount = leaves_total / 100
+        self._install(record.record_id, rows)
+        return rows
+
     def auto_split(self, record: Record) -> List[SplitRow]:
         """Build the initial tree for ``record`` (item 1, bullets ①–③).
 
@@ -1257,8 +1425,37 @@ class SplitEngine:
             single empty row with ``cost_code=""``, ``split_amount=0`` and
             no basis label so the grid does not invent defaults.
         """
+        source = (getattr(record, "derived", None) or {}).get("source_flow_result")
+        from .integrations.original_form_input_status import has_original_form_input
+
+        raw_source = dict(record.derived.get("original_source") or record.raw)
+        if "raw_json" not in raw_source:
+            raw_source["raw_json"] = dict(record.raw)
+        if source is None and (getattr(self.contract_index, "source_mode", False)
+                               or has_original_form_input(raw_source)):
+            from .integrations.source_flow_evidence import source_form_flow_result
+            from .project_map import VendorIndex, VendorResolver
+
+            vendor_resolver = getattr(self.contract_index, "vendor_resolver", None)
+            if vendor_resolver is None:
+                vendor_resolver = VendorResolver(VendorIndex([]))
+            source = source_form_flow_result(raw_source,
+                project_resolver=self._source_project_resolver or self._ensure_project_resolver(),
+                vendor_resolver=vendor_resolver,
+                code_index=self.cost_code_index)
+            record.derived["source_flow_result"] = source
+        if source is not None:
+            from .integrations.source_flow_evidence import source_currency_blocking_reason
+            reason = source_currency_blocking_reason(record.derived.get("original_source") or source.raw_source or record.raw)
+            rows = self._source_contract_split(record, source)
+            for row in rows:
+                row.warning_flags = [flag for flag in row.warning_flags if flag != "source_currency_unsupported_or_ambiguous"]
+                if reason:
+                    row.warning_flags.append("source_currency_unsupported_or_ambiguous")
+            record.derived["source_currency_blocking_reason"] = reason
+            return rows
         proj_raw = split_multi_token(record.get("sw_project_addr"))
-        code_raw = split_multi_token(record.get("sw_cost_code"))
+        code_raw = source_cost_code_items(record.get("sw_cost_code"))
         projects = list(dict.fromkeys(proj_raw))
         codes = list(dict.fromkeys(code_raw))
         # 卡顿·修#17(2026-06-24): amount 原读两次(_to_float + amount_blank), record.get 是纯字典取值
@@ -1276,7 +1473,9 @@ class SplitEngine:
         if has_entry_amounts:
             # An explicit empty slot still belongs to its amount entry. The
             # generic multi-value parser drops empty slots and shifts identity.
-            positional_codes = str(record.get("sw_cost_code") or "").split("|")
+            positional_codes = source_cost_code_items(
+                record.get("sw_cost_code"), preserve_empty=True
+            )
             if len(positional_codes) == len(amt_raw):
                 code_raw = [value.strip() for value in positional_codes]
         multi_project = len(projects) > 1
@@ -1917,6 +2116,7 @@ class SplitEngine:
                     "recognized_cost_code": r.recognized_cost_code,
                     "recognized_cost_code_state": r.recognized_cost_code_state,
                     "recognized_cost_code_desc": r.recognized_cost_code_desc,
+                    "contract_allocation": dict(r.contract_allocation),
                 }
             )
         return out
@@ -1952,6 +2152,8 @@ class SplitEngine:
                 recognized_cost_code=_opt(r, "recognized_cost_code") or "",
                 recognized_cost_code_state=_opt(r, "recognized_cost_code_state") or "",
                 recognized_cost_code_desc=_opt(r, "recognized_cost_code_desc") or "",
+                contract_allocation=(json.loads(_opt(r, "contract_allocation") or "{}")
+                    if isinstance(_opt(r, "contract_allocation"), str) else dict(_opt(r, "contract_allocation") or {})),
             )
             groups.setdefault(row.record_id, []).append(row)
         for rid, rows in groups.items():

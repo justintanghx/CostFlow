@@ -158,6 +158,7 @@ def test_contract_link_cloud_entry_uses_authoritative_row_metadata_without_local
     source = inspect.getsource(GridInteractionMixin._v2_build_grid_context_extra_sections)
 
     assert action_ids == [
+        "contract.open_source_record",
         "contract.open_preview_link",
         "contract.open_download_link",
     ]
@@ -170,3 +171,31 @@ def test_contract_link_cloud_entry_uses_authoritative_row_metadata_without_local
         "preview_url",
     )
     assert opened == ["https://example.test/cloud-b"]
+
+
+def test_default_source_entry_repeat_and_cancel(monkeypatch, qapp):
+    from costflow.services.contract_source_links import contract_source_record_url
+    from tests.test_contract_source_links import evidence
+
+    cid, raw = evidence()
+    url = contract_source_record_url(raw, cid)
+    row = dict(id=cid, contract_name="A", source_record_url=url, has_source_proposals=True)
+    window = _Window()
+    window._v2_cloud_authority_active = lambda: True
+    window._v2_cloud_snapshot = SimpleNamespace(presentation={"metadata": {"contract_links": [row]}})
+    window._v2_resolve_source_proposals = lambda *a: (_ for _ in ()).throw(AssertionError("no resolver"))
+    opened = []
+    monkeypatch.setattr("costflow.services.link_opening.dispatch_authoritative_links",
+                        lambda urls: opened.extend(urls) or SimpleNamespace(ok=True))
+    for _ in range(2):
+        assert window._v2_open_contract_links(_Grid(), "cc-1", "subject_contract_names", "preview_url")
+    assert opened == [url, url]
+    sections = window._v2_build_grid_context_extra_sections("cc-1", "subject_contract_names", grid=_Grid())
+    labels = [entry[0] for section in sections for entry in section.actions]
+    assert any("View source record" in label for label in labels)
+    window._v2_cloud_snapshot.presentation["metadata"]["contract_links"].append(
+        dict(id="legacy", contract_name="B", preview_url="https://example.test/file.pdf"))
+    monkeypatch.setattr("PyQt6.QtWidgets.QInputDialog.getItem", lambda *a: ("", False))
+    assert not window._v2_open_contract_links(_Grid(), "cc-1", "subject_contract_names", "preview_url")
+    assert opened == [url, url]
+    assert "_contract_proposal_workers" not in window.__dict__

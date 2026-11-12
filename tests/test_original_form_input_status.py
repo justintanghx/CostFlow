@@ -1,0 +1,229 @@
+from copy import deepcopy
+
+import pytest
+
+from business_api.original_form_input_summary import (
+    make_input_summary,
+    progress_input_summary,
+    receipt_input_summary,
+)
+from business_api.original_form_source_state import SCHEMA, progress_source_proof
+from costflow.integrations.original_form_input_status import bind_original_form_input
+from tests.test_source_flow_evidence import adapt, payment_source
+
+
+def speed_source():
+    return {"source_key": "speed_lark", "source_record_id": "stable", "record_key": "speed-key",
+        "request_no": "R1", "amount": "100", "payee": "Keep recipient", "raw_json": {"_original_form": {
+            "schema": "costflow.original-form.v1", "source_identity": ["speed_lark", "stable"],
+            "source_id": "speed_1", "unique_request_match": True,
+            "record": {"record_id": "rec1", "fields": {"Request No.": "R1", "Amount": 100,
+                "Currency": ["USD"], "Project": "975 Berry Ave", "Payee's full name": "Contract Supplier"}}}}}
+
+
+@pytest.mark.parametrize("kind", ["payment", "speed"])
+@pytest.mark.parametrize("change,category", [("none", None), ("total", "source_total_changed"),
+    ("missing", "binding"), ("identity", "binding"), ("invalid_total", "source_fields")])
+def test_input_status_keeps_existing_binding_and_total_rules(kind, change, category):
+    row = payment_source() if kind == "payment" else speed_source()
+    packet = row["raw_json"]["_original_form"]
+    if change in {"total", "invalid_total"}:
+        packet["record"]["fields"]["Confirm Total Amount" if kind == "payment" else "Amount"] = (
+            200 if change == "total" else "unreadable")
+    elif change == "missing":
+        row["raw_json"].pop("_original_form")
+    elif change == "identity":
+        packet["source_identity"][1] = "different"
+    before = deepcopy(row)
+    bound = bind_original_form_input(row)
+    actual = adapt(row)
+    assert bound.source_identity == actual.source_identity
+    assert bound.total_minor == actual.total_minor == 10000
+    assert bound.reasons == actual.reasons
+    assert bound.input_categories == (() if category is None else (category,))
+    assert row == before
+    if change != "none":
+        assert actual.details == () and bound.normalized_source == before
+    summary = make_input_summary([row])
+    assert summary["pending"] == int(category is not None)
+    assert summary["counts"]["source_total_changed"] == int(change == "total")
+
+
+def test_supplier_and_currency_are_separate_from_proven_total_change():
+    payment = payment_source()
+    payment["raw_json"]["_original_form"].pop("supplier_evidence")
+    assert adapt(payment).ready  # Preserve the existing unresolved supplier semantics.
+    assert bind_original_form_input(payment).input_categories == ("supplier",)
+    speed = speed_source()
+    speed["raw_json"]["_original_form"]["record"]["fields"]["Currency"] = ["CAD"]
+    assert bind_original_form_input(speed).input_categories == ("currency",)
+    assert bind_original_form_input(speed).reasons == adapt(speed).reasons
+    assert make_input_summary([payment, speed])["counts"] == {
+        "binding": 0, "source_total_changed": 0, "supplier": 1, "currency": 1, "source_fields": 0}
+
+
+def state(*, status=True):
+    proof = {"schema": SCHEMA, "revision": 1, "identity_hash": "identities", "row_count": 1, "input_hash": "content"}
+    result = {"schema": SCHEMA, "run_id": "run", "record_keys": ["key"], "before": proof, "after": proof}
+    if status:
+        result["input_status"] = make_input_summary([payment_source()])
+    return result
+
+
+def test_legacy_receipt_is_unknown_and_replay_preserves_original_state():
+    old = state(status=False)
+    original = deepcopy(old)
+    assert receipt_input_summary(old)["state"] == "unknown"
+    assert receipt_input_summary(old)["unknown"] == 1
+    result = {"business_changed": False, "revision": 1, "authoritative_readback": {"original_form_refresh": old}}
+    progress = {"scope": {"source_proof": old["before"], "record_keys": ["key"]},
+                "chunks": [{"run_id": "run", "record_keys": ["key"], "result": result}]}
+    assert progress_source_proof(progress) == old["after"]
+    assert progress_input_summary(progress)["state"] == "unknown"
+    assert old == original and "input_status" not in old
+
+
+@pytest.mark.parametrize("change", ["count", "bool", "schema", "category", "negative", "unreported_pending"])
+def test_present_invalid_summary_is_not_treated_as_known_success(change):
+    value = state()
+    summary = value["input_status"]
+    if change == "count":
+        summary["checked"] = 2
+    elif change == "bool":
+        summary["pending"] = False
+    elif change == "schema":
+        summary["schema"] = "future-unrecognized-schema"
+    elif change == "category":
+        summary["counts"].pop("currency")
+    elif change == "negative":
+        summary["counts"]["binding"] = -1
+    else:
+        summary["pending"] = 1
+    with pytest.raises(ValueError, match="original_form_input_summary_invalid"):
+        receipt_input_summary(value)
+
+
+@pytest.mark.parametrize("flag", ["original_form:payment_source_total_changed", "original_form:speed_source_total_changed"])
+def test_amount_change_warning_repaints_cloud_and_legacy_without_editing_values(flag):
+    import json
+
+    from costflow import ui_colors
+    from costflow.schema import Record
+    from costflow.services.runtime_presentation import normalize_runtime_presentation_row
+    from costflow.split_engine import SplitRow
+    from costflow.views.presenter import _populate
+    values = {"row_id": "leaf", "level": 0, "split_amount": 100, "warning_flags": json.dumps([flag]),
+              "recognized_vendor_id": "", "recognized_vendor_state": "user"}
+    before = deepcopy(values)
+    structure, normalized = normalize_runtime_presentation_row("flow", row_key="leaf", raw=values, values=values)
+    assert structure["cell_backgrounds"]["split_amount"] == ui_colors.WARN
+    assert structure["tooltips"]["split_amount"]["message_key"] == "grid.tooltip.original_form.source_total_changed"
+    assert normalized["split_amount"] == 100 and normalized["recognized_vendor_id"] == ""
+    assert values == before
+    rec = Record(1, 1, {"amount": "100", "payee": "Retained"}, {"amount": "100", "payee": "Retained"})
+    row = SplitRow("leaf", 1, None, 0, 0, split_amount=100, warning_flags=[flag])
+    shown = _populate(rec, row, None, None)
+    assert shown.tooltips["split_amount"]["message_key"] == "grid.tooltip.original_form.source_total_changed"
+    assert row.split_amount == 100 and rec.get("amount") == "100"
+    row.warning_flags = ["original_form_evidence_missing"]
+    after = _populate(rec, row, None, None)
+    assert "split_amount" not in after.tooltips
+    missing = {**values, "warning_flags": ["original_form_evidence_missing"]}
+    after, _ = normalize_runtime_presentation_row("flow", row_key="leaf", raw=missing, values=missing)
+    assert "split_amount" not in after["tooltips"]
+
+
+def test_ramp_binding_does_not_depend_on_original_form_packet():
+    row = {"source_key": "ramp", "source_record_id": "stable", "record_key": "key", "amount": "100",
+           "raw_json": {}, "payee": "Retained", "desc_project": "975 Berry Ave"}
+    bound = bind_original_form_input(row)
+    assert not bound.reasons and not bound.input_categories and bound.normalized_source is row
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_server_lost_response_replays_exact_known_or_old_unknown_receipt(monkeypatch, old):
+    import asyncio
+    from types import SimpleNamespace
+
+    from business_api import original_form_refresh as refresh
+    from business_api.models import UserContext
+    saved_state = state(status=not old)
+    result = {"original_form_record_keys": ["key"], "authoritative_readback": {"original_form_refresh": saved_state}}
+    original = deepcopy(result)
+    class Store:
+        async def begin(self, **kwargs):
+            return {"status": "succeeded", "run_id": "run", "commit_idempotency_key": "key"}
+    class Repo:
+        source_refresh = Store()
+        async def source_delta_result(self, request, **kwargs):
+            assert request.idempotency_key == "key"
+            return SimpleNamespace(original_form_record_keys=["key"], model_dump=lambda **kw: deepcopy(result))
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Replay must not fetch current forms or manufacture a fresh summary")
+    monkeypatch.setattr(refresh, "LarkNightlyCollector", forbidden)
+    for _ in range(2):
+        replay = asyncio.run(refresh.refresh_original_forms(Repo(), user=UserContext(user_id="u", role="super_admin"),
+            session_id="real-session", source_key="speed_lark", record_keys=["key"], begin_key="same-begin",
+            impact=None, operation_id="operation", diagnostics_id="diag"))
+        assert replay["replayed"] and replay["result"] == original
+        summary = receipt_input_summary(replay["result"]["authoritative_readback"]["original_form_refresh"])
+        assert summary["state"] == ("unknown" if old else "ready")
+    assert result == original
+
+
+@pytest.mark.parametrize("packed", [False, True])
+def test_proven_total_diagnostic_survives_manual_merge_without_changing_manual_cost(packed, monkeypatch):
+    from business_api.flow_leaf_projection import (
+        _manual_projection_rows,
+        _merge_manual_leaf,
+        _pack_manual_projection_rows,
+    )
+    from tests.test_contract_projection_protection import leaf
+    monkeypatch.setenv("BUSINESS_API_MANUAL_SOURCE_AMOUNTS_ENABLED", "1")
+    source = speed_source()
+    source["raw_json"]["_original_form"]["record"]["fields"]["Amount"] = 200
+    original = deepcopy(source)
+    source["_source_total_changed"] = bind_original_form_input(source).reasons[0]
+    raw = {"row_id": "1-L1", "record_id": 1, "level": 1, "sort_order": 1, "split_amount": 100,
+           "recognized_project_id": "S0047", "recognized_cost_code": "", "recognized_cost_code_state": "user",
+           "warning_flags": ["kept_note"], "is_user_modified": 1,
+           "contract_override_ids_json": "[]", "contract_override_raw_json": "{}"}
+    selected = _pack_manual_projection_rows([raw])[0] if packed else raw
+    manual = _manual_projection_rows(source, record_id=1, manual_rows=[selected], output_revision=2)[0]
+    result = _merge_manual_leaf(leaf(split_amount=200), manual)
+    assert result.split_amount == 100 and result.attribution_locked
+    assert result.recognized_cost_code == "" and not result.contract_allocation
+    assert "original_form:speed_source_total_changed" in result.warning_flags
+    assert "kept_note" in result.warning_flags
+    assert source["amount"] == original["amount"] and source["raw_json"] == original["raw_json"]
+    # Revalidation clears only this derived diagnosis, never the stored manual facts.
+    source["_source_total_changed"] = ""
+    raw["warning_flags"] = list(result.warning_flags)
+    selected = _pack_manual_projection_rows([raw])[0] if packed else raw
+    cleared = _manual_projection_rows(source, record_id=1, manual_rows=[selected], output_revision=3)[0]
+    assert "original_form:speed_source_total_changed" not in cleared.warning_flags
+    assert "kept_note" in cleared.warning_flags and cleared.split_amount == 100
+
+
+def test_empty_ledger_api_engine_uses_actual_project_uids_for_original_form():
+    from business_api.flow_leaf_projection import _projection_engine_from_rows, _record_from_source
+    source = speed_source()
+    packet = source["raw_json"]["_original_form"]
+    packet["source_id"] = "speed_3"
+    packet["record"]["fields"] = {"Request No.": "R1", "Confirm Total Amount": 100, "Currency": ["USD"],
+        "Payment Details": "Payment Details1|Payment Details2", "Payment Details-Amount": "30|70",
+        "Project Name": "975 Berry Ave|976 Berry Ave", "Vendor Name": "Supplier",
+        "Payment Details-Hard Cost Cost Code": "06-11-0030|06-11-0030",
+        "Payment Details-Reason for payment": "Framing first|Framing second"}
+    engine, _ = _projection_engine_from_rows(project_rows=[
+        {"project_id": "S0047", "project_name": "975 Berry Ave"},
+        {"project_id": "S0048", "project_name": "976 Berry Ave"}],
+        cost_code_rows=[{"code": "06-11-0030", "description": "Framing", "level": 3, "sort_index": 0}],
+        vendor_rows=[], contract_rows=[])
+    assert not engine.contract_index.source_mode
+    assert all(key.startswith("__NAME_AUTHORITY") for key in engine.project_index.by_id)
+    rows = engine.auto_split(_record_from_source(source))
+    leaves = [row for row in rows if row.contract_allocation]
+    assert [(row.recognized_project_id, row.split_amount) for row in leaves] == [("S0047", 30), ("S0048", 70)]
+    assert all(row.contract_allocation["project_id"] == row.recognized_project_id and not row.contract_allocation["contract_id"] for row in leaves)
+    assert source["amount"] == "100" and source["payee"] == "Keep recipient"

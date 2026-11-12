@@ -515,6 +515,12 @@ async def mutation_scope(cur, bodies, user, *, extra_project_ids=()):
                                 comparison_write=comparison_write, candidate_dependencies=not classification_only)
     leaf_writes = await _leaf_value_write_projects(cur, bodies, user)
     if leaf_writes is not None:
+        if extra_project_ids and any(body.entity_type == "split_row" and body.operation == "update"
+                and _descriptor_field_key(body) == "recognized_project_name" for body in bodies):
+            # Internal history restoration supplies already-authorized original
+            # and restored owners. Do not drop one when its original command
+            # now resolves to the row's current (opposite) side of the move.
+            leaf_writes = tuple(sorted(set(leaf_writes) | set(extra_project_ids)))
         scope = replace(scope, project_ids=tuple(sorted(set(scope.project_ids) | set(leaf_writes))),
                         write_project_ids=leaf_writes,
                         comparison_project_ids=scope.project_ids if comparison_write else ())

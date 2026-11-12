@@ -1754,7 +1754,7 @@ def _budget_scope_import_case(
                 assert params == ("local", "local")
                 self.result = [{"required": global_repair}]
             elif sql.endswith("as supported"):
-                assert params == ("local", mode == "deferred_v1", "costflow.project-financial-inputs.v2")
+                assert params == ("local", mode == "deferred_v1", "costflow.project-financial-inputs.v3")
                 assert "left join business_project_financial_snapshot_read" in sql
                 assert "snapshot.project_id is null" in sql
                 self.result = [{"supported": baseline_complete and not (params[1] and legacy_seal)}]
@@ -1879,7 +1879,7 @@ def test_budget_import_enqueues_only_successfully_written_projects(monkeypatch, 
             return [{"scope_key": key, "revision": cursor.revisions.get(key, 0)} for key in params[1]]
 
         for rules, versions, remains_current in [
-            ("costflow.project-financial-inputs.v2", {"global": 5, "project:B": 9}, True),
+            ("costflow.project-financial-inputs.v3", {"global": 5, "project:B": 9}, True),
             ("costflow.project-publication-inputs.v1",
              {"global": 5, "project:A": 7, "project:B": 9, "comparison:A": 0, "comparison:B": 0}, False),
         ]:

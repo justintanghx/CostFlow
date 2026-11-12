@@ -2223,7 +2223,8 @@ async def _materialize_automatic_projection_tree(
             'materialized_from','flow_projection',
             'source_key',leaf.source_key,
             'record_key',leaf.record_key,
-            'output_revision',leaf.output_revision
+            'output_revision',leaf.output_revision,
+            'contract_allocation',leaf.contract_allocation
           )::text
         from business_flow_projection_leaf_rows leaf
         where leaf.org_id=%s and leaf.source_key=%s and leaf.record_key=%s
@@ -2406,6 +2407,11 @@ async def apply_split_row_mutation(
             recognized_project_id, recognized_project_name = (
                 await _project_identity_for_name(cur, _stringify(value), user)
             )
+            if not restoring_history:
+                from .contract_allocation_edits import retain_invalidated_manual_allocation
+
+                await retain_invalidated_manual_allocation(cur, org_id=user.org_id, row_id=row_id,
+                    field=field_key, before=existing.get("recognized_project_id"), after=recognized_project_id)
             await cur.execute(
                 """update split_rows set recognized_project_id=%s,
                 recognized_project_state='user',recognized_project_name=%s,
@@ -2419,6 +2425,11 @@ async def apply_split_row_mutation(
                 await _cost_code_identity_for_value(cur, _stringify(value))
                 if _stringify(value).strip() else ("", "")
             )
+            if not restoring_history:
+                from .contract_allocation_edits import retain_invalidated_manual_allocation
+
+                await retain_invalidated_manual_allocation(cur, org_id=user.org_id, row_id=row_id,
+                    field=field_key, before=existing.get("recognized_cost_code"), after=recognized_cost_code)
             await cur.execute(
                 """update split_rows set recognized_cost_code=%s,
                 recognized_cost_code_state='user',recognized_cost_code_desc=%s,
@@ -2429,6 +2440,11 @@ async def apply_split_row_mutation(
             return
         if field_key != "split_amount":
             raise MutationRejected(400, "unsupported_field", "split field is not editable")
+        if not restoring_history:
+            from .contract_allocation_edits import retain_invalidated_manual_allocation
+
+            await retain_invalidated_manual_allocation(cur, org_id=user.org_id, row_id=row_id,
+                field=field_key, before=existing.get("split_amount"), after=value)
         await cur.execute(
             """update split_rows set split_amount=%s,is_user_modified=1,
             updated_at=extract(epoch from now()),revision=revision+1

@@ -16,6 +16,18 @@ def source_content_hash(row, source_key):
                                    "values": source_business_values(row, source_key)})
 
 
+def _matches_source_upload_hash(row, source_key, uploaded_hash):
+    """Compare a client inventory without letting it erase server-only evidence."""
+    if source_content_hash(row, source_key) == uploaded_hash:
+        return True
+    raw = _flow_raw_json_payload(row.get("raw_json"), row)
+    if "_original_form" not in raw:
+        return False
+    client_raw = dict(raw)
+    client_raw.pop("_original_form")
+    return source_content_hash({**row, "raw_json": client_raw}, source_key) == uploaded_hash
+
+
 async def compare_source_inventory(cur, body, *, org_id):
     from .change_events import canonical_content_hash
     from .models import SourceInventoryResponse
@@ -56,7 +68,19 @@ async def compare_source_inventory(cur, body, *, org_id):
             "and record_key=any(%s::text[]) and coalesce(is_deleted,0)=0",
             (org_id, body.source_key, uncached[offset:offset + 512]))
         matched.update(row["record_key"] for row in await cur.fetchall()
-            if source_content_hash(dict(row), body.source_key) == incoming[row["record_key"]])
+            if _matches_source_upload_hash(dict(row), body.source_key, incoming[row["record_key"]]))
+    # A server-only evidence cache is intentionally absent from old 16-column
+    # inventories. Only fetch mismatched keys carrying that cache, in bounded
+    # batches; retain the complete authoritative hash for OCC and refresh.
+    evidence_mismatches = [key for key in keys if key in trusted and key not in matched]
+    for offset in range(0, len(evidence_mismatches), 512):
+        await cur.execute(f"select {', '.join(FLOW_TRANSACTION_COLUMNS)} "
+            "from source_transactions where org_id=%s and source_key=%s "
+            "and record_key=any(%s::text[]) and coalesce(is_deleted,0)=0 "
+            "and raw_json ? '_original_form'",
+            (org_id, body.source_key, evidence_mismatches[offset:offset + 512]))
+        matched.update(row["record_key"] for row in await cur.fetchall()
+            if _matches_source_upload_hash(dict(row), body.source_key, incoming[row["record_key"]]))
     if body.source_key in {"speed_lark", "payment_lark"} and matched:
         # Even unchanged content must reconcile a legacy alias/cross-source
         # collision. Keep ordinary unique parents on the hash-only path.
@@ -232,6 +256,47 @@ def source_business_values(row: dict, source_key: str) -> dict:
     return values
 
 
+def retain_original_form_evidence(old: dict | None, incoming: dict, source_key: str) -> dict:
+    """Ordinary source uploads cannot establish or replace API-verified evidence.
+
+    Preserve an existing cache for the same source identity. A material source
+    change retains its audit evidence but revokes the binding until the dedicated
+    official-reader transaction refreshes it. Transport/location changes alone
+    do not revoke it. This function grants no trust to a caller-supplied flag.
+    """
+    from copy import deepcopy
+
+    new_raw = _flow_raw_json_payload(incoming.get("raw_json"), incoming)
+    old_raw = _flow_raw_json_payload(old.get("raw_json"), old) if old else {}
+    previous = old_raw.get("_original_form")
+    if "_original_form" in new_raw and (
+        previous is None or new_raw["_original_form"] != previous
+    ):
+        raise ValueError("original_form_requires_verified_server_refresh")
+    if previous is None:
+        return incoming
+    before = source_business_values(old, source_key)
+    after = source_business_values(incoming, source_key)
+    identity = [source_key, before["source_record_id"]]
+    if after["source_record_id"] != identity[1] or before["record_key"] != after["record_key"]:
+        raise ValueError("original_form_source_identity_changed")
+    for values in (before, after):
+        values["raw_json"].pop("_original_form", None)
+        for field in _LOCATION_FIELDS:
+            values.pop(field, None)
+            values["raw_json"].pop(field, None)
+    retained = deepcopy(previous)
+    if not isinstance(retained, dict):
+        raise ValueError("original_form_existing_evidence_invalid")
+    if retained.get("source_identity") != identity:
+        raise ValueError("original_form_existing_identity_invalid")
+    if before != after:
+        retained["unique_request_match"] = False
+        retained["binding_invalidated_reason"] = "source_business_values_changed"
+    new_raw["_original_form"] = retained
+    return {**incoming, "raw_json": new_raw}
+
+
 @dataclass(frozen=True)
 class SourceImportChanges:
     changed_rows: list[dict]
@@ -297,7 +362,7 @@ async def plan_source_import_changes(cur, body, *, existing_rows=None) -> Source
             current = preloaded
         for key in batch:
             old = current.get(key)
-            new_row = incoming[key]
+            new_row = retain_original_form_evidence(old, incoming[key], source_key)
             if old is None:
                 added += 1
             elif old.get("is_deleted"):
@@ -376,7 +441,7 @@ async def supports_resolved_source_scope(cur, *, org_id, source_key, record_keys
       select (select revision is not null from latest)
         and not exists(select 1 from business_project_financial_snapshot_read snapshot,latest
           where snapshot.org_id=%s and snapshot.output_revision=latest.revision
-            and snapshot.input_proof#>>'{{inputs,rules}}' is distinct from 'costflow.project-financial-inputs.v2')
+            and snapshot.input_proof#>>'{{inputs,rules}}' is distinct from 'costflow.project-financial-inputs.v3')
         and not exists(select 1 from canonical_flow_cost_facts fact
           left join business_flow_leaf_financial_fingerprints baseline
             on baseline.org_id=fact.org_id and baseline.row_id=fact.row_id

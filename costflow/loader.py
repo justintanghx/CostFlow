@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import re
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Dict, List, Mapping, Optional, Tuple
@@ -319,8 +320,11 @@ def load_flow_transactions(
     """Read canonical online-source rows from SQLite and return ``Record`` objects."""
     rows = FlowTransactionDAO(db).all_rows()
     overrides: Dict[Tuple[int, str], str] = {}
+    manual_amount_ids = set()
     for (rid, col), ov in CellStateDAO(db).all_overrides().items():
         overrides[(rid, col)] = ov.value
+        if col == "amount" and ov.is_user_modified:
+            manual_amount_ids.add(rid)
 
     records: List[Record] = []
     for idx, row in enumerate(rows):
@@ -343,6 +347,10 @@ def load_flow_transactions(
                     effective[key] = overrides[(rid, key)]
 
         derived = _recognition_derived(row)
+        derived["original_source"] = deepcopy(dict(row))
+        if rid in manual_amount_ids:
+            derived["source_amount_is_manual"] = True
+            derived["source_amount_manual_value"] = overrides[(rid, "amount")]
         # 是否计入动态: 把用户对该流程的覆盖(cell_state)带进 derived; 没覆盖则不放, 求和时按默认实时算。
         flag_override = overrides.get((rid, INCLUDE_IN_DYNAMIC_COL))
         if flag_override is not None:
@@ -352,6 +360,9 @@ def load_flow_transactions(
         vid_ov = overrides.get((rid, "recognized_vendor_id"))
         vname_ov = overrides.get((rid, "recognized_vendor_name"))
         if vid_ov is not None or vname_ov is not None:
+            derived["vendor_is_manual"] = True
+            if vid_ov is None:
+                derived["recognized_vendor_id"] = ""
             if vid_ov is not None:
                 derived["recognized_vendor_id"] = vid_ov
             if vname_ov is not None:

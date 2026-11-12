@@ -34,6 +34,7 @@ from costflow.services.cloud_view_authority import (
     canonical_snapshot_content_hash,
     snapshot_presentation_identity,
 )
+from costflow.services.contract_override_state import contract_restore_reason
 from costflow.services.error_guard import (
     log_exception,
     record_error_diagnostic,
@@ -7914,7 +7915,8 @@ class CloudAuthorityMixin:
                         row.tooltips[pending_field] = t_for_language(
                             "ui.edit.pending.level_required", context.language
                         )
-            if isinstance(contract_ids, list) and len(contract_ids) > 1:
+            pending_contract_restore = contract_restore_reason(source_values.get("warning_flags")) is not None
+            if isinstance(contract_ids, list) and len(contract_ids) > 1 and not pending_contract_restore:
                 row.tooltips["attributed_contract"] = t_for_language("contract.attribution.multiple", context.language).format(count=len(contract_ids))
             if cost_code_level or row.parent_row_key or row.level:
                 flat_layout = False
@@ -7934,6 +7936,10 @@ class CloudAuthorityMixin:
                 "source_row_id": row.source_row_id,
                 "parent_row_key": row.parent_row_key,
             }
+            if pending_contract_restore:
+                # Derived from retained authority, never a source remark or
+                # an optimistic cell label. Only explicit contract edits use it.
+                metadata[row_key]["contract_pending_restore"] = True
         if mode == ViewMode.COST_SUMMARY and any("summary_project_number" in row.raw_cells for row in rows):
             rows.sort(key=lambda row: (
                 str(row.raw_cells.get("summary_cost_owner") or "").casefold(),
@@ -8181,7 +8187,11 @@ class CloudAuthorityMixin:
                 self._v2_update_transient_read_only_state()
                 return True
         manual_incurred = (((meta or {}).get("field_mutations") or {}).get(str(col_key)) or {}).get("payload", {}).get("field_key") == "incurred_manual"
-        if old_value == new_value and not restore_auto and not manual_incurred:
+        pending_contract_choice = (
+            str(col_key) == "attributed_contract"
+            and (meta or {}).get("contract_pending_restore") is True
+        )
+        if old_value == new_value and not restore_auto and not manual_incurred and not pending_contract_choice:
             message = t("status.cloud.edit_no_change")
             if refresh_dialog is not None:
                 status_label = getattr(refresh_dialog, "status_label", None)

@@ -137,11 +137,27 @@ class BusinessApiSourceImportLifecycle:
         invalidate_caches,
         clear_pending_identity=lambda: None,
         capture=None,
+        original_forms=None,
     ) -> None:
         self._worker = worker
         self._invalidate_caches = invalidate_caches
         self._clear_pending_identity = clear_pending_identity
         self._capture = capture
+        self._original_forms = original_forms
+        self._progress = None
+        self._continuation_cancelled = False
+
+    def _continue_forms(self, response):
+        if self._original_forms is not None:
+            try:
+                response["original_form_refresh"] = self._original_forms(
+                    response, self._progress, lambda: self._continuation_cancelled)
+            except Exception:
+                response["original_form_refresh"] = {"status": "pending", "error_code": "original_form_continuation_failed"}
+        state = response.get("original_form_refresh", {}).get("status", "not_required")
+        if state in {"completed", "not_required"}:
+            self._clear_pending_identity()
+        return response
 
     def _finish_capture(self, status="", *, uncertain=False):
         if self._capture is not None:
@@ -154,6 +170,7 @@ class BusinessApiSourceImportLifecycle:
                 self._capture.stop_heartbeat()
 
     def preview(self, *, progress=None) -> dict[str, Any]:
+        self._progress = progress
         try:
             response = self._worker.preview(progress=progress)
             if (
@@ -162,8 +179,8 @@ class BusinessApiSourceImportLifecycle:
             ):
                 if response.get("business_changed") is not False:
                     self._invalidate_caches()
-                self._clear_pending_identity()
                 self._finish_capture()
+                response = self._continue_forms(dict(response))
             return response
         except Exception as exc:
             uncertain = bool(getattr(exc, "retryable", False)
@@ -196,8 +213,8 @@ class BusinessApiSourceImportLifecycle:
             response.setdefault("status", "succeeded")
             if response.get("business_changed") is not False:
                 self._invalidate_caches()
-            self._clear_pending_identity()
             self._finish_capture()
+            response = self._continue_forms(response)
         return response
 
     def cancel_preview(self) -> dict[str, Any]:
@@ -207,6 +224,7 @@ class BusinessApiSourceImportLifecycle:
         return response
 
     def request_cancel(self) -> None:
+        self._continuation_cancelled = True
         self._worker.cancel()
 
     def cancel(self) -> None:
@@ -234,6 +252,11 @@ class BusinessApiFlowSourceImportAdapter:
         client = build_business_api_client_from_cloud(self._db, self._cloud)
         return AutomaticSourceCapture(client, source_key=source_key,
             session_id=str(self._cloud.session_id()), download_root=downloads_dir(download_root)).start()
+
+    def _continue_original_forms(self, response, progress, cancelled=None):
+        from .original_form_continuation import continue_original_forms
+        client = build_business_api_client_from_cloud(self._db, self._cloud)
+        return continue_original_forms(client, self._db, response, progress=progress, cancelled=cancelled)
 
     def import_file(
         self,
@@ -354,8 +377,11 @@ class BusinessApiFlowSourceImportAdapter:
             timeout_seconds=operation_timeout,
             confirm_timeout_seconds=operation_timeout,
         )
-        use_delta = capture is not None or clean_source_key != SOURCE_RAMP and (
-            not pending_key or pending.get("protocol") == "source.delta.v1")
+        payment_capture_file = clean_source_key == SOURCE_PAYMENT_LARK and str(file_path).lower().endswith(".json")
+        if payment_capture_file and capture is not None:
+            raise ValueError("payment_capture_file_requires_manual_file_authority")
+        use_delta = not payment_capture_file and (capture is not None or clean_source_key != SOURCE_RAMP and (
+            not pending_key or pending.get("protocol") == "source.delta.v1"))
         if not pending_key:
             self._save_pending_identity(
                 identity_slot,
@@ -370,6 +396,9 @@ class BusinessApiFlowSourceImportAdapter:
 
             raw_worker = SourceDeltaWorker(raw_client, request, source_key=clean_source_key,
                                           resume_existing=bool(pending_key))
+        elif payment_capture_file:
+            raw_worker = RawFileImportWorker(raw_client, request, resume_existing=bool(pending_key),
+                                             resume_only=bool(pending_key))
         elif clean_source_key in {"speed_lark", "payment_lark"}:
             raw_worker = RawFileImportWorker(raw_client, request, resume_existing=True, resume_only=True)
         else:
@@ -379,6 +408,7 @@ class BusinessApiFlowSourceImportAdapter:
             invalidate_caches=self._invalidate_caches,
             clear_pending_identity=lambda: self._clear_pending_identity(identity_slot),
             capture=capture,
+            original_forms=self._continue_original_forms,
         )
 
     def _identity_slot(

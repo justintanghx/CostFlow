@@ -14,6 +14,29 @@ from .leaf_cell_overrides import effective_recognized_code_sql, leaf_override_sq
 CANONICAL_FLOW_COST_FACT_INTERFACE = "canonical_flow_cost_facts.v1"
 
 
+def effective_contract_ids_sql(*, override_alias: str = "override", attribution_alias: str = "attribution") -> str:
+    """Unresolved retained manual IDs are locked choices, never deductions.
+
+    Their original values remain in the input table and recovery journal. A
+    matching active ID alone does not prove that the restored association is
+    valid. Returning an explicit empty list also prevents automatic fallback.
+    """
+    if not override_alias.isidentifier() or not attribution_alias.isidentifier():
+        raise ValueError("contract assignment aliases must be identifiers")
+    return (f"case when coalesce(nullif({override_alias}.raw_json,''),'{{}}')::jsonb "
+            "#>> '{contract_rebuild,status}' = 'pending_restore' then '[]' "
+            f"else coalesce({override_alias}.contract_ids_json,"
+            f"{attribution_alias}.contract_ids_json,'[]') end")
+
+
+def source_currency_cost_eligible_sql(*, leaf_alias: str = "leaf") -> str:
+    """Consume the verified source warning, without reinterpreting manual data."""
+    if not leaf_alias.isidentifier():
+        raise ValueError("leaf alias must be an identifier")
+    return (f"not (coalesce({leaf_alias}.warning_flags,'[]'::jsonb) "
+            "? 'source_currency_unsupported_or_ambiguous')")
+
+
 def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", project_scoped: bool = False,
                                   materialized: bool = False, record_scoped: bool = False, row_scoped: bool = False) -> str:
     """Return the bounded-org CTE for authoritative Flow leaf cost facts.
@@ -41,6 +64,7 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
         cell_alias="include_state",
     )
     effective = leaf_override_sql("include_in_dynamic", f"case when {effective} then 'yes' else 'no' end")
+    effective = f"case when {source_currency_cost_eligible_sql()} then {effective} else 'no' end"
     remark = leaf_override_sql("remark", "coalesce(remark_state.value,source.remark,'')")
     dynamic_override = leaf_override_sql("include_in_dynamic", "coalesce(include_state.value,'')")
     leaf_relation = "business_flow_projection_leaf_rows"
@@ -82,6 +106,7 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
              coalesce(leaf.split_amount,0)::numeric as split_amount,
              leaf.split_basis as projection_split_basis,
              leaf.warning_flags,leaf.is_user_modified,leaf.output_revision,
+             leaf.contract_allocation,
              source.source_row,source.amount as source_flow_amount,
              coalesce(nullif(amount_state.value,''),source.amount) as flow_amount,
              source.request_no,source.flow_type,source.status as flow_status,

@@ -1,0 +1,256 @@
+"""Anonymous original-form shapes, never historical allocation inputs."""
+from copy import deepcopy
+
+import pytest
+
+from costflow.cost_code import CostCodeEntry, CostCodeIndex
+from costflow.project_map import (
+    ProjectIndex,
+    ProjectResolver,
+    VendorIndex,
+    VendorResolver,
+    make_project,
+)
+from costflow.services.source_flow_details import adapt_source_transaction
+
+
+def resolver(extra=()):
+    return ProjectResolver(ProjectIndex([
+        make_project("A", "123 Maple Avenue, Example City"),
+        make_project("B", "456 Birch Street, Example City"),
+        make_project("ALL", "All projects"), *extra,
+    ]))
+
+
+def adapt(project, amounts="11.13", work="", *, projects=None, total=None):
+    from decimal import Decimal
+    row = {"source_key": "speed_lark", "source_record_id": "anonymous-source",
+           "sw_project_addr": project, "flow_split_amount": amounts,
+           "amount": total or str(sum(Decimal(v) for v in amounts.split("|"))),
+           "sw_cost_code": "01-01-0001", "desc_reason": work}
+    original = deepcopy(row)
+    result = adapt_source_transaction(row, project_resolver=projects or resolver(),
+        vendor_resolver=VendorResolver(VendorIndex([])),
+        code_index=CostCodeIndex([CostCodeEntry("01-01-0001", "Example work")]))
+    assert row == original == result.raw_source
+    assert sum(item.amount_minor for item in result.details) == sum(
+        int(Decimal(value) * 100) for value in amounts.split("|"))
+    return result
+
+
+@pytest.mark.parametrize("count", [1, 10])
+def test_label_annotations_preserve_original_item_amounts(count):
+    amounts = "|".join(str(i + 1) + ".13" for i in range(count))
+    labels = "|".join(["123 Maple Ave || New Construction"] * count)
+    result = adapt(labels, amounts)
+    assert result.ready, result.reasons
+    assert [item.project_id for item in result.details] == ["A"] * count
+    assert [item["project"] for item in result.raw_details] == ["123 Maple Ave || New Construction"] * count
+
+
+def test_empty_middle_position_is_not_annotation():
+    result = adapt("123 Maple Ave||456 Birch St", "11|22|33")
+    assert not result.ready
+    assert [item.project_id for item in result.details] == ["A", "", "B"]
+
+
+@pytest.mark.parametrize("label", [
+    "123 Maple Ave || 456 Birch St", "123 Maple Ave || All projects",
+    "123 Maple Ave || Multiple Projects", "123 Maple Ave||New Construction",
+])
+def test_ambiguous_or_project_annotations_do_not_create_assignment(label):
+    assert not adapt(label).ready
+
+
+def test_placeholder_is_never_fuzzy_project_but_explicit_authority_is_preserved():
+    index = resolver().index
+    assert not index.resolve_one("Multiple Projects").is_matched
+    assert ProjectResolver(index, aliases={"Multiple Projects": "ALL"}).resolve_token("Multiple Projects").project_id == "ALL"
+    assert ProjectResolver(index, ignores=["Multiple Projects"]).resolve_token("Multiple Projects").state == "ignored"
+    exact = resolver([make_project("EXACT", "Multiple Projects")])
+    assert exact.resolve_token("Multiple Projects").project_id == "EXACT"
+    assert not adapt("Multiple Projects").ready
+
+
+def test_thirteen_real_items_use_their_own_unique_address():
+    projects = resolver([make_project(f"P{i}", f"{700+i} Cedar Avenue") for i in range(13)])
+    result = adapt("Multiple Projects", "|".join(str(i + 1) + ".17" for i in range(13)),
+                   "|".join(f"{700+i} Cedar Ave\nMonthly invoice" for i in range(13)), projects=projects)
+    assert result.ready, result.reasons
+    assert [item.project_id for item in result.details] == [f"P{i}" for i in range(13)]
+
+
+def test_missing_project_single_item_reason_can_identify_unique_address():
+    result = adapt("", work="Coverage increase for 123 Maple project as requested.")
+    assert result.ready, result.reasons
+    assert result.details[0].project_id == "A"
+
+
+@pytest.mark.parametrize("project,work", [
+    ("", "123 Maple Ave and 456 Birch St"),
+    ("", "123 Maple Ave and 999 Unknown St"),
+    ("", "Invoice 123 for work"),
+    ("Labor", "1 day at 123 Maple Ave"),
+    ("Unknown Explicit Project", "123 Maple Ave"),
+])
+def test_description_fallback_rejects_conflicts_and_explicit_project_failures(project, work):
+    assert not adapt(project, work=work).ready
+
+
+def test_amount_or_description_position_conflicts_remain_pending():
+    assert not adapt("Multiple Projects", "11|22", "123 Maple Ave|456 Birch St", total="40").ready
+    assert not adapt("Multiple Projects", "11", "123 Maple Ave|456 Birch St").ready
+
+
+def test_compact_address_uses_unique_exact_core_not_fuzzy_guess():
+    projects = resolver()
+    original = "123Maple Ave., Example City"
+    result = projects.resolve_token(original)
+    assert result.project_id == "A" and result.raw_token == original
+    assert adapt(original).details[0].project_id == "A"
+    duplicate = resolver([make_project("DUPLICATE", "123 Maple Avenue, Other City")])
+    assert duplicate.resolve_token(original).state == "ambiguous"
+    assert not adapt(original, projects=duplicate).ready
+    assert not projects.resolve_token("123Mople Ave").project_id
+
+
+def test_shared_resolver_supports_contract_label_without_flow_specific_path():
+    result = resolver().resolve_token("123 Maple Ave || New Construction")
+    assert result.project_id == "A", result
+    assert not resolver().resolve_token("123 Maple Ave || 456 Birch St").project_id
+
+
+def test_source_placeholder_and_label_keep_manual_alias_and_ignore():
+    label = "123 Maple Ave || New Construction"
+    for token in ("Multiple Projects", label):
+        manual = ProjectResolver(resolver().index, aliases={token: "B"})
+        assert adapt(token, work="123 Maple Ave", projects=manual).details[0].project_id == "B"
+        ignored = ProjectResolver(resolver().index, ignores=[token])
+        assert not adapt(token, work="123 Maple Ave", projects=ignored).ready
+
+
+def test_contract_mapper_uses_same_labels_and_whole_contract_gate():
+    from costflow.integrations.lark_api_registry import BitableTarget
+    from costflow.integrations.sfh_contract_mapping import SFH_BINDINGS, SFHContractMapper
+    from costflow.project_map import Vendor
+    schema = [{"field_id": b.field_id, "field_name": b.role, "type": b.field_type}
+              for b in SFH_BINDINGS]
+    mapper = SFHContractMapper(
+        BitableTarget("z1wxnr4c1l", "V58pbeYEaahd9HsGjKdu1ifgsCc", "tblFzApsj6DGcpo0"), schema,
+        project_resolver=resolver(), vendor_resolver=VendorResolver(VendorIndex([Vendor("V", "Example Vendor")])),
+        code_index=CostCodeIndex([CostCodeEntry("01-01-0001", "Example work")]))
+    row = {"record_id": "recAnonymous", "fields": {
+        "scope": ["Example work"], "codes": [{"type": "text", "text": "01-01-0001"}],
+        "final": 27.13, "vendor": "Example Vendor", "project": "123 Maple Ave || New Construction",
+        "awarded": True, "date": 1704067200000}}
+    original = deepcopy(row)
+    mapped = mapper.map_record(row)
+    assert mapped["eligible"], mapped["issues"]
+    assert mapped["project_id"] == "A" and mapped["amount"] == "27.13"
+    assert row == original
+    row["fields"]["project"] = "123 Maple Ave || 456 Birch St"
+    assert not mapper.map_record(row)["eligible"]
+
+
+@pytest.mark.parametrize("schedule,header,total,ready", [
+    ("7 days at 123|2 days at 456", "9 days *200", "1800", True),
+    ("7 days at 123|2 days at 456", "9 days *200", "1801", False),
+    ("7 days at 123|1 day at 456", "9 days *200", "1800", False),
+    ("7 days at 123|16h at 456", "9 days *200", "1800", False),
+    ("7 days at 123|2 days at 456", "7 days *200+2 days *300", "2000", False),
+    ("7 days at 123|2 days at 999", "9 days *200", "1800", False),
+    ("7 days at 123|2 days at 456|extra work", "9 days *200", "1800", False),
+])
+def test_only_complete_single_rate_daily_schedules_expand(schedule, header, total, ready):
+    row = {"source_key": "speed_lark", "source_record_id": "anonymous-daily", "amount": total}
+    entry = {"source_item_id": "original-total", "project": "Labor", "amount": total,
+             "work_description": f"Example worker {header}\n{schedule}"}
+    original = deepcopy(entry)
+    result = adapt_source_transaction(row, project_resolver=resolver(),
+        vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]), structured_details=[entry])
+    assert result.ready is ready, result.reasons
+    assert entry == original
+    if ready:
+        assert [(item.project_id, item.amount_minor) for item in result.details] == [("A", 140000), ("B", 40000)]
+        assert all(item["amount_basis"] == "explicit_days_times_daily_rate" for item in result.raw_details)
+    else:
+        assert len(result.details) == 1 and result.details[0].project_id == ""
+
+
+@pytest.mark.parametrize("packet_valid", [True, False])
+def test_official_packet_without_contracts_uses_real_master_and_real_amounts(packet_valid):
+    from business_api.flow_leaf_projection import _record_from_source
+    from costflow.services.contract_index import ContractIndex
+    from costflow.split_engine import SplitEngine
+    from tests.test_source_flow_evidence import payment_source
+
+    source = payment_source()
+    packet = source["raw_json"]["_original_form"]
+    packet["record"]["fields"].update({
+        "Payment Details (Project Expense - Hard Cost)-Project": "123 Maple Ave",
+        "Payment Details (Project Expense - Hard Cost)-Amount": "31.17|68.83",
+        "Payment Details (Project Expense - Hard Cost)-Cost Code": "06-11-0030|06-11-0030",
+        "Payment Details (Project Expense - Hard Cost)-Reason for payment": "First work|Second work",
+    })
+    if not packet_valid:
+        packet["source_identity"] = ["payment_lark", "wrong-source"]
+    original = deepcopy(source)
+    legacy = ProjectIndex([make_project("LEGACY-NAME", "123 Maple Avenue")])
+    engine = SplitEngine(legacy, CostCodeIndex([CostCodeEntry("06-11-0030", "Example work")]))
+    engine.set_source_project_index(resolver().index)
+    empty = ContractIndex([])
+    empty.vendor_resolver = VendorResolver(VendorIndex([]))
+    engine.set_contract_index(empty)
+    record = _record_from_source(source)
+    rows = engine.auto_split(record)
+    leaves = [row for row in rows if not any(other.parent_row_id == row.row_id for other in rows)]
+    assert not empty.source_mode and source == original
+    assert sum(round(row.split_amount * 100) for row in leaves) == 10000
+    assert record.derived["source_flow_result"].ready is packet_valid
+    if packet_valid:
+        assert [round(row.split_amount * 100) for row in leaves] == [3117, 6883]
+        assert all(row.recognized_project_id == "A" for row in leaves)
+        assert all(not row.contract_allocation.get("contract_id") for row in leaves)
+    else:
+        assert len(leaves) == 1 and not leaves[0].recognized_project_id
+        assert "original_form_binding_unverified" in leaves[0].warning_flags
+    assert engine.project_index is legacy
+    from costflow.schema import Record
+
+    legacy_values = {"amount": "15", "sw_project_addr": "123 Maple Avenue", "sw_cost_code": "06-11-0030"}
+    legacy_record = Record(99, 99, dict(legacy_values), dict(legacy_values))
+    legacy_rows = engine.auto_split(legacy_record)
+    assert "source_flow_result" not in legacy_record.derived
+    assert legacy_rows[0].recognized_project_id == "LEGACY-NAME"
+
+
+def test_exact_compact_master_name_precedes_ambiguous_street_core():
+    index = ProjectIndex([
+        make_project("A", "123Maple Avenue, Example City"),
+        make_project("B", "123 Maple Avenue, Another City"),
+    ])
+    exact = index.resolve_one("123Maple Avenue, Example City")
+    assert exact.is_matched and exact.matched.project_id == "A"
+    assert exact.method == "exact_name"
+    abbreviated = index.resolve_one("123Maple Ave")
+    assert not abbreviated.is_matched
+    assert {item.project_id for item in abbreviated.ambiguous} == {"A", "B"}
+
+
+@pytest.mark.parametrize("ordinal", ["1st", "2nd", "3rd", "4th", "9th", "11th", "21st"])
+def test_ordinal_street_name_is_not_a_joined_door(ordinal):
+    from costflow.project_map import _spaced_address_door
+
+    label = f"{ordinal} Street"
+    assert _spaced_address_door(label) == label
+    projects = resolver([make_project("ORDINAL", f"7682-7692 {ordinal} Street, Example City")])
+    match = projects.resolve_token(label)
+    assert match.project_id == "ORDINAL" and match.method == "exact_name"
+    assert adapt(label, projects=projects).details[0].project_id == "ORDINAL"
+
+
+def test_joined_door_repair_still_resolves_berry_address():
+    projects = resolver([make_project("BERRY", "975 Berry Avenue, Example City")])
+    match = projects.resolve_token("975Berry Ave")
+    assert match.project_id == "BERRY" and match.method == "norm_core"
+    assert not projects.resolve_token("975Borry Ave").project_id

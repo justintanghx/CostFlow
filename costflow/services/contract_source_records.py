@@ -1,0 +1,295 @@
+"""Persistable source-contract evidence shared by import and cost consumers.
+
+The payload is stored in the existing ledger raw_json, alongside the untouched
+provider record. It does not perform writes or authorize a ledger replacement.
+"""
+
+import hashlib
+import json
+from copy import deepcopy
+from dataclasses import asdict
+from uuid import NAMESPACE_URL, uuid5
+
+from costflow.services.contract_source_allocation import (
+    ContractDetail,
+    ContractEligibility,
+    SourceContract,
+    assess_contract,
+    money_minor,
+)
+from costflow.services.contract_source_dedup import classify_source_duplicates
+
+SOURCE_CONTRACT_SCHEMA = "costflow.source-contract.v1"
+
+
+def source_contract_id(identity, *, line=False, source_item_id=None):
+    """Reuse the existing import's source-bound UUID5 namespace and digest.
+
+    A single detail retains the historical line ID. Multiple real details need
+    provider item identities, not row order, amounts, or a transaction date.
+    """
+    if (
+        not isinstance(identity, (list, tuple))
+        or len(identity) != 5
+        or any(not isinstance(value, str) or not value.strip() for value in identity)
+    ):
+        raise ValueError("contract_source_identity_invalid")
+    key = list(identity)
+    if source_item_id is not None:
+        if not line or not isinstance(source_item_id, str) or not source_item_id:
+            raise ValueError("contract_source_item_identity_invalid")
+        key.append(source_item_id)
+    digest = hashlib.sha256(
+        json.dumps(
+            key, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    ).hexdigest()
+    kind = "contract_ledger_line" if line else "contract_ledger"
+    return str(uuid5(NAMESPACE_URL, f"costflow:local:{kind}:{digest}"))
+
+
+def source_contract_packet(mapped, duplicate, dictionary):
+    """Keep every mapped source, with explicit eligibility and duplicate state."""
+    identity = tuple(mapped["source_identity"])
+    if duplicate.source_identity != identity:
+        raise ValueError("contract_duplicate_decision_identity_mismatch")
+    cid = source_contract_id(identity)
+    reasons = [
+        str(issue)
+        for issue in mapped.get("issues", ())
+        if not str(issue).startswith(("date:", "proposals:", "contract_attachments:"))
+    ]
+    if mapped.get("eligible") is not True:
+        reasons.append("source_mapping_ineligible")
+    if mapped.get("raw_record", {}).get("record_id") != identity[-1]:
+        raise ValueError("contract_source_raw_identity_mismatch")
+    total = None
+    try:
+        total = money_minor(mapped.get("amount"))
+    except ValueError:
+        reasons.append("contract_total_missing_or_invalid")
+    details = []
+    observed = mapped.get("details", ())
+    for detail in observed:
+        item_id = detail.get("source_item_id") if len(observed) > 1 else None
+        if len(observed) > 1 and not item_id:
+            reasons.append("detail_source_item_identity_missing")
+            line_id = ""
+        else:
+            line_id = source_contract_id(identity, line=True, source_item_id=item_id)
+        try:
+            amount = money_minor(detail.get("amount"))
+        except ValueError:
+            amount = None
+        details.append(
+            ContractDetail(
+                line_id,
+                str(detail.get("project_id") or ""),
+                str(detail.get("code") or ""),
+                amount,
+                str(detail.get("basis") or ""),
+                str(detail.get("description") or ""),
+            )
+        )
+    contract = SourceContract(
+        cid,
+        "|".join(identity[:-1]),
+        identity[-1],
+        str(mapped.get("vendor_id") or ""),
+        total,
+        mapped.get("awarded"),
+        tuple(str(project.get("project_id") or "") for project in mapped.get("projects", ())),
+        tuple(mapped.get("codes", ())),
+        tuple(details),
+        bool(details) and not any(reason.startswith("details:") for reason in reasons),
+        " | ".join(mapped.get("scope", ())),
+        str(mapped.get("date_utc") or ""),
+        mapped.get("change_order"),
+    )
+    assessment = assess_contract(contract, frozenset(dictionary))
+    reasons.extend(assessment.reasons)
+    if duplicate.state in {"duplicate", "conflict"}:
+        reasons.append("source_duplicate:" + duplicate.reason)
+    return {
+        "schema": SOURCE_CONTRACT_SCHEMA,
+        "source_identity": list(identity),
+        "source_contract": asdict(contract),
+        "pending_reasons": list(dict.fromkeys(reasons)),
+        "duplicate": asdict(duplicate),
+        "raw_record": deepcopy(mapped["raw_record"]),
+        "display": {
+            "vendor_name": mapped.get("vendor_name") or mapped.get("vendor_raw") or "",
+            "project_names": {
+                item["project_id"]: item.get("project_name", "")
+                for item in mapped.get("projects", ())
+            },
+            "contracting_method": mapped.get("method", ""),
+            "scope": deepcopy(mapped.get("scope", [])),
+            "proposals": deepcopy(mapped.get("proposals", [])),
+            "contract_attachments": deepcopy(mapped.get("contract_attachments", [])),
+        },
+    }
+
+
+def mapped_contract_packets(mapped_rows, dictionary):
+    """Classify once across the complete capture; never drop pending records."""
+    decisions = {item.source_identity: item for item in classify_source_duplicates(mapped_rows)}
+    return tuple(
+        source_contract_packet(row, decisions[tuple(row["source_identity"])], dictionary)
+        for row in mapped_rows
+    )
+
+
+def source_contract_packet_from_raw(raw):
+    """Return None only for absent source markers, never malformed evidence.
+
+    Empty historical raw values mean no metadata. Nonempty invalid JSON and
+    non-object metadata cannot safely prove that a source marker is absent.
+    """
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, str):
+        if not raw.strip():
+            return None
+        try:
+            raw = json.loads(raw)
+        except (ValueError, TypeError) as exc:
+            raise ValueError("contract_source_raw_json_invalid") from exc
+    if not isinstance(raw, dict):
+        raise ValueError("contract_source_raw_object_required")
+    if "_source_contract" not in raw:
+        return None
+    packet = raw["_source_contract"]
+    if not isinstance(packet, dict):
+        raise ValueError("contract_source_packet_schema_invalid")
+    return packet
+
+
+def assess_source_contract_packet(packet, *, contract_id, dictionary):
+    """Revalidate stored source evidence against the current code dictionary."""
+    if not isinstance(packet, dict) or packet.get("schema") != SOURCE_CONTRACT_SCHEMA:
+        raise ValueError("contract_source_packet_schema_invalid")
+    identity = packet.get("source_identity")
+    if source_contract_id(identity) != contract_id:
+        raise ValueError("contract_source_packet_id_mismatch")
+    data = packet.get("source_contract")
+    if not isinstance(data, dict):
+        raise ValueError("contract_source_packet_contract_invalid")
+    try:
+        data = deepcopy(data)
+        data["details"] = tuple(ContractDetail(**line) for line in data["details"])
+        data["projects"] = tuple(data["projects"])
+        data["codes"] = tuple(data["codes"])
+        contract = SourceContract(**data)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("contract_source_packet_contract_invalid") from exc
+    if (
+        contract.contract_id != contract_id
+        or contract.source_table != "|".join(identity[:-1])
+        or contract.source_record_id != identity[-1]
+    ):
+        raise ValueError("contract_source_packet_identity_mismatch")
+    retained = packet.get("pending_reasons")
+    if not isinstance(retained, list) or any(
+        not isinstance(reason, str) or not reason for reason in retained
+    ):
+        raise ValueError("contract_source_packet_reasons_invalid")
+    assessed = assess_contract(contract, frozenset(dictionary))
+    return ContractEligibility(contract, tuple(dict.fromkeys((*retained, *assessed.reasons))))
+
+
+def cost_eligible_contract_rows(rows, dictionary, *, complete_contract_rows=None):
+    """Validate requested rows, and optionally their complete physical contracts.
+
+    The complete input is read from storage, not reconstructed from the packet.
+    A valid complete body cannot excuse a changed or duplicated requested slice.
+    """
+    rows = [dict(row) for row in rows]
+    accepted = _cost_eligible_contract_rows(rows, dictionary)
+    if complete_contract_rows is None:
+        return accepted
+    complete = _cost_eligible_contract_rows(complete_contract_rows, dictionary, require_complete=True)
+    complete_by_id = {}
+    for row in complete:
+        cid = str(row.get("contract_id") or row.get("id") or "")
+        complete_by_id.setdefault(cid, {})[str(row.get("line_id") or "")] = row
+    result = []
+    for row in accepted:
+        cid = str(row.get("contract_id") or row.get("id") or "")
+        physical = complete_by_id.get(cid, {}).get(str(row.get("line_id") or ""))
+        if physical is None:
+            continue
+        # Both passes validated each row against its packet. Require the same
+        # packet as well, so an alternative valid slice is not current evidence.
+        if source_contract_packet_from_raw(row.get("contract_raw_json")) != source_contract_packet_from_raw(
+                physical.get("contract_raw_json")):
+            continue
+        result.append(row)
+    return result
+
+
+def _cost_eligible_contract_rows(rows, dictionary, *, require_complete=False):
+    """Filter cost inputs, not the ledger, using complete source evidence.
+
+    A project-scoped read need not contain other projects' lines. Every line of
+    each included project must nevertheless agree with the complete packet.
+    Legacy inputs remain unchanged until source-backed contracts are present.
+    """
+    rows = [dict(row) for row in rows]
+    grouped = {}
+    source_mode = False
+    for row in rows:
+        raw = row.get("contract_raw_json") or {}
+        invalid = False
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except (TypeError, ValueError):
+                raw, invalid = {}, True
+        packet = raw.get("_source_contract") if isinstance(raw, dict) else None
+        source_mode = source_mode or invalid or isinstance(raw, dict) and "_source_contract" in raw
+        cid = str(row.get("contract_id") or row.get("id") or "")
+        grouped.setdefault(cid, []).append((row, packet))
+    if not source_mode:
+        return rows
+    accepted = set()
+    for cid, items in grouped.items():
+        packet = items[0][1]
+        if packet is None or any(other != packet for _, other in items):
+            continue
+        try:
+            assessment = assess_source_contract_packet(packet, contract_id=cid, dictionary=dictionary)
+            if not assessment.eligible:
+                continue
+            contract = assessment.contract
+            expected = {detail.line_id: detail for detail in contract.details}
+            present = set()
+            projects = set()
+            valid = True
+            for row, _ in items:
+                line_id = str(row.get("line_id") or "")
+                detail = expected.get(line_id)
+                project = str(row.get("line_project_id") or row.get("contract_project_id") or "")
+                expected_header = contract.projects[0] if len(contract.projects) == 1 else ""
+                header = (row.get("contract_project_id") if "contract_project_id" in row
+                          else row.get("project_id"))
+                if (
+                    detail is None or line_id in present
+                    or detail.project_id != project
+                    or detail.code != str(row.get("scope_cost_code") or "")
+                    or detail.amount_minor != money_minor(row.get("split_amount"))
+                    or contract.total_minor != money_minor(row.get("contract_amount"))
+                    or contract.supplier_key != str(row.get("vendor_id") or "")
+                    or (("contract_project_id" in row or "project_id" in row)
+                        and str(header or "") != expected_header)
+                ):
+                    valid = False
+                    break
+                present.add(line_id)
+                projects.add(project)
+            if valid and present == {d.line_id for d in contract.details
+                                     if require_complete or d.project_id in projects}:
+                accepted.add(cid)
+        except (ValueError, TypeError, KeyError):
+            continue
+    return [row for row in rows if str(row.get("contract_id") or row.get("id") or "") in accepted]

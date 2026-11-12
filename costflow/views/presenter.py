@@ -1537,7 +1537,15 @@ def _populate(
         grow.raw_cells["recognized_cost_code"] = sr.cost_code or ""
     # 归属合同 (动态成本大改造 M5): 取数叶子匹配到的合同名; 多候选未定(歧义)→空+黄待人工指定。
     if sr.level in (0, 3):
-        if sr.row_id in _g_contract_ambiguous():
+        from costflow.services.contract_override_state import contract_restore_reason
+
+        if contract_restore_reason(sr.warning_flags):
+            from costflow.services.contract_display import attributed_contract_text
+
+            cells["attributed_contract"] = attributed_contract_text({"warning_flags": sr.warning_flags})
+            grow.cell_backgrounds["attributed_contract"] = ui_colors.WARN
+            grow.tooltips["attributed_contract"] = _tooltip("grid.tooltip.contract.pending_restore")
+        elif sr.row_id in _g_contract_ambiguous():
             cells["attributed_contract"] = ""
             grow.cell_backgrounds["attributed_contract"] = ui_colors.RECOGNITION_UNMATCHED
             grow.tooltips["attributed_contract"] = _tooltip(
@@ -1755,6 +1763,11 @@ def _populate(
                 split_total=f"{split_compare_total:,.2f}",
                 flow_amount=f"{flow_amount:,.2f}",
             )
+
+    from costflow.services.original_form_input_summary import source_total_changed
+    if source_total_changed(sr.warning_flags):
+        grow.cell_backgrounds["split_amount"] = COLOR_WARN
+        grow.tooltips["split_amount"] = _tooltip("grid.tooltip.original_form.source_total_changed")
 
     # bug D4(owner 2026-06-23): 用户手动改过「识别拆分金额」(split_basis=人工拆分) → 该格紫色
     # (全软件统一: 用户亲手改过的格=紫 USER_MODIFIED)。复核红(WARN)优先级更高(见 ui_colors),

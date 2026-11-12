@@ -725,8 +725,16 @@ async def _require_postgres_ready(connection_pool: AsyncPostgresPool) -> None:
                 """
             )
             row = await cur.fetchone()
-    if not row or not all(bool(row[key]) for key in row):
-        raise RuntimeError("production database role or required migrations are not ready")
+            if not row or not all(bool(row[key]) for key in row):
+                raise RuntimeError("production database role or required migrations are not ready")
+            # This candidate includes the ordinary contract paths. Readiness
+            # must therefore prove their fixed schema on the actual runtime
+            # connection, not merely the older image-only baseline.
+            from pathlib import Path
+
+            from .source_contract_schema import require_schema_ready
+
+            await require_schema_ready(cur, root=Path(__file__).resolve().parents[1])
 
 
 def _default_read_model_provider(settings: Settings) -> ReadModelProvider:
@@ -3492,9 +3500,47 @@ def create_app(
             raise HTTPException(401, detail={"code": "actor_session_required"})
         return store, user, session
 
+    from .source_contract_recovery_router import create_source_contract_recovery_router
+    app.include_router(create_source_contract_recovery_router(resolve_user=resolve_secure_import_user))
+
     from .source_refresh_router import create_source_refresh_router
 
-    app.include_router(create_source_refresh_router(source_refresh_authority))
+    @app.get("/contracts/{contract_id}/proposals/resolve")
+    async def resolve_proposal_links(contract_id: str, request: Request):
+        from .contract_proposals import load_contract_proposal_binding, resolve_contract_proposals
+        user = await resolve_secure_import_user(request)
+        try:
+            head, projects = await load_contract_proposal_binding(
+                app.state.repository, org_id=user.org_id, contract_id=contract_id)
+            if not projects and user.role not in {"admin", "super_admin"}:
+                raise HTTPException(403, detail={"code": "project_access_denied"})
+            _require_project_access(projects, user)
+            result = await resolve_contract_proposals(head)
+            current = await resolve_secure_import_user(request)
+            if (current.org_id, current.user_id) != (user.org_id, user.user_id):
+                raise HTTPException(401, detail={"code": "account_changed"})
+            _require_project_access(projects, current)
+            return JSONResponse(result, headers={"Cache-Control": "no-store"})
+        except ValueError as exc:
+            code = str(exc)
+            if not code.replace("_", "").isalnum():
+                code = "contract_proposal_resolution_failed"
+            raise HTTPException(409, detail={"code": code[:100]}) from None
+
+    async def original_form_handler(body, request, user, session):
+        from .original_form_refresh import refresh_original_forms
+        operation_id, diagnostics_id = _ids(request)
+        async def before_commit():
+            _store, current_user, current_session = await source_refresh_authority(request)
+            if (current_user.org_id, current_user.user_id, current_session) != (user.org_id, user.user_id, session):
+                raise HTTPException(401, detail={"code": "account_changed"})
+        return await refresh_original_forms(app.state.repository, user=user,
+            session_id=session, source_key=body.source_key, record_keys=body.record_keys,
+            capture_id=body.capture_id,
+            begin_key=body.begin_key, impact=app.state.impact_graph.resolve("import", "source_rows"),
+            operation_id=operation_id, diagnostics_id=diagnostics_id, before_commit=before_commit)
+
+    app.include_router(create_source_refresh_router(source_refresh_authority, original_form_handler))
 
     async def require_secure_import_session(user: UserContext, session_id: str) -> None:
         checker: SessionChecker = app.state.session_checker

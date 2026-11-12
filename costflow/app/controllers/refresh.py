@@ -1183,6 +1183,14 @@ class RefreshMixin(SourceStatusMixin):
         self._manual_source_import_confirmed_response = (
             dict(response) if isinstance(response, dict) else {}
         )
+        form_status = response.get("original_form_refresh", {}) if isinstance(response, dict) else {}
+        if form_status.get("status") in {"pending", "blocked"}:
+            from PyQt6.QtWidgets import QMessageBox
+            QMessageBox.warning(self, "Source import",
+                "Source data was committed, but original-form verification is not complete. "
+                f"Remaining: {form_status.get('remaining', 'unknown')}. "
+                "Retry this import to read its receipt and continue unfinished batches.\n"
+                + str(form_status.get("error_code") or "original_form_pending"))
         source_key = self.__dict__.get("_manual_source_import_source_key", "")
         if source_key and isinstance(response, dict):
             self.__dict__.setdefault("_source_import_receipts_by_source", {})[source_key] = dict(response)
@@ -1742,7 +1750,14 @@ class RefreshMixin(SourceStatusMixin):
                         cleanup()
         self.refresh_pending.discard(source_key)
         conflicts = source_receipt.get("source_conflicts") or []
-        if conflicts:
+        form_refresh = source_receipt.get("original_form_refresh") or {}
+        forms_pending = form_refresh.get("status") in {"pending", "blocked"}
+        if forms_pending:
+            facts = {"code": form_refresh.get("error_code") or "original_form_pending",
+                "source_committed": True, "original_form_refresh": form_refresh, "status": 0}
+            self.refresh_failures.append({"source_key": source_key, "facts": facts})
+            self.refresh_results[source_key] = ("original_form_pending", facts)
+        elif conflicts:
             facts = {"code": "lark_source_conflict", "source_conflicts": conflicts,
                 "diagnostics_id": source_receipt.get("diagnostics_id", ""),
                 "operation_id": source_receipt.get("operation_id", ""), "status": 0}
@@ -1769,7 +1784,7 @@ class RefreshMixin(SourceStatusMixin):
             if hasattr(self, "btn_ramp_manual_done"):
                 self.btn_ramp_manual_done.setVisible(False)
         else:
-            stage, tone = ("action_required", "warning") if conflicts else ("saved", "success")
+            stage, tone = ("action_required", "warning") if (conflicts or forms_pending) else ("saved", "success")
             self.update_lark_refresh_stage(stage, 100, source_key, tone=tone)
             self.set_source_refresh_progress(
                 source_key,

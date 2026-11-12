@@ -68,7 +68,43 @@ class LarkNightlyCollector:
                 if callable(progress):
                     await progress(source_id, token, sheet_id)
 
+            async def capture_original_form(source: SourceRegistration):
+                # Explicit evidence-only capability. This registered reader path
+                # does not depend on optional business candidate modules.
+                from pathlib import Path
+
+                from costflow.integrations.original_form_projection import (
+                    make_original_form_projector,
+                )
+
+                if not all(callable(getattr(self.sink, name, None)) for name in
+                    ("original_form_schema", "original_form_page", "original_form_complete")):
+                    raise ValueError("original_form_sink_incomplete")
+                spec = json.loads(Path(__file__).with_name("original_form_whitelist.json").read_text(encoding="utf8"))[source.source_id]
+                projector = None
+
+                async def on_schema(schema):
+                    nonlocal projector
+                    projector = make_original_form_projector(spec, source, schema)
+                    ids = {field["field_id"] for field in spec["fields"]}
+                    await self.sink.original_form_schema(source.source_id,
+                        [field for field in schema if field["field_id"] in ids])
+
+                async def on_page(page, cursor, envelope, receipt):
+                    await self.sink.original_form_page(source.source_id, page, cursor, envelope, receipt)
+
+                await mark_source(source.source_id, source.document_token)
+                _, _, result, schema_hash = await reader.base(source, on_page,
+                    schema_observer=on_schema, projector=lambda envelope: projector(envelope))
+                await self.sink.original_form_complete(source.source_id, result, schema_hash)
+                snapshots[source.source_id] = _digest([result.semantic_hash, schema_hash,
+                    result.unique_count, result.provider_total])
+
             async def capture_base(source: SourceRegistration):
+                if (source.source_id in {"payment", "speed_1", "speed_2", "speed_3"}
+                        and callable(getattr(self.sink, "original_form_page", None))):
+                    await capture_original_form(source)
+                    return
                 from costflow.integrations.lark_candidate_projection import bind_candidate_fields, contract_amount_currency, project_candidate_page
                 from costflow.integrations.lark_contract_observations import contract_observation
                 from costflow.integrations.lark_source_observations import contract_source_observation
@@ -197,7 +233,8 @@ class LarkNightlyCollector:
                             else ("project_master",)
                             if selected_business in {"sfh_budget", "budget_directory"}
                             else ("project_master", "vendor_master"))
-            for name in master_names:
+            evidence_only = (self.capture_unit == "flow" or self.capture_unit.startswith("flow:")) and callable(getattr(self.sink, "original_form_page", None))
+            for name in (() if evidence_only else master_names):
                 await capture_master(name)
 
             if self.capture_unit in {"master:project_master", "master:vendor_master"}:

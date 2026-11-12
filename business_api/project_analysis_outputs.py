@@ -158,7 +158,7 @@ async def _build_with_transaction_reader(cur, build: Callable, *, disable_jit: b
 def read_contract_links(fetchall, *, org_id, project_ids):
     projects = tuple(sorted({str(item).strip() for item in project_ids if str(item).strip()}))
     rows = fetchall("""select contract.id as contract_id,contract.contract_name,
-        contract.preview_url,contract.download_url,
+        contract.preview_url,contract.download_url,contract.raw_json,
         coalesce(version.revision,contract.revision,0) as revision
         from cloud_contract_ledger contract
         left join business_revisions version on version.entity_key='contract_ledger:' || contract.id
@@ -171,6 +171,15 @@ def read_contract_links(fetchall, *, org_id, project_ids):
     items = [{key: (int(row.get(key) or 0) if key == "revision" else str(row.get(key) or ""))
               for key in ("contract_id", "contract_name", "preview_url", "download_url", "revision")}
              for row in rows if row.get("contract_id")]
+    from costflow.services.contract_source_links import contract_source_record_url
+    from costflow.services.contract_source_records import source_contract_packet_from_raw
+    for item, row in zip(items, (row for row in rows if row.get("contract_id")), strict=True):
+        item["source_record_url"] = contract_source_record_url(row.get("raw_json"), item["contract_id"])
+        try:
+            packet = source_contract_packet_from_raw(row.get("raw_json"))
+            item["has_source_proposals"] = bool(packet and packet.get("display", {}).get("proposals"))
+        except (ValueError, TypeError, AttributeError):
+            item["has_source_proposals"] = False
     identity = {"schema_version": "contract_links.v1", "project_ids": list(projects), "items": items}
     return {**identity, "revision": canonical_content_hash(identity)[:24]}
 

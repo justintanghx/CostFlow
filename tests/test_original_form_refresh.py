@@ -1,0 +1,198 @@
+import asyncio
+from copy import deepcopy
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+from business_api import original_form_refresh as refresh
+from business_api import original_form_source_state as source_state
+from business_api.source_import_changes import SourceImportChanges, source_content_hash
+from business_api.source_refresh_router import create_source_refresh_router
+
+
+def _user():
+    return SimpleNamespace(org_id="local", user_id="admin", role="admin")
+
+
+def _source():
+    return {"record_key": "speed:one", "source_key": "speed_lark", "source_record_id": "one",
+            "request_no": "R1", "amount": "123.45", "payee": "original", "raw_json": {"kept": "yes"}}
+
+
+def compact_fixture(monkeypatch, row):
+    proof = {"schema": source_state.SCHEMA, "revision": 4, "row_count": 1,
+             "identity_hash": "identity", "input_hash": "input"}
+    async def state(*args, **kwargs):
+        return dict(proof), [dict(row)], "remainder"
+    async def prepare(*args, **kwargs):
+        return []
+    monkeypatch.setattr(source_state, "read_source_state", state)
+    monkeypatch.setattr(source_state, "prepare_content_fingerprints", prepare)
+    return proof
+
+
+def test_receipt_admission_preserves_source_fields_and_checks_snapshot(monkeypatch):
+    row = _source()
+    packet = {"schema": "costflow.original-form.v1", "source_identity": ["speed_lark", "one"],
+              "unique_request_match": False, "binding_invalidated_reason": "api_request_missing"}
+    run = {"run_id": "run", "base_revision": 4}
+    user = _user()
+    proof = compact_fixture(monkeypatch, row)
+    receipt = refresh._OfficialReceipt(refresh._SEAL, user=user, session="s", run=run,
+        snapshots={row["record_key"]: source_content_hash(row, "speed_lark")}, packets={row["record_key"]: packet},
+        source_proof=proof, remainder_hash="remainder")
+    body = SimpleNamespace(source_key="speed_lark", actor_session_id="s", base_revision=4, rows=[],
+                           capture=SimpleNamespace(run_id="run", artifact_sha256=receipt.hash))
+    async def read(*args):
+        return [deepcopy(row)]
+    monkeypatch.setattr(refresh, "_read_sources", read)
+    empty = SourceImportChanges([], [], 0)
+    result = asyncio.run(refresh.admit_original_form_receipt(None, receipt, body=body, user=user, changes=empty))
+    output = result.changed_rows[0]
+    assert output["amount"] == row["amount"] and output["payee"] == row["payee"]
+    assert output["raw_json"]["kept"] == "yes"
+    assert output["raw_json"]["_original_form"] == packet
+    assert "_original_form" not in row["raw_json"]
+    with pytest.raises(ValueError, match="receipt_invalid"):
+        asyncio.run(refresh.admit_original_form_receipt(None, {"trusted": True}, body=body, user=user, changes=empty))
+    row["amount"] = "124"
+    with pytest.raises(ValueError, match="source_changed_retry"):
+        asyncio.run(refresh.admit_original_form_receipt(None, receipt, body=body, user=user, changes=empty))
+
+
+def test_refresh_router_authority_precedes_service_and_rejects_uploaded_proof():
+    called = []
+    async def denied(request):
+        raise HTTPException(403, detail={"code": "permission_denied"})
+    async def handler(*args):
+        called.append(args)
+        return {"ok": True}
+    app = FastAPI()
+    app.include_router(create_source_refresh_router(denied, handler))
+    body = {"source_key": "speed_lark", "begin_key": "x", "record_keys": ["k"]}
+    with TestClient(app) as client:
+        assert client.post("/source/refresh/original-forms", json=body).status_code == 403
+    assert not called
+    async def authorized(request):
+        return object(), _user(), "s"
+    app = FastAPI()
+    app.include_router(create_source_refresh_router(authorized, handler))
+    with TestClient(app) as client:
+        assert client.post("/source/refresh/original-forms", json=body).json() == {"ok": True}
+        assert client.post("/source/refresh/original-forms", json=body | {"supplier_evidence": {"trusted": True}}).status_code == 422
+    assert len(called) == 1
+
+
+def test_service_reuses_existing_inventory_preview_commit_with_private_receipt(monkeypatch):
+    row = _source()
+    proof = compact_fixture(monkeypatch, row)
+    calls = []
+    run = {"run_id": "00000000-0000-0000-0000-000000000001", "base_revision": 4,
+           "generation": 1, "export_scope_id": "speed.all-tables.v1", "commit_idempotency_key": "commit"}
+    class Store:
+        async def begin(self, **kwargs):
+            calls.append("begin")
+            return run
+        async def operate(self, **kwargs):
+            calls.append(kwargs["action"])
+    class Context:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        def cursor(self):
+            return self
+        async def execute(self, sql):
+            assert sql == "set transaction isolation level repeatable read read only"
+    class Repo:
+        source_refresh = Store()
+        _pool = SimpleNamespace(connection=lambda: Context())
+        async def compare_source_inventory(self, body, **kwargs):
+            calls.append("inventory")
+            assert body.items == [] and kwargs["actor_session_id"] == "s"
+            return SimpleNamespace(inventory_hash="a"*64)
+        async def preview_source_delta(self, body, **kwargs):
+            calls.append("preview")
+            return SimpleNamespace(preview_hash="b"*64, source_conflicts=[])
+        async def import_source(self, body, **kwargs):
+            calls.append("commit")
+            assert body.rows == [] and body.preview_hash == "b"*64
+            receipt = kwargs["original_form_receipt"]
+            changed = await refresh.admit_original_form_receipt(None, receipt, body=body,
+                user=kwargs["user"], changes=SourceImportChanges([], [], 0))
+            assert changed.changed_rows[0]["amount"] == "123.45"
+            return SimpleNamespace(model_dump=lambda **kw: {"ok": True, "authoritative_readback": {
+                "original_form_refresh": {"schema": source_state.SCHEMA, "before": proof, "after": proof}}})
+    async def read(*args):
+        return [deepcopy(row)]
+    class Collector:
+        def __init__(self, *, sink, capture_unit):
+            self.unit = capture_unit
+        async def __call__(self, claim):
+            calls.append(self.unit)
+    def binder(rows, groups):
+        return [{"source_identity": ["speed_lark", "one"], "original_form": None,
+                 "pending_binding_reasons": ["api_request_missing"]}]
+    monkeypatch.setattr(refresh, "_read_sources", read)
+    monkeypatch.setattr(refresh, "LarkNightlyCollector", Collector)
+    monkeypatch.setattr(refresh, "bind_original_form_evidence", binder)
+    result = asyncio.run(refresh.refresh_original_forms(Repo(), user=_user(), session_id="s",
+        source_key="speed_lark", record_keys=[row["record_key"]], begin_key="x",
+        impact=object(), operation_id="op", diagnostics_id="diag"))
+    assert result["pending_binding"] == 1
+    assert calls == ["begin", "flow:speed_1", "flow:speed_2", "flow:speed_3", "inventory", "preview", "commit"]
+
+
+def test_payment_official_verifier_uses_requester_query_serial_and_minimal_projection(monkeypatch):
+    from business_api import original_form_approval as approval
+    code = "00000000-0000-0000-0000-000000000010"
+    record = {"record_id": "recA", "fields": {"Request No.": "R1", "Confirm Total Amount": 10}}
+    packets = {"key": {"unique_request_match": True, "record": deepcopy(record)}}
+    calls = []
+    class Transport:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def request(self, method, path, **kwargs):
+            calls.append((method, path, kwargs))
+            if "/bitable/" in path:
+                return {"data": {"record": {"record_id": "recA", "fields": record["fields"] |
+                    {"Requester": [{"id": "ou_private"}], "Submitted at": 100000}}}}
+            if path.endswith("/query"):
+                assert kwargs["body"]["user_id"] == "ou_private"
+                return {"data": {"instance_list": [{"instance": {"serial_id": "R1", "code": code}}], "has_more": False}}
+            return {"data": {"instance_code": code, "serial_number": "R1", "approval_code": "payment",
+                "form": '[{"id":"widget17700109661140001","name":"Vendor Name","type":"input","value":"Supplier"},{"name":"Bank","value":"SECRET"}]'}}
+    async def no_delay(_):
+        pass
+    monkeypatch.setattr(approval, "LarkReadTransport", Transport)
+    monkeypatch.setattr(approval.asyncio, "sleep", no_delay)
+    asyncio.run(approval.verify_payment_packets(packets))
+    proof = packets["key"]
+    assert proof["supplier_proof_status"] == "official_approval_verified"
+    assert proof["supplier_evidence"]["serial_number"] == "R1"
+    assert "SECRET" not in str(proof) and "ou_private" not in str(proof)
+    assert len(calls) == 3
+
+
+def test_payment_permission_denial_aborts_instead_of_claiming_missing(monkeypatch):
+    from business_api import original_form_approval as approval
+    from costflow.integrations.lark_read_transport import LarkReadError
+    class Denied:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def request(self, *args, **kwargs):
+            raise LarkReadError("lark_read_document_or_scope_forbidden")
+    async def no_delay(_):
+        pass
+    monkeypatch.setattr(approval, "LarkReadTransport", Denied)
+    monkeypatch.setattr(approval.asyncio, "sleep", no_delay)
+    packet = {"unique_request_match": True, "record": {"record_id": "recA", "fields": {"Request No.": "R1"}}}
+    with pytest.raises(LarkReadError, match="forbidden"):
+        asyncio.run(approval.verify_payment_packets({"key": packet}))
+    assert "supplier_evidence" not in packet
