@@ -229,6 +229,7 @@ class RehearsalBackend(DockerBackend):
         )
         self.current = plan["current_image"]
         self.candidate, self.recovery = plan["candidate_image"], plan["recovery_image"]
+        self.source, self.recovery_source = tuple(plan["source"]), tuple(plan["recovery_source"])
         self.inventory = plan["protected_inventory"]
         require(
             all(self.inventory["service_images"].get(n) == self.current for n in self.names),

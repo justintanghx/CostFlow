@@ -802,6 +802,63 @@ class LocalReleaseIO:
                 "Contract metadata database target changed")
         return result
 
+    def install_contract_phase(self, owner):
+        """Original single-lock entry installs existing sessions, never a new lock."""
+        if self.plan.get("operation") != "contract-091092":
+            return
+        from contract_schema_executor import FixedContractDatabase
+        from phase9_business_api_deploy import _source_contract_preparation
+
+        self.guard(owner)
+        admission = self.contract_admission
+        admission.bind(self, owner)
+        # Open through the explicitly supplied existing-account transport only.
+        # No fallback DSN, SET ROLE, credentials or implicit network is selected.
+        maintenance, runtime, metadata = self.contract_sessions(owner)
+        self.active_contract_sessions = (maintenance, runtime)
+        root = Path(__file__).resolve().parents[1]
+        database = FixedContractDatabase(maintenance, runtime, root=root, scope="production",
+            reviewed_metadata=metadata, owner=owner, release_io=self, admission=admission)
+        self.backend.contract_schema_phase = FixedContractSchemaPhase(
+            _source_contract_preparation(), database, root=root, scope="production", admission=admission)
+
+    def close_contract_sessions(self, owner):
+        """Close both owned sessions even if one close fails; never reconnect."""
+        failures = []
+        try:
+            owner.assert_owned()
+        except BaseException as exc:
+            failures.append(type(exc).__name__)
+        for connection in getattr(self, "active_contract_sessions", ()):
+            try:
+                connection.close()
+            except BaseException as exc:
+                failures.append(type(exc).__name__)
+        self.active_contract_sessions = ()
+        require(not failures, "Contract session close outcome requires inspection")
+
+    def finish_contract_business_transition(self, owner):
+        """Do not resume jobs on an unconfirmed rebuild or stale manual preview."""
+        self.guard(owner)
+        self.contract_admission.guard(self, owner)
+        require(not self.inspect(self.cfg["managed_names"][1])["State"]["Running"]
+                and not self.inspect(self.cfg["gateway_name"])["State"]["Running"],
+                "Business transition requires worker and ingress to stay drained")
+        require(not self.contract_admission.business_transition_started,
+                "Business transition cannot be replayed")
+        self.contract_admission.business_transition_started = True
+        result = self.contract_business_transition(owner)
+        require(isinstance(result, dict) and result.get("result") == "passed"
+                and result.get("candidate_image") == self.plan["candidate_image"]
+                and result.get("migration_versions") == ["091", "092"]
+                and result.get("current_manual_choices_preserved") is True
+                and result.get("ledger_replacement_readback") is True
+                and result.get("reidentification_readback") is True
+                and result.get("summary_export_readback") is True,
+                "Business transition outcome unproven; jobs remain drained")
+        self.contract_admission.guard(self, owner)
+        return result
+
     def bind_contract_connections(self, owner, maintenance, runtime, reviewed_metadata):
         """Bind concrete existing sessions under the same isolated lock owner."""
         from contract_schema_executor import FixedContractDatabase
@@ -821,6 +878,12 @@ class LocalReleaseIO:
     def contract_database_target(self, owner):
         """Revalidate the exact owned Docker DB and its isolated TCP boundary."""
         self.guard(owner)
+        if self.cfg.get("scope") == "production":
+            from contract_production_admission import ContractProductionAdmission
+            admission = getattr(self, "contract_admission", None)
+            require(type(admission) is ContractProductionAdmission,
+                    "Production contract database admission missing")
+            return admission.target(self, owner)
         require(self.plan.get("target_kind") == "isolated-local-rehearsal"
                 and self.cfg.get("scope") == "isolated-rehearsal", "Not an isolated DB target")
         name = self.cfg["database"]["container"]
@@ -882,10 +945,15 @@ class FixedContractSchemaPhase:
     Runtime checks must come from the runtime connection, not maintenance SET ROLE.
     """
 
-    def __init__(self, preparation, database, *, root, scope):
+    def __init__(self, preparation, database, *, root, scope, admission=None):
         from single_lock_release import ContractMigrationProgress
 
-        require(scope == "isolated-rehearsal", "Contract phase requires isolated rehearsal")
+        if scope != "isolated-rehearsal":
+            from contract_production_admission import ContractProductionAdmission
+            require(scope == "production" and type(admission) is ContractProductionAdmission,
+                    "Contract phase requires isolated rehearsal or exact production admission")
+            admission.guard(database.release_io, database.owner)
+        self.admission = admission
         self.progress = ContractMigrationProgress(preparation)
         self.baseline = tuple(dict(row) for row in preparation["baseline"])
         from phase9_shadow_gate import discover_migrations
@@ -957,6 +1025,13 @@ class FixedContractSchemaPhase:
         # Production/recovery-image qualification is intentionally not wired yet.
         owner.assert_owned()
         require(owner is self.progress.owner, "Different contract phase lock owner")
+        if self.admission is not None:
+            self.admission.recovery(self.database.release_io, owner)
+            from business_api import source_contract_schema as schema
+            schema.validate_ledger(self.database.read_ledger(), self.baseline, applied=True)
+            runtime = self.database.read_runtime_schema()
+            schema.validate_schema_readback(runtime["checks"], trigger_body=runtime["body"], root=self.root)
+            return
         raise RuntimeError("Retained 091/092 recovery image compatibility is not qualified")
 
 

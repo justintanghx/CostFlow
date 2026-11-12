@@ -213,3 +213,35 @@ immutable image, qualify old-image compatibility/recovery with the added schema,
 finish the original controller's explicit migration admission and release
 identity/manifest/readiness binding, disclose migration impact, and obtain the
 required formal approval. No production migration was performed.
+
+### Local production-profile adapter (not yet production-qualified)
+
+The controller now has an explicit `contract-091092` operation separate from
+legacy `deployment` / `migration_free=true`. The original single-lock entry
+installs the fixed pair after its `before_switch` refresh. Qualification binds
+exact candidate/recovery sources, archives, operational modules, SQL checksums,
+DB daemon/container/network/system identity, and actual retained-schema recovery
+compatibility. Hashes bind reviewed facts; they are not new user permission.
+
+After drain, the maintenance transaction locks the existing rebuild snapshot
+tables in SHARE mode, compares the latest scoped business snapshot, and applies
+only the pinned pair. No business edit is overwritten by that schema step. The
+later replacement must still use its own latest OCC/manual protection. New API
+readiness precedes a confirmed business transition; only then may the new worker
+start. Unknown SQL/business outcomes require readback, never replay or automatic
+old-worker restoration. Both existing sessions close under the original owner.
+
+This is local code and synthetic wiring coverage, not a production run. The CLI
+still refuses a contract deployment without an explicitly supplied existing
+maintenance/runtime session provider and current-edit-safe business-transition
+adapter. Those concrete transports, immutable candidate images, actual old-image
+compatibility, and the real business acceptance/readback remain unqualified.
+No admission record or qualification result has been manufactured. The original
+backup scope remains backup evidence, not migration permission. Unchanged
+091/092 SQL qualification from cont2 is reusable; the new production-only fence,
+transport and recovery paths require their own targeted qualification.
+After business replacement begins, schema-only compatibility cannot authorize
+restoring old workers. This implementation deliberately keeps that recovery
+branch closed, including a confirmed business callback followed by later failure;
+post-rebuild old-rule compatibility has not been qualified. Business callbacks
+are attempted once and an unknown result is never replayed.

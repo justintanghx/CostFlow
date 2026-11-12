@@ -1,0 +1,268 @@
+"""Fixed contract release qualification, not a second deployment entry point.
+
+This object is installed by the existing controller under its original owner.
+It does not create credentials, select an arbitrary SQL file, or grant authority.
+Missing actual image/recovery evidence must remain an admission failure.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import inspect
+import json
+from pathlib import Path
+
+from business_api import source_contract_schema as schema
+
+PROFILE = "contract-091092"
+MODULES = (
+    "contract_production_admission.py",
+    "contract_schema_executor.py",
+    "contract_schema_metadata.py",
+    "phase9_shadow_gate.py",
+)
+
+
+def digest(value):
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()
+    ).hexdigest()
+
+
+def plan_binding(plan):
+    # The outer independent review binds this reference. Exclude it from the
+    # inner plan digest to avoid an impossible mutually recursive SHA pair.
+    value = copy.deepcopy(plan)
+    value["io"]["evidence"].pop("contract_qualification", None)
+    return digest(value)
+
+
+def require(value, message):
+    if not value:
+        raise ValueError(message)
+
+
+class ContractProductionAdmission:
+    """Exact plan, target and retained-schema compatibility qualification.
+
+    The caller has already authenticated the independent review using the
+    controller's existing hash-bound input mechanism. Hashes here bind facts;
+    they are not a replacement for that independent review.
+    """
+
+    def __init__(self, plan, qualification, *, root):
+        require(
+            plan.get("operation") == PROFILE and plan.get("migration_free") is False,
+            "Contract profile must be explicit; image-only is unchanged",
+        )
+        require(plan["io"].get("scope") == "production", "Production profile required")
+        require(
+            qualification.get("kind") == "contract-091092-real-qualification"
+            and qualification.get("result") == "passed",
+            "Real qualification missing",
+        )
+        self.plan = copy.deepcopy(plan)
+        self.qualification = copy.deepcopy(qualification)
+        self.root = Path(root)
+        expected = [
+            {k: row[k] for k in ("version", "filename", "ledger_sha256")}
+            for row in schema.migration_contracts(root)
+        ]
+        require(qualification.get("migrations") == expected, "Fixed SQL qualification mismatch")
+        require(
+            qualification.get("plan_sha256") == plan_binding(plan), "Qualification plan mismatch"
+        )
+        for key in (
+            "current_image",
+            "candidate_image",
+            "recovery_image",
+            "source",
+            "recovery_source",
+            "artifact_sha256",
+            "backup_target_sha256",
+        ):
+            require(qualification.get(key) == plan.get(key), "Qualification identity mismatch")
+        require(
+            qualification.get("old_image_retained_schema_compatible") is True,
+            "Old image with retained 091/092 has not been qualified",
+        )
+        require(
+            qualification.get("runtime_ready_verified") is True
+            and qualification.get("business_inputs_verified") is True,
+            "Candidate runtime/business qualification missing",
+        )
+        for name in MODULES:
+            require(
+                qualification.get("operational_modules", {}).get(name)
+                == hashlib.sha256((self.root / "scripts" / name).read_bytes()).hexdigest(),
+                "Contract operational module drift",
+            )
+        require(
+            qualification.get("schema_guard_sha256")
+            == hashlib.sha256(
+                (self.root / "business_api" / "source_contract_schema.py").read_bytes()
+            ).hexdigest(),
+            "Qualified schema guard changed",
+        )
+        require(
+            qualification.get("rebuild_snapshot_sha256")
+            == hashlib.sha256(
+                (self.root / "business_api" / "source_contract_rebuild.py").read_bytes()
+            ).hexdigest(),
+            "Qualified business snapshot scope changed",
+        )
+        self.owner = self.io = None
+        self.fence_observed = None
+        self.business_transition_started = False
+        fence = qualification.get("business_fence", {})
+        orgs = fence.get("org_ids", [])
+        require(
+            orgs and len(set(orgs)) == len(orgs) and set(orgs) == set(fence.get("snapshots", {})),
+            "Exact business fence scope missing",
+        )
+
+    def bind(self, io, owner):
+        owner.assert_owned()
+        require(
+            io.plan == self.plan and io.backend.lock_owner is owner,
+            "Admission is not bound to the original controller owner",
+        )
+        require(self.owner is None, "Admission cannot be rebound")
+        self.owner, self.io = owner, io
+
+    def bind_transports(self, sessions, business_transition):
+        """The explicit adapters must be source-bound in the independent review."""
+        expected = self.qualification.get("transport_sources", {})
+        require(
+            set(expected) == {"sessions", "business_transition"},
+            "Concrete transport source qualification missing",
+        )
+        for name, callback in (
+            ("sessions", sessions),
+            ("business_transition", business_transition),
+        ):
+            require(
+                inspect.isfunction(callback), "An explicit reviewed transport function is required"
+            )
+            path = Path(inspect.getsourcefile(callback)).resolve()
+            reference = expected[name]
+            require(
+                path == Path(reference["path"]).resolve()
+                and hashlib.sha256(path.read_bytes()).hexdigest() == reference["sha256"],
+                "Concrete transport source drift",
+            )
+
+    def guard(self, io, owner):
+        owner.assert_owned()
+        require(
+            self.owner is owner and self.io is io and io.plan == self.plan,
+            "Contract admission owner or plan changed",
+        )
+        io.guard(owner, seconds=1)
+
+    def sql_budget(self, connection):
+        """A shared release deadline, not a fresh 30-second allowance per query."""
+        self.guard(self.io, self.owner)
+        remaining_ms = int((self.io.deadline - self.io.clock()).total_seconds() * 1000) - 1000
+        require(remaining_ms > 0, "Release SQL deadline exhausted")
+        milliseconds = min(30000, remaining_ms)
+        # Values are derived integers, never SQL or credentials from the plan.
+        connection.execute(f"set local statement_timeout='{milliseconds}ms'")
+        connection.execute(f"set local lock_timeout='{min(2000, milliseconds)}ms'")
+        self.guard(self.io, self.owner)
+
+    def target(self, io, owner):
+        self.guard(io, owner)
+        approved = self.qualification["database_target"]
+        require(
+            io.docker("info", "--format", "{{.ID}}").strip() == approved["daemon_id"],
+            "Production database daemon changed",
+        )
+        require(
+            io.cfg["database"]["container"] == approved["container"],
+            "Production database container name changed",
+        )
+        actual = io.inspect(approved["container"])
+        require(
+            actual["Id"] == approved["container_id"]
+            and actual["Image"] == approved["image"]
+            and actual["State"]["Running"],
+            "Production database container changed",
+        )
+        require(
+            {key: actual["HostConfig"].get(key) for key in ("NetworkMode", "PortBindings", "Binds")}
+            == approved["host_boundary"],
+            "Production database host boundary changed",
+        )
+        identity = io.backup.read_database_identity()
+        require(
+            identity == io.target_binding["target"]["database"]
+            and identity["system_identifier"] == approved["system_identifier"]
+            and identity["database"] == approved["database"],
+            "Production database identity changed",
+        )
+        networks = actual["NetworkSettings"]["Networks"]
+        require(
+            {
+                key: {"NetworkID": row["NetworkID"], "IPAddress": row["IPAddress"]}
+                for key, row in networks.items()
+            }
+            == approved["networks"],
+            "Production database network boundary changed",
+        )
+        require(
+            approved["host"] in {row["IPAddress"] for row in networks.values()}
+            and approved["port"] == 5432,
+            "Production database endpoint mismatch",
+        )
+        return {
+            key: approved[key]
+            for key in ("host", "port", "database", "system_identifier", "container_id", "image")
+        }
+
+    def latest_fence(self, database):
+        """Read current protected edits after drain, under the migration transaction.
+
+        SHARE locks cover the exact existing rebuild snapshot tables until the
+        fixed SQL transaction ends. No edit is overwritten by this phase. The
+        later business replacement must still use its own current OCC token.
+        """
+        from business_api.source_contract_rebuild import TABLES
+
+        self.guard(database.release_io, database.owner)
+        io = self.io
+        for name in (*io.cfg["managed_names"], io.cfg["gateway_name"]):
+            require(not io.inspect(name)["State"]["Running"], "Contract drain no longer holds")
+        connection = database.maintenance
+        database._execute(
+            connection, "lock table " + ",".join("public." + t for t in TABLES) + " in share mode"
+        )
+        observed = {}
+        for org_id in self.qualification["business_fence"]["org_ids"]:
+            snapshot = {}
+            for table, (order, predicate) in TABLES.items():
+                snapshot[table] = database._execute(
+                    connection,
+                    f"select to_jsonb(t) as row_data from public.{table} t "
+                    f"where org_id=%s and ({predicate}) order by {order}",
+                    (org_id,),
+                ).fetchall()
+            observed[org_id] = digest(snapshot)
+        require(
+            observed and observed == self.qualification["business_fence"]["snapshots"],
+            "Latest protected business edits differ; refresh preview without overwriting",
+        )
+        self.fence_observed = observed
+
+    def recovery(self, io, owner):
+        self.guard(io, owner)
+        require(
+            not self.business_transition_started,
+            "Schema compatibility alone cannot restore old rules after business replacement",
+        )
+        require(
+            self.qualification["old_image_retained_schema_compatible"] is True,
+            "Retained-schema recovery not qualified",
+        )
+        self.target(io, owner)

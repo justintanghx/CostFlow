@@ -363,9 +363,15 @@ def locked_release(backend, *, lock_factory=ProductionWriteLock, clock=lambda: d
                 backend.release_io.load_and_verify(role, image, owner)
                 installed.add(image)
             refresh("before_switch")
+            if plan.get("operation") == "contract-091092":
+                backend.release_io.install_contract_phase(owner)
             # The same owner remains installed for transaction and recovery. No
             # second flock, background process, or unlocked handoff is used.
             backend.switch_transaction()
             owner.assert_owned()
         finally:
-            backend.lock_owner = None
+            try:
+                if plan.get("operation") == "contract-091092":
+                    backend.release_io.close_contract_sessions(owner)
+            finally:
+                backend.lock_owner = None

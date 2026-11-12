@@ -77,9 +77,16 @@ def safe_creator_defaults(metadata, reclaimed_roles=()):
 
 
 class FixedContractDatabase:
-    def __init__(self, maintenance, runtime, *, root, scope, reviewed_metadata, owner, release_io):
+    def __init__(self, maintenance, runtime, *, root, scope, reviewed_metadata, owner, release_io,
+                 admission=None):
         if scope != 'isolated-rehearsal':
-            raise ValueError('Fixed executor is not admitted on production')
+            from contract_production_admission import ContractProductionAdmission
+            if scope != 'production' or type(admission) is not ContractProductionAdmission:
+                raise ValueError('Fixed executor is not admitted on production')
+            admission.guard(release_io, owner)
+        elif admission is not None:
+            raise ValueError('Production admission cannot be used for an isolated target')
+        self.admission = admission
         if maintenance is runtime:
             raise ValueError('Actual independent runtime connection required')
         # Compare in memory only. Never print host, connection strings or errors.
@@ -99,41 +106,52 @@ class FixedContractDatabase:
             for r in self.expected_metadata['ledger']], root)
         self.attempted = False
 
+    def _execute(self, connection, sql, params=None):
+        if self.admission is not None:
+            self.admission.sql_budget(connection)
+            if sql.startswith(('set local statement_timeout=', 'set local lock_timeout=')):
+                # Production budget was just capped to the shared deadline;
+                # the legacy isolated constants cannot reset that allowance.
+                return None
+        return connection.execute(sql) if params is None else connection.execute(sql, params)
+
     def _verify_connection_target(self, connection, *, maintenance):
         if self.release_io.contract_database_target(self.owner) != self.target:
             raise ValueError('Isolated database target changed')
-        row = connection.execute("select current_database() as database,host(inet_server_addr()) as host,"
+        row = self._execute(connection, "select current_database() as database,host(inet_server_addr()) as host,"
                                  "inet_server_port() as port").fetchone()
         if any(row[key] != self.target[key] for key in ('database', 'host', 'port')):
             raise ValueError('Actual connection server is not the isolated target')
         if maintenance:
-            system = connection.execute('select system_identifier::text from pg_control_system()').fetchone()
+            system = self._execute(connection, 'select system_identifier::text from pg_control_system()').fetchone()
             if system['system_identifier'] != self.target['system_identifier']:
                 raise ValueError('Actual database system identifier differs')
         else:
-            role = connection.execute("select current_user as role,rolsuper,rolbypassrls from pg_roles "
+            role = self._execute(connection, "select current_user as role,rolsuper,rolbypassrls from pg_roles "
                                       "where rolname=current_user").fetchone()
             if role != {'role': 'costflow_business', 'rolsuper': False, 'rolbypassrls': False}:
                 raise ValueError('Actual runtime identity is not restricted')
 
     def _guard(self, connection=None):
         self.owner.assert_owned()
+        if self.admission is not None:
+            self.admission.guard(self.release_io, self.owner)
         if connection is not None and connection.info.transaction_status != 0:
             raise ValueError('An idle connection is required; nested transactions are forbidden')
 
     def read_ledger(self):
         self._guard(self.maintenance)
         with self.maintenance.transaction():
-            self.maintenance.execute('set transaction read only')
+            self._execute(self.maintenance, 'set transaction read only')
             self._verify_connection_target(self.maintenance, maintenance=True)
-            return self.maintenance.execute(LEDGER).fetchall()
+            return self._execute(self.maintenance, LEDGER).fetchall()
 
     def read_baseline_schema_absent(self):
         self._guard(self.maintenance)
         with self.maintenance.transaction():
-            self.maintenance.execute('set transaction read only')
+            self._execute(self.maintenance, 'set transaction read only')
             self._verify_connection_target(self.maintenance, maintenance=True)
-            return self.maintenance.execute(BASELINE_ABSENT).fetchone()['absent'] is True
+            return self._execute(self.maintenance, BASELINE_ABSENT).fetchone()['absent'] is True
 
     def apply_fixed_091_092(self, contracts):
         self._guard(self.maintenance)
@@ -144,56 +162,60 @@ class FixedContractDatabase:
         self.attempted = True
         self._guard(self.runtime)
         with self.runtime.transaction():
-            self.runtime.execute('set transaction read only')
-            self.runtime.execute("set local statement_timeout='10s'")
+            self._execute(self.runtime, 'set transaction read only')
+            self._execute(self.runtime, "set local statement_timeout='10s'")
             self._verify_connection_target(self.runtime, maintenance=False)
         # The metadata and SQL use the SAME transaction and effective creator.
         # The outer deployment owner stays held throughout; no second file lock.
         with self.maintenance.transaction():
-            self.maintenance.execute("set local lock_timeout='2s'")
-            self.maintenance.execute("set local statement_timeout='30s'")
+            self._execute(self.maintenance, "set local lock_timeout='2s'")
+            self._execute(self.maintenance, "set local statement_timeout='30s'")
             self._verify_connection_target(self.maintenance, maintenance=True)
-            actual = self.maintenance.execute(metadata_sql()).fetchone()['json_build_object']
+            actual = self._execute(self.maintenance, metadata_sql()).fetchone()['json_build_object']
             validate_metadata_shape(actual)
             # The frozen metadata role closure need not include nonmember ACL
             # grantees. Resolve only the three fixed revoke targets in this same
             # maintenance transaction; never infer OIDs from old receipts.
-            reclaimed = self.maintenance.execute(RECLAIMED_ROLE_SQL).fetchall()
+            reclaimed = self._execute(self.maintenance, RECLAIMED_ROLE_SQL).fetchall()
             safe_creator_defaults(actual, reclaimed)
             if actual != self.expected_metadata:
                 raise ValueError('Reviewed session/creator/default ACL metadata changed')
-            schema.validate_ledger(self.maintenance.execute(LEDGER).fetchall(), self.baseline, applied=False)
-            if self.maintenance.execute(BASELINE_ABSENT).fetchone()['absent'] is not True:
+            schema.validate_ledger(self._execute(self.maintenance, LEDGER).fetchall(), self.baseline, applied=False)
+            if self._execute(self.maintenance, BASELINE_ABSENT).fetchone()['absent'] is not True:
                 raise ValueError('Contract schema already exists outside baseline')
+            if self.admission is not None:
+                self.admission.latest_fence(self)
             for item in contracts:
                 self._guard()
-                self.maintenance.execute(item['sql'])
-                self.maintenance.execute('insert into public.phase9_shadow_migrations '
+                self._execute(self.maintenance, item['sql'])
+                self._execute(self.maintenance, 'insert into public.phase9_shadow_migrations '
                     '(migration_version,filename,sha256) values (%s,%s,%s)',
                     (item['version'], item['filename'], item['ledger_sha256']))
-            schema.validate_ledger(self.maintenance.execute(LEDGER).fetchall(), self.baseline, applied=True)
+            schema.validate_ledger(self._execute(self.maintenance, LEDGER).fetchall(), self.baseline, applied=True)
             # Prove final catalog protections before committing. Maintenance
             # identity is explicitly expected to fail the two runtime checks;
             # this must not be presented as proof of actual runtime RLS.
-            checks = self.maintenance.execute(schema.schema_readback_sql()).fetchone()
+            checks = self._execute(self.maintenance, schema.schema_readback_sql()).fetchone()
             runtime_only = {'restricted_role', 'journal_runtime_rls_active'}
             if set(checks) != set(schema.schema_checks()) or any(
                 value is not (False if name in runtime_only else True) for name, value in checks.items()
             ):
                 raise ValueError('New journal catalog protections differ before commit')
-            body = self.maintenance.execute("select prosrc from pg_proc where oid="
+            body = self._execute(self.maintenance, "select prosrc from pg_proc where oid="
                 "to_regprocedure('public.protect_source_contract_recovery()')").fetchone()['prosrc']
             expected_body = contracts[1]['sql'].split('language plpgsql as $$', 1)[1].split('$$;', 1)[0]
             if body.replace('\r\n', '\n') != expected_body:
                 raise ValueError('New journal trigger protection differs before commit')
             self._guard()
+            if self.admission is not None:
+                self.admission.sql_budget(self.maintenance)
 
     def read_runtime_schema(self):
         self._guard(self.runtime)
         with self.runtime.transaction():
-            self.runtime.execute('set transaction read only')
+            self._execute(self.runtime, 'set transaction read only')
             self._verify_connection_target(self.runtime, maintenance=False)
-            checks = self.runtime.execute(schema.schema_readback_sql()).fetchone()
-            body = self.runtime.execute("select prosrc from pg_proc where oid="
+            checks = self._execute(self.runtime, schema.schema_readback_sql()).fetchone()
+            body = self._execute(self.runtime, "select prosrc from pg_proc where oid="
                 "to_regprocedure('public.protect_source_contract_recovery()')").fetchone()
             return {'checks': checks, 'body': (body or {}).get('prosrc', '')}
