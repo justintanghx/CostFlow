@@ -181,3 +181,35 @@ inspection confirmed the original container exited successfully, without OOM,
 at 2026-11-11T20:32:22.777237363Z and remains retained. Extra trigger/rule tests
 prove catalog rejection, not execution of an exploit. Historical defaults and
 real recovery compatibility remain unqualified.
+
+
+## Subsequent qualification, 2026-11-12
+
+The authorized r1 production read-only packet established current creator and
+public default grants. No journal existed. With explicit approval, unpublished
+092 now revokes ALL only on its new journal from anon, authenticated and
+service_role. Global defaults and other tables are unchanged. Its new SHA-256 is
+fd44a76cc0ecb66a337218289fd5b42121ad9dfd9afc8276d7a9f5bfefb89d72.
+The complete 75-row existing ledger is pinned only after the repository's
+existing per-migration compatible-checksum validation; no ledger is rewritten.
+
+After retained failed attempts, cont2 passed the actual isolated executor path
+in 20.666 seconds. It reused the verified old-092 ACL rejection/rollback proof,
+checked the exact retained empty fixture and ledger, rejected a same-wrong-DB
+connection pair, and applied the new fixed 091/092 pair once. The ledger then
+contained 77 rows; all 19 actual runtime schema checks and trigger body passed.
+Creator default ACLs were unchanged. Both containers exited zero without OOM
+and were independently confirmed stopped at 02:18:07 UTC. Objects are retained.
+The address query now uses host(inet_server_addr()) because PostgreSQL's explicit
+inet-to-text cast includes a netmask. Other target equality checks remain.
+
+This qualifies the synthetic schema/executor path, not production deployment,
+ordinary contract API/UI behavior, the full product gate or old-image recovery.
+Production admission remains fail-closed. No migration 093 is admitted. The old
+production image-only migration_free protection remains unchanged. The desktop
+version is still preparation metadata, not a contract release identity.
+Before production execution: validate the affected service candidate and its
+immutable image, qualify old-image compatibility/recovery with the added schema,
+finish the original controller's explicit migration admission and release
+identity/manifest/readiness binding, disclose migration impact, and obtain the
+required formal approval. No production migration was performed.

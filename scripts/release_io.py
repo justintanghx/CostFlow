@@ -793,6 +793,59 @@ class LocalReleaseIO:
             "Backup schedule boundary changed",
         )
 
+    def contract_schema_metadata(self, owner):
+        """Optional read-only evidence, never an image-only migration exemption."""
+        self.guard(owner)
+        result = self.backup.read_contract_schema_metadata()
+        owner.assert_owned()
+        require(result["session"]["database"] == self.cfg["database"]["database"],
+                "Contract metadata database target changed")
+        return result
+
+    def bind_contract_connections(self, owner, maintenance, runtime, reviewed_metadata):
+        """Bind concrete existing sessions under the same isolated lock owner."""
+        from contract_schema_executor import FixedContractDatabase
+        from phase9_business_api_deploy import _source_contract_preparation
+
+        self.guard(owner)
+        require(self.cfg.get("scope") == "isolated-rehearsal", "Contract executor is not production-admitted")
+        require(self.backend is not None and self.backend.lock_owner is owner,
+                "Contract sessions require the installed transaction owner")
+        root = Path(__file__).resolve().parents[1]
+        database = FixedContractDatabase(maintenance, runtime, root=root,
+            scope="isolated-rehearsal", reviewed_metadata=reviewed_metadata, owner=owner,
+            release_io=self)
+        self.backend.contract_schema_phase = FixedContractSchemaPhase(
+            _source_contract_preparation(), database, root=root, scope="isolated-rehearsal")
+
+    def contract_database_target(self, owner):
+        """Revalidate the exact owned Docker DB and its isolated TCP boundary."""
+        self.guard(owner)
+        require(self.plan.get("target_kind") == "isolated-local-rehearsal"
+                and self.cfg.get("scope") == "isolated-rehearsal", "Not an isolated DB target")
+        name = self.cfg["database"]["container"]
+        require(name.startswith("costflow-2426-rehearsal-"), "Unowned contract database name")
+        require(self.docker("info", "--format", "{{.ID}}").strip() == self.cfg["daemon_id"],
+                "Isolated database Docker daemon changed")
+        approved = [c for c in self.target_binding["target"]["containers"] if c["name"] == name]
+        require(len(approved) == 1, "Database container absent from reviewed target")
+        actual = self.inspect(name)
+        require(actual["Id"] == approved[0]["container_id"] and actual["Image"] == approved[0]["image"]
+                and actual["State"]["Running"], "Reviewed database container changed")
+        require(not actual["HostConfig"].get("PortBindings") and not actual["HostConfig"].get("Binds"),
+                "Contract database must have no published ports or host binds")
+        networks = actual["NetworkSettings"]["Networks"]
+        require(len(networks) == 1, "Contract database must have one isolated network")
+        network = next(iter(networks.values()))
+        network_info = json.loads(self.docker("network", "inspect", network["NetworkID"]))
+        require(len(network_info) == 1 and network_info[0].get("Internal") is True,
+                "Contract database network is not internal")
+        identity = self.backup.read_database_identity()
+        require(identity == self.target_binding["target"]["database"], "Reviewed database identity changed")
+        require(bool(network["IPAddress"]), "Isolated database address missing")
+        return dict(host=network["IPAddress"], port=5432, database=identity["database"],
+                    system_identifier=identity["system_identifier"], container_id=actual["Id"], image=actual["Image"])
+
     def final_readback(self, owner, reverse=False):
         self.guard(owner)
         require(self.backend is not None, "Controller is not bound")
@@ -818,6 +871,93 @@ class LocalReleaseIO:
             "Final recovery archive changed",
         )
         self.backend.hook("external")
+
+
+class FixedContractSchemaPhase:
+    """Fixed 091/092 adapter for the existing isolated transaction only.
+
+    There is no CLI, production admission, SQL-file discovery or version bypass.
+    The database adapter must preserve one transaction for the exact SQL pair and
+    ledger records. A failed apply is never retried here, including lost replies.
+    Runtime checks must come from the runtime connection, not maintenance SET ROLE.
+    """
+
+    def __init__(self, preparation, database, *, root, scope):
+        from single_lock_release import ContractMigrationProgress
+
+        require(scope == "isolated-rehearsal", "Contract phase requires isolated rehearsal")
+        self.progress = ContractMigrationProgress(preparation)
+        self.baseline = tuple(dict(row) for row in preparation["baseline"])
+        from phase9_shadow_gate import discover_migrations
+
+        expected = tuple(dict(version=m.version, filename=m.filename, ledger_sha256=m.sha256)
+                         for m in discover_migrations(root))
+        require(self.baseline == expected, "Contract baseline differs from source catalog")
+        self.database, self.root = database, root
+        self.attempted = False
+
+    def apply(self, owner):
+        from contract_schema_executor import bind_existing_baseline
+
+        from business_api import source_contract_schema as schema
+
+        require(not self.attempted, "Fixed migration cannot be retried")
+        owner.assert_owned()
+        contracts = schema.migration_contracts(self.root)
+        rows = self.database.read_ledger()
+        self.baseline = bind_existing_baseline(rows, self.root)
+        schema.validate_ledger(rows, self.baseline, applied=False)
+        self.progress.preflight(owner)
+        self.attempted = True
+        self.progress.migration_started()
+        try:
+            self.database.apply_fixed_091_092(contracts)
+        except BaseException:
+            self.progress.migration_readback("unknown")
+            raise
+        self.reconcile(owner)
+        require(self.progress.state == "additive_schema_verified", "Fixed schema not proven")
+
+    def reconcile(self, owner):
+        from business_api import source_contract_schema as schema
+
+        require(owner is self.progress.owner, "Different contract phase lock owner")
+        owner.assert_owned()
+        try:
+            rows = self.database.read_ledger()
+            try:
+                schema.validate_ledger(rows, self.baseline, applied=True)
+            except ValueError:
+                schema.validate_ledger(rows, self.baseline, applied=False)
+                require(self.database.read_baseline_schema_absent() is True,
+                        "Baseline ledger does not prove schema rollback")
+                self.progress.migration_readback("exact_baseline")
+                return
+            runtime = self.database.read_runtime_schema()
+            schema.validate_schema_readback(runtime["checks"], trigger_body=runtime["body"], root=self.root)
+        except BaseException:
+            self.progress.migration_readback("unknown")
+            raise
+        self.progress.migration_readback("exact_091_092")
+
+    def candidate_started(self, owner):
+        require(owner is self.progress.owner, "Different contract phase lock owner")
+        self.progress.candidate_started()
+
+    def candidate_readback(self, owner, outcome):
+        require(owner is self.progress.owner, "Different contract phase lock owner")
+        self.progress.candidate_readback(outcome)
+
+    def reconcile_candidate(self, owner, outcome):
+        require(owner is self.progress.owner, "Different contract phase lock owner")
+        self.progress.reconcile_candidate(outcome)
+
+    def require_retained_schema_recovery(self, owner):
+        # No image is claimed compatible merely because additive columns remain.
+        # Production/recovery-image qualification is intentionally not wired yet.
+        owner.assert_owned()
+        require(owner is self.progress.owner, "Different contract phase lock owner")
+        raise RuntimeError("Retained 091/092 recovery image compatibility is not qualified")
 
 
 class BoundedInputPipe:

@@ -16,6 +16,7 @@ create table if not exists public.business_source_contract_rebuilds (
 );
 
 revoke all on public.business_source_contract_rebuilds from public;
+revoke all on public.business_source_contract_rebuilds from anon, authenticated, service_role;
 grant select, insert, update on public.business_source_contract_rebuilds to costflow_business;
 revoke delete on public.business_source_contract_rebuilds from costflow_business;
 alter table public.business_source_contract_rebuilds enable row level security;

@@ -253,7 +253,7 @@ class RehearsalBackend(DockerBackend):
         )
 
 
-def run_rehearsal(plan):
+def run_rehearsal(plan, *, contract_sessions=None):
     require(os.name == "posix", "Run only in the reviewed local Linux environment")
     io = RehearsalIO(plan)
     backend = RehearsalBackend(plan, io)
@@ -266,6 +266,11 @@ def run_rehearsal(plan):
     with ProductionWriteLock(lock) as owner:
         backend.lock_owner = owner
         try:
+            if contract_sessions is not None:
+                # Explicit local Python API only; the production CLI has no
+                # contract admission and this never opens or guesses a DSN.
+                maintenance, runtime, reviewed_metadata = contract_sessions
+                io.bind_contract_connections(owner, maintenance, runtime, reviewed_metadata)
             io.collect_rehearsal("before_stage", owner)
             io.stage_and_verify(owner)
             for role in ("recovery", "candidate"):

@@ -49,6 +49,9 @@ def isolated_target():
     assert result.stdout.strip() == "0", "fixture target is not empty"
     setup = """
         create role costflow_business nologin nosuperuser nobypassrls;
+        create role anon nologin;
+        create role authenticated nologin;
+        create role service_role nologin bypassrls;
         create table business_flow_projection_leaf_rows (fixture_id text primary key);
         create table business_contract_attribution_rows (fixture_id text primary key);
         create table phase9_shadow_migrations (

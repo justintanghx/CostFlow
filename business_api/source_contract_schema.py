@@ -15,7 +15,7 @@ MIGRATIONS = (
     ("091", "091_source_contract_allocations.sql",
      "ef9da379f6abaa1d995b3fdb8f7e0596eb1cc7d43e7807a8da0d7b62ca94591f"),
     ("092", "092_source_contract_rebuilds.sql",
-     "c7ec0967e2b7cf2e2984278200ca02b6fddf422cad6bf2c7f57171154cfe252e"),
+     "fd44a76cc0ecb66a337218289fd5b42121ad9dfd9afc8276d7a9f5bfefb89d72"),
 )
 
 

@@ -215,3 +215,10 @@ def test_column_acl_absence_does_not_pass_zero_dimensional_array_to_aclexplode()
     query = schema.schema_checks()["journal_column_acl"]
     assert "case when cardinality(a.attacl)>0 then a.attacl else null end" in query
     assert "'{}'::aclitem[]" not in query
+
+
+def test_revised_092_only_revokes_inherited_grants_on_the_new_journal():
+    sql = schema.migration_contracts(ROOT)[1]['sql']
+    assert 'revoke all on public.business_source_contract_rebuilds from anon, authenticated, service_role;' in sql
+    assert 'alter default privileges' not in sql.lower()
+    assert 'grant select, insert, update on public.business_source_contract_rebuilds to costflow_business;' in sql

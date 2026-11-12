@@ -31,6 +31,98 @@ LOCK_PATH = "/home/ubuntu/.costflow-production-write.lock"
 PHASES = ("before_stage", "before_recovery_load", "before_candidate_load", "before_switch")
 
 
+class ContractMigrationProgress:
+    """Observation-only contract for a future fixed 091/092 lock-owned phase.
+
+    This records state, never executes SQL, authorizes a release, or changes the
+    current migration-free controller. A lost response is not proof of rollback.
+    The caller must perform real readbacks with the same lock owner; synthetic
+    transitions are not accepted rehearsal evidence.
+    """
+
+    def __init__(self, preparation):
+        from business_api.source_contract_schema import MIGRATIONS, PROFILE
+
+        actual = tuple((row.get("version"), row.get("filename"), row.get("ledger_sha256"))
+                       for row in preparation.get("migrations", ()))
+        if (preparation.get("schema") != "costflow.source_contract_release_preparation.v1"
+                or preparation.get("profile") != PROFILE or actual != MIGRATIONS
+                or preparation.get("ready") is not False
+                or preparation.get("release_authorized") is not False
+                or preparation.get("database_migration") != {
+                    "version": "092", "filename": "092_source_contract_rebuilds.sql"}
+                or preparation.get("scheduler_093") != {
+                    "included": False, "activation_authorized": False}):
+            raise ValueError("Exact unapproved 091/092 preparation package required")
+        # Keep immutable identities rather than a mutable caller-owned package.
+        self.migrations = actual
+        self.profile = PROFILE
+        self.state = "preparation"
+        self.owner = None
+
+    def preflight(self, owner):
+        self._expect("preparation")
+        owner.assert_owned()
+        self.owner = owner
+        self.state = "baseline_verified"
+
+    def migration_started(self):
+        self._expect("baseline_verified")
+        self._owned()
+        self.state = "migration_outcome_pending"
+
+    def migration_readback(self, outcome):
+        self._expect("migration_outcome_pending", "uncertain_migration")
+        self._owned()
+        # Only complete original or complete 091+092 post-state is resumable.
+        # A partial/foreign ledger or unavailable readback requires intervention.
+        if outcome == "exact_baseline":
+            self.state = "aborted_baseline_retained"
+        elif outcome == "exact_091_092":
+            self.state = "additive_schema_verified"
+        else:
+            self.state = "uncertain_migration"
+
+    def candidate_started(self):
+        self._expect("additive_schema_verified")
+        self._owned()
+        self.state = "candidate_outcome_pending"
+
+    def candidate_readback(self, outcome):
+        self._expect("candidate_outcome_pending")
+        self._owned()
+        if outcome == "exact_candidate_ready":
+            self.state = "candidate_observed"
+        elif outcome == "confirmed_failed":
+            self.state = "compatible_recovery_required"
+        else:
+            self.state = "uncertain_candidate"
+
+    def reconcile_candidate(self, outcome):
+        self._expect("uncertain_candidate")
+        self._owned()
+        if outcome == "exact_candidate_ready":
+            self.state = "candidate_observed"
+        elif outcome == "confirmed_stopped":
+            self.state = "compatible_recovery_required"
+        # An unresolved daemon outcome is never changed to failed automatically.
+
+    def recovery_readback(self, *, old_image_ready, exact_091_092_retained):
+        self._expect("compatible_recovery_required")
+        self._owned()
+        self.state = ("recovery_observed" if old_image_ready is True
+                      and exact_091_092_retained is True else "recovery_incomplete")
+
+    def _owned(self):
+        if self.owner is None:
+            raise RuntimeError("Contract phase requires the original lock owner")
+        self.owner.assert_owned()
+
+    def _expect(self, *states):
+        if self.state not in states:
+            raise RuntimeError("Contract phase transition is not permitted")
+
+
 def require(value, message):
     if not value:
         raise RuntimeError(message)

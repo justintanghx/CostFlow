@@ -238,6 +238,21 @@ class BackupCollector:
         except Exception:
             raise CollectionError("identity_read_failed") from None
 
+    def read_contract_schema_metadata(self):
+        """Fixed metadata on this same configured maintenance identity, read-only.
+
+        No role switching or new connection target. Raw command errors are not
+        exposed because a runner may include private connection details.
+        """
+        from contract_schema_metadata import metadata_sql, validate_metadata_shape
+
+        sql = "\n".join(self._begin() + [metadata_sql(), "ROLLBACK;"])
+        try:
+            raw = self.runner.run(self._psql(), input=sql.encode(), timeout=self.timeout)
+            return validate_metadata_shape(json.loads(raw))
+        except Exception:
+            raise CollectionError("contract_schema_metadata_read_failed") from None
+
     def live_projection(self, spec):
         spec = self._spec(spec)
         sql = self._begin() + [self._identity_sql()]

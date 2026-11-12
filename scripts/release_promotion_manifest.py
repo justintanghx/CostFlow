@@ -404,14 +404,12 @@ def _asset_role(path: Path, *, version: str) -> str:
 
 
 def _database_migration_identity() -> dict[str, str]:
-    migrations = sorted((ROOT / "business_api" / "sql").glob("[0-9][0-9][0-9]_*.sql"))
-    if not migrations:
-        raise ValueError("no numbered Business API database migration exists")
-    latest = migrations[-1]
-    version, separator, _ = latest.name.partition("_")
-    if not separator or not re.fullmatch(r"[0-9]{3}", version):
-        raise ValueError(f"invalid Business API migration filename: {latest.name}")
-    return {"version": version, "filename": latest.name}
+    # This ordinary-contract candidate has one fixed schema identity. A future
+    # file (including 093) cannot silently change the advertised migration.
+    from business_api.source_contract_schema import migration_contracts
+
+    final = migration_contracts(ROOT)[-1]
+    return {"version": final["version"], "filename": final["filename"]}
 
 
 def _tracked_deploy_migration_expectations() -> dict[str, Any]:
@@ -472,6 +470,34 @@ def _tracked_deploy_migration_expectations() -> dict[str, Any]:
             "migration:ledger-readback": deploy._text_sha256(ledger_command),
             "migration:schema-readback": deploy._text_sha256(schema_command),
         },
+    }
+
+
+def _contract_server_migration_expectations() -> dict[str, Any]:
+    """New fixed contract profile, separate from historical 2.2.2 evidence.
+
+    These are source expectations, not an acceptance receipt or authority to
+    execute migrations. Desktop version identity remains a different field.
+    """
+    from scripts.phase9_shadow_gate import discover_migrations
+
+    from business_api import source_contract_schema as schema
+
+    baseline = discover_migrations(ROOT)
+    contracts = schema.migration_contracts(ROOT)
+    rows = [dict(version=m.version, filename=m.filename, sha256=m.sha256,
+                 existing_compatible_sha256=list(m.compatible_sha256)) for m in baseline]
+    rows.extend(dict(version=m['version'], filename=m['filename'], sha256=m['ledger_sha256'])
+                for m in contracts)
+    return {
+        'profile': schema.PROFILE,
+        'ordered_ledger': rows,
+        'runtime_role': 'costflow_business',
+        'runtime_schema_sql_sha256': hashlib.sha256(schema.schema_readback_sql().encode()).hexdigest(),
+        'migration_ceiling': '092',
+        'scheduler_093_included': False,
+        'recovery_strategy': 'retain_additive_schema_and_verify_recovery_image',
+        'production_qualified': False,
     }
 
 
@@ -562,6 +588,7 @@ def _build_version_identity(
         "version": version,
         "repository": repository_version_identity(version),
         "database_migration": _database_migration_identity(),
+        "server_schema_expectations": _contract_server_migration_expectations(),
         "artifact_sha256": {
             "portable_exe": _portable_exe_sha256(portable),
             "setup": str(by_role["setup"]["sha256"]),

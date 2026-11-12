@@ -166,24 +166,47 @@ class UncertainCommandOutcome(RuntimeError):
 def transaction(backend):
     """Single switch, bounded recovery. All exceptions after mutation recover once."""
     backend.preflight()
+    contract_phase = getattr(backend, "contract_schema_phase", None)
+    if contract_phase is not None:
+        require(backend.plan["io"].get("scope") == "isolated-rehearsal",
+                "Fixed contract schema phase is not admitted on production")
     backend.prepare()
     backend.replacement_started = False
     try:
         backend.drain()
         backend.drained_readback()
+        if contract_phase is not None:
+            try:
+                contract_phase.apply(backend.lock_owner)
+            except BaseException as exc:
+                # A lost database response cannot safely enter image recovery.
+                raise UncertainCommandOutcome("Fixed schema phase requires readback") from exc
+            contract_phase.candidate_started(backend.lock_owner)
         backend.replace(False)
         backend.verify(False)
         backend.restore_gateway()
         backend.verify(False)
         backend.smoke()
         backend.final_readback(False)
+        if contract_phase is not None:
+            contract_phase.candidate_readback(backend.lock_owner, "exact_candidate_ready")
         backend.record("deployed")
     except UncertainCommandOutcome:
+        if contract_phase is not None and contract_phase.progress.state == "candidate_outcome_pending":
+            contract_phase.candidate_readback(backend.lock_owner, "unknown")
         backend.uncertain_readback()
         backend.record("uncertain_operation_manual_readback_required")
         # Do not race an unfinished forward operation with rollback or start.
         raise
     except BaseException:
+        if contract_phase is not None:
+            if contract_phase.progress.state == "candidate_outcome_pending":
+                contract_phase.candidate_readback(backend.lock_owner, "confirmed_failed")
+            try:
+                contract_phase.require_retained_schema_recovery(backend.lock_owner)
+            except BaseException:
+                backend.record("contract_recovery_not_qualified_manual_readback_required")
+                raise
         if not backend.replacement_started:
             try:
                 backend.resume_original()
