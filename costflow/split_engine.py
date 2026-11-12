@@ -1294,30 +1294,9 @@ class SplitEngine:
                 or any(item not in {d.source_item_id for d in source.details} for item in locks)):
             raise ValueError("contract_manual_source_mapping_invalid")
         if protected - set(mapped):
-            # New source IDs cannot replace a partially manual tree. Independent
-            # recognition can still refresh when every new allocation proves the
-            # same value; no amount/order/name matching establishes item identity.
-            allocations = ([allocation for detail in source.details
-                            for allocation in contract_index.allocate_source_detail(detail)]
-                           if source.ready and sum(item.amount_minor for item in source.details) == source.total_minor
-                           else [])
-            project_ids = {allocation.project_id for allocation in allocations}
-            codes = {allocation.code for allocation in allocations}
-            parent_ids = {row.parent_row_id for row in existing if row.parent_row_id}
+            # No source-item identity means no authority to refresh the
+            # preserved tree's amount, project or cost-code cells.
             for row in existing:
-                guard = guards[row.row_id]
-                if row.row_id not in parent_ids:
-                    if len(project_ids) == 1 and "recognized_project_id" not in guard.protected_fields:
-                        project_id = next(iter(project_ids))
-                        project = project_index.by_id.get(project_id.upper())
-                        row.recognized_project_id = project_id
-                        row.recognized_project_state = "confirmed" if project_id else "unmatched"
-                        row.recognized_project_name = project.name if project else ""
-                    if len(codes) == 1 and not guard.attribution_locked:
-                        code = next(iter(codes))
-                        row.recognized_cost_code = code
-                        row.recognized_cost_code_state = "confirmed" if code else "unmatched"
-                        row.recognized_cost_code_desc = ""
                 if "manual_source_item_mapping_required" not in row.warning_flags:
                     row.warning_flags.append("manual_source_item_mapping_required")
             return existing

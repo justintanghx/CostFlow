@@ -193,15 +193,18 @@ def test_client_partial_manual_project_keeps_siblings_and_refreshes_consensus():
         row.leaf_overrides_json = deepcopy(saved["leaf_overrides_json"])
     engine._install(rid, existing)
     before = [(r.row_id, r.parent_row_id, r.level, r.split_amount, r.is_user_modified) for r in existing]
+    protected_cells = [(r.recognized_project_id, r.recognized_project_name, r.recognized_project_state,
+                        r.recognized_cost_code, r.recognized_cost_code_desc, r.recognized_cost_code_state)
+                       for r in existing]
     source = SourceFlowResult(("payment_lark", "source"), 10000,
         (FlowDetail("new-source-item", "P1", "", 10000, "06-11-0030"),), (), {}, ())
     record = Record(rid, 1, {"amount": "100"}, {"amount": "100"})
     record.derived["source_flow_result"] = source
     result = engine.auto_split(record)
     assert [(r.row_id, r.parent_row_id, r.level, r.split_amount, r.is_user_modified) for r in result] == before
-    assert result[-1].recognized_project_id == "chosen-project"
-    assert result[1].recognized_project_id == "P1"
-    assert all(row.recognized_cost_code == "06-11-0030" for row in result[1:])
+    assert [(r.recognized_project_id, r.recognized_project_name, r.recognized_project_state,
+             r.recognized_cost_code, r.recognized_cost_code_desc, r.recognized_cost_code_state)
+            for r in result] == protected_cells
     assert all(row.warning_flags == ["old-diagnostic", "manual_source_item_mapping_required"] for row in result)
     assert sum(row.split_amount for row in result if row.level == 3) == 100
 
