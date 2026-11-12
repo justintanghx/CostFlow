@@ -106,8 +106,8 @@ def test_partial_manual_new_source_ids_conserve_all_saved_leaves(amounts, monkey
     assert sum(Decimal(str(row.split_amount)) for row in result if row.is_leaf) == sum(map(lambda x: Decimal(str(x)), amounts))
     assert not result[0].is_leaf
     assert result[-1].recognized_project_id == "chosen-project"
-    assert all(row.recognized_project_id == "new-project" for row in result[1:-1])
-    assert all(row.recognized_cost_code == "new-code" for row in result[1:])
+    assert all(row.recognized_project_id == "old-project" for row in result[1:-1])
+    assert all(row.recognized_cost_code == "old-code" for row in result[1:])
     assert all(row.contract_allocation == {} for row in result)
     assert all(row.warning_flags == ("old-diagnostic", "manual_source_item_mapping_required") for row in result)
     assert manual == saved
@@ -134,8 +134,8 @@ def test_manual_clears_and_amount_remain_fixed_while_independent_fields_refresh(
     result = _merge_manual_projection_rows(fresh_rows(rows), manual)
     last = result[-1]
     assert last.split_amount == chosen["split_amount"]
-    assert last.recognized_project_id == ("" if field == "project" else "new-project")
-    assert last.recognized_cost_code == ("" if field == "code" else "old-code" if field == "contract" else "new-code")
+    assert last.recognized_project_id == ("" if field == "project" else "old-project")
+    assert last.recognized_cost_code == ("" if field == "code" else "old-code")
     assert last.amount_origin == ("manual" if field == "amount" else "auto")
     assert sum(row.split_amount for row in result if row.is_leaf) == (105 if field == "amount" else 100)
 

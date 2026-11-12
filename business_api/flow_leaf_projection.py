@@ -2510,18 +2510,10 @@ def _merge_manual_projection_rows(
         merged = dict(automatic_by_id)
     else:
         merged = {row.row_id: row for row in manual_rows}
-    # Identity-free recognition is safe only when every authoritative source
-    # leaf proves the same result. Never infer an item match from amount, order,
-    # or display text, and never carry a new allocation identity onto an old row.
-    consensus = {}
-    if preserve_source_tree:
-        leaves = [row for row in automatic_rows if row.is_leaf and row.contract_allocation]
-        if leaves and len(leaves) == sum(row.is_leaf for row in automatic_rows):
-            for fields in (("recognized_project_id", "recognized_project_state", "recognized_project_name"),
-                           ("recognized_cost_code", "recognized_cost_code_state", "recognized_cost_code_desc")):
-                values = {tuple(getattr(row, key) for key in fields) for row in leaves}
-                if len(values) == 1:
-                    consensus.update(zip(fields, next(iter(values)), strict=True))
+    # A retained legacy tree has no proven source-item mapping. Agreement
+    # among new automatic leaves does not prove ownership of old fields.
+    # Preserve saved money/project/code (including ambiguous confirmed values)
+    # and report the mapping conflict instead of silently replacing them.
     for manual in manual_rows:
         automatic = automatic_by_id.get(manual.row_id)
         if preserve_source_tree:
@@ -2540,7 +2532,7 @@ def _merge_manual_projection_rows(
                         (*manual.warning_flags,"historical_contract_reset_source_mapping_required"))))
                     automatic = manual
                 else:
-                    automatic = replace(manual, **consensus) if manual.is_leaf else manual
+                    automatic = manual
         if automatic is not None:
             merged[manual.row_id] = _merge_manual_leaf(automatic, manual)
     if preserve_source_tree:
