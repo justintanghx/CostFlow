@@ -187,6 +187,26 @@ def manual_reference_plans(before, packets, dictionary):
     return plans
 
 
+def replacement_id(metadata):
+    """One identity for journal creation and terminal receipt lookup."""
+    identity = {"source": metadata["source_hash"], "before": metadata["expected_ledger_hash"]}
+    reset = metadata.get("historical_contract_reset")
+    if reset is not None:
+        identity["historical_reset_plan_hash"] = reset["plan_hash"]
+    return digest(identity)
+
+
+async def read_replacement_result(cur, metadata, *, org_id):
+    await cur.execute(
+        "select result from business_source_contract_rebuilds where org_id=%s and rebuild_id=%s",
+        (org_id, replacement_id(metadata)),
+    )
+    saved = await cur.fetchone()
+    if not saved:
+        raise ValueError("source_contract_rebuild_terminal_result_missing")
+    return saved["result"]
+
+
 async def begin_replacement(cur, parsed, *, user):
     if parsed.source_metadata.get("mode") != REPLACE_MODE:
         return None
@@ -202,10 +222,7 @@ async def begin_replacement(cur, parsed, *, user):
     if reset is not None:
         from .contract_reset_plan import validate_reset_plan
         validate_reset_plan(reset, before, run_id=reset.get("run_id"))
-    identity={"source": parsed.source_metadata["source_hash"], "before": expected}
-    if reset is not None:
-        identity["historical_reset_plan_hash"]=reset["plan_hash"]
-    rebuild_id = digest(identity)
+    rebuild_id = replacement_id(parsed.source_metadata)
     if reset is not None:
         parsed.source_metadata["historical_reset_rebuild_id"]=rebuild_id
     await cur.execute(

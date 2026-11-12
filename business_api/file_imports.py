@@ -769,15 +769,10 @@ async def apply_business_file_import(
                 }
             )
             if native_contract and parsed.source_metadata.get("mode") == "replace_all_recoverable":
-                from .source_contract_import import digest
-                rebuild_id = digest({"source": parsed.source_metadata["source_hash"],
-                                     "before": parsed.source_metadata["expected_ledger_hash"]})
-                await cur.execute("select result from business_source_contract_rebuilds where rebuild_id=%s",
-                                  (rebuild_id,))
-                replacement_result = await cur.fetchone()
-                if not replacement_result:
-                    raise ValueError("source_contract_rebuild_terminal_result_missing")
-                change_summary["contract_rebuild"] = replacement_result["result"]
+                from .source_contract_rebuild import read_replacement_result
+                change_summary["contract_rebuild"] = await read_replacement_result(
+                    cur, parsed.source_metadata, org_id=user.org_id
+                )
             if native_project and business_changed:
                 # New or renamed entries can recognize short/compound source
                 # names that have no project UID yet. Refresh recognition via
