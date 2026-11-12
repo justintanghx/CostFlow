@@ -245,3 +245,57 @@ restoring old workers. This implementation deliberately keeps that recovery
 branch closed, including a confirmed business callback followed by later failure;
 post-rebuild old-rule compatibility has not been qualified. Business callbacks
 are attempted once and an unknown result is never replayed.
+
+### Existing-container session provider, local implementation
+
+The later provider delta supplies the concrete session callback from the same
+controller builder; callers cannot silently omit it and get a no-op. It uses two
+bounded psql processes in the existing pinned DB container, so API drain cannot
+kill either session. The original postgres Unix-socket identity and the runtime
+DSN's configured DNS / actual server IP / session role / SSL state are separate
+contracts. The existing runtime credential travels only in private process stdin
+for that same account/database; never argv, evidence, source or a credential file.
+Unsupported certificate-file/indirect libpq settings fail closed rather than
+being discarded. No new container, network, role, grant or SET ROLE is involved.
+
+A missing response poisons the session and prevents replay. Reconciliation may
+open only a fresh READ ONLY channel; it must first prove that the original
+backend PID plus start time is gone. Before this readback, the local sender must
+be stopped and all pending writer threads joined; an idle backend is not proof
+that queued SQL cannot still arrive. Observing a
+baseline while that writer is active is not rollback proof. Both the fresh
+reader and original sessions remain owned for bounded close and explicit unknown
+outcome reporting. Queries, pipe writes, response reads and handshakes share the
+release deadline; failed cleanup remains a failure, not a stopped claim.
+
+The original-channel capability read on 2026-11-12 at 03:32 UTC passed (no writes):
+maintenance socket, runtime DNS `db` to `172.18.0.2:5432`, postgres database,
+costflow_business role, Python 3.13.15 / psycopg 3.2.3, SSL false, both transactions
+read-only and rolled back, pinned containers unchanged. That receipt does NOT
+qualify moving the runtime client into the DB container or the new psql protocol.
+The corrected runtime provider passed the separately reviewed r9 READ ONLY
+validation at 04:37 UTC on 2026-11-12: same role/database/server, JIT off, SSL
+false with original effective sslmode prefer, rollback status zero, explicit
+close and independent exact PID/start disappearance. Receipt stdout SHA256:
+33551b5e8fa9bcdd557bd718274fc033adfac007b4c72763199f523c7ff306f7.
+The earlier r5 maintenance session was separately confirmed absent; its runtime
+failure and r2 input failure are retained. This is not write or complete
+release qualification. The business-transition callback,
+actual image/compatibility evidence and production execution remain pending.
+
+
+Provider transport correction (2026-11-12): PostgreSQL REL_15_8 psql
+startup.c lines 243-253 passes the explicit dbname option to PQconnectdbParams.
+libpq fe-connect.c lines 5474-5494 expands explicit dbname connection strings,
+then lines 5594-5603 adds defaults; environment fallback at lines 5641-5651 is
+copied literally, not URI-expanded. Therefore the earlier full URI in PGDATABASE
+was an invalid transport design. The recorded runtime failure did not retain
+raw stderr; this source finding does not establish its exact server log contents.
+Sources: https://github.com/postgres/postgres/blob/REL_15_8/src/bin/psql/startup.c
+and https://github.com/postgres/postgres/blob/REL_15_8/src/interfaces/libpq/fe-connect.c.
+The corrected transport sends separate host, port, bare database name, user,
+password, SSL mode, exact reviewed PGOPTIONS and bounded connect timeout through
+private stdin into fixed shell variables. No URI or credential enters argv or
+files. Unsupported URI options, duplicate options and decoded line delimiters
+are rejected rather than silently discarded. PGOPTIONS is restricted to empty
+or the exact observed bytes `-c jit=off`; actual runtime JIT must also read off.

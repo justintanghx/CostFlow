@@ -21,6 +21,7 @@ MODULES = (
     "contract_schema_executor.py",
     "contract_schema_metadata.py",
     "phase9_shadow_gate.py",
+    "contract_production_sessions.py",
 )
 
 
@@ -151,6 +152,55 @@ class ContractProductionAdmission:
                 path == Path(reference["path"]).resolve()
                 and hashlib.sha256(path.read_bytes()).hexdigest() == reference["sha256"],
                 "Concrete transport source drift",
+            )
+
+    def session_endpoint(self, *, maintenance):
+        channels = self.qualification["connection_channels"]
+        if maintenance:
+            require(
+                channels["maintenance"]
+                == {
+                    "kind": "existing-container-unix-socket",
+                    "role": "postgres",
+                    "database": self.qualification["database_target"]["database"],
+                },
+                "Original maintenance socket binding missing",
+            )
+            return dict(host=None, port=None, dbname=channels["maintenance"]["database"])
+        runtime = channels["runtime"]
+        require(
+            runtime["kind"] == "existing-dsn-tcp"
+            and runtime["role"] == "costflow_business"
+            and runtime["port"] == 5432
+            and isinstance(runtime["host"], str)
+            and runtime["host"]
+            and type(runtime["ssl"]) is bool
+            and runtime["database"] == self.qualification["database_target"]["database"],
+            "Original runtime DNS/TLS binding missing",
+        )
+        return dict(host=runtime["host"], port=runtime["port"], dbname=runtime["database"])
+
+    def server_endpoint(self, *, maintenance):
+        endpoint = self.session_endpoint(maintenance=maintenance)
+        return dict(
+            database=endpoint["dbname"],
+            host=None if maintenance else self.qualification["database_target"]["host"],
+            port=None if maintenance else endpoint["port"],
+        )
+
+    def verify_session(self, database, connection, *, maintenance):
+        role = database._execute(connection, "select current_user as role,session_user").fetchone()
+        expected = "postgres" if maintenance else "costflow_business"
+        require(
+            role == {"role": expected, "session_user": expected}, "Actual session identity changed"
+        )
+        if not maintenance:
+            ssl = database._execute(
+                connection, "select ssl from pg_stat_ssl where pid=pg_backend_pid()"
+            ).fetchone()
+            require(
+                ssl == {"ssl": self.qualification["connection_channels"]["runtime"]["ssl"]},
+                "Original runtime transport encryption changed",
             )
 
     def guard(self, io, owner):

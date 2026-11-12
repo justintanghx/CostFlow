@@ -90,15 +90,17 @@ class FixedContractDatabase:
         if maintenance is runtime:
             raise ValueError('Actual independent runtime connection required')
         # Compare in memory only. Never print host, connection strings or errors.
-        for key in ('host', 'port', 'dbname'):
-            if getattr(maintenance.info, key) != getattr(runtime.info, key):
-                raise ValueError('Maintenance and runtime database targets differ')
+        if admission is None:
+            for key in ('host', 'port', 'dbname'):
+                if getattr(maintenance.info, key) != getattr(runtime.info, key):
+                    raise ValueError('Maintenance and runtime database targets differ')
         self.maintenance, self.runtime, self.root, self.owner = maintenance, runtime, root, owner
         self.release_io = release_io
         self.target = release_io.contract_database_target(owner)
-        for connection in (maintenance, runtime):
-            if (connection.info.host != self.target['host'] or connection.info.port != self.target['port']
-                    or connection.info.dbname != self.target['database']):
+        for index, connection in enumerate((maintenance, runtime)):
+            expected = (admission.session_endpoint(maintenance=index == 0) if admission is not None
+                        else dict(host=self.target['host'], port=self.target['port'], dbname=self.target['database']))
+            if any(getattr(connection.info, key) != expected[key] for key in ('host', 'port', 'dbname')):
                 raise ValueError('Connection is not bound to the reviewed isolated database')
         self.expected_metadata = copy.deepcopy(validate_metadata_shape(reviewed_metadata))
         self.baseline = bind_existing_baseline([
@@ -120,7 +122,9 @@ class FixedContractDatabase:
             raise ValueError('Isolated database target changed')
         row = self._execute(connection, "select current_database() as database,host(inet_server_addr()) as host,"
                                  "inet_server_port() as port").fetchone()
-        if any(row[key] != self.target[key] for key in ('database', 'host', 'port')):
+        expected_server = (self.admission.server_endpoint(maintenance=maintenance)
+                           if self.admission is not None else self.target)
+        if any(row[key] != expected_server[key] for key in ('database', 'host', 'port')):
             raise ValueError('Actual connection server is not the isolated target')
         if maintenance:
             system = self._execute(connection, 'select system_identifier::text from pg_control_system()').fetchone()
@@ -131,6 +135,8 @@ class FixedContractDatabase:
                                       "where rolname=current_user").fetchone()
             if role != {'role': 'costflow_business', 'rolsuper': False, 'rolbypassrls': False}:
                 raise ValueError('Actual runtime identity is not restricted')
+        if self.admission is not None:
+            self.admission.verify_session(self, connection, maintenance=maintenance)
 
     def _guard(self, connection=None):
         self.owner.assert_owned()
@@ -140,6 +146,9 @@ class FixedContractDatabase:
             raise ValueError('An idle connection is required; nested transactions are forbidden')
 
     def read_ledger(self):
+        if self.admission is not None and getattr(self.maintenance, 'unknown', False):
+            from contract_production_sessions import open_reconciliation_session
+            self.maintenance = open_reconciliation_session(self)
         self._guard(self.maintenance)
         with self.maintenance.transaction():
             self._execute(self.maintenance, 'set transaction read only')

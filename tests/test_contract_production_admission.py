@@ -467,6 +467,12 @@ def test_deadline_expiry_before_commit_rolls_back_fixed_pair():
     expired = [False]
 
     class Budget:
+        def server_endpoint(self, *, maintenance):
+            return dict(database="fixture", host="owned", port=5432)
+
+        def verify_session(self, database, connection, *, maintenance):
+            pass
+
         def guard(self, io, owner):
             if expired[0]:
                 raise RuntimeError("deadline expired before commit")

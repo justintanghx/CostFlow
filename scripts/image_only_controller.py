@@ -869,6 +869,9 @@ def build_production_backend(plan, *, contract_sessions=None, contract_business_
     validate_production_plan(plan)
     io = LocalReleaseIO(plan)
     if plan.get("operation") == "contract-091092":
+        if contract_sessions is None:
+            from contract_production_sessions import open_contract_sessions
+            contract_sessions = open_contract_sessions
         require(callable(contract_sessions), "Exact existing maintenance/runtime session provider missing")
         require(callable(contract_business_transition), "Current-edit-safe business transition adapter missing")
         io.contract_admission = contract_admission(plan)

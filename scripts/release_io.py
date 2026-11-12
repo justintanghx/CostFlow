@@ -814,7 +814,7 @@ class LocalReleaseIO:
         admission.bind(self, owner)
         # Open through the explicitly supplied existing-account transport only.
         # No fallback DSN, SET ROLE, credentials or implicit network is selected.
-        maintenance, runtime, metadata = self.contract_sessions(owner)
+        maintenance, runtime, metadata = self.contract_sessions(owner, self)
         self.active_contract_sessions = (maintenance, runtime)
         root = Path(__file__).resolve().parents[1]
         database = FixedContractDatabase(maintenance, runtime, root=root, scope="production",
