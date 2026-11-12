@@ -96,6 +96,8 @@ class FlowLeafProjectionRow:
     attribution_locked: bool = False
     protected_fields: tuple[str, ...] = ()
     contract_allocation: dict[str, Any] = field(default_factory=dict)
+    historical_contract_reset: bool = False
+    automatic_contract_attribution: bool = False
 
 
 @dataclass(frozen=True)
@@ -171,6 +173,8 @@ async def rebuild_flow_leaf_projection(
                 (source_key, source_key),
             )
         return 0
+    from .contract_reset_plan import bind_reset_sources
+    await bind_reset_sources(cur, job or {}, sources)
     manual_by_key, manual_by_record_id = await _manual_rows(
         cur,
         sources=sources,
@@ -2327,6 +2331,11 @@ def _manual_projection_rows(
             source_batch_id=_text(source.get("source_batch_id")),
             output_revision=output_revision,
             contract_allocation=deepcopy(_json_dict(row.get("raw_json")).get("contract_allocation") or {}),
+            automatic_contract_attribution=(
+                _json_dict(row.get("raw_json")).get("contract_attribution_origin") == "automatic"
+                and not row.get("has_manual_contract_override")
+                and "attributed_contract" not in _json_dict(row.get("leaf_overrides_json"))),
+            historical_contract_reset=(not row.get("has_manual_contract_override") and _text(row.get("row_id")) in source.get("_historical_contract_reset_rows",())),
         )
         for row in sorted(
             unpacked_rows,
@@ -2401,6 +2410,14 @@ def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProject
         effective_amount(automatic.split_amount, manual.split_amount, manual.amount_origin)
         if manual.is_user_modified else automatic.split_amount)
     allocation = deepcopy(manual.contract_allocation if attribution_locked else automatic.contract_allocation)
+    reset_conflict = False
+    if manual.historical_contract_reset or manual.automatic_contract_attribution:
+        # The one-run exception owns only contract attribution, never these
+        # manual money/project/code authorities, even if a contract edit set them.
+        reset_conflict = (amount != automatic.split_amount
+            or (project_is_manual and manual.recognized_project_id != automatic.recognized_project_id)
+            or (cost_code_is_manual and manual.recognized_cost_code != automatic.recognized_cost_code))
+        allocation = {} if reset_conflict else deepcopy(automatic.contract_allocation)
     if allocation:
         from costflow.services.contract_source_allocation import money_minor
 
@@ -2441,6 +2458,8 @@ def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProject
             else automatic.recognized_cost_code_desc
         ),
         contract_allocation=allocation,
+        warning_flags=tuple(dict.fromkeys((*manual.warning_flags,
+            *(('historical_contract_reset_protected_flow_conflict',) if reset_conflict else ())))),
     )
 
 
@@ -2512,10 +2531,16 @@ def _merge_manual_projection_rows(
             if (automatic is not None and item_id and
                     item_id == automatic.contract_allocation.get("source_item_id")
                     and (manual.is_leaf, manual.parent_row_id) == (automatic.is_leaf, automatic.parent_row_id)):
-                automatic = replace(automatic, split_amount=manual.split_amount,
-                                    contract_allocation=deepcopy(manual.contract_allocation))
+                if not (manual.historical_contract_reset or manual.automatic_contract_attribution):
+                    automatic = replace(automatic, split_amount=manual.split_amount,
+                                        contract_allocation=deepcopy(manual.contract_allocation))
             else:
-                automatic = replace(manual, **consensus) if manual.is_leaf else manual
+                if manual.historical_contract_reset or manual.automatic_contract_attribution:
+                    manual = replace(manual,contract_allocation={},warning_flags=tuple(dict.fromkeys(
+                        (*manual.warning_flags,"historical_contract_reset_source_mapping_required"))))
+                    automatic = manual
+                else:
+                    automatic = replace(manual, **consensus) if manual.is_leaf else manual
         if automatic is not None:
             merged[manual.row_id] = _merge_manual_leaf(automatic, manual)
     if preserve_source_tree:

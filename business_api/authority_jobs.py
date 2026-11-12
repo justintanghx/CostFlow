@@ -488,7 +488,7 @@ async def _rebuild_contract_attributions(
           coalesce(leaf.recognized_project_name,'') as project_name,
           {effective_recognized_code_sql()} as cost_code,
           leaf.split_amount,
-          leaf.contract_allocation,
+          leaf.contract_allocation,leaf.warning_flags,
           {leaf_override_sql("recognized_vendor_id", "case when vendor.is_user_override then coalesce(vendor.recognized_vendor_id,'') else coalesce(nullif(leaf.contract_allocation->>'supplier_key',''),vendor.recognized_vendor_id,'') end")} as vendor_id,
           {leaf_override_sql("recognized_vendor_name", "case when vendor.is_user_override then coalesce(vendor.recognized_vendor_name,'') else coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'') end")} as vendor_name,
           (coalesce(vendor.is_user_override,false) or
@@ -526,6 +526,7 @@ async def _rebuild_contract_attributions(
             vendor_id=_text(row.get("vendor_id")),
             vendor_is_manual=bool(row.get("vendor_is_manual")),
             contract_allocation=_json_object(row.get("contract_allocation")),
+            warning_flags=_contract_warning_flags(row.get("warning_flags")),
         )
         for row in leaf_rows
     ]
@@ -686,6 +687,13 @@ async def _rebuild_contract_attributions(
                 for row_id in sorted(set(matched) | set(matching.allocations_by_row))
             ],
         )
+
+
+def _contract_warning_flags(value):
+    flags = json.loads(value) if isinstance(value, str) else value or ()
+    if not isinstance(flags, (list, tuple)) or any(not isinstance(flag, str) for flag in flags):
+        raise ValueError("invalid projection warning flags")
+    return tuple(flags)
 
 
 def _json_object(value):

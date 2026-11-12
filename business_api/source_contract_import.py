@@ -91,6 +91,11 @@ def parse_capture_manifest(payload):
         "mode": mode,
         "expected_ledger_hash": payload.get("expected_ledger_hash", ""),
     }
+    reset = payload.get("historical_contract_reset")
+    if reset is not None:
+        if mode != "replace_all_recoverable" or not isinstance(reset, dict):
+            raise ValueError("historical_contract_reset_requires_explicit_replacement")
+        metadata["historical_contract_reset"] = reset
     return rows, metadata
 
 

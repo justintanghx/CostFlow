@@ -23,7 +23,10 @@ TABLES = {
     "cloud_contract_ledger": ("id", "true"),
     "cloud_contract_ledger_lines": ("id", "true"),
     "cloud_contract_row_overrides": ("row_id", "true"),
-    "split_rows": ("row_id", "leaf_overrides_json::jsonb ? 'attributed_contract'"),
+    "split_rows": ("row_id", "(leaf_overrides_json::jsonb ? 'attributed_contract' "
+        "or coalesce(nullif(raw_json,''),'{}')::jsonb ? 'contract_allocation' "
+        "or exists(select 1 from cloud_contract_row_overrides a "
+        "where a.org_id={alias}.org_id and a.row_id={alias}.row_id))"),
     "cloud_custom_cell_values": (
         "row_key,column_key,view_key",
         "view_key='contract_ledger'",
@@ -40,14 +43,19 @@ def obj(value):
     return result
 
 
-async def read_rebuild_snapshot(cur, *, org_id):
+async def read_rebuild_snapshot(cur, *, org_id, fixed_split_row_ids=()):
     """Read latest inputs, including manual choices committed during preparation."""
     result = {}
     for table, (order, predicate) in TABLES.items():
+        predicate=predicate.replace("{alias}","t")
+        params = (org_id,)
+        if table == "split_rows" and fixed_split_row_ids:
+            predicate = f"({predicate}) or t.row_id=any(%s::text[])"
+            params = (org_id, sorted(set(fixed_split_row_ids)))
         await cur.execute(
             f"select to_jsonb(t) as row_data from {table} t "
             f"where org_id=%s and ({predicate}) order by {order}",
-            (org_id,),
+            params,
         )
         result[table] = [row["row_data"] for row in await cur.fetchall()]
     return result
@@ -185,8 +193,21 @@ async def begin_replacement(cur, parsed, *, user):
     expected = parsed.source_metadata.get("expected_ledger_hash")
     if not isinstance(expected, str) or len(expected) != 64:
         raise ValueError("source_contract_rebuild_preview_required")
+    reset = parsed.source_metadata.get("historical_contract_reset")
+    if reset is not None:
+        # Short transaction only: prevent a new manual input between inventory
+        # validation and the recoverable reset. No global client read-only flag.
+        await cur.execute("lock table cloud_contract_ledger,cloud_contract_ledger_lines,cloud_contract_row_overrides,cloud_custom_cell_values,split_rows in share row exclusive mode")
     before = await read_rebuild_snapshot(cur, org_id=user.org_id)
-    rebuild_id = digest({"source": parsed.source_metadata["source_hash"], "before": expected})
+    if reset is not None:
+        from .contract_reset_plan import validate_reset_plan
+        validate_reset_plan(reset, before, run_id=reset.get("run_id"))
+    identity={"source": parsed.source_metadata["source_hash"], "before": expected}
+    if reset is not None:
+        identity["historical_reset_plan_hash"]=reset["plan_hash"]
+    rebuild_id = digest(identity)
+    if reset is not None:
+        parsed.source_metadata["historical_reset_rebuild_id"]=rebuild_id
     await cur.execute(
         "select status,after_snapshot from business_source_contract_rebuilds where org_id=%s and rebuild_id=%s",
         (user.org_id, rebuild_id),
@@ -218,7 +239,7 @@ async def begin_replacement(cur, parsed, *, user):
     saved = await cur.fetchone()
     if not saved or digest(saved["before_snapshot"]) != digest(before):
         raise ValueError("source_contract_rebuild_snapshot_readback_failed")
-    return rebuild_id, before
+    return (rebuild_id, before, reset) if reset is not None else (rebuild_id, before)
 
 
 async def finish_replacement(cur, state, packets, dictionary, *, user, changed_rows):
@@ -226,7 +247,8 @@ async def finish_replacement(cur, state, packets, dictionary, *, user, changed_r
         return None
     from .contract_edit_history import publish_cascade_line_revisions
 
-    rebuild_id, before = state
+    rebuild_id, before = state[:2]
+    reset = state[2] if len(state)==3 else None
     ids = [packet["source_contract"]["contract_id"] for packet in packets]
     removed = {}
     for table, entity, predicate in (
@@ -253,7 +275,11 @@ async def finish_replacement(cur, state, packets, dictionary, *, user, changed_r
     retired_cells = [dict(row) for row in await cur.fetchall()]
     changed_rows.extend(row["row_key"] for row in retired_cells)
     await publish_recovery_input_revisions(cur, "cloud_custom_cell_values", retired_cells)
-    plans = manual_reference_plans(before, packets, dictionary)
+    reset_result = None
+    if reset is not None:
+        from .contract_reset_plan import apply_reset_patches
+        reset_result = await apply_reset_patches(cur, reset, before, org_id=user.org_id)
+    plans = [] if reset is not None else manual_reference_plans(before, packets, dictionary)
     for row_id, plan in plans:
         original = plan.original_choice
         raw = obj(original.get("raw_json"))
@@ -289,13 +315,15 @@ async def finish_replacement(cur, state, packets, dictionary, *, user, changed_r
                 (plan.new_line_id, user.org_id, row_id),
             )
             await publish_recovery_input_revisions(cur, "split_rows", [dict(row) for row in await cur.fetchall()])
-    after = await read_rebuild_snapshot(cur, org_id=user.org_id)
+    after = await read_rebuild_snapshot(cur, org_id=user.org_id,
+        fixed_split_row_ids=[row["row_id"] for row in before["split_rows"]])
     summary = {
         "rebuild_id": rebuild_id,
         "removed": removed,
         "manual_migrated": sum(plan.status == "migrated" for _, plan in plans),
         "manual_pending": sum(plan.status == "pending_restore" for _, plan in plans),
         "manual_clear": sum(plan.status == "manual_clear" for _, plan in plans),
+        "historical_contract_reset": reset_result,
     }
     await cur.execute(
         """update business_source_contract_rebuilds set after_hash=%s,after_snapshot=%s::jsonb,
@@ -338,7 +366,15 @@ async def restore_replacement(cur, rebuild_id, *, user):
     before, after = saved["before_snapshot"], saved["after_snapshot"]
     if digest(before) != saved["before_hash"] or digest(after) != saved["after_hash"]:
         raise ValueError("source_contract_recovery_snapshot_invalid")
-    current = await read_rebuild_snapshot(cur, org_id=user.org_id)
+    # Freeze every recoverable input while validating and restoring. The saved
+    # affected IDs remain in scope even after reset removed their contract keys.
+    await cur.execute("lock table cloud_contract_ledger,cloud_contract_ledger_lines,cloud_contract_row_overrides,cloud_custom_cell_values,split_rows in share row exclusive mode")
+    fixed_ids = sorted({row["row_id"] for snapshot in (before, after)
+                        for row in snapshot["split_rows"]})
+    if not {row["row_id"] for row in before["split_rows"]}.issubset(
+            {row["row_id"] for row in after["split_rows"]}):
+        raise ValueError("source_contract_recovery_incomplete_affected_set")
+    current = await read_rebuild_snapshot(cur, org_id=user.org_id, fixed_split_row_ids=fixed_ids)
     if digest(current) != saved["after_hash"]:
         raise ValueError("source_contract_recovery_inputs_changed_no_overwrite")
     for table, (order, predicate) in TABLES.items():
@@ -388,7 +424,7 @@ async def restore_replacement(cur, rebuild_id, *, user):
           and not exists(select 1 from saved where {matching}) returning current.*""").format(
                 table=sql.Identifier(table),
                 updated=sql.SQL(updated),
-                predicate=sql.SQL(predicate),
+                predicate=sql.SQL(predicate.replace("{alias}","current")),
                 matching=matching,
             ),
             (json.dumps(before[table], ensure_ascii=False), user.org_id),
@@ -405,7 +441,7 @@ async def restore_replacement(cur, rebuild_id, *, user):
         else:
             await publish_recovery_input_revisions(cur, table, restored + retired)
     # Read back every original business field; revisions intentionally advance.
-    actual = await read_rebuild_snapshot(cur, org_id=user.org_id)
+    actual = await read_rebuild_snapshot(cur, org_id=user.org_id, fixed_split_row_ids=fixed_ids)
     volatile = {"revision", "content_hash", "updated_at"}
     for table, (order, _) in TABLES.items():
         keys = order.split(",")
@@ -470,6 +506,7 @@ async def queue_source_contract_projection_jobs(
     rows_imported,
     rows_skipped,
     batch_size=256,
+    historical_reset_rebuild_id=None,
 ):
     """Use existing leased jobs, with bounded source and project transactions.
 
@@ -512,6 +549,8 @@ async def queue_source_contract_projection_jobs(
             "source_contract_rebuild": True,
             "candidate_change": True,
         }
+        if historical_reset_rebuild_id:
+            request["historical_reset_rebuild_id"] = historical_reset_rebuild_id
         queued.extend(
             await _queue_jobs(
                 cur,

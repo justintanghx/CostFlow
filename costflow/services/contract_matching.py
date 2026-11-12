@@ -64,6 +64,7 @@ class LeafKey:
     vendor_id: str = ""
     contract_allocation: dict | None = None
     vendor_is_manual: bool = False
+    warning_flags: tuple[str, ...] = ()
 
 
 @dataclass
@@ -433,6 +434,16 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
                                 for a in allocations)):
                         result.ambiguous_row_ids.add(leaf.row_id)
                         continue
+        elif set(leaf.warning_flags).intersection({
+            "historical_contract_reset_source_mapping_required",
+            "manual_source_item_mapping_required",
+            "historical_contract_reset_protected_flow_conflict",
+        }):
+            # A preserved manual tree is not proof of original source-item
+            # identity. Only an explicit current manual choice above can own
+            # attribution here; never manufacture source identity from row_id.
+            result.ambiguous_row_ids.add(leaf.row_id)
+            continue
         elif leaf.contract_allocation:
             try:
                 metadata = dict(leaf.contract_allocation)
