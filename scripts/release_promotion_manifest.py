@@ -479,9 +479,8 @@ def _contract_server_migration_expectations() -> dict[str, Any]:
     These are source expectations, not an acceptance receipt or authority to
     execute migrations. Desktop version identity remains a different field.
     """
-    from scripts.phase9_shadow_gate import discover_migrations
-
     from business_api import source_contract_schema as schema
+    from scripts.phase9_shadow_gate import discover_migrations
 
     baseline = discover_migrations(ROOT)
     contracts = schema.migration_contracts(ROOT)
