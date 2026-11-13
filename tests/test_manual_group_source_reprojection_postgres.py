@@ -103,8 +103,12 @@ def test_actual_flow_job_preserves_partial_manual_group_and_independent_refresh(
                         assert flags[:2] == ["old-diagnostic", "manual_source_item_mapping_required"]
                         assert row["contract_allocation"] == {}
                         if row["is_leaf"]:
-                            assert row["recognized_project_id"] == old["recognized_project_id"]
-                            assert row["recognized_cost_code"] == old["recognized_cost_code"]
+                            selected = row["row_id"] == chosen["row_id"]
+                            assert row["recognized_project_id"] == (
+                                "" if selected and decision == "project_clear" else "S0047")
+                            assert row["recognized_cost_code"] == (
+                                "" if selected and decision == "code_clear" else
+                                "old-code" if selected and decision == "contract_clear" else "06-11-0030")
                     await rebuild_flow_leaf_projection(cur, source_key="payment_lark", output_revision=100)
                     assert await read_projection() == projected
                     await cur.execute("select to_jsonb(s) as value from split_rows s order by row_id")

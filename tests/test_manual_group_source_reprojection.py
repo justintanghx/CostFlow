@@ -17,6 +17,33 @@ from costflow.schema import record_id_for_key
 from tests.test_contract_projection_protection import leaf
 
 
+@pytest.mark.parametrize("authority", ["project", "reset", "automatic", "manual_code", "code_clear", "manual_contract", "contract_clear"])
+def test_source_contract_review_survives_overlay_without_overriding_manual_authority(authority):
+    from business_api.flow_leaf_projection import _merge_manual_leaf
+
+    reason = "source_contract_change_order_conflict"
+    automatic = leaf(is_user_modified=False, warning_flags=(reason,),
+        contract_allocation={"source_item_id": "source", "contract_id": "", "basis": reason})
+    manual = leaf(recognized_project_state="user", warning_flags=(),
+        attribution_locked=authority in {"manual_contract", "contract_clear", "manual_code", "code_clear"},
+        recognized_cost_code_state="user" if authority == "manual_code" else "confirmed",
+        recognized_cost_code="" if authority == "code_clear" else "03-00-0000",
+        protected_fields=(("attributed_contract",) if authority in {"manual_contract", "contract_clear"}
+                          else ("recognized_cost_code",) if authority == "code_clear" else ()),
+        historical_contract_reset=authority == "reset",
+        automatic_contract_attribution=authority == "automatic",
+        contract_allocation={"contract_id": "manual"} if authority == "manual_contract" else {})
+    output = _merge_manual_leaf(automatic, manual)
+    assert output.recognized_project_id == manual.recognized_project_id
+    assert output.split_amount == manual.split_amount
+    assert output.recognized_cost_code == manual.recognized_cost_code
+    if authority in {"manual_contract", "contract_clear"}:
+        assert reason not in output.warning_flags
+        assert output.contract_allocation.get("contract_id") == manual.contract_allocation.get("contract_id")
+    else:
+        assert reason in output.warning_flags and not output.contract_allocation.get("contract_id")
+
+
 def persisted_group(amounts=(690, 690), *, record_key="partial-manual"):
     rid = record_id_for_key(record_key)
     common = {"record_id": rid, "record_key": record_key, "level": 3,
@@ -224,6 +251,141 @@ def test_same_verified_source_item_refreshes_independently_inside_preserved_grou
     assert refreshed.split_amount == 40 and refreshed.contract_allocation == manual[1].contract_allocation
     assert result[-1].recognized_project_id == "chosen-project"
     assert result[-1].recognized_cost_code == "old-code"
+
+
+def single_source_leaf(rows):
+    source, manual = source_rows(rows)
+    return replace(fresh_rows(rows)[1], org_id=manual[0].org_id,
+        source_key=source["source_key"], record_key=source["record_key"],
+        split_amount=rows[0]["split_amount"],
+        contract_allocation={"source_item_id": "one-original-item", "contract_id": "new-contract"})
+
+
+@pytest.mark.parametrize("field", ["project", "project_clear", "code", "code_clear", "contract_clear", "amount"])
+def test_single_original_item_refreshes_only_unprotected_recognition(field, monkeypatch):
+    monkeypatch.setenv("BUSINESS_API_MANUAL_SOURCE_AMOUNTS_ENABLED", "1")
+    rows = persisted_group((40, 60))
+    chosen = rows[-1]
+    chosen.update(recognized_project_id="old-project", recognized_project_state="confirmed")
+    if field == "project":
+        chosen.update(recognized_project_id="chosen-project", recognized_project_state="user")
+    elif field == "project_clear":
+        chosen.update(recognized_project_id="", recognized_project_state="unmatched",
+            leaf_overrides_json={"recognized_project_id": "", "__amount_origin_v1": "auto"})
+    elif field == "code":
+        chosen.update(recognized_cost_code="chosen-code", recognized_cost_code_state="user")
+    elif field == "code_clear":
+        chosen.update(recognized_cost_code="", recognized_cost_code_state="unmatched",
+            leaf_overrides_json={"recognized_cost_code": "", "__amount_origin_v1": "auto"})
+    elif field == "contract_clear":
+        chosen["has_manual_contract_override"] = True
+    else:
+        chosen.update(split_amount=65, leaf_overrides_json={"__amount_origin_v1": "manual"})
+    _, manual = source_rows(rows)
+    before = deepcopy(manual)
+    automatic = [single_source_leaf(rows)]
+    result = _merge_manual_projection_rows(automatic, manual, source_bound=True)
+    assert [(r.row_id, r.parent_row_id, r.level, r.is_leaf, r.split_amount, r.is_user_modified)
+            for r in result] == [(r.row_id, r.parent_row_id, r.level, r.is_leaf, r.split_amount,
+                                 r.is_user_modified) for r in manual]
+    assert result[1].recognized_project_id == "new-project"
+    assert result[1].recognized_cost_code == "new-code"
+    assert result[-1].recognized_project_id == {
+        "project": "chosen-project", "project_clear": ""}.get(field, "new-project")
+    assert result[-1].recognized_cost_code == {
+        "code": "chosen-code", "code_clear": "", "contract_clear": "old-code"}.get(field, "new-code")
+    assert all(not r.contract_allocation for r in result)
+    assert all("manual_source_item_mapping_required" in r.warning_flags for r in result)
+    assert sum(r.split_amount for r in result if r.is_leaf) == (105 if field == "amount" else 100)
+    assert manual == before
+    assert _merge_manual_projection_rows(automatic, result, source_bound=True) == result
+
+
+@pytest.mark.parametrize("foreign_field", ["org_id", "source_key", "record_key", "record_id", "source_item_id", "contract_id"])
+def test_single_item_does_not_override_another_source_identity(foreign_field):
+    rows = persisted_group()
+    _, manual = source_rows(rows)
+    automatic = single_source_leaf(rows)
+    if foreign_field in {"source_item_id", "contract_id"}:
+        manual[1] = replace(manual[1], contract_allocation={foreign_field: "different-item"})
+    else:
+        automatic = replace(automatic, **{foreign_field: -1 if foreign_field == "record_id" else "foreign"})
+    result = _merge_manual_projection_rows([automatic], manual, source_bound=True)
+    assert result[1].recognized_project_id == manual[1].recognized_project_id
+    assert result[1].recognized_cost_code == manual[1].recognized_cost_code
+
+
+@pytest.mark.parametrize("delete_all", [False, True])
+def test_single_item_never_restores_deleted_fragments(delete_all):
+    rows = persisted_group((40, 60))
+    deleted = {r["row_id"] for r in rows[1:] if delete_all or r is rows[-1]}
+    for row in rows:
+        row["is_deleted"] = int(row["row_id"] in deleted)
+    _, manual = source_rows(rows)
+    result = _merge_manual_projection_rows([single_source_leaf(rows)], manual,
+        source_bound=True, deleted_row_ids=deleted)
+    assert {r.row_id for r in result} == {r["row_id"] for r in rows} - deleted
+    assert not result[0].is_leaf
+    assert sum(r.split_amount for r in result if r.is_leaf) == (0 if delete_all else 40)
+
+
+def test_deleted_current_item_does_not_make_a_multi_item_source_unambiguous():
+    rows = persisted_group((40, 60))
+    _, manual = source_rows(rows)
+    first = single_source_leaf(rows)
+    second = replace(first, row_id="second-current-item", sort_order=2,
+        contract_allocation={"source_item_id": "second-original-item"})
+    result = _merge_manual_projection_rows([first, second], manual, source_bound=True,
+        deleted_row_ids={second.row_id})
+    assert result[1].recognized_project_id == "old-project"
+    assert result[1].recognized_cost_code == "old-code"
+    assert result[-1].recognized_project_id == "chosen-project"
+
+
+def test_original_form_unit_counts_do_not_republish_legacy_projects_in_either_worker(monkeypatch):
+    import business_api.flow_leaf_projection as projection
+    from tests.test_source_flow_evidence import payment_source
+
+    source = payment_source()
+    source["amount"] = "1530"
+    fields = source["raw_json"]["_original_form"]["record"]["fields"]
+    fields.update({"Confirm Total Amount": 1530,
+        "Payment Details (Project Expense - Hard Cost)-Project": "12360 Redmond Ave (5 SFH +1 ADU)",
+        "Payment Details (Project Expense - Hard Cost)-Cost Code": "99-11-010201 Design - Landscape Architecture - Schematic Design",
+        "Payment Details (Project Expense - Hard Cost)-Amount": "1530",
+        "Payment Details (Project Expense - Hard Cost)-Reason for payment": "Landscape color rendering of design"})
+    rows = persisted_group((510, 510, 510), record_key=source["record_key"])
+    rows[1].update(recognized_project_id="", recognized_project_state="ambiguous", project_name="5")
+    rows[2].update(recognized_project_id="S0276", recognized_project_state="suggested", project_name="1")
+    projects = [{"project_id": "S0037", "project_name": "12360 Redmond AVE San Jose CA 95120"},
+        {"project_id": "S0276", "project_name": "1 Larch Dr, Atherton, CA 94027"},
+        {"project_id": "chosen-project", "project_name": "Chosen Project"}]
+    codes = [{"code": "32-90-0000", "description": "Planting", "level": 2}]
+    engine, resolver = projection._projection_engine_from_rows(project_rows=projects,
+        cost_code_rows=codes, vendor_rows=[], contract_rows=[])
+    record = projection._record_from_source(source)
+    automatic = projection._automatic_projection_rows(source, engine.auto_split(record),
+        output_revision=2, project_identities={})
+    assert len(automatic) == 1 and automatic[0].contract_allocation["source_item_id"]
+    assert automatic[0].recognized_project_id == "S0037"
+    assert automatic[0].recognized_cost_code == ""
+    _, manual = source_rows(rows)
+    result = _merge_manual_projection_rows(automatic, manual, source_bound=True)
+    assert [r.recognized_project_id for r in result[1:]] == ["S0037", "S0037", "chosen-project"]
+    assert all(r.recognized_cost_code == "" for r in result[1:])
+    assert [r.split_amount for r in result] == [1530, 510, 510, 510]
+    assert not result[0].is_leaf and all(not r.contract_allocation for r in result)
+    expected = projection._projection_copy_batch(result)
+    packed = {0: _pack_manual_projection_rows(rows)}
+    monkeypatch.setattr(projection, "_WORKER_ENGINE", engine)
+    monkeypatch.setattr(projection, "_WORKER_VENDOR_RESOLVER", resolver)
+    monkeypatch.setattr(projection, "_WORKER_PROJECT_IDENTITIES", {})
+    monkeypatch.setattr(projection, "_WORKER_CANCEL_EVENT", None)
+    monkeypatch.setattr(projection, "_WORKER_PROGRESS_VALUE", None)
+    assert projection._project_initialized_copy_lane([(0, source)], output_revision=2,
+        manual_rows_by_index=packed) == expected
+    assert projection._project_manual_copy_chunk(([(0, source)], projects, codes, [], [], {},
+        2, None, None, packed)) == expected
 
 
 @pytest.mark.parametrize("deleted", [False, True])

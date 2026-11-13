@@ -1,6 +1,9 @@
 import asyncio
+import hashlib
 import json
+import sys
 from dataclasses import asdict
+from decimal import Decimal
 from io import BytesIO
 
 import pytest
@@ -9,6 +12,145 @@ from business_api.file_imports import _apply_rows, parse_import_file
 from business_api.models import UserContext
 from business_api.source_contract_import import PROTOCOL, TARGET, prepare_packets
 from costflow.integrations.sfh_contract_mapping import SFH_BINDINGS
+
+
+def test_digest_streams_exact_canonical_bytes_without_changing_input(monkeypatch):
+    import business_api.source_contract_import as module
+
+    shared = [None, True, False, 0, -1, -0.0, 1.5, 2**62]
+    value = {"unicode": "汉字😀\n", "nested": {"z": shared, "a": (shared, "é")}}
+    before = repr(value)
+    canonical = json.dumps(
+        value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    ).encode()
+    real_sha = hashlib.sha256
+    chunks = []
+
+    class RecordingDigest:
+        def __init__(self):
+            self.result = real_sha()
+
+        def update(self, chunk):
+            chunks.append(chunk)
+            self.result.update(chunk)
+
+        def hexdigest(self):
+            return self.result.hexdigest()
+
+    monkeypatch.setattr(module.hashlib, "sha256", RecordingDigest)
+    assert module.digest(value) == real_sha(canonical).hexdigest()
+    assert len(chunks) > 1 and b"".join(chunks) == canonical
+    assert repr(value) == before
+    assert type(value["nested"]["a"]) is tuple
+    assert value["nested"]["a"][0] is shared
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "bigint", "numeric_key", "deep", "cycle", "nan", "invalid_key",
+        "surrogate", "surrogate_first", "unsupported_first",
+    ],
+)
+def test_digest_native_fallback_preserves_acceptance_and_errors(monkeypatch, case):
+    import business_api.source_contract_import as module
+
+    values = {
+        "bigint": {"value": 1 << 100},
+        "numeric_key": {1: "allowed"},
+        "nan": {"value": float("nan")},
+        "invalid_key": {(): "invalid"},
+        "surrogate": {"value": "\ud800"},
+        "surrogate_first": {"a": "\ud800", "z": Decimal("1")},
+        "unsupported_first": {"a": Decimal("1"), "z": "\ud800"},
+    }
+    if case == "deep":
+        value = None
+        for _ in range(1200):
+            value = [value]
+    elif case == "cycle":
+        value = []
+        value.append(value)
+    else:
+        value = values[case]
+
+    def forbidden(_):
+        raise AssertionError("Non-plain input must retain the native JSON path")
+
+    monkeypatch.setattr(module, "_digest_chunks", forbidden)
+    assert not module._digest_safe_shape(value)
+    try:
+        canonical = json.dumps(
+            value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode()
+    except (TypeError, ValueError, RecursionError) as original:
+        with pytest.raises(type(original)) as actual:
+            module.digest(value)
+        assert str(actual.value) == str(original)
+        if isinstance(original, UnicodeEncodeError):
+            assert (actual.value.start, actual.value.end, actual.value.reason) == (
+                original.start, original.end, original.reason
+            )
+    else:
+        assert module.digest(value) == hashlib.sha256(canonical).hexdigest()
+
+
+def test_digest_shape_check_does_not_invoke_subclass_callbacks():
+    import business_api.source_contract_import as module
+
+    callbacks = []
+
+    class Mapping(dict):
+        def items(self):
+            callbacks.append("items")
+            return super().items()
+
+    value = Mapping(a=[1, 2])
+    canonical = json.dumps(
+        value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    ).encode()
+    expected_callbacks = callbacks[:]
+    callbacks.clear()
+    assert not module._digest_safe_shape(value)
+    assert not callbacks
+    assert module.digest(value) == hashlib.sha256(canonical).hexdigest()
+    assert callbacks == expected_callbacks
+
+
+@pytest.mark.parametrize("error_type", [RecursionError, MemoryError])
+def test_digest_only_falls_back_for_streaming_recursion(monkeypatch, error_type):
+    import business_api.source_contract_import as module
+
+    value = {"a": [1, 2]}
+    expected = hashlib.sha256(b'{"a":[1,2]}').hexdigest()
+    error = error_type("stream resource boundary")
+
+    def failed_chunks(_):
+        yield b"{"
+        raise error
+
+    monkeypatch.setattr(module, "_digest_chunks", failed_chunks)
+    if error_type is RecursionError:
+        assert module.digest(value) == expected
+    else:
+        with pytest.raises(MemoryError) as actual:
+            module.digest(value)
+        assert actual.value is error
+
+
+def test_rebuild_and_reset_naturally_bind_the_product_digest():
+    import business_api.contract_reset_plan as reset
+    import business_api.source_contract_import as source
+    import business_api.source_contract_rebuild as rebuild
+
+    assert rebuild.digest is reset.digest is source.digest
+    for function in (
+        source.prepare_source_contract_import, source.apply_source_contract_rows,
+        rebuild.ledger_snapshot_hash, rebuild.replacement_id,
+        rebuild.begin_replacement, rebuild.finish_replacement,
+        reset.build_reset_plan, reset.validate_reset_plan,
+    ):
+        assert function.__globals__["digest"] is source.digest
 
 
 def manifest():
@@ -256,6 +398,22 @@ def test_actual_apply_dispatch_writes_source_head_and_true_line_once(monkeypatch
     import business_api.contract_edit_history as history
     import business_api.dependency_scopes as scopes
     import business_api.flow_leaf_projection as flows
+    import business_api.source_contract_import as source
+    import business_api.source_contract_rebuild as rebuild
+
+    publications = []
+    original_finish = rebuild.finish_replacement
+
+    async def publish(cur, rows, *, entity_type):
+        publications.append(entity_type)
+
+    async def finish(*args, **kwargs):
+        caller = sys._getframe(1)
+        assert caller.f_code is source.apply_source_contract_rows.__code__
+        assert not {"heads", "lines", "head_changes", "line_changes"}.intersection(caller.f_locals)
+        del caller
+        assert publications[-2:] == ["contract_ledger", "contract_ledger_line"]
+        return await original_finish(*args, **kwargs)
 
     async def projects(cur):
         return PROJECTS
@@ -273,7 +431,8 @@ def test_actual_apply_dispatch_writes_source_head_and_true_line_once(monkeypatch
     monkeypatch.setattr(flows, "_vendor_authority_rows", vendors)
     monkeypatch.setattr(flows, "_cost_code_rows", codes)
     monkeypatch.setattr(scopes, "lock_global_scope", noop)
-    monkeypatch.setattr(history, "publish_cascade_line_revisions", noop)
+    monkeypatch.setattr(history, "publish_cascade_line_revisions", publish)
+    monkeypatch.setattr(rebuild, "finish_replacement", finish)
 
     async def run():
         cur = Cursor()

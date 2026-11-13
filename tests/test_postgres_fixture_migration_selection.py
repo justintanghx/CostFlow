@@ -116,3 +116,22 @@ def test_fixture_rejects_modified_fixed_journal_sql():
 def test_fixture_rejects_duplicate_journal():
     with pytest.raises(ValueError, match="exactly one.*092"):
         _fixture_projection_migrations(_migrations("057", "090", "092", "092"), "092")
+
+
+@pytest.mark.parametrize("mask", range(8))
+def test_092_fixture_only_omits_absent_role_revokes(mask):
+    from tests.test_business_api_postgres_roundtrip import _fixture_092_existing_role_revoke
+
+    selected = _fixture_projection_migrations(_migrations("057", "090"), "092")
+    original = next(m.sql for m in selected if m.version == "092")
+    names = ("anon", "authenticated", "service_role")
+    roles = [name for bit, name in enumerate(names) if mask & (1 << bit)]
+    statement = "revoke all on public.business_source_contract_rebuilds from anon, authenticated, service_role;"
+    expected = ("revoke all on public.business_source_contract_rebuilds from " + ", ".join(roles) + ";"
+                if roles else "")
+    transformed = _fixture_092_existing_role_revoke(original, set(roles))
+    assert transformed == original.replace(statement, expected)
+    assert original.count(statement) == 1
+    for invalid in (original.replace(statement, ""), original + statement):
+        with pytest.raises(ValueError, match="exactly one canonical"):
+            _fixture_092_existing_role_revoke(invalid, set(roles))

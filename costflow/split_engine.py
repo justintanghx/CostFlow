@@ -1339,6 +1339,8 @@ class SplitEngine:
             raise ValueError("source_flow_total_mismatch")
         allocations = [allocation for detail in source.details if detail.source_item_id not in locks
                        for allocation in contract_index.allocate_source_detail(detail)]
+        from .services.contract_source_allocation import SOURCE_CONTRACT_REVIEW_BASES
+
         rows = []
         root_id = f"{record.record_id}-L1"
         leaf_count = len(allocations) + len(mapped)
@@ -1362,17 +1364,22 @@ class SplitEngine:
                 recognized_project_state="confirmed" if allocation.project_id else "unmatched",
                 recognized_cost_code=allocation.code,
                 recognized_cost_code_state="confirmed" if allocation.code else "unmatched",
-                warning_flags=["assumed_average"] if allocation.assumed_average else [])
+                warning_flags=(["assumed_average"] if allocation.assumed_average else [])
+                    + ([allocation.basis] if allocation.basis in SOURCE_CONTRACT_REVIEW_BASES else []))
             row.contract_allocation = asdict(allocation)
+            source_item = next(item for item in source.details
+                               if item.source_item_id == allocation.source_item_id)
+            row.contract_allocation["source_work"] = {
+                "source_item_id": source_item.source_item_id,
+                "description": source_item.work_description,
+            }
             row.contract_allocation["amount_origin"] = (
                 "manual_source_amount" if manual_source_amount_applied else "original_source")
             if manual_source_amount_applied:
                 row.contract_allocation["observed_source_total_minor"] = observed_total_minor
                 row.contract_allocation["effective_source_total_minor"] = source.total_minor
                 row.contract_allocation["manual_source_delta_minor"] = source.total_minor - observed_total_minor
-            row.contract_allocation["supplier_key"] = next(
-                item.supplier_key for item in source.details
-                if item.source_item_id == allocation.source_item_id)
+            row.contract_allocation["supplier_key"] = source_item.supplier_key
             rows.append(row)
         for rid in mapped:
             original = by_id[rid]

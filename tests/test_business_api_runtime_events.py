@@ -2449,3 +2449,351 @@ def test_runtime_flow_bundle_negotiation_uses_complete_authorized_entry(monkeypa
         headers={**headers, "X-CostFlow-Flow-Root": "unknown"}).status_code == 400
     assert client.get("/runtime/snapshots", params=params,
         headers={**_headers(), "X-CostFlow-Flow-Root": "flow_bucket_root.v1"}).status_code == 400
+
+
+# Exact native split compensation stays on the existing HTTP/job boundary.
+def _split_compensation_body():
+    return {"job_type": "rebuild_split_rows", "idempotency_key": "compensate-one",
+        "split_compensation": {"compensates_job_id": "old-split", "expected_output_revision": 7,
+            "source_records": [{"source_key": "payment_lark", "record_key": "record-1"}]}}
+
+
+@pytest.mark.parametrize("change", [
+    {"job_type": "rebuild_vendor_resolution"}, {"scope": {"scope_kind": "global"}},
+    {"payload": {"source_records": []}}, {"source_key": "payment_lark"},
+    {"project_ids": ["p1"]}, {"source_batch_id": "batch"}, {"unknown": True},
+])
+def test_split_compensation_http_rejects_scope_overrides(change):
+    client = _client(InMemoryChangeEventStore())
+    response = client.post("/jobs", json={**_split_compensation_body(), **change}, headers=_headers())
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("change", [
+    {"source_records": []}, {"expected_output_revision": True},
+    {"expected_output_revision": "7"}, {"compensates_job_id": " "}, {"extra": 1},
+    {"source_records": [{"source_key": "unknown", "record_key": "one"}]},
+    {"source_records": [{"source_key": "ramp", "record_key": " "}]},
+    {"source_records": [{"source_key": "ramp", "record_key": "one", "extra": 1}]},
+    {"source_records": [{"source_key": "ramp", "record_key": "one"}] * 2},
+    {"source_records": [{"source_key": "ramp", "record_key": str(i)} for i in range(257)]},
+])
+def test_split_compensation_http_strict_identity(change):
+    body = _split_compensation_body()
+    body["split_compensation"].update(change)
+    response = _client(InMemoryChangeEventStore()).post("/jobs", json=body, headers=_headers())
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("identity", [
+    {"role": "editor"}, {"org_id": "other"}, {"user_id": "local"}, {"force_password_change": True},
+])
+def test_split_compensation_http_denies_wrong_identity(identity):
+    class Auth(_Auth):
+        async def user_from_bearer(self, token):
+            return UserContext(**{"user_id": "u1", "role": "admin", **identity})
+    response = _client(InMemoryChangeEventStore(), auth_backend=Auth()).post(
+        "/jobs", json=_split_compensation_body(), headers=_headers())
+    assert response.status_code == 403
+
+
+class _SplitCompensationCursor:
+    def __init__(self):
+        self.queries = []
+        self.old = dict(job_id="old-split", audit_id="old-audit", job_type="rebuild_split_rows",
+            status="succeeded", output_revision=7, owner_user_id="u1", operation_id="old-operation",
+            cancel_requested_at=None, source_key="", source_batch_id="",
+            output_source_key="", output_source_batch_id="", request_scope={"scope_version": 2,
+                "scope_kind": "records", "source_contract_rebuild": True,
+                "source_records": [{"source_key": "payment_lark", "record_key": "record-1"}]})
+        self.downstream = [dict(job_type=kind, status="queued", attempts=0, started_at=None,
+            output_revision=None, cancel_requested_at=None, project_ids=["p1"], request_scope={
+                "scope_version": 2, "scope_kind": "records" if kind == "rebuild_vendor_resolution" else "projects",
+                "source_contract_rebuild": True, "source_records": self.old["request_scope"]["source_records"],
+                "write_project_ids": ["p1"]}) for kind in ("rebuild_vendor_resolution",
+                    "recalculate_supplier_rollups", "recalculate_contract_rollups", "recalculate_project_rollups")]
+        self.sources = [dict(source_key="payment_lark", record_key="record-1", source_input={
+            "source_batch_id": "fixed-batch", "amount": 1530}, leaf_count=3, stale_count=0)]
+        self.versions = [{"scope_key": "global", "input_revision": 1}]
+        self.hashes = {}
+        self.saved = None
+        self.mutation = None
+        self.result = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def execute(self, sql, params=()):
+        text = " ".join(sql.split())
+        self.queries.append((text, params))
+        self.result = []
+        if "split_compensation_target" in text:
+            self.result = [self.old] if params[0] == self.old["job_id"] else []
+        elif "split_compensation_downstream" in text:
+            self.result = self.downstream
+        elif "select project_id from cloud_project_master" in text:
+            self.result = [{"project_id": "p1"}]
+        elif "split_compensation_sources" in text:
+            self.result = self.sources
+        elif "split_compensation_manual_masters" in text:
+            import re
+            table = re.search(r"from ([a-z_]+) t where", text).group(1)
+            self.result = [{"content_hash": self.hashes.get(table, "unchanged")}]
+        elif "select scope_key,input_revision" in text:
+            self.result = self.versions
+        elif "select * from business_mutations" in text:
+            self.result = [self.mutation] if self.mutation and params[0] == self.mutation["idempotency_key"] else []
+        elif "select * from business_compute_jobs where audit_id" in text:
+            self.result = [self.saved] if self.saved else []
+        elif "select * from business_compute_jobs where idempotency_key" in text:
+            self.result = [self.saved] if self.saved and params[0] == self.saved["idempotency_key"] else []
+        elif "request_scope->'split_compensation'" in text:
+            self.result = [self.saved] if self.saved else []
+        elif text.startswith("insert into business_mutations"):
+            self.mutation = dict(audit_id=params[0], user_id=params[3], entity_key=params[4],
+                idempotency_key=params[6], operation="start", entity_type="compute_job", entity_id=params[7],
+                payload=params[8].obj)
+        elif text.startswith("insert into business_compute_jobs"):
+            self.saved = dict(zip(("job_id", "audit_id", "operation_id", "diagnostics_id", "job_type",
+                "project_ids", "source_key", "source_batch_id", "idempotency_key", "request_scope",
+                "request_payload", "client_job_id"), [getattr(value, "obj", value) for value in params], strict=True))
+            self.saved.update(status="queued", cache_scopes=[], source_detail="", rows_imported=0,
+                rows_skipped=0, created_at="")
+            self.result = [self.saved]
+        elif not text.startswith("select pg_advisory_xact_lock"):
+            raise AssertionError(text)
+
+    async def fetchone(self):
+        return self.result[0] if self.result else None
+
+    async def fetchall(self):
+        return self.result
+
+
+def _split_compensation_repo(cur):
+    from business_api.postgres_repository import PostgresBusinessRepository
+    class Connection:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): return False
+        def cursor(self): return cur
+    class Pool:
+        async def acquire(self): return Connection()
+    return PostgresBusinessRepository("unused-offline", connection_pool=Pool())
+
+
+async def _start_split_compensation(cur, body=None):
+    return await _split_compensation_repo(cur).queue_compute_job(
+        ComputeJobStartRequest(**(body or _split_compensation_body())),
+        user=UserContext(user_id="u1", role="admin"), operation_id="new-operation", diagnostics_id="new-diagnostics")
+
+
+@pytest.fixture
+def split_permissions(monkeypatch):
+    from types import SimpleNamespace
+
+    from business_api import permissions
+    async def allow(*args, **kwargs): return SimpleNamespace(allowed=True)
+    monkeypatch.setattr(permissions, "check_business_permission", allow)
+
+
+def test_split_compensation_repository_idempotency_and_changed_key(split_permissions):
+    import copy
+    cur = _SplitCompensationCursor()
+    before = copy.deepcopy(cur.old)
+    first = asyncio.run(_start_split_compensation(cur))
+    cur.sources[0]["stale_count"] = 1  # Successful compensation changes current leaf revision.
+    repeated = asyncio.run(_start_split_compensation(cur))
+    assert first.job_id == repeated.job_id
+    assert cur.old == before
+    assert cur.saved["request_scope"]["source_records"] == cur.old["request_scope"]["source_records"]
+    with pytest.raises(MutationRejected, match="already have a compensation"):
+        asyncio.run(_start_split_compensation(cur, {**_split_compensation_body(), "idempotency_key": "different"}))
+    writes = [sql for sql, _ in cur.queries if not sql.startswith("select") and not sql.startswith("/*")]
+    assert len(writes) == 2
+    assert all(sql.startswith("insert into business_") for sql in writes)
+    original_locks = [i for i, (sql, params) in enumerate(cur.queries)
+        if sql.startswith("select pg_advisory_xact_lock") and params == ("split-compensation:old-split",)]
+    duplicate_reads = [i for i, (sql, _) in enumerate(cur.queries)
+        if "request_scope->'split_compensation'" in sql]
+    assert len(original_locks) == len(duplicate_reads) == 2
+    assert all(lock < read for lock, read in zip(original_locks, duplicate_reads, strict=True))
+    admission_locks = [i for i, (sql, _) in enumerate(cur.queries)
+        if "pg_advisory_xact_lock(hashtextextended('costflow:compute-job-claim'" in sql]
+    assert len(admission_locks) == 2
+    assert all(lock < read for lock, read in zip(admission_locks, duplicate_reads, strict=True))
+
+
+@pytest.mark.parametrize("fault", ["owner", "job_type", "status", "revision", "output", "scope", "deleted", "leaf",
+    "downstream_started", "vendor_coverage", "project_coverage"])
+def test_split_compensation_repository_rejects_unbound_evidence(split_permissions, fault):
+    cur = _SplitCompensationCursor()
+    if fault == "owner":
+        cur.old["owner_user_id"] = "other"
+    if fault == "job_type":
+        cur.old["job_type"] = "rebuild_vendor_resolution"
+    if fault == "status":
+        cur.old["status"] = "failed"
+    if fault == "revision":
+        cur.old["output_revision"] = 8
+    if fault == "output":
+        cur.old["output_source_batch_id"] = "changed"
+    if fault == "scope":
+        cur.old["request_scope"]["source_records"] = []
+    if fault == "deleted":
+        cur.sources = []
+    if fault == "leaf":
+        cur.sources[0]["stale_count"] = 1
+    if fault == "downstream_started":
+        cur.downstream[-1]["attempts"] = 1
+    if fault == "vendor_coverage":
+        cur.downstream[0]["request_scope"]["source_records"] = []
+    if fault == "project_coverage":
+        cur.downstream = cur.downstream[:-1]
+    with pytest.raises(MutationRejected):
+        asyncio.run(_start_split_compensation(cur))
+    assert cur.saved is None and cur.mutation is None
+
+
+@pytest.mark.parametrize("changed", ["source", "input_revision", "split_rows", "cell_state",
+    "business_retained_flow_recognition",
+    "cloud_contract_row_overrides", "cloud_project_master", "cloud_vendor_master", "cloud_cost_code_dict",
+    "cloud_contract_ledger", "cloud_contract_ledger_lines", "cloud_custom_cell_values"])
+@pytest.mark.parametrize("after_output", [False, True])
+def test_split_compensation_worker_rechecks_fixed_inputs(split_permissions, changed, after_output):
+    from business_api.split_compensation import validate_split_compensation
+    cur = _SplitCompensationCursor()
+    asyncio.run(_start_split_compensation(cur))
+    job = {**cur.saved, "_dependency_guard": object()}
+    asyncio.run(validate_split_compensation(cur, job, after_output=after_output))
+    if changed == "source":
+        cur.sources[0]["source_input"]["amount"] = 9
+    elif changed == "input_revision":
+        cur.versions[0]["input_revision"] = 2
+    else:
+        cur.hashes[changed] = "changed-input"
+    with pytest.raises(MutationRejected, match="inputs changed"):
+        asyncio.run(validate_split_compensation(cur, job, after_output=after_output))
+
+
+def test_split_compensation_worker_keeps_derived_revision_out_of_input_proof(split_permissions):
+    from business_api.split_compensation import validate_split_compensation
+    cur = _SplitCompensationCursor()
+    cur.versions = []  # Legacy rows are still protected by content digests.
+    asyncio.run(_start_split_compensation(cur))
+    cur.versions = []
+    job = {**cur.saved, "_dependency_guard": object(), "output_revision": 999}
+    asyncio.run(validate_split_compensation(cur, job, after_output=True))
+    cur.hashes["split_rows"] = "manual-amount-or-project-or-code-changed"
+    with pytest.raises(MutationRejected):
+        asyncio.run(validate_split_compensation(cur, job))
+
+
+@pytest.mark.parametrize("before,after", [("empty", "inserted"), ("original", "changed")])
+@pytest.mark.parametrize("after_output", [False, True])
+def test_split_compensation_retained_pins_fence_legacy_empty_input_vector(
+        split_permissions, before, after, after_output):
+    from business_api.split_compensation import validate_split_compensation
+
+    cur = _SplitCompensationCursor()
+    cur.versions = []
+    cur.hashes["business_retained_flow_recognition"] = before
+    asyncio.run(_start_split_compensation(cur))
+    job = {**cur.saved, "_dependency_guard": object()}
+    asyncio.run(validate_split_compensation(cur, job, after_output=after_output))
+    cur.hashes["business_retained_flow_recognition"] = after
+    with pytest.raises(MutationRejected, match="inputs changed"):
+        asyncio.run(validate_split_compensation(cur, job, after_output=after_output))
+
+
+def test_split_compensation_retained_pins_use_exact_source_record_pairs():
+    from business_api.split_compensation import _manual_master_hashes
+
+    cur = _SplitCompensationCursor()
+    records = (("payment_lark", "same-key"), ("ramp", "another-key"))
+    hashes = asyncio.run(_manual_master_hashes(cur, records))
+    assert "business_retained_flow_recognition" in hashes
+    query, params = next((sql, params) for sql, params in cur.queries
+                         if "from business_retained_flow_recognition t" in sql)
+    assert "selected.source_key=t.source_key and selected.record_key=t.record_key" in query
+    assert params == (["payment_lark", "ramp"], ["same-key", "another-key"])
+    assert "coalesce(string_agg(row_hash,'' order by row_hash),'')" in query
+
+
+def test_split_compensation_disjoint_subsets_do_not_consume_empty_siblings(split_permissions):
+    cur = _SplitCompensationCursor()
+    original_records = cur.old["request_scope"]["source_records"]
+    original_records.extend([
+        {"source_key": "payment_lark", "record_key": "record-2"},
+        {"source_key": "payment_lark", "record_key": "deleted-empty-sibling"}])
+    first = asyncio.run(_start_split_compensation(cur))
+    # Only the second active record is selected. The empty sibling is never read
+    # by the handler, materialized, or allowed to block the disjoint repair.
+    body = _split_compensation_body()
+    body["idempotency_key"] = "compensate-second"
+    body["split_compensation"]["source_records"][0]["record_key"] = "record-2"
+    cur.sources[0]["record_key"] = "record-2"
+    second = asyncio.run(_start_split_compensation(cur, body))
+    assert first.job_id != second.job_id
+    assert cur.saved["request_scope"]["source_records"] == body["split_compensation"]["source_records"]
+    assert len(original_records) == 3
+
+
+def test_split_compensation_input_hash_is_independent_of_database_collation(split_permissions):
+    import copy
+    cur = _SplitCompensationCursor()
+    cur.old["request_scope"]["source_records"].append({"source_key": "payment_lark", "record_key": "Record-2"})
+    second = copy.deepcopy(cur.sources[0])
+    second["record_key"] = "Record-2"
+    cur.sources.append(second)  # Database collation need not equal Python identifier ordering.
+    body = _split_compensation_body()
+    body["split_compensation"]["source_records"] = copy.deepcopy(cur.old["request_scope"]["source_records"])
+    asyncio.run(_start_split_compensation(cur, body))
+    assert cur.saved["request_scope"]["source_records"][0]["record_key"] == "Record-2"
+
+
+@pytest.mark.parametrize("active_session", [True, False])
+def test_split_compensation_http_real_route_to_repository(split_permissions, active_session):
+    from business_api.sessions import SessionCheckError
+    class Auth(_Auth):
+        async def user_from_bearer(self, token): return UserContext(user_id="u1", role="admin")
+    class Session:
+        async def require_active(self, *, user, session_id):
+            assert user.user_id == "u1" and session_id == "session-1"
+            if not active_session:
+                raise SessionCheckError("session_inactive", "session is inactive")
+    client = _client(InMemoryChangeEventStore(), auth_backend=Auth())
+    cur = _SplitCompensationCursor()
+    client.app.state.repository = _split_compensation_repo(cur)
+    client.app.state.session_checker = Session()
+    response = client.post("/jobs", json=_split_compensation_body(), headers=_headers())
+    assert response.status_code == (200 if active_session else 401), response.text
+    if active_session:
+        assert response.json()["status"] == "queued"
+        assert cur.saved["request_scope"]["scope_kind"] == "records"
+    else:
+        assert cur.saved is None
+
+
+def test_split_compensation_claim_barrier_covers_global_ready_and_exact_target():
+    from business_api.compute_projection_jobs import (
+        _split_compensation_ready_sql,
+        _validated_compute_job_target_order,
+        claim_compute_job,
+    )
+    class Cursor:
+        def __init__(self): self.queries = []
+        async def execute(self, sql, params=()): self.queries.append(sql)
+        async def fetchone(self): return {"acquired": True} if len(self.queries) == 1 else None
+        async def fetchall(self): return []
+    cur = Cursor()
+    assert asyncio.run(claim_compute_job(cur, worker_id="worker", target_job_id="old-vendor")) is None
+    sql = cur.queries[-1]
+    assert _split_compensation_ready_sql("global_job") in sql
+    assert _split_compensation_ready_sql("candidate_job") in sql
+    assert "compensation.status<>'succeeded'" in sql
+    assert "business_flow_projection_outputs output" in sql
+    assert asyncio.run(_validated_compute_job_target_order(cur, target_job_ids=["old-vendor"])) == ()
+    assert _split_compensation_ready_sql("job") in cur.queries[-1]

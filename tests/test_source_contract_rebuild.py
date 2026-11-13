@@ -1,6 +1,9 @@
 import asyncio
 import copy
 import json
+import tracemalloc
+from decimal import Decimal
+from time import perf_counter
 from types import SimpleNamespace
 
 import pytest
@@ -8,11 +11,166 @@ import pytest
 from business_api.source_contract_import import parse_capture_manifest, prepare_packets
 from business_api.source_contract_rebuild import (
     TABLES,
+    _snapshot_json_bytes,
     begin_replacement,
+    finish_replacement,
     ledger_snapshot_hash,
     manual_reference_plans,
 )
 from tests.test_source_contract_import import CODES, PROJECTS, VENDORS, manifest
+
+
+def test_snapshot_json_bytes_preserve_complete_text_and_native_adapter_contract():
+    from psycopg.adapt import PyFormat, Transformer
+    from psycopg.pq import Format
+    from psycopg.types.json import Jsonb, JsonbDumper
+
+    shared = [None, True, False, -0.0, 1.25, 2**62]
+    value = {"z": "汉字😀\n\"é", "a": (shared, {"nested": shared})}
+    before = copy.deepcopy(value)
+    expected = json.dumps(value, ensure_ascii=False).encode()
+    encoded = _snapshot_json_bytes(value)
+    assert type(encoded) is bytes and encoded == expected
+    assert value == before and value["a"][1]["nested"] is shared
+    assert type(value["a"]) is tuple
+    # The JSON adapter returns bytes unchanged, rather than encoding a str again.
+    assert JsonbDumper(Jsonb).dump(Jsonb(value, dumps=lambda _: encoded)) is encoded
+    serialized = []
+
+    def dumps(obj):
+        serialized.append(_snapshot_json_bytes(obj))
+        return serialized[-1]
+
+    transformer = Transformer()
+    actual = transformer.dump_sequence((Jsonb(value, dumps=dumps),), [PyFormat.AUTO])
+    assert type(actual[0]) is bytes and actual[0] is serialized[0]
+    assert actual[0] == expected
+    assert transformer.formats == [Format.TEXT]
+    assert transformer.types == (3802,)  # PostgreSQL jsonb OID, not bytea or a JSON string.
+
+
+@pytest.mark.parametrize("case", ["bigint", "numeric_key", "nan", "surrogate", "late_decimal", "cycle", "deep"])
+def test_snapshot_json_fallback_preserves_native_acceptance_and_errors(case):
+    values = {
+        "bigint": {"value": 1 << 100},
+        "numeric_key": {1: "allowed"},
+        "nan": {"value": float("nan")},
+        "surrogate": {"value": "\ud800"},
+        "late_decimal": {"a": "\ud800", "z": Decimal("1")},
+    }
+    if case == "cycle":
+        value = []
+        value.append(value)
+    elif case == "deep":
+        value = None
+        for _ in range(1200):
+            value = [value]
+    else:
+        value = values[case]
+    try:
+        expected = json.dumps(value, ensure_ascii=False).encode()
+    except (TypeError, ValueError, RecursionError) as original:
+        with pytest.raises(type(original)) as actual:
+            _snapshot_json_bytes(value)
+        assert str(actual.value) == str(original)
+        if isinstance(original, UnicodeEncodeError):
+            assert (actual.value.start, actual.value.end) == (original.start, original.end)
+    else:
+        assert _snapshot_json_bytes(value) == expected
+
+
+@pytest.mark.parametrize("error_type", [RecursionError, MemoryError])
+def test_snapshot_json_only_falls_back_for_stream_recursion(monkeypatch, error_type):
+    value = {"a": [1, 2]}
+    expected = json.dumps(value, ensure_ascii=False).encode()
+    error = error_type("stream boundary")
+
+    def fail(self, value, _one_shot=False):
+        if _one_shot:
+            return original(self, value, _one_shot=True)
+        raise error
+
+    original = json.JSONEncoder.iterencode
+    monkeypatch.setattr(json.JSONEncoder, "iterencode", fail)
+    if error_type is RecursionError:
+        assert _snapshot_json_bytes(value) == expected
+    else:
+        with pytest.raises(MemoryError) as actual:
+            _snapshot_json_bytes(value)
+        assert actual.value is error
+
+
+def test_snapshot_adapter_avoids_the_full_unicode_peak_on_bounded_fixture():
+    from psycopg.adapt import PyFormat, Transformer
+    from psycopg.types.json import Jsonb
+
+    # About 1.3 MiB of wire JSON, not a capture or arbitrary process-memory padding.
+    value = {"rows": [{"id": n, "raw_json": f"{n}:" + "汉😀é\n" * 512} for n in range(256)]}
+
+    def measure(streaming):
+        tracemalloc.start()
+        started = perf_counter()
+        try:
+            transformer = Transformer()
+            parameter = Jsonb(value, dumps=_snapshot_json_bytes) if streaming else json.dumps(value, ensure_ascii=False)
+            dumped = transformer.dump_sequence((parameter,), [PyFormat.AUTO])
+            size = len(dumped[0])
+            peak = tracemalloc.get_traced_memory()[1]
+            elapsed = perf_counter() - started
+        finally:
+            tracemalloc.stop()
+        return size, peak, elapsed
+
+    old_size, old_peak, old_seconds = measure(False)
+    new_size, new_peak, new_seconds = measure(True)
+    timings = []
+    for streaming in (False, True):
+        started = perf_counter()
+        transformer = Transformer()
+        parameter = Jsonb(value, dumps=_snapshot_json_bytes) if streaming else json.dumps(value, ensure_ascii=False)
+        dumped = transformer.dump_sequence((parameter,), [PyFormat.AUTO])
+        timings.append(perf_counter() - started)
+        assert len(dumped[0]) == old_size
+        del parameter, dumped, transformer
+    print(json.dumps({"snapshot_adapter_fixture_bytes": old_size,
+                      "native_peak_bytes": old_peak, "stream_peak_bytes": new_peak,
+                      "native_traced_seconds": old_seconds, "stream_traced_seconds": new_seconds,
+                      "native_untraced_seconds": timings[0], "stream_untraced_seconds": timings[1]}))
+    assert old_size == new_size
+    assert new_peak < old_peak
+
+
+def test_finish_binds_complete_after_snapshot_without_prebuilt_unicode():
+    from psycopg.adapt import PyFormat, Transformer
+    from psycopg.types.json import Jsonb
+
+    from business_api.source_contract_import import digest
+
+    after, packets, _, _, _ = fixture()
+    after["cloud_contract_ledger"][0]["note"] = "汉字😀"
+    before = {table: [] for table in TABLES}
+
+    class FinishCursor(SnapshotCursor):
+        async def execute(self, sql, params):
+            if sql.startswith("update business_source_contract_rebuilds"):
+                self.final_params = params
+                self.wire = Transformer().dump_sequence(params, [PyFormat.AUTO] * len(params))
+            elif sql.startswith("update cloud_"):
+                self.result = []
+            else:
+                await super().execute(sql, params)
+
+    cur = FinishCursor(after)
+    summary = asyncio.run(finish_replacement(
+        cur, ("rebuild", before), packets, frozenset(),
+        user=SimpleNamespace(org_id="local", user_id="admin"), changed_rows=[],
+    ))
+    assert isinstance(cur.final_params[1], Jsonb)
+    assert cur.final_params[1].obj == after
+    assert bytes(cur.wire[1]) == json.dumps(after, ensure_ascii=False).encode()
+    assert cur.final_params[0] == digest(after)
+    assert json.loads(cur.final_params[2]) == summary
+    assert cur.final_params[3] == "rebuild"
 
 
 def fixture():

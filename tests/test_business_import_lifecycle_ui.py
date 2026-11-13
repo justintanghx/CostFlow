@@ -60,6 +60,24 @@ class _Lifecycle:
         self.calls.append(("cancel_upload", threading.get_ident()))
 
 
+def test_contract_entry_exposes_json_through_existing_guarded_lifecycle():
+    from types import SimpleNamespace
+
+    from costflow.app.controllers.analysis import AnalysisMixin
+    from costflow.services.permission_contract import ACTION_IMPORT_CONTRACT_LEDGER
+
+    calls = []
+    window = SimpleNamespace(
+        _v2_run_guarded_cloud_file_import=lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    AnalysisMixin._v2_import_contract_ledger(window)
+    assert len(calls) == 1
+    args, options = calls[0]
+    assert args[0] == ACTION_IMPORT_CONTRACT_LEDGER
+    assert options["import_type"] == "contract_ledger"
+    assert options["file_filter"] == "Excel/CSV/JSON (*.xlsx *.xls *.xlsm *.csv *.json)"
+
+
 def test_business_import_lifecycle_ignores_stale_worker_terminal_signal(loaded_window) -> None:
     window = loaded_window
     active_worker = object()
@@ -528,3 +546,44 @@ def test_business_import_ui_entries_share_explicit_background_lifecycle(
         "project_master",
         "vendor_master",
     }
+
+
+def test_contract_recovery_preview_warns_and_requires_explicit_decision(monkeypatch):
+    from costflow.app.controllers.refresh import format_source_import_preview
+    from costflow.services import i18n
+
+    monkeypatch.setattr(i18n, "current_language", lambda: "en")
+    preview = {"status": "recovery_confirmation_required", "run_id": "synthetic-run",
+               "report": {"rows": 1}}
+    assert "previous confirmation was interrupted" in format_source_import_preview("Contract", preview)
+
+
+def test_recovery_deferred_handlers_keep_operation_and_show_localized_message(monkeypatch):
+    from types import SimpleNamespace
+
+    from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.app.controllers.analysis import AnalysisMixin
+    from costflow.app.controllers.refresh import RefreshMixin
+    from costflow.services import i18n
+
+    shown = []
+    monkeypatch.setattr(QMessageBox, "information", lambda owner, title, message: shown.append((title, message)))
+    worker = SimpleNamespace(close_cancel_requested=False)
+    response = {"status": "recovery_deferred", "persisted_status": "applying", "run_id": "synthetic-run"}
+    owner = SimpleNamespace(
+        _v2_business_import_worker=worker, _manual_source_import_worker=worker,
+        _v2_close_business_import_progress=lambda: None,
+        _v2_quit_business_import_loop=lambda: None,
+        _close_manual_source_import_progress=lambda: None,
+        _quit_manual_source_import_loop=lambda: None,
+    )
+    for language, retained in [("en", "original operation is retained"), ("zh", "原操作仍保留")]:
+        monkeypatch.setattr(i18n, "current_language", lambda language=language: language)
+        AnalysisMixin._v2_on_business_import_cancelled(owner, worker, response)
+        assert owner._v2_business_import_result == ("recovery_deferred", response)
+        RefreshMixin._on_manual_source_import_cancelled(owner, worker, response)
+        for title, message in shown[-2:]:
+            assert retained in message
+            assert "cancel" not in title.lower()
+            assert "取消" not in title

@@ -291,3 +291,44 @@ def test_secure_router_exposes_only_raw_body_import_path() -> None:
         ("/imports/files/cancel-by-idempotency", {"POST"}),
     ]
     assert all(not getattr(route, "dependant", None).body_params for route in import_routes)
+
+
+@pytest.mark.parametrize("change", ["", "identity", "session"])
+def test_resume_route_supplies_current_identity_and_session_recheck(change):
+    """HTTP boundary with explicit doubles; not evidence of a live user session."""
+    from fastapi.testclient import TestClient
+
+    from business_api.secure_file_imports import ImportAuthorizationError
+
+    events = []
+    owner = UserContext(user_id="owner", org_id="local", role="admin")
+
+    async def resolve_user(_request):
+        events.append("identity")
+        if change == "identity" and events.count("identity") == 2:
+            return UserContext(user_id="other", org_id="local", role="admin")
+        return owner
+
+    async def require_session(_user, session_id):
+        assert session_id == "session-1"
+        events.append("session")
+        if change == "session" and events.count("session") == 2:
+            raise ImportAuthorizationError("session revoked")
+
+    class Service:
+        async def resume_preview(self, *, user, request, reauthorize):
+            assert user == owner and request.import_type == "contract_ledger"
+            assert await reauthorize() == owner
+            events.append("rotate")
+            return {"status": "recovery_confirmation_required"}
+
+    app = FastAPI()
+    app.include_router(create_secure_file_import_router(
+        Service(), resolve_user=resolve_user, require_session=require_session, apply=None))
+    with TestClient(app) as client:
+        response = client.post("/imports/files/resume", headers=_headers(**{
+            "X-CostFlow-Org-Id": "local", "X-CostFlow-Import-Type": "contract_ledger",
+        }))
+    assert response.status_code == (403 if change else 200)
+    assert events[:4] == ["identity", "session", "identity", "session"]
+    assert ("rotate" in events) is (not change)

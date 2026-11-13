@@ -132,6 +132,8 @@ class ImportRun:
     apply_claim_id: str = ""
     # Bound only on a transient apply copy, never stored in durable import state.
     authenticated_user: UserContext | None = field(default=None, repr=False, compare=False)
+    confirmation_session_id: str = field(default="", repr=False, compare=False)
+    reauthorize: Any = field(default=None, repr=False, compare=False)
 
 
 class InMemoryImportRunStore:
@@ -291,7 +293,8 @@ class SecureImportService:
                 raise
 
     async def resume_preview(
-        self, *, user: UserContext, request: ImportRequest, allow_expired_apply: bool = False
+        self, *, user: UserContext, request: ImportRequest, allow_expired_apply: bool = False,
+        reauthorize=None,
     ) -> dict[str, Any]:
         """Recover an owned durable preview without reading its upload again."""
         if type(allow_expired_apply) is not bool or allow_expired_apply and (
@@ -311,6 +314,11 @@ class SecureImportService:
         if (existing.get("preview_metadata") or {}).get("request",{}).get("project_directory_review") != request.project_directory_review:
             raise ImportConflictError("idempotency key was already used for different project review decisions")
         status = str(existing.get("status") or "")
+        if status == "applying" and request.import_type == "contract_ledger":
+            from .source_contract_confirmation import recover_expired_contract_preview
+
+            return await recover_expired_contract_preview(
+                self, user=user, request=request, existing=existing, reauthorize=reauthorize)
         if status == "validating" and request.import_type == "project_budget":
             return await self._resume_budget_validation(user=user, request=request, existing=existing)
         if status in {"validating", "failed", "cancelled", "succeeded"}:
@@ -371,6 +379,8 @@ class SecureImportService:
         org_id: str = "",
         apply: Callable[..., Awaitable[dict[str, Any]]] | None = None,
         ramp_resolutions: list[dict[str, Any]] | None = None,
+        actor_session_id: str = "",
+        reauthorize=None,
     ) -> dict[str, Any]:
         if user is not None:
             if not org_id or user.org_id != org_id:
@@ -380,6 +390,7 @@ class SecureImportService:
                     run_id, org_id=org_id, user_id=user.user_id
                 )
                 owned_request = _request_from_durable(owned)
+                del owned
             else:
                 _parsed, owned_run, _apply, _payload = self._pending[run_id]
                 if owned_run.user_id != user.user_id or owned_run.request.org_id != org_id:
@@ -416,6 +427,7 @@ class SecureImportService:
             claim_id = str(claimed.get("apply_claim_id") or "")
             if not claim_id:
                 raise RuntimeError("durable import claim did not return a claim id")
+            parsed = None
             try:
                 request = _request_from_durable(claimed)
                 preview_report = dict(
@@ -451,7 +463,10 @@ class SecureImportService:
                     ),
                     created_at=str(claimed.get("created_at") or ""),
                     apply_claim_id=claim_id,
+                    confirmation_session_id=actor_session_id,
+                    reauthorize=reauthorize,
                 )
+                del claimed
                 result = await _invoke_apply_with_lease(
                     store=self._durable_lifecycle,
                     run_id=run_id,
@@ -471,6 +486,15 @@ class SecureImportService:
                     contract=self._ramp_staging_contract,
                 )
             except Exception as exc:
+                # Native contracts finalize their result on the business cursor.
+                # A blocked heartbeat can observe that commit before the apply
+                # task receives its acknowledgement. Never mislabel it failed.
+                if (parsed is not None and parsed.import_type == "contract_ledger"
+                        and parsed.source_kind == "verified_lark_contract_capture"):
+                    committed = await self._durable_lifecycle.successful_claim_result(
+                        run_id=run_id, org_id=org_id, user_id=user.user_id, claim_id=claim_id)
+                    if committed is not None:
+                        return committed
                 await self._durable_lifecycle.mark_failed(
                     run_id=run_id,
                     org_id=org_id,
@@ -479,6 +503,13 @@ class SecureImportService:
                     error=sanitize_exception_message(exc),
                 )
                 raise
+            if (parsed.import_type == "contract_ledger"
+                    and parsed.source_kind == "verified_lark_contract_capture"):
+                committed = await self._durable_lifecycle.successful_claim_result(
+                    run_id=run_id, org_id=org_id, user_id=user.user_id, claim_id=claim_id)
+                if committed is None:
+                    raise RuntimeError("native contract atomic result is unconfirmed")
+                return committed
             persisted = await self._durable_lifecycle.mark_succeeded(
                 run_id=run_id,
                 org_id=org_id,
@@ -1399,8 +1430,11 @@ def _parsed_fingerprint(parsed: ParsedImportFile) -> str:
         if isinstance(row, dict):
             for key in ("source_artifact_path", "imported_at", "updated_at"):
                 row.pop(key, None)
-    canonical = json.dumps(state, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    digest = hashlib.sha256()
+    encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    for chunk in encoder.iterencode(state):
+        digest.update(chunk.encode("utf-8"))
+    return digest.hexdigest()
 
 
 def _verify_durable_preview_binding(

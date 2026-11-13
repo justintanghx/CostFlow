@@ -547,7 +547,45 @@ class ComputeJobRunResponse(BaseModel):
     items: list[ComputeJobRunItem] = Field(default_factory=list)
 
 
+class SplitCompensationRecord(BaseModel):
+    model_config = {"extra": "forbid", "strict": True, "str_strip_whitespace": True}
+
+    source_key: Literal["payment_lark", "speed_lark", "ramp"]
+    record_key: str = Field(min_length=1, max_length=512)
+
+
+class SplitCompensationRequest(BaseModel):
+    model_config = {"extra": "forbid", "strict": True, "str_strip_whitespace": True}
+
+    compensates_job_id: str = Field(min_length=1, max_length=128)
+    expected_output_revision: int = Field(ge=1)
+    predecessor_job_id: str | None = Field(default=None, min_length=1, max_length=128)
+    expected_predecessor_output_revision: int | None = Field(default=None, ge=1)
+    source_records: list[SplitCompensationRecord] = Field(min_length=1, max_length=256)
+
+    @model_validator(mode="after")
+    def unique_records(self):
+        if (self.predecessor_job_id is None) != (self.expected_predecessor_output_revision is None):
+            raise ValueError("split compensation predecessor identity and revision are required together")
+        if self.predecessor_job_id == self.compensates_job_id:
+            raise ValueError("split compensation predecessor must differ from its native root")
+        pairs = [(record.source_key, record.record_key) for record in self.source_records]
+        if len(set(pairs)) != len(pairs):
+            raise ValueError("split compensation records must be unique")
+        return self
+
+
 class ComputeJobStartRequest(BaseModel):
+    split_compensation: SplitCompensationRequest | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_compensation_extra(cls, value):
+        if isinstance(value, dict) and value.get("split_compensation") is not None:
+            if set(value) - set(cls.model_fields):
+                raise ValueError("unknown split compensation request field")
+        return value
+
     job_type: str = Field(min_length=1)
     scope: dict[str, str] = Field(default_factory=dict)
     payload: dict[str, Any] = Field(default_factory=dict)
@@ -556,6 +594,16 @@ class ComputeJobStartRequest(BaseModel):
     source_key: str = ""
     source_batch_id: str = ""
     idempotency_key: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def exact_split_compensation(self):
+        if self.split_compensation is not None and (
+            self.job_type != "rebuild_split_rows" or self.scope or self.payload
+            or self.project_ids or self.source_key or self.source_batch_id
+            or not self.idempotency_key.strip()
+        ):
+            raise ValueError("split compensation accepts only its typed exact record scope")
+        return self
 
     def resolved_project_ids(self) -> tuple[str, ...]:
         values = list(self.project_ids)

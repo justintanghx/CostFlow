@@ -1102,3 +1102,85 @@ def test_cloud_raw_import_builder_inherits_auth_failure_callback(tmp_path) -> No
         db.close()
 
     assert cloud.auth_failures == [caught.value]
+
+
+def _contract_recovery_preview():
+    return {
+        "run_id": "synthetic-recovery-run", "status": "recovery_confirmation_required",
+        "preview_token": "synthetic-recovery-token", "report": {"rows": 3},
+        "recovery": {"kind": "expired_contract_apply", "persisted_status": "applying",
+                     "requires_confirmation": True},
+    }
+
+
+def test_contract_recovery_requires_explicit_confirm_without_upload():
+    calls = []
+    preview = _contract_recovery_preview()
+
+    def transport(method, url, headers, chunks, timeout):
+        calls.append((url, b"".join(chunks)))
+        return 200, json.dumps(preview if url.endswith("/resume") else {
+            "run_id": preview["run_id"], "status": "succeeded"}).encode()
+
+    request = RawImportRequest(**{**_request("missing-original-file").__dict__,
+                                  "import_type": "contract_ledger"})
+    client = RawFileImportClient(base_url="https://api.test", token_provider=lambda: "synthetic",
+                                 transport=transport)
+    worker = RawFileImportWorker(client, request, resume_existing=True)
+    assert worker.preview() == preview
+    assert calls == [("https://api.test/imports/files/resume", b"{}")]
+    assert worker.confirm()["status"] == "succeeded"
+    assert len(calls) == 2
+    assert calls[1][0].endswith("/synthetic-recovery-run/confirm")
+    assert json.loads(calls[1][1])["preview_token"] == preview["preview_token"]
+
+
+@pytest.mark.parametrize("change", [
+    {"status": "applying"}, {"report": None}, {"run_id": 12},
+    {"preview_token": ""}, {"recovery": {}},
+    {"recovery": {"kind": "expired_contract_apply", "persisted_status": "applying",
+                  "requires_confirmation": 1}},
+    {"recovery": {"kind": "expired_contract_apply", "persisted_status": "validating",
+                  "requires_confirmation": True}},
+])
+def test_contract_recovery_rejects_malformed_preview(change):
+    preview = {**_contract_recovery_preview(), **change}
+    client = RawFileImportClient(base_url="https://api.test", token_provider=lambda: "synthetic",
+        transport=lambda *args: (200, json.dumps(preview).encode()))
+    request = RawImportRequest(**{**_request("missing").__dict__, "import_type": "contract_ledger"})
+    with pytest.raises(RawImportFailed, match="durable confirmation") as error:
+        client.resume(request)
+    assert error.value.code == "invalid_preview"
+
+
+def test_contract_recovery_is_not_accepted_for_other_imports_or_upload(tmp_path):
+    client = RawFileImportClient(base_url="https://api.test", token_provider=lambda: "synthetic",
+        transport=lambda *args: (200, json.dumps(_contract_recovery_preview()).encode()))
+    with pytest.raises(RawImportFailed):
+        client.resume(_request("missing"))
+    path = tmp_path / "contract.csv"
+    path.write_bytes(b"synthetic")
+    request = RawImportRequest(**{**_request(str(path)).__dict__, "import_type": "contract_ledger"})
+    with pytest.raises(RawImportFailed):
+        client.upload(request)
+
+
+def test_contract_recovery_dismiss_is_local_and_preserves_pending_identity():
+    from costflow.services.business_api_source_imports import BusinessApiSourceImportLifecycle
+    calls = []
+    def transport(method, url, headers, chunks, timeout):
+        calls.append((url, headers["Idempotency-Key"]))
+        return 200, json.dumps(_contract_recovery_preview()).encode()
+    request = RawImportRequest(**{**_request("missing").__dict__, "import_type": "contract_ledger"})
+    client = RawFileImportClient(base_url="https://api.test", token_provider=lambda: "synthetic", transport=transport)
+    worker = RawFileImportWorker(client, request, resume_existing=True)
+    worker.preview()
+    lifecycle = object.__new__(BusinessApiSourceImportLifecycle)
+    lifecycle._worker = worker
+    lifecycle._finish_capture = lambda *args: pytest.fail("must not cancel capture")
+    lifecycle._clear_pending_identity = lambda: pytest.fail("must retain pending identity")
+    assert lifecycle.cancel_preview() == {"run_id": "synthetic-recovery-run",
+        "status": "recovery_deferred", "persisted_status": "applying"}
+    assert len(calls) == 1
+    worker.preview()
+    assert calls == [("https://api.test/imports/files/resume", "idem-1")] * 2

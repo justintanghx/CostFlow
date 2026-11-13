@@ -2394,6 +2394,8 @@ def annotate_manual_source_amounts(rows, source_amount):
 
 
 def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProjectionRow) -> FlowLeafProjectionRow:
+    from costflow.services.contract_source_allocation import SOURCE_CONTRACT_REVIEW_BASES
+
     from .manual_source_amounts import effective_amount
 
     attribution_locked = manual.attribution_locked or manual.recognized_cost_code_state == "user"
@@ -2424,6 +2426,12 @@ def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProject
         # The manual amount is independent authority. Keep source identity and
         # chosen contract evidence, but do not publish an obsolete leaf amount.
         allocation["amount_minor"] = money_minor(amount)
+    # A source conflict still needs review after overlaying a manual project,
+    # code or amount. An active manual contract choice remains its own authority.
+    review_flags = (tuple(flag for flag in automatic.warning_flags
+                         if flag in SOURCE_CONTRACT_REVIEW_BASES)
+                    if "attributed_contract" not in manual.protected_fields or manual.historical_contract_reset
+                    or manual.automatic_contract_attribution else ())
     return replace(
         manual,
         split_amount=amount,
@@ -2458,7 +2466,7 @@ def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProject
             else automatic.recognized_cost_code_desc
         ),
         contract_allocation=allocation,
-        warning_flags=tuple(dict.fromkeys((*manual.warning_flags,
+        warning_flags=tuple(dict.fromkeys((*manual.warning_flags, *review_flags,
             *(('historical_contract_reset_protected_flow_conflict',) if reset_conflict else ())))),
     )
 
@@ -2480,6 +2488,7 @@ def _merge_manual_projection_rows(
     # refresh. Use retained manual parentage before finding descendants: a row
     # moved out of the deleted subtree must survive. Automatic parentage fills
     # in new source rows, including new descendants of a deleted node.
+    source_leaves = [row for row in automatic_rows if row.is_leaf]
     blocked = set(deleted_row_ids)
     children = {}
     topology = {row.row_id: row for row in automatic_rows}
@@ -2510,10 +2519,12 @@ def _merge_manual_projection_rows(
         merged = dict(automatic_by_id)
     else:
         merged = {row.row_id: row for row in manual_rows}
-    # A retained legacy tree has no proven source-item mapping. Agreement
-    # among new automatic leaves does not prove ownership of old fields.
-    # Preserve saved money/project/code (including ambiguous confirmed values)
-    # and report the mapping conflict instead of silently replacing them.
+    # One current source item can refresh recognition on this record's retained
+    # fragments without redistributing their amounts or assigning its contract.
+    # Agreement among multiple new leaves is not source-item identity evidence.
+    single_source_leaf = (source_leaves[0] if len(source_leaves) == 1
+                          and source_leaves[0].row_id not in blocked
+                          and source_leaves[0].contract_allocation.get("source_item_id") else None)
     for manual in manual_rows:
         automatic = automatic_by_id.get(manual.row_id)
         if preserve_source_tree:
@@ -2530,8 +2541,16 @@ def _merge_manual_projection_rows(
                 if manual.historical_contract_reset or manual.automatic_contract_attribution:
                     manual = replace(manual,contract_allocation={},warning_flags=tuple(dict.fromkeys(
                         (*manual.warning_flags,"historical_contract_reset_source_mapping_required"))))
-                    automatic = manual
+                if (manual.is_leaf and not item_id and not manual.contract_allocation
+                        and single_source_leaf is not None
+                        and (manual.org_id, manual.source_key, manual.record_key, manual.record_id)
+                        == (single_source_leaf.org_id, single_source_leaf.source_key,
+                            single_source_leaf.record_key, single_source_leaf.record_id)):
+                    automatic = replace(single_source_leaf, split_amount=manual.split_amount,
+                                        contract_allocation=deepcopy(manual.contract_allocation))
                 else:
+                    # Missing/multiple source items still require explicit
+                    # mapping; never guess from row order or matching labels.
                     automatic = manual
         if automatic is not None:
             merged[manual.row_id] = _merge_manual_leaf(automatic, manual)

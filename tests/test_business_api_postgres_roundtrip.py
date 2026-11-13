@@ -92,6 +92,17 @@ def _fixture_projection_migrations(migrations, migration_ceiling):
     return tuple(sorted(selected, key=lambda migration: migration.version))
 
 
+def _fixture_092_existing_role_revoke(sql, existing_roles):
+    """Only omit revocation from absent platform roles in disposable fixtures."""
+    original = "revoke all on public.business_source_contract_rebuilds from anon, authenticated, service_role;"
+    if sql.count(original) != 1:
+        raise ValueError("092 fixture requires exactly one canonical platform-role revoke")
+    roles = [role for role in ("anon", "authenticated", "service_role") if role in existing_roles]
+    replacement = ("revoke all on public.business_source_contract_rebuilds from " + ", ".join(roles) + ";"
+                   if roles else "")
+    return sql.replace(original, replacement)
+
+
 def _run_async(coro):
     """Use psycopg's Windows-compatible loop only for real-PG test calls."""
     if sys.platform != "win32":
@@ -488,8 +499,6 @@ def postgres_dsn(request):
         if migration_ceiling == "092":
             roles = {r[0] for r in admin.execute("select rolname from pg_roles where rolname=any(%s)",
                      (["anon", "authenticated", "service_role"],))}
-            if roles != {"anon", "authenticated", "service_role"}:
-                raise RuntimeError("092 fixture requires existing baseline roles")
         if not precreated_schema:
             admin.execute(f'create schema "{schema}"')
         admin_schema_dsn = conninfo.make_conninfo(admin_dsn, options=f"-c search_path={schema}")
@@ -710,7 +719,10 @@ def postgres_dsn(request):
             # Add it once after 057 even in old output compatibility lanes. This
             # does not claim runtime support for every historical full schema.
             for migration in _fixture_projection_migrations(discover_migrations(), migration_ceiling):
-                scoped_sql = migration.sql.replace("public.", f'"{schema}".')
+                migration_sql = migration.sql
+                if migration.version == "092":
+                    migration_sql = _fixture_092_existing_role_revoke(migration_sql, roles)
+                scoped_sql = migration_sql.replace("public.", f'"{schema}".')
                 # Migration 039 checks policy existence in pg_policies.
                 # Its catalog predicate must refer to this isolated schema,
                 # otherwise a public policy can suppress the required RLS rule.

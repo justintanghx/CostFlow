@@ -236,3 +236,109 @@ def test_negated_scope_does_not_create_false_original_work_match():
     window=replace(contract('window',('08-50-0030',)),scope='Window')
     result=allocate_source_detail(flow(work_description='Framing is not included'),allowed(framing,window))
     assert len(result)==2 and all(row.assumed_average for row in result)
+
+
+# Minimized original invoice descriptions; identities are not allocation rules.
+SCOPE_CONFLICT_CASES = (
+    (4288000, 4498000, "Foundation", "Foundation works\nFIRST DRAW- EXCAVATION AND REMOVAL OF SPOILS FROM SITE\nPROGRESS PAYMENT- FORMING AND REBAR INSTALLED\nContract Amount: $52,560.00\nInvoice Amount: $42,880.00\nInvoice Number: 2341\nPercentage: 81.58%", "source_contract_amount_conflict"),
+    (3586000, 4498000, "Foundation", "Foundation works\nFINAL- COMPLETION OF FOUNDATION, PIERS, PORCH AND GARAGE. STRIPPED\nAND CLEAN\nEXTRA- RAISED FOOTING PIER CHANGE ORDER\nInvoice Amount: $35,860.00\nInvoice Number: 2352", "source_contract_change_order_conflict"),
+    (2778000, 5216000, "Foundation", "Foundation works\nFIRST DRAW\n-HARDSCAPE DRIVEWAY STARTED\n EXCAVATION AND ROCK PLACED\nCHANGE ORDER\nContract Amount: $875,000.00\nChange Order: $1,780.00\nInvoice Amount: $27,780.00\nInvoice Number: 2369\nPercentage: 2.97%", "source_contract_change_order_conflict"),
+    (80775, 4600000, "Roofing", "Roofing Works\nChange Order: Downspout Damage Repair\nContract Amount: $807.75\nInvoice Amount: $807.75\nInvoice Number: 25-2724-003", "source_contract_change_order_conflict"),
+)
+
+
+@pytest.mark.parametrize("amount,total,scope,work,reason", SCOPE_CONFLICT_CASES)
+def test_original_scope_conflicts_do_not_become_base_contract_coverage(amount, total, scope, work, reason):
+    candidate = replace(contract(amounts=(total,)), scope=scope)
+    item = flow("03-31-0030", amount=amount, work_description=work)
+    result = allocate_source_detail(item, allowed(candidate))
+    assert len(result) == 1 and result[0].basis == reason
+    assert not result[0].contract_id and not result[0].contract_line_ids
+    assert result[0].amount_minor == amount and result[0].code == item.code
+    assert not result[0].assumed_average
+
+
+def test_declared_amount_checks_whole_contract_not_one_line_or_flow_amount():
+    candidate = replace(contract(codes=("03-31-0030", "08-50-0030"), amounts=(10000, 20000)), scope="Foundation")
+    result = allocate_source_detail(flow("03-31-0030", amount=99999,
+        work_description="Foundation Works\nContract Amount: $300.00\nInvoice Amount: $999.99"), allowed(candidate))
+    assert result[0].contract_id == "c1" and result[0].amount_minor == 99999
+    assert result[0].basis == "original_work_description"
+
+
+def test_declared_amount_does_not_pick_between_same_scope_contracts():
+    candidates = allowed(contract("one", amounts=(10000,)), contract("two", amounts=(20000,)))
+    result = allocate_source_detail(flow("03-31-0030", work_description="Contract Amount: $100.00"), candidates)
+    assert len(result) == 1 and result[0].basis == "source_contract_amount_conflict"
+    assert not result[0].contract_id
+
+
+@pytest.mark.parametrize("work", ["Roofing Works", "Roofing Works\nContract Amount: unknown",
+    "Roofing Works\nContract Amount: " + "9" * 100,
+    "Roofing Works\nContract Amount: $46,000.00\nInvoice Amount: $4,600.00\nPercentage: 100%",
+    "Roofing Works\nContract Amount: $46,000.00\nInvoice Amount: $41,400.00\nPercentage: 90%",
+    "Roofing Works\nNo Change Order", "Roofing Works\nChange Order not included",
+    "Roofing Works\nChange Order: None", "Roofing Works\nChange Orders: excluded"])
+def test_valid_base_work_and_unknown_totals_are_not_invented_conflicts(work):
+    candidate = replace(contract(amounts=(4600000,)), scope="Roofing")
+    result = allocate_source_detail(flow(work_description=work), allowed(candidate))
+    assert result[0].contract_id == "c1"
+
+
+def test_real_change_order_flag_is_required_not_a_scope_name_or_truthy_text():
+    item = flow(work_description="Roofing Change Order\nContract Amount: $100.00")
+    candidate = replace(contract(), scope="Roofing", change_order=True)
+    assert allocate_source_detail(item, allowed(candidate))[0].contract_id == "c1"
+    for flag in (False, None, "true"):
+        result = allocate_source_detail(item, allowed(replace(candidate, change_order=flag)))
+        assert not result[0].contract_id
+        assert result[0].basis == "source_contract_change_order_conflict"
+
+
+def test_explicit_source_reference_cannot_erase_a_conflicting_invoice():
+    item = flow(work_description="Contract Amount: $200.00", source_contract_reference=("table1", "record-c1"))
+    assert allocate_source_detail(item, allowed(contract()))[0].basis == "source_contract_amount_conflict"
+
+
+@pytest.mark.parametrize("declared", ("188,915.01", "188,914.99"))
+def test_unique_original_scope_allows_one_cent_total_rounding_only(declared):
+    candidate = replace(contract(amounts=(18891500,)), scope="Framing")
+    item = flow(work_description=f"Framing Works\nContract Amount: ${declared}")
+    result = allocate_source_detail(item, allowed(candidate))
+    assert result[0].contract_id == "c1"
+    assert result[0].amount_minor == item.amount_minor
+    assert not result[0].assumed_average
+
+
+@pytest.mark.parametrize("work", (
+    "Contract Amount: $188,915.01",
+    "Framing is not included\nContract Amount: $188,915.01",
+    "Framing Works\nContract Amount: $188,915.02",
+    "Framing Works\nContract Amount: $179,804.64",
+    "Windows Works\nContract Amount: $9,110.37",
+))
+def test_one_cent_rule_cannot_infer_scope_components_or_larger_tolerance(work):
+    candidate = replace(contract(amounts=(18891500,)), scope="Framing")
+    result = allocate_source_detail(flow(work_description=work), allowed(candidate))
+    assert result[0].basis == "source_contract_amount_conflict"
+    assert not result[0].contract_id
+
+
+def test_one_cent_rule_cannot_select_between_same_scope_agreements():
+    candidates = allowed(
+        replace(contract("one", amounts=(18891500,)), scope="Framing"),
+        replace(contract("two", amounts=(18891501,)), scope="Framing"),
+    )
+    result = allocate_source_detail(flow(work_description=
+        "Framing Works\nContract Amount: $188,915.01"), candidates)
+    assert result[0].basis == "source_contract_amount_conflict"
+    assert not result[0].contract_id
+
+
+@pytest.mark.parametrize("total,declared", ((0, "0.01"), (1, "0.00"), (-100, "-0.99")))
+def test_one_cent_rule_does_not_convert_zero_or_credit_amounts(total, declared):
+    candidate = replace(contract(amounts=(total,)), scope="Framing")
+    result = allocate_source_detail(flow(work_description=
+        f"Framing Works\nContract Amount: ${declared}"), allowed(candidate))
+    assert result[0].basis == "source_contract_amount_conflict"
+    assert not result[0].contract_id

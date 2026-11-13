@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
+from io import BytesIO
 
 from costflow.services.contract_manual_migration import (
     ContractLineIdentity,
@@ -16,7 +17,7 @@ from costflow.services.contract_manual_migration import (
 )
 from costflow.services.contract_source_records import assess_source_contract_packet
 
-from .source_contract_import import digest
+from .source_contract_import import _digest_safe_shape, digest
 
 REPLACE_MODE = "replace_all_recoverable"
 TABLES = {
@@ -32,6 +33,19 @@ TABLES = {
         "view_key='contract_ledger'",
     ),
 }
+
+
+def _snapshot_json_bytes(value):
+    """Serialize complete snapshots without retaining a whole Unicode copy."""
+    if not _digest_safe_shape(value):
+        return json.dumps(value, ensure_ascii=False).encode()
+    try:
+        with BytesIO() as buffer:
+            for chunk in json.JSONEncoder(ensure_ascii=False).iterencode(value):
+                buffer.write(chunk.encode())
+            return buffer.getvalue()
+    except RecursionError:
+        return json.dumps(value, ensure_ascii=False).encode()
 
 
 def obj(value):
@@ -262,6 +276,8 @@ async def begin_replacement(cur, parsed, *, user):
 async def finish_replacement(cur, state, packets, dictionary, *, user, changed_rows):
     if state is None:
         return None
+    from psycopg.types.json import Jsonb
+
     from .contract_edit_history import publish_cascade_line_revisions
 
     rebuild_id, before = state[:2]
@@ -345,7 +361,7 @@ async def finish_replacement(cur, state, packets, dictionary, *, user, changed_r
     await cur.execute(
         """update business_source_contract_rebuilds set after_hash=%s,after_snapshot=%s::jsonb,
         result=%s::jsonb,status='applied',completed_at=now() where rebuild_id=%s""",
-        (digest(after), json.dumps(after, ensure_ascii=False), json.dumps(summary), rebuild_id),
+        (digest(after), Jsonb(after, dumps=_snapshot_json_bytes), json.dumps(summary), rebuild_id),
     )
     return summary
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import weakref
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -721,6 +722,57 @@ def test_postgres_store_persists_cancel_and_failure_terminal_states() -> None:
         assert (await store.load(failed["run_id"], org_id="local", user_id="user-1"))[
             "parsed_state"
         ]["entity_type"] == ("project_master")
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("method", ["mark_failed", "mark_succeeded"])
+def test_terminal_update_releases_locked_row_after_checks(monkeypatch, method):
+    refs = []
+    updates = []
+    original_locked = PostgresImportLifecycleStore._locked_run
+    original_execute = _FakeCursor.execute
+
+    class TrackedRow(dict):
+        pass
+
+    async def locked(self, *args, **kwargs):
+        row = TrackedRow(await original_locked(self, *args, **kwargs))
+        refs.append(weakref.ref(row))
+        return row
+
+    async def execute(self, sql, params=()):
+        if f"lifecycle:{method}" in sql:
+            assert refs[-1]() is None
+            assert "returning" in sql and "parsed_state" in sql and "upload_payload" in sql
+            updates.append(method)
+        return await original_execute(self, sql, params)
+
+    monkeypatch.setattr(PostgresImportLifecycleStore, "_locked_run", locked)
+    monkeypatch.setattr(_FakeCursor, "execute", execute)
+
+    async def scenario():
+        store = _store(_FakeDatabase())
+        preview = await _persist(store, key=method)
+        owner = {"run_id": preview["run_id"], "org_id": "local", "user_id": "user-1"}
+        payload = {"error": "original failure"} if method == "mark_failed" else {"result": {"ok": True}}
+        terminal = getattr(store, method)
+        with pytest.raises(RuntimeError, match="only a claimed import"):
+            await terminal(**owner, claim_id="not-claimed", **payload)
+        assert not updates
+        claimed = await store.claim_confirmation(**owner, token="preview-token", base_revision=4)
+        with pytest.raises(RuntimeError, match="no longer authoritative"):
+            await terminal(**owner, claim_id="wrong-claim", **payload)
+        assert not updates
+        result = await terminal(**owner, claim_id=claimed["apply_claim_id"], **payload)
+        assert result["status"] == method.removeprefix("mark_")
+        assert result["upload_payload"] == preview["upload_payload"]
+        assert result["parsed_state"] == preview["parsed_state"]
+        assert result["apply_lease_until"] is None
+        replay_payload = {"error": "replacement"} if method == "mark_failed" else {"result": {}}
+        replay = await terminal(**owner, claim_id="ignored-after-terminal", **replay_payload)
+        assert replay == result
+        assert updates == [method]
 
     asyncio.run(scenario())
 

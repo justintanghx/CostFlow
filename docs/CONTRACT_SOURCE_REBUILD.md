@@ -26,6 +26,21 @@ explicit assumed-average basis. Contract balances do not cap a payment. Unknown
 supplier identity prevents automatic contract deduction but retains independent
 expense. Persisted final shares are consumed once rather than averaged again.
 
+An original invoice's explicit change-order wording cannot be covered by a
+candidate lacking the source contract's true change-order flag. An observed
+`Contract Amount` that conflicts with a selected whole contract also requires
+review; a matching amount never selects between contracts. Missing or
+unparseable totals remain unknown. These contradictions retain the entire flow
+amount as uncontracted with a visible diagnostic, including through manual
+project/code/amount overlays. Existing manual contract choices and explicit
+clears keep their separate authority. One cent between positive declared and recorded whole-contract totals is allowed
+only after filtering leaves one source agreement and original work explicitly
+names its scope. This does not infer component coverage, select among contracts,
+or relax change-order or manual-field protections. Larger differences still
+require review. Previously published allocations require
+the supported scoped reprojection path; changing code does not repair stored
+results or establish new financial totals by itself.
+
 The shared original-form evidence path remains part of this closure. Payment
 approval Vendor Name takes precedence; only a missing direct name allows unique
 Vendor Onboarding fallback. Speed currency proof and evidence/source binding
@@ -64,6 +79,31 @@ increasing revisions and recoverable tombstones, then requires normal scoped
 reprojection. The result is restored inputs, not completed financial output.
 An uncertain response must be resolved through the same rebuild status before
 retrying; no direct database recovery runner is introduced.
+
+## Exact split compensation successor
+
+The existing `POST /jobs` typed `split_compensation` request can admit one
+successor for an exact subset of a succeeded first compensation while the
+original native downstream jobs are still unconsumed. `compensates_job_id` and
+`expected_output_revision` always identify the original native split job. A
+successor additionally supplies both `predecessor_job_id` and
+`expected_predecessor_output_revision`; it cannot use a compensation as its root
+or extend a successor chain.
+
+The original root advisory lock, compute-claim mutex, native downstream coverage
+and queued/unstarted barrier remain in force. Admission and execution bind the
+predecessor's same root, owner, successful output, selected source membership and
+latest selected FLOW revision. Any other overlapping compensation is rejected,
+including queued, failed or completed successors. Exact idempotent replay retains
+the existing job, including requests created before these optional fields existed.
+
+A strict subset does not republish predecessor siblings. Its current input proof
+is checked separately from the predecessor's whole fixed-input proof. Both are
+rechecked before and after output so source, manual amount/project/code, retained
+recognition pins and master changes abort rather than overwrite user inputs.
+The original downstream jobs wait for the successor's successful output without
+being recreated, retargeted or falsely marked complete. This is not a general job
+retry, source refresh or permission bypass.
 
 ## Existing client behavior
 

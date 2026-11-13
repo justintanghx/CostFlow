@@ -163,6 +163,95 @@ def test_real_app_has_one_raw_import_route() -> None:
     assert all(not route.dependant.body_params for route in routes)
 
 
+@pytest.mark.parametrize("case", ["missing_bearer", "invalid_bearer", "missing_session", "revoked_session", "account_changed"])
+def test_contract_json_entry_rejects_unproven_identity_before_upload(case):
+    """Boundary doubles test rejection, not the existence of a live user session."""
+    from business_api.sessions import SessionCheckError
+
+    class Sessions:
+        async def require_active(self, *, user, session_id):
+            if case == "revoked_session" or session_id != "session-1":
+                raise SessionCheckError("session_revoked", "Session is not active")
+
+    app = create_app(Settings(supabase_anon_key="test"),
+                     auth_backend=_Auth(), session_checker=Sessions())
+    headers = _headers(**{"X-CostFlow-Import-Type": "contract_ledger",
+                          "X-CostFlow-Filename": "captured-contracts.json"})
+    if case == "missing_bearer":
+        headers.pop("Authorization")
+    elif case == "invalid_bearer":
+        headers["Authorization"] = "Bearer invalid"
+    elif case == "missing_session":
+        headers.pop("X-CostFlow-Actor-Session-Id")
+    elif case == "account_changed":
+        headers["X-CostFlow-Expected-User-Id"] = "another-account"
+    status, _payload, reads = asyncio.run(_request(app, headers=headers))
+    assert status == 401
+    assert reads == 0
+
+
+def test_contract_json_confirmation_passes_current_server_identity(monkeypatch):
+    """Mounted router and real parser; no real-login or PostgreSQL claim is made."""
+    import httpx
+
+    from business_api.sessions import SessionCheckError
+    from business_api.source_contract_import import SOURCE_KIND
+    from tests.test_source_contract_import import manifest
+
+    class Auth(_Auth):
+        user = UserContext(user_id="user-1", org_id="local", role="admin")
+
+        async def user_from_bearer(self, token):
+            await super().user_from_bearer(token)
+            return self.user
+
+    class Sessions:
+        active = True
+
+        async def require_active(self, *, user, session_id):
+            if not self.active or session_id != "session-1":
+                raise SessionCheckError("session_revoked", "Session is not active")
+
+    auth, sessions, received = Auth(), Sessions(), []
+
+    async def apply(repository, parsed, **kwargs):
+        assert parsed.source_kind == SOURCE_KIND
+        assert parsed.source_key == "sfh_contracts" and len(parsed.rows) == 1
+        received.append(kwargs)
+        return {"status": "succeeded", "rows_imported": 1}
+
+    monkeypatch.setattr("business_api.app.apply_business_file_import", apply)
+    app = create_app(Settings(supabase_anon_key="test"),
+                     auth_backend=auth, session_checker=sessions)
+    headers = _headers(**{"X-CostFlow-Import-Type": "contract_ledger",
+                          "X-CostFlow-Filename": "captured-contracts.json",
+                          "X-CostFlow-Expected-User-Id": "user-1"})
+
+    async def scenario():
+        status, preview, reads = await _request(
+            app, headers=headers, body=json.dumps(manifest()).encode())
+        assert status == 200 and reads == 1, preview
+        assert preview["status"] == "awaiting_confirmation" and not received
+        path = f"/imports/files/{preview['run_id']}/confirm"
+        body = {"preview_token": preview["preview_token"], "base_revision": 0,
+                "user": {"user_id": "forged", "role": "super_admin"}}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            sessions.active = False
+            denied = await client.post(path, headers=headers, json=body)
+            assert denied.status_code == 401 and not received
+            sessions.active = True
+            auth.user = auth.user.model_copy(update={"role": "super_admin"})
+            confirmed = await client.post(path, headers=headers, json=body)
+            assert confirmed.status_code == 200, confirmed.text
+            assert confirmed.json()["status"] == "succeeded"
+        assert len(received) == 1
+        assert received[0]["user"] is auth.user
+        assert received[0]["actor_session_id"] == "session-1"
+        assert received[0]["idempotency_key"] == headers["Idempotency-Key"]
+
+    asyncio.run(scenario())
+
+
 def _master_workbook(import_type, *, changed=False):
     rows = {
         "vendor_master": [

@@ -3610,7 +3610,8 @@ class PostgresBusinessRepository:
             "requires_supplier_rollup", "scope_version", "scope_kind", "write_project_ids",
             "comparison_project_ids", "global_reason", "financial_scope_pending", "vendor_input_repair",
             "financial_changed_leaf_rows", "work_counts_version", "recognition_policy_upgrade",
-            "recognition_compensates_job_id", "recognition_runtime_policy"} & body.scope.keys():
+            "recognition_compensates_job_id", "recognition_runtime_policy", "source_records",
+            "split_compensation"} & body.scope.keys():
             raise MutationRejected(400, "invalid_compute_scope", "dependency classification is server-owned")
         project_ids = _trusted_compute_job_project_ids(body, user)
         if clean_job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE:
@@ -3635,9 +3636,20 @@ class PostgresBusinessRepository:
             raise MutationRejected(400, "invalid_recognition_compensation", "compensation requires the global vendor job")
         entity_key = f"job:{clean_job_type}:{','.join(project_ids) or source_key or '__org__'}"
         request_payload = body.model_dump(mode="python")
+        if body.split_compensation is None:
+            request_payload.pop("split_compensation", None)
+        else:
+            # Preserve pre-successor request identities on exact idempotent replay.
+            for field in ("predecessor_job_id", "expected_predecessor_output_revision"):
+                if request_payload["split_compensation"][field] is None:
+                    request_payload["split_compensation"].pop(field)
         conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
+                if body.split_compensation is not None:
+                    from .split_compensation import authorize_split_compensation
+
+                    await authorize_split_compensation(cur, user)
                 if compensation:
                     from .vendor_supplier_jobs import authorize_recognition_compensation
 
@@ -3684,6 +3696,13 @@ class PostgresBusinessRepository:
                 audit_id = uuid.uuid4().hex
                 job_id = uuid.uuid4().hex
                 request_scope = body.scope
+                if body.split_compensation is not None:
+                    from .split_compensation import prepare_split_compensation
+
+                    await self._lock_mutation_idempotency_key(cur,
+                        "split-compensation:" + body.split_compensation.compensates_job_id)
+                    request_scope = await prepare_split_compensation(
+                        cur, body.split_compensation, user=user)
                 if compensation:
                     from .vendor_supplier_jobs import prepare_recognition_compensation
 

@@ -3296,6 +3296,8 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
                         unchanged += 1
                     else:
                         refresh_needed = True
+                elif status == "recovery_deferred":
+                    break
                 elif status == "cancelled":
                     cancelled += 1
                 else:
@@ -3644,7 +3646,7 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         if bool(getattr(worker, "close_cancel_requested", False)):
             return
         expected = getattr(self, "_v2_budget_expected_preview", None)
-        if expected is not None:
+        if expected is not None and preview.get("status") != "recovery_confirmation_required":
             from costflow.services.budget_import_selection import budget_preview_matches_selection
             review = getattr(self, "_v2_business_import_review_current", None)
             if (callable(review) and not review()) or not budget_preview_matches_selection(preview, expected):
@@ -3695,7 +3697,11 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             return
         self._v2_close_business_import_progress()
         self._v2_business_import_terminal = True
-        self._v2_business_import_result = ("cancelled", response)
+        deferred = response.get("status") == "recovery_deferred"
+        self._v2_business_import_result = ("recovery_deferred" if deferred else "cancelled", response)
+        if deferred:
+            from costflow.app.controllers.refresh import recovery_deferred_message
+            QMessageBox.information(self, *recovery_deferred_message())
         self._v2_quit_business_import_loop()
 
     def _v2_on_business_import_failed(self, worker, error: Exception) -> None:
@@ -3776,6 +3782,7 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             "contract ledger import",
             import_type="contract_ledger",
             title=t("import.type.contract_ledger"),
+            file_filter="Excel/CSV/JSON (*.xlsx *.xls *.xlsm *.csv *.json)",
         )
 
     def _v2_import_project_areas(self) -> None:

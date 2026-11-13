@@ -342,8 +342,10 @@ def assess_ledger_source_contract(contract, dictionary):
 
 def _match_source_contracts(leaves, contracts, overrides, dictionary):
     from .contract_source_allocation import (
+        SOURCE_CONTRACT_REVIEW_BASES,
         FlowAllocation,
         FlowDetail,
+        _source_contract_conflict,
         allocate_source_detail,
         money_minor,
     )
@@ -352,7 +354,7 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
             raise ValueError("allocation_invalid")
         allocation = FlowAllocation(**{key: item for key, item in value.items() if key not in {
             "supplier_key", "amount_origin", "observed_source_total_minor",
-            "effective_source_total_minor", "manual_source_delta_minor"}})
+            "effective_source_total_minor", "manual_source_delta_minor", "source_work"}})
         if (type(allocation.amount_minor) is not int
                 or not isinstance(allocation.contract_id, str)
                 or not isinstance(allocation.source_item_id, str) or not allocation.source_item_id
@@ -444,6 +446,11 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
             # attribution here; never manufacture source identity from row_id.
             result.ambiguous_row_ids.add(leaf.row_id)
             continue
+        elif set(leaf.warning_flags).intersection(SOURCE_CONTRACT_REVIEW_BASES):
+            reason = sorted(set(leaf.warning_flags).intersection(SOURCE_CONTRACT_REVIEW_BASES))[0]
+            allocations = (FlowAllocation(leaf.row_id, leaf.project_id, leaf.code,
+                money_minor(leaf.amount), basis=reason),)
+            result.ambiguous_row_ids.add(leaf.row_id)
         elif leaf.contract_allocation:
             try:
                 metadata = dict(leaf.contract_allocation)
@@ -465,7 +472,27 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
                         or not set(allocation.contract_line_ids) <= valid_line_ids))):
                 result.ambiguous_row_ids.add(leaf.row_id)
                 continue
-            allocations = (allocation,)
+            reason = ""
+            if allocation.contract_id:
+                evidence = leaf.contract_allocation.get("source_work")
+                if evidence is not None:
+                    if (not isinstance(evidence, dict)
+                            or evidence.get("source_item_id") != allocation.source_item_id
+                            or not isinstance(evidence.get("description"), str)):
+                        reason = "source_contract_source_item_review"
+                    else:
+                        reason = _source_contract_conflict(evidence["description"], (assessment.contract,))
+                elif _source_contract_conflict(leaf.detail, (assessment.contract,)):
+                    # Older metadata lacks item-bound work. A whole-record
+                    # contradiction requires review, not a guess that this leaf
+                    # owns another item's change order or contract total.
+                    reason = "source_contract_source_item_review"
+            if reason:
+                allocations = (FlowAllocation(allocation.source_item_id, leaf.project_id,
+                    leaf.code, money_minor(leaf.amount), basis=reason),)
+                result.ambiguous_row_ids.add(leaf.row_id)
+            else:
+                allocations = (allocation,)
         else:
             allocations = allocate_source_detail(FlowDetail(leaf.row_id, leaf.project_id,
                 leaf.vendor_id, money_minor(leaf.amount), leaf.code, leaf.detail), tuple(assessed.values()))

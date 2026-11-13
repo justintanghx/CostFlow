@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from functools import cache
@@ -22,14 +23,88 @@ from costflow.services.contract_source_records import mapped_contract_packets
 PROTOCOL = "costflow.source-contract-import.v1"
 SOURCE_KIND = "verified_lark_contract_capture"
 TARGET = BitableTarget("z1wxnr4c1l", "V58pbeYEaahd9HsGjKdu1ifgsCc", "tblFzApsj6DGcpo0")
+_DIGEST_MAX_SAFE_DEPTH = 64
+_DIGEST_MAX_SAFE_INT_BITS = 63
+
+
+def _digest_safe_shape(value):
+    """Recognize bounded plain JSON without copying data or calling user code."""
+    active = set()
+
+    def normal_string(text):
+        return not any("\ud800" <= char <= "\udfff" for char in text)
+
+    def visit(item, depth):
+        if depth > _DIGEST_MAX_SAFE_DEPTH:
+            return False
+        kind = type(item)
+        if kind is str:
+            return normal_string(item)
+        if item is None or kind is bool:
+            return True
+        if kind is int:
+            return item.bit_length() <= _DIGEST_MAX_SAFE_INT_BITS
+        if kind is float:
+            return math.isfinite(item)
+        if kind not in (dict, list, tuple):
+            return False
+        identity = id(item)
+        if identity in active:
+            return False
+        active.add(identity)
+        try:
+            if kind is dict:
+                for key, child in item.items():
+                    if (
+                        type(key) is not str
+                        or not normal_string(key)
+                        or not visit(child, depth + 1)
+                    ):
+                        return False
+            else:
+                for child in item:
+                    if not visit(child, depth + 1):
+                        return False
+            return True
+        finally:
+            active.remove(identity)
+
+    try:
+        return visit(value, 0)
+    except RecursionError:
+        return False
+
+
+def _digest_chunks(value):
+    encoder = json.JSONEncoder(
+        sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    )
+    for chunk in encoder.iterencode(value):
+        yield chunk.encode()
 
 
 def digest(value):
-    return hashlib.sha256(
-        json.dumps(
-            value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-        ).encode()
-    ).hexdigest()
+    """Hash canonical bytes without whole-document copies for plain JSON."""
+    if not _digest_safe_shape(value):
+        # Preserve native acceptance, callbacks and error priority for other shapes.
+        return hashlib.sha256(
+            json.dumps(
+                value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            ).encode()
+        ).hexdigest()
+    result = hashlib.sha256()
+    try:
+        for chunk in _digest_chunks(value):
+            result.update(chunk)
+    except RecursionError:
+        # The streaming encoder can reach the stack limit before the native one.
+        # Never catch MemoryError or change the caller's recursion limit.
+        return hashlib.sha256(
+            json.dumps(
+                value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            ).encode()
+        ).hexdigest()
+    return result.hexdigest()
 
 
 def parse_capture_manifest(payload):
@@ -328,6 +403,7 @@ async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepare
     changed_rows.extend(row["contract_id"] for row in line_changes)
     await publish_cascade_line_revisions(cur, head_changes, entity_type="contract_ledger")
     await publish_cascade_line_revisions(cur, line_changes, entity_type="contract_ledger_line")
+    del heads, lines, head_changes, line_changes
     await finish_replacement(
         cur, replacement, packets, dictionary, user=user, changed_rows=changed_rows
     )

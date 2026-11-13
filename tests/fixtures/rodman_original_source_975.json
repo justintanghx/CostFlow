@@ -1,0 +1,727 @@
+{
+  "provenance": "Captured authoritative 975 readback 2026-11-13; source transaction original-form observations and source contract packet only. Attachment contents unavailable; components are not asserted to be covered.",
+  "sources": [
+    {
+      "source_key": "speed_lark",
+      "record_key": "speed_lark:request:202606240065",
+      "source_record_id": "9139961216009301334",
+      "request_no": "202606240065",
+      "amount": "53941.39",
+      "payee": "Rodman Construction",
+      "status": "Approved",
+      "raw_json": {
+        "_original_form": {
+          "record": {
+            "fields": {
+              "Status": "Approved",
+              "Request No.": [
+                {
+                  "text": "202606240065",
+                  "type": "text"
+                }
+              ],
+              "Vendor Name": [
+                {
+                  "text": "Rodman Construction",
+                  "type": "text"
+                }
+              ],
+              "Completed at": 1784842748129,
+              "Project Name": [
+                {
+                  "text": "975 Berry Ave.",
+                  "type": "text"
+                }
+              ],
+              "Submitted at": 1782338616417,
+              "Payment Details": [
+                {
+                  "text": "Payment Details1",
+                  "type": "text"
+                }
+              ],
+              "Confirm Total Amount": 53941.39,
+              "Payment Details-Amount": [
+                {
+                  "text": "53941.39",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Cost Type": [
+                {
+                  "text": "Subcontractor Costs",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Reason for payment": [
+                {
+                  "text": "Rodman Construction\nFraming Works\n- Sill Framing\n- Subfloor Inspection\nContract Amount: $188,915.01\nInvoice Amount: $53,941.39\nInvoice Number: 487\nPercentage: 28.55%",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Hard Cost Cost Code": [
+                {
+                  "text": "06-11-0030 Framing Wood, Plastics, and Composites - Framing - Framing Subcontractor",
+                  "type": "text"
+                }
+              ]
+            },
+            "record_id": "recvnv9fU2tuFr"
+          },
+          "schema": "costflow.original-form.v1",
+          "source_id": "speed_3",
+          "source_identity": [
+            "speed_lark",
+            "9139961216009301334"
+          ],
+          "unique_request_match": true
+        }
+      },
+      "flow_type": "Speed Lark"
+    },
+    {
+      "source_key": "speed_lark",
+      "record_key": "speed_lark:request:202607140115",
+      "source_record_id": "3826392501166613344",
+      "request_no": "202607140115",
+      "amount": "62931.63",
+      "payee": "Rodman Construction",
+      "status": "Approved",
+      "raw_json": {
+        "_original_form": {
+          "record": {
+            "fields": {
+              "Status": "Approved",
+              "Request No.": [
+                {
+                  "text": "202607140115",
+                  "type": "text"
+                }
+              ],
+              "Vendor Name": [
+                {
+                  "text": "Rodman Construction",
+                  "type": "text"
+                }
+              ],
+              "Completed at": 1788328474487,
+              "Project Name": [
+                {
+                  "text": "975 Berry Ave.",
+                  "type": "text"
+                }
+              ],
+              "Submitted at": 1784063172185,
+              "Payment Details": [
+                {
+                  "text": "Payment Details1|Payment Details2",
+                  "type": "text"
+                }
+              ],
+              "Confirm Total Amount": 62931.63,
+              "Payment Details-Amount": [
+                {
+                  "text": "35960.93|26970.70",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Cost Type": [
+                {
+                  "text": "Subcontractor Costs|Subcontractor Costs",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Reason for payment": [
+                {
+                  "text": "Wall Inspection\nINVOICE NUMBER : 490\nINVOICE AMOUNT : $62,931.63\nCONTRACT AMOUNT : $179,804.64|Roof Framing\nINVOICE NUMBER : 490\nINVOICE AMOUNT : $62,931.63\nCONTRACT AMOUNT : $179,804.64",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Hard Cost Cost Code": [
+                {
+                  "text": "06-43-0030 Framing Wood, Plastics, and Composites - Wood Stairs and Railings - Wood Stairs and Railings Subcontractor|06-17-0030 Framing Wood, Plastics, and Composites - Roof Truss - Roof Truss Subcontractor",
+                  "type": "text"
+                }
+              ]
+            },
+            "record_id": "recvpnRjmQuwwQ"
+          },
+          "schema": "costflow.original-form.v1",
+          "source_id": "speed_3",
+          "source_identity": [
+            "speed_lark",
+            "3826392501166613344"
+          ],
+          "unique_request_match": true
+        }
+      },
+      "flow_type": "Speed Lark"
+    },
+    {
+      "source_key": "speed_lark",
+      "record_key": "speed_lark:request:202607140114",
+      "source_record_id": "2920622174212473117",
+      "request_no": "202607140114",
+      "amount": "35960.93",
+      "payee": "Rodman Construction",
+      "status": "Approved",
+      "raw_json": {
+        "_original_form": {
+          "record": {
+            "fields": {
+              "Status": "Approved",
+              "Request No.": [
+                {
+                  "text": "202607140114",
+                  "type": "text"
+                }
+              ],
+              "Vendor Name": [
+                {
+                  "text": "Rodman Construction",
+                  "type": "text"
+                }
+              ],
+              "Completed at": 1786491261533,
+              "Project Name": [
+                {
+                  "text": "975 Berry Ave.",
+                  "type": "text"
+                }
+              ],
+              "Submitted at": 1784062770283,
+              "Payment Details": [
+                {
+                  "text": "Payment Details1",
+                  "type": "text"
+                }
+              ],
+              "Confirm Total Amount": 35960.93,
+              "Payment Details-Amount": [
+                {
+                  "text": "35960.93",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Cost Type": [
+                {
+                  "text": "Subcontractor Costs",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Reason for payment": [
+                {
+                  "text": "Wall Framing\nINVOICE NUMBER : 489\nINVOICE AMOUNT : $35,960.93\nCONTRACT AMOUNT : $179,804.64",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Hard Cost Cost Code": [
+                {
+                  "text": "06-43-0030 Framing Wood, Plastics, and Composites - Wood Stairs and Railings - Wood Stairs and Railings Subcontractor",
+                  "type": "text"
+                }
+              ]
+            },
+            "record_id": "recvpnPCBN8Bb5"
+          },
+          "schema": "costflow.original-form.v1",
+          "source_id": "speed_3",
+          "source_identity": [
+            "speed_lark",
+            "2920622174212473117"
+          ],
+          "unique_request_match": true
+        }
+      },
+      "flow_type": "Speed Lark"
+    },
+    {
+      "source_key": "speed_lark",
+      "record_key": "speed_lark:request:202608060113",
+      "source_record_id": "1115592139279043735",
+      "request_no": "202608060113",
+      "amount": "4555.19",
+      "payee": "Rodman Construction",
+      "status": "Approved",
+      "raw_json": {
+        "_original_form": {
+          "record": {
+            "fields": {
+              "Status": "Approved",
+              "Request No.": [
+                {
+                  "text": "202608060113",
+                  "type": "text"
+                }
+              ],
+              "Vendor Name": [
+                {
+                  "text": "Rodman Construction",
+                  "type": "text"
+                }
+              ],
+              "Completed at": 1789367903019,
+              "Project Name": [
+                {
+                  "text": "975 Berry Ave.",
+                  "type": "text"
+                }
+              ],
+              "Submitted at": 1786052743825,
+              "Payment Details": [
+                {
+                  "text": "Payment Details1",
+                  "type": "text"
+                }
+              ],
+              "Confirm Total Amount": 4555.19,
+              "Payment Details-Amount": [
+                {
+                  "text": "4555.19",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Cost Type": [
+                {
+                  "text": "Subcontractor Costs",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Reason for payment": [
+                {
+                  "text": "Rodman Construction\nWindows and Sliding Door Installation\nContract Amount: $9,110.37\nInvoice Amount: $4,555.19\nInvoice Number: 495\nPercentage: 50%",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Hard Cost Cost Code": [
+                {
+                  "text": "08-50-0010 Openings Material - Window - Window Installation Labor",
+                  "type": "text"
+                }
+              ]
+            },
+            "record_id": "recvryvk5m5ICR"
+          },
+          "schema": "costflow.original-form.v1",
+          "source_id": "speed_3",
+          "source_identity": [
+            "speed_lark",
+            "1115592139279043735"
+          ],
+          "unique_request_match": true
+        }
+      },
+      "flow_type": "Speed Lark"
+    },
+    {
+      "source_key": "speed_lark",
+      "record_key": "speed_lark:request:202608150009",
+      "source_record_id": "2113418941327338019",
+      "request_no": "202608150009",
+      "amount": "4099.66",
+      "payee": "Rodman Construction",
+      "status": "Approved",
+      "raw_json": {
+        "_original_form": {
+          "record": {
+            "fields": {
+              "Status": "Approved",
+              "Request No.": [
+                {
+                  "text": "202608150009",
+                  "type": "text"
+                }
+              ],
+              "Vendor Name": [
+                {
+                  "text": "Rodman Construction",
+                  "type": "text"
+                }
+              ],
+              "Completed at": 1789367894939,
+              "Project Name": [
+                {
+                  "text": "975 Berry Ave.",
+                  "type": "text"
+                }
+              ],
+              "Submitted at": 1786755677040,
+              "Payment Details": [
+                {
+                  "text": "Payment Details1",
+                  "type": "text"
+                }
+              ],
+              "Confirm Total Amount": 4099.66,
+              "Payment Details-Amount": [
+                {
+                  "text": "4099.66",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Cost Type": [
+                {
+                  "text": "Subcontractor Costs",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Reason for payment": [
+                {
+                  "text": "Rodman Construction\nWindows and Sliding Door Installation\nContract Amount: $9,110.37\nInvoice Amount: $4,099.66\nInvoice Number: 498\nPercentage: 95%",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Hard Cost Cost Code": [
+                {
+                  "text": "08-50-0010 Openings Material - Window - Window Installation Labor",
+                  "type": "text"
+                }
+              ]
+            },
+            "record_id": "recvsk4MJV1McS"
+          },
+          "schema": "costflow.original-form.v1",
+          "source_id": "speed_3",
+          "source_identity": [
+            "speed_lark",
+            "2113418941327338019"
+          ],
+          "unique_request_match": true
+        }
+      },
+      "flow_type": "Speed Lark"
+    },
+    {
+      "source_key": "speed_lark",
+      "record_key": "speed_lark:request:202609170053",
+      "source_record_id": "5955622916780743019",
+      "request_no": "202609170053",
+      "amount": "10514.29",
+      "payee": "Rodman Construction",
+      "status": "Approved",
+      "raw_json": {
+        "_original_form": {
+          "record": {
+            "fields": {
+              "Status": "Approved",
+              "Request No.": [
+                {
+                  "text": "202609170053",
+                  "type": "text"
+                }
+              ],
+              "Vendor Name": [
+                {
+                  "text": "Rodman Construction",
+                  "type": "text"
+                }
+              ],
+              "Completed at": 1792413389671,
+              "Project Name": [
+                {
+                  "text": "975 Berry Ave.",
+                  "type": "text"
+                }
+              ],
+              "Submitted at": 1789669083796,
+              "Payment Details": [
+                {
+                  "text": "Payment Details1",
+                  "type": "text"
+                }
+              ],
+              "Confirm Total Amount": 10514.29,
+              "Payment Details-Amount": [
+                {
+                  "text": "10514.29",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Cost Type": [
+                {
+                  "text": "Subcontractor Costs",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Reason for payment": [
+                {
+                  "text": "Rodman Construction\nChange Order 1012\n- Roof and Shower\nCO Contract Amount: $10,514.29\nInvoice Amount: $10,514.29\nInvoice Number: 497\nPercentage: 100%",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Hard Cost Cost Code": [
+                {
+                  "text": "06-11-0030 | Framing Wood, Plastics, and Composites - Framing - Framing Subcontractor",
+                  "type": "text"
+                }
+              ]
+            },
+            "record_id": "recvvvf9gQgJWO"
+          },
+          "schema": "costflow.original-form.v1",
+          "source_id": "speed_3",
+          "source_identity": [
+            "speed_lark",
+            "5955622916780743019"
+          ],
+          "unique_request_match": true
+        }
+      },
+      "flow_type": "Speed Lark"
+    },
+    {
+      "source_key": "speed_lark",
+      "record_key": "speed_lark:request:202609300017",
+      "source_record_id": "1743637797686751833",
+      "request_no": "202609300017",
+      "amount": "27426.21",
+      "payee": "Rodman Construction",
+      "status": "Approved",
+      "raw_json": {
+        "_original_form": {
+          "record": {
+            "fields": {
+              "Status": "Approved",
+              "Request No.": [
+                {
+                  "text": "202609300017",
+                  "type": "text"
+                }
+              ],
+              "Vendor Name": [
+                {
+                  "text": "Rodman Construction",
+                  "type": "text"
+                }
+              ],
+              "Completed at": 1792413352202,
+              "Project Name": [
+                {
+                  "text": "975 Berry Ave.",
+                  "type": "text"
+                }
+              ],
+              "Submitted at": 1790730060633,
+              "Payment Details": [
+                {
+                  "text": "Payment Details1|Payment Details2",
+                  "type": "text"
+                }
+              ],
+              "Confirm Total Amount": 27426.21,
+              "Payment Details-Amount": [
+                {
+                  "text": "26970.69|455.52",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Cost Type": [
+                {
+                  "text": "Subcontractor Costs|Subcontractor Costs",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Reason for payment": [
+                {
+                  "text": "Rodman Construction\nFraming Works\n- Final Framing Inspection\n- Retention\nContract Amount: $179,804.64 \nInvoice Amount: $26,970.69\nInvoice Number: 510\nPercentage: 100%|Window and Sliding Works\n- Retention\nContract Amount: $9,110.37\nInvoice Amount: $455.52\nInvoice Number: 510\nPercentage: 100%",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Hard Cost Cost Code": [
+                {
+                  "text": "06-11-0030 Framing Wood, Plastics, and Composites - Framing - Framing Subcontractor|08-50-0030 | Openings Material - Window - Window Subcontractor",
+                  "type": "text"
+                }
+              ]
+            },
+            "record_id": "recvwF2TFpCenL"
+          },
+          "schema": "costflow.original-form.v1",
+          "source_id": "speed_3",
+          "source_identity": [
+            "speed_lark",
+            "1743637797686751833"
+          ],
+          "unique_request_match": true
+        }
+      },
+      "flow_type": "Speed Lark"
+    },
+    {
+      "source_key": "speed_lark",
+      "record_key": "speed_lark:request:202610070049",
+      "source_record_id": "4581791792868103106",
+      "request_no": "202610070049",
+      "amount": "1250.05",
+      "payee": "Rodman Construction",
+      "status": "Approved",
+      "raw_json": {
+        "_original_form": {
+          "record": {
+            "fields": {
+              "Status": "Approved",
+              "Request No.": [
+                {
+                  "text": "202610070049",
+                  "type": "text"
+                }
+              ],
+              "Vendor Name": [
+                {
+                  "text": "Rodman Construction",
+                  "type": "text"
+                }
+              ],
+              "Completed at": 1793083385053,
+              "Project Name": [
+                {
+                  "text": "975 Berry Ave.",
+                  "type": "text"
+                }
+              ],
+              "Submitted at": 1791397579187,
+              "Payment Details": [
+                {
+                  "text": "Payment Details1",
+                  "type": "text"
+                }
+              ],
+              "Confirm Total Amount": 1250.05,
+              "Payment Details-Amount": [
+                {
+                  "text": "1250.05",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Cost Type": [
+                {
+                  "text": "Subcontractor Costs",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Reason for payment": [
+                {
+                  "text": "Rodman Construction\nChange Order 1013\n- Pick up and Delivery\nCO Contract Amount: $1,250.05\nInvoice Amount: $1,250.05\nInvoice Number: 496\nPercentage: 100%",
+                  "type": "text"
+                }
+              ],
+              "Payment Details-Hard Cost Cost Code": [
+                {
+                  "text": "08-50-0030 | Openings Material - Window - Window Subcontractor",
+                  "type": "text"
+                }
+              ]
+            },
+            "record_id": "recvxodKBK4vLt"
+          },
+          "schema": "costflow.original-form.v1",
+          "source_id": "speed_3",
+          "source_identity": [
+            "speed_lark",
+            "4581791792868103106"
+          ],
+          "unique_request_match": true
+        }
+      },
+      "flow_type": "Speed Lark"
+    }
+  ],
+  "contracts": [
+    {
+      "id": "db8ed76a-45f7-5c4e-9178-01e7f998fa1b",
+      "project_id": "S0047",
+      "vendor_id": "VEN-0779",
+      "contract_amount": 188915,
+      "packet": {
+        "schema": "costflow.source-contract.v1",
+        "source_identity": [
+          "z1wxnr4c1l",
+          "international",
+          "V58pbeYEaahd9HsGjKdu1ifgsCc",
+          "tblFzApsj6DGcpo0",
+          "recvi6WkHLbm6Z"
+        ],
+        "source_contract": {
+          "awarded": true,
+          "change_order": false,
+          "codes": [
+            "06-11-0000"
+          ],
+          "contract_id": "db8ed76a-45f7-5c4e-9178-01e7f998fa1b",
+          "details": [
+            {
+              "amount_minor": 18891500,
+              "code": "06-11-0000",
+              "description": "",
+              "line_id": "5eaf633d-e0cd-5274-a53b-e74344c775a7",
+              "project_id": "S0047",
+              "source_path": "source_single_project_single_code"
+            }
+          ],
+          "details_complete": true,
+          "projects": [
+            "S0047"
+          ],
+          "scope": "Framing",
+          "signed_date": "2026-04-27T07:00:00+00:00",
+          "source_record_id": "recvi6WkHLbm6Z",
+          "source_table": "z1wxnr4c1l|international|V58pbeYEaahd9HsGjKdu1ifgsCc|tblFzApsj6DGcpo0",
+          "supplier_key": "VEN-0779",
+          "total_minor": 18891500
+        },
+        "pending_reasons": []
+      },
+      "award_status": "中标"
+    },
+    {
+      "id": "6fdd93f2-d0b4-527f-bfe5-558096c4d3b9",
+      "project_id": "S0047",
+      "vendor_id": "VEN-0779",
+      "contract_amount": 9110.37,
+      "packet": {
+        "schema": "costflow.source-contract.v1",
+        "source_identity": [
+          "z1wxnr4c1l",
+          "international",
+          "V58pbeYEaahd9HsGjKdu1ifgsCc",
+          "tblFzApsj6DGcpo0",
+          "recvi6Wuq8llz6"
+        ],
+        "source_contract": {
+          "awarded": false,
+          "change_order": false,
+          "codes": [
+            "08-50-0000"
+          ],
+          "contract_id": "6fdd93f2-d0b4-527f-bfe5-558096c4d3b9",
+          "details": [
+            {
+              "amount_minor": 911037,
+              "code": "08-50-0000",
+              "description": "",
+              "line_id": "8949e118-b9d4-56a5-a5e4-bb30fb7f581c",
+              "project_id": "S0047",
+              "source_path": "source_single_project_single_code"
+            }
+          ],
+          "details_complete": true,
+          "projects": [
+            "S0047"
+          ],
+          "scope": "Windows",
+          "signed_date": "",
+          "source_record_id": "recvi6Wuq8llz6",
+          "source_table": "z1wxnr4c1l|international|V58pbeYEaahd9HsGjKdu1ifgsCc|tblFzApsj6DGcpo0",
+          "supplier_key": "VEN-0779",
+          "total_minor": 911037
+        },
+        "pending_reasons": [
+          "contract:not_awarded",
+          "source_mapping_ineligible",
+          "not_awarded"
+        ]
+      },
+      "award_status": ""
+    }
+  ]
+}

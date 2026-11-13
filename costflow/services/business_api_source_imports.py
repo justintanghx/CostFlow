@@ -219,6 +219,8 @@ class BusinessApiSourceImportLifecycle:
 
     def cancel_preview(self) -> dict[str, Any]:
         response = self._worker.cancel_preview()
+        if response.get("status") == "recovery_deferred":
+            return response
         self._finish_capture("cancelled")
         self._clear_pending_identity()
         return response

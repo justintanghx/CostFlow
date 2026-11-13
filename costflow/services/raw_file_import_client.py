@@ -257,6 +257,7 @@ class RawFileImportClient:
             response,
             operation_id=operation_id,
             diagnostics_id=diagnostics_id,
+            allow_contract_recovery=request.import_type == "contract_ledger",
         )
 
     def cancel_active(self) -> None:
@@ -874,6 +875,9 @@ class RawFileImportWorker:
 
     def cancel_preview(self) -> dict[str, Any]:
         preview = self._require_preview()
+        if preview.get("status") == "recovery_confirmation_required":
+            return {"run_id": preview["run_id"], "status": "recovery_deferred",
+                    "persisted_status": "applying"}
         return self._client.cancel(self._request, run_id=str(preview["run_id"]))
 
     def _require_preview(self) -> dict[str, Any]:
@@ -896,12 +900,28 @@ def _decode_response(body: bytes) -> dict[str, Any]:
 
 
 def _validate_preview(
-    value: dict[str, Any], *, operation_id: str, diagnostics_id: str
+    value: dict[str, Any], *, operation_id: str, diagnostics_id: str,
+    allow_contract_recovery: bool = False,
 ) -> dict[str, Any]:
+    recovery = value.get("recovery")
+    valid_recovery = (
+        allow_contract_recovery
+        and value.get("status") == "recovery_confirmation_required"
+        and isinstance(recovery, dict)
+        and recovery == {
+            "kind": "expired_contract_apply",
+            "persisted_status": "applying",
+            "requires_confirmation": True,
+        }
+        and recovery.get("requires_confirmation") is True
+        and isinstance(value.get("report"), dict)
+        and isinstance(value.get("run_id"), str)
+        and isinstance(value.get("preview_token"), str)
+    )
     if (
         not str(value.get("run_id") or "").strip()
         or not str(value.get("preview_token") or "").strip()
-        or value.get("status") != "awaiting_confirmation"
+        or (value.get("status") != "awaiting_confirmation" and not valid_recovery)
     ):
         raise RawImportFailed(
             "secure import did not return a durable confirmation preview",

@@ -122,6 +122,16 @@ def format_lark_source_conflicts(conflicts: list[dict]) -> str:
     return t("import.lark.conflicts").format(count=len(conflicts), numbers=shown or "—")
 
 
+def recovery_deferred_message() -> tuple[str, str]:
+    """Describe dismissing recovery without cancelling the retained operation."""
+    from costflow.services.i18n import current_language
+
+    if current_language() == "en":
+        return ("Import recovery deferred",
+                "Recovery deferred. The original operation is retained. Select the same file to resume it.")
+    return ("导入恢复已暂缓", "已暂缓恢复，原操作仍保留。重新选择同一文件即可继续恢复。")
+
+
 def format_source_import_preview(label: str, preview: dict) -> str:
     """Render aggregate durable-preview facts for the confirm prompt."""
     from costflow.services.i18n import t
@@ -282,6 +292,14 @@ def format_source_import_preview(label: str, preview: dict) -> str:
         lines.append(t("import.preview.blocked"))
     else:
         lines.append(t("import.preview.question"))
+    if preview.get("status") == "recovery_confirmation_required":
+        from costflow.services.i18n import current_language
+        warning = (
+            "The previous confirmation was interrupted. Confirm explicitly to retry the same operation."
+            if current_language() == "en" else
+            "上次确认执行已中断。请明确点击确认，以重试同一操作。"
+        )
+        lines.insert(0, warning + "\n\n")
     return "".join(lines)
 
 
@@ -1112,7 +1130,8 @@ class RefreshMixin(SourceStatusMixin):
             return
         if bool(getattr(worker, "close_cancel_requested", False)):
             return
-        if getattr(self, "_manual_source_import_capture", None) is not None:
+        if (getattr(self, "_manual_source_import_capture", None) is not None
+                and preview.get("status") != "recovery_confirmation_required"):
             # The normal refresh button already requested this collection.
             # Server preview remains mandatory; it is not a second user prompt.
             worker.confirm_preview()
@@ -1222,11 +1241,11 @@ class RefreshMixin(SourceStatusMixin):
         self._close_manual_source_import_progress()
         self._manual_source_import_terminal = True
         self._manual_source_import_result = False
-        QMessageBox.information(
-            self,
-            t("import.cancelled.title"),
-            t("import.cancelled.no_change"),
+        title, message = (
+            recovery_deferred_message() if _response.get("status") == "recovery_deferred"
+            else (t("import.cancelled.title"), t("import.cancelled.no_change"))
         )
+        QMessageBox.information(self, title, message)
         self._quit_manual_source_import_loop()
 
     def _on_manual_source_import_cancelled_signal(self, response: dict) -> None:

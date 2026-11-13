@@ -158,6 +158,27 @@ def _compute_worker_concurrency() -> int:
     return max(1, min(2, int(os.environ.get("BUSINESS_COMPUTE_CONCURRENCY", "2"))))
 
 
+def _split_compensation_ready_sql(alias: str) -> str:
+    """Native consumers also await exact compensations in another operation."""
+    if not alias.isidentifier():
+        raise ValueError("job SQL alias must be an identifier")
+    return f"""({alias}.job_type not in ('rebuild_vendor_resolution','recalculate_supplier_rollups',
+        'recalculate_contract_rollups','recalculate_project_rollups') or not exists (
+      select 1 from business_compute_jobs compensation
+      join business_compute_jobs original
+        on original.job_id=compensation.request_scope->'split_compensation'->>'compensates_job_id'
+      where original.operation_id={alias}.operation_id and original.job_type='rebuild_split_rows'
+        and compensation.job_type='rebuild_split_rows'
+        and jsonb_typeof(compensation.request_scope->'split_compensation')='object'
+        and (compensation.status<>'succeeded' or compensation.cancel_requested_at is not null
+          or not exists(select 1 from business_flow_projection_outputs output
+            where output.output_revision=compensation.output_revision
+              and compensation.output_revision>0
+              and output.source_key=compensation.source_key
+              and output.source_batch_id=compensation.source_batch_id))
+    ))"""
+
+
 def _compute_job_live_owner_sql(alias: str) -> str:
     """A terminal dependency leaves audit work, not a runnable live owner."""
     return f"""(
@@ -1243,6 +1264,7 @@ async def claim_compute_job(
           select global_job.not_before,global_job.created_at,global_job.job_id
           from business_compute_jobs global_job
           where {_compute_job_global_scope_sql("global_job")}
+            and {_split_compensation_ready_sql("global_job")}
             and global_job.job_type<>'publish_runtime_transfer'
             and {_project_publication_inputs_ready_sql("global_job")}
             and global_job.status in ('queued','failed')
@@ -1260,6 +1282,7 @@ async def claim_compute_job(
           select candidate_job.job_id
           from business_compute_jobs candidate_job
           where {terminal_gate}
+            and {_split_compensation_ready_sql("candidate_job")}
             and (candidate_job.job_type not in ('recalculate_project_rollups','recalculate_supplier_rollups')
               or candidate_job.request_scope->'financial_scope_pending' is distinct from 'true'::jsonb)
             and candidate_job.attempts < candidate_job.max_attempts
@@ -1370,6 +1393,7 @@ async def _validated_compute_job_target_order(
                job.job_id is not null as job_exists,
                coalesce(
                  terminal_gate.allowed
+                 and {_split_compensation_ready_sql("job")}
                  and job.attempts < job.max_attempts
                  and job.cancel_requested_at is null
                  and (
@@ -1905,6 +1929,9 @@ async def run_compute_projection_jobs(
                 if not deferred_publication:
                     await lock_running_flow_job(cur, job)
                     await require_authorized(cur, job)
+                from .split_compensation import validate_split_compensation
+
+                await validate_split_compensation(cur, job)
                 handler = active_handlers.get(job_type)
                 if handler is None:
                     raise RuntimeError(f"no persisted-output handler for compute job type {job_type!r}")
@@ -1961,6 +1988,7 @@ async def run_compute_projection_jobs(
                     from .dependency_scopes import validate_projection_scope
 
                     await validate_projection_scope(cur, job["_dependency_guard"])
+                await validate_split_compensation(cur, job, after_output=True)
                 await complete_compute_job(cur, job, result)
                 # Recheck after output/event writes while the original fences
                 # are held. A revocation rolls back both domain data and success.

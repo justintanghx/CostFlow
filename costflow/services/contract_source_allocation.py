@@ -147,6 +147,57 @@ def _work_mentions_scope(work: str, scope: str) -> bool:
     return re.search(pattern, work) is not None
 
 
+SOURCE_CONTRACT_REVIEW_BASES = frozenset({
+    "source_contract_change_order_conflict",
+    "source_contract_amount_conflict",
+    "source_contract_source_item_review",
+})
+
+
+def _source_contract_conflict(work: str, contracts: tuple[SourceContract, ...]) -> str:
+    """Explicit source contradictions veto a match; money never selects a contract.
+
+    A work-scope word inside an invoice is not proof that its change order or
+    separately declared contract belongs to the base agreement. Missing or
+    unparseable totals remain unknown. Compare whole source contracts, not lines.
+    """
+    for line in work.splitlines():
+        for marker in re.finditer(r"\bchange[\s-]+orders?\b", line, re.IGNORECASE):
+            if (re.search(r"\b(?:no|without|excluding|not)\s+(?:any\s+)?$",
+                          line[:marker.start()], re.IGNORECASE)
+                    or re.match(r"[\s:=-]+(?:is\s+)?(?:not\s+included|excluded|none)\b",
+                                line[marker.end():], re.IGNORECASE)):
+                continue
+            if any(contract.change_order is not True for contract in contracts):
+                return "source_contract_change_order_conflict"
+    amounts = re.findall(
+        r"^\s*contract\s+amount\s*:\s*(?:USD\s*)?\$?\s*"
+        r"(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)\s*$",
+        work, re.IGNORECASE | re.MULTILINE,
+    )
+    declared = set()
+    for amount in amounts:
+        try:
+            declared.add(money_minor(amount.replace(",", "")))
+        except ValueError:
+            pass  # Unparseable source totals are unknown, never zero or a match.
+    if declared and any(declared != {contract.total_minor} for contract in contracts):
+        # A one-cent recorded total discrepancy is not contract selection. Allow
+        # it only after identity/code filtering leaves one source agreement and
+        # the original work explicitly names that agreement's scope. Do not use
+        # a percentage tolerance, invoice amount, or a component-sized mismatch.
+        if len(contracts) == 1 and len(declared) == 1:
+            contract = contracts[0]
+            observed = next(iter(declared))
+            if (type(contract.total_minor) is int
+                    and observed > 0 and contract.total_minor > 0
+                    and abs(observed - contract.total_minor) == 1
+                    and _work_mentions_scope(_text(work), contract.scope)):
+                return ""
+        return "source_contract_amount_conflict"
+    return ""
+
+
 def allocate_source_detail(
     detail: FlowDetail, eligible_contracts: tuple[ContractEligibility, ...]
 ) -> tuple[FlowAllocation, ...]:
@@ -219,6 +270,12 @@ def allocate_source_detail(
                     or _work_mentions_scope(work, line.description)]
         if selected:
             candidates, basis = selected, "original_work_description"
+
+    conflict = _source_contract_conflict(detail.work_description, tuple(
+        {contract.contract_id: contract for contract, _line in candidates}.values()))
+    if conflict:
+        return (FlowAllocation(detail.source_item_id, detail.project_id, detail.code,
+                               detail.amount_minor, basis=conflict),)
 
     by_contract = defaultdict(lambda: defaultdict(list))
     for c, line in candidates:
