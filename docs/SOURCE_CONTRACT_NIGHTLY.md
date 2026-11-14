@@ -77,6 +77,10 @@ flows. This candidate does not yet narrow that scan to only changed
 project/vendor combinations. Field-level manual values and explicit clears are
 protected by the existing projection code.
 
+Scheduled jobs carry a restrictive source/run/import binding. The ordinary
+queue drain and unguarded direct-ID consumers leave them unclaimed; the
+dedicated exact-run consumer is required. Human import jobs are unchanged.
+
 The receipt consumer runs only its original job IDs and repeats real current
 backend authorization before claiming, after claiming, under the original
 business fences, and immediately before committing outputs and success events.

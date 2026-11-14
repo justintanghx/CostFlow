@@ -1233,6 +1233,7 @@ async def claim_compute_job(
     lease_seconds: int = 60,
     target_job_id: str = "",
     bypass_terminal_gate: bool = False,
+    allow_scheduled_source: bool = False,
 ) -> dict[str, Any] | None:
     """Claim the next queued job of any type so unsupported work fails visibly."""
     # Claims commit before domain execution. A separate statement is required:
@@ -1252,6 +1253,12 @@ async def claim_compute_job(
         else f"pg_try_advisory_xact_lock_shared({TERMINAL_JOB_RECEIPT_LOCK})"
     )
     target_clause = "and candidate_job.job_id=%s" if clean_target else ""
+    # Only the exact-run consumer supplies its live authorization callback.
+    # A scheduler marker is restrictive; it never grants worker authority.
+    scheduled_clause = ("true" if allow_scheduled_source and clean_target else
+                        "not (candidate_job.request_scope ? 'source_schedule_import')")
+    global_scheduled_clause = ("true" if allow_scheduled_source and clean_target else
+                               "not (global_job.request_scope ? 'source_schedule_import')")
     params: tuple[Any, ...] = (
         *((clean_target,) if clean_target else ()),
         worker_id,
@@ -1264,6 +1271,7 @@ async def claim_compute_job(
           select global_job.not_before,global_job.created_at,global_job.job_id
           from business_compute_jobs global_job
           where {_compute_job_global_scope_sql("global_job")}
+            and {global_scheduled_clause}
             and {_split_compensation_ready_sql("global_job")}
             and global_job.job_type<>'publish_runtime_transfer'
             and {_project_publication_inputs_ready_sql("global_job")}
@@ -1282,6 +1290,7 @@ async def claim_compute_job(
           select candidate_job.job_id
           from business_compute_jobs candidate_job
           where {terminal_gate}
+            and {scheduled_clause}
             and {_split_compensation_ready_sql("candidate_job")}
             and (candidate_job.job_type not in ('recalculate_project_rollups','recalculate_supplier_rollups')
               or candidate_job.request_scope->'financial_scope_pending' is distinct from 'true'::jsonb)
@@ -1799,6 +1808,9 @@ async def run_compute_projection_jobs(
         raise ValueError("compute authorization requires a callable and exact target_job_ids")
 
     async def require_authorized(cur, job):
+        if (job is not None and "source_schedule_import" in (job.get("request_scope") or {})
+                and authorize_job is None):
+            raise PermissionError("scheduled source compute requires current exact-run authorization")
         # This is an additional caller-owned restriction, not a grant. Existing
         # claim, cancellation, dependency and output checks remain mandatory.
         if authorize_job is not None and await authorize_job(cur, job) is not None:
@@ -1847,6 +1859,7 @@ async def run_compute_projection_jobs(
                         lease_seconds=lease_seconds,
                         target_job_id=target_job_id,
                         bypass_terminal_gate=bypass_terminal_gate,
+                        allow_scheduled_source=authorize_job is not None,
                     )
                 else:
                     await _dead_letter_expired_compute_jobs(cur)

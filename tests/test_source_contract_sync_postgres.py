@@ -170,6 +170,18 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(postgres
                                          "revision": 1, "is_deleted": 0}
                 await conn.execute("insert into cloud_contract_ledger(org_id,id,project_id,vendor_id,contract_name,contract_amount,raw_json) "
                                    "values('local','unrelated-kept','other-project','V1','Keep me',777,'{}')")
+            # Original FLOW has already passed its normal source fingerprint job
+            # before the independent contract schedule is allowed to recompute it.
+            from business_api.compute_projection_jobs import run_compute_projection_jobs
+            from business_api.models import ComputeJobStartRequest
+
+            baseline = await repo.queue_compute_job(ComputeJobStartRequest(
+                job_type="fingerprint_source_rows", source_key="ramp",
+                idempotency_key="schedule-original-source-fingerprint"), user=USER,
+                operation_id="original-source-baseline", diagnostics_id="original-source-baseline")
+            async with repo._pool.connection() as conn:
+                done = await run_compute_projection_jobs(conn, target_job_ids=(baseline.job_id,), max_jobs=1)
+                assert done.completed == 1, done.model_dump()
             imported = []
             for amount in (100, 100, 150):
                 data["capture"]["records"][0]["fields"]["final"] = amount
@@ -214,7 +226,11 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(postgres
                     break
                 assert completed["status"] == "pending", completed
                 completed = await adapter.reconcile_pending()
-            assert completed["status"] == "succeeded", completed
+            if completed["status"] != "succeeded":
+                async with repo._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        await cur.execute("select job_type,status,last_error from business_compute_jobs")
+                        pytest.fail(str(await cur.fetchall()))
             job_ids = [job["job_id"] for result in imported for job in result["queued_jobs"]]
             async with repo._pool.connection() as conn:
                 async with conn.cursor() as cur:
@@ -351,6 +367,13 @@ def test_scheduled_compute_revocation_rolls_back_original_outputs(
                 return values
 
             before = await snapshot()
+            # The ordinary production executor and direct-id API calls cannot
+            # race the dedicated consumer, even before revocation.
+            for kwargs in ({}, {"target_job_id": target}, {"target_job_ids": (target,)}):
+                async with repo._pool.connection() as conn:
+                    ordinary = await engine.run_compute_projection_jobs(conn, max_jobs=1, **kwargs)
+                    assert ordinary.attempted == 0, ordinary.model_dump()
+            assert await snapshot() == before
             revoked = []
 
             def revoke(job):
@@ -392,6 +415,10 @@ def test_scheduled_compute_revocation_rolls_back_original_outputs(
                 result = await adapter.reconcile_pending()
                 assert result["status"] == "pending", result
             assert revoked == [revoked_at]
+            for kwargs in ({}, {"target_job_id": target}, {"target_job_ids": (target,)}):
+                async with repo._pool.connection() as conn:
+                    ordinary = await engine.run_compute_projection_jobs(conn, max_jobs=1, **kwargs)
+                    assert ordinary.attempted == 0, ordinary.model_dump()
             assert await snapshot() == before
             saved = await store.load(original["run_id"], org_id="local", user_id=USER.user_id)
             assert saved["status"] == "succeeded" and saved["result"] == original["result"]

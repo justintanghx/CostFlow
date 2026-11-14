@@ -842,6 +842,14 @@ async def apply_business_file_import(
                 from .source_contract_rebuild import queue_source_contract_projection_jobs
                 queue_jobs = queue_source_contract_projection_jobs
                 queue_scope = {"historical_reset_rebuild_id": parsed.source_metadata.get("historical_reset_rebuild_id")}
+                if scheduled_contract_import is not None:
+                    # A restriction, not an authorization grant: ordinary queue consumers
+                    # must leave these jobs to the same-run current-actor consumer.
+                    queue_scope["source_schedule_import"] = {
+                        "source_id": "sfh_contracts",
+                        "run_id": scheduled_contract_import.claim.run_id,
+                        "import_run_id": scheduled_contract_import.run_id,
+                    }
             queued_jobs = (
                 await queue_jobs(
                     cur,

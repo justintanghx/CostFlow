@@ -482,6 +482,12 @@ class OriginalMasterImportAdapter:
         impact = self._impact(result.get("entity_type"))
         ids = self._job_ids(result, impact.compute_jobs)
         await authorize(job_types=impact.compute_jobs)
+        scheduled_marker = None
+        if self.source_id == "sfh_contracts":
+            from .secure_file_imports import _request_from_durable
+            request = _request_from_durable(row)
+            scheduled_marker = {"source_id": self.source_id,
+                "run_id": request.scheduled_authorization["run_id"], "import_run_id": str(row["run_id"])}
 
         async def authorize_job(cur, job):
             if job is not None and (str(job.get("job_id")) not in ids
@@ -489,6 +495,9 @@ class OriginalMasterImportAdapter:
                     or job.get("audit_id") != result.get("audit_id")
                     or job.get("operation_id") != result.get("operation_id")
                     or job.get("diagnostics_id") != result.get("diagnostics_id")):
+                raise SourceQualificationError("api_original_file_job_owner_changed")
+            if (scheduled_marker is not None and job is not None
+                    and (job.get("request_scope") or {}).get("source_schedule_import") != scheduled_marker):
                 raise SourceQualificationError("api_original_file_job_owner_changed")
             await authorize(cursor=cur,job_types=(job["job_type"],) if job is not None else impact.compute_jobs)
 
