@@ -1804,6 +1804,9 @@ def _worker_resolution_coverage(**overrides: int) -> dict[str, int]:
 
 def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> None:
     from business_api.postgres_read_models import PostgresReadModelProvider
+    from business_api.project_grouping import project_directory_sql
+
+    directory_source = "from " + " ".join(project_directory_sql().casefold().split()) + " p"
 
     observed_queries: list[str] = []
     observed_calls: list[tuple[str, tuple]] = []
@@ -1838,9 +1841,16 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
                 }
             ]
         if (
-            "from cloud_project_master p" in lowered
+            directory_source in lowered
             and "left join cloud_project_profile" in lowered
         ):
+            assert params == ("local",)
+            assert "where p.org_id = %s and coalesce(p.is_deleted, 0) = 0" in lowered
+            assert "pp.org_id = p.org_id" in lowered and "coalesce(pp.is_deleted, 0) = 0" in lowered
+            assert "'raw:' || btrim(leaf.project_name)" in lowered
+            assert "source.org_id=leaf.org_id" in lowered and "coalesce(source.is_deleted,0)=0" in lowered
+            assert "coalesce(leaf.recognized_project_state,'')<>'ignored'" in lowered
+            assert "sum(" not in lowered
             return [
                 {
                     "project_id": "project-1",
@@ -1918,6 +1928,7 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
     )
 
     project_info = provider.project_info()
+    summary_start = len(observed_queries)
     cost_summary = provider.cost_summary(user=user, project_ids=("project-1",))
 
     assert project_info["rows"][0]["values"]["project_name"] == "Alpha"
@@ -1933,7 +1944,8 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
     assert cost_summary["rows"][0]["profile_revision"] == 4
     assert cost_summary["rows"][0]["values"]["summary_paid_amount"] == 120.0
     assert cost_summary["rows"][0]["values"]["summary_budget_amount"] == 1000.0
-    assert not any("from business_flow_projection_leaf_rows" in query for query in observed_queries)
+    # Project Info discovers raw-name groups; summary amounts still use only sealed facts.
+    assert not any("from business_flow_projection_leaf_rows" in query for query in observed_queries[summary_start:])
     assert not any("from split_rows" in query for query in observed_queries)
     assert any("business_project_financial_snapshot_read" in query for query in observed_queries)
     assert not any("from cloud_cost_snapshots" in query for query in observed_queries)
@@ -2054,17 +2066,25 @@ def test_postgres_cost_summary_reads_one_complete_immutable_projection(profile_t
 
 def test_postgres_read_model_provider_fails_closed_for_required_snapshot_tables() -> None:
     from business_api.postgres_read_models import PostgresReadModelProvider
+    from business_api.project_grouping import project_directory_sql
+
+    directory_source = "from " + " ".join(project_directory_sql().casefold().split()) + " p"
+    missing_queries = []
 
     class UndefinedTable(Exception):
         sqlstate = "42P01"
 
     def runner(query: str, params: tuple) -> list[dict]:
-        del params
         lowered = " ".join(query.casefold().split())
         if (
-            "from cloud_project_master p" in lowered
+            directory_source in lowered
             and "left join cloud_project_profile" in lowered
         ):
+            assert params == ("local",)
+            assert "where p.org_id = %s and coalesce(p.is_deleted, 0) = 0" in lowered
+            assert "pp.org_id = p.org_id" in lowered and "coalesce(pp.is_deleted, 0) = 0" in lowered
+            assert "'raw:' || btrim(leaf.project_name)" in lowered
+            assert "source.org_id=leaf.org_id" in lowered and "coalesce(source.is_deleted,0)=0" in lowered
             return [
                 {
                     "project_id": "project-1",
@@ -2084,10 +2104,12 @@ def test_postgres_read_model_provider_fails_closed_for_required_snapshot_tables(
                 "business_flow_projection_leaf_rows",
                 "cloud_project_budget_versions",
                 "business_project_rollup_rows",
+                "business_project_financial_snapshot_read",
                 "data_source_meta",
                 "cloud_off_process_cost",
             )
         ):
+            missing_queries.append(lowered)
             raise UndefinedTable()
         if "from business_revisions" in lowered:
             return []
@@ -2102,12 +2124,15 @@ def test_postgres_read_model_provider_fails_closed_for_required_snapshot_tables(
     )
 
     project_info = provider.project_info()
-    with pytest.raises(ReadModelUnavailable, match="snapshot is unavailable"):
+    with pytest.raises(ReadModelUnavailable, match="^project financial snapshot schema is unavailable$") as missing:
         provider.cost_summary(user=user)
+    assert isinstance(missing.value.__cause__, UndefinedTable)
     with pytest.raises(ReadModelUnavailable, match="off-process snapshot is unavailable"):
         provider.off_process_costs()
 
     assert project_info["custom_columns"] == []
+    assert any("business_project_financial_snapshot_read" in query for query in missing_queries)
+    assert any("cloud_off_process_cost" in query for query in missing_queries)
 
 
 def test_postgres_project_info_does_not_display_internal_id_as_number():
