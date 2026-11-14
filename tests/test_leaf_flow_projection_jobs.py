@@ -2127,7 +2127,7 @@ def test_worker_source_payload_applies_only_permitted_business_overrides() -> No
     assert "source.raw_json as raw_json" not in sql
     assert "as original_form" not in sql
     assert "jsonb_object_agg(input.key,input.value)" in sql
-    assert "where input.value is not null) as raw_json" in sql
+    assert "where input.value is not null)::text as raw_json" in sql
     assert set(re.findall(r"::jsonb->'([^']+)'", sql)) == {
         "_original_form", "__payment_capture_new_only", "__payment_capture_file"}
     assert "jsonb_strip_nulls" not in sql
@@ -2140,6 +2140,7 @@ def test_worker_source_payload_applies_only_permitted_business_overrides() -> No
 
 
 @pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark"])
+@pytest.mark.parametrize("raw_as_text", [False, True])
 @pytest.mark.parametrize("raw_json,pending", [
     ({}, False),
     ({"_original_form": None}, True),
@@ -2148,9 +2149,10 @@ def test_worker_source_payload_applies_only_permitted_business_overrides() -> No
     ({"_original_form": "invalid"}, True),
     ({"_original_form": False}, True),
 ])
-def test_compact_source_input_keeps_absent_and_invalid_form_paths_distinct(source_key, raw_json, pending):
-    # These are the actual decoded shapes of the compact SQL envelope: JSON null
-    # remains a present key, while an absent packet produces an empty object.
+def test_compact_source_input_keeps_absent_and_invalid_form_paths_distinct(source_key, raw_json, pending, raw_as_text):
+    # Both decoded inputs and the SQL text envelope preserve JSON null as a
+    # present key, while an absent packet produces an empty object.
+    raw_json = json.dumps(raw_json) if raw_as_text else raw_json
     source = {**_source_row(), "source_key": source_key,
               "source_record_id": "stable", "raw_json": raw_json}
     cursor = _Cursor(sources=[source], projects=_project_rows(), cost_codes=_cost_code_rows())
@@ -2170,15 +2172,18 @@ def test_compact_source_input_keeps_absent_and_invalid_form_paths_distinct(sourc
         assert sorted(row["split_amount"] for row in leaves) == [40, 60]
     sql = next(sql for sql, _params in cursor.calls if "from source_transactions" in sql.lower())
     assert "as original_form" not in sql
-    assert "where input.value is not null) as raw_json" in sql
+    assert "where input.value is not null)::text as raw_json" in sql
     assert "jsonb_strip_nulls" not in sql
     assert source["raw_json"] == raw_json
 
 
 @pytest.mark.parametrize("marker", [True, False, None])
-def test_compact_payment_capture_marker_without_form_stays_pending(marker):
+@pytest.mark.parametrize("raw_as_text", [False, True])
+def test_compact_payment_capture_marker_without_form_stays_pending(marker, raw_as_text):
     source = {**_source_row(), "source_key": "payment_lark", "source_record_id": "stable",
               "raw_json": {"__payment_capture_new_only": marker, "__payment_capture_file": {}}}
+    if raw_as_text:
+        source["raw_json"] = json.dumps(source["raw_json"])
     cursor = _Cursor(sources=[source], projects=_project_rows(), cost_codes=_cost_code_rows())
     asyncio.run(rebuild_flow_projection(cursor, {
         "job_id": "pending-capture", "job_type": "rebuild_split_rows", "source_key": "payment_lark"}))
@@ -2189,13 +2194,16 @@ def test_compact_payment_capture_marker_without_form_stays_pending(marker):
 
 
 @pytest.mark.parametrize("capture_file", [False, True])
-def test_compact_payment_form_preserves_valid_binding_and_capture_repreview_guard(capture_file):
+@pytest.mark.parametrize("raw_as_text", [False, True])
+def test_compact_payment_form_preserves_valid_binding_and_capture_repreview_guard(capture_file, raw_as_text):
     from tests.test_source_flow_evidence import payment_source
 
     source = payment_source()
     source["raw_json"].pop("legacy_original")
     if capture_file:
         source["raw_json"].update(__payment_capture_new_only=True, __payment_capture_file={})
+    if raw_as_text:
+        source["raw_json"] = json.dumps(source["raw_json"])
     cursor = _Cursor(sources=[source], projects=[{
         "project_id": "P1", "project_name": "975 Berry Ave", "project_number": "P1"}],
         cost_codes=[{"code": "06-11-0030", "description": "Framing", "level": 3}],
@@ -2212,6 +2220,70 @@ def test_compact_payment_form_preserves_valid_binding_and_capture_repreview_guar
         assert persisted[0]["recognized_project_id"] == "P1"
         assert persisted[0]["recognized_cost_code"] == "06-11-0030"
         assert persisted[0]["split_basis"] != "source_flow_pending"
+
+
+@pytest.mark.parametrize("kind", ["speed", "payment"])
+def test_compact_source_text_and_decoded_evidence_project_identical_rows(kind):
+    from tests.test_original_form_input_status import speed_source
+    from tests.test_source_flow_evidence import payment_source
+
+    source = (speed_source if kind == "speed" else payment_source)()
+    source["raw_json"].pop("legacy_original", None)
+    if kind == "speed":
+        packet = source["raw_json"]["_original_form"]
+        packet["source_id"] = "speed_3"
+        packet["record"]["fields"] = {"Request No.": "R1", "Confirm Total Amount": 100,
+            "Currency": ["USD"], "Payment Details": "Payment Details1", "Payment Details-Amount": "100",
+            "Project Name": "975 Berry Ave", "Vendor Name": "Contract Supplier",
+            "Payment Details-Hard Cost Cost Code": "06-11-0030", "Payment Details-Reason for payment": "Framing"}
+    outputs = []
+    for raw_json in (source["raw_json"], json.dumps(source["raw_json"], ensure_ascii=False)):
+        cursor = _Cursor(sources=[{**source, "raw_json": raw_json}], projects=[{
+            "project_id": "P1", "project_name": "975 Berry Ave", "project_number": "P1"}],
+            cost_codes=[{"code": "06-11-0030", "description": "Framing", "level": 3}],
+            vendors=[{"vendor_id": "V1", "vendor_name": "Contract Supplier"}])
+        asyncio.run(rebuild_flow_projection(cursor, {
+            "job_id": "source-text", "job_type": "rebuild_split_rows", "source_key": source["source_key"]}))
+        outputs.append(_inserted_rows(cursor, "business_flow_projection_leaf_rows"))
+    assert outputs[0] and outputs[0] == outputs[1]
+    leaves = [row for row in outputs[0] if row["is_leaf"]]
+    assert sum(row["split_amount"] for row in leaves) == 100
+    assert all(row["recognized_project_id"] == "P1" and row["recognized_cost_code"] == "06-11-0030"
+               and row["split_basis"] != "source_flow_pending" for row in leaves)
+
+
+@pytest.mark.parametrize("raw_as_text", [False, True])
+def test_source_and_record_original_snapshots_isolate_evidence_and_overrides(raw_as_text):
+    raw_json = {"_original_form": {"record": {"fields": {"observed": ["original", None]}}}}
+    original_text = json.dumps(raw_json)
+    source = {**_source_row(), "raw_json": original_text if raw_as_text else raw_json}
+    original_amount = source["amount"]
+    cursor = _Cursor(sources=[source], projects=[], cost_codes=[], overrides=[{
+        "record_id": record_id_for_key(source["record_key"]), "column": "amount",
+        "value": "0", "is_user_modified": 1}])
+    projected = asyncio.run(_source_rows(cursor, source_key=source["source_key"]))[0]
+    record = _record_from_source(projected)
+    assert projected["amount"] == "0"
+    assert record.derived["source_amount_manual_value"] == "0"
+    assert projected["_original_source"]["amount"] == original_amount
+    assert record.derived["original_source"]["amount"] == original_amount
+
+    # Mutating either working copy must not rewrite its original evidence.
+    changed = json.loads(projected["raw_json"]) if raw_as_text else projected["raw_json"]
+    changed["_original_form"]["record"]["fields"]["observed"][0] = "working change"
+    if raw_as_text:
+        projected["raw_json"] = json.dumps(changed)
+    expected = original_text if raw_as_text else json.loads(original_text)
+    assert projected["_original_source"]["raw_json"] == expected
+    assert record.derived["original_source"]["raw_json"] == expected
+    record_original = record.derived["original_source"]
+    changed = json.loads(record_original["raw_json"]) if raw_as_text else record_original["raw_json"]
+    changed["_original_form"]["record"]["fields"]["observed"][0] = "record change"
+    if raw_as_text:
+        record_original["raw_json"] = json.dumps(changed)
+    record_original["amount"] = "record amount change"
+    assert projected["_original_source"]["raw_json"] == expected
+    assert projected["_original_source"]["amount"] == original_amount
 
 
 def test_scoped_source_overrides_keep_exact_record_id_filtering() -> None:

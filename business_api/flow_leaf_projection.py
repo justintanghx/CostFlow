@@ -1538,6 +1538,8 @@ async def _source_rows(
     # Preserve absent versus JSON-null evidence without copying the full raw row.
     # SQL NULL means a missing key; JSON null and restrictive capture-file inputs
     # must still reach the original-form binder rather than legacy recognition.
+    # Keep the envelope as immutable text until each source is consumed, rather
+    # than decoding and deep-copying every nested evidence packet for the batch.
     select_sql = """select source.source_key,source.record_key,source.source_batch_id,
           source.source_row,source.revision,
           flow_type,request_no,status,desc_project,has_attachment,url,
@@ -1551,7 +1553,7 @@ async def _source_rows(
              ('__payment_capture_new_only',coalesce(nullif(source.raw_json::text,''),'{}')::jsonb->'__payment_capture_new_only'),
              ('__payment_capture_file',coalesce(nullif(source.raw_json::text,''),'{}')::jsonb->'__payment_capture_file')
            ) as input(key,value)
-           where input.value is not null) as raw_json
+           where input.value is not null)::text as raw_json
         from source_transactions source"""
     if source_records is not None:
         if not source_records:

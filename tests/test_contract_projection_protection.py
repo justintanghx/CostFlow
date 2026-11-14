@@ -1,4 +1,5 @@
 import asyncio
+import json
 from dataclasses import replace
 
 import pytest
@@ -41,7 +42,8 @@ def test_note_edit_does_not_lock_code_or_money(monkeypatch):
 
 
 @pytest.mark.parametrize("vendor_id", ["chosen-vendor", ""])
-def test_server_preserves_manual_supplier_and_clear_before_source_split(vendor_id):
+@pytest.mark.parametrize("raw_as_text", [False, True])
+def test_server_preserves_manual_supplier_and_clear_before_source_split(vendor_id, raw_as_text):
     from business_api.flow_leaf_projection import (
         _apply_source_overrides,
         _record_from_source,
@@ -50,6 +52,8 @@ def test_server_preserves_manual_supplier_and_clear_before_source_split(vendor_i
     from costflow.schema import record_id_for_key
     source = {"source_key": "payment_lark", "record_key": "payment:manual-vendor",
               "payee": "Original payee", "amount": "100", "raw_json": {}}
+    if raw_as_text:
+        source["raw_json"] = json.dumps(source["raw_json"])
     source["_original_source"] = dict(source)
     record_id = record_id_for_key(source["record_key"])
 
@@ -73,14 +77,18 @@ def test_server_preserves_manual_supplier_and_clear_before_source_split(vendor_i
     assert record.derived["recognized_vendor_state"] == "user"
     assert record.derived["recognized_vendor_id"] == vendor_id
     assert record.derived["original_source"]["payee"] == "Original payee"
+    assert record.derived["original_source"]["raw_json"] == source["raw_json"]
     assert record.raw["amount"] == "100"
 
 
 @pytest.mark.parametrize("amount", ["700", "0", ""])
-def test_server_passes_explicit_manual_source_amount_without_rewriting_evidence(amount):
+@pytest.mark.parametrize("raw_as_text", [False, True])
+def test_server_passes_explicit_manual_source_amount_without_rewriting_evidence(amount, raw_as_text):
     from business_api.flow_leaf_projection import _apply_source_overrides, _record_from_source
     from costflow.schema import record_id_for_key
     source = {"source_key": "speed_lark", "record_key": "speed:manual-amount", "amount": "2316.8232024", "raw_json": {}}
+    if raw_as_text:
+        source["raw_json"] = json.dumps(source["raw_json"])
     source["_original_source"] = dict(source)
 
     class Cursor:
@@ -95,6 +103,7 @@ def test_server_passes_explicit_manual_source_amount_without_rewriting_evidence(
     assert record.derived["source_amount_is_manual"] is True
     assert record.derived["source_amount_manual_value"] == amount
     assert record.derived["original_source"]["amount"] == "2316.8232024"
+    assert record.derived["original_source"]["raw_json"] == source["raw_json"]
 
 
 @pytest.mark.parametrize('packed',[False,True])
