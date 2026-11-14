@@ -274,6 +274,7 @@ EXPECTED_BUSINESS_COLS = {
         "summary_json",
     ],
     "split_rows": [
+        "contract_allocation",
         "cost_code",
         "is_deleted",
         "level",
@@ -329,6 +330,20 @@ def test_business_cols_includes_is_deleted(tmp_path):
         if "is_deleted" in cols:
             assert "is_deleted" in mirror_write.business_cols(db, m.table, m.key_cols), m.table
     db.close()
+
+
+def test_contract_allocation_changes_split_business_hash(tmp_path):
+    """Contract ownership is business content, even when the amount is unchanged."""
+    db = open_db(str(tmp_path / "t.db"))
+    try:
+        columns = mirror_write.business_cols(db, "split_rows", ("row_id",))
+        assert "contract_allocation" in columns
+        before = dict.fromkeys(columns)
+        before.update(split_amount=100, contract_allocation='{"contract_id":"c1"}')
+        after = {**before, "contract_allocation": '{"contract_id":"c2"}'}
+        assert mirror_write.row_hash(before) != mirror_write.row_hash(after)
+    finally:
+        db.close()
 
 
 # ---- ② row_hash 性质 ----------------------------------------------------------

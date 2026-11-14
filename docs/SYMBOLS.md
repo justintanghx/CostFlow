@@ -590,9 +590,9 @@ _界面词条表(大改造III req#4, E 批) —— ``key → {"zh", "en"}``。._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `all_strings` | 5777 |  |
-| function | `_explicit_grid_strings `(private)`` | 5807 | Materialize stable keys for all fourteen-view grid headers. |
-| function | `install` | 5823 | Register the explicit key registry in the global translator. |
+| function | `all_strings` | 5779 |  |
+| function | `_explicit_grid_strings `(private)`` | 5809 | Materialize stable keys for all fourteen-view grid headers. |
+| function | `install` | 5825 | Register the explicit key registry in the global translator. |
 
 ### `costflow/loader.py`
 

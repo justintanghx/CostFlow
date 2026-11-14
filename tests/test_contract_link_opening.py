@@ -3,6 +3,8 @@ from __future__ import annotations
 import inspect
 from types import SimpleNamespace
 
+import pytest
+
 from costflow.app.controllers.grid_interaction import GridInteractionMixin
 from costflow.views.grid import GridRow
 
@@ -171,6 +173,31 @@ def test_contract_link_cloud_entry_uses_authoritative_row_metadata_without_local
         "preview_url",
     )
     assert opened == ["https://example.test/cloud-b"]
+
+
+@pytest.mark.parametrize(
+    ("language", "source_label", "preview_label"),
+    [
+        ("zh", "查看源记录 / View source record",
+         "预览文件 / 查看源记录 (Preview file / View source record)"),
+        ("en", "View source record", "Preview file / View source record"),
+    ],
+)
+def test_source_link_menu_labels_follow_language(language, source_label, preview_label, qapp):
+    from costflow.services.i18n import current_language, set_language
+
+    previous = current_language()
+    try:
+        set_language(language)
+        window = _Window()
+        window._v2_cloud_authority_active = lambda: True
+        sections = window._v2_build_grid_context_extra_sections(
+            "cc-1", "subject_contract_names", grid=_Grid())
+        labels = {entry[3]: entry[0] for section in sections for entry in section.actions}
+        assert labels["contract.open_source_record"] == source_label
+        assert labels["contract.open_preview_link"] == preview_label
+    finally:
+        set_language(previous)
 
 
 def test_default_source_entry_repeat_and_cancel(monkeypatch, qapp):

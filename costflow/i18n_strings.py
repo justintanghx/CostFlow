@@ -3903,6 +3903,8 @@ EXPLICIT_UI_CHROME: dict[str, dict[str, str]] = {
     "ui.chrome.open_parent_full_row": {"zh": "打开上级完整行", "en": "Open Parent Full Row"},
     "ui.chrome.open_preview_link": {"zh": "打开预览链接", "en": "Open Preview Link"},
     "ui.chrome.open_project_in_separate_window": {"zh": "在独立窗口打开该项目", "en": "Open Project in Separate Window"},
+    "ui.chrome.open_source_record": {"zh": "查看源记录 / View source record", "en": "View source record"},
+    "ui.chrome.preview_file_or_source_record": {"zh": "预览文件 / 查看源记录 (Preview file / View source record)", "en": "Preview file / View source record"},
     "ui.chrome.password": {"zh": "密码:", "en": "Password:"},
     "ui.chrome.paste_ctrl_v": {"zh": "粘贴 (Ctrl+V)", "en": "Paste (Ctrl+V)"},
     "ui.chrome.payments_no_payment_data_is_available_in_the_current_scope_select_projects_that_contain_payment_data": {"zh": "付款视角：当前没有付款数据（请先筛选含数据的项目）。", "en": "Payments: no payment data is available in the current scope. Select projects that contain payment data."},

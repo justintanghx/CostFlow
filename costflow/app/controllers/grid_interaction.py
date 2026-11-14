@@ -464,13 +464,13 @@ class GridInteractionMixin:
         contract_link_section = GridContextMenuSection(
             actions=[
                 (
-                    "查看源记录 / View source record",
+                    _ui_t("ui.chrome.open_source_record"),
                     lambda: self._v2_open_contract_links(grid, row_id, col_key, "source_record_url"),
                     True,
                     "contract.open_source_record",
                 ),
                 (
-                    "预览文件 / 查看源记录 (Preview file / View source record)",
+                    _ui_t("ui.chrome.preview_file_or_source_record"),
                     lambda: self._v2_open_contract_links(
                         grid, row_id, col_key, "preview_url"
                     ),
