@@ -89,25 +89,35 @@ def test_rodman_original_source_http_postgres_partial_rounding(postgres_dsn):
                             await conn.commit()
                 # Exercise the ordinary public project_ids-only entry only after
                 # the earlier native global queue has finished. Publish its own
-                # supplier and financial successors, not the previous snapshot.
+                # vendor prerequisite and supplier/financial successors in one
+                # operation, not the previous snapshot or another operation's jobs.
                 async with repo._pool.connection() as conn:
                     async with conn.cursor() as cur:
-                        await cur.execute("select output_revision from business_project_rollup_outputs "
-                            "where job_id=%s", (jobs["recalculate_project_rollups"],))
-                        native_publication_revision = (await cur.fetchone())["output_revision"]
+                        await cur.execute("select p.output_revision,v.values from business_project_rollup_outputs o "
+                            "join business_project_financial_publications p using(output_revision) "
+                            "join business_project_financial_versions v using(org_id,project_id,financial_revision) "
+                            "where o.job_id=%s and p.project_id='S0047'", (jobs["recalculate_project_rollups"],))
+                        native_publication = await cur.fetchone()
+                        native_publication_revision = native_publication["output_revision"]
+                        native_values = native_publication["values"]
+                        assert Decimal(str(native_values["summary_paid_amount"])) == Decimal("200679.35")
+                        assert Decimal(str(native_values["summary_incurred_cost"])) == Decimal("200679.35")
+                        assert Decimal(str(native_values["summary_dynamic_cost"])) == Decimal("200679.35")
                         await cur.execute("update business_flow_projection_leaf_rows set "
                             "recognized_cost_code='08-50-0030',recognized_cost_code_state='confirmed' "
                             "where is_leaf and coalesce(contract_allocation->>'contract_id','')<>''")
                     await conn.commit()
-                for kind in ("recalculate_contract_rollups", "recalculate_supplier_rollups", "recalculate_project_rollups"):
-                    public_job = await client.post("/jobs", json={"job_type": kind,
+                public_operation = "rodman-public-reprojection"
+                for kind in ("rebuild_vendor_resolution", "recalculate_contract_rollups", "recalculate_supplier_rollups", "recalculate_project_rollups"):
+                    public_job = await client.post("/jobs", headers={"X-CostFlow-Operation-Id": public_operation}, json={"job_type": kind,
                         "project_ids": ["S0047"], "idempotency_key": f"rodman-public-{kind}"})
                     assert public_job.status_code == 200, public_job.text
+                    assert public_job.json()["operation_id"] == public_operation
                     await _split_http_run(client, public_job.json()["job_id"])
                 public_publication_job_id = public_job.json()["job_id"]
             after = await _split_compensation_state(repo)
             _split_compensation_preserved(before, after, original_jobs=False)
-            assert len(after["business_compute_jobs"]) == 9
+            assert len(after["business_compute_jobs"]) == 10
             assert all(j["status"] == "succeeded" and j["attempts"] == 1 for j in after["business_compute_jobs"])
             leaves = [r for r in after["business_flow_projection_leaf_rows"] if r["is_leaf"]]
             assert len(leaves) == 10
