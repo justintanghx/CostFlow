@@ -22,6 +22,7 @@ from .dependency_scopes import (
     projection_write_projects,
     validate_projection_scope,
 )
+from .project_grouping import project_directory_sql, project_group_sql
 from .read_models import ReadModelUnavailable
 
 _SCOPE_RULES = "costflow.project-publication-inputs.v1"
@@ -91,7 +92,7 @@ async def _snapshot_scope(cur, job, *, org_id, selected, write, global_write, ca
                 raise ReadModelUnavailable("edit publication scope differs from its financial mutation")
             scope = mutation_scope.with_read_dependencies(scope)
         return scope
-    await cur.execute("select project_id from cloud_project_master where org_id=%s "
+    await cur.execute(f"select project_id from {project_directory_sql()} project where org_id=%s "
                       "and coalesce(is_deleted,0)=0 order by project_id", (org_id,))
     projects = tuple(row["project_id"] for row in await cur.fetchall())
     scopes = _batch_scopes(await _scope_inputs(cur, org_id), org_id, projects, expand_projects=True)
@@ -169,13 +170,13 @@ async def lock_project_publication_snapshot(cur, job, snapshot):
     if snapshot.write and not snapshot.scope.global_write:
         job["project_ids"] = list(snapshot.financial_project_ids)
     return guard
-_GLOBAL_FINANCIAL_REPAIR_SQL = """with latest as materialized (
+_GLOBAL_FINANCIAL_REPAIR_SQL = f"""with latest as materialized (
     select output_revision from business_project_rollup_outputs order by output_revision desc limit 1
   ), current_global as (
     select coalesce((select revision from business_dependency_revisions
       where org_id=%s and scope_key='global'),0)::text as revision
   ) select not exists(select 1 from latest) or exists(
-    select 1 from cloud_project_master project cross join current_global
+    select 1 from {project_directory_sql()} project cross join current_global
     left join latest on true left join business_project_financial_snapshot_read snapshot
       on snapshot.org_id=project.org_id and snapshot.project_id=project.project_id
       and snapshot.output_revision=latest.output_revision
@@ -222,13 +223,13 @@ async def _scope_inputs(cur, org_id, *, projects=None):
     if projects is not None:
         # Read every owner of the selected projects' records, but not those
         # owners' other records. Ledger closure below still sees all candidates.
-        selected_sql = """selected_records as materialized (
-            select source_key,record_key from business_flow_projection_leaf_rows
-              where org_id=%s and recognized_project_id=any(%s::text[])
+        selected_sql = f"""selected_records as materialized (
+            select source_key,record_key from business_flow_projection_leaf_rows leaf
+              where org_id=%s and {project_group_sql()}=any(%s::text[])
             union select source.source_key,split.record_key
               from split_rows split join source_transactions source
                 on source.org_id=split.org_id and source.record_key=split.record_key
-              where split.org_id=%s and split.recognized_project_id=any(%s::text[])
+              where split.org_id=%s and {project_group_sql("split")}=any(%s::text[])
           ), """
         params.extend((org_id, list(projects), org_id, list(projects)))
         leaf_join = """ join selected_records selected
@@ -236,10 +237,10 @@ async def _scope_inputs(cur, org_id, *, projects=None):
         split_join = """ join selected_records selected
             on selected.source_key=source.source_key and selected.record_key=split.record_key """
     params.extend((org_id, org_id, org_id))
-    await cur.execute("with " + selected_sql + """membership as materialized (
-        select source_key,record_key,recognized_project_id project_id
-        from business_flow_projection_leaf_rows """ + leaf_join + """ where org_id=%s
-        union select source.source_key,split.record_key,split.recognized_project_id
+    await cur.execute("with " + selected_sql + f"""membership as materialized (
+        select source_key,record_key,{project_group_sql()} project_id
+        from business_flow_projection_leaf_rows leaf """ + leaf_join + f""" where org_id=%s
+        union select source.source_key,split.record_key,{project_group_sql("split")}
           from split_rows split join source_transactions source
             on source.org_id=split.org_id and source.record_key=split.record_key
           """ + split_join + """ where split.org_id=%s

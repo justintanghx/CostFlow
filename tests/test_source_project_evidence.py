@@ -91,10 +91,16 @@ def test_missing_project_single_item_reason_can_identify_unique_address():
     ("", "123 Maple Ave and 999 Unknown St"),
     ("", "Invoice 123 for work"),
     ("Labor", "1 day at 123 Maple Ave"),
-    ("Unknown Explicit Project", "123 Maple Ave"),
 ])
 def test_description_fallback_rejects_conflicts_and_explicit_project_failures(project, work):
     assert not adapt(project, work=work).ready
+
+
+def test_unknown_explicit_project_keeps_original_name_not_description_project():
+    result = adapt("Unknown Explicit Project", work="123 Maple Ave")
+    assert result.ready, result.reasons
+    assert result.details[0].project_id == "raw:Unknown Explicit Project"
+    assert "item:0:project_original_name" in result.diagnostics
 
 
 def test_amount_or_description_position_conflicts_remain_pending():
@@ -110,7 +116,9 @@ def test_compact_address_uses_unique_exact_core_not_fuzzy_guess():
     assert adapt(original).details[0].project_id == "A"
     duplicate = resolver([make_project("DUPLICATE", "123 Maple Avenue, Other City")])
     assert duplicate.resolve_token(original).state == "ambiguous"
-    assert not adapt(original, projects=duplicate).ready
+    unrecognized = adapt(original, projects=duplicate)
+    assert unrecognized.ready, unrecognized.reasons
+    assert unrecognized.details[0].project_id == "raw:" + original
     assert not projects.resolve_token("123Mople Ave").project_id
 
 

@@ -9,6 +9,7 @@ from typing import Any
 
 from .flow_leaf_projection import stage_cost_code_projection_candidates
 from .job_control import checkpoint_job
+from .project_grouping import project_group_sql
 
 COST_CODE_SCAN_JOB_TYPE = "scan_cost_code_projection_changes"
 COST_CODE_RULES_VERSION = "split-engine-v1"
@@ -290,15 +291,15 @@ async def _changed_records(cur: Any) -> list[dict[str, Any]]:
             and source.revision=frozen.revision
         ), candidate as (
           select source_key,record_key,{signature} as signature,
-            array_agg(distinct recognized_project_id)
-              filter(where recognized_project_id != '') as project_ids
-          from costflow_cost_code_projection_candidates
+            array_agg(distinct {project_group_sql("candidate_leaf")})
+              filter(where {project_group_sql("candidate_leaf")} is not null) as project_ids
+          from costflow_cost_code_projection_candidates candidate_leaf
           join safe_scope using(source_key,record_key)
           group by source_key,record_key
         ), current_rows as (
           select source_key,record_key,{signature} as signature,
-            array_agg(distinct recognized_project_id)
-              filter(where recognized_project_id != '') as project_ids
+            array_agg(distinct {project_group_sql()})
+              filter(where {project_group_sql()} is not null) as project_ids
           from business_flow_projection_leaf_rows leaf
           join safe_scope using(source_key,record_key)
           where leaf.org_id='local' and leaf.is_user_modified=false

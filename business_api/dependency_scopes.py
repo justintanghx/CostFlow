@@ -204,6 +204,8 @@ async def validate_projection_scope(cur, guard):
 async def _expand_scope(cur, *, org_id="local", projects=(), records=(), numbers=(), ramp=False,
                         global_write=False, candidate_write=False, expand_ledgers=False, comparison_write=False,
                         expand_project_candidates=False, candidate_dependencies=True):
+    from .project_grouping import project_group_sql
+
     projects, records, numbers = set(filter(None, projects)), set(records), set(filter(None, numbers))
     if global_write:
         return DependencyScope(org_id=org_id, global_write=True,
@@ -213,23 +215,23 @@ async def _expand_scope(cur, *, org_id="local", projects=(), records=(), numbers
     scoped_records = set(records)
     source_keys = [item[0] for item in records]
     record_keys = [item[1] for item in records]
-    await cur.execute("""with selected(source_key,record_key) as (
+    await cur.execute(f"""with selected(source_key,record_key) as (
         select * from unnest(%s::text[],%s::text[])), inputs as (
-        select leaf.org_id,leaf.source_key,leaf.record_key,leaf.recognized_project_id project_id
+        select leaf.org_id,leaf.source_key,leaf.record_key,{project_group_sql("leaf")} project_id
           from business_flow_projection_leaf_rows leaf
-          where leaf.org_id=%s and leaf.recognized_project_id=any(%s::text[])
+          where leaf.org_id=%s and {project_group_sql("leaf")}=any(%s::text[])
         union all
-        select leaf.org_id,leaf.source_key,leaf.record_key,leaf.recognized_project_id
+        select leaf.org_id,leaf.source_key,leaf.record_key,{project_group_sql("leaf")}
           from selected join business_flow_projection_leaf_rows leaf
             on leaf.source_key=selected.source_key and leaf.record_key=selected.record_key
           where leaf.org_id=%s
         union all
-        select split.org_id,source.source_key,split.record_key,split.recognized_project_id
+        select split.org_id,source.source_key,split.record_key,{project_group_sql("split")}
           from split_rows split join source_transactions source
             on source.org_id=split.org_id and source.record_key=split.record_key
-          where split.org_id=%s and split.recognized_project_id=any(%s::text[])
+          where split.org_id=%s and {project_group_sql("split")}=any(%s::text[])
         union all
-        select split.org_id,source.source_key,split.record_key,split.recognized_project_id
+        select split.org_id,source.source_key,split.record_key,{project_group_sql("split")}
           from selected join source_transactions source
             on source.source_key=selected.source_key and source.record_key=selected.record_key
           join split_rows split on split.org_id=source.org_id and split.record_key=source.record_key

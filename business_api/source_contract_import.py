@@ -208,7 +208,7 @@ async def verify_current_capture(parsed):
 
 def prepare_packets(rows, schema, *, projects, vendors, codes):
     """One mapper for interactive imports and an authorized future source worker."""
-    from costflow.project_map import ProjectResolver
+    from costflow.project_map import ProjectResolution, ProjectResolver, is_project_placeholder
     from costflow.services.supplier_identity import supplier_resolver
 
     from .flow_leaf_projection import (
@@ -228,7 +228,8 @@ def prepare_packets(rows, schema, *, projects, vendors, codes):
                 result, project_id=identity["project_id"], project_name=identity["project_name"]
             )
             if identity
-            else result
+            else (replace(result, project_id=ProjectResolution(raw_token=token.strip()).key, project_name=token.strip())
+                  if token.strip() and result.state != "ignored" and not is_project_placeholder(token) else result)
         )
 
     vendor_resolver = supplier_resolver(vendors, prefer_standard=True)

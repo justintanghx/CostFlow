@@ -24,6 +24,7 @@ from .dependency_scopes import lock_projection_scope, validate_projection_scope
 from .flow_leaf_projection import source_record_scope
 from .job_control import checkpoint_job
 from .postgres_bulk import execute_values
+from .project_grouping import project_directory_sql
 
 ORG_ID = "local"
 VENDOR_RESOLUTION_JOB_TYPE = "rebuild_vendor_resolution"
@@ -1439,7 +1440,7 @@ async def _resolved_leaf_rows(
           on resolution.org_id=fact.org_id
          and resolution.source_key=fact.source_key
          and resolution.record_key=fact.record_key
-        join cloud_project_master project
+        join {project_directory_sql()} project
           on project.org_id=fact.org_id
          and project.project_id=fact.project_id
          and coalesce(project.is_deleted,0)=0

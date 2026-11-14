@@ -155,24 +155,15 @@ SOURCE_CONTRACT_REVIEW_BASES = frozenset({
 
 
 def _source_contract_conflict(work: str, contracts: tuple[SourceContract, ...]) -> str:
-    """Explicit source contradictions veto a match; money never selects a contract.
+    """Review only a separately priced change, never ordinary progress payments.
 
-    A work-scope word inside an invoice is not proof that its change order or
-    separately declared contract belongs to the base agreement. Missing or
-    unparseable totals remain unknown. Compare whole source contracts, not lines.
+    A generic change-order mention or invoice's declared base total is not a
+    prerequisite for attribution. A separately priced CO remains local to its
+    own source item unless an eligible agreement already represents that amount.
     """
-    for line in work.splitlines():
-        for marker in re.finditer(r"\bchange[\s-]+orders?\b", line, re.IGNORECASE):
-            if (re.search(r"\b(?:no|without|excluding|not)\s+(?:any\s+)?$",
-                          line[:marker.start()], re.IGNORECASE)
-                    or re.match(r"[\s:=-]+(?:is\s+)?(?:not\s+included|excluded|none)\b",
-                                line[marker.end():], re.IGNORECASE)):
-                continue
-            if any(contract.change_order is not True for contract in contracts):
-                return "source_contract_change_order_conflict"
     amounts = re.findall(
-        r"^\s*contract\s+amount\s*:\s*(?:USD\s*)?\$?\s*"
-        r"(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)\s*$",
+        r"^[ \t]*(?:CO[ \t]+contract|change[ \t-]+order(?:[ \t]+contract)?)[ \t]+amount[ \t]*:[ \t]*"
+        r"(?:USD[ \t]*)?\$?[ \t]*(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)[ \t]*$",
         work, re.IGNORECASE | re.MULTILINE,
     )
     declared = set()
@@ -180,21 +171,10 @@ def _source_contract_conflict(work: str, contracts: tuple[SourceContract, ...]) 
         try:
             declared.add(money_minor(amount.replace(",", "")))
         except ValueError:
-            pass  # Unparseable source totals are unknown, never zero or a match.
-    if declared and any(declared != {contract.total_minor} for contract in contracts):
-        # A one-cent recorded total discrepancy is not contract selection. Allow
-        # it only after identity/code filtering leaves one source agreement and
-        # the original work explicitly names that agreement's scope. Do not use
-        # a percentage tolerance, invoice amount, or a component-sized mismatch.
-        if len(contracts) == 1 and len(declared) == 1:
-            contract = contracts[0]
-            observed = next(iter(declared))
-            if (type(contract.total_minor) is int
-                    and observed > 0 and contract.total_minor > 0
-                    and abs(observed - contract.total_minor) == 1
-                    and _work_mentions_scope(_text(work), contract.scope)):
-                return ""
-        return "source_contract_amount_conflict"
+            pass
+    if declared and not all(any(contract.total_minor == amount for contract in contracts)
+                            for amount in declared):
+        return "source_contract_change_order_conflict"
     return ""
 
 

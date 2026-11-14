@@ -14,6 +14,7 @@ from costflow.services.project_fact_views import (
 )
 
 from .change_events import canonical_content_hash
+from .project_grouping import project_directory_sql
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
 # v9 publishes one canonical fact bundle; desktop views are built locally.
@@ -222,7 +223,7 @@ async def rebuild_project_analysis(cur, job):
     candidate_projects = []
     if guard.scope.global_write:
         await cur.execute("select head.project_id from business_project_analysis_heads head "
-                          "join cloud_project_master project on project.org_id=head.org_id and project.project_id=head.project_id "
+                          f"join {project_directory_sql()} project on project.org_id=head.org_id and project.project_id=head.project_id "
                           "where head.org_id='local' and coalesce(project.is_deleted,0)=0 "
                           "and head.manifest->>'candidate_inputs_hash' is distinct from %s order by head.project_id",
                           (candidate_inputs_hash,))
@@ -293,7 +294,7 @@ async def rebuild_project_analysis(cur, job):
         retained_shared = {id(shared)}
     if guard.scope.global_write:
         await cur.execute("delete from business_project_analysis_heads head where org_id='local' and not exists("
-                          "select 1 from cloud_project_master project where project.org_id=head.org_id "
+                          f"select 1 from {project_directory_sql()} project where project.org_id=head.org_id "
                           "and project.project_id=head.project_id and coalesce(project.is_deleted,0)=0)")
         await cur.execute("delete from business_project_analysis_rows rows where org_id='local' and not exists("
                           "select 1 from business_project_analysis_heads head where head.org_id=rows.org_id and head.project_id=rows.project_id)")
@@ -447,7 +448,7 @@ def _financial_publication_metadata(fetchall, *, org_id, project_ids):
     # aggregate their union only to overwrite all five scoped components.
     common = _metadata(fetchall, org_id=org_id, view_key="cost_code", project_ids=(),
                        prepared_project_revision=1)
-    rows = fetchall("""with requested as materialized (select unnest(%s::text[]) as project_id),
+    rows = fetchall(f"""with requested as materialized (select unnest(%s::text[]) as project_id),
       contract_bindings as (
         select matched.project_id,contract.id,coalesce(contract.revision,0)
           + coalesce(sum(coalesce(line.revision,0)),0) as revision_binding
@@ -467,7 +468,7 @@ def _financial_publication_metadata(fetchall, *, org_id, project_ids):
       select requested.project_id,case when project.project_id is null then 0 else 1 end as project_count,
         coalesce(project.revision,0) as project_revision_sum,coalesce(contracts.revision,0) as contract_revision_sum,
         coalesce(ledgers.revision,0) as financial_ledger,coalesce(costs.revision,0) as off_process
-      from requested left join cloud_project_master project on project.org_id=%s
+      from requested left join {project_directory_sql()} project on project.org_id=%s
         and project.project_id=requested.project_id and coalesce(project.is_deleted,0)=0
       left join contracts on contracts.project_id=requested.project_id
       left join ledgers on ledgers.project_id=requested.project_id

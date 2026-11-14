@@ -124,7 +124,9 @@ class SFHContractMapper:
                 try:
                     result = getattr(resolver, method)(out[role + "_raw"])
                     accepted_states = {"confirmed"} if role == "vendor" else {"confirmed", "suggested"}
-                    if result.state not in accepted_states or not getattr(
+                    original_group = (role == "project" and result.project_id.startswith("raw:")
+                                      and result.state != "ignored")
+                    if (result.state not in accepted_states and not original_group) or not getattr(
                         result, role + "_id"
                     ):
                         issues.append(role + ":unresolved")
@@ -151,7 +153,8 @@ class SFHContractMapper:
                 for probe in probes:
                     result = self.project_resolver.resolve_token(probe)
                     if (
-                        result.state not in {"confirmed", "suggested"}
+                        (result.state not in {"confirmed", "suggested"}
+                         and not (result.project_id.startswith("raw:") and result.state != "ignored"))
                         or not result.project_id
                     ):
                         unresolved.append(probe)

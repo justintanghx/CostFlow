@@ -354,3 +354,224 @@ def test_complete_source_contract_validation_does_not_excuse_incomplete_or_drift
     else:
         selected.append(deepcopy(selected[0]))
     assert cost_eligible_contract_rows(selected, {"06-11-0030"}, complete_contract_rows=physical) == []
+
+
+@pytest.mark.parametrize("manual", ["none", "code", "contract", "clear"])
+def test_normal_attribution_entry_saves_automatic_code_contract_and_amount_together(monkeypatch, manual):
+    from business_api.analysis_projections import _p1_ledger_contracts
+    from business_api.authority_jobs import _synchronize_automatic_leaf_allocations
+    from costflow.services.contract_matching import LeafKey, match_contracts
+
+    inputs, _ = allocation_inputs()
+    contracts = _p1_ledger_contracts([{**inputs.contract_rows[0], "physical_lines": [inputs.contract_rows[0]]}],
+        project_rows=[{"project_id": "project-1", "project_name": "Project"}])
+    leaf = LeafKey("persisted", "02-00-0000", amount=37,
+        project_id="project-1", vendor_id="supplier-1")
+    saved = deepcopy(leaf)
+    overrides = ({"persisted": [contracts[0].contract_id]} if manual == "contract" else
+                 {"persisted": []} if manual == "clear" else {})
+
+    class Cursor:
+        def __init__(self):
+            self.writes = []
+
+        async def executemany(self, sql, params):
+            assert "update business_flow_projection_leaf_rows" in sql
+            assert "recognized_cost_code=%s" in sql and "contract_allocation=%s::jsonb" in sql
+            self.writes.extend(params)
+
+    async def publish(cur, writes, **kwargs):
+        await cur.executemany("update business_flow_projection_leaf_rows recognized_cost_code=%s contract_allocation=%s::jsonb", writes)
+
+    monkeypatch.setattr("business_api.authority_jobs._publish_automatic_leaf_allocations", publish)
+    cur = Cursor()
+    leaves = asyncio.run(_synchronize_automatic_leaf_allocations(cur, [leaf], contracts, overrides,
+        {CODE, "02-00-0000"}, protected_row_ids={"persisted"} if manual == "code" else set()))
+    assert leaf == saved
+    if manual != "none":
+        assert leaves == [leaf] and not cur.writes
+        return
+    assert len(cur.writes) == 1
+    persisted = json.loads(cur.writes[0][2])
+    assert leaves[0].code == CODE == cur.writes[0][0] == persisted["code"]
+    assert persisted["contract_id"] == contracts[0].contract_id
+    assert persisted["amount_minor"] == 3700 and leaves[0].amount == 37
+    matching = match_contracts(leaves, contracts, cost_code_dictionary={CODE, "02-00-0000"})
+    assert matching.contracts_by_row["persisted"]["contract_id"] == contracts[0].contract_id
+    assert not matching.ambiguous_row_ids
+    # A subsequent read does not keep rewriting the same authoritative result.
+    assert asyncio.run(_synchronize_automatic_leaf_allocations(cur, leaves, contracts, {},
+        {CODE}, protected_row_ids=set())) == leaves
+    assert len(cur.writes) == 1
+
+
+@pytest.mark.parametrize("warning", ["manual_source_item_mapping_required",
+    "historical_contract_reset_source_mapping_required", "historical_contract_reset_protected_flow_conflict"])
+def test_preserved_manual_scope_can_match_without_rewriting_its_fields(warning):
+    from business_api.analysis_projections import _p1_ledger_contracts
+    from costflow.services.contract_matching import LeafKey, match_contracts
+
+    inputs, _ = allocation_inputs()
+    contracts = _p1_ledger_contracts([{**inputs.contract_rows[0], "physical_lines": [inputs.contract_rows[0]]}],
+        project_rows=[{"project_id": "project-1", "project_name": "Project"}])
+    leaf = LeafKey("manual", CODE, amount=150, project_id="project-1", vendor_id="supplier-1",
+                   warning_flags=(warning,))
+    original = deepcopy(leaf)
+    result = match_contracts([leaf], contracts, cost_code_dictionary={CODE})
+    assert leaf == original and result.contracts_by_row["manual"]["contract_id"] == contracts[0].contract_id
+    assert result.allocations_by_row["manual"][0].amount_minor == 15000
+    assert not match_contracts([leaf], contracts, {"manual": []}, cost_code_dictionary={CODE}).contracts_by_row
+
+
+@pytest.mark.parametrize("same_record", [True, False])
+def test_automatic_allocation_publication_advances_flow_generation_under_guard(monkeypatch, same_record):
+    from types import SimpleNamespace
+
+    from business_api import (
+        dependency_scopes,
+        flow_financial_changes,
+        flow_projection_jobs,
+        vendor_supplier_jobs,
+    )
+    from business_api.authority_jobs import _publish_automatic_leaf_allocations
+    from business_api.dependency_scopes import DependencyScope, ScopeGuard
+
+    events = []
+    baseline_value = SimpleNamespace(missing_leaf_count=0)
+    guard = ScopeGuard(DependencyScope(source_records=(("speed", "r1"), ("payment", "r2")), project_ids=("project-1",)), (), 1, 1)
+    job = {"_dependency_guard": guard}
+
+    async def validate(cur, actual):
+        assert actual is guard
+        events.append("guard")
+
+    async def baseline(cur, **kwargs):
+        assert kwargs["source_records"] == ((("speed", "r1"),) if same_record else (("payment", "r2"), ("speed", "r1")))
+        events.append("before")
+        return baseline_value
+
+    async def next_revision(cur):
+        events.append("reserve")
+        return 9
+
+    async def publish(cur, **kwargs):
+        assert kwargs["output_revision"] == 9 and kwargs["leaf_rows"] == 2
+        assert kwargs["detail_rows"] == kwargs["rollup_rows"] == (1 if same_record else 2)
+        events.append("manifest")
+
+    async def financial(cur, **kwargs):
+        assert kwargs["before"] is baseline_value
+        events.append("financial")
+        return "difference"
+
+    async def rebind(cur, **kwargs):
+        assert kwargs["before"]["output_revision"] == 8 and kwargs["output_revision"] == 9
+        events.append("vendor")
+
+    class Cursor:
+        async def execute(self, sql, params):
+            assert "output_revision=%s" in sql and "returning row_id" in sql
+            assert params[3] == 9 and params[-1] == 8
+            events.append("write")
+
+        async def fetchone(self):
+            return {"row_id": "leaf"}
+
+    monkeypatch.setattr(vendor_supplier_jobs, "advance_scalar_leaf_vendor_binding", rebind)
+    monkeypatch.setattr(dependency_scopes, "validate_projection_scope", validate)
+    monkeypatch.setattr(flow_financial_changes, "read_financial_leaf_baseline", baseline)
+    monkeypatch.setattr(flow_financial_changes, "publish_financial_leaf_baseline", financial)
+    monkeypatch.setattr(flow_projection_jobs, "_next_flow_revision", next_revision)
+    monkeypatch.setattr(flow_projection_jobs, "_publish_flow_output", publish)
+    rows = [{"row_id": "leaf", "source_key": "speed", "record_key": "r1", "recognized_project_id": "project-1", "org_id": "local", "output_revision": 8}]
+    rows.append({**rows[0], "row_id": "sibling",
+                 **({} if same_record else {"source_key": "payment", "record_key": "r2"})})
+    writes = [(CODE, CODE, "{}", "local", row["row_id"]) for row in rows]
+    asyncio.run(_publish_automatic_leaf_allocations(Cursor(), writes, leaf_rows=rows, job=job))
+    assert events == ["guard", "before", "reserve", "write", "vendor", "write", "vendor", "guard", "manifest", "financial"]
+    assert job["_financial_leaf_input_difference"] == "difference"
+    for invalid_job, invalid_rows in [({}, rows), (job, [{**rows[0], "record_key": "other"}])]:
+        with pytest.raises(ValueError, match="guard"):
+            asyncio.run(_publish_automatic_leaf_allocations(Cursor(), writes, leaf_rows=invalid_rows, job=invalid_job))
+    assert len(events) == 10
+    baseline_value.missing_leaf_count = 1
+    with pytest.raises(ValueError, match="complete financial leaf baselines"):
+        asyncio.run(_publish_automatic_leaf_allocations(Cursor(), writes, leaf_rows=rows, job=job))
+    assert events[10:] == ["guard", "before"]
+
+
+@pytest.mark.parametrize("project_id,state,name,expected", [
+    ("project-1", "confirmed", "345 Morse", "project-1"),
+    ("project-1", "ignored", "345 Morse", None),
+    ("project-1", "unmatched", "345 Morse", None),
+    ("project-1", "stale", "345 Morse", None),
+    ("", "unmatched", "345 Morse", "raw:345 Morse"),
+    ("", "user", "345 Morse", "raw:345 Morse"),
+    ("", "ignored", "345 Morse", None),
+])
+def test_attribution_project_predicate_preserves_standard_states_and_raw_names(project_id, state, name, expected):
+    import sqlite3
+
+    from business_api.authority_jobs import _rebuild_contract_attributions
+    from business_api.project_grouping import project_group_sql
+    from tests.test_additional_compute_jobs import _Cursor
+
+    cur = _Cursor(fetchalls=[[], [], [], [], []])
+    asyncio.run(_rebuild_contract_attributions(cur, project_ids=(), output_revision=1))
+    query = next(sql for sql, _ in cur.calls if "select leaf.row_id,leaf.source_key" in sql)
+    # Evaluate the actual generated eligibility expression, not a duplicate
+    # Python policy; its scalar expressions have identical SQLite semantics.
+    start = query.index("and (leaf.recognized_project_state in") + 4
+    end = query.index("and (cardinality", start)
+    predicate = query[start:end].strip()
+    with sqlite3.connect(":memory:") as db:
+        db.create_function("btrim", 1, lambda value: value.strip() if value is not None else None)
+        row = db.execute("with leaf(recognized_project_id,recognized_project_state,project_name) as (values(?,?,?)) "
+            f"select {project_group_sql()} from leaf where {predicate}", (project_id, state, name)).fetchone()
+    assert (row[0] if row else None) == expected
+
+
+def test_resolved_financial_baseline_follows_saved_contract_attribution(monkeypatch):
+    from business_api import flow_financial_changes
+    from business_api.authority_jobs import _rebuild_contract_attributions
+    from tests.test_additional_compute_jobs import _Cursor
+
+    cur = _Cursor(fetchalls=[
+        [{"row_id": "leaf", "recognized_project_id": "P1", "project_name": "Project",
+          "cost_code": CODE, "split_amount": 25, "vendor_name": "Vendor"}],
+        [{"project_id": "P1", "project_name": "Project"}],
+        [{"id": "contract", "project_id": "P1", "contract_name": "Contract",
+          "vendor_name": "Vendor", "contract_amount": 100, "scope_cost_code": CODE, "split_amount": 100}],
+        [], [],
+    ])
+    job = {"_automatic_allocation_source_records": (("speed", "r1"),)}
+
+    async def resolved(cursor, **kwargs):
+        writes = [params for sql, params in cursor.calls if "insert into business_contract_attribution_rows" in sql]
+        assert writes and writes[0][3] == '["contract"]'
+        assert kwargs["source_records"] == (("speed", "r1"),)
+        return "resolved-after-attribution"
+
+    monkeypatch.setattr(flow_financial_changes, "publish_resolved_financial_leaf_outputs", resolved)
+    asyncio.run(_rebuild_contract_attributions(cur, project_ids=("P1",), output_revision=10, job=job))
+    assert job["_resolved_financial_leaf_difference"] == "resolved-after-attribution"
+
+
+def test_normal_automatic_sync_does_not_erase_unbound_separately_priced_change():
+    from business_api.analysis_projections import _p1_ledger_contracts
+    from business_api.authority_jobs import _synchronize_automatic_leaf_allocations
+    from costflow.services.contract_matching import LeafKey, match_contracts
+
+    inputs, _ = allocation_inputs()
+    contracts = _p1_ledger_contracts([{**inputs.contract_rows[0], "physical_lines": [inputs.contract_rows[0]]}],
+        project_rows=[{"project_id": "project-1", "project_name": "Project"}])
+    leaf = LeafKey("change", CODE, amount=10, project_id="project-1", vendor_id="supplier-1",
+        detail="Roofing Works\nChange Order: Downspout Damage Repair\nCO Contract Amount: $10.00")
+    original = deepcopy(leaf)
+    # No cursor: the actual normal-entry helper must not attempt any write.
+    output = asyncio.run(_synchronize_automatic_leaf_allocations(None, [leaf], contracts, {},
+        {CODE}, protected_row_ids=set()))
+    assert output == [original] and leaf == original
+    matched = match_contracts(output, contracts, cost_code_dictionary={CODE})
+    assert not matched.contracts_by_row and matched.uncontracted_by_code == {CODE: 10}
+    assert matched.allocations_by_row["change"][0].basis == "source_contract_change_order_conflict"

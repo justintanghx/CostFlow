@@ -1073,6 +1073,8 @@ class _AnalysisRunner:
     def __call__(self, query: str, params: tuple[Any, ...]):
         normalized = " ".join(query.lower().split())
         self.calls.append((normalized, params))
+        if normalized.startswith("select project_id from (") and "original_name_group" in normalized:
+            return list(self.project_master_rows)
         if "from business_project_rollup_rows" in normalized and "incurred_total" in normalized:
             return []
         if "from business_supplier_rollup_outputs" in normalized:
@@ -1371,7 +1373,9 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
     )
     assert "from business_supplier_rollup_rows" not in supplier_sql
     assert "from business_flow_projection_leaf_rows leaf" in supplier_sql
-    assert "join cloud_project_master project" in supplier_sql
+    assert "from cloud_project_master" in supplier_sql
+    assert "original_name_group" in supplier_sql
+    assert "project.project_id=fact.project_id" in supplier_sql
     assert "canonical_flow_cost_facts.v1" in supplier_sql
     assert "fact.include_in_dynamic='yes'" in supplier_sql
     assert "dynamic.column='include_in_dynamic'" not in supplier_sql
@@ -1640,7 +1644,10 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     assert len(data_sql) == 1
     assert data_calls[0][1][:5] == ("local", ["project-1"], "local", "local", ["project-1"])
     assert "canonical_flow_cost_facts_project_leaves as materialized" in data_sql[0]
-    assert "where org_id=%s and is_leaf=true and recognized_project_id=any(%s)" in data_sql[0]
+    from business_api.project_grouping import project_group_sql
+
+    assert ("where org_id=%s and is_leaf=true and " +
+            " ".join(project_group_sql("business_flow_projection_leaf_rows").casefold().split()) + "=any(%s)") in data_sql[0]
     assert any(
         "select project_id,values,output_revision" in sql for sql, _params in runner.calls
     )
@@ -2187,9 +2194,9 @@ def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> 
     assert all(row["parent_row_key"].startswith("fee:") for row in details)
     assert FEE_SUBCONTRACTOR not in expected
     fee_sql = next(
-        sql for sql, _params in runner.calls if "business_flow_projection_leaf_rows" in sql
+        sql for sql, _params in runner.calls if "canonical_flow_cost_facts.v1" in sql
     )
-    assert "canonical_flow_cost_facts.v1" in fee_sql
+    assert "business_flow_projection_leaf_rows" in fee_sql
     assert "include_state.column='include_in_dynamic'" in fee_sql
     assert "fact.include_in_dynamic='yes'" in fee_sql
     assert "scoped_records as materialized" in fee_sql

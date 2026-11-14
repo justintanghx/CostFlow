@@ -75,3 +75,36 @@ def test_supplier_and_payment_read_the_same_canonical_cost_fact_interface() -> N
     assert "fact.payee" in supplier_eligible_sql
     assert "cell.column='include_in_dynamic'" not in payment_sql
     assert "cell.column='include_in_dynamic'" not in timeline_sql
+
+
+def test_original_name_financial_group_keeps_manual_leaf_and_standard_identity_separate():
+    from business_api.project_grouping import project_directory_sql, project_group_sql
+    from costflow.project_map import ProjectResolution
+
+    assert ProjectResolution(raw_token="345 Morse").key == "raw:345 Morse"
+    sql = _normalized(canonical_flow_cost_facts_cte(project_scoped=True))
+    assert _normalized(project_group_sql()) + " as project_id" in sql
+    assert "'raw:' || btrim(leaf.project_name)" in sql
+    assert "leaf.recognized_project_id,leaf.recognized_project_name" in sql
+    assert "leaf.is_user_modified" in sql
+    assert "source.desc_project" not in project_group_sql()
+    assert "recognized_project_state,'')<>'ignored'" in sql
+    directory = _normalized(project_directory_sql())
+    assert "union all" in directory and "original_name_group" in directory
+    assert "source.org_id=leaf.org_id" in directory
+    assert "source.record_key=leaf.record_key" in directory
+    assert "coalesce(source.is_deleted,0)=0" in directory
+    assert "insert" not in directory and "update" not in directory
+
+
+def test_raw_summary_visibility_does_not_change_standard_project_visibility():
+    from business_api.postgres_read_models import (
+        NO_VALUE,
+        YES_VALUE,
+        _effective_show_in_cost_summary,
+    )
+
+    assert _effective_show_in_cost_summary({}) == NO_VALUE
+    assert _effective_show_in_cost_summary({"project_raw_json": {"original_name_group": True}}) == YES_VALUE
+    assert _effective_show_in_cost_summary({"project_raw_json": {"original_name_group": True},
+                                            "show_in_cost_summary": "no"}) == NO_VALUE

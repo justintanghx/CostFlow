@@ -42,6 +42,7 @@ from .project_analysis_outputs import (
     read_contract_links,
     read_project_analysis_page,
 )
+from .project_grouping import project_directory_sql, project_group_sql
 from .read_models import InvalidReadModelCursor, ReadModelPending, ReadModelUnavailable
 from .widget_projections import (
     cost_report_widget_payload,
@@ -196,8 +197,8 @@ class PostgresReadModelProvider:
             return {"complete": True, "authority": "record_scoped_source_inputs", "project_ids": list(projects),
                     "active_source_count": 0, "missing_requirements": [], "missing_counts": {}}
         scope_sql = ("select * from unnest(%s::text[],%s::text[]) as selected(source_key,record_key)" if explicit else
-                     "select distinct source_key,record_key from business_flow_projection_leaf_rows "
-                     "where org_id=%s and is_leaf and recognized_project_id=any(%s::text[])")
+                     "select distinct source_key,record_key from business_flow_projection_leaf_rows leaf "
+                     f"where org_id=%s and is_leaf and {project_group_sql()}=any(%s::text[])")
         scope_params = ([record[0] for record in records], [record[1] for record in records]) if explicit else (self._org_id, list(projects))
         selected_records = records if explicit else tuple(
             (row["source_key"], row["record_key"]) for row in self._fetchall(scope_sql, scope_params))
@@ -352,13 +353,13 @@ class PostgresReadModelProvider:
                 elif known.intersection(projects):
                     mark("leaf.missing_or_stale_rows")
 
-        records_sql = ("select distinct selected.source_key,selected.record_key,leaf.recognized_project_id as project_id "
+        records_sql = (f"select distinct selected.source_key,selected.record_key,{project_group_sql()} as project_id "
                        "from unnest(%s::text[],%s::text[]) selected(source_key,record_key) "
                        "left join business_flow_projection_leaf_rows leaf on leaf.org_id=%s and leaf.is_leaf "
-                       "and leaf.source_key=selected.source_key and leaf.record_key=selected.record_key" if explicit else """
-              select distinct source_key,record_key,recognized_project_id as project_id
-              from business_flow_projection_leaf_rows where org_id=%s
-                and recognized_project_id=any(%s::text[])
+                       "and leaf.source_key=selected.source_key and leaf.record_key=selected.record_key" if explicit else f"""
+              select distinct source_key,record_key,{project_group_sql()} as project_id
+              from business_flow_projection_leaf_rows leaf where org_id=%s
+                and {project_group_sql()}=any(%s::text[])
             """)
         pending_params = (*scope_params, self._org_id) if explicit else (self._org_id, list(projects))
         if selected_empty:
@@ -1741,17 +1742,17 @@ class PostgresReadModelProvider:
         return [_flow_rollup(row) for row in self._flow_rollup_rows(tuple(sorted(set(project_ids))))]
 
     def _flow_rollup_rows(self, project_ids, *, fetch=None):
-        selected = " and leaf.recognized_project_id=any(%s::text[])" if project_ids is not None else ""
+        selected = f" and {project_group_sql()}=any(%s::text[])" if project_ids is not None else ""
         fetch_rows = fetch or self._fetchall
-        return fetch_rows("""select leaf.recognized_project_id,
+        return fetch_rows(f"""select {project_group_sql()} as recognized_project_id,
             sum(leaf.split_amount) as split_amount,count(*) as row_count,
             max(leaf.output_revision) as output_revision
             from business_flow_projection_leaf_rows leaf
             join source_transactions source on source.org_id=leaf.org_id
               and source.source_key=leaf.source_key and source.record_key=leaf.record_key
               and coalesce(source.is_deleted,0)=0
-            where leaf.org_id=%s and leaf.is_leaf=true""" + selected + """
-            group by leaf.recognized_project_id order by leaf.recognized_project_id""",
+            where leaf.org_id=%s and leaf.is_leaf=true""" + selected + f"""
+            group by {project_group_sql()} order by {project_group_sql()}""",
             (self._org_id, list(project_ids)) if project_ids is not None else (self._org_id,))
 
     def flow_record(self, *, source_key: str, record_key: str) -> dict[str, Any]:
@@ -1795,7 +1796,7 @@ class PostgresReadModelProvider:
         params: tuple[Any, ...] = (self._org_id,)
         scoped = clean_scope != "__org__" or explicit_project_scope
         if scoped:
-            project_clause = "and leaf.recognized_project_id=any(%s::text[])"
+            project_clause = f"and {project_group_sql()}=any(%s::text[])"
             params = (self._org_id, list(clean_projects))
         try:
             rows = self._fetchall(
@@ -1876,16 +1877,16 @@ class PostgresReadModelProvider:
         if "__org__" in projects:
             raise ReadModelUnavailable("scope status flow identity is unavailable")
         try:
-            rows = self._fetchall("""with latest as materialized (
+            rows = self._fetchall(f"""with latest as materialized (
                 select output_revision from business_flow_projection_outputs order by output_revision desc limit 1
             ), counts as materialized (
-                select leaf.recognized_project_id as project_id,
+                select {project_group_sql()} as project_id,
                        count(distinct (leaf.source_key, leaf.record_key))::bigint as flow_count
                 from business_flow_projection_leaf_rows leaf
                 join source_transactions source on source.source_key=leaf.source_key
                   and source.record_key=leaf.record_key and coalesce(source.is_deleted,0)=0
-                where leaf.org_id=%s and leaf.is_leaf=true and leaf.recognized_project_id=any(%s::text[])
-                group by leaf.recognized_project_id
+                where leaf.org_id=%s and leaf.is_leaf=true and {project_group_sql()}=any(%s::text[])
+                group by {project_group_sql()}
             )
             select selected.project_id,latest.output_revision,head.revision as project_revision,
                    coalesce(counts.flow_count,0) as flow_count
@@ -2143,14 +2144,14 @@ class PostgresReadModelProvider:
         has_more = False
         next_cursor = ""
         if True:
-            project_scope_sql = "and scoped.recognized_project_id=any(%s)"
+            project_scope_sql = f"and {project_group_sql('scoped')}=any(%s)"
             if clean_project_ids:
                 scope_cte_sql = f"""
                 with recursive selected_scope_rows as (
                   select scoped.org_id,scoped.source_key,scoped.record_key,
                          scoped.row_id,scoped.parent_row_id,
                          scoped.row_id as origin_row_id,
-                         scoped.recognized_project_id as project_id,
+                         {project_group_sql("scoped")} as project_id,
                          scoped.split_amount as selected_split_amount
                   from business_flow_projection_leaf_rows scoped
                   where scoped.org_id=%s
@@ -2203,11 +2204,11 @@ class PostgresReadModelProvider:
                     # the selected facts directly instead of recursively expanding
                     # parents and joining their multi-column identities back to
                     # the same leaf table (which severely underestimates cardinality).
-                    scope_cte_sql = """
+                    scope_cte_sql = f"""
                     with scoped_records as not materialized (
                       select scoped.* from business_flow_projection_leaf_rows scoped
                       where scoped.org_id=%s and scoped.is_leaf=true
-                        and scoped.recognized_project_id=any(%s)
+                        and {project_group_sql("scoped")}=any(%s)
                     )
                     """
                     detail_from_sql = "from scoped_records leaf"
@@ -2424,16 +2425,16 @@ class PostgresReadModelProvider:
                   on flow_code_dictionary.org_id=leaf.org_id
                  and flow_code_dictionary.code_text={source_code_input}
                 """
-            record_sibling_columns = """
+            record_sibling_columns = f"""
                        array(
-                         select distinct sibling.recognized_project_id
+                         select distinct {project_group_sql("sibling")}
                          from business_flow_projection_leaf_rows sibling
                          where sibling.org_id=leaf.org_id
                            and sibling.source_key=leaf.source_key
                            and sibling.record_key=leaf.record_key
                            and sibling.is_leaf=true
-                           and nullif(btrim(sibling.recognized_project_id),'') is not null
-                         order by sibling.recognized_project_id
+                           and {project_group_sql("sibling")} is not null
+                         order by {project_group_sql("sibling")}
                        ) as record_project_ids,
                        array(
                          select sibling.row_id from business_flow_projection_leaf_rows sibling
@@ -2452,9 +2453,9 @@ class PostgresReadModelProvider:
                 ), flow_record_siblings as materialized (
                   select sibling.org_id,sibling.source_key,sibling.record_key,
                          array_agg(sibling.row_id order by sibling.row_id) as record_row_ids,
-                         coalesce(array_agg(distinct sibling.recognized_project_id
-                           order by sibling.recognized_project_id) filter
-                           (where nullif(btrim(sibling.recognized_project_id),'') is not null),
+                         coalesce(array_agg(distinct {project_group_sql("sibling")}
+                           order by {project_group_sql("sibling")}) filter
+                           (where {project_group_sql("sibling")} is not null),
                            array[]::text[]) as record_project_ids
                   from flow_record_targets target
                   join business_flow_projection_leaf_rows sibling
@@ -2943,15 +2944,15 @@ class PostgresReadModelProvider:
                        and coalesce(source.is_deleted,0)=0
                       where leaf.org_id=%s and leaf.is_leaf=true
                     )
-                    select recognized_project_id, sum(split_amount) as split_amount,
+                    select {project_group_sql("rollup_leaf")} as recognized_project_id, sum(split_amount) as split_amount,
                            count(*) as row_count, max(output_revision) as output_revision,
                            (select row_count from exact_count) as total_count
-                    from business_flow_projection_leaf_rows
+                    from business_flow_projection_leaf_rows rollup_leaf
                     where org_id=%s
-                      and (%s::boolean or recognized_project_id=any(%s::text[]))
+                      and (%s::boolean or {project_group_sql("rollup_leaf")}=any(%s::text[]))
                       and is_leaf=true
-                    group by recognized_project_id
-                    order by recognized_project_id""",
+                    group by {project_group_sql("rollup_leaf")}
+                    order by {project_group_sql("rollup_leaf")}""",
                         (
                             self._org_id,
                             list(clean_project_ids),
@@ -3275,16 +3276,21 @@ class PostgresReadModelProvider:
                   select id as contract_id,project_id from page
                   union
                   select contract_id,project_id from page_lines
-                ), projects as (
-                  select members.contract_id,
-                    array_agg(members.project_id order by members.project_id)
-                      filter (where nullif(btrim(members.project_id),'') is not null) as project_ids,
-                    string_agg(distinct project.project_name,' | ' order by project.project_name)
-                      filter (where nullif(btrim(project.project_name),'') is not null) as project_name
+                ), project_labels as (
+                  select members.contract_id,members.project_id,
+                    coalesce(nullif(project.project_name,''),
+                      case when left(members.project_id,4)='raw:'
+                        then substring(members.project_id from 5) end) as project_name
                   from members left join cloud_project_master project
                     on project.org_id=%s and project.project_id=members.project_id
                    and coalesce(project.is_deleted,0)=0
-                  group by members.contract_id
+                ), projects as (
+                  select contract_id,
+                    array_agg(project_id order by project_id)
+                      filter (where nullif(btrim(project_id),'') is not null) as project_ids,
+                    string_agg(distinct project_name,' | ' order by project_name)
+                      filter (where nullif(btrim(project_name),'') is not null) as project_name
+                  from project_labels group by contract_id
                 )
                 select page.id,coalesce(projects.project_name,'') as project_name,
                   coalesce(projects.project_ids,'{}'::text[]) as project_ids,
@@ -3325,7 +3331,8 @@ class PostgresReadModelProvider:
                                   and project.project_id=cloud_contract_ledger_lines.project_id
                                   and coalesce(project.is_deleted,0)=0
                                   and nullif(btrim(project.project_name),'') is not null
-                                limit 1), '') as project_name,
+                                limit 1), case when left(cloud_contract_ledger_lines.project_id,4)='raw:'
+                                  then substring(cloud_contract_ledger_lines.project_id from 5) end, '') as project_name,
                               scope_cost_code,
                               coalesce((
                                 select nullif(btrim(scope_dictionary.description),'')
@@ -3562,7 +3569,7 @@ class PostgresReadModelProvider:
     def active_project_ids(self):
         """Scope validation reads identities only, without decoding project data."""
         return tuple(str(row["project_id"]) for row in self._fetchall(
-            "select project_id from cloud_project_master where org_id=%s and coalesce(is_deleted,0)=0 order by project_id",
+            f"select project_id from {project_directory_sql()} project where org_id=%s and coalesce(is_deleted,0)=0 order by project_id",
             (self._org_id,)))
 
     def require_runtime_project_inputs(self, query):
@@ -3876,7 +3883,7 @@ class PostgresReadModelProvider:
                 coalesce(profile_rev.revision, pp.revision, 0) as profile_revision,
                 coalesce(pending_rev.revision, 0) as override_pending_cost_revision,
                 coalesce(pending_note_rev.revision, 0) as override_pending_cost_note_revision
-            from cloud_project_master p
+            from {project_directory_sql()} p
             left join cloud_project_profile pp
               on pp.org_id = p.org_id
              and pp.project_id = p.project_id
@@ -4624,7 +4631,8 @@ def _project_parent_uid(row: Mapping[str, Any]) -> str:
 
 def _effective_show_in_cost_summary(row: Mapping[str, Any]) -> str:
     text = _text(row.get("show_in_cost_summary"))
-    default = YES_VALUE if _text(row.get("cost_owner")) else NO_VALUE
+    default = YES_VALUE if (_text(row.get("cost_owner"))
+                            or _json_dict(row.get("project_raw_json")).get("original_name_group") is True) else NO_VALUE
     return _canonical_yes_no(text, default=default)
 
 

@@ -17,6 +17,7 @@ from .dependency_scopes import (
 from .flow_leaf_projection import rebuild_flow_leaf_projection, source_record_scope
 from .job_control import checkpoint_job
 from .models import ComputeJobRunItem, ComputeJobRunResponse
+from .project_grouping import project_group_sql
 
 FLOW_JOB_TYPE = "rebuild_split_rows"
 
@@ -119,15 +120,15 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
         source_keys = [item[0] for item in source_records]
         record_keys = [item[1] for item in source_records]
         await cur.execute(
-            """with scoped(source_key,record_key) as (
+            f"""with scoped(source_key,record_key) as (
               select * from unnest(%s::text[], %s::text[])
             )
-            select distinct affected.recognized_project_id
+            select distinct {project_group_sql("affected")} as recognized_project_id
             from business_flow_projection_leaf_rows affected
             join scoped on scoped.source_key=affected.source_key
               and scoped.record_key=affected.record_key
             where affected.is_leaf=true
-              and coalesce(affected.recognized_project_id,'')<>''""",
+              and {project_group_sql("affected")} is not null""",
             (source_keys, record_keys),
         )
         affected_project_ids.update(
@@ -158,15 +159,15 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
     )
     if source_records is not None and exact_write_projects is None:
         await cur.execute(
-            """with scoped(source_key,record_key) as (
+            f"""with scoped(source_key,record_key) as (
               select * from unnest(%s::text[], %s::text[])
             )
-            select distinct affected.recognized_project_id
+            select distinct {project_group_sql("affected")} as recognized_project_id
             from business_flow_projection_leaf_rows affected
             join scoped on scoped.source_key=affected.source_key
               and scoped.record_key=affected.record_key
             where affected.is_leaf=true
-              and coalesce(affected.recognized_project_id,'')<>''""",
+              and {project_group_sql("affected")} is not null""",
             (source_keys, record_keys),
         )
         affected_project_ids.update(

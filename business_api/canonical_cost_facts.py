@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from .financial_authority import p1_effective_in_dynamic_sql
 from .leaf_cell_overrides import effective_recognized_code_sql, leaf_override_sql
+from .project_grouping import project_group_sql
 
 CANONICAL_FLOW_COST_FACT_INTERFACE = "canonical_flow_cost_facts.v1"
 
@@ -73,7 +74,7 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
         leaf_relation = f"{name}_project_leaves"
         scoped_input = f"""{leaf_relation} as materialized (
           select * from business_flow_projection_leaf_rows
-          where org_id=%s and is_leaf=true and recognized_project_id=any(%s)
+          where org_id=%s and is_leaf=true and {project_group_sql("business_flow_projection_leaf_rows")}=any(%s)
         ), """
     elif record_scoped:
         leaf_relation = f"{name}_record_leaves"
@@ -93,7 +94,7 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
       select /* {CANONICAL_FLOW_COST_FACT_INTERFACE} */
              leaf.org_id,leaf.source_key,leaf.record_key,leaf.record_id,
              leaf.row_id,leaf.parent_row_id,leaf.level,leaf.sort_order,
-             leaf.recognized_project_id as project_id,
+             {project_group_sql()} as project_id,
              leaf.recognized_project_id,leaf.recognized_project_name,
              leaf.recognized_project_state,
              leaf.recognized_cost_code,leaf.recognized_cost_code_desc,
@@ -151,8 +152,9 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
        and remark_state.column='remark'
        and coalesce(remark_state.is_deleted,0)=0
       where leaf.org_id=%s and leaf.is_leaf=true
-        and nullif(btrim(leaf.recognized_project_id),'') is not null
-        and leaf.recognized_project_state in
+        and {project_group_sql()} is not null
+        and (leaf.recognized_project_state in
             ('confirmed','suggested','manual_override','user')
+          or nullif(btrim(leaf.recognized_project_id),'') is null)
     )
     """.strip()

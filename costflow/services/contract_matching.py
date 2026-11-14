@@ -342,7 +342,6 @@ def assess_ledger_source_contract(contract, dictionary):
 
 def _match_source_contracts(leaves, contracts, overrides, dictionary):
     from .contract_source_allocation import (
-        SOURCE_CONTRACT_REVIEW_BASES,
         FlowAllocation,
         FlowDetail,
         _source_contract_conflict,
@@ -436,21 +435,6 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
                                 for a in allocations)):
                         result.ambiguous_row_ids.add(leaf.row_id)
                         continue
-        elif set(leaf.warning_flags).intersection({
-            "historical_contract_reset_source_mapping_required",
-            "manual_source_item_mapping_required",
-            "historical_contract_reset_protected_flow_conflict",
-        }):
-            # A preserved manual tree is not proof of original source-item
-            # identity. Only an explicit current manual choice above can own
-            # attribution here; never manufacture source identity from row_id.
-            result.ambiguous_row_ids.add(leaf.row_id)
-            continue
-        elif set(leaf.warning_flags).intersection(SOURCE_CONTRACT_REVIEW_BASES):
-            reason = sorted(set(leaf.warning_flags).intersection(SOURCE_CONTRACT_REVIEW_BASES))[0]
-            allocations = (FlowAllocation(leaf.row_id, leaf.project_id, leaf.code,
-                money_minor(leaf.amount), basis=reason),)
-            result.ambiguous_row_ids.add(leaf.row_id)
         elif leaf.contract_allocation:
             try:
                 metadata = dict(leaf.contract_allocation)
@@ -482,11 +466,8 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
                         reason = "source_contract_source_item_review"
                     else:
                         reason = _source_contract_conflict(evidence["description"], (assessment.contract,))
-                elif _source_contract_conflict(leaf.detail, (assessment.contract,)):
-                    # Older metadata lacks item-bound work. A whole-record
-                    # contradiction requires review, not a guess that this leaf
-                    # owns another item's change order or contract total.
-                    reason = "source_contract_source_item_review"
+                # Whole-record text may describe sibling items. It cannot veto
+                # a persisted allocation with valid project/supplier/line scope.
             if reason:
                 allocations = (FlowAllocation(allocation.source_item_id, leaf.project_id,
                     leaf.code, money_minor(leaf.amount), basis=reason),)

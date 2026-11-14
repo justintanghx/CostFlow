@@ -16,7 +16,7 @@ from tests.test_contract_source_allocation import SCOPE_CONFLICT_CASES
 
 
 @pytest.mark.parametrize("amount,total,scope,work,reason", SCOPE_CONFLICT_CASES)
-def test_original_speed_form_conflict_reaches_split_and_manual_overlay(amount, total, scope, work, reason):
+def test_original_speed_form_allocation_reaches_split_and_manual_overlay(amount, total, scope, work, reason):
     from copy import deepcopy
     from dataclasses import replace
 
@@ -57,7 +57,7 @@ def test_original_speed_form_conflict_reaches_split_and_manual_overlay(amount, t
     record.derived["source_flow_result"] = parsed
     rows = engine.auto_split(record)
     assert len(rows) == 1 and rows[0].split_amount == amount / 100
-    assert rows[0].warning_flags == [reason] and not rows[0].contract_allocation["contract_id"]
+    assert not rows[0].warning_flags and rows[0].contract_allocation["contract_id"] == "c1"
     assert rows[0].contract_allocation["source_work"] == {
         "source_item_id": parsed.details[0].source_item_id, "description": work}
     automatic = _automatic_projection_rows(source, rows, output_revision=2, project_identities={})[0]
@@ -66,8 +66,8 @@ def test_original_speed_form_conflict_reaches_split_and_manual_overlay(amount, t
         contract_allocation={}, warning_flags=())
     output = _merge_manual_projection_rows([automatic], [manual], source_bound=True)[0]
     assert output.split_amount == manual.split_amount and output.recognized_project_id == manual.recognized_project_id
-    assert output.recognized_cost_code == "03-00-0000" and not output.contract_allocation
-    assert reason in output.warning_flags and source == saved
+    assert output.recognized_cost_code == "03-00-0000"
+    assert output.contract_allocation["contract_id"] == "c1" and source == saved
 
 
 def test_conflict_remains_uncontracted_in_facts_and_explicit_manual_choice_is_preserved():
@@ -85,7 +85,7 @@ def test_conflict_remains_uncontracted_in_facts_and_explicit_manual_choice_is_pr
     packet = {"schema": "costflow.source-contract.v1", "source_identity": identity,
         "source_contract": asdict(source), "pending_reasons": []}
     contract = LedgerContract(cid, source_packet=packet, **_physical(source))
-    work = "Roofing Works\nChange Order: Downspout Damage Repair\nContract Amount: $807.75"
+    work = "Roofing Works\nChange Order: Downspout Damage Repair\nCO Contract Amount: $807.75"
     detail = FlowDetail("original", "P1", "V1", 80775, "07-40-0000", work)
     allocation = allocate_source_detail(detail, (ContractEligibility(source, ()),))[0]
     leaf = LeafKey("row", detail.code, amount=807.75, project_id="P1", vendor_id="V1", detail=work)
@@ -101,7 +101,7 @@ def test_conflict_remains_uncontracted_in_facts_and_explicit_manual_choice_is_pr
 
 @pytest.mark.parametrize("amount,total,scope,work,reason", SCOPE_CONFLICT_CASES)
 @pytest.mark.parametrize("item_bound", [False, True])
-def test_previously_persisted_bad_allocation_cannot_bypass_source_conflict(amount, total, scope, work, reason, item_bound):
+def test_persisted_base_allocation_is_not_vetoed_by_invoice_text(amount, total, scope, work, reason, item_bound):
     from dataclasses import asdict
 
     from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
@@ -123,12 +123,11 @@ def test_previously_persisted_bad_allocation_cannot_bypass_source_conflict(amoun
     leaf = LeafKey("row", code, amount=amount / 100, project_id="P1", vendor_id="V1",
         detail=" ".join(("", work)), contract_allocation=allocation)
     result = match_contracts([leaf], [contract], cost_code_dictionary={code})
-    assert not result.contracts_by_row and "row" in result.ambiguous_row_ids
-    assert result.uncontracted_by_code == {code: amount / 100}
-    assert result.allocations_by_row["row"][0].basis == (reason if item_bound else "source_contract_source_item_review")
+    assert result.contracts_by_row["row"]["contract_id"] == cid
+    assert not result.ambiguous_row_ids and not result.uncontracted_by_code
 
 
-def test_item_bound_work_does_not_borrow_sibling_change_order_or_ignore_review_flag():
+def test_item_bound_work_does_not_borrow_sibling_change_order_or_stale_warning():
     from dataclasses import asdict
 
     from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
@@ -154,7 +153,7 @@ def test_item_bound_work_does_not_borrow_sibling_change_order_or_ignore_review_f
     assert not match().contracts_by_row
     allocation["source_work"]["source_item_id"] = "source:one"
     leaf.warning_flags = ("source_contract_change_order_conflict",)
-    assert not match().contracts_by_row and match().uncontracted_by_code == {code: 4600}
+    assert match().contracts_by_row["row"]["contract_id"] == cid
     assert match({"row": [cid]}).contracts_by_row["row"]["contract_id"] == cid
     assert match({"row": []}).uncontracted_by_code == {code: 4600}
 

@@ -146,9 +146,13 @@ def test_no_old_splits_as_input_and_no_invented_mean():
     row["flow_split_amount"] = ""
     row["split_rows"] = [{"split_amount": "9142.07"}] * 3
     result = adapt(row)
-    assert not result.ready
-    assert "multiple_items_without_real_amounts" in result.reasons
-    assert all(item.amount_minor != 914207 for item in result.details)
+    assert result.ready, result.reasons
+    assert [item.amount_minor for item in result.details] == [2742621]
+    assert result.details[0].project_id == "P1"
+    assert result.details[0].code == ""
+    assert result.diagnostics == ("item:0:multiple_codes_without_item_amounts",)
+    assert "Framing Works" in result.details[0].work_description
+    assert "Window and Sliding" in result.details[0].work_description
 
 
 def test_no_transaction_date_as_identity():
@@ -227,3 +231,173 @@ def test_combined_door_source_cannot_charge_first_project():
     assert not result.ready
     assert not result.details[0].project_id
     assert "item:0:multiple_projects_without_item_amounts" in result.reasons
+
+
+@pytest.mark.parametrize("structured", [False, True])
+@pytest.mark.parametrize("amount", ["50.01", "350.01"])
+def test_known_project_total_with_multiple_scopes_reaches_contract_allocation(structured, amount):
+    from costflow.schema import Record
+    from costflow.services.contract_index import ContractIndex
+    from costflow.services.contract_source_allocation import (
+        ContractDetail,
+        SourceContract,
+        assess_contract,
+        money_minor,
+    )
+    from costflow.split_engine import SplitEngine
+
+    row = source()
+    row.update(amount=amount, flow_split_amount="", desc_reason="First scope|Second scope")
+    row["leaf_overrides_json"] = {"recognized_cost_code": "", "__amount_origin_v1": "manual"}
+    row["is_user_modified"] = True
+    original = deepcopy(row)
+    entries = [{"source_item_id": "original-total", "project": row["sw_project_addr"],
+                "code": row["sw_cost_code"], "work_description": row["desc_reason"], "amount": amount}]
+    parsed = adapt(row, **({"structured_details": entries} if structured else {}))
+    assert parsed.ready, parsed.reasons
+    assert len(parsed.details) == 1 and parsed.details[0].amount_minor == money_minor(amount)
+    assert parsed.details[0].code == ""
+    assert parsed.diagnostics == ("item:0:multiple_codes_without_item_amounts",)
+    assert row == original == parsed.raw_source
+    if structured:
+        assert parsed.raw_details == tuple(entries)
+    contract = SourceContract("C1", "table", "record", "V1", 30000, True, ("P1",),
+        ("06-11-0030", "08-50-0030"),
+        (ContractDetail("L1", "P1", "06-11-0030", 10000, "source:1"),
+         ContractDetail("L2", "P1", "08-50-0030", 20000, "source:2")), True)
+    index = ContractIndex([])
+    index.source_eligibilities = (assess_contract(contract, frozenset(INDEX.by_code)),)
+    engine = SplitEngine(PROJECTS.index, INDEX)
+    engine.set_contract_index(index)
+    record = Record(1, 1, deepcopy(row), deepcopy(row))
+    record.derived["source_flow_result"] = parsed
+    rows = engine.auto_split(record)
+    leaves = [item for item in rows if not any(other.parent_row_id == item.row_id for other in rows)]
+    assert len(leaves) == 2
+    assert sum(round(item.split_amount * 100) for item in leaves) == money_minor(amount)
+    assert {item.recognized_cost_code for item in leaves} == set(contract.codes)
+    assert all(item.contract_allocation["contract_id"] == "C1" for item in leaves)
+    assert all(item.warning_flags == ["assumed_average"] for item in leaves)
+    assert tuple(line.amount_minor for line in contract.details) == (10000, 20000)
+
+
+def test_missing_contract_component_amounts_are_not_filled_from_known_flow_total():
+    from costflow.services.contract_source_allocation import (
+        ContractDetail,
+        SourceContract,
+        allocate_source_detail,
+        assess_contract,
+    )
+
+    row = source()
+    row["flow_split_amount"] = ""
+    parsed = adapt(row)
+    assert parsed.ready, parsed.reasons
+    contract = SourceContract("C1", "table", "record", "V1", 30000, True, ("P1",),
+        ("06-11-0030", "08-50-0030"),
+        (ContractDetail("L1", "P1", "06-11-0030", None, "source:1"),
+         ContractDetail("L2", "P1", "08-50-0030", None, "source:2")), True)
+    assessment = assess_contract(contract, frozenset(INDEX.by_code))
+    assert "detail_amount_missing_or_invalid" in assessment.reasons
+    allocations = allocate_source_detail(parsed.details[0], (assessment,))
+    assert len(allocations) == 1 and allocations[0].amount_minor == 2742621
+    assert not allocations[0].contract_id and not allocations[0].assumed_average
+    assert all(line.amount_minor is None for line in contract.details)
+
+
+@pytest.mark.parametrize("project", ["975 Berry Ave", "345 Morse"])
+def test_repeated_single_project_labels_do_not_require_item_amounts(project):
+    row = source()
+    row.update(flow_split_amount="", sw_project_addr=f"{project}|{project}")
+    parsed = adapt(row)
+    assert parsed.ready, parsed.reasons
+    assert [(item.project_id, item.amount_minor) for item in parsed.details] == [
+        ("P1" if project == "975 Berry Ave" else "raw:345 Morse", 2742621)]
+
+
+@pytest.mark.parametrize("project", ["975 Berry Ave|100 Test Ave", "345 Morse|Other original name"])
+def test_distinct_project_totals_without_item_amounts_remain_pending(project):
+    row = source()
+    row.update(flow_split_amount="", sw_project_addr=project)
+    parsed = adapt(row)
+    assert not parsed.ready
+    assert "multiple_items_without_real_amounts" in parsed.reasons
+    assert sum(item.amount_minor for item in parsed.details) == parsed.total_minor == 2742621
+
+
+def test_ambiguous_codes_do_not_hide_real_source_nonconservation():
+    row = source()
+    row.update(flow_split_amount="20", amount="100")
+    parsed = adapt(row)
+    assert not parsed.ready and "detail_total_mismatch" in parsed.reasons
+    assert [item.amount_minor for item in parsed.details] == [2000]
+    assert parsed.total_minor == 10000
+
+
+def test_known_project_amount_rows_survive_unknown_code_positions():
+    row = source()
+    row["sw_cost_code"] = "06-11-0030|08-50-0030|06-11-0030"
+    row["sw_project_addr"] = "975 Berry Ave|100 Test Ave"
+    original = deepcopy(row)
+    parsed = adapt(row)
+    assert parsed.ready, parsed.reasons
+    assert [(item.project_id, item.amount_minor, item.code) for item in parsed.details] == [
+        ("P1", 2697069, ""), ("P2", 45552, "")]
+    assert len(parsed.diagnostics) == 2
+    assert all("multiple_codes_without_item_amounts" in reason for reason in parsed.diagnostics)
+    assert row == original == parsed.raw_source
+
+
+def test_legacy_speed_original_form_retains_single_total_with_multiple_scopes():
+    from costflow.integrations.source_flow_evidence import source_form_flow_result
+
+    def rich(value):
+        return [{"type": "text", "text": value}]
+
+    row = {"source_key": "speed_lark", "source_record_id": "legacy-source", "request_no": "R1",
+        "amount": "50.01", "raw_json": {"_original_form": {
+            "schema": "costflow.original-form.v1", "source_identity": ["speed_lark", "legacy-source"],
+            "unique_request_match": True, "source_id": "speed_2", "record": {
+                "record_id": "rec1", "fields": {
+                    "Request No.": rich("R1"), "Status": "Completed", "Amount": 50.01,
+                    "Project": rich("975 Berry Ave"), "Payee's full name": rich("Example Contractor"),
+                    "Cost Code": rich("06-11-0030|08-50-0030"),
+                    "Details": rich("Details1|Details2"),
+                    "Details-Work Schedule": rich("First work|Second work"),
+                }}}}}
+    original = deepcopy(row)
+    parsed = source_form_flow_result(row, project_resolver=PROJECTS,
+        vendor_resolver=VENDORS, code_index=INDEX)
+    assert parsed.ready, parsed.reasons
+    assert len(parsed.details) == 1
+    detail = parsed.details[0]
+    assert (detail.project_id, detail.supplier_key, detail.amount_minor, detail.code) == ("P1", "V1", 5001, "")
+    assert detail.source_item_id == "speed_lark:legacy-source:original-total"
+    assert detail.work_description == "First work|Second work"
+    assert "item:0:multiple_codes_without_item_amounts" in parsed.diagnostics
+    assert row == original == parsed.raw_source
+
+
+def test_allocation_ambiguity_keeps_manual_leaf_and_markers():
+    from costflow.schema import Record
+    from costflow.services.contract_index import ContractIndex
+    from costflow.split_engine import SplitEngine, SplitRow
+
+    row = source()
+    row["flow_split_amount"] = ""
+    parsed = adapt(row)
+    assert parsed.ready, parsed.reasons
+    record = Record(1, 1, deepcopy(row), deepcopy(row))
+    record.derived["source_flow_result"] = parsed
+    manual = SplitRow("manual-leaf", 1, None, 0, 1, split_amount=1755.29,
+        project_name="345 Morse", recognized_project_state="user", recognized_project_id="",
+        recognized_cost_code="08-50-0030", recognized_cost_code_state="user",
+        is_user_modified=True, warning_flags=["manual marker"])
+    before = deepcopy(manual)
+    record.derived["contract_manual_locks"] = {parsed.details[0].source_item_id: [manual.row_id]}
+    engine = SplitEngine(PROJECTS.index, INDEX)
+    engine.set_contract_index(ContractIndex([]))
+    engine._install(1, [manual])
+    result = engine.auto_split(record)
+    assert result == [before]
+    assert parsed.raw_source == row

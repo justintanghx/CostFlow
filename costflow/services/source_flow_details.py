@@ -49,6 +49,16 @@ def _positions(value):
     return str(value).split("|")
 
 
+def _original_project_key(value, resolved):
+    """An explicit single original name is a scope, not a standard project ID."""
+    name = str(value or "").strip()
+    if (not resolved.project_id and resolved.state != "ignored" and name
+            and "|" not in name and not is_project_placeholder(name)
+            and name.casefold() != "labor" and len(expanded_address_cores(name)) <= 1):
+        return "raw:" + name
+    return ""
+
+
 def _description_project(work, resolver):
     mentions = explicit_description_addresses(work, resolver)
     if not mentions:
@@ -169,6 +179,23 @@ def adapt_source_transaction(
         if not work:
             work = _positions(source.get("desc_reason"))
         count = len(amounts)
+        if len(codes) not in (0, 1, count):
+            # Unknown code positions do not erase observed project/amount rows.
+            # Treat all supplied codes as unresolved scope evidence instead.
+            codes = [source.get("sw_cost_code") or ""]
+        if count == 1:
+            # These are scope labels on one observed amount, not monetary rows.
+            # Keep every code/work hint for the existing contract allocator.
+            codes = [source.get("sw_cost_code") or ""]
+            work = ["\n".join(str(value or "") for value in work)]
+            if len(projects) > 1:
+                matches = [project_resolver.resolve_token(
+                    project_label_address(str(value or ""), project_resolver)) for value in projects]
+                keys = [match.project_id if match.state in {"confirmed", "suggested"}
+                        else _original_project_key(value, match)
+                        for value, match in zip(projects, matches, strict=True)]
+                if all(keys) and len(set(keys)) == 1:
+                    projects = [projects[0]]
         for name, values in (("codes", codes), ("projects", projects)):
             if len(values) not in (0, 1, count):
                 reasons.append(name + "_amount_position_conflict")
@@ -229,6 +256,10 @@ def adapt_source_transaction(
             # Positional conflicts, explicit project failures and Labor headings
             # never fall back to text, nor may text create extra amount rows.
             project_id = _description_project(str(entry.get("work_description") or ""), project_resolver)
+        if not project_id and len(probes) == 1:
+            project_id = _original_project_key(project_raw, resolved[0])
+            if project_id:
+                diagnostics.append(f"item:{pos}:project_original_name")
         if len(project_ids) > 1:
             reasons.append(f"item:{pos}:multiple_projects_without_item_amounts")
         if not project_id:
@@ -243,7 +274,11 @@ def adapt_source_transaction(
             code = dictionary_cost_code(original_code, code_index)
             if not code:
                 if len(source_cost_code_items(original_code)) > 1:
-                    reasons.append(f"item:{pos}:multiple_codes_without_item_amounts")
+                    # The project-specific amount is observed. Only its code /
+                    # contract allocation is unknown, so let the allocator use
+                    # the eligible same-project/supplier candidates. This does
+                    # not fill missing amounts in a contract's own ledger.
+                    diagnostics.append(f"item:{pos}:multiple_codes_without_item_amounts")
                 else:
                     diagnostics.append(f"item:{pos}:code_unrecognized")
         else:

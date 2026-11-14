@@ -2164,3 +2164,40 @@ def test_bound_project_display_number_update_preserves_uid_and_manual_source():
     assert write[1:4] == ("stable-uid", "S0357", "1371 Juanita Way")
     assert '"manual_group": "retained"' in write[4]
     assert write[5] == "manual"
+
+
+def test_contract_ledger_original_name_header_and_line_are_displayed_without_fake_master():
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    observed = []
+
+    def runner(query, params):
+        sql = " ".join(query.casefold().split())
+        observed.append(sql)
+        if "coalesce(max(revision)" in sql:
+            return [{"revision": 1, "generated_at": "2026-11-14T00:00:00+00:00"}]
+        if "contract_page_directories" in sql:
+            assert "left(members.project_id,4)='raw:'" in sql
+            assert "substring(members.project_id from 5)" in sql
+            assert "coalesce(nullif(project.project_name,''), case" in sql
+            return [{"id": "raw-contract", "project_name": "345 Morse", "project_ids": ["raw:345 Morse"]}]
+        if "select id as row_key" in sql:
+            assert ["raw:345 Morse"] in params
+            return [{"row_key": "raw-contract", "id": "raw-contract", "project_id": "raw:345 Morse",
+                     "contract_name": "Original name scope", "contract_amount": "1755.29", "revision": 1}]
+        if "select id, contract_id" in sql:
+            assert "left(cloud_contract_ledger_lines.project_id,4)='raw:'" in sql
+            assert "substring(cloud_contract_ledger_lines.project_id from 5)" in sql
+            return [{"id": "raw-line", "contract_id": "raw-contract", "project_id": "raw:345 Morse",
+                     "project_name": "345 Morse", "scope_cost_code": "01-100", "split_amount": "1755.29",
+                     "line_raw_json": {"user_edited": True}, "revision": 1}]
+        raise AssertionError(sql)
+
+    payload = PostgresReadModelProvider("postgresql://example", query_runner=runner).contract_ledger(
+        project_ids=("raw:345 Morse",))
+    assert payload["contracts"][0]["project_id"] == "raw:345 Morse"
+    assert payload["contracts"][0]["project_name"] == "345 Morse"
+    assert payload["lines"][0]["project_name"] == "345 Morse"
+    assert payload["lines"][0]["split_amount"] == "1755.29"
+    assert payload["lines"][0]["line_raw_json"] == {"user_edited": True}
+    assert all("insert into cloud_project_master" not in sql for sql in observed)

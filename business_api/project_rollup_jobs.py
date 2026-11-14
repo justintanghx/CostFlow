@@ -33,6 +33,7 @@ from .postgres_read_models import (
     _project_is_sub_row,
     _summary_values,
 )
+from .project_grouping import project_directory_sql, project_group_sql
 
 ORG_ID = "local"
 PROJECT_ROLLUP_JOB_TYPE = "recalculate_project_rollups"
@@ -145,7 +146,7 @@ async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_s
         return await _prepare_project_note_refresh(cur, project_ids)
 
     await cur.execute(
-        """
+        f"""
         select
           p.project_id,
           coalesce(nullif(p.project_number,''),p.project_id) as project_number,
@@ -168,7 +169,7 @@ async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_s
           coalesce(pending_override.revision,0) as override_pending_cost_row_revision,
           coalesce(pending_note_override.revision,0)
             as override_pending_cost_note_row_revision
-        from cloud_project_master p
+        from {project_directory_sql()} p
         left join cloud_project_profile pp
           on pp.org_id=p.org_id and pp.project_id=p.project_id
          and coalesce(pp.is_deleted,0)=0
@@ -303,9 +304,9 @@ async def _prepare_project_note_refresh(cur: Any, project_ids: tuple[str, ...]) 
     if not project_ids:
         raise FinancialAuthorityError("note refresh requires scoped prior financial authority")
     await cur.execute(
-        """select current.project_id,current.values,current.output_revision
+        f"""select current.project_id,current.values,current.output_revision
         from business_project_financial_current_read current
-        join cloud_project_master project on project.org_id=current.org_id
+        join {project_directory_sql()} project on project.org_id=current.org_id
           and project.project_id=current.project_id and coalesce(project.is_deleted,0)=0
         join business_projection_revisions counter on counter.projection_key='project_rollup'
           and counter.revision=current.output_revision
@@ -330,8 +331,8 @@ async def _prepare_project_note_refresh(cur: Any, project_ids: tuple[str, ...]) 
     # Refresh only verified display fields. Preserve all financial/area values
     # and their versions; the shared publisher still validates input fences.
     await cur.execute(
-        """select p.project_id,p.raw_json as project_raw_json,pp.project_type,pp.cost_owner,pp.show_in_cost_summary
-        from cloud_project_master p left join cloud_project_profile pp
+        f"""select p.project_id,p.raw_json as project_raw_json,pp.project_type,pp.cost_owner,pp.show_in_cost_summary
+        from {project_directory_sql()} p left join cloud_project_profile pp
           on pp.org_id=p.org_id and pp.project_id=p.project_id and coalesce(pp.is_deleted,0)=0
         where p.org_id=%s and p.project_id=any(%s::text[]) and coalesce(p.is_deleted,0)=0
         order by p.project_id""", (ORG_ID, list(project_ids)),
@@ -430,14 +431,14 @@ async def _load_summary_source_project_tokens(
     # intact because that consumer also decodes legacy JSON strings. Missing
     # and JSON-null token keys both have the same .get() value there.
     await cur.execute(
-        """
+        f"""
         with scoped_flow as materialized (
-          select distinct org_id,source_key,record_key,recognized_project_id
+          select distinct org_id,source_key,record_key,{project_group_sql("business_flow_projection_leaf_rows")} as recognized_project_id
           from business_flow_projection_leaf_rows
           where org_id=%s and is_leaf=true
-            and recognized_project_id=any(%s::text[])
-            and recognized_project_state in
-                ('confirmed','suggested','manual_override','user')
+            and {project_group_sql("business_flow_projection_leaf_rows")}=any(%s::text[])
+            and (recognized_project_state in ('confirmed','suggested','manual_override','user')
+              or nullif(btrim(recognized_project_id),'') is null)
         )
         select flow.recognized_project_id as project_id,
           source.desc_project,source.desc_project_addr,source.sw_project_addr,
@@ -461,7 +462,10 @@ async def _load_summary_source_project_tokens(
         project_id = str(row.get("project_id") or "").strip()
         if not project_id:
             continue
-        for token in source_project_tokens(row):
+        # A manual raw-name group belongs to its leaf, not the parent
+        # source's multi-project text. Standard groups retain source aliases.
+        tokens = (project_id[4:],) if project_id.startswith("raw:") else source_project_tokens(row)
+        for token in tokens:
             clean = str(token or "").strip()
             if clean:
                 tokens_by_project[project_id].setdefault(clean.casefold(), clean)

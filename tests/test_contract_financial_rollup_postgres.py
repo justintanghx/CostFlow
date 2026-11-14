@@ -466,3 +466,90 @@ async def _scenario(dsn):
         await assert_facts("1420")
     finally:
         await repository._pool.close()
+
+
+def test_original_name_group_reaches_financial_summary_without_changing_manual_rows(postgres_dsn):
+    from business_api.canonical_cost_facts import canonical_flow_cost_facts_cte
+    from business_api.dependency_scopes import _expand_scope
+    from business_api.postgres_read_models import PostgresReadModelProvider
+    from business_api.project_analysis_outputs import _build_with_transaction_reader
+    from business_api.project_grouping import project_directory_sql
+    from business_api.project_publication_inputs import _project_scope, _scope_inputs
+    from business_api.project_rollup_jobs import prepare_project_rollup_inputs
+    from business_api.vendor_supplier_jobs import _resolved_leaf_rows, _supplier_rollup_rows
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("insert into source_transactions(source_key,record_key,request_no,amount,"
+                                      "flow_type,status,sw_project_addr) values"
+                                      "('speed_lark','request:202602130109','202602130109',2000,'Speed Lark','Approved','344 Morse | 346 Morse')")
+                    await cur.execute("""insert into split_rows(org_id,row_id,record_id,record_key,level,sort_order,
+                        project_name,recognized_project_id,recognized_project_state,split_amount,is_user_modified)
+                        values('local','L3-9',481578611471259461,'request:202602130109',3,9,'345 Morse','','user',1755.29,true)""")
+                    await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,
+                        record_id,row_id,level,sort_order,is_leaf,project_name,recognized_project_id,
+                        recognized_project_state,recognized_cost_code,split_amount,is_user_modified,output_revision)
+                        values('local','speed_lark','request:202602130109',481578611471259461,'L3-9',3,9,true,'345 Morse','',
+                          'user','01-01-0010',1755.29,true,1),
+                          ('local','speed_lark','request:202602130109',481578611471259461,'raw-auto',3,10,true,'Unknown exact name','',
+                          'unmatched','01-01-0010',20,false,1),
+                          ('local','speed_lark','request:202602130109',481578611471259461,'ignored-name',3,11,true,'Ignored','',
+                          'ignored','01-01-0010',10,false,1)""")
+                    await cur.execute("""insert into business_vendor_resolution_rows(org_id,source_key,record_key,
+                        record_id,raw_payee,recognized_vendor_id,recognized_vendor_name,recognized_vendor_state,
+                        output_revision,flow_output_revision) values('local','speed_lark','request:202602130109',
+                        481578611471259461,'Recipient A','A','Recipient A','confirmed',1,1)""")
+                    supplier_leaves = await _resolved_leaf_rows(cur, project_ids=('raw:345 Morse',))
+                    assert len(supplier_leaves) == 1 and supplier_leaves[0]['row_id'] == 'L3-9'
+                    await cur.execute("select * from cloud_vendor_master where org_id='local'")
+                    supplier_rows = _supplier_rollup_rows(masters=await cur.fetchall(), leaf_rows=supplier_leaves)
+                    assert [(row.project_id, row.vendor_id, row.split_amount) for row in supplier_rows
+                            if row.project_id] == [('raw:345 Morse', 'A', Decimal('1755.29'))]
+                    await cur.execute("select * from split_rows where row_id='L3-9'")
+                    before = await cur.fetchone()
+                    await cur.execute(f"with {canonical_flow_cost_facts_cte(project_scoped=True)} "
+                                      "select * from canonical_flow_cost_facts order by row_id",
+                                      ('local', ['raw:345 Morse'], 'local'))
+                    facts = await cur.fetchall()
+                    assert len(facts) == 1 and facts[0]['row_id'] == 'L3-9'
+                    assert facts[0]['split_amount'] == Decimal('1755.29')
+                    assert facts[0]['recognized_project_id'] == ''
+                    assert facts[0]['recognized_project_state'] == 'user'
+                    assert facts[0]['is_user_modified'] is True
+                    await cur.execute(f"select project_id,project_name from {project_directory_sql()} project "
+                                      "where org_id='local' and project_id like 'raw:%%' order by project_id")
+                    assert [(row['project_id'], row['project_name']) for row in await cur.fetchall()] == [
+                        ('raw:345 Morse', '345 Morse'), ('raw:Unknown exact name', 'Unknown exact name')]
+                    scope = await _expand_scope(cur, org_id='local', projects=('raw:345 Morse',))
+                    assert 'raw:345 Morse' in scope.project_ids
+                    inputs = await _scope_inputs(cur, 'local', projects=('raw:345 Morse',))
+                    assert ('speed_lark', 'request:202602130109') in _project_scope(inputs, 'local', 'raw:345 Morse').source_records
+                    prepared = await prepare_project_rollup_inputs(cur, {'job_id': 'raw-summary',
+                        'project_ids': ['raw:345 Morse']})
+                    summary = prepared.values_by_project['raw:345 Morse']
+                    assert summary['summary_project_name'] == '345 Morse'
+                    assert summary['summary_paid_amount'] == 1755.29
+                    assert summary['summary_incurred_cost'] == 1755.29
+                    assert summary['summary_show_in_cost_summary'] is True
+                    await cur.execute("insert into cloud_contract_ledger(id,org_id,project_id,contract_name,"
+                                      "contract_amount,vendor_id) values('raw-caption','local','raw:345 Morse','Raw scope',0,'A')")
+                    await cur.execute("insert into cloud_contract_ledger_lines(id,org_id,contract_id,project_id,"
+                                      "scope_cost_code,split_amount) values('raw-caption-line','local','raw-caption',"
+                                      "'raw:345 Morse','01-01-0010',0)")
+                    ledger = await _build_with_transaction_reader(cur, lambda fetchall:
+                        PostgresReadModelProvider('', org_id='local', query_runner=fetchall).contract_ledger(
+                            project_ids=('raw:345 Morse',)))
+                    assert ledger['contracts'][0]['project_name'] == '345 Morse'
+                    assert ledger['lines'][0]['project_name'] == '345 Morse'
+                    assert ledger['lines'][0]['project_id'] == 'raw:345 Morse'
+                    await cur.execute("select * from split_rows where row_id='L3-9'")
+                    assert await cur.fetchone() == before
+                    await cur.execute("select count(*) as count from cloud_project_master where project_id like 'raw:%%'")
+                    assert (await cur.fetchone())['count'] == 0
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())

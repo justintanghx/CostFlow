@@ -1353,15 +1353,15 @@ class SplitEngine:
             row_id = (root_id if leaf_count == 1 else
                       f"{record.record_id}-SRC-" + sha256(identity.encode()).hexdigest()[:20])
             project = project_index.by_id.get(allocation.project_id.upper())
-            project_name = project.name if project else allocation.project_id
+            project_name = project.name if project else allocation.project_id.removeprefix("raw:")
             row = SplitRow(row_id, record.record_id,
                 root_id if leaf_count > 1 else None,
                 3 if leaf_count > 1 else 0, index + 1,
                 project_name=project_name, cost_code=allocation.code,
                 split_amount=allocation.amount_minor / 100, split_basis=allocation.basis,
-                recognized_project_id=allocation.project_id,
+                recognized_project_id="" if allocation.project_id.startswith("raw:") else allocation.project_id,
                 recognized_project_name=project_name if project else "",
-                recognized_project_state="confirmed" if allocation.project_id else "unmatched",
+                recognized_project_state="confirmed" if allocation.project_id and not allocation.project_id.startswith("raw:") else "unmatched",
                 recognized_cost_code=allocation.code,
                 recognized_cost_code_state="confirmed" if allocation.code else "unmatched",
                 warning_flags=(["assumed_average"] if allocation.assumed_average else [])

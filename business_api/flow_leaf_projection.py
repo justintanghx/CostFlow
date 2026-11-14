@@ -2359,6 +2359,36 @@ def _deleted_manual_row_ids(rows):
     return {_text(row.get("row_id")) for packed in rows
             if _int((row := _unpack_manual_projection_row(packed)).get("is_deleted"))}
 
+def automatic_leaf_allocation(leaf, assessments):
+    """Refresh one automatic scope using the existing allocator, without splitting."""
+    from dataclasses import asdict
+
+    from costflow.services.contract_source_allocation import (
+        FlowDetail,
+        allocate_source_detail,
+        money_minor,
+    )
+
+    metadata = leaf.contract_allocation or {}
+    if (metadata.get("contract_id") and metadata.get("code") == leaf.code
+            and metadata.get("project_id") == leaf.project_id
+            and metadata.get("amount_minor") == money_minor(leaf.amount)):
+        return None
+    work = metadata.get("source_work") or {}
+    source_item_id = metadata.get("source_item_id") or leaf.row_id
+    description = (work.get("description", "") if isinstance(work, dict)
+                   and work.get("source_item_id") == source_item_id else leaf.detail)
+    # A missing item annotation must not erase an explicitly priced change
+    # that the normal matcher would retain independently. Valid persisted
+    # sibling allocations returned above are not vetoed by aggregate text.
+    rows = allocate_source_detail(FlowDetail(source_item_id, leaf.project_id,
+        leaf.vendor_id, money_minor(leaf.amount), leaf.code, description), assessments)
+    if len(rows) != 1 or not rows[0].contract_id or rows[0].project_id != leaf.project_id:
+        return None
+    allocation = {**metadata, **asdict(rows[0]), "supplier_key": leaf.vendor_id}
+    return allocation if allocation != metadata else None
+
+
 def project_manual_leaf_update(current: FlowLeafProjectionRow, manual: FlowLeafProjectionRow,
                                *, output_revision: int) -> FlowLeafProjectionRow:
     """Derive one locked, validated scalar edit without rebuilding its siblings.

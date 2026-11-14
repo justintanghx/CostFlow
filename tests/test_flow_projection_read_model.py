@@ -334,6 +334,7 @@ def test_flow_projection_empty_filter_reads_all_non_hidden_projects() -> None:
         if "where leaf.org_id=%s and leaf.is_leaf=true" in sql
         and " as recognized_project_id" in sql
         and "from scoped_records scope" not in sql
+        and "sum(leaf.split_amount) as split_amount,count(*) as row_count" not in sql
     ]
     assert organization_detail_sql
     assert all(

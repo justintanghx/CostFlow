@@ -536,3 +536,32 @@ def test_current_official_source_validation_detects_changed_record(monkeypatch):
     data["records"][0]["fields"]["final"] = 99
     with pytest.raises(ValueError, match="source_changed_repreview"):
         asyncio.run(verify_current_capture(parsed))
+
+
+def test_original_project_name_import_uses_raw_group_without_master_mutation():
+    from copy import deepcopy
+
+    data = manifest()
+    data["capture"]["records"][0]["fields"]["project"] = "345 Morse"
+    parsed = parse(data)
+    projects = deepcopy(PROJECTS)
+    packets = prepare_packets(parsed.rows, parsed.source_metadata["schema"],
+                              projects=projects, vendors=VENDORS, codes=CODES)
+    packet = packets[0]
+    assert not packet["pending_reasons"]
+    assert packet["source_contract"]["projects"] == ("raw:345 Morse",)
+    assert packet["source_contract"]["details"][0]["project_id"] == "raw:345 Morse"
+    assert packet["source_contract"]["details"][0]["amount_minor"] == 10000
+    assert packet["display"]["project_names"] == {"raw:345 Morse": "345 Morse"}
+    assert projects == PROJECTS
+    assert packet["raw_record"] == parsed.rows[0]
+
+
+def test_original_project_import_does_not_invent_placeholder_groups():
+    data = manifest()
+    data["capture"]["records"][0]["fields"]["project"] = "Multiple Projects"
+    parsed = parse(data)
+    packet = prepare_packets(parsed.rows, parsed.source_metadata["schema"],
+                             projects=PROJECTS, vendors=VENDORS, codes=CODES)[0]
+    assert packet["pending_reasons"]
+    assert not packet["source_contract"]["details"]

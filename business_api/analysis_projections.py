@@ -92,6 +92,7 @@ from costflow.services.project_fact_views import (
 
 from .cache_memory import retained_payload_bytes
 from .canonical_cost_facts import canonical_flow_cost_facts_cte, effective_contract_ids_sql
+from .project_grouping import project_directory_sql, project_group_sql
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
 ANALYSIS_VIEW_KEYS = frozenset({"cost_code", "fee_category", "metrics", "supplier", "payment", "cost_summary_detail"})
@@ -679,7 +680,7 @@ def _metadata(
 ) -> dict[str, Any]:
     if view_key == "supplier":
         rows = fetchall(
-            """
+            f"""
             select output.output_revision,output.created_at as generated_at,
               output.vendor_resolution_revision,
               (select count(*) from cloud_vendor_master vendor
@@ -689,11 +690,11 @@ def _metadata(
                from cloud_vendor_master vendor
                where vendor.org_id=%s and coalesce(vendor.is_deleted,0)=0)
                as vendor_master_revision_sum,
-              (select count(*) from cloud_project_master project
+              (select count(*) from {project_directory_sql()} project
                where project.org_id=%s and project.project_id=any(%s)
                  and coalesce(project.is_deleted,0)=0) as project_count,
               (select coalesce(sum(coalesce(project.revision,0)),0)
-               from cloud_project_master project
+               from {project_directory_sql()} project
                where project.org_id=%s and project.project_id=any(%s)
                  and coalesce(project.is_deleted,0)=0)
                as project_revision_sum
@@ -723,13 +724,13 @@ def _metadata(
         }
     if view_key == "metrics":
         rows = fetchall(
-            """
+            f"""
             select output.output_revision, output.created_at as generated_at,
-              (select count(*) from cloud_project_master project
+              (select count(*) from {project_directory_sql()} project
                where project.org_id=%s and project.project_id=any(%s)
                  and coalesce(project.is_deleted,0)=0) as project_count,
               (select coalesce(sum(coalesce(project.revision,0)),0)
-               from cloud_project_master project
+               from {project_directory_sql()} project
                where project.org_id=%s and project.project_id=any(%s)
                  and coalesce(project.is_deleted,0)=0)
                as project_revision_sum
@@ -781,7 +782,7 @@ def _metadata(
     if view_key not in {"cost_code", "fee_category"}:
         raise ReadModelUnavailable(f"analysis projection {view_key!r} is unavailable")
     rows = fetchall(
-        """
+        f"""
         select output.output_revision, output.created_at as flow_generated_at,
           coalesce(project_rollup.output_revision,0) as project_rollup_revision,
           coalesce(project_rollup.created_at::text,'') as project_generated_at,
@@ -821,11 +822,11 @@ def _metadata(
           (select coalesce(sum(coalesce(dict.revision,0)),0)
            from cloud_cost_code_dict dict
            where dict.org_id=%s and coalesce(dict.is_deleted,0)=0) as cost_code_revision_sum,
-          (select count(*) from cloud_project_master project
+          (select count(*) from {project_directory_sql()} project
            where project.org_id=%s and project.project_id=any(%s)
              and coalesce(project.is_deleted,0)=0) as project_count,
           (select coalesce(sum(coalesce(project.revision,0)),0)
-           from cloud_project_master project
+           from {project_directory_sql()} project
            where project.org_id=%s and project.project_id=any(%s)
              and coalesce(project.is_deleted,0)=0) as project_revision_sum,
           (select coalesce(sum(ledger.revision),0) from business_financial_ledgers ledger
@@ -1009,11 +1010,11 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
               select scoped.org_id,scoped.source_key,scoped.record_key,
                      scoped.row_id,scoped.parent_row_id,
                      scoped.row_id as origin_row_id,
-                     scoped.recognized_project_id as project_id,
+                     {project_group_sql("scoped")} as project_id,
                      scoped.split_amount as selected_split_amount
               from business_flow_projection_leaf_rows scoped
               where scoped.org_id=%s and scoped.is_leaf=true
-                and scoped.recognized_project_id=any(%s)
+                and {project_group_sql("scoped")}=any(%s)
               union
               select parent.org_id,parent.source_key,parent.record_key,
                      parent.row_id,parent.parent_row_id,
@@ -1059,13 +1060,13 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
                      -- this boundary the planner can use the project-order index
                      -- with no project predicate for every displayed leaf.
                      with record_projects as materialized (
-                       select sibling.recognized_project_id
+                       select {project_group_sql("sibling")} as recognized_project_id
                        from business_flow_projection_leaf_rows sibling
                        where sibling.org_id=fact.org_id
                          and sibling.source_key=fact.source_key
                          and sibling.record_key=fact.record_key
                          and sibling.is_leaf=true
-                         and nullif(btrim(sibling.recognized_project_id),'') is not null
+                         and {project_group_sql("sibling")} is not null
                      )
                      select distinct recognized_project_id from record_projects
                      order by recognized_project_id
@@ -1692,7 +1693,7 @@ def _metric_rows(
     limit: int,
 ) -> list[dict[str, Any]]:
     rows = fetchall(
-        """
+        f"""
         select 'metrics:' || rollup.project_id as sort_key,
                rollup.project_id,
                coalesce(nullif(project.project_name,''),
@@ -1703,7 +1704,7 @@ def _metric_rows(
                rollup.values->>'summary_budget_unit_metric' as budget_unit_metric,
                rollup.values->>'summary_dynamic_unit_metric' as dynamic_unit_metric
         from business_project_financial_current_read rollup
-        join cloud_project_master project
+        join {project_directory_sql()} project
           on project.org_id=rollup.org_id
          and project.project_id=rollup.project_id
          and coalesce(project.is_deleted,0)=0
@@ -1815,7 +1816,7 @@ def _load_supplier_rows(
                  master.vendor_id is null as is_unmatched,
                  fact.split_amount::numeric as split_amount
           from canonical_flow_cost_facts fact
-          join cloud_project_master project
+          join {project_directory_sql()} project
             on project.org_id=fact.org_id
            and project.project_id=fact.project_id
            and coalesce(project.is_deleted,0)=0
@@ -1967,13 +1968,13 @@ def _load_payment_source_rows(
           sum(fact.split_amount) as split_amount,
           fact.flow_type,fact.flow_status as status,fact.request_no,
           fact.include_in_dynamic_override as dynamic_override,
-          fact.recognized_project_name as project_name,
+          coalesce(nullif(fact.recognized_project_name,''),project.project_name) as project_name,
           dict.description as cost_code_description,
           dict.desc_zh as cost_code_description_zh,rollup.values->>'summary_budget_amount' as budget_amount,
           rollup.values->>'summary_dynamic_cost' as dynamic_cost,
           rollup.values->>'summary_incurred_cost' as incurred_cost
         from canonical_flow_cost_facts fact
-        join cloud_project_master project on project.org_id=fact.org_id and project.project_id=fact.project_id
+        join {project_directory_sql()} project on project.org_id=fact.org_id and project.project_id=fact.project_id
           and coalesce(project.is_deleted,0)=0
         left join cloud_cost_code_dict dict on dict.org_id=fact.org_id and dict.code=fact.cost_code
           and coalesce(dict.is_deleted,0)=0
@@ -1983,7 +1984,7 @@ def _load_payment_source_rows(
           and (%s::text[] = '{{}}'::text[] or fact.record_key=any(%s))
         group by fact.project_id,fact.cost_code,
           fact.flow_type,fact.flow_status,fact.request_no,
-          fact.include_in_dynamic_override,fact.recognized_project_name,
+          fact.include_in_dynamic_override,fact.recognized_project_name,project.project_name,
           dict.description,dict.desc_zh,
           rollup.values->>'summary_budget_amount',
           rollup.values->>'summary_dynamic_cost',

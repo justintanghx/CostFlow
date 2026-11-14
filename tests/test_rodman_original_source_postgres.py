@@ -73,6 +73,16 @@ def test_rodman_original_source_http_postgres_partial_rounding(postgres_dsn):
                 await _split_http_run(client, fingerprint.json()["job_id"])
                 for kind in ("rebuild_split_rows", "rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_contract_rollups", "recalculate_project_rollups"):
                     await _split_http_run(client, jobs[kind])
+                    if kind == "rebuild_split_rows":
+                        # Simulate a retained automatic code from before the contract
+                        # was refreshed. The normal contract job must save its repair
+                        # in a new FLOW generation, not only derive attribution.
+                        async with repo._pool.connection() as conn:
+                            async with conn.cursor() as cur:
+                                await cur.execute("update business_flow_projection_leaf_rows set "
+                                    "recognized_cost_code='08-50-0030',recognized_cost_code_state='confirmed' "
+                                    "where is_leaf and coalesce(contract_allocation->>'contract_id','')<>''")
+                            await conn.commit()
             after = await _split_compensation_state(repo)
             _split_compensation_preserved(before, after, original_jobs=False)
             assert len(after["business_compute_jobs"]) == 6
@@ -80,24 +90,37 @@ def test_rodman_original_source_http_postgres_partial_rounding(postgres_dsn):
             leaves = [r for r in after["business_flow_projection_leaf_rows"] if r["is_leaf"]]
             assert len(leaves) == 10
             assert sum(Decimal(str(r["split_amount"])) for r in leaves) == Decimal("200679.35")
+            repaired = next(r for r in leaves if Decimal(str(r["split_amount"])) == Decimal("53941.39"))
+            assert repaired["recognized_cost_code"] == "06-11-0000"
+            metadata = repaired["contract_allocation"]
+            metadata = json.loads(metadata) if isinstance(metadata, str) else metadata
+            assert metadata["code"] == repaired["recognized_cost_code"]
+            assert metadata["amount_minor"] == 5394139 and metadata["contract_id"]
+            assert repaired["output_revision"] > min(r["output_revision"] for r in leaves)
             async with repo._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute("select allocations_json from business_contract_attribution_rows where project_id='S0047'")
                     allocations = [a for row in await cur.fetchall() for a in (json.loads(row["allocations_json"]) if isinstance(row["allocations_json"], str) else row["allocations_json"])]
                     linked = [a for a in allocations if a.get("contract_id")]
-                    assert len(linked) == 1 and linked[0]["amount_minor"] == 5394139
+                    assert len(linked) == 8 and sum(a["amount_minor"] for a in linked) == 18891501
+                    await cur.execute("select count(*) as stale from business_vendor_resolution_rows v "
+                        "join (select org_id,source_key,record_key,max(output_revision) as revision "
+                        "from business_flow_projection_leaf_rows where is_leaf "
+                        "group by org_id,source_key,record_key) f using(org_id,source_key,record_key) "
+                        "where v.flow_output_revision<>f.revision")
+                    assert (await cur.fetchone())["stale"] == 0
                     inputs = await load_project_financial_inputs(cur, ("S0047",))
                     facts = compute_project_financial_facts(inputs)[0]["S0047"]
                     assert facts.paid == Decimal("200679.35")
-                    assert facts.incurred == facts.dynamic == Decimal("335652.96")
+                    assert facts.incurred == facts.dynamic == Decimal("200679.35")
                     await cur.execute("select v.values from business_project_financial_heads h "
                         "join business_project_financial_versions v using(org_id,project_id,financial_revision) "
                         "where h.project_id='S0047'")
                     published = (await cur.fetchone())["values"]
                     assert Decimal(str(published["summary_paid_amount"])) == Decimal("200679.35")
-                    assert Decimal(str(published["summary_incurred_cost"])) == Decimal("335652.96")
-                    assert Decimal(str(published["summary_dynamic_cost"])) == Decimal("335652.96")
-                    assert sum(a["amount_minor"] for a in allocations if a["basis"] == "source_contract_amount_conflict") == 13497362
+                    assert Decimal(str(published["summary_incurred_cost"])) == Decimal("200679.35")
+                    assert Decimal(str(published["summary_dynamic_cost"])) == Decimal("200679.35")
+                    assert sum(a["amount_minor"] for a in allocations if a["basis"] == "source_contract_amount_conflict") == 0
                     assert sum(a["amount_minor"] for a in allocations if a["basis"] == "source_contract_change_order_conflict") == 1176434
         finally:
             if provider is not None:

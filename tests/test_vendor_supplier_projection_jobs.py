@@ -799,7 +799,9 @@ def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> Non
         for sql, _params in cursor.calls
         if "from canonical_flow_cost_facts fact" in sql
     )
-    assert "join cloud_project_master project" in leaf_query
+    assert "from cloud_project_master" in leaf_query
+    assert "original_name_group" in leaf_query
+    assert "project.project_id=fact.project_id" in leaf_query
     assert "coalesce(project.is_deleted,0)=0" in leaf_query
     assert "canonical_flow_cost_facts.v1" in leaf_query
     assert "leaf.recognized_project_state in" in leaf_query
@@ -1014,3 +1016,32 @@ def test_migration_028_defines_private_typed_vendor_and_supplier_outputs() -> No
     assert "costflow_business" in sql
     assert "contract" not in sql
     assert "payment" not in sql
+
+
+def test_supplier_rollup_keeps_original_name_amount_and_vendor_boundaries():
+    from decimal import Decimal
+
+    from business_api.project_grouping import project_directory_sql
+    from business_api.vendor_supplier_jobs import _resolved_leaf_rows, _supplier_rollup_rows
+
+    class Cursor:
+        async def execute(self, sql, params):
+            assert "join " + project_directory_sql() + " project" in sql
+            assert "fact.include_in_dynamic='yes'" in sql
+            assert params == ("local", ["raw:345 Morse"], ["raw:345 Morse"])
+
+        async def fetchall(self):
+            return [{"project_id": "raw:345 Morse", "row_id": "L3-9", "record_id": 481578611471259461,
+                     "recognized_vendor_id": "vendor-A", "raw_payee": "Supplier A",
+                     "split_amount": Decimal("1755.29"), "leaf_output_revision": 1}]
+
+    leaves = asyncio.run(_resolved_leaf_rows(Cursor(), project_ids=("raw:345 Morse",)))
+    masters = [{"vendor_id": "vendor-A", "vendor_name": "Supplier A"},
+               {"vendor_id": "vendor-B", "vendor_name": "Supplier B"}]
+    rows = _supplier_rollup_rows(masters=masters, leaf_rows=[*leaves,
+        {**leaves[0], "project_id": "standard-345", "split_amount": Decimal("9.00")},
+        {**leaves[0], "recognized_vendor_id": "vendor-B", "split_amount": Decimal("3.00")}])
+    amounts = {(row.project_id, row.vendor_id): row.split_amount for row in rows if row.project_id}
+    assert amounts == {("raw:345 Morse", "vendor-A"): Decimal("1755.29"),
+                       ("raw:345 Morse", "vendor-B"): Decimal("3.00"),
+                       ("standard-345", "vendor-A"): Decimal("9.00")}
