@@ -5,6 +5,7 @@ import uuid
 
 import pytest
 
+from business_api.authority_jobs import recalculate_contract_rollups
 from business_api.compute_projection_jobs import ensure_required_projection_bootstrap_jobs
 from business_api.impact import ImpactGraph
 from business_api.models import MutationDryRunRequest, SourceImportRequest, UserContext
@@ -52,8 +53,10 @@ def test_final_leaf_delete_restore_and_invalid_zero_proofs(postgres_dsn, monkeyp
                 await conn.execute("update cloud_project_master set project_name='16970 Cypress Way' where project_id='project-1'")
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                                    "('local','01-74-0000','Cleaning',2)")
-                await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
-                                   "values(1,'empty-contracts','recalculate_contract_rollups',0)")
+                # A real empty baseline keeps the output and revision counter aligned.
+                async with conn.cursor() as cur:
+                    baseline = await recalculate_contract_rollups(cur, {"job_id": "empty-contracts"})
+                    assert baseline.output_revision == 1 and baseline.row_count == 0
             body = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
                 client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=[{
                     "raw_json": {"__lark_source_times": {"updated_at": "2026-09-01T00:00:00Z"}},

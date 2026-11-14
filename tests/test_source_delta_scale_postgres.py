@@ -7,6 +7,7 @@ from time import perf_counter
 
 import pytest
 
+from business_api.authority_jobs import recalculate_contract_rollups
 from business_api.impact import ImpactGraph
 from business_api.models import (
     SourceDeltaCommitRequest,
@@ -54,8 +55,10 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                     "from generate_series(1,437) n")
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                     "('local','01-00-0000','General',1),('local','01-01-0010','Original',3)")
-                await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
-                    "values(1,'scale-contracts','recalculate_contract_rollups',0)")
+                # A real empty baseline keeps the output and revision counter aligned.
+                async with conn.cursor() as cur:
+                    baseline = await recalculate_contract_rollups(cur, {"job_id": "scale-contracts"})
+                    assert baseline.output_revision == 1 and baseline.row_count == 0
             initial = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
                 client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=rows)
             started = perf_counter()
@@ -228,7 +231,7 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                     elif "pending_jobs as materialized" in normalized:
                         diagnostic_queries.setdefault("publication_inputs", (sql, params))
                 if normalized.startswith("select") and "raw_json" in normalized and "from source_transactions" in normalized:
-                    body_reads.append(params)
+                    body_reads.append((normalized, params))
                 if "version.values as base_values" in normalized:
                     publisher_body_scopes.append(set(params[2]))
                 query_started = perf_counter()
@@ -256,10 +259,15 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                     profile.disable()
             record_property("delta_source_commit_ms", (perf_counter() - started) * 1000)
             assert changed.revision == first.revision + 1 and changed.rows_imported == 25208
-            # Initial comparison and persisted hashes; reconciliation reuses its
-            # locked parents instead of reading the same bodies a third time.
-            assert len(body_reads) == 2
-            assert all(set(params[1]) == set(checked.upload_record_keys) for params in body_reads)
+            # Original-form evidence adds one bounded cache read. The two
+            # ordinary body reads still reuse only the 200 changed identities.
+            evidence_reads = [(sql, params) for sql, params in body_reads
+                              if "raw_json ? '_original_form'" in sql]
+            assert len(evidence_reads) == 1
+            assert evidence_reads[0][1][:2] == ("local", "speed_lark")
+            assert len(body_reads) == 3
+            assert all("record_key=any(" in sql for sql, _ in body_reads)
+            assert all(set(params[-1]) == set(checked.upload_record_keys) for _, params in body_reads)
             assert len(locked_parent_reads) == 1
             parent_params, parent_count = locked_parent_reads[0]
             assert parent_count == 200 and set(parent_params[3]) == set(checked.upload_record_keys)

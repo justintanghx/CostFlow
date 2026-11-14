@@ -22,32 +22,37 @@ postgres_dsn = _postgres_dsn
 
 
 @pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
-@pytest.mark.parametrize("manual_choice", [False, True])
-def test_eager_multi_contract_publication_reaches_two_native_clients(postgres_dsn, monkeypatch, manual_choice):
+@pytest.mark.parametrize(("manual_choice", "original_source"), [(False, True), (True, False), (False, False)],
+                         ids=["automatic-source", "explicit-manual", "protected-unmapped"])
+def test_eager_multi_contract_publication_reaches_two_native_clients(
+    postgres_dsn, monkeypatch, manual_choice, original_source
+):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "eager")
     inputs, leaf = allocation_inputs()
     allocation = {"allocations": leaf["contract_allocations_json"]} if manual_choice else {}
-    expected_paid = [30, 120] if manual_choice else [75, 75]
-    expected_incurred = 220 if manual_choice else 200
+    expected_paid = [30, 120] if manual_choice else [75, 75] if original_source else [0, 0]
+    expected_incurred = 220 if manual_choice else 200 if original_source else 350
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
             async with repository._pool.connection() as connection:
                 async with connection.cursor() as cur:
-                    await seed(cur, inputs.contract_rows, project="project-1", code=CODE, vendor="supplier-1", amount=150)
+                    await seed(cur, inputs.contract_rows, project="project-1", code=CODE,
+                               vendor="supplier-1", amount=150, original_source=original_source)
                     await cur.execute("update cloud_project_master set project_name='project-1',revision=revision+1 "
                                       "where project_id='project-1'")
-                    record_id = record_id_for_key("retained-manual-source")
-                    await cur.execute("update business_flow_projection_leaf_rows set record_id=%s,contract_allocation=%s::jsonb",
-                                      (record_id, json.dumps(allocation)))
-                    await cur.execute("update business_vendor_resolution_rows set record_id=%s", (record_id,))
-                    await cur.execute("""insert into split_rows(org_id,row_id,record_id,record_key,level,sort_order,
-                        split_amount,is_user_modified,recognized_project_id,recognized_project_state,
-                        recognized_project_name,recognized_cost_code,recognized_cost_code_state,raw_json,revision)
-                        values('local','manual-leaf',%s,'retained-manual-source',3,1,150,1,
-                        'project-1','user','project-1',%s,'user',%s,1)""",
-                        (record_id, CODE, json.dumps({"contract_allocation": allocation})))
+                    if not original_source:
+                        record_id = record_id_for_key("retained-manual-source")
+                        await cur.execute("update business_flow_projection_leaf_rows set record_id=%s,contract_allocation=%s::jsonb",
+                                          (record_id, json.dumps(allocation)))
+                        await cur.execute("update business_vendor_resolution_rows set record_id=%s", (record_id,))
+                        await cur.execute("""insert into split_rows(org_id,row_id,record_id,record_key,level,sort_order,
+                            split_amount,is_user_modified,recognized_project_id,recognized_project_state,
+                            recognized_project_name,recognized_cost_code,recognized_cost_code_state,raw_json,revision)
+                            values('local','manual-leaf',%s,'retained-manual-source',3,1,150,1,
+                            'project-1','user','project-1',%s,'user',%s,1)""",
+                            (record_id, CODE, json.dumps({"contract_allocation": allocation})))
                     if manual_choice:
                         await cur.execute("insert into cloud_contract_row_overrides(org_id,row_id,contract_ids_json,raw_json) "
                                           "values('local','manual-leaf',%s,'{}')", (leaf["contract_ids_json"],))
@@ -62,6 +67,28 @@ def test_eager_multi_contract_publication_reaches_two_native_clients(postgres_ds
                 async with repository._pool.connection() as connection:
                     done = await run_compute_projection_jobs(connection, target_job_ids=(queued.job_id,), max_jobs=1)
                 assert done.completed == 1, done.model_dump_json()
+
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    await cur.execute("select row_id,split_amount,is_user_modified,warning_flags,contract_allocation "
+                                      "from business_flow_projection_leaf_rows where is_leaf order by row_id")
+                    leaves = await cur.fetchall()
+                    assert sum(row["split_amount"] for row in leaves) == 150
+                    if original_source:
+                        assert len(leaves) == 2 and all(row["split_amount"] == 75 for row in leaves)
+                        assert all(not row["is_user_modified"] for row in leaves)
+                        assert {row["contract_allocation"]["contract_id"] for row in leaves} == {
+                            row["contract_id"] for row in inputs.contract_rows}
+                        assert all(row["contract_allocation"]["source_item_id"] == "ramp:allocation-payment:0"
+                                   and row["contract_allocation"]["assumed_average"] for row in leaves)
+                        await cur.execute("select count(*) as count from split_rows")
+                        assert (await cur.fetchone())["count"] == 0
+                    elif not manual_choice:
+                        assert len(leaves) == 1 and leaves[0]["row_id"] == "manual-leaf"
+                        assert leaves[0]["is_user_modified"] and not leaves[0]["contract_allocation"]
+                        assert "manual_source_item_mapping_required" in leaves[0]["warning_flags"]
+                        await cur.execute("select count(*) as count from business_contract_attribution_rows")
+                        assert (await cur.fetchone())["count"] == 0
 
             def client():
                 provider = PostgresReadModelProvider(postgres_dsn)

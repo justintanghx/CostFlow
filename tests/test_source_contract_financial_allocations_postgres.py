@@ -34,7 +34,7 @@ from tests.test_source_contract_multi_project_entries import rows as multi_proje
 postgres_dsn = _postgres_dsn
 
 
-async def seed(cur, contracts, *, project, code, vendor, amount):
+async def seed(cur, contracts, *, project, code, vendor, amount, original_source=False):
     projects = sorted({row["line_project_id"] for row in contracts})
     for project_id in projects:
         await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
@@ -57,6 +57,13 @@ async def seed(cur, contracts, *, project, code, vendor, amount):
             (row["line_id"], row["contract_id"], row["line_project_id"], row["scope_cost_code"], row["split_amount"]))
     await cur.execute("""insert into source_transactions(source_key,record_key,amount,flow_type,status,payee)
         values('ramp','retained-manual-source',%s,'Ramp','Approved','Supplier')""", (str(amount),))
+    if original_source:
+        # A complete observed Ramp item lets the real FLOW job derive all leaf
+        # identities and allocations. Do not seed a projected/manual tree.
+        await cur.execute("update source_transactions set source_record_id='allocation-payment',"
+                          "sw_project_addr=%s,sw_cost_code=%s where source_key='ramp' "
+                          "and record_key='retained-manual-source'", (project, code))
+        return
     await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,
         record_id,row_id,level,sort_order,is_leaf,recognized_project_id,recognized_project_name,
         recognized_project_state,recognized_cost_code,recognized_cost_code_state,split_amount,

@@ -5,6 +5,7 @@ import uuid
 
 import pytest
 
+from business_api.authority_jobs import recalculate_contract_rollups
 from business_api.impact import ImpactGraph
 from business_api.models import SourceImportRequest, UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
@@ -330,8 +331,10 @@ def test_source_refresh_rejects_stale_automatic_edit_before_materializing_amount
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                                    "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),"
                                    "('local','01-01-0010','Original',3),('local','01-01-0020','Changed',3)")
-                await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
-                                   "values(1,'stale-auto-contracts','recalculate_contract_rollups',0)")
+                # A real empty baseline keeps the output and revision counter aligned.
+                async with conn.cursor() as cur:
+                    baseline = await recalculate_contract_rollups(cur, {"job_id": "stale-auto-contracts"})
+                    assert baseline.output_revision == 1 and baseline.row_count == 0
             rows = [{"record_key": f"speed_lark:request:stale-{key}", "request_no": f"20260909{index:04}",
                      "amount": "100", "flow_split_amount": "100", "payee": "Acme", "status": "Approved",
                      "flow_type": "Speed Lark", "desc_project": "16970 Cypress Way",
@@ -571,8 +574,10 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
                     "('local','01-01-0010','Original',3),('local','01-01-0020','Changed',3)")
                 await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) "
                                    "values('local','replacement-vendor','Replacement Supplier')")
-                await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
-                    "values(1,'exact-contracts','recalculate_contract_rollups',0)")
+                # A real empty baseline keeps the output and revision counter aligned.
+                async with conn.cursor() as cur:
+                    baseline = await recalculate_contract_rollups(cur, {"job_id": "exact-contracts"})
+                    assert baseline.output_revision == 1 and baseline.row_count == 0
             rows = [{"record_key": f"exact:{key}", "request_no": f"20260913{index:04}",
                      "amount": "100", "flow_split_amount": amounts, "payee": "Acme", "status": "Approved",
                      "flow_type": "Speed Lark", "desc_project": projects,

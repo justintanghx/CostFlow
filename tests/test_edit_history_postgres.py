@@ -24,6 +24,7 @@ def test_split_history_restores_automatic_inputs_and_refreshes_before_next_edit(
 
 async def _split_history(dsn, initial_code="01-00-0000", scenario=None):
     from business_api.flow_leaf_projection import _manual_rows
+    from business_api.split_edit_inputs import automatic_materialization
 
     repository = PostgresBusinessRepository(dsn)
     try:
@@ -79,6 +80,7 @@ async def _split_history(dsn, initial_code="01-00-0000", scenario=None):
         await edit("split_amount", "150", 1)
         await edit("recognized_cost_code", "02-00-0000", 2)
         await edit("split_amount", "180", 3)
+        _, edited_manual = await state()
         history = await repository.edit_history(user=user)
         assert len(history["undo"]) == 3
         assert history["undo"][0]["location"] == {
@@ -97,7 +99,17 @@ async def _split_history(dsn, initial_code="01-00-0000", scenario=None):
                              target=undone["history"]["redo"][-1]["action_id"], revision=4)
         row, manual = await state()
         assert Decimal(row["split_amount"]) == 180 and row["recognized_cost_code"] == "02-00-0000"
-        assert [item["row_id"] for item in manual["history-split"]] == ["history-split-0"]
+        assert manual == edited_manual
+        # A protected leaf retains its complete topology, without promoting the
+        # unchanged automatic sibling into another manual edit.
+        assert [item["row_id"] for item in manual["history-split"]] == ["history-split-0", "history-split-1"]
+        edited, sibling = manual["history-split"]
+        assert edited["is_user_modified"] == 1
+        assert automatic_materialization(sibling)
+        assert Decimal(sibling["split_amount"]) == 100
+        assert sibling["recognized_cost_code"] == initial_code
+        assert sibling["recognized_cost_code_state"] == sibling["recognized_project_state"] == "auto"
+        assert (sibling["project_name"], sibling["cost_code"]) == ("Raw project", "Raw code")
         undone = await _move(repository, user, direction="undo",
                              target=redone["history"]["undo"][-1]["action_id"], revision=5)
         row, _ = await state()

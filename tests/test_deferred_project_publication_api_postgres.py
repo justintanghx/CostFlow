@@ -9,6 +9,7 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 
 from business_api.app import create_app
+from business_api.authority_jobs import recalculate_contract_rollups
 from business_api.change_events import PostgresChangeEventStore
 from business_api.config import Settings
 from business_api.deferred_project_publication import (
@@ -433,8 +434,10 @@ def test_real_source_code_edit_and_enriched_own_job_event_keep_next_record_edita
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                     "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),"
                     "('local','01-01-0010','Original',3),('local','01-01-0020','Changed',3)")
-                await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
-                                   "values(1,'sse-contracts','recalculate_contract_rollups',0)")
+                # A real empty baseline keeps the output and revision counter aligned.
+                async with conn.cursor() as cur:
+                    baseline = await recalculate_contract_rollups(cur, {"job_id": "sse-contracts"})
+                    assert baseline.output_revision == 1 and baseline.row_count == 0
             source = [{"record_key": f"speed_lark:request:sse-{index}", "request_no": f"20260909{index:04}",
                        "amount": "100", "flow_split_amount": "100", "payee": "Acme", "status": "Approved",
                        "flow_type": "Speed Lark", "desc_project": "16970 Cypress Way", "desc_cost_code": "01-01-0010",
