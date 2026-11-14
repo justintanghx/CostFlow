@@ -351,6 +351,102 @@ def retained_unsplit_speed_tree():
     return [root, *children]
 
 
+def retained_exact_code_inputs(other_code="07-24-0000"):
+    """One original code and two eligible same-division contracts; flat detail is empty."""
+    from dataclasses import asdict
+
+    from costflow.services.contract_source_allocation import ContractDetail, SourceContract
+    from costflow.services.contract_source_records import source_contract_id
+
+    rows = retained_unsplit_speed_tree()
+    source = {"source_key": "speed_lark", "source_record_id": "844278875827670684",
+        "record_key": rows[0]["record_key"], "request_no": "202604020094", "amount": "11660.8",
+        "status": "Approved", "payee": "Supplier", "desc_reason": "", "desc_details": "",
+        "raw_json": {"_original_form": {"schema": "costflow.original-form.v1",
+            "source_identity": ["speed_lark", "844278875827670684"], "unique_request_match": True,
+            "source_id": "speed_3", "record": {"record_id": "original-code-record", "fields": {
+                "Request No.": "202604020094", "Status": "Approved", "Vendor Name": "Supplier",
+                "Project Name": "1343 Poplar Avenue", "Confirm Total Amount": 11660.8,
+                "Payment Details": "Payment Details1", "Payment Details-Amount": "11660.80",
+                "Payment Details-Hard Cost Cost Code": "07-24-0030",
+                "Payment Details-Reason for payment": ""}}}}}
+    contracts = []
+    for index, code in enumerate(("07-24-0030", other_code)):
+        identity = ["tenant", "international", "base", "table", f"exact-code-{index}"]
+        cid = source_contract_id(identity)
+        detail = ContractDetail(f"exact-code-line-{index}", "S0176", code, 2000000, "original-fields")
+        contract = SourceContract(cid, "|".join(identity[:-1]), identity[-1], "V1", 2000000,
+            True, ("S0176",), (code,), (detail,), True)
+        packet = {"schema": "costflow.source-contract.v1", "source_identity": identity,
+                  "source_contract": asdict(contract), "pending_reasons": []}
+        physical = {"contract_id": cid, "contract_project_id": "S0176", "contract_amount": 20000,
+            "vendor_id": "V1", "vendor_name": "Supplier", "contract_name": f"Scope {index}",
+            "contract_raw_json": {"_source_contract": packet}, "line_id": detail.line_id,
+            "line_project_id": "S0176", "scope_cost_code": code, "split_amount": 20000}
+        contracts.append({**physical, "physical_lines": [physical]})
+    projects = [{"project_id": "S0176", "project_name": rows[0]["project_name"]}]
+    codes = [{"code": code, "description": "Scope", "level": 2 if code.endswith("0000") else 3}
+             for code in sorted({"07-24-0000", "07-24-0030", other_code})]
+    vendors = [{"vendor_id": "V1", "vendor_name": "Supplier"}]
+    return source, rows, projects, codes, vendors, contracts
+
+
+@pytest.mark.parametrize("manual_code,other_code", [
+    ("none", "07-24-0000"), ("none", "07-25-0030"),
+    ("user", "07-24-0000"), ("override", "07-24-0000")])
+def test_original_exact_code_reaches_contract_entry_after_retained_unsplit_root(monkeypatch, manual_code, other_code):
+    import json
+
+    import business_api.flow_leaf_projection as projection
+    from business_api.analysis_projections import _p1_ledger_contracts
+    from business_api.authority_jobs import _synchronize_automatic_leaf_allocations
+    from costflow.services.contract_matching import LeafKey, match_contracts
+
+    source, rows, projects, codes, vendors, contracts = retained_exact_code_inputs(other_code)
+    if manual_code == "user":
+        rows[0]["recognized_cost_code_state"] = "user"
+    elif manual_code == "override":
+        rows[0]["leaf_overrides_json"] = {"recognized_cost_code": "07-24-0000"}
+    original = deepcopy((source, rows))
+    engine, resolver = projection._projection_engine_from_rows(project_rows=projects,
+        cost_code_rows=codes, vendor_rows=vendors, contract_rows=contracts)
+    record = projection._record_from_source(source)
+    projection._stamp_record_vendor(record, resolver)
+    automatic = projection._automatic_projection_rows(source, engine.auto_split(record),
+        output_revision=372, project_identities={})
+    assert len(automatic) == 1 and automatic[0].recognized_cost_code == "07-24-0030"
+    manual = _manual_projection_rows(source, record_id=record.record_id, manual_rows=rows, output_revision=372)
+    merged = _merge_manual_projection_rows(automatic, manual, source_bound=True,
+        deleted_row_ids=projection._deleted_manual_row_ids(rows))
+    assert len(merged) == 1 and merged[0].is_leaf
+    output = merged[0]
+    expected_code = "07-24-0030" if manual_code == "none" else "07-24-0000"
+    assert output.recognized_cost_code == expected_code
+    leaf_key = LeafKey(output.row_id, output.recognized_cost_code, amount=output.split_amount,
+        project_id="S0176", vendor_id="V1", detail="", contract_allocation=output.contract_allocation,
+        warning_flags=output.warning_flags)
+    ledger = _p1_ledger_contracts(contracts, project_rows=projects)
+    writes = []
+    async def publish(_cur, values, **_kwargs):
+        writes.extend(values)
+    monkeypatch.setattr("business_api.authority_jobs._publish_automatic_leaf_allocations", publish)
+    refreshed = asyncio.run(_synchronize_automatic_leaf_allocations(None, [leaf_key], ledger, {},
+        {row["code"] for row in codes}, protected_row_ids={output.row_id} if manual_code != "none" else set()))
+    expected_contract = contracts[0 if manual_code == "none" else 1]["contract_id"]
+    matched = match_contracts(refreshed, ledger, cost_code_dictionary={row["code"] for row in codes})
+    assert matched.contracts_by_row[output.row_id]["contract_id"] == expected_contract
+    assert sum(row.amount_minor for row in matched.allocations_by_row[output.row_id]) == 1166080
+    if manual_code == "none":
+        assert len(writes) == 1
+        saved = json.loads(writes[0][2])
+        assert saved["code"] == "07-24-0030" and saved["contract_id"] == expected_contract
+        assert saved["amount_minor"] == 1166080
+    else:
+        assert not writes
+    assert (source, rows) == original
+    assert output.cost_code == rows[0]["cost_code"] and output.split_amount == 11660.8
+
+
 @pytest.mark.parametrize("root_level", [0, 1, 2])
 @pytest.mark.parametrize("active_child", [False, True])
 def test_unsplit_root_counts_once_without_reviving_deleted_children(root_level, active_child):
@@ -375,6 +471,10 @@ def test_unsplit_root_counts_once_without_reviving_deleted_children(root_level, 
     assert sum(Decimal(str(row.split_amount)) for row in result if row.is_leaf) == expected
     for row in result:
         previous = next(item for item in manual if item.row_id == row.row_id)
+        if root_level == 0 and not active_child:
+            previous = replace(previous, recognized_cost_code=automatic.recognized_cost_code,
+                recognized_cost_code_state=automatic.recognized_cost_code_state,
+                recognized_cost_code_desc=automatic.recognized_cost_code_desc)
         assert row == replace(previous, warning_flags=tuple(dict.fromkeys(
             (*previous.warning_flags, "manual_source_item_mapping_required"))))
     assert rows == before
@@ -394,7 +494,8 @@ def test_unsplit_root_preserves_saved_allocation_and_manual_fields(manual_contra
         split_amount=1, contract_allocation={"source_item_id": "original-item", "contract_id": "other"})
     result = _merge_manual_projection_rows([automatic], manual, source_bound=True,
         deleted_row_ids={row["row_id"] for row in rows if row["is_deleted"]})
-    assert result == [replace(manual[0], warning_flags=("manual_source_item_mapping_required",))]
+    expected = manual[0] if manual_contract else replace(manual[0], recognized_cost_code="")
+    assert result == [replace(expected, warning_flags=("manual_source_item_mapping_required",))]
     assert result[0].is_leaf and result[0].contract_allocation == saved_allocation
 
 
@@ -418,6 +519,8 @@ def test_unsplit_root_refreshes_automatic_attribution_without_changing_retained_
                "code": {"recognized_cost_code": "new-code"}}.get(alignment, {})
     if alignment == "source_item":
         fresh["source_item_id"] = "different-item"
+    elif alignment == "code":
+        fresh["code"] = "new-code"
     automatic = replace(manual[0], **changes, contract_allocation=fresh)
     result = _merge_manual_projection_rows([] if alignment == "missing_source" else [automatic], manual,
         source_bound=True, deleted_row_ids={row["row_id"] for row in rows if row["is_deleted"]})
@@ -425,11 +528,12 @@ def test_unsplit_root_refreshes_automatic_attribution_without_changing_retained_
     for name in ("is_leaf", "split_amount", "project_name", "cost_code", "recognized_project_id",
                  "recognized_project_name", "recognized_project_state", "recognized_cost_code",
                  "recognized_cost_code_desc", "recognized_cost_code_state", "is_user_modified"):
-        assert getattr(output, name) == getattr(manual[0], name)
-    assert output.contract_allocation == (fresh if alignment == "same" else {})
+        assert getattr(output, name) == ("new-code" if name == "recognized_cost_code" and alignment == "code"
+                                        else getattr(manual[0], name))
+    assert output.contract_allocation == (fresh if alignment in {"same", "code"} else {})
     if alignment in {"source_item", "missing_source"}:
         assert "historical_contract_reset_source_mapping_required" in output.warning_flags
-    elif alignment != "same":
+    elif alignment in {"amount", "project"}:
         assert "historical_contract_reset_protected_flow_conflict" in output.warning_flags
     assert rows[0]["raw_json"]["contract_allocation"] == saved
 
@@ -462,12 +566,52 @@ def test_unrelated_tombstone_does_not_freeze_an_ordinary_unsplit_root():
     source = {"source_key": "speed_lark", "record_key": rows[0]["record_key"]}
     manual = _manual_projection_rows(source, record_id=rows[0]["record_id"],
         manual_rows=rows, output_revision=372)
-    assert not manual[0].retained_unsplit_root
     automatic = replace(manual[0], recognized_cost_code="new-code",
         contract_allocation={"source_item_id": "original-item"})
     result = _merge_manual_projection_rows([automatic], manual, source_bound=True,
         deleted_row_ids={"unrelated-tombstone"})
     assert result[0].recognized_cost_code == "new-code"
+
+
+@pytest.mark.parametrize("origin", ["auto", "manual", "legacy_unknown"])
+@pytest.mark.parametrize("item_bound", [False, True])
+@pytest.mark.parametrize("multiple_source_items", [False, True])
+def test_complete_unsplit_root_uses_existing_amount_authority_only(origin, item_bound, multiple_source_items, monkeypatch):
+    monkeypatch.setenv("BUSINESS_API_MANUAL_SOURCE_AMOUNTS_ENABLED", "1")
+    rows = retained_unsplit_speed_tree()
+    rows[0]["leaf_overrides_json"] = {"__amount_origin_v1": origin}
+    if item_bound:
+        rows[0]["raw_json"] = {"contract_allocation": {"source_item_id": "source-item", "amount_minor": 1166080}}
+    source = {"source_key": "speed_lark", "record_key": rows[0]["record_key"]}
+    manual = _manual_projection_rows(source, record_id=rows[0]["record_id"], manual_rows=rows, output_revision=372)
+    automatic = replace(manual[0], split_amount=12000,
+        contract_allocation={"source_item_id": "source-item", "amount_minor": 1200000})
+    observed = [automatic]
+    if multiple_source_items:
+        observed.append(replace(automatic, row_id="other-original-item", split_amount=50,
+            contract_allocation={"source_item_id": "other-source-item", "amount_minor": 5000}))
+    output = _merge_manual_projection_rows(observed, manual, source_bound=True,
+        deleted_row_ids={row["row_id"] for row in rows if row["is_deleted"]})[0]
+    assert output.split_amount == (12000 if origin == "auto" and not multiple_source_items else 11660.8)
+    if output.contract_allocation:
+        assert output.contract_allocation["amount_minor"] == round(output.split_amount * 100)
+    assert output.amount_origin == origin
+    assert rows[0]["split_amount"] == 11660.8
+
+
+@pytest.mark.parametrize("project_manual", [False, True])
+def test_unsplit_root_refreshes_only_nonmanual_project_recognition(project_manual):
+    rows = retained_unsplit_speed_tree()
+    rows[0]["recognized_project_state"] = "user" if project_manual else "confirmed"
+    source = {"source_key": "speed_lark", "record_key": rows[0]["record_key"]}
+    manual = _manual_projection_rows(source, record_id=rows[0]["record_id"], manual_rows=rows, output_revision=372)
+    automatic = replace(manual[0], recognized_project_id="new-project", recognized_project_name="New Project",
+        recognized_project_state="confirmed", contract_allocation={"source_item_id": "original-item"})
+    output = _merge_manual_projection_rows([automatic], manual, source_bound=True,
+        deleted_row_ids={row["row_id"] for row in rows if row["is_deleted"]})[0]
+    assert output.recognized_project_id == ("S0176" if project_manual else "new-project")
+    assert output.recognized_project_name == (manual[0].recognized_project_name if project_manual else "New Project")
+    assert output.project_name == manual[0].project_name and output.split_amount == 11660.8
 
 
 def test_unsplit_root_keeps_source_total_change_and_money_mismatch_diagnostics(monkeypatch):

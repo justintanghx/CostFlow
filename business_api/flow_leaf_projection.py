@@ -98,7 +98,6 @@ class FlowLeafProjectionRow:
     contract_allocation: dict[str, Any] = field(default_factory=dict)
     historical_contract_reset: bool = False
     automatic_contract_attribution: bool = False
-    retained_unsplit_root: bool = False
 
 
 @dataclass(frozen=True)
@@ -2316,9 +2315,6 @@ def _manual_projection_rows(
     }
     active_parent_ids = {_text(row.get("parent_row_id")) for row in unpacked_rows
                          if _text(row.get("parent_row_id"))}
-    retained_unsplit_roots = {_text(row.get("row_id")) for row in unpacked_rows
-        if _int(row.get("level")) == 0 and not _text(row.get("parent_row_id"))
-        and _text(row.get("row_id")) in parent_ids - active_parent_ids}
     return [
         FlowLeafProjectionRow(
             org_id=ORG_ID,
@@ -2356,7 +2352,6 @@ def _manual_projection_rows(
                 and not row.get("has_manual_contract_override")
                 and "attributed_contract" not in _json_dict(row.get("leaf_overrides_json"))),
             historical_contract_reset=(not row.get("has_manual_contract_override") and _text(row.get("row_id")) in source.get("_historical_contract_reset_rows",())),
-            retained_unsplit_root=_text(row.get("row_id")) in retained_unsplit_roots,
         )
         for row in sorted(
             unpacked_rows,
@@ -2449,21 +2444,17 @@ def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProject
 
     from .manual_source_amounts import effective_amount
 
-    # Restoring this root's leaf status retains its existing monetary scope,
-    # but does not turn old automatic attribution into a manual contract choice.
-    retain_unsplit_fields = (manual.retained_unsplit_root and manual.level == 0
-                            and manual.is_leaf and manual.parent_row_id is None)
     attribution_locked = manual.attribution_locked or manual.recognized_cost_code_state == "user"
     # A note/project edit does not own the amount. Preserve topology and each
     # explicitly manual field, without freezing unrelated automatic values.
-    project_is_manual = retain_unsplit_fields or manual.recognized_project_state in {
+    project_is_manual = manual.recognized_project_state in {
         "user",
         "manual_override",
     } or "recognized_project_id" in manual.protected_fields
-    cost_code_is_manual = (retain_unsplit_fields or manual.recognized_cost_code_state == "user"
+    cost_code_is_manual = (manual.recognized_cost_code_state == "user"
                            or attribution_locked
                            or "recognized_cost_code" in manual.protected_fields)
-    amount = (manual.split_amount if retain_unsplit_fields or attribution_locked else
+    amount = (manual.split_amount if attribution_locked else
         effective_amount(automatic.split_amount, manual.split_amount, manual.amount_origin)
         if manual.is_user_modified else automatic.split_amount)
     allocation = deepcopy(manual.contract_allocation if attribution_locked else automatic.contract_allocation)
@@ -2582,6 +2573,14 @@ def _merge_manual_projection_rows(
                           and source_leaves[0].contract_allocation.get("source_item_id") else None)
     for manual in manual_rows:
         automatic = automatic_by_id.get(manual.row_id)
+        complete_unsplit_root = (len(manual_rows) == 1 and manual.level == 0 and manual.is_leaf
+            and manual.parent_row_id is None and single_source_leaf is not None
+            and (manual.org_id, manual.source_key, manual.record_key, manual.record_id)
+            == (single_source_leaf.org_id, single_source_leaf.source_key,
+                single_source_leaf.record_key, single_source_leaf.record_id))
+        # Only a whole retained root can consume the new whole-source amount.
+        # effective_amount still decides whether an auto/manual/legacy value wins.
+        refresh_amount = single_source_leaf.split_amount if complete_unsplit_root else manual.split_amount
         if preserve_source_tree:
             # Even a reused root ID can now represent a different source item.
             # Retain every amount and relationship until mapping is explicit.
@@ -2590,7 +2589,7 @@ def _merge_manual_projection_rows(
                     item_id == automatic.contract_allocation.get("source_item_id")
                     and (manual.is_leaf, manual.parent_row_id) == (automatic.is_leaf, automatic.parent_row_id)):
                 if not (manual.historical_contract_reset or manual.automatic_contract_attribution):
-                    automatic = replace(automatic, split_amount=manual.split_amount,
+                    automatic = replace(automatic, split_amount=refresh_amount,
                                         contract_allocation=deepcopy(manual.contract_allocation))
             else:
                 if manual.historical_contract_reset or manual.automatic_contract_attribution:
@@ -2601,7 +2600,7 @@ def _merge_manual_projection_rows(
                         and (manual.org_id, manual.source_key, manual.record_key, manual.record_id)
                         == (single_source_leaf.org_id, single_source_leaf.source_key,
                             single_source_leaf.record_key, single_source_leaf.record_id)):
-                    automatic = replace(single_source_leaf, split_amount=manual.split_amount,
+                    automatic = replace(single_source_leaf, split_amount=refresh_amount,
                                         contract_allocation=deepcopy(manual.contract_allocation))
                 else:
                     # Missing/multiple source items still require explicit

@@ -8,7 +8,11 @@ from business_api.models import UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
-from tests.test_manual_group_source_reprojection import persisted_group, retained_unsplit_speed_tree
+from tests.test_manual_group_source_reprojection import (
+    persisted_group,
+    retained_exact_code_inputs,
+    retained_unsplit_speed_tree,
+)
 from tests.test_source_contract_import import parse
 from tests.test_source_flow_evidence import payment_source
 
@@ -183,13 +187,132 @@ def test_actual_speed_unsplit_root_preserves_tombstones_and_manual_authority(pos
                         assert sum(Decimal(str(row["split_amount"])) for row in projected if row["is_leaf"]) == expected_total
                         for row in projected:
                             old = next(item for item in rows if item["row_id"] == row["row_id"])
-                            assert all(row[key] == old[key] for key in row if key not in {"is_leaf", "split_amount"})
+                            expected = dict(old)
+                            if root_level == 0 and not active_child:
+                                # The original 0030 code is absent from this fixture's
+                                # dictionary. The old confirmed 0000 is not a user edit.
+                                expected.update(recognized_cost_code="", recognized_cost_code_state="unmatched",
+                                                recognized_cost_code_desc="")
+                            assert all(row[key] == expected[key] for key in row if key not in {"is_leaf", "split_amount"})
                             assert Decimal(str(row["split_amount"])) == Decimal(str(old["split_amount"]))
                         await cur.execute("select to_jsonb(s) as value from split_rows s order by row_id")
                         assert await cur.fetchall() == before
                     await cur.execute("select amount,raw_json from source_transactions where record_key=%s", (rows[0]["record_key"],))
                     original = await cur.fetchone()
                     assert original["amount"] == "11660.8" and original["raw_json"] == raw
+        finally:
+            await repo._pool.close()
+
+    _run_async(work())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
+@pytest.mark.parametrize("manual_code,source_amount,amount_origin", [
+    (False, "11660.8", None), (True, "11660.8", None), (False, "12000", "auto")])
+def test_flow_and_contract_jobs_keep_original_exact_code_or_real_manual_choice(
+    postgres_dsn, monkeypatch, manual_code, source_amount, amount_origin,
+):
+    from decimal import Decimal
+
+    from business_api.compute_projection_jobs import run_compute_projection_jobs
+    from business_api.models import ComputeJobStartRequest
+    from business_api.project_rollup_jobs import (
+        compute_project_financial_facts,
+        load_project_financial_inputs,
+    )
+
+    expected_amount = Decimal(source_amount)
+    expected_minor = int(expected_amount * 100)
+    if amount_origin == "auto":
+        monkeypatch.setenv("BUSINESS_API_MANUAL_SOURCE_AMOUNTS_ENABLED", "1")
+
+    async def work():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        source, rows, projects, codes, vendors, contracts = retained_exact_code_inputs()
+        if manual_code:
+            rows[0]["recognized_cost_code_state"] = "user"
+        if amount_origin == "auto":
+            source["amount"] = source_amount
+            original_fields = source["raw_json"]["_original_form"]["record"]["fields"]
+            original_fields["Confirm Total Amount"] = float(source_amount)
+            original_fields["Payment Details-Amount"] = source_amount
+            rows[0]["leaf_overrides_json"] = {"__amount_origin_v1": amount_origin}
+        try:
+            async with repo._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("insert into cloud_project_master(org_id,project_id,project_name,raw_json) "
+                        "values('local','S0176',%s,'{}')", (projects[0]["project_name"],))
+                    for code in codes:
+                        await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level,sort_index) "
+                            "values('local',%s,%s,%s,0)", (code["code"], code["description"], code["level"]))
+                    await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) "
+                        "values('local',%s,%s)", (vendors[0]["vendor_id"], vendors[0]["vendor_name"]))
+                    for contract in contracts:
+                        await cur.execute("insert into cloud_contract_ledger(org_id,id,project_id,contract_name,"
+                            "contract_amount,vendor_id,award_status,raw_json) values('local',%s,'S0176',%s,20000,'V1','中标',%s)",
+                            (contract["contract_id"], contract["contract_name"], json.dumps(contract["contract_raw_json"])))
+                        await cur.execute("insert into cloud_contract_ledger_lines(org_id,id,contract_id,project_id,"
+                            "scope_cost_code,split_amount,raw_json) values('local',%s,%s,'S0176',%s,20000,'{}')",
+                            (contract["line_id"], contract["contract_id"], contract["scope_cost_code"]))
+                    await cur.execute("insert into source_transactions(record_key,source_key,source_record_id,request_no,"
+                        "amount,status,payee,flow_type,desc_reason,desc_details,raw_json) "
+                        "values(%s,'speed_lark',%s,%s,%s,'Approved','Supplier','Speed Lark','','',%s::jsonb)",
+                        (source["record_key"], source["source_record_id"], source["request_no"], source["amount"],
+                         json.dumps(source["raw_json"])))
+                    fields = tuple(rows[0])
+                    for row in rows:
+                        await cur.execute("insert into split_rows(org_id," + ",".join(fields) + ") values('local'," +
+                            ",".join(["%s"] * len(fields)) + ")", tuple(json.dumps(row[key]) if isinstance(row[key], (dict, list))
+                            else row[key] for key in fields))
+                    await cur.execute("select to_jsonb(s) as value from split_rows s order by row_id")
+                    before = await cur.fetchall()
+            user = UserContext(user_id="actor", role="super_admin")
+            for kind in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution",
+                         "recalculate_supplier_rollups", "recalculate_contract_rollups"):
+                queued = await repo.queue_compute_job(ComputeJobStartRequest(job_type=kind,
+                    idempotency_key="unsplit-exact-code:" + kind,
+                    source_key="speed_lark" if kind in {"fingerprint_source_rows", "rebuild_split_rows"} else ""),
+                    user=user, operation_id="unsplit-exact-code", diagnostics_id="unsplit-exact-code")
+                async with repo._pool.connection() as conn:
+                    done = await run_compute_projection_jobs(conn, target_job_ids=(queued.job_id,), max_jobs=1)
+                    assert done.completed == 1 and done.failed == 0, done.model_dump_json()
+                    if kind == "rebuild_split_rows":
+                        async with conn.cursor() as cur:
+                            await cur.execute("select recognized_cost_code,split_amount from business_flow_projection_leaf_rows where is_leaf")
+                            assert await cur.fetchall() == [{
+                                "recognized_cost_code": "07-24-0000" if manual_code else "07-24-0030",
+                                "split_amount": expected_amount}]
+            async with repo._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    expected_code = "07-24-0000" if manual_code else "07-24-0030"
+                    expected_contract = contracts[1 if manual_code else 0]["contract_id"]
+                    await cur.execute("select row_id,is_leaf,split_amount,cost_code,recognized_cost_code,recognized_cost_code_state,"
+                        "contract_allocation from business_flow_projection_leaf_rows")
+                    projected = await cur.fetchall()
+                    assert len(projected) == 1 and projected[0]["is_leaf"]
+                    assert projected[0]["row_id"] == rows[0]["row_id"]
+                    assert projected[0]["split_amount"] == expected_amount
+                    assert projected[0]["cost_code"] == rows[0]["cost_code"]
+                    assert projected[0]["recognized_cost_code"] == expected_code
+                    assert projected[0]["recognized_cost_code_state"] == ("user" if manual_code else "confirmed")
+                    await cur.execute("select contract_ids_json,allocations_json from business_contract_attribution_rows where row_id=%s",
+                        (rows[0]["row_id"],))
+                    attribution = await cur.fetchone()
+                    assert json.loads(attribution["contract_ids_json"]) == [expected_contract]
+                    allocations = json.loads(attribution["allocations_json"])
+                    assert len(allocations) == 1
+                    assert (allocations[0]["contract_id"], allocations[0]["code"], allocations[0]["amount_minor"]) == (
+                        expected_contract, expected_code, expected_minor)
+                    if not manual_code:
+                        saved = projected[0]["contract_allocation"]
+                        assert (saved["contract_id"], saved["code"], saved["amount_minor"]) == (expected_contract, expected_code, expected_minor)
+                    inputs = await load_project_financial_inputs(cur, ("S0176",))
+                    facts = compute_project_financial_facts(inputs)[0]["S0176"]
+                    assert facts.paid == expected_amount and facts.incurred == Decimal("40000")
+                    await cur.execute("select to_jsonb(s) as value from split_rows s order by row_id")
+                    assert await cur.fetchall() == before
+                    await cur.execute("select amount,raw_json from source_transactions where record_key=%s", (source["record_key"],))
+                    assert await cur.fetchone() == {"amount": source["amount"], "raw_json": source["raw_json"]}
         finally:
             await repo._pool.close()
 

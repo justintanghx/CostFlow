@@ -406,6 +406,7 @@ def test_actual_import_enqueues_and_executes_bounded_flow_job(postgres_dsn, monk
     from business_api.impact import ImpactGraph
     from business_api.models import ComputeJobStartRequest
     from business_api.project_grouping import project_directory_sql
+    from business_api.project_rollup_jobs import prepare_project_rollup_inputs
     from business_api.repository import MutationRejected
     from costflow.schema import record_id_for_key
     from tests.test_contract_projection_protection import leaf
@@ -430,6 +431,11 @@ def test_actual_import_enqueues_and_executes_bounded_flow_job(postgres_dsn, monk
         manual_id = record_id_for_key(manual_key)
         try:
             async with repo._pool.connection() as conn:
+                baseline_projects = {row["project_id"] for row in await (await conn.execute(
+                    f"select project_id from {project_directory_sql()} p where org_id='local' "
+                    "and coalesce(is_deleted,0)=0")).fetchall()}
+                assert "project-1" in baseline_projects
+                assert baseline_projects.isdisjoint({"S0047", "raw:345 Morse", "raw:New raw group"})
                 await conn.execute(
                     "insert into cloud_project_master(org_id,project_id,project_number,project_name,raw_json) "
                     "values('local','S0047','S0047','975 Berry Ave','{}')"
@@ -463,8 +469,14 @@ def test_actual_import_enqueues_and_executes_bounded_flow_job(postgres_dsn, monk
                 source_before = await (await conn.execute("select * from source_transactions order by record_key")).fetchall()
                 cells_before = await (await conn.execute("select * from cell_state order by record_id,\"column\"")).fetchall()
                 old_job = await (await conn.execute("select * from business_compute_jobs where job_id='retained-old-job'")).fetchone()
+                masters_before = await (await conn.execute("select * from cloud_project_master order by org_id,project_id")).fetchall()
                 groups = await (await conn.execute(f"select project_id from {project_directory_sql()} p order by project_id")).fetchall()
-                assert {row["project_id"] for row in groups} == {"S0047", "raw:345 Morse"}
+                assert {row["project_id"] for row in groups} == baseline_projects | {"S0047", "raw:345 Morse"}
+                async with conn.cursor() as cur:
+                    baseline_values = (await prepare_project_rollup_inputs(cur, {
+                        "job_id": "fixture-financial-baseline", "project_ids": sorted(baseline_projects),
+                    })).values_by_project
+                assert set(baseline_values) == baseline_projects
             # Production imports already have source fingerprint coverage. Use
             # the real prerequisite for these directly inserted fixture inputs.
             fingerprint = await repo.queue_compute_job(ComputeJobStartRequest(
@@ -561,7 +573,9 @@ def test_actual_import_enqueues_and_executes_bounded_flow_job(postgres_dsn, monk
                     await cur.execute("select project_id,values from business_project_financial_snapshot_read "
                                       "where output_revision=(select max(output_revision) from business_project_rollup_outputs)")
                     values = {row["project_id"]: row["values"] for row in await cur.fetchall()}
-                    assert set(values) == {"S0047", "raw:345 Morse", "raw:New raw group"}
+                    assert set(values) == baseline_projects | {"S0047", "raw:345 Morse", "raw:New raw group"}
+                    for project_id, baseline in baseline_values.items():
+                        assert {key: values[project_id][key] for key in baseline} == baseline
                     for project_id, amount in (("raw:345 Morse", 1755.29), ("raw:New raw group", 100)):
                         assert values[project_id]["summary_incurred_cost"] == amount
                         assert values[project_id]["summary_paid_amount"] == amount
@@ -577,6 +591,8 @@ def test_actual_import_enqueues_and_executes_bounded_flow_job(postgres_dsn, monk
                     assert await cur.fetchall() == cells_before
                     await cur.execute("select * from business_compute_jobs where job_id='retained-old-job'")
                     assert await cur.fetchone() == old_job
+                    await cur.execute("select * from cloud_project_master order by org_id,project_id")
+                    assert await cur.fetchall() == masters_before
         finally:
             await repo._pool.close()
 
