@@ -301,6 +301,10 @@ def test_typed_automatic_contract_leaf_edit_and_undo(postgres_dsn, monkeypatch, 
                 async with connection.cursor() as cur:
                     await seed(cur, expected.contract_rows, project="project-1", code=original_code,
                                vendor="supplier-1", amount=150, original_source=True)
+                    # The roundtrip fixture already owns this ID with an empty
+                    # name. Supply the source's real name-matching test master.
+                    await cur.execute("update cloud_project_master set project_name='project-1',revision=revision+1 "
+                                      "where org_id='local' and project_id='project-1'")
                     await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) "
                                       "values('local','02-00-0000','Other scope',1)")
 
