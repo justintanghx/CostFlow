@@ -394,9 +394,16 @@ async def empty_restore(dsn):
 
 
 @pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
-@pytest.mark.parametrize("publication_mode", ["eager", "deferred_v1"])
-@pytest.mark.parametrize("compensate", [False, True])
-def test_actual_import_enqueues_and_executes_bounded_flow_job(postgres_dsn, monkeypatch, publication_mode, compensate):
+@pytest.mark.parametrize("publication_mode,compensate,source_wide_repair", [
+    pytest.param("eager", False, False, id="False-eager"),
+    pytest.param("deferred_v1", False, False, id="False-deferred_v1"),
+    pytest.param("eager", True, False, id="True-eager"),
+    pytest.param("deferred_v1", True, False, id="True-deferred_v1"),
+    pytest.param("eager", False, True, id="source-wide-repair"),
+])
+def test_actual_import_enqueues_and_executes_bounded_flow_job(
+    postgres_dsn, monkeypatch, publication_mode, compensate, source_wide_repair,
+):
     from decimal import Decimal
 
     from business_api.compute_projection_jobs import claim_compute_job, run_compute_projection_jobs
@@ -553,10 +560,72 @@ def test_actual_import_enqueues_and_executes_bounded_flow_job(postgres_dsn, monk
                 result = await run_compute_projection_jobs(conn, max_jobs=1, worker_id="bounded-vendor", retry_delay_seconds=0)
                 assert result.completed == 1 and result.failed == 0, result.model_dump()
                 assert result.items[0].job_type == "rebuild_vendor_resolution"
+                tail_ids = [job["job_id"] for job in jobs if job["job_type"].startswith("recalculate_")]
+                if source_wide_repair:
+                    from business_api.vendor_supplier_jobs import (
+                        VENDOR_RESOLUTION_COVERAGE_SQL,
+                        validate_vendor_resolution_coverage,
+                    )
+
+                    original_ids = [job["job_id"] for job in jobs]
+                    original_jobs = await (await conn.execute(
+                        "select * from business_compute_jobs where job_id=any(%s::text[]) order by job_id",
+                        (original_ids,))).fetchall()
+                    assert len(tail_ids) == 3 and len(original_jobs) == 5
+                    assert all(job["status"] == "succeeded" for job in original_jobs if job["job_id"] not in tail_ids)
+                    assert all(job["status"] == "queued" and job["attempts"] == 0
+                        and job["started_at"] is None for job in original_jobs if job["job_id"] in tail_ids)
+                    with pytest.raises(MutationRejected, match="downstream work has started"):
+                        await compensation(manual_key, "consumed-before-source-wide-repair")
+                    for source_key in ("payment_lark", "speed_lark"):
+                        pair = []
+                        for kind in ("rebuild_project_resolution", "rebuild_vendor_resolution"):
+                            queued = await repo.queue_compute_job(ComputeJobStartRequest(
+                                job_type=kind, source_key=source_key,
+                                idempotency_key=f"source-wide-repair:{source_key}:{kind}"),
+                                user=user, operation_id="official-source-import", diagnostics_id="source-wide-repair")
+                            pair.append(queued.job_id)
+                        queued_pair = await (await conn.execute(
+                            "select * from business_compute_jobs where job_id=any(%s::text[]) order by job_id",
+                            (pair,))).fetchall()
+                        assert len(queued_pair) == 2
+                        assert all(job["source_key"] == source_key and not job["source_batch_id"]
+                            and job["project_ids"] == [] and job["request_payload"] == {}
+                            and not job["request_scope"].get("source_records") for job in queued_pair)
+                        async with conn.cursor() as cur:
+                            for waiting_id in (*tail_ids, pair[1]):
+                                assert await claim_compute_job(cur, worker_id="waiting-source-wide-repair",
+                                    target_job_id=waiting_id) is None
+                        await conn.commit()
+                        assert await (await conn.execute(
+                            "select * from business_compute_jobs where job_id=any(%s::text[]) order by job_id",
+                            (pair,))).fetchall() == queued_pair
+                        assert await (await conn.execute(
+                            "select * from business_compute_jobs where job_id=any(%s::text[]) order by job_id",
+                            (original_ids,))).fetchall() == original_jobs
+                        for job_id, kind in zip(pair, ("rebuild_project_resolution", "rebuild_vendor_resolution"), strict=True):
+                            repaired = await run_compute_projection_jobs(conn, max_jobs=1, target_job_id=job_id,
+                                worker_id="source-wide-repair", retry_delay_seconds=0)
+                            assert repaired.completed == 1 and repaired.failed == 0, repaired.model_dump()
+                            assert len(repaired.items) == 1 and repaired.items[0].job_type == kind
+                        coverage = await (await conn.execute(VENDOR_RESOLUTION_COVERAGE_SQL, ("local",))).fetchone()
+                        assert validate_vendor_resolution_coverage(coverage)["current_resolution_count"] == 2
+                        assert coverage["organization_active_identity_count"] == 2 and coverage["extra_resolution_count"] == 0
+                        current_leaves = await (await conn.execute(
+                            "select source_key,record_key from business_flow_projection_leaf_rows where is_leaf "
+                            "order by source_key,record_key")).fetchall()
+                        assert current_leaves == [{"source_key": "payment_lark", "record_key": source["record_key"]},
+                            {"source_key": "speed_lark", "record_key": manual_key}]
+                        assert await (await conn.execute(
+                            "select * from business_compute_jobs where job_id=any(%s::text[]) order by job_id",
+                            (original_ids,))).fetchall() == original_jobs
+                        with pytest.raises(MutationRejected, match="downstream work has started"):
+                            await compensation(manual_key, "consumed-after-repair:" + source_key)
                 async with conn.cursor() as cur:
                     assert await claim_compute_job(cur, worker_id="premature-supplier", target_job_id=supplier_job["job_id"]) is None
                 await conn.commit()
-                result = await run_compute_projection_jobs(conn, max_jobs=3, worker_id="bounded-test", retry_delay_seconds=0)
+                result = await run_compute_projection_jobs(conn, max_jobs=3, worker_id="bounded-test", retry_delay_seconds=0,
+                    target_job_ids=tuple(tail_ids) if source_wide_repair else ())
                 assert result.completed == 3 and result.failed == 0, result.model_dump()
                 assert [item.job_type for item in result.items] == [
                     "recalculate_contract_rollups", "recalculate_supplier_rollups", "recalculate_project_rollups"]

@@ -11,6 +11,7 @@ from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres
 from tests.test_manual_group_source_reprojection import (
     persisted_group,
     retained_exact_code_inputs,
+    retained_project_name_inputs,
     retained_unsplit_speed_tree,
 )
 from tests.test_source_contract_import import parse
@@ -124,6 +125,74 @@ def test_actual_flow_job_preserves_partial_manual_group_and_independent_refresh(
                         await cur.execute("select contract_ids_json,is_deleted from cloud_contract_row_overrides where row_id=%s", (chosen["row_id"],))
                         saved = await cur.fetchone()
                         assert json.loads(saved["contract_ids_json"]) == [] and not saved["is_deleted"]
+        finally:
+            await repo._pool.close()
+
+    _run_async(work())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
+@pytest.mark.parametrize("case,decision", [("madrone", None), ("millar", None), ("mancuso", None),
+    ("madrone", "user"), ("madrone", "manual_override"), ("madrone", "clear"), ("madrone", "ignored")])
+def test_project_resolution_job_refreshes_retained_own_names_without_changing_tree(postgres_dsn, case, decision):
+    from decimal import Decimal
+
+    from business_api.compute_projection_jobs import run_compute_projection_jobs
+    from business_api.models import ComputeJobStartRequest
+
+    async def work():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        source, rows, projects, target_id, project_id = retained_project_name_inputs(case, decision)
+        try:
+            async with repo._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    for project in projects:
+                        await cur.execute("insert into cloud_project_master(org_id,project_id,project_name,raw_json) "
+                            "values('local',%s,%s,'{}')", (project["project_id"], project["project_name"]))
+                    await cur.execute("insert into source_transactions(record_key,source_key,source_record_id,request_no,"
+                        "amount,status,raw_json) values(%s,%s,%s,%s,%s,%s,%s::jsonb)",
+                        tuple(source[key] for key in ("record_key", "source_key", "source_record_id", "request_no",
+                            "amount", "status")) + (json.dumps(source["raw_json"]),))
+                    fields = tuple(rows[0])
+                    for row in rows:
+                        await cur.execute("insert into split_rows(org_id," + ",".join(fields) + ") values('local'," +
+                            ",".join(["%s"] * len(fields)) + ")", tuple(json.dumps(row[key]) if isinstance(row[key], (dict, list))
+                            else row[key] for key in fields))
+                    await cur.execute("select to_jsonb(s) as value from split_rows s order by row_id")
+                    before = await cur.fetchall()
+                    await cur.execute("select to_jsonb(s) as value from source_transactions s")
+                    source_before = await cur.fetchall()
+            user = UserContext(user_id="actor", role="super_admin")
+            for kind in ("fingerprint_source_rows", "rebuild_project_resolution"):
+                queued = await repo.queue_compute_job(ComputeJobStartRequest(job_type=kind,
+                    source_key=source["source_key"], idempotency_key="retained-project:" + kind),
+                    user=user, operation_id="retained-project", diagnostics_id="retained-project")
+                async with repo._pool.connection() as conn:
+                    result = await run_compute_projection_jobs(conn, target_job_ids=(queued.job_id,), max_jobs=1)
+                    assert result.completed == 1 and result.failed == 0, result.model_dump_json()
+            async with repo._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("select * from business_flow_projection_leaf_rows order by sort_order,row_id")
+                    projected = await cur.fetchall()
+                    saved = {row["row_id"]: row for row in rows if not row["is_deleted"]}
+                    assert {row["row_id"] for row in projected} == set(saved)
+                    target = next(row for row in projected if row["row_id"] == target_id)
+                    expected = saved[target_id]
+                    assert target["recognized_project_id"] == (expected["recognized_project_id"] if decision else project_id)
+                    assert target["recognized_project_state"] == (expected["recognized_project_state"] if decision else "confirmed")
+                    for row in projected:
+                        old = saved[row["row_id"]]
+                        assert (row["parent_row_id"], row["level"], row["project_name"], row["split_amount"], row["is_user_modified"]) == (
+                            old["parent_row_id"], old["level"], old["project_name"], Decimal(str(old["split_amount"])), bool(old["is_user_modified"]))
+                        if old["recognized_project_state"] == "user":
+                            assert (row["recognized_project_id"], row["recognized_project_state"]) == (old["recognized_project_id"], "user")
+                        if row["is_leaf"]:
+                            assert row["recognized_cost_code"] == old["recognized_cost_code"]
+                            assert row["contract_allocation"] == (old["raw_json"] or {}).get("contract_allocation", {})
+                    await cur.execute("select to_jsonb(s) as value from split_rows s order by row_id")
+                    assert await cur.fetchall() == before
+                    await cur.execute("select to_jsonb(s) as value from source_transactions s")
+                    assert await cur.fetchall() == source_before
         finally:
             await repo._pool.close()
 

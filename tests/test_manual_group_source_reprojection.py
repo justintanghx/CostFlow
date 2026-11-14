@@ -237,6 +237,8 @@ def test_client_partial_manual_project_keeps_siblings_and_refreshes_consensus():
 
 
 def test_same_verified_source_item_refreshes_independently_inside_preserved_group():
+    from business_api.flow_leaf_projection import _project_recognition_authority_from_rows
+
     rows = persisted_group((40, 60))
     _, manual = source_rows(rows)
     automatic = fresh_rows(rows)
@@ -244,7 +246,10 @@ def test_same_verified_source_item_refreshes_independently_inside_preserved_grou
         contract_allocation={"source_item_id": "new-0", "amount_minor": 4000})
     automatic[-1] = replace(automatic[-1], recognized_project_id="different-project",
         recognized_cost_code="different-code")
-    result = _merge_manual_projection_rows(automatic, manual)
+    index, identities = _project_recognition_authority_from_rows([
+        {"project_id": "must-not-replace-source-item", "project_name": manual[1].project_name}])
+    result = _merge_manual_projection_rows(automatic, manual,
+        project_index=index, project_identities=identities)
     refreshed = next(row for row in result if row.row_id == manual[1].row_id)
     assert refreshed.recognized_project_id == "new-project"
     assert refreshed.recognized_cost_code == "new-code"
@@ -648,6 +653,7 @@ def test_deleted_current_item_does_not_make_a_multi_item_source_unambiguous():
 
 def test_original_form_unit_counts_do_not_republish_legacy_projects_in_either_worker(monkeypatch):
     import business_api.flow_leaf_projection as projection
+    from tests.test_leaf_flow_projection_jobs import _Cursor
     from tests.test_source_flow_evidence import payment_source
 
     source = payment_source()
@@ -674,7 +680,9 @@ def test_original_form_unit_counts_do_not_republish_legacy_projects_in_either_wo
     assert automatic[0].recognized_project_id == "S0037"
     assert automatic[0].recognized_cost_code == ""
     _, manual = source_rows(rows)
-    result = _merge_manual_projection_rows(automatic, manual, source_bound=True)
+    project_index, identities = projection._project_recognition_authority_from_rows(projects)
+    result = _merge_manual_projection_rows(automatic, manual, source_bound=True,
+        project_index=project_index, project_identities=identities)
     assert [r.recognized_project_id for r in result[1:]] == ["S0037", "S0037", "chosen-project"]
     assert all(r.recognized_cost_code == "" for r in result[1:])
     assert [r.split_amount for r in result] == [1530, 510, 510, 510]
@@ -684,12 +692,18 @@ def test_original_form_unit_counts_do_not_republish_legacy_projects_in_either_wo
     monkeypatch.setattr(projection, "_WORKER_ENGINE", engine)
     monkeypatch.setattr(projection, "_WORKER_VENDOR_RESOLVER", resolver)
     monkeypatch.setattr(projection, "_WORKER_PROJECT_IDENTITIES", {})
+    monkeypatch.setattr(projection, "_WORKER_PROJECT_INDEX", project_index)
     monkeypatch.setattr(projection, "_WORKER_CANCEL_EVENT", None)
     monkeypatch.setattr(projection, "_WORKER_PROGRESS_VALUE", None)
     assert projection._project_initialized_copy_lane([(0, source)], output_revision=2,
         manual_rows_by_index=packed) == expected
     assert projection._project_manual_copy_chunk(([(0, source)], projects, codes, [], [], {},
         2, None, None, packed)) == expected
+    cursor = _Cursor(sources=[source], projects=projects, cost_codes=codes, manual_rows=rows)
+    monkeypatch.setattr(projection, "_projection_worker_count", lambda _count: 1)
+    asyncio.run(projection.rebuild_flow_leaf_projection(cursor, source_key=source["source_key"], output_revision=2))
+    values = [params for sql, params in cursor.calls if sql.startswith("insert into business_flow_projection_leaf_rows(")]
+    assert values == [projection._leaf_values(row) for row in result]
 
 
 @pytest.mark.parametrize("deleted", [False, True])
@@ -717,13 +731,16 @@ def test_initialized_and_payload_copy_workers_match_full_protected_tree(deleted,
     resolver = VendorResolver(VendorIndex([]))
     packed = {0: _pack_manual_projection_rows(rows)}
     fresh = projection._automatic_projection_rows(source, split_rows, output_revision=2, project_identities={})
+    project_index, identities = projection._project_recognition_authority_from_rows([])
     expected = projection._merge_manual_projection_rows(fresh, manual,
-        deleted_row_ids={row["row_id"] for row in rows if row["is_deleted"]}, source_bound=True)
+        deleted_row_ids={row["row_id"] for row in rows if row["is_deleted"]}, source_bound=True,
+        project_index=project_index, project_identities=identities)
     expected = projection.annotate_manual_source_amounts(expected, source["amount"])
     expected_copy = projection._projection_copy_batch(expected)
     monkeypatch.setattr(projection, "_WORKER_ENGINE", engine)
     monkeypatch.setattr(projection, "_WORKER_VENDOR_RESOLVER", resolver)
     monkeypatch.setattr(projection, "_WORKER_PROJECT_IDENTITIES", {})
+    monkeypatch.setattr(projection, "_WORKER_PROJECT_INDEX", project_index)
     monkeypatch.setattr(projection, "_WORKER_CANCEL_EVENT", None)
     monkeypatch.setattr(projection, "_WORKER_PROGRESS_VALUE", None)
     actual = projection._project_initialized_copy_lane([(0, source)], output_revision=2,
@@ -733,3 +750,170 @@ def test_initialized_and_payload_copy_workers_match_full_protected_tree(deleted,
     assert actual == fallback == expected_copy
     assert len(expected) == (2 if deleted else 3)
     assert sum(row.split_amount for row in expected if row.is_leaf) == (40 if deleted else 100)
+
+
+def retained_project_name_inputs(case, decision=None):
+    """Minimized original-form/retained-tree shapes from the three r14 samples."""
+    names = {
+        "madrone": ("S0042", "560 Madrone Ave, Sunnyvale, CA 94085", "560 Madrone Ave"),
+        "millar": ("6f53281a-973b-5705-89ba-8048847b57ce", "2912 Millar Ave, Santa Clara, CA 95051", "2912 Millar Ave"),
+        "mancuso": ("b31b99aa-4329-512d-8c3f-7f50efb77b5c", "6138 Mancuso St, San Jose, CA 95120 (12360 Lot 3)", "6138 Mancuso St"),
+    }
+    project_id, project_name, token = names[case]
+    source_key = "payment_lark" if case == "mancuso" else "speed_lark"
+    request = {"madrone": "202507170079", "millar": "202609180027", "mancuso": "202608120119"}[case]
+    record_key = f"{source_key}:request:{request}"
+    amounts = {"madrone": (42000,), "millar": (40.74, 40.75, 40.74), "mancuso": (690, 690)}[case]
+    rows = persisted_group(amounts, record_key=record_key)
+    if case == "madrone":
+        rows = [{**rows[0], "level": 0, "is_user_modified": 1,
+            "recognized_project_id": project_id, "recognized_project_state": "confirmed",
+            "recognized_project_name": project_name, "recognized_cost_code": "03-00-0000",
+            "recognized_cost_code_state": "user", "raw_json": None}]
+        target = rows[0]
+        fields = {"Project (Street #+Street Name Only)": "Cem-tech Concrete Inc.",
+            "Amount(Please enter)": 42000, "Payee's full name (who will receive the payment)": "Supplier"}
+        source_id = "speed_2"
+    else:
+        target = rows[1] if case == "millar" else rows[2]
+        chosen = rows[2] if case == "millar" else rows[1]
+        for row in rows[1:]:
+            row.update(is_user_modified=0, recognized_project_id="", recognized_project_state="unmatched",
+                leaf_overrides_json={}, recognized_cost_code="01-21-0018" if case == "millar" else "21-13-0000")
+        chosen.update(project_name="6146 Mancuso St", recognized_project_id="S0038",
+            recognized_project_state="user", is_user_modified=1)
+        target.update(recognized_project_id="", recognized_project_state="unmatched")
+        if case == "millar":
+            rows[3]["project_name"] = "1945 Park Ave"
+            source_id = "speed_3"
+            fields = {"Project Name": "2912 Millar Ave & 6146 Mancuso Ave & 1945 Park Ave",
+                "Confirm Total Amount": 122.23, "Vendor Name": "Supplier",
+                "Payment Details": "Payment Details1|Payment Details2|Payment Details3",
+                "Payment Details-Amount": "40.74|40.74|40.75",
+                "Payment Details-Hard Cost Cost Code": "01-21-0018|01-21-0018|01-21-0018"}
+        else:
+            source_id = "payment"
+            fields = {"Level": "Project Expense (Hard Cost)", "Confirm Total Amount": 1380,
+                "Payment Details (Project Expense - Hard Cost)-Project": "12360 Redmond Ave (6138 Mancuso St)",
+                "Payment Details (Project Expense - Hard Cost)-Amount": "1380"}
+        rows.append({**deepcopy(target), "row_id": f"{target['record_id']}-deleted", "is_deleted": 1,
+            "is_user_modified": 1, "sort_order": 9})
+    target.update(project_name=token, recognized_project_name=token)
+    source = {"source_key": source_key, "record_key": record_key, "source_record_id": str(target["record_id"]),
+        "request_no": request, "amount": str(sum(map(Decimal, map(str, amounts)))), "status": "Under Review",
+        "raw_json": {"_original_form": {"schema": "costflow.original-form.v1", "source_id": source_id,
+            "source_identity": [source_key, str(target["record_id"])], "unique_request_match": True,
+            "record": {"record_id": "original-project", "fields": {"Request No.": request,
+                "Status": "Under Review", **fields}}}}}
+    projects = [{"project_id": project_id, "project_name": project_name},
+        {"project_id": "S0038", "project_name": "6146 Mancuso St, San Jose, CA 95120 (12360 Lot 1)"},
+        {"project_id": "S0092", "project_name": "1945 Park Ave, San Jose, CA 95126"},
+        {"project_id": "S0037", "project_name": "12360 Redmond AVE San Jose CA 95120"}]
+    if decision:
+        target.update(project_name="345 Morse", split_amount=1755.29, recognized_project_id="",
+            recognized_project_name="345 Morse", recognized_project_state=decision,
+            raw_json={"contract_allocation": {"contract_id": "manual-choice", "amount_minor": 175529}})
+        if decision == "clear":
+            target.update(recognized_project_state="unmatched", leaf_overrides_json={"recognized_project_id": ""})
+        source["amount"] = "1755.29"
+        source["raw_json"]["_original_form"]["record"]["fields"]["Amount(Please enter)"] = 1755.29
+        projects.append({"project_id": "must-not-replace-user-choice", "project_name": "345 Morse"})
+    return source, rows, projects, target["row_id"], project_id
+
+
+@pytest.mark.parametrize("case", ["madrone", "millar", "mancuso"])
+def test_flow_entry_refreshes_retained_leaf_project_from_its_own_name(case, monkeypatch):
+    import business_api.flow_leaf_projection as projection
+    from tests.test_leaf_flow_projection_jobs import _Cursor
+
+    source, rows, projects, target_id, project_id = retained_project_name_inputs(case)
+    original = deepcopy((source, rows))
+    cursor = _Cursor(sources=[source], projects=projects, cost_codes=[], manual_rows=rows)
+    monkeypatch.setattr(projection, "_projection_worker_count", lambda _count: 1)
+    asyncio.run(projection.rebuild_flow_leaf_projection(cursor, source_key=source["source_key"], output_revision=500))
+    values = [params for sql, params in cursor.calls if sql.startswith("insert into business_flow_projection_leaf_rows(")]
+    target = next(row for row in values if row[4] == target_id)
+    assert target[11:13] == (project_id, "confirmed")
+    saved = {row["row_id"]: row for row in rows if not row["is_deleted"]}
+    assert {row[4] for row in values} == set(saved)
+    for row in values:
+        old = saved[row[4]]
+        assert (row[5], row[6], row[9], row[17], row[20]) == (
+            old["parent_row_id"], old["level"], old["project_name"], old["split_amount"], bool(old["is_user_modified"]))
+        if old["recognized_project_state"] == "user":
+            assert row[11:13] == (old["recognized_project_id"], "user")
+        if row[8]:
+            assert row[14] == old["recognized_cost_code"]
+    expected_copy = b"".join(("\t".join(map(projection._copy_text_value, row)) + "\n").encode() for row in values)
+    for name in ("_WORKER_ENGINE", "_WORKER_VENDOR_RESOLVER", "_WORKER_PROJECT_INDEX",
+                 "_WORKER_PROJECT_IDENTITIES", "_WORKER_CANCEL_EVENT", "_WORKER_PROGRESS_VALUE"):
+        monkeypatch.setattr(projection, name, getattr(projection, name))
+    _, identities = projection._project_recognition_authority_from_rows(projects)
+    projection._initialize_projection_worker(projects, [], [], [], identities)
+    packed = {0: _pack_manual_projection_rows(rows)}
+    initialized = projection._project_initialized_copy_lane([(0, source)], output_revision=500,
+        manual_rows_by_index=packed)
+    payload = projection._project_manual_copy_chunk(([(0, source)], projects, [], [], [], identities,
+        500, None, None, packed))
+    assert b"".join(initialized.chunks) == b"".join(payload.chunks) == expected_copy
+    assert (source, rows) == original
+
+
+@pytest.mark.parametrize("decision", ["user", "manual_override", "clear", "ignored"])
+def test_retained_project_name_refresh_preserves_explicit_project_authority(decision, monkeypatch):
+    import business_api.flow_leaf_projection as projection
+    from tests.test_leaf_flow_projection_jobs import _Cursor
+
+    source, rows, projects, _, _ = retained_project_name_inputs("madrone", decision)
+    root = rows[0]
+    original = deepcopy((source, rows))
+    cursor = _Cursor(sources=[source], projects=projects, cost_codes=[], manual_rows=rows)
+    monkeypatch.setattr(projection, "_projection_worker_count", lambda _count: 1)
+    asyncio.run(projection.rebuild_flow_leaf_projection(cursor, source_key=source["source_key"], output_revision=500))
+    values = [params for sql, params in cursor.calls if sql.startswith("insert into business_flow_projection_leaf_rows(")]
+    assert len(values) == 1
+    row = values[0]
+    assert row[9] == "345 Morse" and row[11:14] == ("", root["recognized_project_state"], "345 Morse")
+    assert row[14] == root["recognized_cost_code"] and row[17] == 1755.29 and row[20]
+    assert row[22] == '{"contract_id":"manual-choice","amount_minor":175529}'
+    expected_copy = b"".join(("\t".join(map(projection._copy_text_value, value)) + "\n").encode() for value in values)
+    for name in ("_WORKER_ENGINE", "_WORKER_VENDOR_RESOLVER", "_WORKER_PROJECT_INDEX",
+                 "_WORKER_PROJECT_IDENTITIES", "_WORKER_CANCEL_EVENT", "_WORKER_PROGRESS_VALUE"):
+        monkeypatch.setattr(projection, name, getattr(projection, name))
+    _, identities = projection._project_recognition_authority_from_rows(projects)
+    projection._initialize_projection_worker(projects, [], [], [], identities)
+    packed = {0: _pack_manual_projection_rows(rows)}
+    initialized = projection._project_initialized_copy_lane([(0, source)], output_revision=500,
+        manual_rows_by_index=packed)
+    payload = projection._project_manual_copy_chunk(([(0, source)], projects, [], [], [], identities,
+        500, None, None, packed))
+    assert b"".join(initialized.chunks) == b"".join(payload.chunks) == expected_copy
+    assert (source, rows) == original
+
+
+def test_mapped_fragment_stays_ignored_and_complete_root_keeps_own_project_name():
+    import business_api.flow_leaf_projection as projection
+
+    source, rows, projects, _, project_id = retained_project_name_inputs("madrone")
+    record = projection._record_from_source(source)
+    index, identities = projection._project_recognition_authority_from_rows(projects)
+    manual = _manual_projection_rows(source, record_id=record.record_id, manual_rows=rows, output_revision=500)
+    allocation = {"source_item_id": "same-original-item", "contract_id": "chosen", "amount_minor": 4200000}
+    manual = [replace(manual[0], contract_allocation=allocation)]
+    automatic = replace(manual[0], project_name="1945 Park Ave", recognized_project_id="S0092",
+        recognized_project_state="confirmed", recognized_project_name="1945 Park Ave, San Jose, CA 95126")
+    result = _merge_manual_projection_rows([automatic], manual, source_bound=True,
+        project_index=index, project_identities=identities)
+    assert result[0].recognized_project_id == project_id
+    assert result[0].project_name == manual[0].project_name and result[0].split_amount == 42000
+    assert result[0].contract_allocation == allocation
+
+    fragments = [replace(manual[0], row_id="ignored-fragment", level=3, parent_row_id="saved-group",
+        recognized_project_id="", recognized_project_state="ignored", recognized_project_name="Excluded",
+        contract_allocation={}), replace(manual[0], row_id="other-fragment", level=3, parent_row_id="saved-group",
+        recognized_project_id="S0038", recognized_project_state="user", contract_allocation={})]
+    result = _merge_manual_projection_rows([automatic], fragments, source_bound=True,
+        project_index=index, project_identities=identities)
+    excluded = next(row for row in result if row.row_id == "ignored-fragment")
+    assert (excluded.recognized_project_id, excluded.recognized_project_state, excluded.recognized_project_name) == (
+        "", "ignored", "Excluded")

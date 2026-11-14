@@ -33,8 +33,10 @@ from costflow.paths import (
 from costflow.project_map import (
     Project,
     ProjectIndex,
+    ProjectResolver,
     VendorResolver,
     make_project,
+    recognize_split_project,
 )
 from costflow.schema import Record, record_id_for_key, split_multi_token
 from costflow.services.contract_index import ContractIndex, _dedup_ledger_contracts
@@ -63,6 +65,7 @@ _PROJECTION_RUN_WAITERS = 0
 _WORKER_ENGINE: SplitEngine | None = None
 _WORKER_VENDOR_RESOLVER: VendorResolver | None = None
 _WORKER_PROJECT_IDENTITIES: dict[str, dict[str, Any]] = {}
+_WORKER_PROJECT_INDEX: ProjectIndex | None = None
 _WORKER_CANCEL_EVENT: Any = None
 _WORKER_PROGRESS_VALUE: Any = None
 
@@ -296,6 +299,8 @@ async def rebuild_flow_leaf_projection(
                         manual_rows,
                         deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[index]),
                         source_bound=_source_bound_rules(source, source_bound),
+                        project_index=_project_index,
+                        project_identities=project_identities,
                     )
                     manual_projection_by_index[index] = annotate_manual_source_amounts(
                         manual_projection_by_index[index], source.get("amount"))
@@ -1065,13 +1070,14 @@ def _initialize_projection_worker(
     progress_value: Any = None,
 ) -> None:
     global _WORKER_CANCEL_EVENT, _WORKER_ENGINE, _WORKER_PROGRESS_VALUE
-    global _WORKER_PROJECT_IDENTITIES, _WORKER_VENDOR_RESOLVER
+    global _WORKER_PROJECT_IDENTITIES, _WORKER_PROJECT_INDEX, _WORKER_VENDOR_RESOLVER
     _WORKER_ENGINE, _WORKER_VENDOR_RESOLVER = _projection_engine_from_rows(
         project_rows=project_rows,
         cost_code_rows=cost_code_rows,
         vendor_rows=vendor_rows,
         contract_rows=contract_rows,
     )
+    _WORKER_PROJECT_INDEX, _identities = _project_recognition_authority_from_rows(project_rows)
     _WORKER_PROJECT_IDENTITIES = project_identities
     _WORKER_CANCEL_EVENT = cancel_event
     _WORKER_PROGRESS_VALUE = progress_value
@@ -1150,6 +1156,8 @@ def _project_initialized_copy_lane(
                     manual_rows,
                     deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[source_index]),
                     source_bound=_source_bound_rules(source, getattr(_WORKER_ENGINE.contract_index, "source_mode", False)),
+                    project_index=_WORKER_PROJECT_INDEX,
+                    project_identities=_WORKER_PROJECT_IDENTITIES,
                 )
             else:
                 completed_rows = manual_rows
@@ -1342,6 +1350,7 @@ def _project_manual_copy_chunk(
         )
     if vendor_resolver is None:
         raise RuntimeError("projection vendor resolver is unavailable")
+    project_index, identities = _project_recognition_authority_from_rows(project_rows)
     row_count = 0
     chunks: list[bytes] = []
     buffer = bytearray()
@@ -1364,7 +1373,8 @@ def _project_manual_copy_chunk(
             )
             completed_rows = _merge_manual_projection_rows(automatic_rows, manual_rows,
                 deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[source_index]),
-                source_bound=_source_bound_rules(source, getattr(engine.contract_index, "source_mode", False)))
+                source_bound=_source_bound_rules(source, getattr(engine.contract_index, "source_mode", False)),
+                project_index=project_index, project_identities=project_identities or identities)
         else:
             completed_rows = manual_rows
         completed_rows = annotate_manual_source_amounts(completed_rows, source.get("amount"))
@@ -2450,6 +2460,7 @@ def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProject
     project_is_manual = manual.recognized_project_state in {
         "user",
         "manual_override",
+        "ignored",
     } or "recognized_project_id" in manual.protected_fields
     cost_code_is_manual = (manual.recognized_cost_code_state == "user"
                            or attribution_locked
@@ -2523,6 +2534,8 @@ def _merge_manual_projection_rows(
     *,
     deleted_row_ids: set[str] | frozenset[str] = frozenset(),
     source_bound: bool = False,
+    project_index: ProjectIndex | None = None,
+    project_identities: dict[str, dict[str, Any]] | None = None,
 ) -> list[FlowLeafProjectionRow]:
     """Overlay manual edits while refreshing matching automatic recognition fields.
 
@@ -2571,8 +2584,12 @@ def _merge_manual_projection_rows(
     single_source_leaf = (source_leaves[0] if len(source_leaves) == 1
                           and source_leaves[0].row_id not in blocked
                           and source_leaves[0].contract_allocation.get("source_item_id") else None)
+    own_project_rows: dict[str, FlowLeafProjectionRow] = {}
     for manual in manual_rows:
         automatic = automatic_by_id.get(manual.row_id)
+        if (len(manual_rows) == 1 and manual.level == 0 and manual.is_leaf
+                and manual.parent_row_id is None):
+            own_project_rows[manual.row_id] = manual
         complete_unsplit_root = (len(manual_rows) == 1 and manual.level == 0 and manual.is_leaf
             and manual.parent_row_id is None and single_source_leaf is not None
             and (manual.org_id, manual.source_key, manual.record_key, manual.record_id)
@@ -2602,10 +2619,13 @@ def _merge_manual_projection_rows(
                             single_source_leaf.record_key, single_source_leaf.record_id)):
                     automatic = replace(single_source_leaf, split_amount=refresh_amount,
                                         contract_allocation=deepcopy(manual.contract_allocation))
+                    if not (len(manual_rows) == 1 and manual.level == 0 and manual.parent_row_id is None):
+                        own_project_rows.pop(manual.row_id, None)
                 else:
                     # Missing/multiple source items still require explicit
                     # mapping; never guess from row order or matching labels.
                     automatic = manual
+                    own_project_rows[manual.row_id] = manual
         if automatic is not None:
             merged[manual.row_id] = _merge_manual_leaf(automatic, manual)
     if preserve_source_tree:
@@ -2616,10 +2636,36 @@ def _merge_manual_projection_rows(
     # like a leaf in the partial manual input before automatic children return.
     # Preserve its identity/amount while preventing it from contributing again.
     parent_ids = {row.parent_row_id for row in merged.values() if row.parent_row_id}
-    return sorted(
+    result = sorted(
         (replace(row, is_leaf=row.is_leaf and row.row_id not in parent_ids) for row in merged.values()),
         key=lambda row: (row.sort_order, row.row_id),
     )
+    if project_index is None:
+        return result
+    resolver = ProjectResolver(project_index)
+    identities = project_identities or {}
+    refreshed = []
+    for row in result:
+        manual = own_project_rows.get(row.row_id)
+        if not row.is_leaf or manual is None:
+            refreshed.append(row)
+            continue
+        # Project identity belongs to this retained leaf's name, independently
+        # of unavailable amount/contract item mapping. An explicit exclusion or
+        # clear is authority, even if the old source overlay lost that state.
+        if (manual.recognized_project_state in {"user", "manual_override", "ignored"}
+                or "recognized_project_id" in manual.protected_fields):
+            project_id, state, name = (manual.recognized_project_id,
+                manual.recognized_project_state, manual.recognized_project_name)
+        else:
+            recognized = recognize_split_project(resolver, row.project_name)
+            identity = identities.get(recognized.project_id, {})
+            project_id = _text(identity.get("project_id")) or recognized.project_id
+            state = recognized.state
+            name = _text(identity.get("project_name")) or recognized.project_name or row.project_name
+        refreshed.append(replace(row, recognized_project_id=project_id,
+            recognized_project_state=state, recognized_project_name=name))
+    return refreshed
 
 
 async def _insert_leaf_rows(
