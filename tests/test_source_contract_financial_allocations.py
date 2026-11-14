@@ -575,3 +575,76 @@ def test_normal_automatic_sync_does_not_erase_unbound_separately_priced_change()
     matched = match_contracts(output, contracts, cost_code_dictionary={CODE})
     assert not matched.contracts_by_row and matched.uncontracted_by_code == {CODE: 10}
     assert matched.allocations_by_row["change"][0].basis == "source_contract_change_order_conflict"
+
+
+@pytest.mark.parametrize("explicit_scope", [False, True])
+def test_project_only_contract_job_derives_record_guard_without_writing_sibling_projects(monkeypatch, explicit_scope):
+    from business_api import dependency_scopes
+    from business_api.dependency_scopes import DependencyScope, ScopeGuard
+
+    request = ({"scope_version": 2, "scope_kind": "projects", "global_reason": None,
+                "write_project_ids": ["P1"], "comparison_project_ids": ["P1"]} if explicit_scope else {})
+    job = {"job_type": "recalculate_contract_rollups", "project_ids": ["P1"], "request_scope": request}
+    original = deepcopy(job)
+    membership_reads = []
+
+    class Cursor:
+        async def execute(self, sql, params):
+            assert "select distinct leaf.source_key,leaf.record_key" in sql
+            assert "leaf.is_leaf=true" in sql and "raw:" in sql
+            assert params == (["P1"],)
+            membership_reads.append(params)
+
+        async def fetchall(self):
+            return [{"source_key": "speed", "record_key": "shared"}]
+
+    async def expand(cur, **kwargs):
+        assert kwargs["projects"] == ("P1",)
+        assert kwargs["records"] == (("speed", "shared"),)
+        assert not kwargs["global_write"]
+        # The source's second leaf belongs to P2. It is a read dependency,
+        # not authorization to update or republish that leaf's project.
+        return DependencyScope(project_ids=("P1", "P2"), source_records=kwargs["records"])
+
+    async def acquire(cur, scope):
+        assert not scope.global_write
+        assert scope.source_records == (("speed", "shared"),)
+        assert scope.write_project_ids == ("P1",)
+        assert "project:P2" in scope.keys and "project:P2" not in scope.write_keys
+        assert "comparison:P2" not in scope.write_keys
+        return ScopeGuard(scope, (), 1, 1)
+
+    monkeypatch.setattr(dependency_scopes, "_expand_scope", expand)
+    monkeypatch.setattr(dependency_scopes, "acquire_scope", acquire)
+    guard = asyncio.run(dependency_scopes.lock_projection_scope(Cursor(), job))
+    assert guard.scope.source_records == (("speed", "shared"),)
+    assert len(membership_reads) == 2  # Before locks and the existing recheck.
+    assert job["project_ids"] == original["project_ids"]
+    assert job["request_scope"] == original["request_scope"]
+
+
+def test_project_contract_record_membership_change_fails_existing_lock_recheck(monkeypatch):
+    from business_api import dependency_scopes
+    from business_api.dependency_scopes import DependencyScope, ScopeGuard
+    from business_api.repository import MutationRejected
+
+    class Cursor:
+        reads = 0
+
+        async def execute(self, sql, params):
+            self.reads += 1
+
+        async def fetchall(self):
+            return [{"source_key": "speed", "record_key": "before" if self.reads == 1 else "moved"}]
+
+    async def expand(cur, **kwargs):
+        return DependencyScope(project_ids=("P1",), source_records=kwargs["records"])
+
+    async def acquire(cur, scope):
+        return ScopeGuard(scope, (), 1, 1)
+
+    monkeypatch.setattr(dependency_scopes, "_expand_scope", expand)
+    monkeypatch.setattr(dependency_scopes, "acquire_scope", acquire)
+    with pytest.raises(MutationRejected, match="Project ownership changed"):
+        asyncio.run(dependency_scopes.lock_projection_scope(Cursor(), {
+            "job_type": "recalculate_contract_rollups", "project_ids": ["P1"], "request_scope": {}}))

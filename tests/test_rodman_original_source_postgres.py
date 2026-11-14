@@ -83,9 +83,22 @@ def test_rodman_original_source_http_postgres_partial_rounding(postgres_dsn):
                                     "recognized_cost_code='08-50-0030',recognized_cost_code_state='confirmed' "
                                     "where is_leaf and coalesce(contract_allocation->>'contract_id','')<>''")
                             await conn.commit()
+                    if kind == "recalculate_contract_rollups":
+                        # Also exercise the ordinary public project_ids-only entry,
+                        # not just the replacement queue's server-owned v2 scope.
+                        async with repo._pool.connection() as conn:
+                            async with conn.cursor() as cur:
+                                await cur.execute("update business_flow_projection_leaf_rows set "
+                                    "recognized_cost_code='08-50-0030',recognized_cost_code_state='confirmed' "
+                                    "where is_leaf and coalesce(contract_allocation->>'contract_id','')<>''")
+                            await conn.commit()
+                        public_job = await client.post("/jobs", json={"job_type": "recalculate_contract_rollups",
+                            "project_ids": ["S0047"], "idempotency_key": "rodman-public-contract-sync"})
+                        assert public_job.status_code == 200, public_job.text
+                        await _split_http_run(client, public_job.json()["job_id"])
             after = await _split_compensation_state(repo)
             _split_compensation_preserved(before, after, original_jobs=False)
-            assert len(after["business_compute_jobs"]) == 6
+            assert len(after["business_compute_jobs"]) == 7
             assert all(j["status"] == "succeeded" and j["attempts"] == 1 for j in after["business_compute_jobs"])
             leaves = [r for r in after["business_flow_projection_leaf_rows"] if r["is_leaf"]]
             assert len(leaves) == 10

@@ -370,6 +370,21 @@ async def projection_scope(cur, job: Mapping):
     projects = tuple(str(p) for p in (job.get("project_ids") or ()) if p)
     records = source_record_scope(dict(job))
     global_write = projection_global_write(job)
+    contract_projects = (tuple(sorted(set(projects))) if projects and records is None and not global_write
+                         and job.get("job_type") == "recalculate_contract_rollups" else ())
+    if contract_projects:
+        from .project_grouping import project_group_sql
+
+        # A project contract job may correct automatic codes before attribution.
+        # Resolve its record fence before acquiring locks, then repeat this query
+        # through lock_projection_scope's normal membership recheck. These are
+        # server-derived records, not an expansion supplied by the client.
+        await cur.execute(f"""select distinct leaf.source_key,leaf.record_key
+            from business_flow_projection_leaf_rows leaf
+            where leaf.org_id='local' and leaf.is_leaf=true
+              and {project_group_sql()}=any(%s::text[])
+            order by leaf.source_key,leaf.record_key""", (list(contract_projects),))
+        records = tuple((row["source_key"], row["record_key"]) for row in await cur.fetchall())
     if (projection_write_projects(job) is None and not global_write
             and job.get("job_type", "recalculate_project_rollups") == "recalculate_project_rollups"):
         # A manual retry may have no original mutation metadata. Persisted
@@ -388,7 +403,12 @@ async def projection_scope(cur, job: Mapping):
                                expand_ledgers=bool((job.get("request_scope") or {}).get("candidate_change", candidate_write)),
                                expand_project_candidates=(records is None and bool(
                                    (job.get("request_scope") or {}).get("candidate_change", False))))
-    return _explicit_projection_scope(scope, job)
+    scope = _explicit_projection_scope(scope, job)
+    if contract_projects and projection_write_projects(job) is None:
+        # Shared records can have sibling owners. Fence those dependencies but
+        # keep a public project-only request's financial writes exactly scoped.
+        scope = replace(scope, write_project_ids=contract_projects, comparison_project_ids=())
+    return scope
 
 
 async def lock_projection_scope(cur, job: Mapping):
@@ -404,7 +424,7 @@ async def lock_projection_scope(cur, job: Mapping):
     if isinstance(job, dict):
         job["_dependency_guard"] = guard
         if not scope.global_write and projection_write_projects(job) is None:
-            job["project_ids"] = list(scope.project_ids)
+            job["project_ids"] = list(scope.write_project_ids if scope.write_project_ids is not None else scope.project_ids)
     return guard
 
 
