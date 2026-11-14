@@ -489,7 +489,7 @@ def test_original_name_group_reaches_financial_summary_without_changing_manual_r
                                       "('speed_lark','request:202602130109','202602130109',2000,'Speed Lark','Approved','344 Morse | 346 Morse')")
                     await cur.execute("""insert into split_rows(org_id,row_id,record_id,record_key,level,sort_order,
                         project_name,recognized_project_id,recognized_project_state,split_amount,is_user_modified)
-                        values('local','L3-9',481578611471259461,'request:202602130109',3,9,'345 Morse','','user',1755.29,true)""")
+                        values('local','L3-9',481578611471259461,'request:202602130109',3,9,'345 Morse','','user',1755.29,1)""")
                     await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,
                         record_id,row_id,level,sort_order,is_leaf,project_name,recognized_project_id,
                         recognized_project_state,recognized_cost_code,split_amount,is_user_modified,output_revision)
