@@ -2125,7 +2125,11 @@ def test_worker_source_payload_applies_only_permitted_business_overrides() -> No
     ):
         assert field in sql
     assert "source.raw_json as raw_json" not in sql
-    assert "::jsonb->'_original_form' as original_form" in sql
+    assert "as original_form" not in sql
+    assert "jsonb_object_agg(input.key,input.value)" in sql
+    assert "where input.value is not null) as raw_json" in sql
+    assert set(re.findall(r"::jsonb->'([^']+)'", sql)) == {
+        "_original_form", "__payment_capture_new_only", "__payment_capture_file"}
     assert "jsonb_strip_nulls" not in sql
     assert "source_artifact_path" not in sql
     assert "imported_at" not in sql
@@ -2133,6 +2137,81 @@ def test_worker_source_payload_applies_only_permitted_business_overrides() -> No
     assert "from cell_state" in override_sql.lower()
     assert "any(" not in override_sql.lower()
     assert override_params == ("local",)
+
+
+@pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark"])
+@pytest.mark.parametrize("raw_json,pending", [
+    ({}, False),
+    ({"_original_form": None}, True),
+    ({"_original_form": {}}, True),
+    ({"_original_form": []}, True),
+    ({"_original_form": "invalid"}, True),
+    ({"_original_form": False}, True),
+])
+def test_compact_source_input_keeps_absent_and_invalid_form_paths_distinct(source_key, raw_json, pending):
+    # These are the actual decoded shapes of the compact SQL envelope: JSON null
+    # remains a present key, while an absent packet produces an empty object.
+    source = {**_source_row(), "source_key": source_key,
+              "source_record_id": "stable", "raw_json": raw_json}
+    cursor = _Cursor(sources=[source], projects=_project_rows(), cost_codes=_cost_code_rows())
+    result = asyncio.run(rebuild_flow_projection(cursor, {
+        "job_id": "source-input", "job_type": "rebuild_split_rows", "source_key": source_key}))
+    persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
+    leaves = [row for row in persisted if row["is_leaf"]]
+    assert result.leaf_rows == len(persisted) == (1 if pending else 3)
+    assert sum(row["split_amount"] for row in leaves) == 100
+    if pending:
+        assert leaves[0]["split_basis"] == "source_flow_pending"
+        assert not leaves[0]["recognized_project_id"] and not leaves[0]["recognized_cost_code"]
+        assert "original_form_evidence_missing" in json.loads(leaves[0]["warning_flags"])
+    else:
+        assert {row["recognized_project_id"] for row in leaves} == {"P1", "P2"}
+        assert {row["recognized_cost_code"] for row in leaves} == {"01-00-0010", "01-00-0020"}
+        assert sorted(row["split_amount"] for row in leaves) == [40, 60]
+    sql = next(sql for sql, _params in cursor.calls if "from source_transactions" in sql.lower())
+    assert "as original_form" not in sql
+    assert "where input.value is not null) as raw_json" in sql
+    assert "jsonb_strip_nulls" not in sql
+    assert source["raw_json"] == raw_json
+
+
+@pytest.mark.parametrize("marker", [True, False, None])
+def test_compact_payment_capture_marker_without_form_stays_pending(marker):
+    source = {**_source_row(), "source_key": "payment_lark", "source_record_id": "stable",
+              "raw_json": {"__payment_capture_new_only": marker, "__payment_capture_file": {}}}
+    cursor = _Cursor(sources=[source], projects=_project_rows(), cost_codes=_cost_code_rows())
+    asyncio.run(rebuild_flow_projection(cursor, {
+        "job_id": "pending-capture", "job_type": "rebuild_split_rows", "source_key": "payment_lark"}))
+    persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
+    assert len(persisted) == 1 and persisted[0]["split_amount"] == 100
+    assert persisted[0]["split_basis"] == "source_flow_pending"
+    assert "original_form_evidence_missing" in json.loads(persisted[0]["warning_flags"])
+
+
+@pytest.mark.parametrize("capture_file", [False, True])
+def test_compact_payment_form_preserves_valid_binding_and_capture_repreview_guard(capture_file):
+    from tests.test_source_flow_evidence import payment_source
+
+    source = payment_source()
+    source["raw_json"].pop("legacy_original")
+    if capture_file:
+        source["raw_json"].update(__payment_capture_new_only=True, __payment_capture_file={})
+    cursor = _Cursor(sources=[source], projects=[{
+        "project_id": "P1", "project_name": "975 Berry Ave", "project_number": "P1"}],
+        cost_codes=[{"code": "06-11-0030", "description": "Framing", "level": 3}],
+        vendors=[{"vendor_id": "V1", "vendor_name": "Contract Supplier"}])
+    asyncio.run(rebuild_flow_projection(cursor, {
+        "job_id": "bound-capture", "job_type": "rebuild_split_rows", "source_key": "payment_lark"}))
+    persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
+    assert len(persisted) == 1 and persisted[0]["split_amount"] == 100
+    if capture_file:
+        assert persisted[0]["split_basis"] == "source_flow_pending"
+        assert "payment_capture_source_changed_repreview" in json.loads(persisted[0]["warning_flags"])
+        assert not persisted[0]["recognized_project_id"] and not persisted[0]["recognized_cost_code"]
+    else:
+        assert persisted[0]["recognized_project_id"] == "P1"
+        assert persisted[0]["recognized_cost_code"] == "06-11-0030"
+        assert persisted[0]["split_basis"] != "source_flow_pending"
 
 
 def test_scoped_source_overrides_keep_exact_record_id_filtering() -> None:

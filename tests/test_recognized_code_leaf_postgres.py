@@ -6,6 +6,7 @@ import uuid
 
 import pytest
 
+from business_api.authority_jobs import recalculate_contract_rollups
 from business_api.impact import ImpactGraph
 from business_api.models import MutationDryRunRequest, SourceImportRequest, UserContext
 from business_api.postgres_read_models import PostgresReadModelProvider
@@ -34,8 +35,11 @@ def test_recognized_code_edit_replaces_one_published_detail(postgres_dsn, source
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                     "('local','01-00-0000','General',1),('local','01-74-0000','Cleaning',2),"
                     "('local','01-74-0019','Waste Management',3)")
-                await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
-                    "values(1,'code-move-contracts','recalculate_contract_rollups',0)")
+                # Establish an actual empty baseline with its revision counter;
+                # a hand-inserted output alone collides with the next real job.
+                async with conn.cursor() as cur:
+                    baseline = await recalculate_contract_rollups(cur, {"job_id": "code-move-contracts"})
+                    assert baseline.output_revision == 1 and baseline.row_count == 0
             sources = [{"record_key": f"{source_key}:request:code-move-{index}",
                 "request_no": f"20260910{index:04}", "amount": "32.78", "flow_split_amount": "32.78",
                 "payee": "Home Depot", "status": "Approved", "flow_type": {

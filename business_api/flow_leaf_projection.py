@@ -1535,6 +1535,9 @@ async def _source_rows(
     source_key: str,
     source_records: tuple[tuple[str, str], ...] | None = None,
 ) -> list[dict[str, Any]]:
+    # Preserve absent versus JSON-null evidence without copying the full raw row.
+    # SQL NULL means a missing key; JSON null and restrictive capture-file inputs
+    # must still reach the original-form binder rather than legacy recognition.
     select_sql = """select source.source_key,source.record_key,source.source_batch_id,
           source.source_row,source.revision,
           flow_type,request_no,status,desc_project,has_attachment,url,
@@ -1542,7 +1545,13 @@ async def _source_rows(
           payer,payee,amount,flow_split_amount,sw_split_amount,d_door_numbers,
           fg_door_numbers,desc_project_addr,sw_project_addr,split_row_type,
           split_basis,remark,source_sheet,source_record_id,
-          coalesce(nullif(source.raw_json::text,''),'{}')::jsonb->'_original_form' as original_form
+          (select coalesce(jsonb_object_agg(input.key,input.value),'{}'::jsonb)
+           from (values
+             ('_original_form',coalesce(nullif(source.raw_json::text,''),'{}')::jsonb->'_original_form'),
+             ('__payment_capture_new_only',coalesce(nullif(source.raw_json::text,''),'{}')::jsonb->'__payment_capture_new_only'),
+             ('__payment_capture_file',coalesce(nullif(source.raw_json::text,''),'{}')::jsonb->'__payment_capture_file')
+           ) as input(key,value)
+           where input.value is not null) as raw_json
         from source_transactions source"""
     if source_records is not None:
         if not source_records:

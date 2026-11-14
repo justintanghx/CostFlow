@@ -654,6 +654,7 @@ async def write_projected_leaf_edit(cur, *, before: dict, field: str, expected_m
     from .dependency_scopes import ScopeGuard, validate_projection_scope
     from .flow_leaf_projection import (
         FlowLeafProjectionRow,
+        _text,
         _warning_flags,
         project_manual_leaf_update,
     )
@@ -693,7 +694,11 @@ async def write_projected_leaf_edit(cur, *, before: dict, field: str, expected_m
     from .manual_source_amounts import amount_origin
 
     protection = manual_allocation_protection(manual)
-    candidate = replace(current, **{key: manual[key] for key in fields}, amount_origin=amount_origin(manual),
+    # Full projection canonicalizes nullable raw captions before storing them.
+    # Match that boundary without relaxing the scalar identity/structure guard.
+    manual_fields = {key: _text(manual[key]) if key in {"project_name", "cost_code"} else manual[key]
+                     for key in fields}
+    candidate = replace(current, **manual_fields, amount_origin=amount_origin(manual),
                         attribution_locked=protection.attribution_locked,
                         protected_fields=tuple(sorted(protection.protected_fields)),
                         split_amount=_amount(manual["split_amount"]), is_user_modified=bool(manual["is_user_modified"]))

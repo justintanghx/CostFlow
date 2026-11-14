@@ -150,6 +150,16 @@ def recorded_effect_targets(expected, effects):
         return expected
     if len(expected) == 2 and expected[-1].get("allocation_input_guard") and actual == expected[:1]:
         return expected[:1]
+    if (len(expected) == len(actual) == 1 and expected[0]["table"] == "cloud_project_budget_versions"
+            and isinstance(actual[0], dict) and isinstance(actual[0].get("keys"), dict)):
+        version_id = actual[0]["keys"].get("version_id")
+        keys = expected[0]["keys"]
+        # A new current version changes the guarded row, not restoration rules.
+        # Reject version-only drift; never replay saved inputs onto either row.
+        if (isinstance(version_id, str) and version_id and "version_id" in keys
+                and actual[0] == {**expected[0], "keys": {**keys, "version_id": version_id}}):
+            raise MutationRejected(409, "edit_history_conflict",
+                                   "current budget version changed after your edit; nothing was restored")
     raise MutationRejected(409, "edit_history_rules_changed", "this edit's restoration rules changed")
 
 

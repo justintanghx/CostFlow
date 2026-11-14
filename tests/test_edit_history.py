@@ -108,3 +108,72 @@ def test_pending_batch_capacity_accumulates_without_retaining_rejected_action(mo
         pending.append(action)
     assert error.value.code == "edit_history_capacity"
     assert pending == [action] and pending.effects_used == 1 and pending.bytes_used == size
+
+
+def _budget_history_target(version_id):
+    from business_api.budget_edit_history import budget_update_target
+    from business_api.models import MutationDryRunRequest
+
+    target = budget_update_target(MutationDryRunRequest(
+        operation="update_current", entity_type="project_budget_version", entity_id="project-1",
+        client_mutation_id="budget-history", payload={"project_id": "project-1"},
+    ))
+    target["keys"]["version_id"] = version_id
+    return target
+
+
+@pytest.mark.parametrize(("current_version", "recorded_version"), [("v2", "v1"), ("v1", "v2")])
+def test_budget_history_version_drift_is_rejected_as_external_conflict(current_version, recorded_version):
+    from business_api.edit_history_effects import recorded_effect_targets
+
+    expected = [_budget_history_target(current_version)]
+    assert recorded_effect_targets(expected, [{"target": deepcopy(expected[0])}]) == expected
+    effects = [{"target": _budget_history_target(recorded_version)}]
+    original = deepcopy((expected, effects))
+    with pytest.raises(MutationRejected, match="changed after your edit") as conflict:
+        recorded_effect_targets(expected, effects)
+    assert conflict.value.status_code == 409
+    assert conflict.value.code == "edit_history_conflict"
+    assert (expected, effects) == original
+
+
+@pytest.mark.parametrize("change", [
+    "project", "table", "fields", "value_field", "missing_version", "extra_key", "missing_project",
+    "extra_descriptor", "empty_version", "nonstring_version", "nonmapping_keys", "nonmapping_target",
+    "extra_target",
+])
+def test_budget_history_version_drift_never_accepts_foreign_or_malformed_targets(change):
+    from business_api.edit_history_effects import recorded_effect_targets
+
+    target = _budget_history_target("v1")
+    if change == "project":
+        target["keys"]["project_id"] = "foreign"
+    elif change == "table":
+        target["table"] = "cloud_project_master"
+    elif change == "fields":
+        target["fields"] = ["budget_amount"]
+    elif change == "value_field":
+        target["value_field"] = "snapshot_json"
+    elif change == "missing_version":
+        del target["keys"]["version_id"]
+    elif change == "extra_key":
+        target["keys"]["org_id"] = "foreign"
+    elif change == "missing_project":
+        del target["keys"]["project_id"]
+    elif change == "extra_descriptor":
+        target["allocation_input_guard"] = True
+    elif change == "empty_version":
+        target["keys"]["version_id"] = ""
+    elif change == "nonstring_version":
+        target["keys"]["version_id"] = 1
+    elif change == "nonmapping_keys":
+        target["keys"] = []
+    elif change == "nonmapping_target":
+        target = None
+    effects = [{"target": target}]
+    if change == "extra_target":
+        effects.append(deepcopy(effects[0]))
+    with pytest.raises(MutationRejected) as rejected:
+        recorded_effect_targets([_budget_history_target("v2")], effects)
+    assert rejected.value.status_code == 409
+    assert rejected.value.code == "edit_history_rules_changed"

@@ -627,11 +627,11 @@ async def _pending_concurrency(dsn, monkeypatch, entity_type):
         original_read, original_lock = moving.read_effects, accounting.lock_accounting_mutation_scope
         pids = {}
 
-        async def pause_move(cur, body, user, *, lock=False):
+        async def pause_move(cur, body, user, *, lock=False, recorded_effects=None):
             if user.user_id == "alice" and lock:
                 move_ready.set()
                 await asyncio.wait_for(release_move.wait(), timeout=5)
-            return await original_read(cur, body, user, lock=lock)
+            return await original_read(cur, body, user, lock=lock, recorded_effects=recorded_effects)
 
         async def observe_edit(cur, body, user):
             if user.user_id == "bob":
