@@ -74,6 +74,11 @@ class ProjectFinancialInputs:
 async def prepare_project_rollup(cur: Any, job: dict[str, Any], *, full_scope: bool = False) -> PreparedProjectRollup:
     """Calculate project facts before taking the final publication counter lock."""
     guard = await lock_projection_scope(cur, job)
+    # Explicit global v2 work has an empty enumerated write set, not an empty
+    # financial scope. Match deferred preparation without widening record-only
+    # jobs or changing the meaning of retained legacy project requests.
+    request = job.get("request_scope") or {}
+    full_scope = full_scope or (request.get("scope_version") == 2 and request.get("scope_kind") == "global")
     if full_scope and not guard.scope.global_write:
         raise RuntimeError("complete project preparation requires the organization input guard")
     return await prepare_project_rollup_inputs(cur, job, full_scope=full_scope)

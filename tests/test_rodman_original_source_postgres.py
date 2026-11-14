@@ -71,7 +71,7 @@ def test_rodman_original_source_http_postgres_partial_rounding(postgres_dsn):
                     "source_key": "speed_lark", "idempotency_key": "rodman-source-fingerprint"})
                 assert fingerprint.status_code == 200, fingerprint.text
                 await _split_http_run(client, fingerprint.json()["job_id"])
-                for kind in ("rebuild_split_rows", "rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_contract_rollups", "recalculate_project_rollups"):
+                for kind in ("rebuild_split_rows", "rebuild_vendor_resolution", "recalculate_contract_rollups", "recalculate_supplier_rollups", "recalculate_project_rollups"):
                     await _split_http_run(client, jobs[kind])
                     if kind == "rebuild_split_rows":
                         # Simulate a retained automatic code from before the contract

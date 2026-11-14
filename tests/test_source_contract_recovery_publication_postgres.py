@@ -159,7 +159,7 @@ def test_authenticated_restore_reprojects_financials_without_overwriting_later_e
             async with repo._pool.connection() as conn:
                 ordered = await (await conn.execute("select job_id from business_compute_jobs where audit_id=%s "
                     "order by case job_type when 'rebuild_split_rows' then 1 when 'rebuild_vendor_resolution' then 2 "
-                    "when 'recalculate_supplier_rollups' then 3 when 'recalculate_contract_rollups' then 4 "
+                    "when 'recalculate_contract_rollups' then 3 when 'recalculate_supplier_rollups' then 4 "
                     "when 'recalculate_project_rollups' then 5 else 6 end", (receipt["audit_id"],))).fetchall()
             await finish([job["job_id"] for job in ordered])
             assert await financial() == baseline

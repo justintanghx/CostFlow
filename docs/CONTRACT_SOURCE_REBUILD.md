@@ -14,6 +14,14 @@ authorized actor/session and contract-import permission, then rereads the
 complete official table and verifies source/schema/master bindings before the
 locked write. Source record identity determines the stable contract identity.
 
+The same import queues exact source batches of 256 records under the existing
+organization dependency fence, then one contract, supplier and project financial
+publication chain in that order. The terminal jobs resolve the complete current
+project directory, including raw-name groups created by those source batches.
+Both eager and deferred publication recalculate those groups rather than copying
+forward an empty enumerated project scope. This does not expand import authority,
+replace manual inputs, alter retained job scopes or add a second repair queue.
+
 Eligibility requires awarded status, confirmed supplier, resolved projects,
 dictionary cost codes and conserved real source allocation amounts. Final Cost,
 when nonblank, precedes Bid Cost. Multi-project/code contract amounts are not
@@ -89,6 +97,12 @@ original native downstream jobs are still unconsumed. `compensates_job_id` and
 successor additionally supplies both `predecessor_job_id` and
 `expected_predecessor_output_revision`; it cannot use a compensation as its root
 or extend a successor chain.
+
+New native global repair batches retain their organization fence while a
+compensation still writes only its verified record subset. All three unconsumed
+global terminal jobs must remain present; partial or arbitrary global jobs are
+not accepted as complete downstream coverage. Retained record/project batches
+keep their original validation path.
 
 The original root advisory lock, compute-claim mutex, native downstream coverage
 and queued/unstarted barrier remain in force. Admission and execution bind the

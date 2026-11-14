@@ -361,13 +361,15 @@ def test_real_import_queue_is_bounded_and_keeps_one_dependency_operation(monkeyp
     class Cursor:
         async def execute(self, query, params=None):
             self.query = query
+            assert "source_transactions" in query
+            assert params == (["payment_lark", "speed_lark", "ramp"],)
 
         async def fetchall(self):
             if "source_transactions" in self.query:
                 return [
                     {"source_key": "payment_lark", "record_key": f"payment:{n}"} for n in range(513)
                 ]
-            return [{"project_id": f"P{n:02}"} for n in range(17)]
+            raise AssertionError("Financial scope must not be frozen to the old master directory")
 
     async def queue(cur, impact, **kwargs):
         calls.append((impact, kwargs))
@@ -386,11 +388,57 @@ def test_real_import_queue_is_bounded_and_keeps_one_dependency_operation(monkeyp
             rows_skipped=0,
         )
     )
-    assert len(result) == 12
+    assert len(result) == 9
     assert [len(call[1]["request_scope"]["source_records"]) for call in calls[:3]] == [256, 256, 1]
-    assert [len(call[1]["project_ids"]) for call in calls[3:]] == [16, 1]
     assert {call[1]["operation_id"] for call in calls} == {"same-operation"}
-    assert all(call[1]["request_scope"]["scope_kind"] != "global" for call in calls)
+    from business_api.compute_projection_jobs import _COMPUTE_JOB_DEPENDENCY_ORDER
+    from business_api.dependency_scopes import projection_global_write
+    from business_api.flow_leaf_projection import source_record_scope
+
+    assert all(projection_global_write({"request_scope": kwargs["request_scope"]}) for _, kwargs in calls)
+    assert all(kwargs["request_scope"]["global_reason"] == "explicit_repair" for _, kwargs in calls)
+    records = [record for _, kwargs in calls[:3] for record in source_record_scope(kwargs)]
+    assert len(records) == len(set(records)) == 513
+    assert set(records) == {("payment_lark", f"payment:{n}") for n in range(513)}
+    terminal = ["recalculate_contract_rollups", "recalculate_supplier_rollups", "recalculate_project_rollups"]
+    assert calls[-1][0].compute_jobs == terminal
+    assert source_record_scope(calls[-1][1]) is None
+    assert calls[-1][1].get("project_ids", []) == []
+    assert sorted(terminal, key=_COMPUTE_JOB_DEPENDENCY_ORDER.index) == terminal
+
+
+@pytest.mark.parametrize("scope_kind,version,full_scope", [
+    ("global", 2, True), ("records", 2, False), ("projects", 2, False), ("global", None, False),
+])
+def test_eager_project_preparation_only_expands_explicit_global_scope(monkeypatch, scope_kind, version, full_scope):
+    from business_api import project_rollup_jobs
+
+    calls = []
+
+    async def lock(cur, job):
+        return SimpleNamespace(scope=SimpleNamespace(global_write=True))
+
+    async def prepare(cur, job, *, full_scope):
+        calls.append(full_scope)
+        return "prepared"
+
+    monkeypatch.setattr(project_rollup_jobs, "lock_projection_scope", lock)
+    monkeypatch.setattr(project_rollup_jobs, "prepare_project_rollup_inputs", prepare)
+    job = {"request_scope": {"scope_kind": scope_kind, "scope_version": version}}
+    assert asyncio.run(project_rollup_jobs.prepare_project_rollup(None, job)) == "prepared"
+    assert calls == [full_scope]
+
+
+def test_eager_global_preparation_still_requires_the_organization_fence(monkeypatch):
+    from business_api import project_rollup_jobs
+
+    async def lock(cur, job):
+        return SimpleNamespace(scope=SimpleNamespace(global_write=False))
+
+    monkeypatch.setattr(project_rollup_jobs, "lock_projection_scope", lock)
+    job = {"request_scope": {"scope_kind": "global", "scope_version": 2}}
+    with pytest.raises(RuntimeError, match="organization input guard"):
+        asyncio.run(project_rollup_jobs.prepare_project_rollup(None, job))
 
 
 @pytest.mark.parametrize("source_key,source_batch_id", [("", ""), ("speed_lark", "current-batch")])

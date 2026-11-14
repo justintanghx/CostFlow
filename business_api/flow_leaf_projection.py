@@ -98,6 +98,7 @@ class FlowLeafProjectionRow:
     contract_allocation: dict[str, Any] = field(default_factory=dict)
     historical_contract_reset: bool = False
     automatic_contract_attribution: bool = False
+    retained_unsplit_root: bool = False
 
 
 @dataclass(frozen=True)
@@ -2305,13 +2306,19 @@ def _manual_projection_rows(
         )
         for row in unpacked_rows
     }
-    # Deleting the last child leaves an empty group, not a resurrected expense.
-    # Tombstones retain the parent relationship needed to preserve that meaning.
+    # Tombstones keep a level-1/2 group empty after its last child is deleted.
+    # An active level-0 root is explicitly unsplit, however: historic children
+    # must not hide its amount when no active child remains.
     parent_ids = {
         _text(row.get("parent_row_id"))
         for row in retained_rows
         if _text(row.get("parent_row_id"))
     }
+    active_parent_ids = {_text(row.get("parent_row_id")) for row in unpacked_rows
+                         if _text(row.get("parent_row_id"))}
+    retained_unsplit_roots = {_text(row.get("row_id")) for row in unpacked_rows
+        if _int(row.get("level")) == 0 and not _text(row.get("parent_row_id"))
+        and _text(row.get("row_id")) in parent_ids - active_parent_ids}
     return [
         FlowLeafProjectionRow(
             org_id=ORG_ID,
@@ -2322,7 +2329,9 @@ def _manual_projection_rows(
             parent_row_id=_text(row.get("parent_row_id")) or None,
             level=_int(row.get("level")),
             sort_order=_int(row.get("sort_order")),
-            is_leaf=_text(row.get("row_id")) not in parent_ids,
+            is_leaf=(_text(row.get("row_id")) not in active_parent_ids and (
+                (_int(row.get("level")) == 0 and not _text(row.get("parent_row_id")))
+                or _text(row.get("row_id")) not in parent_ids)),
             project_name=_text(row.get("project_name")),
             cost_code=_text(row.get("cost_code")),
             recognized_project_id=_text(row.get("recognized_project_id")),
@@ -2347,6 +2356,7 @@ def _manual_projection_rows(
                 and not row.get("has_manual_contract_override")
                 and "attributed_contract" not in _json_dict(row.get("leaf_overrides_json"))),
             historical_contract_reset=(not row.get("has_manual_contract_override") and _text(row.get("row_id")) in source.get("_historical_contract_reset_rows",())),
+            retained_unsplit_root=_text(row.get("row_id")) in retained_unsplit_roots,
         )
         for row in sorted(
             unpacked_rows,
@@ -2439,17 +2449,21 @@ def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProject
 
     from .manual_source_amounts import effective_amount
 
+    # Restoring this root's leaf status retains its existing monetary scope,
+    # but does not turn old automatic attribution into a manual contract choice.
+    retain_unsplit_fields = (manual.retained_unsplit_root and manual.level == 0
+                            and manual.is_leaf and manual.parent_row_id is None)
     attribution_locked = manual.attribution_locked or manual.recognized_cost_code_state == "user"
     # A note/project edit does not own the amount. Preserve topology and each
     # explicitly manual field, without freezing unrelated automatic values.
-    project_is_manual = manual.recognized_project_state in {
+    project_is_manual = retain_unsplit_fields or manual.recognized_project_state in {
         "user",
         "manual_override",
     } or "recognized_project_id" in manual.protected_fields
-    cost_code_is_manual = (manual.recognized_cost_code_state == "user"
+    cost_code_is_manual = (retain_unsplit_fields or manual.recognized_cost_code_state == "user"
                            or attribution_locked
                            or "recognized_cost_code" in manual.protected_fields)
-    amount = (manual.split_amount if attribution_locked else
+    amount = (manual.split_amount if retain_unsplit_fields or attribution_locked else
         effective_amount(automatic.split_amount, manual.split_amount, manual.amount_origin)
         if manual.is_user_modified else automatic.split_amount)
     allocation = deepcopy(manual.contract_allocation if attribution_locked else automatic.contract_allocation)

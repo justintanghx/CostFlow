@@ -5,7 +5,7 @@ This is deliberately not a general job retry or source refresh interface.
 """
 
 from .change_events import canonical_content_hash
-from .dependency_scopes import lock_source_import_inputs
+from .dependency_scopes import lock_source_import_inputs, projection_write_projects
 from .flow_leaf_projection import source_record_scope
 from .recovery_inputs import capture_recovery_inputs
 from .repository import MutationRejected
@@ -17,6 +17,21 @@ _DOWNSTREAM = ("rebuild_vendor_resolution", "recalculate_supplier_rollups",
 
 def _conflict(message):
     return MutationRejected(409, "split_compensation_conflict", message)
+
+
+def _native_global_repair(job):
+    """Only the native import's exact global fence, not arbitrary global jobs."""
+    scope = job.get("request_scope") or {}
+    if (scope.get("scope_version") != 2 or scope.get("scope_kind") != "global"
+            or scope.get("global_reason") != "explicit_repair"
+            or scope.get("source_contract_rebuild") is not True
+            or job.get("project_ids") != []
+            or scope.get("comparison_project_ids") != []):
+        return False
+    try:
+        return projection_write_projects(job) == ()
+    except ValueError:
+        return False
 
 
 async def authorize_split_compensation(cur, user):
@@ -49,7 +64,8 @@ async def _target(cur, *, target, revision, records, owner):
         raise _conflict("completed split job, owner or output evidence differs")
     scope = old.get("request_scope") or {}
     # Empty/deleted siblings need not be republished to repair an active record.
-    if (scope.get("scope_version") != 2 or scope.get("scope_kind") != "records"
+    if (scope.get("scope_version") != 2
+            or scope.get("scope_kind") != "records" and not _native_global_repair(old)
             or scope.get("source_contract_rebuild") is not True
             or not records or not set(records) <= set(source_record_scope(dict(old)) or ())):
         raise _conflict("compensation records must belong to the original native record batch")
@@ -96,17 +112,29 @@ async def _unconsumed_downstream(cur, old, records):
         raise _conflict("original downstream work has started, completed or been cancelled")
     vendors = set()
     covered = {kind: set() for kind in _DOWNSTREAM[1:]}
+    global_root = _native_global_repair(old)
+    global_covered = set()
     for row in downstream:
         scope = row.get("request_scope") or {}
         if scope.get("source_contract_rebuild") is not True or scope.get("scope_version") != 2:
             raise _conflict("original downstream evidence is not native scoped work")
+        if global_root and not _native_global_repair(row):
+            raise _conflict("original downstream global repair fence differs")
         if row["job_type"] == _DOWNSTREAM[0]:
             vendors.update(source_record_scope(dict(row)) or ())
+        elif global_root:
+            if source_record_scope(dict(row)) is not None:
+                raise _conflict("original global terminal has a partial record scope")
+            global_covered.add(row["job_type"])
         else:
             if (scope.get("scope_kind") != "projects"
                     or set(scope.get("write_project_ids", ())) != set(row["project_ids"])):
                 raise _conflict("original downstream project scope differs")
             covered[row["job_type"]].update(row["project_ids"])
+    if global_root:
+        if not set(records) <= vendors or global_covered != set(covered):
+            raise _conflict("original downstream does not cover compensated records and projects")
+        return
     # Native import queues every master project, including tombstones. Retain
     # that exact conservative coverage before permitting a corrected owner.
     await cur.execute("select project_id from cloud_project_master where org_id='local' order by project_id")
@@ -217,6 +245,10 @@ async def prepare_split_compensation(cur, request, *, user):
         "split_compensation": {"compensates_job_id": request.compensates_job_id,
             "expected_output_revision": request.expected_output_revision,
             "owner_user_id": user.user_id, "input_hash": input_hash}}
+    if _native_global_repair(old):
+        # Keep the exact subset while protecting owners that a corrected FLOW
+        # can create. A dependency fence is not permission to expand records.
+        scope.update(scope_kind="global", global_reason="explicit_repair")
     if predecessor:
         scope["split_compensation"].update(predecessor_job_id=predecessor["job_id"],
             expected_predecessor_output_revision=expected_revision)

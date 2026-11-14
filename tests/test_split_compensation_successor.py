@@ -87,6 +87,15 @@ def _completed_predecessor(cur):
     return body
 
 
+def _global_native_queue(cur):
+    for job in (cur.old, *cur.downstream):
+        job["project_ids"] = []
+        job["request_scope"].update(scope_kind="global", global_reason="explicit_repair",
+                                   write_project_ids=[], comparison_project_ids=[])
+        if job["job_type"] not in {"rebuild_split_rows", "rebuild_vendor_resolution"}:
+            job["request_scope"].pop("source_records", None)
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -106,12 +115,16 @@ def test_split_compensation_successor_requires_paired_strict_identity(change):
         ComputeJobStartRequest(**body)
 
 
-def test_split_compensation_successor_retains_root_subset_and_mutex(split_permissions):
+@pytest.mark.parametrize("native_global", [False, True])
+def test_split_compensation_successor_retains_root_subset_and_mutex(split_permissions, native_global):
     cur = _SuccessorCursor()
+    if native_global:
+        _global_native_queue(cur)
     body = _completed_predecessor(cur)
     before = copy.deepcopy((cur.old, cur.prior))
     first = asyncio.run(_start_split_compensation(cur, body))
     scope = cur.saved["request_scope"]
+    assert scope["scope_kind"] == ("global" if native_global else "records")
     assert scope["source_records"] == body["split_compensation"]["source_records"]
     assert len(scope["source_records"]) == 1
     assert len(cur.prior[0]["request_scope"]["source_records"]) == 2
@@ -151,6 +164,41 @@ def test_split_compensation_successor_retains_root_subset_and_mutex(split_permis
     changed = {**body, "idempotency_key": "another-successor"}
     with pytest.raises(MutationRejected, match="already have a compensation"):
         asyncio.run(_start_split_compensation(cur, changed))
+
+
+@pytest.mark.parametrize("fault", ["reason", "writes", "comparison", "non_native", "owner",
+    "vendor_scope", "vendor_records", "terminal_records", "missing_terminal", "consumed", "foreign_record"])
+def test_native_global_compensation_keeps_exact_scope_and_unconsumed_proofs(split_permissions, fault):
+    cur = _SuccessorCursor()
+    _global_native_queue(cur)
+    body = _split_compensation_body()
+    if fault == "reason":
+        cur.old["request_scope"]["global_reason"] = "bootstrap"
+    elif fault == "writes":
+        cur.old["request_scope"]["write_project_ids"] = ["p1"]
+    elif fault == "comparison":
+        cur.old["request_scope"]["comparison_project_ids"] = ["p1"]
+    elif fault == "non_native":
+        cur.old["request_scope"]["source_contract_rebuild"] = False
+    elif fault == "owner":
+        cur.old["owner_user_id"] = "other"
+    elif fault == "vendor_scope":
+        cur.downstream[0]["request_scope"]["global_reason"] = "shared_rule_change"
+    elif fault == "vendor_records":
+        cur.downstream[0]["request_scope"]["source_records"] = []
+    elif fault == "terminal_records":
+        cur.downstream[-1]["request_scope"]["source_records"] = []
+    elif fault == "missing_terminal":
+        cur.downstream.pop()
+    elif fault == "consumed":
+        cur.downstream[-1]["attempts"] = 1
+    else:
+        body["split_compensation"]["source_records"][0]["record_key"] = "foreign-record"
+    before = copy.deepcopy((cur.old, cur.downstream))
+    with pytest.raises(MutationRejected):
+        asyncio.run(_start_split_compensation(cur, body))
+    assert (cur.old, cur.downstream) == before
+    assert cur.saved is None and cur.mutation is None
 
 
 @pytest.mark.parametrize(

@@ -329,6 +329,166 @@ def test_single_item_never_restores_deleted_fragments(delete_all):
     assert sum(r.split_amount for r in result if r.is_leaf) == (0 if delete_all else 40)
 
 
+def retained_unsplit_speed_tree():
+    """Minimized safe authority snapshot for Speed 202604020094, not active splits."""
+    rid = 844278875827670684
+    common = {"record_id": rid, "record_key": "speed_lark:request:202604020094",
+        "project_name": "1343 Poplar Avenue", "cost_code": "07-24-0000 Stucco",
+        "recognized_project_id": "S0176", "recognized_project_state": "user",
+        "recognized_project_name": "1343 Poplar Avenue, Sunnyvale, CA 94087",
+        "recognized_cost_code": "07-24-0000", "recognized_cost_code_state": "user",
+        "recognized_cost_code_desc": "Stucco", "is_user_modified": 1,
+        "raw_json": None, "leaf_overrides_json": {}, "revision": 2, "deleted_at": None}
+    root = {**deepcopy(common), "row_id": f"{rid}-L1", "parent_row_id": None,
+        "level": 0, "sort_order": 0, "split_amount": 11660.80, "split_basis": "",
+        "project_name": common["recognized_project_name"], "recognized_cost_code_state": "confirmed",
+        "is_deleted": 0, "warning_flags": [], "revision": 1}
+    children = [{**deepcopy(common), "row_id": f"{rid}-L3-{i}", "parent_row_id": root["row_id"],
+        "level": 3, "sort_order": i + 1, "split_amount": 5830.40,
+        "cost_code": "07-24-0000 Stucco" if i == 0 else "09-00-0000 Finishes",
+        "split_basis": "平均拆分", "is_deleted": 1, "warning_flags": ["amount_assumed_average"]}
+        for i in range(2)]
+    return [root, *children]
+
+
+@pytest.mark.parametrize("root_level", [0, 1, 2])
+@pytest.mark.parametrize("active_child", [False, True])
+def test_unsplit_root_counts_once_without_reviving_deleted_children(root_level, active_child):
+    from business_api.flow_leaf_projection import _deleted_manual_row_ids
+
+    rows = retained_unsplit_speed_tree()
+    rows[0]["level"] = root_level
+    if active_child:
+        rows[1]["is_deleted"] = 0
+    before = deepcopy(rows)
+    source = {"source_key": "speed_lark", "record_key": rows[0]["record_key"], "amount": "11660.80"}
+    manual = _manual_projection_rows(source, record_id=rows[0]["record_id"],
+        manual_rows=rows, output_revision=372)
+    automatic = replace(manual[0], is_leaf=True, level=0, is_user_modified=False,
+        recognized_cost_code="", recognized_cost_code_state="unmatched",
+        contract_allocation={"source_item_id": "speed_lark:844278875827670684:0"})
+    result = _merge_manual_projection_rows([automatic], manual,
+        source_bound=True, deleted_row_ids=_deleted_manual_row_ids(rows))
+    assert {row.row_id for row in result} == {row["row_id"] for row in rows if not row["is_deleted"]}
+    assert result[0].is_leaf is (root_level == 0 and not active_child)
+    expected = Decimal("5830.40") if active_child else Decimal("11660.80") if root_level == 0 else Decimal(0)
+    assert sum(Decimal(str(row.split_amount)) for row in result if row.is_leaf) == expected
+    for row in result:
+        previous = next(item for item in manual if item.row_id == row.row_id)
+        assert row == replace(previous, warning_flags=tuple(dict.fromkeys(
+            (*previous.warning_flags, "manual_source_item_mapping_required"))))
+    assert rows == before
+
+
+@pytest.mark.parametrize("manual_contract", [False, True])
+def test_unsplit_root_preserves_saved_allocation_and_manual_fields(manual_contract):
+    rows = retained_unsplit_speed_tree()
+    saved_allocation = {"source_item_id": "original-item", "contract_id": "saved-contract",
+        "code": "07-24-0000", "project_id": "S0176", "amount_minor": 1166080}
+    rows[0]["raw_json"] = {"contract_allocation": saved_allocation}
+    rows[0]["has_manual_contract_override"] = manual_contract
+    source = {"source_key": "speed_lark", "record_key": rows[0]["record_key"]}
+    manual = _manual_projection_rows(source, record_id=rows[0]["record_id"],
+        manual_rows=rows, output_revision=372)
+    automatic = replace(manual[0], recognized_cost_code="", recognized_project_id="other",
+        split_amount=1, contract_allocation={"source_item_id": "original-item", "contract_id": "other"})
+    result = _merge_manual_projection_rows([automatic], manual, source_bound=True,
+        deleted_row_ids={row["row_id"] for row in rows if row["is_deleted"]})
+    assert result == [replace(manual[0], warning_flags=("manual_source_item_mapping_required",))]
+    assert result[0].is_leaf and result[0].contract_allocation == saved_allocation
+
+
+@pytest.mark.parametrize("origin", ["automatic", "historical_reset"])
+@pytest.mark.parametrize("alignment", ["same", "amount", "project", "code", "source_item", "missing_source"])
+def test_unsplit_root_refreshes_automatic_attribution_without_changing_retained_fields(origin, alignment):
+    rows = retained_unsplit_speed_tree()
+    saved = {"source_item_id": "original-item", "contract_id": "old-contract",
+        "project_id": "S0176", "code": "07-24-0000", "amount_minor": 1166080}
+    rows[0]["raw_json"] = {"contract_allocation": saved}
+    source = {"source_key": "speed_lark", "record_key": rows[0]["record_key"]}
+    if origin == "automatic":
+        rows[0]["raw_json"]["contract_attribution_origin"] = "automatic"
+    else:
+        source["_historical_contract_reset_rows"] = [rows[0]["row_id"]]
+    manual = _manual_projection_rows(source, record_id=rows[0]["record_id"], manual_rows=rows, output_revision=372)
+    assert manual[0].automatic_contract_attribution is (origin == "automatic")
+    assert manual[0].historical_contract_reset is (origin == "historical_reset")
+    fresh = {**saved, "contract_id": "new-contract"}
+    changes = {"amount": {"split_amount": 12000}, "project": {"recognized_project_id": "other-project"},
+               "code": {"recognized_cost_code": "new-code"}}.get(alignment, {})
+    if alignment == "source_item":
+        fresh["source_item_id"] = "different-item"
+    automatic = replace(manual[0], **changes, contract_allocation=fresh)
+    result = _merge_manual_projection_rows([] if alignment == "missing_source" else [automatic], manual,
+        source_bound=True, deleted_row_ids={row["row_id"] for row in rows if row["is_deleted"]})
+    output = result[0]
+    for name in ("is_leaf", "split_amount", "project_name", "cost_code", "recognized_project_id",
+                 "recognized_project_name", "recognized_project_state", "recognized_cost_code",
+                 "recognized_cost_code_desc", "recognized_cost_code_state", "is_user_modified"):
+        assert getattr(output, name) == getattr(manual[0], name)
+    assert output.contract_allocation == (fresh if alignment == "same" else {})
+    if alignment in {"source_item", "missing_source"}:
+        assert "historical_contract_reset_source_mapping_required" in output.warning_flags
+    elif alignment != "same":
+        assert "historical_contract_reset_protected_flow_conflict" in output.warning_flags
+    assert rows[0]["raw_json"]["contract_allocation"] == saved
+
+
+@pytest.mark.parametrize("manual_contract", [False, True])
+def test_unsplit_root_does_not_drop_source_review_or_override_manual_contract(manual_contract):
+    rows = retained_unsplit_speed_tree()
+    saved = {"source_item_id": "original-item", "contract_id": "saved-contract",
+        "project_id": "S0176", "code": "07-24-0000", "amount_minor": 1}
+    rows[0]["raw_json"] = {"contract_allocation": saved, "contract_attribution_origin": "automatic"}
+    rows[0]["has_manual_contract_override"] = manual_contract
+    source = {"source_key": "speed_lark", "record_key": rows[0]["record_key"],
+        "_historical_contract_reset_rows": [rows[0]["row_id"]]}
+    manual = _manual_projection_rows(source, record_id=rows[0]["record_id"], manual_rows=rows, output_revision=372)
+    assert manual[0].automatic_contract_attribution is not manual_contract
+    assert manual[0].historical_contract_reset is not manual_contract
+    reason = "source_contract_change_order_conflict"
+    fresh = {**saved, "amount_minor": 1166080, "contract_id": "", "basis": reason}
+    automatic = replace(manual[0], contract_allocation=fresh, warning_flags=(reason,))
+    output = _merge_manual_projection_rows([automatic], manual, source_bound=True,
+        deleted_row_ids={row["row_id"] for row in rows if row["is_deleted"]})[0]
+    assert output.is_leaf and output.split_amount == 11660.8
+    assert output.contract_allocation == ({**saved, "amount_minor": 1166080} if manual_contract else fresh)
+    assert (reason in output.warning_flags) is not manual_contract
+    assert rows[0]["raw_json"]["contract_allocation"] == saved
+
+
+def test_unrelated_tombstone_does_not_freeze_an_ordinary_unsplit_root():
+    rows = retained_unsplit_speed_tree()[:1]
+    source = {"source_key": "speed_lark", "record_key": rows[0]["record_key"]}
+    manual = _manual_projection_rows(source, record_id=rows[0]["record_id"],
+        manual_rows=rows, output_revision=372)
+    assert not manual[0].retained_unsplit_root
+    automatic = replace(manual[0], recognized_cost_code="new-code",
+        contract_allocation={"source_item_id": "original-item"})
+    result = _merge_manual_projection_rows([automatic], manual, source_bound=True,
+        deleted_row_ids={"unrelated-tombstone"})
+    assert result[0].recognized_cost_code == "new-code"
+
+
+def test_unsplit_root_keeps_source_total_change_and_money_mismatch_diagnostics(monkeypatch):
+    from business_api.flow_leaf_projection import annotate_manual_source_amounts
+
+    monkeypatch.setenv("BUSINESS_API_MANUAL_SOURCE_AMOUNTS_ENABLED", "1")
+    rows = retained_unsplit_speed_tree()
+    source = {"source_key": "speed_lark", "record_key": rows[0]["record_key"],
+        "amount": "12000", "_source_total_changed": "original_form:speed_source_total_changed"}
+    manual = _manual_projection_rows(source, record_id=rows[0]["record_id"],
+        manual_rows=rows, output_revision=372)
+    automatic = replace(manual[0], split_amount=12000, split_basis="source_flow_pending")
+    result = _merge_manual_projection_rows([automatic], manual, source_bound=True,
+        deleted_row_ids={row["row_id"] for row in rows if row["is_deleted"]})
+    result = annotate_manual_source_amounts(result, source["amount"])
+    assert len(result) == 1 and result[0].is_leaf and result[0].split_amount == 11660.8
+    assert "original_form:speed_source_total_changed" in result[0].warning_flags
+    assert "split_amount_total_mismatch" in result[0].warning_flags
+    assert "manual_split_total_mismatch:12000.00:11660.80:339.20" in result[0].warning_flags
+
+
 def test_deleted_current_item_does_not_make_a_multi_item_source_unambiguous():
     rows = persisted_group((40, 60))
     _, manual = source_rows(rows)

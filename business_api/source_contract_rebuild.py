@@ -542,10 +542,10 @@ async def queue_source_contract_projection_jobs(
     historical_reset_rebuild_id=None,
     source_schedule_import=None,
 ):
-    """Use existing leased jobs, with bounded source and project transactions.
+    """Use existing leased jobs, with exact bounded source transactions.
 
-    The existing job dependency order makes final contract/project consumers
-    wait for every FLOW and supplier batch in this operation. No scheduler,
+    The existing job dependency order makes final contract/supplier/project
+    consumers wait for every FLOW batch in this operation. No scheduler,
     per-row client upload, global read-only flag or second compute engine.
     """
     from .file_imports import _queue_jobs
@@ -558,10 +558,6 @@ async def queue_source_contract_projection_jobs(
         (["payment_lark", "speed_lark", "ramp"],),
     )
     records = [dict(row) for row in await cur.fetchall()]
-    await cur.execute(
-        "select project_id from cloud_project_master where org_id='local' order by project_id"
-    )
-    projects = sorted({row["project_id"] for row in await cur.fetchall() if row["project_id"]})
     common = dict(
         audit_id=audit_id,
         operation_id=operation_id,
@@ -575,8 +571,11 @@ async def queue_source_contract_projection_jobs(
         scoped = records[offset : offset + batch_size]
         request = {
             "scope_version": 2,
-            "scope_kind": "records",
-            "global_reason": None,
+            # The authenticated global import repairs all three sources. New
+            # raw-name owners do not exist in the old project closure, so take
+            # the organization input fence while retaining exact record work.
+            "scope_kind": "global",
+            "global_reason": "explicit_repair",
             "source_records": scoped,
             "write_project_ids": [],
             "comparison_project_ids": [],
@@ -597,35 +596,34 @@ async def queue_source_contract_projection_jobs(
                 request_scope=request,
             )
         )
-    # Financial publication works on complete projects, after all source batches.
-    # A newer manual input remains protected by the normal per-project guards.
-    for offset in range(0, len(projects), 16):
-        selected = projects[offset : offset + 16]
-        request = {
-            "scope_version": 2,
-            "scope_kind": "projects",
-            "global_reason": None,
-            "write_project_ids": selected,
-            "comparison_project_ids": selected,
-            "source_contract_rebuild": True,
-        }
-        if source_schedule_import is not None:
-            request["source_schedule_import"] = dict(source_schedule_import)
-        queued.extend(
-            await _queue_jobs(
-                cur,
-                impact.model_copy(
-                    update={
-                        "compute_jobs": [
-                            "recalculate_supplier_rollups",
-                            "recalculate_contract_rollups",
-                            "recalculate_project_rollups",
-                        ]
-                    }
-                ),
-                **common,
-                project_ids=selected,
-                request_scope=request,
-            )
+    # Resolve the complete financial directory at execution, not import time:
+    # FLOW can create raw-name groups absent from both the master and old leaves.
+    # Contract attribution may advance FLOW and rebind vendors, so suppliers
+    # must consume that final generation before project financial publication.
+    request = {
+        "scope_version": 2,
+        "scope_kind": "global",
+        "global_reason": "explicit_repair",
+        "write_project_ids": [],
+        "comparison_project_ids": [],
+        "source_contract_rebuild": True,
+    }
+    if source_schedule_import is not None:
+        request["source_schedule_import"] = dict(source_schedule_import)
+    queued.extend(
+        await _queue_jobs(
+            cur,
+            impact.model_copy(
+                update={
+                    "compute_jobs": [
+                        "recalculate_contract_rollups",
+                        "recalculate_supplier_rollups",
+                        "recalculate_project_rollups",
+                    ]
+                }
+            ),
+            **common,
+            request_scope=request,
         )
+    )
     return queued

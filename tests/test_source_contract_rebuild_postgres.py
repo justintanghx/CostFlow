@@ -394,10 +394,23 @@ async def empty_restore(dsn):
 
 
 @pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
-def test_actual_import_enqueues_and_executes_bounded_flow_job(postgres_dsn, monkeypatch):
-    from business_api.compute_projection_jobs import run_compute_projection_jobs
+@pytest.mark.parametrize("publication_mode", ["eager", "deferred_v1"])
+@pytest.mark.parametrize("compensate", [False, True])
+def test_actual_import_enqueues_and_executes_bounded_flow_job(postgres_dsn, monkeypatch, publication_mode, compensate):
+    from decimal import Decimal
+
+    from business_api.compute_projection_jobs import claim_compute_job, run_compute_projection_jobs
+    from business_api.dependency_scopes import lock_projection_scope
     from business_api.file_imports import apply_business_file_import
+    from business_api.flow_leaf_projection import _insert_leaf_rows
     from business_api.impact import ImpactGraph
+    from business_api.models import ComputeJobStartRequest
+    from business_api.project_grouping import project_directory_sql
+    from business_api.repository import MutationRejected
+    from costflow.schema import record_id_for_key
+    from tests.test_contract_projection_protection import leaf
+    from tests.test_projection_project_concurrency_postgres import _queue_job
+    from tests.test_source_flow_evidence import payment_source
 
     async def verified_capture(parsed):
         return parsed.rows
@@ -405,10 +418,16 @@ def test_actual_import_enqueues_and_executes_bounded_flow_job(postgres_dsn, monk
     monkeypatch.setattr(
         "business_api.source_contract_import.verify_current_capture", verified_capture
     )
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", publication_mode)
 
     async def work():
         repo = PostgresBusinessRepository(postgres_dsn)
         user = UserContext(user_id="official-import-actor", role="super_admin")
+        source = payment_source()
+        source["raw_json"]["_original_form"]["record"]["fields"][
+            "Payment Details (Project Expense - Hard Cost)-Project"] = "New raw group"
+        manual_key = "speed:manual"
+        manual_id = record_id_for_key(manual_key)
         try:
             async with repo._pool.connection() as conn:
                 await conn.execute(
@@ -416,10 +435,44 @@ def test_actual_import_enqueues_and_executes_bounded_flow_job(postgres_dsn, monk
                     "values('local','S0047','S0047','975 Berry Ave','{}')"
                 )
                 await conn.execute(
-                    "insert into source_transactions(record_key,source_key,source_record_id,request_no,amount,raw_json) "
-                    "values('payment:test1','payment_lark','original-one','P0001','100','{}'),"
-                    "('payment:test2','payment_lark','original-two','P0002','200','{}')"
+                    "insert into cloud_cost_code_dict(org_id,code,description,level,sort_index) "
+                    "values('local','06-11-0030','Framing',3,0)"
                 )
+                await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) "
+                                   "values('local','V1','Contract Supplier'),('local','V2','Supplier')")
+                await conn.execute("insert into source_transactions(record_key,source_key,source_record_id,request_no,amount,payee,raw_json) "
+                    "values(%s,%s,%s,%s,%s,%s,%s::jsonb)", tuple(source[k] for k in
+                    ("record_key", "source_key", "source_record_id", "request_no", "amount", "payee")) + (json.dumps(source["raw_json"]),))
+                await conn.execute("insert into source_transactions(record_key,source_key,request_no,amount,payee,flow_type,status,raw_json) "
+                                   "values(%s,'speed_lark','manual','1755.29','Supplier','Speed Lark','Approved','{}')", (manual_key,))
+                await conn.execute("""insert into split_rows(org_id,row_id,record_id,record_key,level,sort_order,
+                    project_name,recognized_project_id,recognized_project_name,recognized_project_state,
+                    recognized_cost_code,recognized_cost_code_state,split_amount,is_user_modified,leaf_overrides_json)
+                    values('local','manual-raw',%s,%s,3,1,'345 Morse','','345 Morse','user',
+                        '06-11-0030','user',1755.29,1,'{"split_amount":"1755.29","attributed_contract":""}')""", (manual_id, manual_key))
+                for rid in (manual_id, record_id_for_key(source["record_key"])):
+                    await conn.execute("insert into cell_state(record_id,\"column\",value,is_user_modified,updated_at) "
+                                       "values(%s,'include_in_dynamic','yes',1,0)", (rid,))
+                async with conn.cursor() as cur:
+                    await _insert_leaf_rows(cur, [leaf(record_key=manual_key, record_id=manual_id, row_id="manual-raw",
+                        project_name="345 Morse", recognized_project_name="345 Morse", recognized_project_id="",
+                        recognized_project_state="user", recognized_cost_code="06-11-0030",
+                        recognized_cost_code_state="user", split_amount=1755.29)])
+                await _queue_job(conn, "retained-old-job", ["S0047"], status="cancelled", request_scope={"retained": True})
+                manual_before = await (await conn.execute("select * from split_rows order by row_id")).fetchall()
+                source_before = await (await conn.execute("select * from source_transactions order by record_key")).fetchall()
+                cells_before = await (await conn.execute("select * from cell_state order by record_id,\"column\"")).fetchall()
+                old_job = await (await conn.execute("select * from business_compute_jobs where job_id='retained-old-job'")).fetchone()
+                groups = await (await conn.execute(f"select project_id from {project_directory_sql()} p order by project_id")).fetchall()
+                assert {row["project_id"] for row in groups} == {"S0047", "raw:345 Morse"}
+            # Production imports already have source fingerprint coverage. Use
+            # the real prerequisite for these directly inserted fixture inputs.
+            fingerprint = await repo.queue_compute_job(ComputeJobStartRequest(
+                job_type="fingerprint_source_rows", idempotency_key="source-fixture-fingerprint"),
+                user=user, operation_id="source-fixture-fingerprint", diagnostics_id="source-fixture-fingerprint")
+            async with repo._pool.connection() as conn:
+                result = await run_compute_projection_jobs(conn, max_jobs=1, target_job_id=fingerprint.job_id)
+                assert result.completed == 1 and result.failed == 0, result.model_dump()
             response = await apply_business_file_import(
                 repo,
                 parse(),
@@ -434,8 +487,15 @@ def test_actual_import_enqueues_and_executes_bounded_flow_job(postgres_dsn, monk
             flow_jobs = [job for job in jobs if job["job_type"] == "rebuild_split_rows"]
             assert len(flow_jobs) == 1
             assert len(flow_jobs[0]["request_scope"]["source_records"]) == 2
-            assert flow_jobs[0]["request_scope"]["scope_kind"] == "records"
-            assert all(job["request_scope"]["scope_kind"] != "global" for job in jobs)
+            assert len(jobs) == 5
+            assert all(job["request_scope"]["scope_kind"] == "global" for job in jobs)
+            assert all(job["request_scope"]["global_reason"] == "explicit_repair" for job in jobs)
+            supplier_job = next(job for job in jobs if job["job_type"] == "recalculate_supplier_rollups")
+            async with repo._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    guard = await lock_projection_scope(cur, flow_jobs[0])
+                    assert guard.scope.global_write, "New raw ownership must be fenced before FLOW writes"
+                await conn.rollback()
             async with repo._pool.connection() as conn:
                 result = await run_compute_projection_jobs(
                     conn,
@@ -445,18 +505,78 @@ def test_actual_import_enqueues_and_executes_bounded_flow_job(postgres_dsn, monk
                     retry_delay_seconds=0,
                 )
                 assert result.completed == 1 and result.failed == 0, result.model_dump()
+                native_revision = result.items[0].output_revision
+            async def compensation(record_key, key):
+                return await repo.queue_compute_job(ComputeJobStartRequest(
+                    job_type="rebuild_split_rows", idempotency_key=key, split_compensation={
+                        "compensates_job_id": flow_jobs[0]["job_id"], "expected_output_revision": native_revision,
+                        "source_records": [{"source_key": "payment_lark" if record_key != manual_key else "speed_lark",
+                                            "record_key": record_key}]}),
+                    user=user, operation_id=key, diagnostics_id=key)
+            if compensate:
+                with pytest.raises(MutationRejected, match="original native record batch"):
+                    await compensation("unrelated-record", "foreign-compensation")
+                async with repo._pool.connection() as conn:
+                    native_before = await (await conn.execute("select * from business_compute_jobs where job_id=%s",
+                                                              (flow_jobs[0]["job_id"],))).fetchone()
+                    sibling_before = await (await conn.execute("select * from business_flow_projection_leaf_rows where record_key=%s",
+                                                               (manual_key,))).fetchall()
+                correction = await compensation(source["record_key"], "exact-compensation")
+                async with repo._pool.connection() as conn:
+                    scope = (await (await conn.execute("select request_scope from business_compute_jobs where job_id=%s",
+                                                       (correction.job_id,))).fetchone())["request_scope"]
+                    assert scope["scope_kind"] == "global" and scope["global_reason"] == "explicit_repair"
+                    assert scope["source_records"] == [{"source_key": "payment_lark", "record_key": source["record_key"]}]
+                    vendor = next(job for job in jobs if job["job_type"] == "rebuild_vendor_resolution")
+                    async with conn.cursor() as cur:
+                        assert await claim_compute_job(cur, worker_id="premature-vendor", target_job_id=vendor["job_id"]) is None
+                    await conn.commit()
+                    repaired = await run_compute_projection_jobs(conn, max_jobs=1, target_job_id=correction.job_id)
+                    assert repaired.completed == 1 and repaired.failed == 0, repaired.model_dump()
+                    assert await (await conn.execute("select * from business_compute_jobs where job_id=%s",
+                                                     (flow_jobs[0]["job_id"],))).fetchone() == native_before
+                    assert await (await conn.execute("select * from business_flow_projection_leaf_rows where record_key=%s",
+                                                     (manual_key,))).fetchall() == sibling_before
+            async with repo._pool.connection() as conn:
+                result = await run_compute_projection_jobs(conn, max_jobs=1, worker_id="bounded-vendor", retry_delay_seconds=0)
+                assert result.completed == 1 and result.failed == 0, result.model_dump()
+                assert result.items[0].job_type == "rebuild_vendor_resolution"
+                async with conn.cursor() as cur:
+                    assert await claim_compute_job(cur, worker_id="premature-supplier", target_job_id=supplier_job["job_id"]) is None
+                await conn.commit()
+                result = await run_compute_projection_jobs(conn, max_jobs=3, worker_id="bounded-test", retry_delay_seconds=0)
+                assert result.completed == 3 and result.failed == 0, result.model_dump()
+                assert [item.job_type for item in result.items] == [
+                    "recalculate_contract_rollups", "recalculate_supplier_rollups", "recalculate_project_rollups"]
+            with pytest.raises(MutationRejected, match="downstream work has started"):
+                await compensation(manual_key, "too-late-compensation")
             async with repo._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute(
                         "select sum(split_amount) as amount from business_flow_projection_leaf_rows "
                         "where is_leaf=true and record_key=any(%s::text[])",
-                        (["payment:test1", "payment:test2"],),
+                        ([source["record_key"], manual_key],),
                     )
-                    assert float((await cur.fetchone())["amount"]) == 300
-                    await cur.execute(
-                        "select project_ids from business_compute_jobs where job_type='recalculate_project_rollups'"
-                    )
-                    assert all(row["project_ids"] for row in await cur.fetchall())
+                    assert (await cur.fetchone())["amount"] == Decimal("1855.29")
+                    await cur.execute("select project_id,values from business_project_financial_snapshot_read "
+                                      "where output_revision=(select max(output_revision) from business_project_rollup_outputs)")
+                    values = {row["project_id"]: row["values"] for row in await cur.fetchall()}
+                    assert set(values) == {"S0047", "raw:345 Morse", "raw:New raw group"}
+                    for project_id, amount in (("raw:345 Morse", 1755.29), ("raw:New raw group", 100)):
+                        assert values[project_id]["summary_incurred_cost"] == amount
+                        assert values[project_id]["summary_paid_amount"] == amount
+                    await cur.execute("select project_id,sum(split_amount) as amount from business_supplier_rollup_rows "
+                                      "where project_id like 'raw:%%' group by project_id")
+                    assert {row["project_id"]: row["amount"] for row in await cur.fetchall()} == {
+                        "raw:345 Morse": Decimal("1755.29"), "raw:New raw group": Decimal("100")}
+                    await cur.execute("select * from split_rows order by row_id")
+                    assert await cur.fetchall() == manual_before
+                    await cur.execute("select * from source_transactions order by record_key")
+                    assert await cur.fetchall() == source_before
+                    await cur.execute("select * from cell_state order by record_id,\"column\"")
+                    assert await cur.fetchall() == cells_before
+                    await cur.execute("select * from business_compute_jobs where job_id='retained-old-job'")
+                    assert await cur.fetchone() == old_job
         finally:
             await repo._pool.close()
 
