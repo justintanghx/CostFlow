@@ -45,12 +45,14 @@ from business_api.financial_authority import (
     calculate_p1_project_financial_facts,
 )
 from business_api.flow_projection_jobs import FlowProjectionResult, rebuild_flow_projection
+from business_api.postgres_mutations import source_project_tokens
 from business_api.project_rollup_jobs import (
     COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION,
     ProjectRollupResult,
     _apply_p1_cost_code_overrides,
     _cost_code_index,
     _legacy_budget_rows_by_project,
+    _load_summary_source_project_tokens,
     rebuild_project_rollup,
 )
 from business_api.vendor_supplier_jobs import (
@@ -2309,6 +2311,63 @@ def test_project_rollup_persists_source_tokens_from_authoritative_flow_rows() ->
     assert "include_in_dynamic" not in source_query.lower()
     assert "output_revision" not in source_query.lower()
     assert "join source_transactions source" in source_query.lower()
+    assert "source.org_id=flow.org_id" in source_query.lower()
+    assert "source.source_key=flow.source_key" in source_query.lower()
+    assert "source.record_key=flow.record_key" in source_query.lower()
+    assert "where coalesce(source.is_deleted,0)=0" in source_query.lower()
+    assert "order by flow.recognized_project_id,flow.source_key,flow.record_key" in source_query.lower()
+    projection = """case when jsonb_typeof(source.raw_json)='object' then jsonb_build_object(
+          'source_project_token',source.raw_json->'source_project_token',
+          'source_project_text',source.raw_json->'source_project_text')
+          else source.raw_json end as raw_json"""
+    assert " ".join(projection.split()) in source_query
+
+
+@pytest.mark.parametrize("raw", [
+    {},
+    {"source_project_token": None, "source_project_text": None},
+    {"source_project_token": "", "source_project_text": False},
+    {"source_project_token": " Raw Token | Unicode 项目 ", "source_project_text": "Text Token|Raw Token"},
+    {"source_project_token": 0, "source_project_text": 123},
+    {"source_project_token": ["Array Token", None, True], "source_project_text": {"address": "Object Token"}},
+    '{"source_project_token":"Legacy Token","source_project_text":"Legacy Text|Raw Token"}',
+    '"Scalar Text"',
+    "invalid json",
+    "",
+    None,
+    ["Not a token", {"source_project_token": "Not top-level"}],
+    True,
+    123,
+])
+def test_summary_source_token_projection_preserves_consumer_semantics(raw) -> None:
+    # Only these two top-level raw values reach source_project_tokens. In
+    # particular, a JSON string containing an object must still be decoded by
+    # that consumer, rather than treated as an object by the SQL projection.
+    if isinstance(raw, dict):
+        raw = {**raw, "_original_form": {"source_project_token": "Nested ignored token"},
+               "__payment_capture_new_only": None, "__payment_capture_file": "capture/path",
+               "capture": ["ignored payload"] * 1000}
+        projected = {key: raw.get(key) for key in ("source_project_token", "source_project_text")}
+        assert len(json.dumps(projected)) < len(json.dumps(raw)) / 10
+    else:
+        projected = raw
+    source = {"project_id": "project-1", "desc_project": "Typed Token",
+              "desc_project_addr": "Address Token|Typed Token", "sw_project_addr": "SW Token",
+              "raw_json": raw}
+    expected = tuple(sorted(source_project_tokens(source), key=str.casefold))
+    cursor = _Cursor(fetchalls=[[{**source, "raw_json": projected}]])
+
+    actual = asyncio.run(_load_summary_source_project_tokens(cursor, ("project-1",)))
+
+    assert actual == {"project-1": expected}
+    assert len(cursor.calls) == 1
+    assert cursor.calls[0][1] == ("local", ["project-1"])
+
+
+def test_summary_source_tokens_empty_scope_never_reads_sources() -> None:
+    cursor = _Cursor()
+    assert asyncio.run(_load_summary_source_project_tokens(cursor, ())) == {}
+    assert cursor.calls == []
 
 
 def test_scoped_project_rollup_copies_forward_unchanged_projects_into_one_revision() -> None:

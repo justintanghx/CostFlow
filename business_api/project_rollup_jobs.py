@@ -425,6 +425,10 @@ async def _load_summary_source_project_tokens(
     """Derive each summary row's source tokens from the current flow authority."""
     if not project_ids:
         return {}
+    # This read only feeds source_project_tokens: retain its two raw inputs,
+    # not every source's original-form/capture payload. Keep non-object JSON
+    # intact because that consumer also decodes legacy JSON strings. Missing
+    # and JSON-null token keys both have the same .get() value there.
     await cur.execute(
         """
         with scoped_flow as materialized (
@@ -437,7 +441,10 @@ async def _load_summary_source_project_tokens(
         )
         select flow.recognized_project_id as project_id,
           source.desc_project,source.desc_project_addr,source.sw_project_addr,
-          source.raw_json
+          case when jsonb_typeof(source.raw_json)='object' then jsonb_build_object(
+            'source_project_token',source.raw_json->'source_project_token',
+            'source_project_text',source.raw_json->'source_project_text')
+            else source.raw_json end as raw_json
         from scoped_flow flow
         join source_transactions source
           on source.org_id=flow.org_id
