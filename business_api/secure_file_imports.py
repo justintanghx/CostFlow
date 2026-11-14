@@ -722,7 +722,12 @@ class SecureImportService:
         return {"run_id": run_id, "status": run.status}
 
     async def authorize(self, *, user: UserContext, request: ImportRequest) -> None:
-        if request.source_binding is not None:
+        if request.source_binding is not None and request.import_type == "contract_ledger":
+            from .source_contract_authorization import require_source_binding
+            require_source_binding(request.source_binding)
+            if request.scheduled_authorization is None:
+                raise ImportAuthorizationError("scheduled_import_authorization_required")
+        elif request.source_binding is not None:
             from costflow.integrations.lark_api_registry import _identifier, registered_sources
 
             binding = request.source_binding
@@ -770,11 +775,19 @@ class SecureImportService:
         )
         scheduled = request.scheduled_authorization is not None
         if scheduled:
+            from .api_source_nightly_schedule import source_import_protocol
+            source_id = (request.source_binding or {}).get("source_id")
+            if request.import_type == "contract_ledger":
+                from .api_source_nightly_schedule import ApiSourceNightlySchedule
+                from .source_contract_authorization import require_schedule_binding
+                require_schedule_binding(getattr(self._scheduled_authorizer, "__self__", None), self._repository)
+                if getattr(self._scheduled_authorizer, "__func__", None) is not ApiSourceNightlySchedule.require_backend_import_authorization:
+                    raise ImportAuthorizationError("scheduled_import_authorization_required")
             if (not callable(self._scheduled_authorizer) or self._durable_lifecycle is None
                     or request.actor_session_id != "" or user.org_id != self._org_id
-                    or not request.source_binding or request.import_type not in {"project_master", "vendor_master"}
+                    or not request.source_binding or request.import_type not in {"project_master", "vendor_master", "contract_ledger"}
                     or not isinstance(request.scheduled_authorization, dict)
-                    or request.scheduled_authorization.get("protocol") != "source-config-import-v1"
+                    or request.scheduled_authorization.get("protocol") != source_import_protocol(source_id)
                     or request.project_ids or request.import_mode != "incremental"
                     or not _scheduled_preview_identity(asdict(request), user_id=user.user_id,
                         import_type=request.import_type, org_id=self._org_id,
@@ -804,7 +817,7 @@ class SecureImportService:
             from .api_project_directory_publication import ApiProjectDirectoryPublication
             await ApiProjectDirectoryPublication(self._repository).validate_review_origin(user=user,request=request)
         if scheduled:
-            await self._scheduled_authorizer(request.import_type, user=user, request=request)
+            await self._scheduled_authorizer(source_id, user=user, request=request)
         has_existing_run = await self._has_existing_run(
             user_id=user.user_id, request=request
         )

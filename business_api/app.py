@@ -1382,7 +1382,8 @@ def create_app(
         )
 
     app.state.scheduled_original_import_authorizer = None
-    if os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1":
+    if (os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1"
+            or os.environ.get("BUSINESS_API_SOURCE_CONTRACT_RUNTIME_ENABLED", "0") == "1"):
         from .api_source_nightly_schedule import ApiSourceNightlySchedule
         from .postgres_repository import PostgresBusinessRepository
         if (not isinstance(app.state.repository, PostgresBusinessRepository)
@@ -3800,6 +3801,9 @@ def create_app(
     if os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1":
         from .api_project_directory_runtime import install_project_directory_runtime
         install_project_directory_runtime(app, _require_user)
+    if os.environ.get("BUSINESS_API_SOURCE_CONTRACT_RUNTIME_ENABLED", "0") == "1":
+        from .source_contract_sync import install_source_contract_runtime
+        install_source_contract_runtime(app, _require_user)
 
     return app
 

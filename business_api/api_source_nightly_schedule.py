@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, time, timezone
+from datetime import UTC, date, datetime, time
 
 from psycopg.errors import LockNotAvailable
 
@@ -19,8 +19,11 @@ from costflow.integrations.lark_api_registry import _identifier, registered_sour
 from .api_nightly_schedule import LEASE_SECONDS, _authorize, _claim_overlap_mutex
 from .api_source_staging import digest, require_enabled
 from .impact import ImpactGraph
-from .permissions import (ACTION_IMPORT_PROJECT_MASTER, ACTION_IMPORT_VENDOR_MASTER,
-                          check_business_permission)
+from .permissions import (
+    ACTION_IMPORT_PROJECT_MASTER,
+    ACTION_IMPORT_VENDOR_MASTER,
+    check_business_permission,
+)
 from .sessions import SessionCheckError
 
 MAX_ATTEMPTS = 3
@@ -31,13 +34,32 @@ ORIGINAL_IMPORT_PROTOCOL = "source-original-import-authorization-v1"
 BACKEND_IMPORT_PROTOCOL = "source-config-import-v1"
 SERVER_CONFIGURATION_PROTOCOL = "server-local-source-configuration-v1"
 _IMPORT_ACTIONS = {"project_master": ACTION_IMPORT_PROJECT_MASTER,
-                   "vendor_master": ACTION_IMPORT_VENDOR_MASTER}
+                   "vendor_master": ACTION_IMPORT_VENDOR_MASTER,
+                   "sfh_contracts": "import_contract_ledger"}
+
+
+def source_import_type(source_id):
+    return "contract_ledger" if source_id == "sfh_contracts" else source_id
+
+
+def source_import_protocol(source_id):
+    if source_id == "sfh_contracts":
+        from .source_contract_authorization import BACKEND_PROTOCOL
+        return BACKEND_PROTOCOL
+    return BACKEND_IMPORT_PROTOCOL
+
+
+def source_import_jobs(source_id, impact_graph):
+    if source_id == "sfh_contracts":
+        from .source_contract_authorization import COMPUTE_JOBS
+        return COMPUTE_JOBS
+    return impact_graph.resolve("import", source_id).compute_jobs
 
 
 def _scheduled_actor(source_id, user):
     if getattr(user, "role", None) != "scheduled_source":
         return False
-    if (source_id not in _IMPORT_ACTIONS or user.org_id != "local"
+    if (source_id not in {"project_master", "vendor_master"} or user.org_id != "local"
             or user.user_id != "api-source-nightly:" + source_id.replace("_", "-")):
         raise ValueError(ORIGINAL_IMPORT_DENIED)
     return True
@@ -81,6 +103,9 @@ def _backend_configuration(source_id, user, revision, enabled, publish_enabled, 
             "registered_sheet_id": registration.sheet_id, "registration_hash": registration.registration_hash,
             "backend_actor": "api-source-nightly:" + source_id.replace("_", "-"),
             "configured_actor": _actor_snapshot(user)}
+    if source_id == "sfh_contracts":
+        from .source_contract_authorization import configuration_capability
+        result["source_contract_import"] = configuration_capability()
     if operator is not None:
         result["configuration_operator"] = _server_configuration_operator(operator)
     return result
@@ -106,7 +131,7 @@ def _aware_timestamp(value):
         parsed = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value) if isinstance(value, str) else value
         if not isinstance(parsed, datetime) or parsed.tzinfo is None or parsed.utcoffset() is None:
             raise ValueError
-        return parsed.astimezone(timezone.utc)
+        return parsed.astimezone(UTC)
     except (ValueError, TypeError, OverflowError):
         raise ValueError("api_source_original_import_authorization_invalid") from None
 
@@ -207,16 +232,32 @@ class ApiSourceNightlySchedule:
         if type(bind_import_actor) is not bool or bind_import_actor and (
                 source_id not in _IMPORT_ACTIONS or original_import_authorization is not None):
             raise ValueError(ORIGINAL_IMPORT_DENIED)
+        if source_id == "sfh_contracts":
+            from .source_contract_authorization import RUNTIME_FEATURE
+            if (not bind_import_actor or original_import_authorization is not None
+                    or expected_config_revision is None
+                    or operator is None and (not isinstance(actor_session_id, str) or not actor_session_id.strip())
+                    or enabled and os.environ.get(RUNTIME_FEATURE, "0") != "1"):
+                raise ValueError(ORIGINAL_IMPORT_DENIED)
         if bind_import_actor:
             if self.repository is None or self.repository._pool is not self.pool:
                 raise ValueError(ORIGINAL_IMPORT_DENIED)
+            if source_id == "sfh_contracts":
+                from .models import UserContext
+                if not callable(self.current_actor_resolver):
+                    raise ValueError(ORIGINAL_IMPORT_DENIED)
+                current = await self.current_actor_resolver(user.user_id)
+                if (type(user) is not UserContext or type(current) is not UserContext
+                        or current.force_password_change or user.user_id == "local"
+                        or _actor_snapshot(current) != _actor_snapshot(user)):
+                    raise ValueError(ORIGINAL_IMPORT_DENIED)
             decision = await check_business_permission(self.repository, user, action=_IMPORT_ACTIONS[source_id])
             if not decision.allowed:
                 raise ValueError(ORIGINAL_IMPORT_DENIED)
             _actor_snapshot(user)
         authorization = original_import_authorization
         if authorization is not None:
-            if (source_id not in _IMPORT_ACTIONS or not isinstance(authorization, dict)
+            if (source_id not in {"project_master", "vendor_master"} or not isinstance(authorization, dict)
                     or type(authorization.get("enabled")) is not bool
                     or expected_config_revision is None or not isinstance(actor_session_id, str)
                     or not actor_session_id.strip() or len(actor_session_id) > 200):
@@ -364,6 +405,8 @@ class ApiSourceNightlySchedule:
             operator = _server_configuration_operator(operator)
             if rows[0].get("actor_session_id") != "":
                 raise ValueError(ORIGINAL_IMPORT_DENIED)
+        elif source_id == "sfh_contracts" and not str(rows[0].get("actor_session_id") or "").strip():
+            raise ValueError(ORIGINAL_IMPORT_DENIED)
         audit_user = _server_operator_subject(operator) if operator is not None else snapshot.get("user_id") if isinstance(snapshot, dict) else None
         if (not isinstance(snapshot,dict) or set(snapshot)!={"user_id","role","org_id","project_ids"}
                 or rows[0]["user_id"]!=audit_user or type(snapshot["project_ids"]) is not list
@@ -383,6 +426,8 @@ class ApiSourceNightlySchedule:
                 or user.org_id!=snapshot["org_id"] or user.force_password_change):
             raise ValueError(ORIGINAL_IMPORT_DENIED)
         _actor_snapshot(user)
+        if source_id == "sfh_contracts" and (type(user) is not UserContext or user.user_id == "local"):
+            raise ValueError(ORIGINAL_IMPORT_DENIED)
         decision=await check_business_permission(self.repository,user,action=_IMPORT_ACTIONS[source_id])
         if not decision.allowed:
             raise ValueError(ORIGINAL_IMPORT_DENIED)
@@ -423,25 +468,35 @@ class ApiSourceNightlySchedule:
                 or os.environ.get("BUSINESS_API_LARK_ATOMIC_PUBLISH_ENABLED","0")!="1"):
             raise ValueError(ORIGINAL_IMPORT_DENIED)
         registration=next(item for item in registered_sources() if item.source_id==source_id)
-        allowed=self.impact_graph.resolve("import",source_id).compute_jobs
+        allowed=source_import_jobs(source_id, self.impact_graph)
+        if source_id == "sfh_contracts":
+            from .source_contract_authorization import RUNTIME_FEATURE
+            if os.environ.get(RUNTIME_FEATURE, "0") != "1":
+                raise ValueError(ORIGINAL_IMPORT_DENIED)
         if (not isinstance(job_types,(tuple,list)) or any(type(job) is not str for job in job_types)
                 or len(job_types)!=len(set(job_types)) or not set(job_types).issubset(allowed)):
             raise ValueError(ORIGINAL_IMPORT_DENIED)
         origin=None
         if request is not None:
-            resolved_registration = await self._resolved_master_registration(registration)
+            contract_source = source_id == "sfh_contracts"
+            if contract_source:
+                from .source_contract_authorization import require_source_binding
+                require_source_binding(request.source_binding)
+                resolved_registration = None
+            else:
+                resolved_registration = await self._resolved_master_registration(registration)
             origin,binding=request.scheduled_authorization,request.source_binding
             if (not isinstance(origin,dict) or set(origin)!={"protocol","source_id","slot_date",
                     "config_revision","generation","claim_id","run_id","configured_by","backend_actor"}
-                    or origin["protocol"]!=BACKEND_IMPORT_PROTOCOL or origin["source_id"]!=source_id
+                    or origin["protocol"]!=source_import_protocol(source_id) or origin["source_id"]!=source_id
                     or origin["configured_by"]!=user.user_id
                     or origin["backend_actor"]!="api-source-nightly:"+source_id.replace("_","-")
                     or type(origin["config_revision"]) is not int
                     or type(origin["generation"]) is not int or not 1<=origin["generation"]<=MAX_ATTEMPTS
                     or request.org_id!=user.org_id or request.actor_session_id!=""
-                    or request.import_type!=source_id or request.import_mode!="incremental" or request.project_ids
+                    or request.import_type!=source_import_type(source_id) or request.import_mode!="incremental" or request.project_ids
                     or not isinstance(binding,dict)
-                    or set(binding)!={"source_id","registered_sheet_id","worksheet_title","registration_hash","file_hash","provider_namespace"}
+                    or (not contract_source and (set(binding)!={"source_id","registered_sheet_id","worksheet_title","registration_hash","file_hash","provider_namespace"}
                     or binding["source_id"]!=source_id or binding["registered_sheet_id"]!=registration.sheet_id
                     or binding["registration_hash"]!=registration.registration_hash
                     or not isinstance(binding["worksheet_title"],str) or not binding["worksheet_title"].strip()
@@ -450,14 +505,18 @@ class ApiSourceNightlySchedule:
                     or any(c not in "0123456789abcdef" for c in binding["file_hash"])
                     or type(binding["provider_namespace"]) is not list or len(binding["provider_namespace"])!=4
                     or binding["provider_namespace"]!=[registration.tenant,"international",
-                        resolved_registration.document_token,registration.sheet_id]):
+                        resolved_registration.document_token,registration.sheet_id]))):
                 raise ValueError(ORIGINAL_IMPORT_DENIED)
             try:
                 self._run_id(origin["run_id"])
-                if str(uuid.UUID(origin["claim_id"]))!=origin["claim_id"]:raise ValueError()
+                if str(uuid.UUID(origin["claim_id"]))!=origin["claim_id"]:
+                    raise ValueError()
                 origin_date=date.fromisoformat(origin["slot_date"])
-                if origin_date.isoformat()!=origin["slot_date"]:raise ValueError()
-                for part in binding["provider_namespace"]:_identifier(part)
+                if origin_date.isoformat()!=origin["slot_date"]:
+                    raise ValueError()
+                if not contract_source:
+                    for part in binding["provider_namespace"]:
+                        _identifier(part)
             except (ValueError,TypeError,AttributeError):
                 raise ValueError(ORIGINAL_IMPORT_DENIED) from None
             if request.idempotency_key!=original_import_key(user.org_id,user.user_id,source_id,
@@ -468,7 +527,8 @@ class ApiSourceNightlySchedule:
                     "where org_id=%s and source_id=%s and run_id=%s for update",
                     (user.org_id,source_id,origin["run_id"]))
                 slot=await cur.fetchone()
-                if not slot:raise ValueError(ORIGINAL_IMPORT_DENIED)
+                if not slot:
+                    raise ValueError(ORIGINAL_IMPORT_DENIED)
                 claim=SourceClaim(source_id,slot["slot_date"],slot["config_revision"],
                     slot["generation"],str(slot["claim_id"]),str(slot["run_id"]))
         if claim is not None:
@@ -496,7 +556,7 @@ class ApiSourceNightlySchedule:
                     raise ValueError(ORIGINAL_IMPORT_DENIED)
         elif job_types:
             raise ValueError(ORIGINAL_IMPORT_DENIED)
-        return {"protocol":BACKEND_IMPORT_PROTOCOL,"source_id":source_id,
+        return {"protocol":source_import_protocol(source_id),"source_id":source_id,
                 "configured_by":user.user_id,"backend_actor":"api-source-nightly:"+source_id.replace("_","-")}
 
     async def require_original_import_authorization(self, source_id, *, user, claim=None,
@@ -720,7 +780,8 @@ class ApiSourceNightlySchedule:
                     "where p.org_id=%s and p.source_id=%s and p.config_revision=%s and p.state='published' "
                     "order by p.created_at desc nulls last,p.slot_date desc,p.run_id desc limit 1) "
                     "or exists(select 1 from file_import_runs r join business_compute_jobs j "
-                    "on j.audit_id=r.result->>'audit_id' where r.org_id=s.org_id and r.import_type=s.source_id "
+                    "on j.audit_id=r.result->>'audit_id' where r.org_id=s.org_id "
+                    "and r.import_type=case when s.source_id='sfh_contracts' then 'contract_ledger' else s.source_id end "
                     "and r.user_id=%s and r.run_id::text=s.publication_receipt->>'batch_id' and r.status='succeeded' "
                     "and j.job_id in (select x->>'job_id' from jsonb_array_elements(r.result->'queued_jobs') x) "
                     "and (j.status in ('queued','ready','leased','running') "
@@ -845,9 +906,11 @@ class ApiSourceNightlySchedule:
         capture, human session or authorization is constructed here.
         """
         from hashlib import sha256
+
         from psycopg.types.json import Jsonb
-        from .secure_file_imports import _request_from_durable, _verify_durable_preview_binding
+
         from .file_imports import ParsedImportFile
+        from .secure_file_imports import _request_from_durable, _verify_durable_preview_binding
 
         if config["source_id"] != "vendor_master":
             return None

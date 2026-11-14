@@ -605,8 +605,6 @@ async def apply_business_file_import(
                        and parsed.source_kind == "verified_lark_contract_capture")
     source_contract_preparation = None
     if scheduled_contract_import is not None:
-        raise ValueError("source_contract_scheduled_import_not_enabled")
-    if scheduled_contract_import is not None:
         from .source_contract_authorization import ScheduledSourceContractImport
         if (not native_contract or type(scheduled_contract_import) is not ScheduledSourceContractImport
                 or actor_session_id):

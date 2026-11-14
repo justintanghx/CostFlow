@@ -299,3 +299,22 @@ private stdin into fixed shell variables. No URI or credential enters argv or
 files. Unsupported URI options, duplicate options and decoded line delimiters
 are rejected rather than silently discarded. PGOPTIONS is restricted to empty
 or the exact observed bytes `-c jit=off`; actual runtime JIT must also read off.
+
+## Subsequent default-off SFH schedule candidate
+
+The source-only SFH schedule follow-up supersedes the scheduler exclusions above
+only for `sfh_contracts`. It restores the dedicated current-actor capability,
+upsert adapter, durable source claims and exact receipt compute continuation.
+Ordinary contract confirmation/session/lease and lost-ack safeguards stay intact.
+Payment/Speed runtime and capture-file exclusions remain unchanged.
+
+093 is a separate source candidate with an explicit disposable
+`093_source_schedule` test profile. Its presence does not extend the production
+091/092 profile, controller migration admission, or enable a clock. Startup of
+the opt-in worker requires positive read-only 093 schema/ACL evidence under the
+restricted runtime role. See [SFH operating boundary](SOURCE_CONTRACT_NIGHTLY.md).
+
+The one-time user-authorized ledger rebuild does not convert into a repeated
+clear/rebuild schedule: future updates are upserts. New source contracts use the
+shared new rules; flow manual amounts/projects/codes and future manual contract
+choices retain their ordinary protections.

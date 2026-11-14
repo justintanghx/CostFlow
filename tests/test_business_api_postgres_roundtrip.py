@@ -34,6 +34,12 @@ _RUNTIME_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
 _ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
 _TARGET_ENV = "COSTFLOW_TEST_POSTGRES_TARGET"
 _TARGET_DATABASES = {"shadow": "costflow_shadow", "staging": "costflow_staging"}
+_SOURCE_SCHEDULE_PROFILE = "093_source_schedule"
+_SOURCE_SCHEDULE_FILENAME = "093_source_schedule_persistence.sql"
+_SOURCE_SCHEDULE_SHA256 = "d1f3a3b39d693c41f34ef4ae7f109a5a153349529c532584959fa1d6c60ca549"
+_SOURCE_SCHEDULE_TABLES = tuple(
+    f"business_api_source_schedule_{suffix}" for suffix in ("configs", "heads", "slots")
+)
 
 
 def _schema_scoped_sql(path: str, schema: str) -> str:
@@ -43,9 +49,13 @@ def _schema_scoped_sql(path: str, schema: str) -> str:
 def _fixture_projection_migrations(migrations, migration_ceiling):
     """Keep the output-schema ceiling and include its input counter exactly once."""
     migrations = tuple(migrations)
+    schedule_candidate = migration_ceiling == _SOURCE_SCHEDULE_PROFILE
+    if schedule_candidate:
+        migration_ceiling = "092"
     if migration_ceiling not in {*(f"{n:03d}" for n in range(55, 87)), "090", "091", "092"}:
         raise ValueError("fixture migration ceiling is not approved")
-    if any(m.version >= "093" for m in migrations):
+    if any(m.version >= "093" and not (schedule_candidate and m.version == "093")
+           for m in migrations):
         raise ValueError("fixture catalog contains unapproved migration")
     required_projection = {"019", "025", "026", "027", "028"}
     selected = [migration for migration in migrations
@@ -89,6 +99,24 @@ def _fixture_projection_migrations(migrations, migration_ceiling):
                                   sha256=item["ledger_sha256"], sql=item["sql"])
         if candidate not in selected:
             selected.append(candidate)
+    if schedule_candidate:
+        # Explicit disposable-only profile. Do not expand discovery or the
+        # separately reviewed production 091/092 migration contract.
+        path = Path(__file__).resolve().parents[1] / "business_api/sql" / _SOURCE_SCHEDULE_FILENAME
+        sql = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        if "\r" in sql or hashlib.sha256(sql.encode()).hexdigest() != _SOURCE_SCHEDULE_SHA256:
+            raise ValueError("fixture schedule migration identity differs")
+        candidate = Migration(version="093", filename=_SOURCE_SCHEDULE_FILENAME,
+                              sha256=_SOURCE_SCHEDULE_SHA256, sql=sql)
+        present = [m for m in migrations if m.version == "093"]
+        if len(present) > 1:
+            raise ValueError("fixture requires exactly one schedule migration 093")
+        if present:
+            if (present[0].filename, present[0].sha256, present[0].sql) != (
+                    candidate.filename, candidate.sha256, candidate.sql):
+                raise ValueError("fixture schedule migration identity differs")
+            candidate = present[0]
+        selected.append(candidate)
     return tuple(sorted(selected, key=lambda migration: migration.version))
 
 
@@ -100,6 +128,19 @@ def _fixture_092_existing_role_revoke(sql, existing_roles):
     roles = [role for role in ("anon", "authenticated", "service_role") if role in existing_roles]
     replacement = ("revoke all on public.business_source_contract_rebuilds from " + ", ".join(roles) + ";"
                    if roles else "")
+    return sql.replace(original, replacement)
+
+
+def _fixture_093_existing_role_revoke(sql, existing_roles):
+    """Preserve candidate DDL, omitting only roles absent in the isolated DB."""
+    prefix = ("revoke all on public.business_api_source_schedule_configs,\n"
+              "  public.business_api_source_schedule_heads,public.business_api_source_schedule_slots\n"
+              "  from ")
+    original = prefix + "anon,authenticated,service_role;"
+    if sql.count(original) != 1:
+        raise ValueError("093 fixture requires exactly one canonical platform-role revoke")
+    roles = [role for role in ("anon", "authenticated", "service_role") if role in existing_roles]
+    replacement = prefix + ",".join(roles) + ";" if roles else ""
     return sql.replace(original, replacement)
 
 
@@ -465,7 +506,8 @@ async def _assert_postgres_ramp_idempotent_receipt(postgres_dsn: str) -> None:
 def postgres_dsn(request):
     from scripts.phase9_shadow_gate import discover_migrations
 
-    migration_ceiling = getattr(request, "param", "077")
+    fixture_profile = getattr(request, "param", "077")
+    migration_ceiling = "092" if fixture_profile == _SOURCE_SCHEDULE_PROFILE else fixture_profile
     production_occ = migration_ceiling in {"production_occ", "060_production_occ", "086_production_occ"}
     if production_occ:
         migration_ceiling = "077" if migration_ceiling == "production_occ" else migration_ceiling.split("_", 1)[0]
@@ -718,10 +760,13 @@ def postgres_dsn(request):
             # The 090 input counter is orthogonal to the output-schema ceiling.
             # Add it once after 057 even in old output compatibility lanes. This
             # does not claim runtime support for every historical full schema.
-            for migration in _fixture_projection_migrations(discover_migrations(), migration_ceiling):
+            selection = _SOURCE_SCHEDULE_PROFILE if fixture_profile == _SOURCE_SCHEDULE_PROFILE else migration_ceiling
+            for migration in _fixture_projection_migrations(discover_migrations(), selection):
                 migration_sql = migration.sql
                 if migration.version == "092":
                     migration_sql = _fixture_092_existing_role_revoke(migration_sql, roles)
+                if migration.version == "093":
+                    migration_sql = _fixture_093_existing_role_revoke(migration_sql, roles)
                 scoped_sql = migration_sql.replace("public.", f'"{schema}".')
                 # Migration 039 checks policy existence in pg_policies.
                 # Its catalog predicate must refer to this isolated schema,
@@ -752,7 +797,8 @@ def postgres_dsn(request):
         if migration_ceiling == "092":
             from psycopg import sql
             tables = admin.execute("select tablename from pg_tables where schemaname=%s "
-                                   "and tablename<>'business_source_contract_rebuilds'", (schema,))
+                                   "and tablename<>all(%s)",
+                                   (schema, ["business_source_contract_rebuilds", *_SOURCE_SCHEDULE_TABLES]))
             for (table,) in tables.fetchall():
                 admin.execute(sql.SQL("grant select, insert, update on {}.{} to costflow_business")
                               .format(sql.Identifier(schema), sql.Identifier(table)))

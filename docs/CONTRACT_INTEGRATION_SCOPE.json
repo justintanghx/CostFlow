@@ -163,19 +163,13 @@
     "tests/test_vendor_supplier_projection_jobs.py"
   ],
   "excluded_product_paths": [
-    "business_api/api_source_nightly_schedule.py",
-    "business_api/api_source_nightly_worker.py",
-    "business_api/source_contract_sync.py",
     "business_api/original_form_sync.py",
     "business_api/payment_capture_import.py",
-    "business_api/lark_source_reconciliation.py",
-    "business_api/import_lifecycle.py",
-    "business_api/secure_file_imports.py"
+    "business_api/lark_source_reconciliation.py"
   ],
-  "excluded_migration": "093_source_schedule_persistence.sql",
   "mixed_hunk_resolutions": {
-    "business_api/app.py": "Keep recovery/Proposal/original-form handler only. Exclude scheduler installation and Payment capture-file handlers. Preserve b74 compact receipt.",
-    "business_api/file_imports.py": "Keep native contract import and metadata. Remove Payment capture-file parser. Reject non-null scheduled_contract_import before work.",
+    "business_api/app.py": "Keep ordinary contract/session safeguards and compact receipt. Add only default-off SFH schedule binding and route installation. Exclude Payment capture-file and original-form runtime.",
+    "business_api/file_imports.py": "Keep native contract import and metadata. Dedicated scheduled capability checks permit only authorized SFH upserts. Exclude Payment capture-file parser.",
     "business_api/postgres_repository.py": "Keep ordinary evidence receipt and continuation fields. Remove automatic scheduler followup hook; shared evidence helpers remain.",
     "business_api/original_form_refresh.py": "Keep ordinary session-bound refresh and shared helpers. Reject non-null scheduled_original_forms before work."
   },
@@ -190,8 +184,8 @@
     "No contract business PostgreSQL rerun",
     "No build or image deployment",
     "Candidate manifest fixed to092 and runtime ready wired; production controller migration admission remains pending",
-    "No scheduler activation or Payment capture-file entry",
-    "Three offline source-capture cases (SFH, Payment, Speed) skipped because original captures are not shipped in Git; synthetic source cases passed."
+    "Three offline source-capture cases (SFH, Payment, Speed) skipped because original captures are not shipped in Git; synthetic source cases passed.",
+    "SFH scheduling is default-off candidate code; no production migration/configuration/clock activation; Payment capture-file entry remains excluded."
   ],
   "focused_results": [
     {
@@ -213,5 +207,12 @@
       "scope": "excluded scheduler entry boundaries",
       "passed": 3
     }
-  ]
+  ],
+  "scheduled_sfh_candidate": {
+    "state": "default_off_candidate_pending_verification",
+    "scope": "SFH entire-table upserts through current identity, durable import and exact compute receipts; Payment/Speed runtime remains excluded",
+    "migration": "093_source_schedule_persistence.sql",
+    "production_authorized": false,
+    "isolated_test_profile": "093_source_schedule"
+  }
 }

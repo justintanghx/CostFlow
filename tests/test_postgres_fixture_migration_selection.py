@@ -135,3 +135,86 @@ def test_092_fixture_only_omits_absent_role_revokes(mask):
     for invalid in (original.replace(statement, ""), original + statement):
         with pytest.raises(ValueError, match="exactly one canonical"):
             _fixture_092_existing_role_revoke(invalid, set(roles))
+
+
+def test_schedule_candidate_profile_adds_only_hash_bound_093():
+    from business_api.source_contract_schema import MIGRATIONS
+    from scripts.phase9_shadow_gate import discover_migrations
+    from tests.test_business_api_postgres_roundtrip import (
+        _SOURCE_SCHEDULE_FILENAME,
+        _SOURCE_SCHEDULE_PROFILE,
+        _SOURCE_SCHEDULE_SHA256,
+    )
+
+    root = Path(__file__).resolve().parents[1]
+    catalog = discover_migrations(root)
+    baseline = _fixture_projection_migrations(catalog, "092")
+    selected = _fixture_projection_migrations(catalog, _SOURCE_SCHEDULE_PROFILE)
+    assert selected[:-1] == baseline
+    migration = selected[-1]
+    assert (migration.version, migration.filename, migration.sha256) == (
+        "093", _SOURCE_SCHEDULE_FILENAME, _SOURCE_SCHEDULE_SHA256)
+    assert hashlib.sha256(migration.sql.encode()).hexdigest() == _SOURCE_SCHEDULE_SHA256
+    assert _fixture_projection_migrations((*catalog, migration), _SOURCE_SCHEDULE_PROFILE)[-1] is migration
+    assert discover_migrations(root) == catalog
+    assert [item[0] for item in MIGRATIONS] == ["091", "092"]
+
+
+@pytest.mark.parametrize("change", ["filename", "sha256", "sql"])
+def test_schedule_candidate_profile_rejects_modified_identity(change):
+    from dataclasses import replace
+
+    from tests.test_business_api_postgres_roundtrip import _SOURCE_SCHEDULE_PROFILE
+
+    available = _migrations("057", "090")
+    migration = _fixture_projection_migrations(available, _SOURCE_SCHEDULE_PROFILE)[-1]
+    changed = replace(migration, **{change: getattr(migration, change) + "drift"})
+    with pytest.raises(ValueError, match="schedule migration identity differs"):
+        _fixture_projection_migrations((*available, changed), _SOURCE_SCHEDULE_PROFILE)
+
+
+def test_schedule_candidate_profile_rejects_duplicates_and_future_catalog():
+    from tests.test_business_api_postgres_roundtrip import _SOURCE_SCHEDULE_PROFILE
+
+    available = _migrations("057", "090")
+    migration = _fixture_projection_migrations(available, _SOURCE_SCHEDULE_PROFILE)[-1]
+    with pytest.raises(ValueError, match="exactly one.*093"):
+        _fixture_projection_migrations((*available, migration, migration), _SOURCE_SCHEDULE_PROFILE)
+    with pytest.raises(ValueError, match="unapproved migration"):
+        _fixture_projection_migrations(_migrations("057", "090", "094"), _SOURCE_SCHEDULE_PROFILE)
+
+
+def test_schedule_candidate_profile_rejects_local_sql_drift(monkeypatch):
+    from tests.test_business_api_postgres_roundtrip import _SOURCE_SCHEDULE_PROFILE
+
+    original_read = Path.read_bytes
+
+    def changed(path):
+        result = original_read(path)
+        return result + b"-- drift" if path.name == "093_source_schedule_persistence.sql" else result
+
+    monkeypatch.setattr(Path, "read_bytes", changed)
+    with pytest.raises(ValueError, match="schedule migration identity differs"):
+        _fixture_projection_migrations(_migrations("057", "090"), _SOURCE_SCHEDULE_PROFILE)
+
+
+@pytest.mark.parametrize("mask", range(8))
+def test_093_fixture_only_omits_absent_platform_roles(mask):
+    from tests.test_business_api_postgres_roundtrip import (
+        _SOURCE_SCHEDULE_PROFILE,
+        _fixture_093_existing_role_revoke,
+    )
+
+    original = _fixture_projection_migrations(_migrations("057", "090"), _SOURCE_SCHEDULE_PROFILE)[-1].sql
+    roles = [role for bit, role in enumerate(("anon", "authenticated", "service_role"))
+             if mask & (1 << bit)]
+    prefix = ("revoke all on public.business_api_source_schedule_configs,\n"
+              "  public.business_api_source_schedule_heads,public.business_api_source_schedule_slots\n"
+              "  from ")
+    statement = prefix + "anon,authenticated,service_role;"
+    expected = prefix + ",".join(roles) + ";" if roles else ""
+    assert _fixture_093_existing_role_revoke(original, set(roles)) == original.replace(statement, expected)
+    assert "from public,costflow_business;" in original
+    for invalid in (original.replace(statement, ""), original + statement):
+        with pytest.raises(ValueError, match="exactly one canonical"):
+            _fixture_093_existing_role_revoke(invalid, set(roles))
