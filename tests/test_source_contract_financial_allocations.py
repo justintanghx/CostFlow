@@ -58,6 +58,77 @@ def test_multi_contract_scalar_fallback_does_not_restrict_notes_or_manual_vendor
     assert not requires_contract_reattribution({**before, "contract_ids_json": "[]"}, "split_amount", "160")
 
 
+@pytest.mark.parametrize("ids", [[], ["native-contract"]])
+@pytest.mark.parametrize(("field", "unchanged", "changed"), [
+    ("split_amount", "75.00", "160"),
+    ("recognized_cost_code", CODE, "02-00-0000"),
+    ("recognized_project_name", "Project", "Other project")])
+def test_native_single_leaf_allocation_inputs_use_bounded_reattribution(ids, field, unchanged, changed):
+    from business_api.contract_allocation_edits import requires_contract_reattribution
+
+    before = {"contract_ids_json": json.dumps(ids), "split_amount": "75", "cost_code": CODE,
+              "project_name": "Project", "contract_allocation": {
+                  "source_item_id": "ramp:allocation-payment:0", "project_id": "project-1",
+                  "code": CODE, "amount_minor": 7500, "contract_id": ids[0] if ids else ""}}
+    original = deepcopy(before)
+    assert requires_contract_reattribution(before, field, changed)
+    assert not requires_contract_reattribution(before, field, unchanged)
+    # Ordinary scalar leaves and non-allocation fields retain their existing path.
+    assert not requires_contract_reattribution({**before, "contract_allocation": {}}, field, changed)
+    for other in ("remark", "include_in_dynamic", "attributed_contract"):
+        assert not requires_contract_reattribution(before, other, "changed")
+    assert before == original
+
+
+@pytest.mark.parametrize("field", ["split_amount", "recognized_cost_code"])
+def test_native_leaf_edit_leaves_scalar_before_materialization(monkeypatch, field):
+    from business_api import financial_edit
+    from business_api.models import MutationDryRunRequest, UserContext
+
+    async def read_leaf(_cur, *, org_id, row_id):
+        assert org_id == "local" and row_id == "native-leaf"
+        return {"contract_ids_json": '["native-contract"]', "split_amount": "75", "cost_code": CODE,
+                "contract_allocation": {"source_item_id": "ramp:allocation-payment:0"}}
+
+    monkeypatch.setenv("BUSINESS_API_MANUAL_SOURCE_AMOUNTS_ENABLED", "0")
+    monkeypatch.setattr(financial_edit, "read_financial_edit_leaf", read_leaf)
+    body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="native-leaf",
+        client_mutation_id="native-edit", payload={"field_key": field,
+            "new_value": "160" if field == "split_amount" else "02-00-0000"})
+    # No cursor is supplied: the established job path must be selected before
+    # scalar snapshot/row publication or any sibling materialization can occur.
+    assert asyncio.run(financial_edit.prepare_scalar_edit(None, body,
+        UserContext(user_id="test", role="super_admin"), operation_id="native-edit")) is None
+
+
+@pytest.mark.parametrize("field", ["split_amount", "recognized_cost_code"])
+def test_native_leaf_fallback_jobs_keep_persisted_record_and_project_scope(field):
+    from business_api.dependency_scopes import projection_global_write
+    from business_api.flow_leaf_projection import source_record_scope
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest
+    from business_api.postgres_repository import _derive_mutation_job_scope
+
+    class Cursor:
+        async def execute(self, _sql, params):
+            assert params == ("native-leaf", -1, "native-leaf", -1)
+
+        async def fetchall(self):
+            return [{"source_key": "ramp", "record_key": "allocation-source", "project_id": "project-1"}]
+
+    body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id="native-leaf",
+        client_mutation_id="native-edit", payload={"project_id": "untrusted-client-project", "field_key": field})
+    projects, scope = asyncio.run(_derive_mutation_job_scope(Cursor(), body=body, authoritative={}))
+    assert projects == ["project-1"]
+    assert scope == {"source_records": [{"source_key": "ramp", "record_key": "allocation-source"}]}
+    jobs = ImpactGraph().resolve(body.operation, body.entity_type).compute_jobs
+    assert "rebuild_split_rows" in jobs and "recalculate_contract_rollups" in jobs
+    for kind in jobs:
+        job = {"job_type": kind, "project_ids": projects, "request_scope": scope}
+        assert source_record_scope(job) == (("ramp", "allocation-source"),)
+        assert not projection_global_write(job)
+
+
 def test_allocation_history_companion_guards_exact_choices_and_preserves_legacy_targets():
     from business_api.edit_history_effects import recorded_effect_targets, targets_for
     from business_api.models import MutationDryRunRequest

@@ -12,11 +12,15 @@ ALLOCATION_INPUT_FIELDS = frozenset({"split_amount", "recognized_cost_code", "re
 
 
 def requires_contract_reattribution(before, field, value):
-    """The scalar publisher cannot replace a multi-contract attribution."""
+    """Allocation input changes require the existing bounded attribution jobs."""
     ids = before.get("contract_ids_json") or []
     if isinstance(ids, str):
         ids = json.loads(ids)
-    if len(ids) <= 1:
+    # Native source allocations are already split into one leaf per contract.
+    # Their amount/code evidence still needs rebuilding after a leaf edit;
+    # the scalar publisher only writes the leaf, not its persisted attribution.
+    allocation = before.get("contract_allocation") or {}
+    if len(ids) <= 1 and not allocation.get("source_item_id"):
         return False
     if field == "recognized_vendor_name":
         return not before.get("has_manual_contract_override") and str(value or "") != before.get("supplier_name", "")
