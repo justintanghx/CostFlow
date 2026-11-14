@@ -59,11 +59,6 @@ def test_rodman_original_source_http_postgres_partial_rounding(postgres_dsn):
                                 "values('local',%s,%s,%s,%s,%s,'{}')", (detail["line_id"], contract["id"], detail["code"], detail["project_id"], detail["amount_minor"] / 100))
                     await cur.execute("insert into business_mutations(audit_id,operation_id,diagnostics_id,user_id,entity_key,operation,entity_type,base_revision,revision,actor_session_id,idempotency_key) "
                         "values('rodman-audit','rodman-fixture','rodman-diag','user-1','contract_ledger','import','contract_ledger',0,1,'session-1','rodman-fixture')")
-                    queued = await queue_source_contract_projection_jobs(cur, ImpactGraph().resolve("import", "contract_ledger"),
-                        audit_id="rodman-audit", operation_id="rodman-fixture", diagnostics_id="rodman-diag",
-                        source_detail="captured Rodman disposable regression", rows_imported=2, rows_skipped=0)
-            jobs = {j.job_type: j.job_id for j in queued}
-            assert len(jobs) == 5
             before = await _split_compensation_state(repo)
             client, provider = _split_compensation_client(repo, postgres_dsn)
             async with client:
@@ -71,6 +66,15 @@ def test_rodman_original_source_http_postgres_partial_rounding(postgres_dsn):
                     "source_key": "speed_lark", "idempotency_key": "rodman-source-fingerprint"})
                 assert fingerprint.status_code == 200, fingerprint.text
                 await _split_http_run(client, fingerprint.json()["job_id"])
+                # Source fingerprints precede the native rebuild's global fence.
+                # Exact HTTP runs must not bypass the queue's global FIFO rule.
+                async with repo._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        queued = await queue_source_contract_projection_jobs(cur, ImpactGraph().resolve("import", "contract_ledger"),
+                            audit_id="rodman-audit", operation_id="rodman-fixture", diagnostics_id="rodman-diag",
+                            source_detail="captured Rodman disposable regression", rows_imported=2, rows_skipped=0)
+                jobs = {j.job_type: j.job_id for j in queued}
+                assert len(jobs) == 5
                 for kind in ("rebuild_split_rows", "rebuild_vendor_resolution", "recalculate_contract_rollups", "recalculate_supplier_rollups", "recalculate_project_rollups"):
                     await _split_http_run(client, jobs[kind])
                     if kind == "rebuild_split_rows":
@@ -83,22 +87,27 @@ def test_rodman_original_source_http_postgres_partial_rounding(postgres_dsn):
                                     "recognized_cost_code='08-50-0030',recognized_cost_code_state='confirmed' "
                                     "where is_leaf and coalesce(contract_allocation->>'contract_id','')<>''")
                             await conn.commit()
-                    if kind == "recalculate_contract_rollups":
-                        # Also exercise the ordinary public project_ids-only entry,
-                        # not just the replacement queue's server-owned v2 scope.
-                        async with repo._pool.connection() as conn:
-                            async with conn.cursor() as cur:
-                                await cur.execute("update business_flow_projection_leaf_rows set "
-                                    "recognized_cost_code='08-50-0030',recognized_cost_code_state='confirmed' "
-                                    "where is_leaf and coalesce(contract_allocation->>'contract_id','')<>''")
-                            await conn.commit()
-                        public_job = await client.post("/jobs", json={"job_type": "recalculate_contract_rollups",
-                            "project_ids": ["S0047"], "idempotency_key": "rodman-public-contract-sync"})
-                        assert public_job.status_code == 200, public_job.text
-                        await _split_http_run(client, public_job.json()["job_id"])
+                # Exercise the ordinary public project_ids-only entry only after
+                # the earlier native global queue has finished. Publish its own
+                # supplier and financial successors, not the previous snapshot.
+                async with repo._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        await cur.execute("select output_revision from business_project_rollup_outputs "
+                            "where job_id=%s", (jobs["recalculate_project_rollups"],))
+                        native_publication_revision = (await cur.fetchone())["output_revision"]
+                        await cur.execute("update business_flow_projection_leaf_rows set "
+                            "recognized_cost_code='08-50-0030',recognized_cost_code_state='confirmed' "
+                            "where is_leaf and coalesce(contract_allocation->>'contract_id','')<>''")
+                    await conn.commit()
+                for kind in ("recalculate_contract_rollups", "recalculate_supplier_rollups", "recalculate_project_rollups"):
+                    public_job = await client.post("/jobs", json={"job_type": kind,
+                        "project_ids": ["S0047"], "idempotency_key": f"rodman-public-{kind}"})
+                    assert public_job.status_code == 200, public_job.text
+                    await _split_http_run(client, public_job.json()["job_id"])
+                public_publication_job_id = public_job.json()["job_id"]
             after = await _split_compensation_state(repo)
             _split_compensation_preserved(before, after, original_jobs=False)
-            assert len(after["business_compute_jobs"]) == 7
+            assert len(after["business_compute_jobs"]) == 9
             assert all(j["status"] == "succeeded" and j["attempts"] == 1 for j in after["business_compute_jobs"])
             leaves = [r for r in after["business_flow_projection_leaf_rows"] if r["is_leaf"]]
             assert len(leaves) == 10
@@ -126,10 +135,16 @@ def test_rodman_original_source_http_postgres_partial_rounding(postgres_dsn):
                     facts = compute_project_financial_facts(inputs)[0]["S0047"]
                     assert facts.paid == Decimal("200679.35")
                     assert facts.incurred == facts.dynamic == Decimal("200679.35")
-                    await cur.execute("select v.values from business_project_financial_heads h "
+                    await cur.execute("select p.output_revision,v.values from business_project_financial_heads h "
                         "join business_project_financial_versions v using(org_id,project_id,financial_revision) "
-                        "where h.project_id='S0047'")
-                    published = (await cur.fetchone())["values"]
+                        "join business_project_financial_publications p using(org_id,project_id,financial_revision) "
+                        "join business_project_rollup_outputs o on o.output_revision=p.output_revision "
+                        "where h.project_id='S0047' and o.job_id=%s", (public_publication_job_id,))
+                    publication = await cur.fetchone()
+                    # Equal financial values may reuse an immutable version, but
+                    # this publication must come from the later public job.
+                    assert publication["output_revision"] > native_publication_revision
+                    published = publication["values"]
                     assert Decimal(str(published["summary_paid_amount"])) == Decimal("200679.35")
                     assert Decimal(str(published["summary_incurred_cost"])) == Decimal("200679.35")
                     assert Decimal(str(published["summary_dynamic_cost"])) == Decimal("200679.35")
