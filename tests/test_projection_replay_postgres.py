@@ -48,10 +48,17 @@ def test_reused_matcher_has_distinct_policy_and_rejects_wrong_source_pair(monkey
             assert runner is compute_projection_jobs.run_compute_projection_jobs
             assert runner.__globals__["claim_compute_job"] is compute_projection_jobs.claim_compute_job
             assert runner.__globals__["VENDOR_RECOGNITION_SCHEMA_VERSION"] == version
+            from costflow.integrations.source_flow_evidence import source_supplier_name
+
+            assert source_supplier_name({"source_key": "ramp", "payee": "The Recipient A"}) == "The Recipient A"
 
 
 def _policy_runtime(monkeypatch, version, *, load_matcher=True):
     from business_api import compute_projection_jobs, postgres_repository, vendor_supplier_jobs
+
+    # Current evidence adapters use current project helpers, not the retained
+    # vendor matcher. Bind those imports before replacing the matcher module.
+    importlib.import_module("costflow.integrations.source_flow_evidence")
 
     global _current_compute_functions
     names = ("ensure_required_projection_bootstrap_jobs", "claim_compute_job", "run_compute_projection_jobs")
