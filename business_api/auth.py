@@ -201,6 +201,11 @@ class SupabaseAuthBackend:
         return token
 
     @property
+    def current_identity_source_ids(self) -> frozenset[str]:
+        """Describe the retained reader contract, never expand it from an env flag."""
+        return frozenset({"vendor_master"})
+
+    @property
     def current_identity_reader_ready(self) -> bool:
         try:
             self._source_identity_url()

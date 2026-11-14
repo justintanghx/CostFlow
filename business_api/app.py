@@ -1389,6 +1389,12 @@ def create_app(
         if (not isinstance(app.state.repository, PostgresBusinessRepository)
                 or app.state.import_lifecycle_store is None):
             raise RuntimeError("backend_source_import_binding_required")
+        if os.environ.get("BUSINESS_API_SOURCE_CONTRACT_RUNTIME_ENABLED", "0") == "1":
+            # The retained Supabase bridge is vendor-only. Do not silently label
+            # an SFH identity read as vendor_master or treat a ready token as a grant.
+            sources = getattr(app.state.auth_backend, "current_identity_source_ids", frozenset())
+            if type(sources) not in {set, frozenset} or "sfh_contracts" not in sources:
+                raise RuntimeError("source_contract_identity_scope_unwired")
         current_actor_resolver = getattr(app.state.auth_backend, "current_user_by_id", None)
         if (not callable(current_actor_resolver)
                 or getattr(app.state.auth_backend, "current_identity_reader_ready", True) is not True):

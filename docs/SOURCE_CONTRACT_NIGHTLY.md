@@ -111,9 +111,18 @@ The retained production Compose snippet does not inject these runtime flags. A
 reviewed deployment overlay must explicitly supply them, the existing Lark
 reader identity, and the current-identity reader URL/token-file wiring. This
 candidate does not create credentials or change their persistent scope. The
-existing `current_user_by_id` transport and Admin reader use their retained
-`vendor_master` identity-read scope; SFH reuses the returned current global
-identity, then independently checks the SFH configuration and contract-import
-permission. Production must verify that this reuse is within the approved
-identity-reader scope before enabling SFH, rather than treating mocked identity
-responses as evidence of a connected server.
+retained `current_user_by_id` transport and Admin reader are vendor-only. The
+app now fails startup with `source_contract_identity_scope_unwired` if SFH is
+requested without an auth backend whose explicit current-identity source
+contract includes `sfh_contracts`. The retained Supabase backend advertises only
+`vendor_master`; toggling environment flags cannot widen it. Default-off ordinary
+imports remain available. Test-owned identity resolvers are not production proof.
+
+Before formal activation, verify the existing reader's originally approved
+purpose, local-organization scope, configured-user set, and five returned identity
+fields. If that authorization already covers SFH, implement and verify an explicit
+SFH-capable adapter for that approved existing reader. If it does not, obtain
+separate approval for the exact persistent read purpose and scope before changing
+an endpoint allowlist, credential, or mount. Specify the service, fields/users,
+storage and revocation method; never pass the Admin service-role credential into
+the Business API. This candidate performs none of those access changes.

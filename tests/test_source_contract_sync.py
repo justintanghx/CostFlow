@@ -313,6 +313,9 @@ def test_actual_app_installs_only_bound_sfh_routes_with_all_gates(enabled):
     from tests.test_source_contract_recovery_entry import Auth, Sessions
 
     class CurrentAuth(Auth):
+        # This test-owned identity adapter is not production credential evidence.
+        current_identity_source_ids = frozenset({"sfh_contracts"})
+
         async def current_user_by_id(self, user_id):
             return self.user if user_id == self.user.user_id else None
 
@@ -330,3 +333,38 @@ def test_actual_app_installs_only_bound_sfh_routes_with_all_gates(enabled):
     assert worker.schedule is app.state.scheduled_original_import_authorizer.__self__
     assert worker.collector.__self__.service is app.state.secure_import_service
     assert worker.reconcile.__self__ is worker.collector.__self__
+
+
+@pytest.mark.parametrize("scope", [None, frozenset({"vendor_master"}), "sfh_contracts"])
+def test_actual_app_refuses_missing_vendor_only_or_malformed_identity_scope(enabled, scope):
+    from business_api.app import create_app
+    from business_api.config import Settings
+    from business_api.import_lifecycle import PostgresImportLifecycleStore
+    from tests.test_source_contract_recovery_entry import Auth, Sessions
+
+    class UnscopedAuth(Auth):
+        current_identity_source_ids = scope
+        @property
+        def current_identity_reader_ready(self):
+            raise AssertionError("scope rejection must happen before reading credential readiness")
+        async def current_user_by_id(self, _user_id):
+            raise AssertionError("unapproved identity scope must never be read")
+
+    repo = PostgresBusinessRepository("postgresql://unused-offline-test")
+    store = PostgresImportLifecycleStore("postgresql://unused-offline-test", connection_pool=repo._pool)
+    with pytest.raises(RuntimeError, match="source_contract_identity_scope_unwired"):
+        create_app(Settings(supabase_anon_key="test"), repository=repo,
+            auth_backend=UnscopedAuth(USER), session_checker=Sessions(), import_lifecycle_store=store)
+
+
+def test_retained_supabase_identity_bridge_does_not_advertise_sfh():
+    from business_api.auth import SupabaseAuthBackend
+    from business_api.config import Settings
+
+    async def scenario():
+        backend = SupabaseAuthBackend(Settings(supabase_anon_key="test"))
+        try:
+            assert backend.current_identity_source_ids == frozenset({"vendor_master"})
+        finally:
+            await backend.close()
+    asyncio.run(scenario())
