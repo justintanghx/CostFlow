@@ -46,6 +46,7 @@ async def claim_flow_job(
             select job_id
             from business_compute_jobs
             where job_type = %s
+              and not (request_scope ? 'source_schedule_import')
               and attempts < max_attempts
               and cancel_requested_at is null
               and (

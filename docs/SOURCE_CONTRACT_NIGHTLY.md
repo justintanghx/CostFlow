@@ -104,3 +104,16 @@ reviewed migration and rollback readiness, an explicitly approved real current
 administrator configuration, complete live API capture, same-run receipt
 readback, queued-job completion, and independent client/output convergence.
 Neither migration nor test success is permission to enable a production clock.
+
+## Deployment prerequisites are not test substitutes
+
+The retained production Compose snippet does not inject these runtime flags. A
+reviewed deployment overlay must explicitly supply them, the existing Lark
+reader identity, and the current-identity reader URL/token-file wiring. This
+candidate does not create credentials or change their persistent scope. The
+existing `current_user_by_id` transport and Admin reader use their retained
+`vendor_master` identity-read scope; SFH reuses the returned current global
+identity, then independently checks the SFH configuration and contract-import
+permission. Production must verify that this reuse is within the approved
+identity-reader scope before enabling SFH, rather than treating mocked identity
+responses as evidence of a connected server.

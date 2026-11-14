@@ -373,6 +373,10 @@ def test_scheduled_compute_revocation_rolls_back_original_outputs(
                 async with repo._pool.connection() as conn:
                     ordinary = await engine.run_compute_projection_jobs(conn, max_jobs=1, **kwargs)
                     assert ordinary.attempted == 0, ordinary.model_dump()
+            from business_api.flow_projection_jobs import run_flow_projection_jobs
+            async with repo._pool.connection() as conn:
+                legacy = await run_flow_projection_jobs(conn, max_jobs=1)
+                assert legacy.attempted == 0, legacy.model_dump()
             assert await snapshot() == before
             revoked = []
 
@@ -419,6 +423,9 @@ def test_scheduled_compute_revocation_rolls_back_original_outputs(
                 async with repo._pool.connection() as conn:
                     ordinary = await engine.run_compute_projection_jobs(conn, max_jobs=1, **kwargs)
                     assert ordinary.attempted == 0, ordinary.model_dump()
+            async with repo._pool.connection() as conn:
+                legacy = await run_flow_projection_jobs(conn, max_jobs=1)
+                assert legacy.attempted == 0, legacy.model_dump()
             assert await snapshot() == before
             saved = await store.load(original["run_id"], org_id="local", user_id=USER.user_id)
             assert saved["status"] == "succeeded" and saved["result"] == original["result"]
