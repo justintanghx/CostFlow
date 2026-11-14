@@ -146,8 +146,7 @@ def test_persisted_allocations_reach_real_financial_and_scalar_loaders(postgres_
 @pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
 @pytest.mark.parametrize(("manual_choice", "field", "value"), [
     (True, "split_amount", "160"), (True, "recognized_cost_code", "02-00-0000"),
-    (True, "recognized_project_name", "Other project"),
-    (False, "split_amount", "160"), (False, "recognized_cost_code", "02-00-0000")])
+    (True, "recognized_project_name", "Other project")])
 def test_typed_multi_allocation_edit_jobs_and_undo(postgres_dsn, monkeypatch, manual_choice, field, value):
     from business_api.compute_projection_jobs import run_compute_projection_jobs
     from business_api.impact import ImpactGraph
@@ -257,22 +256,6 @@ def test_typed_multi_allocation_edit_jobs_and_undo(postgres_dsn, monkeypatch, ma
                                 assert leaf["contract_ids_json"] == "[]"
                                 assert calculated.incurred == (150 if project == "edit-peer" else
                                                               200 + (160 if field == "split_amount" else 150))
-                        else:
-                            assert calculated.incurred == (350 if field == "recognized_cost_code" and not undone else 200)
-                            if field == "recognized_cost_code" and not undone:
-                                assert leaf["cost_code"] == "02-00-0000"
-                                await cur.execute("select contract_ids_json,allocations_json from business_contract_attribution_rows "
-                                                  "where row_id='manual-leaf'")
-                                saved = await cur.fetchone()
-                                assert json.loads(saved["contract_ids_json"]) == []
-                                shares = json.loads(saved["allocations_json"])
-                                assert len(shares) == 1
-                                assert (shares[0]["project_id"], shares[0]["code"], shares[0]["amount_minor"],
-                                        shares[0]["contract_id"], shares[0]["basis"]) == (
-                                    "project-1", "02-00-0000", 15000, "", "persisted_leaf_scope_conflict")
-                            if field == "split_amount":
-                                shares = json.loads(leaf["contract_allocations_json"])
-                                assert sum(item["amount_minor"] for item in shares) == (15000 if undone else 16000)
                         await cur.execute("select values from business_project_financial_current_read where project_id=%s", (project,))
                         terminal = await cur.fetchone()
                         assert terminal["values"]["summary_incurred_cost"] == float(calculated.incurred)
@@ -288,6 +271,168 @@ def test_typed_multi_allocation_edit_jobs_and_undo(postgres_dsn, monkeypatch, ma
                     assert queued and all(set(job["project_ids"]) == {"project-1", "edit-peer"} for job in queued)
             assert await run_jobs()
             await inspect(undone=True)
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
+@pytest.mark.parametrize(("field", "value"), [
+    ("split_amount", "160"), ("recognized_cost_code", "02-00-0000")])
+def test_typed_automatic_contract_leaf_edit_and_undo(postgres_dsn, monkeypatch, field, value):
+    from business_api.compute_projection_jobs import run_compute_projection_jobs
+    from business_api.impact import ImpactGraph
+    from business_api.models import ComputeJobStartRequest, MutationDryRunRequest, UserContext
+    from tests.test_edit_history_postgres import _move
+
+    monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+    monkeypatch.setenv("BUSINESS_API_MANUAL_SOURCE_AMOUNTS_ENABLED", "0")
+    expected, manual = allocation_inputs()
+    original_code = manual["cost_code"]
+    selected_contract, sibling_contract = (row["contract_id"] for row in expected.contract_rows)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="test", role="super_admin")
+        try:
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    await seed(cur, expected.contract_rows, project="project-1", code=original_code,
+                               vendor="supplier-1", amount=150, original_source=True)
+                    await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) "
+                                      "values('local','02-00-0000','Other scope',1)")
+
+            # Generate the real source tree and its sealed financial baseline.
+            # Two native contracts produce two 75 leaves, not one 150 leaf.
+            baseline = "automatic-leaf-edit:" + uuid.uuid4().hex
+            for kind in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution",
+                         "recalculate_supplier_rollups", "recalculate_contract_rollups", "recalculate_project_rollups"):
+                queued = await repository.queue_compute_job(ComputeJobStartRequest(job_type=kind,
+                    idempotency_key=baseline + ":" + kind,
+                    source_key="ramp" if kind in {"fingerprint_source_rows", "rebuild_split_rows"} else ""),
+                    user=user, operation_id=baseline, diagnostics_id=baseline)
+                async with repository._pool.connection() as connection:
+                    done = await run_compute_projection_jobs(connection, target_job_ids=(queued.job_id,), max_jobs=1)
+                assert done.completed == 1, done.model_dump_json()
+
+            async def read_leaves(cur):
+                await cur.execute("select row_id,record_id,parent_row_id,level,sort_order,project_name,cost_code,"
+                    "recognized_project_id,recognized_project_name,recognized_project_state,recognized_cost_code,"
+                    "recognized_cost_code_state,split_amount,is_user_modified,contract_allocation,warning_flags "
+                    "from business_flow_projection_leaf_rows where org_id='local' and source_key='ramp' "
+                    "and record_key='retained-manual-source' and is_leaf order by row_id")
+                return {row["row_id"]: row for row in await cur.fetchall()}
+
+            async def read_source(cur):
+                await cur.execute("select amount,sw_cost_code,sw_project_addr,source_record_id,revision "
+                    "from source_transactions where org_id='local' and source_key='ramp' "
+                    "and record_key='retained-manual-source'")
+                return await cur.fetchone()
+
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    original = await read_leaves(cur)
+                    assert len(original) == 2
+                    assert all(row["split_amount"] == 75 and not row["is_user_modified"]
+                               and row["contract_allocation"]["source_item_id"] == "ramp:allocation-payment:0"
+                               for row in original.values())
+                    by_contract = {row["contract_allocation"]["contract_id"]: row_id
+                                   for row_id, row in original.items()}
+                    assert set(by_contract) == {selected_contract, sibling_contract}
+                    row_id, sibling_id = by_contract[selected_contract], by_contract[sibling_contract]
+                    await cur.execute("select output_revision from business_flow_projection_leaf_rows "
+                                      "where org_id='local' and row_id=%s", (row_id,))
+                    revision = (await cur.fetchone())["output_revision"]
+                    original_source = await read_source(cur)
+                    assert Decimal(original_source["amount"]) == 150
+                    await cur.execute("select count(*) as count from split_rows")
+                    assert (await cur.fetchone())["count"] == 0
+
+            async def run_jobs():
+                # Scalar publication may complete synchronously. Either route
+                # must reach the same financial terminal without a forced job.
+                for _ in range(4):
+                    run = await repository.run_queued_compute_jobs(max_jobs=8)
+                    failed = [{"job_type": item.job_type, "status": item.status, "detail": item.detail}
+                              for item in run.items if item.status != "succeeded"]
+                    assert not failed, json.dumps(failed, ensure_ascii=False)
+                    if not run.items:
+                        return
+                pytest.fail("bounded automatic leaf edit jobs did not finish")
+
+            async def inspect(*, edited=False):
+                amount = 160 if edited and field == "split_amount" else 75
+                code_changed = edited and field == "recognized_cost_code"
+                code = value if code_changed else original_code
+                incurred = 275 if code_changed else 260 if amount == 160 else 200
+                async with repository._pool.connection() as connection:
+                    async with connection.cursor() as cur:
+                        current = await read_leaves(cur)
+                        assert set(current) == {row_id, sibling_id}
+                        assert current[sibling_id] == original[sibling_id]
+                        assert await read_source(cur) == original_source
+                        selected = current[row_id]
+                        assert selected["row_id"] == row_id and selected["split_amount"] == amount
+                        assert selected["recognized_cost_code"] == code
+                        for key in ("record_id", "parent_row_id", "level", "sort_order", "project_name", "cost_code",
+                                    "recognized_project_id", "recognized_project_name", "recognized_project_state"):
+                            assert selected[key] == original[row_id][key]
+                        if not edited:
+                            assert selected == original[row_id]
+
+                        for identity, contract, paid in ((row_id, selected_contract, amount),
+                                                         (sibling_id, sibling_contract, 75)):
+                            leaf = await read_financial_edit_leaf(cur, org_id="local", row_id=identity)
+                            assert leaf["row_id"] == identity and leaf["split_amount"] == paid
+                            ids = json.loads(leaf["contract_ids_json"])
+                            shares = json.loads(leaf["contract_allocations_json"])
+                            if identity == row_id and code_changed:
+                                # Existing native matching rejects evidence whose
+                                # code/physical line no longer matches this leaf.
+                                # Do not prescribe a new fallback or review basis.
+                                assert ids == []
+                                assert all(not item["contract_id"] and item["code"] == code for item in shares)
+                            else:
+                                assert ids == [contract]
+                                assert len(shares) == 1
+                                assert (shares[0]["contract_id"], shares[0]["code"], shares[0]["amount_minor"]) == (
+                                    contract, original_code, paid * 100)
+                                assert shares[0]["source_item_id"] == "ramp:allocation-payment:0"
+
+                        _, calculated = await facts(cur, "project-1")
+                        assert calculated.paid == amount + 75 and calculated.incurred == incurred
+                        costs = {row["cost_code"]: row for row in calculated.cost_codes}
+                        assert costs[original_code]["own_paid_amount"] == (75 if code_changed else amount + 75)
+                        assert costs[original_code]["own_incurred_amount"] == (200 if code_changed else incurred)
+                        assert costs.get("02-00-0000", {}).get("own_paid_amount", 0) == (75 if code_changed else 0)
+                        assert costs.get("02-00-0000", {}).get("own_incurred_amount", 0) == (75 if code_changed else 0)
+                        await cur.execute("select values from business_project_financial_current_read "
+                                          "where org_id='local' and project_id='project-1'")
+                        terminal = (await cur.fetchone())["values"]
+                        assert terminal["summary_paid_amount"] == float(calculated.paid)
+                        assert terminal["summary_incurred_cost"] == float(calculated.incurred)
+                        assert {row["cost_code"]: {key: row[key] for key in costs[row["cost_code"]]}
+                                for row in terminal["financial_by_cost_code"]} == costs
+
+            await inspect()
+            operation = uuid.uuid4().hex
+            body = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id=row_id,
+                expected_revision=revision, client_mutation_id=operation,
+                payload={"row_id": row_id, "project_id": "project-1", "field_key": field, "new_value": value})
+            await repository.commit_mutation(body, user=user,
+                impact=ImpactGraph().resolve(body.operation, body.entity_type),
+                operation_id=operation, diagnostics_id="automatic-leaf-edit")
+            await run_jobs()
+            await inspect(edited=True)
+            history = await repository.edit_history(user=user)
+            assert history["undo"][0]["location"]["row_id"] == row_id
+            assert history["undo"][0]["location"]["field_key"] == field
+            await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"],
+                        revision=history["revision"])
+            await run_jobs()
+            await inspect()
         finally:
             await repository._pool.close()
 
