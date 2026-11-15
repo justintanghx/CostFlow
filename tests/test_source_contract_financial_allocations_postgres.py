@@ -268,12 +268,23 @@ def test_kirk_summary_items_reach_raw_project_financial_publication(postgres_dsn
     from tests.test_source_contract_split_terminal import kirk_source_case
 
     source, contract, packet = kirk_source_case()
+    # Compare the entire persisted packet in its JSON representation (arrays, not tuples).
+    packet = json.loads(json.dumps(packet))
     project = "raw:125 Kirk Ave."
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
         operation = "kirk-summary:" + uuid.uuid4().hex
         user = UserContext(user_id="test", role="super_admin")
+
+        async def read_contract_originals(cur):
+            await cur.execute("select to_jsonb(c) as value from cloud_contract_ledger c "
+                "where org_id='local' and id=%s", (contract.contract_id,))
+            ledger = await cur.fetchone()
+            await cur.execute("select to_jsonb(l) as value from cloud_contract_ledger_lines l "
+                "where org_id='local' and contract_id=%s order by id", (contract.contract_id,))
+            return ledger, await cur.fetchall()
+
         try:
             async with repository._pool.connection() as connection:
                 async with connection.cursor() as cur:
@@ -291,6 +302,7 @@ def test_kirk_summary_items_reach_raw_project_financial_publication(postgres_dsn
                     await cur.execute("insert into cloud_contract_ledger_lines(org_id,id,contract_id,project_id,"
                         "scope_cost_code,split_amount) values('local','kirk-line',%s,%s,'32-00-0000',264150)",
                         (contract.contract_id, project))
+                    original_contract_rows = await read_contract_originals(cur)
             for kind in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution",
                          "recalculate_contract_rollups", "recalculate_supplier_rollups", "recalculate_project_rollups"):
                 source_job = kind in {"fingerprint_source_rows", "rebuild_split_rows"}
@@ -342,6 +354,7 @@ def test_kirk_summary_items_reach_raw_project_financial_publication(postgres_dsn
                     assert stored["contract_amount"] == 264150
                     raw = stored["raw_json"]
                     assert (json.loads(raw) if isinstance(raw, str) else raw) == {"_source_contract": packet}
+                    assert await read_contract_originals(cur) == original_contract_rows
         finally:
             await repository._pool.close()
 
