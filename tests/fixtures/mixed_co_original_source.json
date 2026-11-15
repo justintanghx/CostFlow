@@ -1,5 +1,5 @@
 {
-  "provenance": "Captured two Speed originals and eligible physical contracts at candidate 4e73e555. Original form fields and monetary/source identities retained; unrelated source columns and contract attachment metadata omitted.",
+  "provenance": "Captured two Speed originals and eligible physical contracts at candidate 4e73e555. Original form allocation fields and monetary/source identities retained. Unused form timestamps, unrelated source columns, contract display fields and all attachment metadata omitted.",
   "cases": [
     {
       "project_id": "S0148",
@@ -32,14 +32,12 @@
                     "type": "text"
                   }
                 ],
-                "Completed at": 1791370191277,
                 "Project Name": [
                   {
                     "text": "1151 Hazel Ave",
                     "type": "text"
                   }
                 ],
-                "Submitted at": 1787593201806,
                 "Payment Details": [
                   {
                     "text": "Payment Details1|Payment Details2",
@@ -86,11 +84,7 @@
       },
       "contract": {
         "contract_id": "053417ac-4c94-5fcc-bb06-68e348c2b62c",
-        "contract_name": "Drywall",
-        "vendor_name": "Lam's Drywall",
         "contract_amount": 28000.0,
-        "signed_date": "2026-06-16T07:00:00+00:00",
-        "contracting_method": "Subcontractor",
         "award_status": "中标",
         "vendor_id": "VEN-0122",
         "contract_project_id": "S0148",
@@ -172,14 +166,12 @@
                     "type": "text"
                   }
                 ],
-                "Completed at": 1791795405695,
                 "Project Name": [
                   {
                     "text": "1374 Hampton Dr",
                     "type": "text"
                   }
                 ],
-                "Submitted at": 1787594102392,
                 "Payment Details": [
                   {
                     "text": "Payment Details1|Payment Details2",
@@ -226,11 +218,7 @@
       },
       "contract": {
         "contract_id": "747e06dc-3d2b-5f17-b22b-abc46860f2e3",
-        "contract_name": "Drywall",
-        "vendor_name": "Lam's Drywall",
         "contract_amount": 23000.0,
-        "signed_date": "2026-04-27T07:00:00+00:00",
-        "contracting_method": "Subcontractor",
         "award_status": "中标",
         "vendor_id": "VEN-0122",
         "contract_project_id": "S0239",
