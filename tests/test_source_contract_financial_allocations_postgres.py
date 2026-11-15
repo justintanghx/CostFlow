@@ -97,9 +97,13 @@ def test_mixed_co_original_components_persist_scope_and_contract(postgres_dsn, i
                     await cur.execute("select amount,raw_json from source_transactions where record_key=%s", (source["record_key"],))
                     stored = await cur.fetchone()
                     assert Decimal(stored["amount"]) == Decimal(source["amount"])
-                    assert json.loads(stored["raw_json"]) == source["raw_json"]
+                    stored_source_raw = stored["raw_json"]
+                    assert (json.loads(stored_source_raw) if isinstance(stored_source_raw, str)
+                            else stored_source_raw) == source["raw_json"]
                     await cur.execute("select raw_json from cloud_contract_ledger where id=%s", (contract["contract_id"],))
-                    assert json.loads((await cur.fetchone())["raw_json"]) == contract["contract_raw_json"]
+                    stored_contract_raw = (await cur.fetchone())["raw_json"]
+                    assert (json.loads(stored_contract_raw) if isinstance(stored_contract_raw, str)
+                            else stored_contract_raw) == contract["contract_raw_json"]
         finally:
             await repository._pool.close()
 
