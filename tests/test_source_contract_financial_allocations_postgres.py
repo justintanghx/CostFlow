@@ -34,6 +34,79 @@ from tests.test_source_contract_multi_project_entries import rows as multi_proje
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
+@pytest.mark.parametrize("index", [0, 1])
+def test_mixed_co_original_components_persist_scope_and_contract(postgres_dsn, index):
+    from business_api.flow_leaf_projection import _insert_leaf_rows
+    from tests.test_source_contract_split_terminal import mixed_co_case, replay_mixed_co_case
+
+    case = mixed_co_case(index)
+    original = deepcopy(case)
+    parsed, _, rows = replay_mixed_co_case(case)
+    source, contract = case["source"], case["contract"]
+    project = case["project_id"]
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                        "values('local',%s,%s)", (project, case["project_name"]))
+                    await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) "
+                        "values('local','VEN-0122','Lams Drywall')")
+                    for code, level in (("09-29-0000", 2), ("09-29-0030", 3)):
+                        await cur.execute("insert into cloud_cost_code_dict(org_id,code,level) "
+                            "values('local',%s,%s)", (code, level))
+                    await cur.execute("insert into source_transactions(source_key,record_key,source_record_id,"
+                        "request_no,amount,status,flow_type,payee,raw_json) values(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        tuple(source[k] for k in ("source_key", "record_key", "source_record_id", "request_no",
+                            "amount", "status", "flow_type", "payee")) + (json.dumps(source["raw_json"]),))
+                    await cur.execute("insert into cloud_contract_ledger(org_id,id,project_id,contract_name,"
+                        "vendor_id,contract_amount,award_status,raw_json) values('local',%s,%s,'Drywall','VEN-0122',%s,%s,%s)",
+                        (contract["contract_id"], project, contract["contract_amount"], contract["award_status"],
+                         json.dumps(contract["contract_raw_json"])))
+                    await cur.execute("insert into cloud_contract_ledger_lines(org_id,id,contract_id,project_id,"
+                        "scope_cost_code,split_amount,raw_json) values('local',%s,%s,%s,%s,%s,'{}')",
+                        tuple(contract[k] for k in ("line_id", "contract_id", "line_project_id", "scope_cost_code", "split_amount")))
+                    # Use the production JSON writer, not a hand-created allocation row.
+                    await _insert_leaf_rows(cur, rows)
+                    await cur.execute("insert into business_vendor_resolution_rows(org_id,source_key,record_key,"
+                        "record_id,recognized_vendor_id,recognized_vendor_name,recognized_vendor_state,"
+                        "flow_output_revision,output_revision) values('local',%s,%s,%s,'VEN-0122','Lams Drywall','confirmed',1,1)",
+                        (source["source_key"], source["record_key"], int(source["source_record_id"])))
+                    for revision in (1, 2):
+                        await _rebuild_contract_attributions(cur, project_ids=(project,), output_revision=revision)
+                        await cur.execute("select f.recognized_cost_code,f.split_amount,f.contract_allocation,"
+                            "a.contract_ids_json,a.allocations_json from business_flow_projection_leaf_rows f "
+                            "join business_contract_attribution_rows a using(org_id,row_id) "
+                            "where f.is_leaf and f.record_key=%s order by f.sort_order", (source["record_key"],))
+                        base, change = await cur.fetchall()
+                        assert base["recognized_cost_code"] == "09-29-0000"
+                        assert base["contract_allocation"]["code"] == base["recognized_cost_code"]
+                        assert base["contract_allocation"]["contract_id"] == contract["contract_id"]
+                        assert json.loads(base["contract_ids_json"]) == [contract["contract_id"]]
+                        assert json.loads(base["allocations_json"])[0]["amount_minor"] == case["base_minor"]
+                        assert change["recognized_cost_code"] == "09-29-0030"
+                        assert not json.loads(change["contract_ids_json"])
+                        assert json.loads(change["allocations_json"])[0]["basis"] == "source_contract_change_order_conflict"
+                        assert (base["split_amount"] + change["split_amount"]) * 100 == parsed.total_minor
+                        _, result = await facts(cur, project)
+                        assert result.paid == Decimal(source["amount"])
+                        assert result.incurred == Decimal(str(contract["contract_amount"])) + Decimal(case["co_minor"]) / 100
+                    await cur.execute("select amount,raw_json from source_transactions where record_key=%s", (source["record_key"],))
+                    stored = await cur.fetchone()
+                    assert Decimal(stored["amount"]) == Decimal(source["amount"])
+                    assert json.loads(stored["raw_json"]) == source["raw_json"]
+                    await cur.execute("select raw_json from cloud_contract_ledger where id=%s", (contract["contract_id"],))
+                    assert json.loads((await cur.fetchone())["raw_json"]) == contract["contract_raw_json"]
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+    assert case == original
+
+
 async def seed(cur, contracts, *, project, code, vendor, amount, original_source=False):
     projects = sorted({row["line_project_id"] for row in contracts})
     for project_id in projects:

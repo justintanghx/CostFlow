@@ -34,20 +34,23 @@ explicit assumed-average basis. Contract balances do not cap a payment. Unknown
 supplier identity prevents automatic contract deduction but retains independent
 expense. Persisted final shares are consumed once rather than averaged again.
 
-An original invoice's explicit change-order wording cannot be covered by a
-candidate lacking the source contract's true change-order flag. An observed
-`Contract Amount` that conflicts with a selected whole contract also requires
-review; a matching amount never selects between contracts. Missing or
-unparseable totals remain unknown. These contradictions retain the entire flow
-amount as uncontracted with a visible diagnostic, including through manual
-project/code/amount overlays. Existing manual contract choices and explicit
-clears keep their separate authority. One cent between positive declared and recorded whole-contract totals is allowed
-only after filtering leaves one source agreement and original work explicitly
-names its scope. This does not infer component coverage, select among contracts,
-or relax change-order or manual-field protections. Larger differences still
-require review. Previously published allocations require
-the supported scoped reprojection path; changing code does not repair stored
-results or establish new financial totals by itself.
+Ordinary stage payments and cumulative overpayments retain the established
+project/supplier/code/source allocation rules. An invoice's declared base
+contract total does not require an extra coverage proof or clear attribution.
+A separately priced change remains independent unless a candidate agreement
+already represents that amount. This review stays local to the change item.
+When two original monetary items share one complete base/CO invoice description,
+the source adapter annotates their distinct source identities and amounts only
+if the invoice total closes, exactly one item is the declared CO, and both share
+the same project and supplier. Each item's code remains a separate allocation
+hint, including blank or different codes. That relation lets the base item retain its
+normal attribution without inheriting its sibling's CO review. A lone leaf,
+ambiguous equal amounts or incomplete relation cannot supply this exception.
+Original text and amounts are unchanged; persisted matching revalidates the
+item-bound relation, while manual project/code/amount and contract choices retain
+their separate authority. Existing leaves without this relation require the
+supported original-source reprojection path. Code changes alone do not repair
+stored results or establish new financial publications.
 
 The shared original-form evidence path remains part of this closure. Payment
 approval Vendor Name takes precedence; only a missing direct name allows unique

@@ -110,6 +110,8 @@ class FlowDetail:
     work_description: str = ""
     # A reference actually read from this source item, not inferred from money.
     source_contract_reference: tuple[str, str] | None = None
+    # Complete original monetary siblings sharing one invoice, not current leaves.
+    invoice_components: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -154,24 +156,62 @@ SOURCE_CONTRACT_REVIEW_BASES = frozenset({
 })
 
 
-def _source_contract_conflict(work: str, contracts: tuple[SourceContract, ...]) -> str:
+def _declared_work_amounts(work: str, label: str, *, strict: bool = True) -> tuple[int, ...]:
+    amounts = re.findall(
+        rf"^[ \t]*(?:{label})[ \t]+amount[ \t]*:[ \t]*"
+        r"(?:USD[ \t]*)?\$?[ \t]*(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)[ \t]*$",
+        work, re.IGNORECASE | re.MULTILINE,
+    )
+    parsed = []
+    for amount in amounts:
+        try:
+            parsed.append(money_minor(amount.replace(",", "")))
+        except ValueError:
+            if strict:
+                return ()
+    return tuple(parsed)
+
+
+_CHANGE_AMOUNT_LABEL = r"CO[ \t]+contract|change[ \t-]+order(?:[ \t]+contract)?"
+
+
+def base_invoice_component(source_item_id: str, work: str, components) -> bool:
+    """Bind a base item to a complete original base/CO invoice relation.
+
+    Only two distinct original monetary items with the same scope and description
+    may supply this relation. A lone leaf amount or a base total is insufficient.
+    Equal component amounts, conflicting declarations and incomplete sums never
+    identify which source item is the separately priced change.
+    """
+    if (not isinstance(components, (tuple, list)) or len(components) != 2
+            or any(not isinstance(item, (tuple, list)) or len(item) != 2
+                   or not isinstance(item[0], str) or not item[0]
+                   or type(item[1]) is not int or item[1] <= 0 for item in components)):
+        return False
+    items = dict(components)
+    if len(items) != 2 or source_item_id not in items:
+        return False
+    change = _declared_work_amounts(work, _CHANGE_AMOUNT_LABEL)
+    invoice = _declared_work_amounts(work, "invoice")
+    base = _declared_work_amounts(work, "contract")
+    return (len(change) == len(invoice) == len(base) == 1
+            and change[0] > 0 and base[0] > 0
+            and sum(items.values()) == invoice[0]
+            and list(items.values()).count(change[0]) == 1
+            and items[source_item_id] != change[0])
+
+
+def _source_contract_conflict(work: str, contracts: tuple[SourceContract, ...], *,
+                              source_item_id: str = "", invoice_components=()) -> str:
     """Review only a separately priced change, never ordinary progress payments.
 
     A generic change-order mention or invoice's declared base total is not a
     prerequisite for attribution. A separately priced CO remains local to its
     own source item unless an eligible agreement already represents that amount.
     """
-    amounts = re.findall(
-        r"^[ \t]*(?:CO[ \t]+contract|change[ \t-]+order(?:[ \t]+contract)?)[ \t]+amount[ \t]*:[ \t]*"
-        r"(?:USD[ \t]*)?\$?[ \t]*(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)[ \t]*$",
-        work, re.IGNORECASE | re.MULTILINE,
-    )
-    declared = set()
-    for amount in amounts:
-        try:
-            declared.add(money_minor(amount.replace(",", "")))
-        except ValueError:
-            pass
+    if base_invoice_component(source_item_id, work, invoice_components):
+        return ""
+    declared = set(_declared_work_amounts(work, _CHANGE_AMOUNT_LABEL, strict=False))
     if declared and not all(any(contract.total_minor == amount for contract in contracts)
                             for amount in declared):
         return "source_contract_change_order_conflict"
@@ -252,7 +292,8 @@ def allocate_source_detail(
             candidates, basis = selected, "original_work_description"
 
     conflict = _source_contract_conflict(detail.work_description, tuple(
-        {contract.contract_id: contract for contract, _line in candidates}.values()))
+        {contract.contract_id: contract for contract, _line in candidates}.values()),
+        source_item_id=detail.source_item_id, invoice_components=detail.invoice_components)
     if conflict:
         return (FlowAllocation(detail.source_item_id, detail.project_id, detail.code,
                                detail.amount_minor, basis=conflict),)

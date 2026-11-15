@@ -465,7 +465,9 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
                             or not isinstance(evidence.get("description"), str)):
                         reason = "source_contract_source_item_review"
                     else:
-                        reason = _source_contract_conflict(evidence["description"], (assessment.contract,))
+                        reason = _source_contract_conflict(evidence["description"], (assessment.contract,),
+                            source_item_id=allocation.source_item_id,
+                            invoice_components=evidence.get("invoice_components", ()))
                 # Whole-record text may describe sibling items. It cannot veto
                 # a persisted allocation with valid project/supplier/line scope.
             if reason:

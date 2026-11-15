@@ -2397,7 +2397,9 @@ def automatic_leaf_allocation(leaf, assessments):
     # that the normal matcher would retain independently. Valid persisted
     # sibling allocations returned above are not vetoed by aggregate text.
     rows = allocate_source_detail(FlowDetail(source_item_id, leaf.project_id,
-        leaf.vendor_id, money_minor(leaf.amount), leaf.code, description), assessments)
+        leaf.vendor_id, money_minor(leaf.amount), leaf.code, description,
+        invoice_components=work.get("invoice_components", ()) if isinstance(work, dict)
+            and work.get("source_item_id") == source_item_id else ()), assessments)
     if len(rows) != 1 or not rows[0].contract_id or rows[0].project_id != leaf.project_id:
         return None
     allocation = {**metadata, **asdict(rows[0]), "supplier_key": leaf.vendor_id}

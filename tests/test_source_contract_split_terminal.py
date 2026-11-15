@@ -15,6 +15,162 @@ from costflow.split_engine import SplitEngine
 from tests.test_contract_source_allocation import SCOPE_CONFLICT_CASES
 
 
+def mixed_co_case(index):
+    import json
+    from pathlib import Path
+
+    return json.loads((Path(__file__).parent / "fixtures/mixed_co_original_source.json").read_text(
+        encoding="utf8"))["cases"][index]
+
+
+def replay_mixed_co_case(case):
+    from business_api.flow_leaf_projection import _automatic_projection_rows
+    from costflow.cost_code import CostCodeEntry
+    from costflow.integrations.source_flow_evidence import source_form_flow_result
+    from costflow.project_map import ProjectResolver, Vendor, VendorIndex, VendorResolver
+    from costflow.services.contract_source_records import assess_source_contract_packet
+
+    source, contract = case["source"], case["contract"]
+    projects = ProjectIndex([Project(case["project_id"], case["project_name"])])
+    codes = CostCodeIndex([CostCodeEntry("09-29-0030", "Sheetrock"), CostCodeEntry("09-29-0000", "Drywall")])
+    parsed = source_form_flow_result(source, project_resolver=ProjectResolver(projects),
+        vendor_resolver=VendorResolver(VendorIndex([Vendor("VEN-0122", "Lams Drywall")])), code_index=codes)
+    assert parsed.ready, parsed.reasons
+    assessment = assess_source_contract_packet(contract["contract_raw_json"]["_source_contract"],
+        contract_id=contract["contract_id"], dictionary=codes.by_code)
+    assert assessment.eligible, assessment.reasons
+    engine = SplitEngine(projects, codes)
+    ci = ContractIndex([])
+    ci.source_eligibilities = (assessment,)
+    engine.set_contract_index(ci)
+    record = Record(int(source["source_record_id"]), 1, {"amount": source["amount"]}, {"amount": source["amount"]})
+    record.derived["source_flow_result"] = parsed
+    rows = _automatic_projection_rows(source, engine.auto_split(record), output_revision=1, project_identities={})
+    return parsed, assessment, rows
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("code_scope", ["captured", "unknown", "different_codes"])
+def test_mixed_co_original_components_keep_base_and_change_separate(index, code_scope):
+    import json
+    from copy import deepcopy
+    from dataclasses import asdict
+
+    from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
+
+    case = mixed_co_case(index)
+    if code_scope != "captured":
+        code = "99-99-9999|99-99-9999" if code_scope == "unknown" else "09-29-0000|09-29-0030"
+        case["source"]["raw_json"]["_original_form"]["record"]["fields"]["Payment Details-Hard Cost Cost Code"][0]["text"] = code
+    saved = deepcopy(case)
+    parsed, assessment, rows = replay_mixed_co_case(case)
+    leaves = [row for row in rows if row.is_leaf]
+    assert len(leaves) == 2
+    base, change = sorted(leaves, key=lambda row: row.sort_order)
+    assert base.split_amount * 100 == case["base_minor"]
+    assert base.recognized_cost_code == "09-29-0000"
+    assert base.contract_allocation["contract_id"] == case["contract"]["contract_id"]
+    assert not base.warning_flags
+    assert change.split_amount * 100 == case["co_minor"]
+    assert change.recognized_cost_code == ("" if code_scope == "unknown" else "09-29-0030")
+    assert change.contract_allocation["basis"] == "source_contract_change_order_conflict"
+    assert not change.contract_allocation["contract_id"]
+    assert sum(int(row.split_amount * 100) for row in leaves) == parsed.total_minor
+    contract = LedgerContract(assessment.contract.contract_id,
+        source_packet=case["contract"]["contract_raw_json"]["_source_contract"], **_physical(assessment.contract))
+    for row in leaves:
+        # JSON round-trip is the persisted metadata shape, including tuple/list conversion.
+        metadata = json.loads(json.dumps(asdict(row)))["contract_allocation"]
+        leaf = LeafKey(row.row_id, row.recognized_cost_code, amount=row.split_amount,
+            project_id=case["project_id"], vendor_id="VEN-0122", contract_allocation=metadata)
+        matched = match_contracts([leaf], [contract], cost_code_dictionary={"09-29-0000", "09-29-0030"})
+        assert matched.allocations_by_row[row.row_id][0].contract_id == metadata["contract_id"]
+        assert metadata["source_work"]["description"] == parsed.details[row.sort_order - 1].work_description
+    assert case == saved
+
+
+@pytest.mark.parametrize("damage", ["single_item", "invoice_mismatch", "duplicate_co", "invalid_co", "equal_amounts", "different_scope"])
+def test_mixed_co_relation_is_not_guessed_from_leaf_amount(damage):
+    from costflow.services.contract_source_allocation import allocate_source_detail
+
+    case = mixed_co_case(0)
+    source = case["source"]
+    fields = source["raw_json"]["_original_form"]["record"]["fields"]
+    reason = fields["Payment Details-Reason for payment"][0]["text"]
+    if damage == "single_item":
+        fields["Payment Details"][0]["text"] = "Payment Details1"
+        fields["Payment Details-Amount"][0]["text"] = "19350"
+        fields["Payment Details-Reason for payment"][0]["text"] = reason.split("|")[0]
+    elif damage == "invoice_mismatch":
+        fields["Payment Details-Reason for payment"][0]["text"] = reason.replace("19,350.00", "19,351.00")
+    elif damage in {"duplicate_co", "invalid_co"}:
+        other = "851.00" if damage == "duplicate_co" else "1" * 80
+        fields["Payment Details-Reason for payment"][0]["text"] = reason.replace(
+            "Change Order Amount: $850.00", f"Change Order Amount: $850.00\nChange Order Amount: ${other}")
+    elif damage == "equal_amounts":
+        source["amount"] = "1700"
+        fields["Confirm Total Amount"] = 1700
+        fields["Payment Details-Amount"][0]["text"] = "850|850"
+        fields["Payment Details-Reason for payment"][0]["text"] = reason.replace("19,350.00", "1,700.00")
+    else:
+        fields["Project Name"][0]["text"] = "1151 Hazel Ave|Other Original Project"
+    parsed, assessment, _ = replay_mixed_co_case(case)
+    assert not any(item.invoice_components for item in parsed.details)
+    assert all(not allocate_source_detail(item, (assessment,))[0].contract_id for item in parsed.details)
+
+
+@pytest.mark.parametrize("field,value", [("recognized_project_id", "other-project"),
+    ("recognized_cost_code", "09-29-0030"), ("split_amount", 123.45)])
+def test_mixed_co_reprojection_preserves_manual_three_fields(monkeypatch, field, value):
+    from copy import deepcopy
+    from dataclasses import replace
+
+    from business_api.flow_leaf_projection import _merge_manual_projection_rows
+
+    monkeypatch.setenv("BUSINESS_API_MANUAL_SOURCE_AMOUNTS_ENABLED", "1")
+    _, _, rows = replay_mixed_co_case(mixed_co_case(0))
+    base = next(row for row in rows if row.is_leaf and row.sort_order == 1)
+    updates = {field: value, "is_user_modified": True, "historical_contract_reset": True}
+    if field == "recognized_project_id":
+        updates["recognized_project_state"] = "user"
+    elif field == "recognized_cost_code":
+        updates["recognized_cost_code_state"] = "user"
+    else:
+        updates["amount_origin"] = "manual"
+    manual = [replace(row, **updates) if row.row_id == base.row_id else row for row in rows]
+    saved = deepcopy(manual)
+    output = _merge_manual_projection_rows(rows, manual, source_bound=True)
+    actual = next(row for row in output if row.row_id == base.row_id)
+    assert getattr(actual, field) == value
+    assert not actual.contract_allocation  # Do not retain attribution to the replaced scope.
+    assert [row for row in output if row.row_id != base.row_id] == [
+        row for row in rows if row.row_id != base.row_id]
+    assert manual == saved
+
+
+def test_mixed_co_persisted_relation_is_identity_bound_and_used_by_normal_sync():
+    from copy import deepcopy
+
+    from business_api.flow_leaf_projection import automatic_leaf_allocation
+    from costflow.services.contract_matching import LeafKey
+    from costflow.services.contract_source_allocation import _source_contract_conflict
+
+    parsed, assessment, rows = replay_mixed_co_case(mixed_co_case(0))
+    base = next(row for row in rows if row.is_leaf and row.sort_order == 1)
+    metadata = deepcopy(base.contract_allocation)
+    metadata.update(contract_id="", code="09-29-0030", contract_line_ids=[])
+    leaf = LeafKey(base.row_id, "09-29-0030", amount=base.split_amount,
+        project_id=base.recognized_project_id, vendor_id="VEN-0122", contract_allocation=metadata)
+    assert automatic_leaf_allocation(leaf, (assessment,))["code"] == "09-29-0000"
+    work = metadata["source_work"]
+    components = work.pop("invoice_components")
+    assert automatic_leaf_allocation(leaf, (assessment,)) is None
+    for identity, relation in ((parsed.details[1].source_item_id, components), ("other", components),
+                               (parsed.details[0].source_item_id, [components[0], components[0]])):
+        assert _source_contract_conflict(work["description"], (assessment.contract,),
+            source_item_id=identity, invoice_components=relation) == "source_contract_change_order_conflict"
+
+
 @pytest.mark.parametrize("amount,total,scope,work,reason", SCOPE_CONFLICT_CASES)
 def test_original_speed_form_allocation_reaches_split_and_manual_overlay(amount, total, scope, work, reason):
     from copy import deepcopy

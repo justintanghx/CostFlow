@@ -6,7 +6,7 @@ supply structured rows only after decoding a verified upstream detail schema.
 
 import re
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
 
@@ -18,7 +18,11 @@ from costflow.project_map import (
     project_label_positions,
 )
 from costflow.services.budget_recognition import recognize_split_cost_code
-from costflow.services.contract_source_allocation import FlowDetail, money_minor
+from costflow.services.contract_source_allocation import (
+    FlowDetail,
+    base_invoice_component,
+    money_minor,
+)
 from costflow.services.cost_code_utils import (
     dictionary_cost_code,
     source_cost_code_items,
@@ -295,6 +299,21 @@ def adapt_source_transaction(
         )
     if total is not None and sum(item.amount_minor for item in details) != total:
         reasons.append("detail_total_mismatch")
+    if not reasons:
+        # Establish the relation only while all original items are present.
+        # Generated leaves and manual amounts cannot supply missing siblings.
+        groups = {}
+        for item in details:
+            key = (item.project_id, item.supplier_key, item.work_description)
+            groups.setdefault(key, []).append(item)
+        relations = {}
+        for key, items in groups.items():
+            components = tuple((item.source_item_id, item.amount_minor) for item in items)
+            if all(key) and any(base_invoice_component(item.source_item_id, key[2], components)
+                                for item in items):
+                relations.update((item.source_item_id, components) for item in items)
+        details = [replace(item, invoice_components=relations.get(item.source_item_id, ()))
+                   for item in details]
     return SourceFlowResult(
         (channel, identity),
         total,

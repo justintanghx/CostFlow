@@ -1,0 +1,285 @@
+{
+  "provenance": "Captured two Speed originals and eligible physical contracts at candidate 4e73e555. Original form fields and monetary/source identities retained; unrelated source columns and contract attachment metadata omitted.",
+  "cases": [
+    {
+      "project_id": "S0148",
+      "project_name": "1151 Hazel Ave",
+      "base_minor": 1850000,
+      "co_minor": 85000,
+      "source": {
+        "source_key": "speed_lark",
+        "record_key": "speed_lark:request:202608240035",
+        "source_record_id": "6300318932025370731",
+        "request_no": "202608240035",
+        "amount": "19350",
+        "status": "Approved",
+        "flow_type": "Speed Lark",
+        "payee": "Lams Drywall",
+        "raw_json": {
+          "_original_form": {
+            "record": {
+              "fields": {
+                "Status": "Approved",
+                "Request No.": [
+                  {
+                    "text": "202608240035",
+                    "type": "text"
+                  }
+                ],
+                "Vendor Name": [
+                  {
+                    "text": "Lams Drywall",
+                    "type": "text"
+                  }
+                ],
+                "Completed at": 1791370191277,
+                "Project Name": [
+                  {
+                    "text": "1151 Hazel Ave",
+                    "type": "text"
+                  }
+                ],
+                "Submitted at": 1787593201806,
+                "Payment Details": [
+                  {
+                    "text": "Payment Details1|Payment Details2",
+                    "type": "text"
+                  }
+                ],
+                "Confirm Total Amount": 19350,
+                "Payment Details-Amount": [
+                  {
+                    "text": "18500.00|850.00",
+                    "type": "text"
+                  }
+                ],
+                "Payment Details-Cost Type": [
+                  {
+                    "text": "Subcontractor Costs|Subcontractor Costs",
+                    "type": "text"
+                  }
+                ],
+                "Payment Details-Reason for payment": [
+                  {
+                    "text": "Lams Drywall\nDrywall / Sheetrock Works\nContract Amount: $28,000.00\nChange Order Amount: $850.00\nInvoice Amount: $19,350.00\nInvoice Number: 002\nPercentage: 100%|Lams Drywall\nDrywall / Sheetrock Works\nContract Amount: $28,000.00\nChange Order Amount: $850.00\nInvoice Amount: $19,350.00\nInvoice Number: 002\nPercentage: 100%",
+                    "type": "text"
+                  }
+                ],
+                "Payment Details-Hard Cost Cost Code": [
+                  {
+                    "text": "09-29-0030 Finishes - Gypsum Board - Sheetrock Subcontractor|09-29-0030 Finishes - Gypsum Board - Sheetrock Subcontractor",
+                    "type": "text"
+                  }
+                ]
+              },
+              "record_id": "recvteKX13bFNt"
+            },
+            "schema": "costflow.original-form.v1",
+            "source_id": "speed_3",
+            "source_identity": [
+              "speed_lark",
+              "6300318932025370731"
+            ],
+            "unique_request_match": true
+          }
+        }
+      },
+      "contract": {
+        "contract_id": "053417ac-4c94-5fcc-bb06-68e348c2b62c",
+        "contract_name": "Drywall",
+        "vendor_name": "Lam's Drywall",
+        "contract_amount": 28000.0,
+        "signed_date": "2026-06-16T07:00:00+00:00",
+        "contracting_method": "Subcontractor",
+        "award_status": "中标",
+        "vendor_id": "VEN-0122",
+        "contract_project_id": "S0148",
+        "line_id": "117a5124-7f03-511c-b116-009c0436e889",
+        "line_project_id": "S0148",
+        "scope_cost_code": "09-29-0000",
+        "split_amount": 28000.0,
+        "contract_raw_json": {
+          "_source_contract": {
+            "schema": "costflow.source-contract.v1",
+            "source_identity": [
+              "z1wxnr4c1l",
+              "international",
+              "V58pbeYEaahd9HsGjKdu1ifgsCc",
+              "tblFzApsj6DGcpo0",
+              "recuP5JwbVGEzW"
+            ],
+            "source_contract": {
+              "awarded": true,
+              "change_order": false,
+              "codes": [
+                "09-29-0000"
+              ],
+              "contract_id": "053417ac-4c94-5fcc-bb06-68e348c2b62c",
+              "details": [
+                {
+                  "amount_minor": 2800000,
+                  "code": "09-29-0000",
+                  "description": "",
+                  "line_id": "117a5124-7f03-511c-b116-009c0436e889",
+                  "project_id": "S0148",
+                  "source_path": "source_single_project_single_code"
+                }
+              ],
+              "details_complete": true,
+              "projects": [
+                "S0148"
+              ],
+              "scope": "Drywall",
+              "signed_date": "2026-06-16T07:00:00+00:00",
+              "source_record_id": "recuP5JwbVGEzW",
+              "source_table": "z1wxnr4c1l|international|V58pbeYEaahd9HsGjKdu1ifgsCc|tblFzApsj6DGcpo0",
+              "supplier_key": "VEN-0122",
+              "total_minor": 2800000
+            },
+            "pending_reasons": []
+          }
+        }
+      }
+    },
+    {
+      "project_id": "S0239",
+      "project_name": "1374 Hampton Dr",
+      "base_minor": 2300000,
+      "co_minor": 60000,
+      "source": {
+        "source_key": "speed_lark",
+        "record_key": "speed_lark:request:202608240037",
+        "source_record_id": "5888972238533521935",
+        "request_no": "202608240037",
+        "amount": "23600",
+        "status": "Approved",
+        "flow_type": "Speed Lark",
+        "payee": "Lams Drywall",
+        "raw_json": {
+          "_original_form": {
+            "record": {
+              "fields": {
+                "Status": "Approved",
+                "Request No.": [
+                  {
+                    "text": "202608240037",
+                    "type": "text"
+                  }
+                ],
+                "Vendor Name": [
+                  {
+                    "text": "Lams Drywall",
+                    "type": "text"
+                  }
+                ],
+                "Completed at": 1791795405695,
+                "Project Name": [
+                  {
+                    "text": "1374 Hampton Dr",
+                    "type": "text"
+                  }
+                ],
+                "Submitted at": 1787594102392,
+                "Payment Details": [
+                  {
+                    "text": "Payment Details1|Payment Details2",
+                    "type": "text"
+                  }
+                ],
+                "Confirm Total Amount": 23600,
+                "Payment Details-Amount": [
+                  {
+                    "text": "23000.00|600.00",
+                    "type": "text"
+                  }
+                ],
+                "Payment Details-Cost Type": [
+                  {
+                    "text": "Subcontractor Costs|Subcontractor Costs",
+                    "type": "text"
+                  }
+                ],
+                "Payment Details-Reason for payment": [
+                  {
+                    "text": "Lams Drywall\nDrywall / Sheetrock Works\nContract Amount: $23,000.00\nChange Order Amount: $600.00\nInvoice Amount: $23,600.00\nInvoice Number: 001\nPercentage: 100%|Lams Drywall\nDrywall / Sheetrock Works\nContract Amount: $23,000.00\nChange Order Amount: $600.00\nInvoice Amount: $23,600.00\nInvoice Number: 001\nPercentage: 100%",
+                    "type": "text"
+                  }
+                ],
+                "Payment Details-Hard Cost Cost Code": [
+                  {
+                    "text": "09-29-0030 Finishes - Gypsum Board - Sheetrock Subcontractor|09-29-0030 Finishes - Gypsum Board - Sheetrock Subcontractor",
+                    "type": "text"
+                  }
+                ]
+              },
+              "record_id": "recvteOJtyimV6"
+            },
+            "schema": "costflow.original-form.v1",
+            "source_id": "speed_3",
+            "source_identity": [
+              "speed_lark",
+              "5888972238533521935"
+            ],
+            "unique_request_match": true
+          }
+        }
+      },
+      "contract": {
+        "contract_id": "747e06dc-3d2b-5f17-b22b-abc46860f2e3",
+        "contract_name": "Drywall",
+        "vendor_name": "Lam's Drywall",
+        "contract_amount": 23000.0,
+        "signed_date": "2026-04-27T07:00:00+00:00",
+        "contracting_method": "Subcontractor",
+        "award_status": "中标",
+        "vendor_id": "VEN-0122",
+        "contract_project_id": "S0239",
+        "line_id": "62c8d71a-7fb2-5002-b1a2-b958fa3c0910",
+        "line_project_id": "S0239",
+        "scope_cost_code": "09-29-0000",
+        "split_amount": 23000.0,
+        "contract_raw_json": {
+          "_source_contract": {
+            "schema": "costflow.source-contract.v1",
+            "source_identity": [
+              "z1wxnr4c1l",
+              "international",
+              "V58pbeYEaahd9HsGjKdu1ifgsCc",
+              "tblFzApsj6DGcpo0",
+              "recvi16DDnJjDV"
+            ],
+            "source_contract": {
+              "awarded": true,
+              "change_order": false,
+              "codes": [
+                "09-29-0000"
+              ],
+              "contract_id": "747e06dc-3d2b-5f17-b22b-abc46860f2e3",
+              "details": [
+                {
+                  "amount_minor": 2300000,
+                  "code": "09-29-0000",
+                  "description": "",
+                  "line_id": "62c8d71a-7fb2-5002-b1a2-b958fa3c0910",
+                  "project_id": "S0239",
+                  "source_path": "source_single_project_single_code"
+                }
+              ],
+              "details_complete": true,
+              "projects": [
+                "S0239"
+              ],
+              "scope": "Drywall",
+              "signed_date": "2026-04-27T07:00:00+00:00",
+              "source_record_id": "recvi16DDnJjDV",
+              "source_table": "z1wxnr4c1l|international|V58pbeYEaahd9HsGjKdu1ifgsCc|tblFzApsj6DGcpo0",
+              "supplier_key": "VEN-0122",
+              "total_minor": 2300000
+            },
+            "pending_reasons": []
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1373,6 +1373,8 @@ class SplitEngine:
                 "source_item_id": source_item.source_item_id,
                 "description": source_item.work_description,
             }
+            if source_item.invoice_components:
+                row.contract_allocation["source_work"]["invoice_components"] = source_item.invoice_components
             row.contract_allocation["amount_origin"] = (
                 "manual_source_amount" if manual_source_amount_applied else "original_source")
             if manual_source_amount_applied:
