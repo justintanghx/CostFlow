@@ -278,6 +278,9 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(
                     assert all(job["status"] == "succeeded" and job["attempts"] == 1
                                and job["output_revision"] > 0 for job in jobs)
                     receipt_jobs = {job["job_id"]: job for result in imported for job in result["queued_jobs"]}
+                    receipt_owners = {job["job_id"]: {key: result[key] for key in
+                                      ("audit_id", "operation_id", "diagnostics_id")}
+                                      for result in imported for job in result["queued_jobs"]}
                     output_tables = {"rebuild_split_rows": "business_flow_projection_outputs",
                                      "rebuild_vendor_resolution": "business_vendor_resolution_outputs",
                                      "recalculate_contract_rollups": "business_contract_rollup_outputs",
@@ -287,9 +290,23 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(
                         receipt_job = receipt_jobs[job["job_id"]]
                         for key in ("source_records", "source_schedule_import"):
                             assert job["request_scope"].get(key) == receipt_job["request_scope"].get(key)
-                        await cur.execute(f"select output_revision from {output_tables[receipt_job['job_type']]} "
-                                          "where job_id=%s", (job["job_id"],))
-                        assert (await cur.fetchone())["output_revision"] == job["output_revision"]
+                        binding = "output.output_revision=bound.output_revision"
+                        if receipt_job["job_type"] == "rebuild_split_rows":
+                            # FLOW manifests bind through the completed job's reserved
+                            # revision, not a job_id column (019/027 migrations).
+                            binding += " and output.source_key=bound.source_key and output.source_batch_id=bound.source_batch_id"
+                            for count in ("detail_rows", "rollup_rows", "leaf_rows"):
+                                binding += f" and output.{count}=(bound.output_detail->>'{count}')::integer"
+                        else:
+                            binding += " and output.job_id=bound.job_id and output.job_type=bound.job_type"
+                        await cur.execute("select bound.job_id,bound.job_type,bound.audit_id,bound.operation_id,"
+                                          "bound.diagnostics_id,output.output_revision "
+                                          f"from {output_tables[receipt_job['job_type']]} output "
+                                          f"join business_compute_jobs bound on {binding} where bound.job_id=%s",
+                                          (job["job_id"],))
+                        assert await cur.fetchall() == [{"job_id": job["job_id"], "job_type": receipt_job["job_type"],
+                                                        "output_revision": job["output_revision"],
+                                                        **receipt_owners[job["job_id"]]}]
                     await cur.execute(manual_query)
                     assert dict(await cur.fetchone()) == manual_before
                     from business_api.project_rollup_jobs import (
