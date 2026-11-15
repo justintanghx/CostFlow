@@ -2,6 +2,7 @@
 
 import asyncio
 import gzip
+import hashlib
 import json
 from copy import deepcopy
 
@@ -432,3 +433,106 @@ def test_candidate_only_rebuild_bounds_live_packets_not_total(monkeypatch, overs
     else:
         asyncio.run(outputs.rebuild_project_analysis(Cursor(), {}))
         assert events == [(action, project) for project in ("one", "two", "three") for action in ("prepare", "publish")]
+
+
+@pytest.mark.parametrize("canonical", [False, True])
+@pytest.mark.parametrize("financial_changed", [False, True])
+def test_full_preparation_shares_frozen_directory_without_changing_bound_facts(canonical, financial_changed):
+    facts, candidates, projects = _published_candidate_input(canonical=canonical)
+    directory = candidates["directory"]
+    directory["candidate_sources"]["project_info"] = {"options": [{"value": "project-1", "label": "Original"}]}
+    frozen_directory = encode_published_payload(directory)
+    prepared = {"facts": facts, "flow_identity": {"scope_key": "project-1", "authorized_project_ids": ["project-1"],
+        "flow_projection_revision": "9", "flow_count": 2}, "financial_changed": financial_changed,
+        "included_terminal_jobs": ["prior-terminal"]}
+    original = deepcopy(prepared)
+    expected = bind_project_facts(deepcopy(prepared), revision=10, directory=deepcopy(directory), include_size=True)
+    packet = compact_prepared_facts(prepared, directory=directory, directory_gzip=frozen_directory)
+    private = json.loads(gzip.decompress(packet))
+    assert "project_master_rows" not in private["facts"]["scope"]
+    assert "project_info" not in private["facts"]["presentation_context"]["candidate_sources"]
+    assert packet.directory_gzip is frozen_directory
+    assert prepared == original
+    projects[0]["project_name"] = "Changed after preparation"
+    directory["candidate_sources"]["project_info"]["options"][0]["label"] = "Changed"
+    actual = bind_project_facts(packet, revision=10, directory=directory, include_size=True)
+    assert actual == expected, "full facts, metadata, finances, canonical hash and transfer must remain identical"
+    from business_api.read_models import ReadModelUnavailable
+    with pytest.raises(ReadModelUnavailable, match="shared directory"):
+        bind_project_facts(bytes(packet), revision=10, directory=directory)
+    packet.directory_gzip = encode_published_payload(directory)
+    with pytest.raises(ReadModelUnavailable, match="shared directory"):
+        bind_project_facts(packet, revision=10)
+
+
+@pytest.mark.parametrize("capacity", ["all_projects", "shared_too_large", "packet_too_large"])
+def test_active_rebuild_retains_shared_directory_once_and_enforces_capacity(monkeypatch, capacity):
+    from types import SimpleNamespace
+
+    import business_api.dependency_scopes as dependencies
+    import business_api.ledger_comparison_refresh as ledger
+    import business_api.project_analysis_outputs as outputs
+    import business_api.project_facts_publication as publication
+    import business_api.project_rollup_jobs as rollups
+    import business_api.project_runtime_outputs as runtime
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    facts, _, _ = _published_candidate_input()
+    projects = [{"project_id": str(index), "project_name": hashlib.sha256(str(index).encode()).hexdigest()}
+                for index in range(300)]
+    directory = {"project_master_rows": projects, "candidate_sources": {}}
+    shared = preencode_project_json([projects])
+    directory_gzip = encode_published_payload(directory)
+    candidates = {"directory": directory, "directory_gzip": directory_gzip, "shared_subtrees": shared}
+    packet = {"facts": facts, "flow_identity": {"scope_key": "project-1", "authorized_project_ids": ["project-1"],
+        "flow_projection_revision": "9", "flow_count": 2}, "financial_changed": True}
+    full_size = len(compact_prepared_facts(deepcopy(packet), directory=directory)) + len(directory_gzip)
+    shared_size = (outputs._serialized_preparation_bytes(directory) + len(directory_gzip)
+                   + sum(len(part) for _, parts in shared.values() for part in parts))
+    limit = shared_size + full_size * 3
+    if capacity == "shared_too_large":
+        limit = shared_size - 1
+    elif capacity == "packet_too_large":
+        limit = shared_size + 1
+    events, published = [], []
+    class Cursor:
+        async def execute(self, *args):
+            pass
+        async def fetchall(self):
+            return []
+    async def fixed(value, *args, **kwargs):
+        return value
+    async def prepare(*args, project_id, **kwargs):
+        events.append(("prepare", project_id))
+        return deepcopy(packet)
+    async def publish(*args, project_id, prepared, **kwargs):
+        events.append(("publish", project_id))
+        assert prepared.directory_gzip is directory_gzip
+        assert bind_project_facts(prepared, revision=10) == bind_project_facts(deepcopy(packet), revision=10, directory=directory)
+        published.append(project_id)
+    async def reader(cur, callback):
+        return callback(None)
+    monkeypatch.setattr(dependencies, "lock_projection_scope", lambda *a: fixed(SimpleNamespace(scope=SimpleNamespace(global_write=True))))
+    monkeypatch.setattr(dependencies, "validate_projection_scope", lambda *a: fixed(None))
+    monkeypatch.setattr(dependencies, "candidate_directory_hash", lambda *a: fixed("directory"))
+    monkeypatch.setattr(ledger, "refresh_ledger_comparisons", lambda *a: fixed(set()))
+    monkeypatch.setattr(rollups, "prepare_project_rollup", lambda *a: fixed(SimpleNamespace(
+        replay=None, values_by_project={str(index): {} for index in range(10)}, financial_changed=True)))
+    monkeypatch.setattr(rollups, "publish_prepared_project_rollup", lambda *a: fixed(SimpleNamespace(output_revision=10)))
+    monkeypatch.setattr(runtime, "load_publication_terminal_jobs", lambda *a: fixed([]))
+    monkeypatch.setattr(publication, "prepare_publication_candidates", lambda *a, **k: fixed(candidates))
+    monkeypatch.setattr(publication, "prepare_project_facts", prepare)
+    monkeypatch.setattr(publication, "MAX_PREPARED_BYTES", limit)
+    monkeypatch.setattr(outputs, "_build_with_transaction_reader", reader)
+    monkeypatch.setattr(outputs, "publish_project_analysis", publish)
+    monkeypatch.setattr(PostgresReadModelProvider, "project_input_coverage", lambda *a, **k: {"complete": True})
+    monkeypatch.setattr(PostgresReadModelProvider, "publication_flow_identities", lambda *a, **k: {str(index): None for index in range(10)})
+    if capacity == "all_projects":
+        asyncio.run(outputs.rebuild_project_analysis(Cursor(), {}))
+        assert published == [str(index) for index in range(10)]
+        assert events[:10] == [("prepare", str(index)) for index in range(10)], "all inputs must still precede publication"
+    else:
+        from business_api.read_models import ReadModelUnavailable
+        with pytest.raises(ReadModelUnavailable, match="bounded prepared-data"):
+            asyncio.run(outputs.rebuild_project_analysis(Cursor(), {}))
+        assert published == []

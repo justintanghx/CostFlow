@@ -622,8 +622,15 @@ Publication JSON uses bounded C-encoded subtrees instead of a Python loop over
 millions of tiny tokens; transfer byte limits and exact decoded content remain.
 Shared read-only directory fragments are encoded once per protected publication
 transaction within an 8 MiB raw-byte budget, counted inside the existing
-128 MiB preparation budget. Binding can reuse unchanged JSON member fragments
-from that project's decoded preparation; the transient fragments share the
+128 MiB preparation budget.
+Full-project preparation retains one immutable compressed directory, with its
+hash bound into each project's private packet, instead of duplicating that
+directory in every prepared gzip. Its retained raw representation, compressed
+bytes and shared fragments remain included in the same capacity check. Binding
+restores the complete directory from the verified bytes; preparation order and
+the atomic publication transaction remain unchanged.
+Binding can reuse unchanged JSON member fragments from that project's decoded
+preparation; the transient fragments share the
 8 MiB cache budget and are released after binding. Each final project carries its own complete
 hash-bound facts and financial revision. PostgreSQL JSONB storage reuses those
 encoded publication bytes rather than serializing the fact tree again on the

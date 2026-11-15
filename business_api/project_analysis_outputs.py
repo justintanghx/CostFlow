@@ -234,17 +234,28 @@ async def rebuild_project_analysis(cur, job):
                         if len(candidate_scopes) > 1 else None)
     prepared = {}
     shared = (candidate_inputs or {}).get("shared_subtrees", {})
-    prepared_bytes = sum(len(part) for _value, parts in shared.values() for part in parts)
+    directory = (candidate_inputs or {}).get("directory")
+    directory_gzip = (candidate_inputs or {}).get("directory_gzip")
+    shared_bytes = sum(len(part) for _value, parts in shared.values() for part in parts)
+    if directory is not None:
+        shared_bytes += _serialized_preparation_bytes(directory) + len(directory_gzip)
+    prepared_bytes = shared_bytes
     retained_shared = {id(shared)}
+    retained_directories = {id(directory)}
+    if prepared_bytes > MAX_PREPARED_BYTES:
+        raise ReadModelUnavailable("project publication exceeds the bounded prepared-data capacity")
 
     async def retain(project_id, packet):
         nonlocal prepared_bytes
         compressed = await _build_with_transaction_reader(cur, lambda _fetchall: compact_prepared_facts(
-            packet, directory=(candidate_inputs or {}).get("directory"), shared_subtrees=shared))
+            packet, directory=directory, shared_subtrees=shared, directory_gzip=directory_gzip))
         prepared_bytes += len(compressed)
         if isinstance(compressed, PreparedCandidateFacts) and id(compressed.shared_subtrees) not in retained_shared:
             retained_shared.add(id(compressed.shared_subtrees))
             prepared_bytes += sum(len(part) for _value, parts in compressed.shared_subtrees.values() for part in parts)
+        if isinstance(compressed, PreparedCandidateFacts) and id(compressed.directory) not in retained_directories:
+            retained_directories.add(id(compressed.directory))
+            prepared_bytes += _serialized_preparation_bytes(compressed.directory)
         if prepared_bytes > MAX_PREPARED_BYTES:
             raise ReadModelUnavailable("project publication exceeds the bounded prepared-data capacity")
         prepared[project_id] = compressed
@@ -282,7 +293,7 @@ async def rebuild_project_analysis(cur, job):
     # All writes still use this same guarded transaction: any later failure
     # rolls back the financial head and every candidate published before it.
     prepared.clear()
-    prepared_bytes = sum(len(part) for _value, parts in shared.values() for part in parts)
+    prepared_bytes = shared_bytes
     for project_id in candidate_projects:
         await retain(project_id, await prepare_project_candidates(cur, org_id="local", project_id=project_id,
                                                                   candidate_inputs=candidate_inputs))
@@ -290,8 +301,9 @@ async def rebuild_project_analysis(cur, job):
                                        candidate_inputs_hash=candidate_inputs_hash, prepared=prepared.pop(project_id),
                                        ledger_comparison_input_hash=job.get("_ledger_comparison_input_hashes", {}).get(project_id),
                                        terminal_jobs=terminal_jobs, candidate_inputs=candidate_inputs)
-        prepared_bytes = sum(len(part) for _value, parts in shared.values() for part in parts)
+        prepared_bytes = shared_bytes
         retained_shared = {id(shared)}
+        retained_directories = {id(directory)}
     if guard.scope.global_write:
         await cur.execute("delete from business_project_analysis_heads head where org_id='local' and not exists("
                           f"select 1 from {project_directory_sql()} project where project.org_id=head.org_id "

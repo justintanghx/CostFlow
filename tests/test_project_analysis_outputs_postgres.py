@@ -4,6 +4,7 @@ import asyncio
 import gzip
 import json
 import uuid
+from copy import deepcopy
 
 import pytest
 
@@ -69,6 +70,82 @@ def test_bulk_publication_reads_shared_directories_once(postgres_dsn, monkeypatc
     _run_async(scenario())
     assert len(calls) == 1, "one publication must not repeat its shared contract directory read per project"
     assert len(identity_queries) == 1, "one publication must count its physical workflows in one query"
+
+
+@pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
+@pytest.mark.parametrize("failure", ["directory_bytes", "later_publication"])
+def test_full_shared_preparation_preserves_facts_and_rolls_back_every_output(postgres_dsn, monkeypatch, failure):
+    import business_api.project_analysis_outputs as outputs
+    import business_api.project_facts_publication as facts
+
+    tables = ("business_project_financial_seals", "business_project_financial_versions",
+        "business_project_financial_presentations", "business_project_financial_publications",
+        "business_project_financial_heads", "business_project_rollup_outputs", "business_project_analysis_heads",
+        "business_project_runtime_snapshots", "business_projection_revisions")
+    async def read_outputs(repository):
+        async with repository._pool.connection() as conn:
+            return {table: (await (await conn.execute(
+                f"select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)::text),'[]'::jsonb) as rows from {table} t"
+            )).fetchone())["rows"] for table in tables}
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                                   "values('local','shared-a','A'),('local','shared-b','B')")
+                async with conn.cursor() as cur:
+                    await outputs.rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
+            before = await read_outputs(repository)
+            compact, publish = facts.compact_prepared_facts, outputs.publish_project_analysis
+            prepared_projects, published_projects = [], []
+
+            def checked_compact(packet, **kwargs):
+                expected = facts.bind_project_facts(deepcopy(packet), revision=10,
+                    directory=deepcopy(kwargs["directory"]), include_size=True)
+                result = compact(packet, **kwargs)
+                assert facts.bind_project_facts(result, revision=10, include_size=True) == expected
+                assert result.directory_gzip is kwargs["directory_gzip"]
+                prepared_projects.append(packet["facts"]["project_id"])
+                if failure == "directory_bytes":
+                    result.directory_gzip = b"changed after preparation"
+                return result
+
+            async def checked_publish(*args, project_id, **kwargs):
+                if failure == "later_publication" and published_projects:
+                    raise RuntimeError("injected later full publication failure")
+                result = await publish(*args, project_id=project_id, **kwargs)
+                published_projects.append(project_id)
+                return result
+
+            with monkeypatch.context() as patch:
+                patch.setattr(facts, "compact_prepared_facts", checked_compact)
+                patch.setattr(outputs, "publish_project_analysis", checked_publish)
+                error = ReadModelUnavailable if failure == "directory_bytes" else RuntimeError
+                message = "shared directory" if failure == "directory_bytes" else "later full publication"
+                with pytest.raises(error, match=message):
+                    async with repository._pool.connection() as conn:
+                        async with conn.cursor() as cur:
+                            await outputs.rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
+            assert prepared_projects == ["project-1", "shared-a", "shared-b"]
+            assert len(published_projects) == (0 if failure == "directory_bytes" else 1)
+            assert await read_outputs(repository) == before, "financial versions, pointers and earlier facts must all roll back"
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    result = await outputs.rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
+                    await cur.execute("select project_id,payload_gzip,content_hash from business_project_runtime_snapshots "
+                                      "where revision=%s", (result.output_revision,))
+                    rows = await cur.fetchall()
+            assert {row["project_id"] for row in rows} == set(prepared_projects)
+            from costflow.services.project_facts import decode_project_facts
+            for row in rows:
+                packet, _, _ = decode_project_facts(gzip.decompress(row["payload_gzip"]), expected_hash=row["content_hash"],
+                    expected_org_id="local", expected_project_id=row["project_id"])
+                assert {project["project_id"] for project in packet["scope"]["project_master_rows"]} == set(prepared_projects)
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
 
 
 @pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
