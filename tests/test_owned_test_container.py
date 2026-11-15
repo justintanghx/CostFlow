@@ -44,8 +44,8 @@ class FakeDocker:
                 "network_mode": "bridge",  # Observed Linux Docker default, not copied from reservation.
                 "read_only": reserved["purpose"] == "policy",
                 "cap_drop": ["ALL"] if reserved["purpose"] == "policy" else None,
-                "memory": 512 * 1024**2 if reserved["purpose"] == "policy" else 0,
-                "nano_cpus": 1_000_000_000 if reserved["purpose"] == "policy" else 0,
+                "memory": int(command[command.index("--memory") + 1].removesuffix("m")) * 1024**2,
+                "nano_cpus": int(command[command.index("--cpus") + 1]) * 1_000_000_000,
                 "ports": {} if reserved["purpose"] == "policy" else {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": ""}]},
                 "mounts": [] if reserved["purpose"] == "policy" else [
                     {"Type": "bind", "Source": command[command.index("--mount") + 1].split("source=", 1)[1].split(",")[0],
@@ -96,7 +96,7 @@ def owned(tmp_path, docker, *, purpose="policy"):
 def creation_command(container):
     options = (["--read-only", "--network", "bridge", "--memory", "512m", "--cpus", "1", "--cap-drop", "ALL"]
                if container.record["purpose"] == "policy" else
-               ["--mount", "type=bind,source=synthetic,target=/restore/input.dump,readonly", "--publish", "127.0.0.1::5432"])
+               ["--memory", "768m", "--cpus", "1", "--mount", "type=bind,source=synthetic,target=/restore/input.dump,readonly", "--publish", "127.0.0.1::5432"])
     return ["docker", "create", "--name", container.record["name"], "-i", *options, IMAGE]
 
 
@@ -251,7 +251,11 @@ def test_recovery_adapter_preserves_options_and_persists_before_start(tmp_path):
     assert result.stdout.strip() == CID
     argv = next(call for call in docker.calls if call[1] == "create")
     assert argv[-len(options):] == options
-    assert "--memory" not in argv and "--cpus" not in argv
+    assert argv.count("--memory") == argv.count("--cpus") == 1
+    assert argv[argv.index("--memory") + 1] == "768m"
+    assert argv[argv.index("--cpus") + 1] == "1"
+    assert container.record["configuration"]["memory"] == 768 * 1024**2
+    assert container.record["configuration"]["nano_cpus"] == 1_000_000_000
     assert docker.actual["labels"]["costflow.restore.run_id"] == "run"
     container.cleanup()
 
@@ -411,7 +415,7 @@ def test_lost_start_response_keeps_registered_identity_for_cleanup(tmp_path, mon
     assert container.record["status"] == "removed"
 
 
-@pytest.mark.parametrize("change", ["seed-source", "seed-writable", "extra-bind", "extra-volume", "shared-volume", "public-port", "memory-cap"])
+@pytest.mark.parametrize("change", ["seed-source", "seed-writable", "extra-bind", "extra-volume", "shared-volume", "public-port", "memory-cap", "cpu-cap"])
 def test_recovery_configuration_mismatch_refuses_mutation(tmp_path, change):
     docker = FakeDocker()
     container = owned(tmp_path, docker, purpose="recovery")
@@ -428,8 +432,10 @@ def test_recovery_configuration_mismatch_refuses_mutation(tmp_path, change):
         docker.actual["mounts"][1]["Name"] = "existing-shared-data"
     elif change == "public-port":
         docker.actual["ports"]["5432/tcp"][0]["HostIp"] = "0.0.0.0"
+    elif change == "memory-cap":
+        docker.actual["memory"] = 0
     else:
-        docker.actual["memory"] = 512 * 1024**2
+        docker.actual["nano_cpus"] = 0
     with pytest.raises(ExceptionGroup):
         container.cleanup()
     assert not any(call[1] in ("start", "stop", "rm") for call in docker.calls)
@@ -544,3 +550,36 @@ def test_supervisor_unreadable_record_does_not_skip_other_records(tmp_path, monk
     with pytest.raises(ExceptionGroup):
         cleanup_recorded_containers(tmp_path, run_id="unit-run", source_commit="f" * 40, runner=docker)
     assert json.loads(second.path.read_text())["status"] == "absent"
+
+
+@pytest.mark.parametrize("option,value", [("--memory", "768m"), ("--cpus", "1")])
+@pytest.mark.parametrize("change", ["missing", "wrong", "duplicate", "equals"])
+def test_recovery_resource_options_fail_before_docker_create(tmp_path, option, value, change):
+    docker = FakeDocker()
+    container = owned(tmp_path, docker, purpose="recovery")
+    command = creation_command(container)
+    index = command.index(option)
+    if change == "missing":
+        del command[index:index + 2]
+    elif change == "wrong":
+        command[index + 1] = "0"
+    elif change == "duplicate":
+        command[index:index] = [option, value]
+    else:
+        command[index:index + 2] = [option + "=" + value]
+    with pytest.raises(ValueError, match="resource limits changed"):
+        container.recovery_runner(["docker", "run", "--detach", *command[2:]])
+    assert not docker.calls
+    assert container.record["status"] == "reserved"
+
+
+def test_recovery_direct_create_requires_both_fixed_limits(tmp_path):
+    docker = FakeDocker()
+    container = owned(tmp_path, docker, purpose="recovery")
+    command = creation_command(container)
+    for option in ("--memory", "--cpus"):
+        index = command.index(option)
+        del command[index:index + 2]
+    with pytest.raises(ValueError, match="resource limits changed"):
+        container.create(command)
+    assert not docker.calls

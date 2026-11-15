@@ -132,8 +132,8 @@ class OwnedTestContainer:
         policy = self.record["purpose"] == "policy"
         config = {"bind_source": None, "volume_targets": [], "read_only": policy,
                   "cap_drop": ["ALL"] if policy else [],
-                  "memory": 512 * 1024**2 if policy else 0,
-                  "nano_cpus": 1_000_000_000 if policy else 0}
+                  "memory": (512 if policy else 768) * 1024**2,
+                  "nano_cpus": 1_000_000_000}
         if policy:
             for option, value in (("--network", "bridge"), ("--memory", "512m"), ("--cpus", "1"), ("--cap-drop", "ALL")):
                 if command[command.index(option) + 1] != value:
@@ -141,6 +141,11 @@ class OwnedTestContainer:
             if "--read-only" not in command or "--mount" in command:
                 raise ValueError("policy requires read-only root and no user mounts")
         else:
+            for option, value in (("--memory", "768m"), ("--cpus", "1")):
+                occurrences = [i for i, token in enumerate(command) if token.split("=", 1)[0] == option]
+                if (len(occurrences) != 1 or command[occurrences[0]] != option
+                    or occurrences[0] + 1 >= len(command) or command[occurrences[0] + 1] != value):
+                    raise ValueError("recovery test container resource limits changed")
             mount = dict(part.split("=", 1) if "=" in part else (part, "")
                          for part in command[command.index("--mount") + 1].split(","))
             if mount.keys() != {"type", "source", "target", "readonly"} or mount["type"] != "bind" or mount["target"] != "/restore/input.dump":
@@ -276,10 +281,13 @@ class OwnedTestContainer:
         )
 
     def recovery_runner(self, command, **kwargs):
-        """Keep restore's env-file/options/identity contract; split run in tests only."""
+        """Preserve restore options; bound and split its run in tests only."""
         if command[:3] != ["docker", "run", "--detach"]:
             return self.runner(command, **kwargs)
-        cid = self.create(["docker", "create", *command[3:]])
+        options = command[3:]
+        if not any(token.split("=", 1)[0] in {"--memory", "--cpus"} for token in options):
+            options = ["--memory", "768m", "--cpus", "1", *options]
+        cid = self.create(["docker", "create", *options])
         self._save("starting")
         started = self._run(["docker", "start", cid])
         if started.returncode:
