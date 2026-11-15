@@ -123,6 +123,15 @@ _COMPUTE_JOB_DEPENDENCY_ORDER = (
 )
 
 
+def compute_job_dependency_rank(job_type: str) -> int:
+    """Order verified exact receipt jobs by the same dependencies as claims.
+
+    Unknown receipt types must fail closed, not acquire the SQL fallback rank.
+    This is ordering only; callers must retain identity and live authorization.
+    """
+    return _COMPUTE_JOB_DEPENDENCY_ORDER.index(job_type)
+
+
 def _compute_job_dependency_order_sql(column: str) -> str:
     return (
         f"case {column} "

@@ -30,8 +30,8 @@ def test_eager_multi_contract_publication_reaches_two_native_clients(
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "eager")
     inputs, leaf = allocation_inputs()
     allocation = {"allocations": leaf["contract_allocations_json"]} if manual_choice else {}
-    expected_paid = [30, 120] if manual_choice else [75, 75] if original_source else [0, 0]
-    expected_incurred = 220 if manual_choice else 200 if original_source else 350
+    expected_paid = [30, 120] if manual_choice else [75, 75]
+    expected_incurred = 220 if manual_choice else 200
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
@@ -56,6 +56,12 @@ def test_eager_multi_contract_publication_reaches_two_native_clients(
                     if manual_choice:
                         await cur.execute("insert into cloud_contract_row_overrides(org_id,row_id,contract_ids_json,raw_json) "
                                           "values('local','manual-leaf',%s,'{}')", (leaf["contract_ids_json"],))
+                    await cur.execute("select to_jsonb(source) as value from source_transactions source order by record_key")
+                    before_source = await cur.fetchall()
+                    await cur.execute("select to_jsonb(manual) as value from split_rows manual order by row_id")
+                    before_manual = await cur.fetchall()
+                    await cur.execute("select to_jsonb(choice) as value from cloud_contract_row_overrides choice order by row_id")
+                    before_choices = await cur.fetchall()
             operation = "eager-contract-shares:" + uuid.uuid4().hex
             for kind in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution",
                          "recalculate_supplier_rollups", "recalculate_contract_rollups", "recalculate_project_rollups"):
@@ -70,7 +76,9 @@ def test_eager_multi_contract_publication_reaches_two_native_clients(
 
             async with repository._pool.connection() as connection:
                 async with connection.cursor() as cur:
-                    await cur.execute("select row_id,split_amount,is_user_modified,warning_flags,contract_allocation "
+                    await cur.execute("select row_id,split_amount,is_user_modified,warning_flags,contract_allocation,"
+                                      "recognized_project_id,recognized_project_name,recognized_project_state,"
+                                      "recognized_cost_code,recognized_cost_code_state "
                                       "from business_flow_projection_leaf_rows where is_leaf order by row_id")
                     leaves = await cur.fetchall()
                     assert sum(row["split_amount"] for row in leaves) == 150
@@ -87,8 +95,33 @@ def test_eager_multi_contract_publication_reaches_two_native_clients(
                         assert len(leaves) == 1 and leaves[0]["row_id"] == "manual-leaf"
                         assert leaves[0]["is_user_modified"] and not leaves[0]["contract_allocation"]
                         assert "manual_source_item_mapping_required" in leaves[0]["warning_flags"]
-                        await cur.execute("select count(*) as count from business_contract_attribution_rows")
-                        assert (await cur.fetchone())["count"] == 0
+                        assert tuple(leaves[0][key] for key in (
+                            "recognized_project_id", "recognized_project_name", "recognized_project_state",
+                            "recognized_cost_code", "recognized_cost_code_state")) == (
+                                "project-1", "project-1", "user", CODE, "user")
+                        # Manual fields remain authoritative, but their current
+                        # project/supplier/code can still attribute the expense.
+                        await cur.execute("select row_id,project_id,contract_ids_json,allocations_json "
+                                          "from business_contract_attribution_rows order by row_id")
+                        attributions = await cur.fetchall()
+                        assert len(attributions) == 1
+                        attribution = attributions[0]
+                        assert (attribution["row_id"], attribution["project_id"]) == ("manual-leaf", "project-1")
+                        assert sorted(json.loads(attribution["contract_ids_json"])) == sorted(
+                            row["contract_id"] for row in inputs.contract_rows)
+                        allocations = json.loads(attribution["allocations_json"])
+                        expected_allocations = [{**item, "amount_minor": 7500,
+                            "basis": "equal_contract_then_code:exact_cost_code", "assumed_average": True}
+                            for item in leaf["contract_allocations_json"]]
+                        assert sorted(allocations, key=lambda item: item["contract_id"]) == sorted(
+                            expected_allocations, key=lambda item: item["contract_id"])
+                        assert sum(item["amount_minor"] for item in allocations) == 15000
+                    await cur.execute("select to_jsonb(source) as value from source_transactions source order by record_key")
+                    assert await cur.fetchall() == before_source
+                    await cur.execute("select to_jsonb(manual) as value from split_rows manual order by row_id")
+                    assert await cur.fetchall() == before_manual
+                    await cur.execute("select to_jsonb(choice) as value from cloud_contract_row_overrides choice order by row_id")
+                    assert await cur.fetchall() == before_choices
 
             def client():
                 provider = PostgresReadModelProvider(postgres_dsn)

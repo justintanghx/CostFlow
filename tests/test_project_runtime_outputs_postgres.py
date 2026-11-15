@@ -162,6 +162,7 @@ def test_large_published_project_is_shared_by_concurrent_readers(postgres_dsn, m
 def test_directory_change_reuses_many_project_facts_and_publishes_matching_client_hashes(postgres_dsn, monkeypatch):
     """A scoped edit must not re-encode every foreign fact body during preparation."""
     import gzip
+    import hashlib
     import json
 
     from psycopg import AsyncCursor
@@ -175,6 +176,7 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
 
     projects = ("project-1", *(f"directory-peer-{i}" for i in range(1, 9)))
     encoded_fact_bodies = []
+    compact_fact_bodies = []
     encoded_shared_directories = []
     prepared_shared_directories = []
     project_directory_reads = []
@@ -188,20 +190,31 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
             encoded_fact_bodies.append(1)
             facts = payload if "leaves" in payload else payload["facts"]
             shared = kwargs.get("shared_subtrees", {})
-            directory = facts["scope"]["project_master_rows"]
-            assert shared[id(directory)][0] is directory
-            for key, source in facts["presentation_context"]["candidate_sources"].items():
-                if not key.startswith("contract_ledger"):
-                    assert shared[id(source)][0] is source
-            if "leaves" in payload:
+            frozen_directory = encoded_shared_directories[-1]
+            directory = json.loads(gzip.decompress(frozen_directory))
+            if "facts" in payload:
+                compact_fact_bodies.append(1)
+                assert payload["_shared_directory_hash"] == hashlib.sha256(frozen_directory).hexdigest()
+                assert "project_master_rows" not in facts["scope"]
+                assert not set(directory["candidate_sources"]) & set(facts["presentation_context"]["candidate_sources"])
+            else:
+                # Full publication restores the frozen directory, including the
+                # private decoded path which deliberately has new object IDs.
+                assert facts["scope"]["project_master_rows"] == directory["project_master_rows"]
+                for key, source in directory["candidate_sources"].items():
+                    assert facts["presentation_context"]["candidate_sources"][key] == source
                 for key in ("authority", "leaves", "source_records", "payment_facts"):
                     assert shared[id(facts[key])][0] is facts[key], "every final project must reuse its unchanged JSON members"
         return encode(payload, **kwargs)
 
     def measured_directory(payload, **kwargs):
+        encoded = encode_directory(payload, **kwargs)
         if "project_master_rows" in payload:
-            encoded_shared_directories.append(1)
-        return encode_directory(payload, **kwargs)
+            shared = kwargs["shared_subtrees"]
+            for value in (payload["project_master_rows"], *payload["candidate_sources"].values()):
+                assert shared[id(value)][0] is value
+            encoded_shared_directories.append(encoded)
+        return encoded
 
     def measured_preencode(values, **kwargs):
         prepared_shared_directories.append(1)
@@ -262,6 +275,7 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
                           revision=1, payload={"field_key": "project_info_project_name", "new_value": "Changed project"})
             completed = await repository.run_queued_compute_jobs(max_jobs=4)
             assert completed.completed == 4, completed
+            assert compact_fact_bodies
             assert len(encoded_fact_bodies) <= len(projects) + 1
             assert len(encoded_shared_directories) == 1
             assert len(prepared_shared_directories) == 1

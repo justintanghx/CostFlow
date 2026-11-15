@@ -522,7 +522,13 @@ def test_cost_code_projection_publishes_revision_bound_postgres_contract_links(m
 
     def published_runner(sql, params):
         calls.append((sql, params))
-        assert "from cloud_contract_ledger" not in sql
+        from business_api.project_grouping import project_directory_sql
+
+        directory = project_directory_sql()
+        assert directory in sql
+        # The directory may expose original-name groups, but contract links
+        # must still come from the one revision-bound fact snapshot.
+        assert "cloud_contract_ledger" not in sql.replace(directory, "")
         assert "from business_project_analysis_heads" in sql
         return [{"project_id": "project-1", "schema_version": SCHEMA_VERSION, "payload": facts,
                  "pending": False, "terminal_blocked": terminal_blocked, "content_hash": digest}]

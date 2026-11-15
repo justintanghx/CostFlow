@@ -276,6 +276,168 @@ def test_job_receipt_accepts_bounded_repeated_types_but_rejects_unknown_jobs():
         SourceContractImportAdapter._job_ids({"queued_jobs": [{"job_id": "c" * 32, "job_type": "unknown"}]}, COMPUTE_JOBS)
 
 
+def _receipt_consumer_fixture(monkeypatch, types):
+    """Use the real receipt consumer with an offline durable-admission double."""
+    from contextlib import asynccontextmanager
+
+    from business_api import compute_projection_jobs as engine
+    from business_api.models import ComputeJobRunResponse
+
+    request, _claim, _payload = request_and_claim()
+    jobs = [{"job_id": f"{index:032x}", "job_type": kind} for index, kind in enumerate(types, 1)]
+    result = {"entity_type": "contract_ledger", "audit_id": "audit", "operation_id": "operation",
+              "diagnostics_id": "diagnostics", "queued_jobs": jobs}
+    row = {"status": "succeeded", "org_id": USER.org_id, "user_id": USER.user_id,
+           "run_id": "original-run", "result": result, "preview_metadata": {"request": asdict(request)}}
+    marker = {"source_id": SOURCE_ID, "run_id": request.scheduled_authorization["run_id"],
+              "import_run_id": row["run_id"]}
+    persisted = {job["job_id"]: {**job, "audit_id": "audit", "operation_id": "operation",
+        "diagnostics_id": "diagnostics", "status": "queued", "attempts": 0,
+        "request_scope": {"source_schedule_import": marker}} for job in jobs}
+    observed = {"attempted": [], "authorized": [], "stop": None, "denied_type": None}
+
+    class Pool:
+        @asynccontextmanager
+        async def connection(self):
+            yield object()
+
+    async def get_job(job_id, *, user):
+        assert user == USER
+        if job_id not in persisted:
+            raise ValueError("unknown exact job identity")
+        return SimpleNamespace(**persisted[job_id])
+
+    async def authorize(cursor=None, job_types=()):
+        observed["authorized"].append(tuple(job_types))
+        if cursor is not None and job_types == (observed["denied_type"],):
+            raise PermissionError("current actor revoked")
+
+    async def run(_conn, *, max_jobs, target_job_ids, authorize_job, **kwargs):
+        assert max_jobs == 1 and len(target_job_ids) == 1
+        job = persisted[target_job_ids[0]]
+        await authorize_job(object(), None)
+        await authorize_job(object(), job)
+        rank = engine._COMPUTE_JOB_DEPENDENCY_ORDER.index(job["job_type"])
+        if any(value["status"] != "succeeded" and engine._COMPUTE_JOB_DEPENDENCY_ORDER.index(value["job_type"]) < rank
+               for value in persisted.values()):
+            return ComputeJobRunResponse()
+        if observed["stop"] == "unclaimable":
+            return ComputeJobRunResponse()
+        observed["attempted"].append(job["job_id"])
+        job["attempts"] += 1
+        if observed["stop"] == "failed":
+            job["status"] = "failed"
+            return ComputeJobRunResponse(attempted=1, failed=1)
+        job["status"] = "succeeded"
+        return ComputeJobRunResponse(attempted=1, completed=1)
+
+    monkeypatch.setattr(engine, "run_compute_projection_jobs", run)
+    adapter = object.__new__(SourceContractImportAdapter)
+    adapter.source_id, adapter.impact_graph = SOURCE_ID, ImpactGraph()
+    adapter.repository = SimpleNamespace(_pool=Pool(), get_compute_job=get_job)
+    return adapter, row, persisted, observed, authorize
+
+
+@pytest.mark.parametrize("types", [
+    ("recalculate_supplier_rollups", "recalculate_contract_rollups", "recalculate_project_rollups"),
+    ("rebuild_split_rows", "rebuild_vendor_resolution", "rebuild_split_rows", "rebuild_vendor_resolution",
+     "recalculate_contract_rollups", "recalculate_supplier_rollups", "recalculate_project_rollups"),
+], ids=["legacy-supplier-first", "interleaved-batches"])
+def test_exact_receipt_consumer_orders_verified_dependencies_without_changing_receipt(monkeypatch, types):
+    adapter, row, persisted, observed, authorize = _receipt_consumer_fixture(monkeypatch, types)
+    before = deepcopy(row)
+    result = asyncio.run(adapter._consume_committed_import_jobs(row=row, user=USER, authorize=authorize))
+    assert result["status"] == "succeeded"
+    assert row == before and set(observed["attempted"]) == set(persisted)
+    assert all(job["status"] == "succeeded" and job["attempts"] == 1 for job in persisted.values())
+    flow_ids = [job_id for job_id, job in persisted.items() if job["job_type"] == "rebuild_split_rows"]
+    assert [job_id for job_id in observed["attempted"] if job_id in flow_ids] == flow_ids
+    for kind in types:
+        assert (kind,) in observed["authorized"]
+
+
+@pytest.mark.parametrize("change", ["unknown", "forged-type", "foreign-operation", "extra-id", "revoked"])
+def test_exact_receipt_consumer_rejects_unverified_identity_before_output(monkeypatch, change):
+    adapter, row, persisted, observed, authorize = _receipt_consumer_fixture(
+        monkeypatch, ("recalculate_supplier_rollups", "recalculate_contract_rollups"))
+    first = row["result"]["queued_jobs"][0]
+    if change == "unknown":
+        first["job_type"] = "unknown"
+    elif change == "forged-type":
+        first["job_type"] = "recalculate_contract_rollups"
+    elif change == "foreign-operation":
+        persisted[first["job_id"]]["operation_id"] = "foreign"
+    elif change == "extra-id":
+        row["result"]["queued_jobs"].append({"job_id": "f" * 32, "job_type": "recalculate_contract_rollups"})
+    else:
+        observed["denied_type"] = "recalculate_contract_rollups"
+    with pytest.raises((ValueError, PermissionError)):
+        asyncio.run(adapter._consume_committed_import_jobs(row=row, user=USER, authorize=authorize))
+    assert observed["attempted"] == [] and all(job["attempts"] == 0 for job in persisted.values())
+
+
+@pytest.mark.parametrize("field,value", [
+    ("job_type", "recalculate_supplier_rollups"),
+    ("audit_id", "foreign-audit"),
+    ("diagnostics_id", "foreign-diagnostics"),
+])
+def test_exact_receipt_consumer_rechecks_claim_identity_after_bound_preflight(monkeypatch, field, value):
+    from business_api import compute_projection_jobs as engine
+    from business_api.api_source_nightly_worker import SourceQualificationError
+
+    adapter, row, persisted, observed, authorize = _receipt_consumer_fixture(
+        monkeypatch, ("recalculate_contract_rollups", "recalculate_supplier_rollups"))
+    before = deepcopy(row)
+    run = engine.run_compute_projection_jobs
+    reached_run = []
+
+    async def drift_before_authorize(conn, *, target_job_ids, **kwargs):
+        # Entered only after both the full preflight and per-job bound read pass.
+        job = persisted[target_job_ids[0]]
+        assert job["job_type"] == "recalculate_contract_rollups"
+        assert value != job[field]
+        if field == "job_type":
+            assert value in COMPUTE_JOBS
+        reached_run.append(job["job_id"])
+        job[field] = value
+        return await run(conn, target_job_ids=target_job_ids, **kwargs)
+
+    monkeypatch.setattr(engine, "run_compute_projection_jobs", drift_before_authorize)
+    with pytest.raises(SourceQualificationError, match="^api_original_file_job_owner_changed$"):
+        asyncio.run(adapter._consume_committed_import_jobs(row=row, user=USER, authorize=authorize))
+    assert reached_run == [row["result"]["queued_jobs"][0]["job_id"]]
+    assert row == before and observed["attempted"] == []
+    assert all(job["attempts"] == 0 and job["status"] == "queued" for job in persisted.values())
+
+
+def test_receipt_dependency_order_uses_the_claim_order_and_rejects_unknown_types():
+    from business_api.compute_projection_jobs import (
+        _COMPUTE_JOB_DEPENDENCY_ORDER,
+        _compute_job_dependency_order_sql,
+        compute_job_dependency_rank,
+    )
+
+    sql = _compute_job_dependency_order_sql("job.job_type")
+    for rank, kind in enumerate(_COMPUTE_JOB_DEPENDENCY_ORDER):
+        assert compute_job_dependency_rank(kind) == rank
+        assert f"when '{kind}' then {rank + 1}" in sql
+    with pytest.raises(ValueError):
+        compute_job_dependency_rank("unknown")
+    for operation in ("insert", "update", "delete", "restore"):
+        kinds = ImpactGraph().resolve(operation, "split_row").compute_jobs
+        assert kinds == sorted(kinds, key=compute_job_dependency_rank)
+
+
+@pytest.mark.parametrize("stop,attempts", [("unclaimable", 0), ("failed", 1)])
+def test_exact_receipt_consumer_keeps_pending_on_claim_or_execution_failure(monkeypatch, stop, attempts):
+    adapter, row, persisted, observed, authorize = _receipt_consumer_fixture(
+        monkeypatch, ("recalculate_contract_rollups", "recalculate_supplier_rollups"))
+    observed["stop"] = stop
+    result = asyncio.run(adapter._consume_committed_import_jobs(row=row, user=USER, authorize=authorize))
+    assert result["status"] == "pending" and sum(job["attempts"] for job in persisted.values()) == attempts
+    assert persisted[row["result"]["queued_jobs"][1]["job_id"]]["attempts"] == 0
+
+
 def test_worker_default_off_never_resolves_actor(monkeypatch):
     monkeypatch.setenv("BUSINESS_API_LARK_SOURCE_NIGHTLY_ENABLED", "0")
     async def forbidden():

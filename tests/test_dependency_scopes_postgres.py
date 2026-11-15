@@ -98,6 +98,80 @@ def test_explicit_write_scope_preserves_read_fences_without_writing_foreign_proj
         replace(scope, write_project_ids=("outside",))
 
 
+@pytest.mark.parametrize("parent_level", [0, 1, 2])
+@pytest.mark.parametrize("children_deleted", [False, True])
+def test_original_name_scope_uses_real_leaves_and_retains_deleted_owners(
+    postgres_dsn, parent_level, children_deleted
+):
+    """A joined parent caption must not become a phantom financial project."""
+    from business_api.dependency_scopes import _expand_scope
+    from business_api.flow_leaf_projection import _manual_projection_rows
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                await cur.execute("insert into source_transactions(source_key,record_key,request_no) "
+                                  "values('speed_lark','shared','SHARED')")
+                await cur.execute("""insert into business_flow_projection_leaf_rows(
+                    org_id,source_key,record_key,record_id,row_id,parent_row_id,level,sort_order,
+                    is_leaf,project_name,recognized_project_id,output_revision) values
+                    ('local','speed_lark','shared',9800,'auto-parent',null,1,0,false,'A | Old own','',1),
+                    ('local','speed_lark','shared',9800,'standard-a','auto-parent',3,1,true,'A','A',1),
+                    ('local','speed_lark','shared',9800,'raw-old','auto-parent',3,2,true,'Old own','',1),
+                    ('local','speed_lark','shared',9800,'standard-auto-parent',null,1,3,false,'Auto parent','AUTO-PARENT',1),
+                    ('local','speed_lark','shared',9800,'standard-auto-child','standard-auto-parent',3,4,true,'A','A',1)""")
+                if children_deleted:
+                    await cur.execute("delete from business_flow_projection_leaf_rows where row_id='standard-auto-child'")
+                await cur.execute("""insert into split_rows(org_id,row_id,record_id,record_key,parent_row_id,
+                    level,sort_order,project_name,recognized_project_id,recognized_project_state,is_deleted) values
+                    ('local','manual-parent',9800,'shared',null,%s,0,'Manual parent','','user',0),
+                    ('local','manual-raw',9800,'shared','manual-parent',3,1,'Manual own','','user',%s),
+                    ('local','manual-b',9800,'shared','manual-parent',3,2,'B','B','user',%s),
+                    ('local','ignored',9800,'shared',null,0,3,'Ignored','','ignored',0),
+                    ('local','standard-manual-parent',9800,'shared',null,1,4,'Manual standard parent','MANUAL-PARENT','user',0),
+                    ('local','standard-manual-child',9800,'shared','standard-manual-parent',3,5,'B','B','user',%s)""",
+                    (parent_level, int(children_deleted), int(children_deleted), int(children_deleted)))
+                await cur.execute("select * from split_rows where record_key='shared' order by row_id")
+                manual_before = await cur.fetchall()
+                produced = _manual_projection_rows({"source_key": "speed_lark", "record_key": "shared"},
+                    record_id=9800, manual_rows=manual_before, output_revision=1)
+                root_is_leaf = next(row.is_leaf for row in produced if row.row_id == 'manual-parent')
+                assert root_is_leaf == (parent_level == 0 and children_deleted)
+                assert not next(row.is_leaf for row in produced if row.row_id == 'standard-manual-parent')
+                # These standard identities exist only on non-leaf parents.
+                # A blanket is_leaf filter would silently lose both locks.
+                expected = {"A", "B", "AUTO-PARENT", "MANUAL-PARENT", "raw:Old own", "raw:Manual own"}
+                if root_is_leaf:
+                    expected.add("raw:Manual parent")
+                scope = await _expand_scope(cur, records=(("speed_lark", "shared"),))
+                assert set(scope.project_ids) == expected
+                assert not scope.global_write
+                assert scope.source_records == (("speed_lark", "shared"),)
+                assert scope.flow_numbers == ("SHARED",)
+                # Exercise the independent project-selector branches as well.
+                for project in ("raw:Old own", "raw:Manual own", "AUTO-PARENT", "MANUAL-PARENT"):
+                    selected = await _expand_scope(cur, projects=(project,), expand_project_candidates=True)
+                    assert selected.project_ids == (project,)
+                    assert selected.flow_numbers == ("SHARED",)
+                phantom = await _expand_scope(cur, projects=("raw:A | Old own",), expand_project_candidates=True)
+                assert not phantom.flow_numbers  # An explicit unknown request is not silently erased.
+                assert phantom.project_ids == ("raw:A | Old own",)
+                parent = await _expand_scope(cur, projects=("raw:Manual parent",), expand_project_candidates=True)
+                assert parent.flow_numbers == (("SHARED",) if root_is_leaf else ())
+                # The pending deleted child's true old owner remains fenced even
+                # once the FLOW producer has removed the old projected raw leaf.
+                await cur.execute("delete from business_flow_projection_leaf_rows where row_id='raw-old'")
+                after = await _expand_scope(cur, records=(("speed_lark", "shared"),))
+                assert set(after.project_ids) == expected - {"raw:Old own"}
+                await cur.execute("select * from split_rows where record_key='shared' order by row_id")
+                assert await cur.fetchall() == manual_before
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_publication_read_expansion_preserves_exact_record_writes():
     mutation = DependencyScope(project_ids=("A",), source_records=(("speed", "edited"),),
         flow_numbers=("EDITED",), candidate_write=True, write_project_ids=("A",),
@@ -113,6 +187,18 @@ def test_publication_read_expansion_preserves_exact_record_writes():
             replace(expanded, write_dependency_keys=(key,))
     with pytest.raises(ValueError, match="same-organization"):
         mutation.with_read_dependencies(replace(reads, org_id="foreign"))
+
+
+def test_global_scope_does_not_rederive_leaf_membership():
+    from business_api.dependency_scopes import _expand_scope
+
+    class NoReads:
+        async def execute(self, *_args, **_kwargs):
+            pytest.fail("global work must retain its existing organization fence")
+
+    scope = asyncio.run(_expand_scope(NoReads(), global_write=True,
+        projects=("A", "raw:Manual own"), records=(("speed_lark", "shared"),)))
+    assert scope == DependencyScope(global_write=True, project_ids=("A", "raw:Manual own"))
 
 
 @pytest.mark.parametrize("projects", [[], ["A"]])

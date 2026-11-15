@@ -289,8 +289,8 @@ def test_publication_waits_for_later_operations_without_consuming_attempts(postg
     """Global fairness must not keep a waiting publisher ahead of its inputs."""
     input_types = (
         "fingerprint_source_rows", "rebuild_split_rows", "rebuild_project_resolution",
-        "rebuild_vendor_resolution", "recalculate_supplier_rollups",
-        "recalculate_contract_rollups", "scan_cost_code_projection_changes",
+        "rebuild_vendor_resolution", "recalculate_contract_rollups",
+        "recalculate_supplier_rollups", "scan_cost_code_projection_changes",
     )
 
     async def scenario():

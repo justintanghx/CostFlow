@@ -726,7 +726,9 @@ def test_flow_patch_rows_match_complete_rows_in_owning_transaction(postgres_dsn,
                     rollups = await _build_with_transaction_reader(cur, rollup_read)
                     assert len(rollup_queries) == 1
                     assert rollup_queries[0][1] == ("local", ["project-1", "project-2"])
-                    assert "leaf.recognized_project_id=any" in rollup_queries[0][0]
+                    from business_api.project_grouping import project_group_sql
+
+                    assert project_group_sql() + "=any" in rollup_queries[0][0]
                     assert rollups == [
                         {"recognized_project_id": "project-1", "split_amount": 70.0, "row_count": 3, "output_revision": 1},
                         {"recognized_project_id": "project-2", "split_amount": 10.0, "row_count": 1, "output_revision": 1}]

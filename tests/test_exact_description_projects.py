@@ -43,11 +43,24 @@ def test_mixed_descriptions_keep_original_positions_amounts_and_pending():
 def test_nonliteral_global_bucket_requires_manual_authority(label):
     projects = resolver()
     assert not projects.resolve_token(label).project_id
-    assert not adapt(label, projects=projects).ready
+    result = adapt(label, projects=projects)
+    assert result.ready, result.reasons
+    assert result.source_identity == ("speed_lark", "anonymous-source")
+    assert len(result.details) == 1
+    assert result.details[0].project_id == "raw:" + label
+    assert result.details[0].project_id not in {"A", "B", "ALL"}
+    assert result.details[0].amount_minor == result.total_minor == 1113
+    assert result.raw_details[0]["project"] == label
+    assert "item:0:project_original_name" in result.diagnostics
     manual = ProjectResolver(projects.index, aliases={label: "ALL"})
     assert adapt(label, projects=manual).details[0].project_id == "ALL"
     ignored = ProjectResolver(projects.index, ignores=[label])
     assert ignored.resolve_token(label).state == "ignored"
+    ignored_result = adapt(label, projects=ignored)
+    assert not ignored_result.ready
+    assert all(not item.project_id for item in ignored_result.details)
+    assert ignored_result.source_identity == result.source_identity
+    assert ignored_result.total_minor == 1113
 
 
 @pytest.mark.parametrize("label", ["All Project", "All Projects", "  ALL projects  "])

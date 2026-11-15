@@ -122,7 +122,9 @@ def test_source_schedule_persistent_claim_competition_expiry_and_cancellation(po
 
 
 @pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
-def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(postgres_dsn, import_dsn, gates, monkeypatch):
+@pytest.mark.parametrize("receipt_shape", ["current", "legacy-supplier-first", "interleaved-257"])
+def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(
+        postgres_dsn, import_dsn, gates, monkeypatch, receipt_shape):
     data = manifest()
     captured_count = []
     failures = []
@@ -142,6 +144,20 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(postgres
     monkeypatch.setattr("business_api.source_contract_import.verify_current_capture", verify)
     monkeypatch.setattr("business_api.api_source_nightly_worker.persist_nightly_failure",
                         lambda exc, *args, **kwargs: failures.append((type(exc).__name__, str(exc))))
+    if receipt_shape == "legacy-supplier-first":
+        from business_api import source_contract_rebuild
+
+        original_queue = source_contract_rebuild.queue_source_contract_projection_jobs
+        legacy_order = ("rebuild_split_rows", "rebuild_vendor_resolution", "recalculate_supplier_rollups",
+                        "recalculate_contract_rollups", "recalculate_project_rollups")
+
+        async def queue_legacy_receipt(*args, **kwargs):
+            jobs = await original_queue(*args, **kwargs)
+            # Persist an old-order receipt through the genuine import transaction;
+            # recovery must never rewrite that receipt to make it consumable.
+            return sorted(jobs, key=lambda job: legacy_order.index(job.job_type))
+
+        monkeypatch.setattr(source_contract_rebuild, "queue_source_contract_projection_jobs", queue_legacy_receipt)
 
     async def scenario():
         repo, schedule, store, _service, adapter, worker, _identity = await setup(postgres_dsn)
@@ -161,6 +177,11 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(postgres
                                    "amount,flow_type,status,payee,sw_project_addr,sw_cost_code,raw_json) "
                                    "values('schedule-flow','ramp','schedule-payment','100','Ramp','Approved',"
                                    "'Supplier','975 Berry Ave','06-11-0030','{}')")
+                if receipt_shape == "interleaved-257":
+                    await conn.execute("insert into source_transactions(record_key,source_key,source_record_id,"
+                        "amount,flow_type,status,payee,sw_project_addr,sw_cost_code,raw_json) "
+                        "select 'schedule-extra-'||n,'ramp','schedule-extra-payment-'||n,'1','Ramp','Approved',"
+                        "'Supplier','975 Berry Ave','06-11-0030','{}' from generate_series(1,256) n")
                 await conn.execute("insert into cloud_contract_row_overrides(org_id,row_id,contract_ids_json,raw_json) "
                                    "values('local','manual-clear',%s,%s)", ("[]", manual_raw))
                 async with conn.cursor() as cur:
@@ -204,6 +225,16 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(postgres
             for result in (imported[0], imported[2]):
                 assert {"rebuild_split_rows", "rebuild_vendor_resolution"}.issubset(
                     {job["job_type"] for job in result["queued_jobs"]})
+                types = [job["job_type"] for job in result["queued_jobs"]]
+                if receipt_shape == "legacy-supplier-first":
+                    assert types.index("recalculate_supplier_rollups") < types.index("recalculate_contract_rollups")
+                elif receipt_shape == "interleaved-257":
+                    assert types[:4] == ["rebuild_split_rows", "rebuild_vendor_resolution"] * 2
+                    source_sets = [job["request_scope"]["source_records"] for job in result["queued_jobs"]
+                                   if job["job_type"] == "rebuild_split_rows"]
+                    assert [len(records) for records in source_sets] == [256, 1]
+                    assert len({(record["source_key"], record["record_key"])
+                                for records in source_sets for record in records}) == 257
             async with repo._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute("select id,contract_amount from cloud_contract_ledger order by id")
@@ -217,6 +248,13 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(postgres
                     assert (await cur.fetchone())["count"] == 0
             pending = await schedule.recoverable_publications(SOURCE_ID, user=USER)
             assert len(pending) >= 2  # Both changed runs remain visible until their own jobs finish.
+            job_ids = [job["job_id"] for result in imported for job in result["queued_jobs"]]
+            # Scheduled receipts stay unavailable to all ordinary consumers,
+            # including direct-ID callers, even when their order is inconvenient.
+            for target in job_ids:
+                async with repo._pool.connection() as conn:
+                    denied = await run_compute_projection_jobs(conn, target_job_ids=(target,), max_jobs=1)
+                    assert denied.attempted == 0 and not denied.items
             # A first pass can legitimately defer the older project's publish
             # while the newer import's inputs are still queued. The original
             # periodic consumer revisits the same durable receipts, not new runs.
@@ -231,12 +269,27 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(postgres
                     async with conn.cursor() as cur:
                         await cur.execute("select job_type,status,last_error from business_compute_jobs")
                         pytest.fail(str(await cur.fetchall()))
-            job_ids = [job["job_id"] for result in imported for job in result["queued_jobs"]]
             async with repo._pool.connection() as conn:
                 async with conn.cursor() as cur:
-                    await cur.execute("select job_id,status from business_compute_jobs where job_id=any(%s::text[])", (job_ids,))
+                    await cur.execute("select job_id,status,attempts,output_revision,request_scope "
+                                      "from business_compute_jobs where job_id=any(%s::text[])", (job_ids,))
                     jobs = await cur.fetchall()
-                    assert len(jobs) == len(job_ids) and all(job["status"] == "succeeded" for job in jobs)
+                    assert {job["job_id"] for job in jobs} == set(job_ids)
+                    assert all(job["status"] == "succeeded" and job["attempts"] == 1
+                               and job["output_revision"] > 0 for job in jobs)
+                    receipt_jobs = {job["job_id"]: job for result in imported for job in result["queued_jobs"]}
+                    output_tables = {"rebuild_split_rows": "business_flow_projection_outputs",
+                                     "rebuild_vendor_resolution": "business_vendor_resolution_outputs",
+                                     "recalculate_contract_rollups": "business_contract_rollup_outputs",
+                                     "recalculate_supplier_rollups": "business_supplier_rollup_outputs",
+                                     "recalculate_project_rollups": "business_project_rollup_outputs"}
+                    for job in jobs:
+                        receipt_job = receipt_jobs[job["job_id"]]
+                        for key in ("source_records", "source_schedule_import"):
+                            assert job["request_scope"].get(key) == receipt_job["request_scope"].get(key)
+                        await cur.execute(f"select output_revision from {output_tables[receipt_job['job_type']]} "
+                                          "where job_id=%s", (job["job_id"],))
+                        assert (await cur.fetchone())["output_revision"] == job["output_revision"]
                     await cur.execute(manual_query)
                     assert dict(await cur.fetchone()) == manual_before
                     from business_api.project_rollup_jobs import (
@@ -260,9 +313,15 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(postgres
                                for item in json.loads(row["allocations_json"])) == 10000
                     inputs = await load_project_financial_inputs(cur, ("S0047",))
                     facts = compute_project_financial_facts(inputs)[0]["S0047"]
-                    assert facts.paid == 100
-                    assert facts.incurred == 150
-                    assert facts.dynamic == 150
+                    expected_paid = 356 if receipt_shape == "interleaved-257" else 100
+                    assert facts.paid == expected_paid
+                    assert facts.incurred == max(150, expected_paid)
+                    assert facts.dynamic == max(150, expected_paid)
+            for result in imported:
+                async with repo._pool.connection() as conn:
+                    saved = await (await conn.execute("select result from file_import_runs where result->>'audit_id'=%s",
+                                                      (result["audit_id"],))).fetchone()
+                    assert saved["result"] == result
         finally:
             await repo._pool.close()
     _run_async(scenario())
@@ -436,6 +495,67 @@ def test_scheduled_compute_revocation_rolls_back_original_outputs(
                     assert job["status"] == ("queued" if revoked_at == "claimed" else "failed")
                     assert job["attempts"] == (0 if revoked_at == "claimed" else 1)
                     assert job["lease_token"] is None
+        finally:
+            await repo._pool.close()
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
+@pytest.mark.parametrize("drift", ["unknown-type", "forged-type", "foreign-operation"])
+def test_scheduled_receipt_dependency_order_rejects_persisted_job_drift(
+        postgres_dsn, import_dsn, gates, monkeypatch, drift):
+    """Ordering cannot turn unverified receipt metadata into execution authority."""
+    async def capture(_source_id):
+        payload = json.dumps(manifest()).encode()
+        return {"payload": payload, "filename": "sfh-contracts.json",
+                "source_binding": source_binding(hashlib.sha256(payload).hexdigest())}
+
+    async def verify(parsed):
+        return parsed.rows
+
+    monkeypatch.setattr("business_api.source_contract_sync.capture_source_contracts", capture)
+    monkeypatch.setattr("business_api.source_contract_import.verify_current_capture", verify)
+
+    async def scenario():
+        repo, schedule, store, _service, adapter, worker, _identity = await setup(postgres_dsn)
+        try:
+            async with repo._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_number,project_name,raw_json) "
+                                   "values('local','S0047','S0047','975 Berry Ave','{}')")
+                await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_number,vendor_name) "
+                                   "values('local','V1','V1','Supplier')")
+                await conn.execute("insert into source_transactions(record_key,source_key,amount,raw_json) "
+                                   "values('receipt-order-flow','payment_lark','100','{}')")
+            request_id = str(uuid4())
+            await schedule.request_update(SOURCE_ID, request_id, user=USER,
+                requested_by=USER, actor_session_id="isolated-request-session")
+            assert (await worker.run_once())["status"] == "published"
+            slot = await schedule.lookup_run(SOURCE_ID, request_id, user=USER)
+            original = await store.load(slot["publication_receipt"]["batch_id"], org_id="local", user_id=USER.user_id)
+            ids = [job["job_id"] for job in original["result"]["queued_jobs"]]
+            # Drift the final job so no earlier valid job may partially execute
+            # before the complete receipt's identity/type preflight rejects it.
+            target = ids[-1]
+            async with repo._pool.connection() as conn:
+                if drift == "foreign-operation":
+                    await conn.execute("update business_compute_jobs set operation_id='foreign-operation' where job_id=%s", (target,))
+                else:
+                    kind = "unknown" if drift == "unknown-type" else "rebuild_split_rows"
+                    await conn.execute("update business_compute_jobs set job_type=%s where job_id=%s", (kind, target))
+                before = await (await conn.execute("select to_jsonb(job) as value from business_compute_jobs job "
+                                                  "where job_id=any(%s) order by job_id", (ids,))).fetchall()
+                outputs = await (await conn.execute("select to_jsonb(output) as value from business_flow_projection_outputs output "
+                                                   "order by output_revision")).fetchall()
+            with pytest.raises(ValueError, match="api_original_file_job_owner_changed"):
+                await adapter.reconcile_pending()
+            async with repo._pool.connection() as conn:
+                after = await (await conn.execute("select to_jsonb(job) as value from business_compute_jobs job "
+                                                 "where job_id=any(%s) order by job_id", (ids,))).fetchall()
+                assert after == before and all(job["value"]["attempts"] == 0 for job in after)
+                assert await (await conn.execute("select to_jsonb(output) as value from business_flow_projection_outputs output "
+                                                "order by output_revision")).fetchall() == outputs
+            saved = await store.load(original["run_id"], org_id="local", user_id=USER.user_id)
+            assert saved["result"] == original["result"]
         finally:
             await repo._pool.close()
     _run_async(scenario())

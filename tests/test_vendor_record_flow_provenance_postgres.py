@@ -37,7 +37,7 @@ async def _run(repository, job_id):
     return result.items[0].output_revision
 
 
-async def _seed(repository):
+async def _seed(repository, *, split_one=False):
     async with repository._pool.connection() as conn:
         await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                            "values('local','bounded-project','Bounded Project')")
@@ -51,6 +51,11 @@ async def _seed(repository):
                 "desc_project,sw_project_addr,sw_cost_code,desc_cost_code,source_batch_id) "
                 "values('ramp',%s,'Bounded Supplier','100','Ramp','Approved','Bounded Project','Bounded Project',"
                 "'01-01-0010','01-01-0010','bounded-batch')", (record,))
+        if split_one:
+            # Real source amount entries produce a split group, not an unsplit
+            # level-0 root that should contribute again after its children go.
+            await conn.execute("update source_transactions set flow_split_amount='50 | 50',"
+                "sw_cost_code='01-01-0010 | 01-01-0010' where record_key='one'")
         await _queue(conn, "bounded-flow-a", "rebuild_split_rows", ("one", "two"))
         await _queue(conn, "bounded-flow-b", "rebuild_split_rows", ("three",))
     first = await _run(repository, "bounded-flow-a")
@@ -290,32 +295,28 @@ def test_deleted_source_requires_normal_fingerprint_then_new_flow_empty_receipt(
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
-            await _seed(repository)
+            await _seed(repository, split_one=tree_shape == "deleted_children")
             async with repository._pool.connection() as conn, conn.cursor() as cur:
-                await cur.execute("select row_id,record_id,level,output_revision from business_flow_projection_leaf_rows "
-                                  "where record_key='one' and is_leaf")
-                leaf = await cur.fetchone()
+                await cur.execute("select row_id,record_id,parent_row_id,level,is_leaf,split_amount,output_revision "
+                                  "from business_flow_projection_leaf_rows where record_key='one' order by sort_order,row_id")
+                tree = await cur.fetchall()
+                parent = next(row for row in tree if row["parent_row_id"] is None)
+                leaves = [row for row in tree if row["is_leaf"]]
+                assert sum(row["split_amount"] for row in leaves) == 100
+                if tree_shape == "deleted_children":
+                    assert len(tree) == 3 and len(leaves) == 2
+                    assert parent["level"] in (1, 2) and not parent["is_leaf"]
+                    assert {row["parent_row_id"] for row in leaves} == {parent["row_id"]}
+                    assert all(row["split_amount"] == 50 for row in leaves)
+                else:
+                    assert tree == leaves == [parent] and parent["level"] == 0
+                leaf = leaves[0]
                 await _materialize_automatic_projection_tree(cur, MutationDryRunRequest(
                     operation="delete", entity_type="split_row", entity_id=leaf["row_id"],
                     expected_revision=leaf["output_revision"], client_mutation_id="deleted-source-fixture"),
                     row_id=leaf["row_id"])
                 user = UserContext(user_id="deleted-source-fixture", role="super_admin")
-                deleting = [leaf["row_id"]]
-                if tree_shape == "deleted_children":
-                    assert leaf["level"] < 3
-                    deleting = ["deleted-child-1", "deleted-child-2"]
-                    for index, child_id in enumerate(deleting, 1):
-                        await cur.execute("select revision from split_rows where row_id=%s", (leaf["row_id"],))
-                        parent_revision = (await cur.fetchone())["revision"]
-                        await apply_split_row_mutation(cur, MutationDryRunRequest(
-                            operation="insert", entity_type="split_row", entity_id=child_id,
-                            expected_revision=0, client_mutation_id=f"create-child-{index}",
-                            payload={"record_id": leaf["record_id"], "parent_row_id": leaf["row_id"],
-                                     "parent_expected_revision": parent_revision, "level": leaf["level"] + 1,
-                                     "sort_order": index, "split_amount": 50, "is_user_modified": 1,
-                                     "project_name": "Bounded Project", "recognized_project_id": "bounded-project",
-                                     "recognized_project_name": "Bounded Project", "recognized_project_state": "user",
-                                     "recognized_cost_code": "01-01-0010", "recognized_cost_code_state": "user"}), user)
+                deleting = [row["row_id"] for row in leaves]
                 for row_id in deleting:
                     await cur.execute("select revision from split_rows where row_id=%s", (row_id,))
                     revision = (await cur.fetchone())["revision"]
@@ -329,8 +330,10 @@ def test_deleted_source_requires_normal_fingerprint_then_new_flow_empty_receipt(
                 active = [row["value"] for row in before_manual if not row["value"]["is_deleted"]]
                 deleted = [row["value"] for row in before_manual if row["value"]["is_deleted"]]
                 if tree_shape == "deleted_children":
-                    assert len(active) == 1 and active[0]["row_id"] == leaf["row_id"]
-                    assert len(deleted) == 2 and {row["parent_row_id"] for row in deleted} == {leaf["row_id"]}
+                    assert len(active) == 1 and active[0]["row_id"] == parent["row_id"]
+                    assert active[0]["level"] in (1, 2)
+                    assert len(deleted) == 2 and {row["parent_row_id"] for row in deleted} == {parent["row_id"]}
+                    assert {row["row_id"] for row in deleted} == set(deleting)
                 else:
                     assert active == [] and len(deleted) == 1 and deleted[0]["row_id"] == leaf["row_id"]
                 await _queue(conn, "deleted-without-fingerprint", "rebuild_split_rows", ("one",))
@@ -380,6 +383,94 @@ def test_deleted_source_requires_normal_fingerprint_then_new_flow_empty_receipt(
                 assert not await (await conn.execute("select 1 from business_vendor_resolution_rows where record_key='one'")).fetchall()
                 assert not await (await conn.execute("select 1 from business_flow_projection_leaf_rows "
                                                      "where record_key='one' and is_leaf")).fetchall()
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+def test_deleting_unsplit_root_children_restores_root_and_current_vendor_provenance(postgres_dsn):
+    """A retained level-0 root is a live leaf, not an empty-source receipt."""
+    from business_api.models import MutationDryRunRequest, UserContext
+    from business_api.postgres_mutations import (
+        _materialize_automatic_projection_tree,
+        apply_split_row_mutation,
+    )
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="unsplit-root-fixture", role="super_admin")
+        child_ids = ["deleted-child-1", "deleted-child-2"]
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                await cur.execute("select row_id,record_id,parent_row_id,level,split_amount,output_revision "
+                                  "from business_flow_projection_leaf_rows where record_key='one' and is_leaf")
+                root = await cur.fetchone()
+                assert root["level"] == 0 and root["parent_row_id"] is None and root["split_amount"] == 100
+                await _materialize_automatic_projection_tree(cur, MutationDryRunRequest(
+                    operation="delete", entity_type="split_row", entity_id=root["row_id"],
+                    expected_revision=root["output_revision"], client_mutation_id="unsplit-root-fixture"),
+                    row_id=root["row_id"])
+                for index, child_id in enumerate(child_ids, 1):
+                    await cur.execute("select revision from split_rows where row_id=%s", (root["row_id"],))
+                    parent_revision = (await cur.fetchone())["revision"]
+                    await apply_split_row_mutation(cur, MutationDryRunRequest(
+                        operation="insert", entity_type="split_row", entity_id=child_id,
+                        expected_revision=0, client_mutation_id=f"create-child-{index}",
+                        payload={"record_id": root["record_id"], "parent_row_id": root["row_id"],
+                                 "parent_expected_revision": parent_revision, "level": 1,
+                                 "sort_order": index, "split_amount": 50, "is_user_modified": 1,
+                                 "project_name": "Bounded Project", "recognized_project_id": "bounded-project",
+                                 "recognized_project_name": "Bounded Project", "recognized_project_state": "user",
+                                 "recognized_cost_code": "01-01-0010", "recognized_cost_code_state": "user"}), user)
+                await _queue(conn, "unsplit-children-flow", "rebuild_split_rows", ("one",))
+            await _run(repository, "unsplit-children-flow")
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                await cur.execute("select row_id,split_amount from business_flow_projection_leaf_rows "
+                                  "where record_key='one' and is_leaf order by row_id")
+                assert await cur.fetchall() == [{"row_id": child_id, "split_amount": 50} for child_id in child_ids]
+                for child_id in child_ids:
+                    await cur.execute("select revision from split_rows where row_id=%s", (child_id,))
+                    revision = (await cur.fetchone())["revision"]
+                    await apply_split_row_mutation(cur, MutationDryRunRequest(
+                        operation="delete", entity_type="split_row", entity_id=child_id,
+                        expected_revision=revision, client_mutation_id=f"delete-{child_id}"), user)
+                await cur.execute("select to_jsonb(source) as value from source_transactions source where record_key='one'")
+                before_source = await cur.fetchone()
+                await cur.execute("select to_jsonb(input) as value from split_rows input where record_key='one' order by row_id")
+                before_manual = await cur.fetchall()
+                active = [row["value"] for row in before_manual if not row["value"]["is_deleted"]]
+                deleted = [row["value"] for row in before_manual if row["value"]["is_deleted"]]
+                assert len(active) == 1 and active[0]["row_id"] == root["row_id"] and active[0]["level"] == 0
+                assert len(deleted) == 2 and {row["row_id"] for row in deleted} == set(child_ids)
+                assert {row["parent_row_id"] for row in deleted} == {root["row_id"]}
+            for generation in (1, 2):
+                flow_job = f"unsplit-root-flow-{generation}"
+                vendor_job = f"unsplit-root-vendor-{generation}"
+                async with repository._pool.connection() as conn:
+                    await _queue(conn, flow_job, "rebuild_split_rows", ("one",))
+                revision = await _run(repository, flow_job)
+                async with repository._pool.connection() as conn, conn.cursor() as cur:
+                    await cur.execute("select row_id,parent_row_id,level,is_leaf,split_amount,output_revision "
+                                      "from business_flow_projection_leaf_rows where record_key='one'")
+                    assert await cur.fetchall() == [{"row_id": root["row_id"], "parent_row_id": None,
+                        "level": 0, "is_leaf": True, "split_amount": 100, "output_revision": revision}]
+                    await cur.execute("select output_detail from business_compute_jobs where job_id=%s", (flow_job,))
+                    assert (await cur.fetchone())["output_detail"]["empty_source_records"] == []
+                    assert await _require_record_flow_provenance(cur, {"operation_id": "bounded-rebuild"},
+                                                                (("ramp", "one"),)) == revision
+                    await _queue(conn, vendor_job, "rebuild_vendor_resolution", ("one",))
+                vendor_revision = await _run(repository, vendor_job)
+                async with repository._pool.connection() as conn:
+                    vendor = await (await conn.execute("select flow_output_revision,output_revision,recognized_vendor_id "
+                        "from business_vendor_resolution_rows where record_key='one'")).fetchall()
+                    assert vendor == [{"flow_output_revision": revision, "output_revision": vendor_revision,
+                                       "recognized_vendor_id": "bounded-vendor"}]
+                    assert await (await conn.execute("select to_jsonb(source) as value from source_transactions source "
+                        "where record_key='one'")).fetchone() == before_source
+                    assert await (await conn.execute("select to_jsonb(input) as value from split_rows input "
+                        "where record_key='one' order by row_id")).fetchall() == before_manual
         finally:
             await repository._pool.close()
 

@@ -472,7 +472,10 @@ class OriginalMasterImportAdapter:
 
     async def _consume_committed_import_jobs(self, *, row, user, authorize):
         """Shared exact-run consumer for original scheduled and human-review commits."""
-        from .compute_projection_jobs import run_compute_projection_jobs
+        from .compute_projection_jobs import (
+            compute_job_dependency_rank,
+            run_compute_projection_jobs,
+        )
         from .job_control import PostgresJobRuntimeControl
 
         if row.get("status")!="succeeded" or row.get("org_id")!=user.org_id or row.get("user_id")!=user.user_id:
@@ -482,6 +485,25 @@ class OriginalMasterImportAdapter:
         impact = self._impact(result.get("entity_type"))
         ids = self._job_ids(result, impact.compute_jobs)
         await authorize(job_types=impact.compute_jobs)
+        receipt_types = {job["job_id"]: job["job_type"] for job in result["queued_jobs"]}
+
+        async def bound_job(job_id):
+            job = await self.repository.get_compute_job(job_id, user=user)
+            if (job.job_id != job_id or job.job_type != receipt_types[job_id]
+                    or job.audit_id != result.get("audit_id")
+                    or job.operation_id != result.get("operation_id")
+                    or job.diagnostics_id != result.get("diagnostics_id")):
+                raise SourceQualificationError("api_original_file_job_owner_changed")
+            return job
+
+        # Old receipts retain their original order, including interleaved FLOW/
+        # vendor batches. Validate every original ID before ordering by persisted
+        # type; never let unverified receipt metadata reorder authorized work.
+        ranks = {}
+        for job_id in ids:
+            job = await bound_job(job_id)
+            ranks[job_id] = compute_job_dependency_rank(job.job_type)
+        ids = tuple(sorted(ids, key=ranks.__getitem__))
         scheduled_marker = None
         if self.source_id == "sfh_contracts":
             from .secure_file_imports import _request_from_durable
@@ -492,6 +514,7 @@ class OriginalMasterImportAdapter:
         async def authorize_job(cur, job):
             if job is not None and (str(job.get("job_id")) not in ids
                     or job.get("job_type") not in impact.compute_jobs
+                    or job.get("job_type") != receipt_types.get(str(job.get("job_id")))
                     or job.get("audit_id") != result.get("audit_id")
                     or job.get("operation_id") != result.get("operation_id")
                     or job.get("diagnostics_id") != result.get("diagnostics_id")):
@@ -507,11 +530,7 @@ class OriginalMasterImportAdapter:
             return self.last_compute
         async with self.repository._pool.connection() as conn:
             for job_id in ids:
-                job = await self.repository.get_compute_job(job_id, user=user)
-                if (job.audit_id != result.get("audit_id")
-                        or job.operation_id != result.get("operation_id")
-                        or job.diagnostics_id != result.get("diagnostics_id")):
-                    raise SourceQualificationError("api_original_file_job_owner_changed")
+                job = await bound_job(job_id)
                 if job.status in {"succeeded", "done"}:
                     continue
                 if job.status not in {"queued", "ready", "failed", "leased", "running"}:

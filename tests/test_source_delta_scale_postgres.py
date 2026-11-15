@@ -28,6 +28,8 @@ postgres_dsn = _postgres_dsn
 def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, monkeypatch, record_property, flow_delta):
     from psycopg import AsyncCursor
 
+    from business_api.project_grouping import project_directory_sql
+
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     if flow_delta:
         monkeypatch.setenv("BUSINESS_SOURCE_FLOW_DELTAS", "1")
@@ -105,6 +107,9 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 rows=incoming[:200], inventory=inventory, inventory_hash=checked.inventory_hash)
             assert len(json.dumps(commit.model_dump()).encode()) < len(json.dumps(initial.model_dump()).encode())
             body_reads, sql_times, publisher_body_scopes, rollup_reads = [], {}, [], []
+            directory_identity_reads = []
+            directory_identity_sql = " ".join((f"select project_id from {project_directory_sql()} project "
+                "where org_id=%s and coalesce(is_deleted,0)=0 order by project_id").lower().split())
             locked_parent_reads = []
             diagnostic_queries = {}
             execute = AsyncCursor.execute
@@ -230,12 +235,21 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                         diagnostic_queries.setdefault("source_coverage", (sql, params))
                     elif "pending_jobs as materialized" in normalized:
                         diagnostic_queries.setdefault("publication_inputs", (sql, params))
-                if normalized.startswith("select") and "raw_json" in normalized and "from source_transactions" in normalized:
+                directory_identity = normalized == directory_identity_sql
+                if (not directory_identity and normalized.startswith("select")
+                        and "raw_json" in normalized and "from source_transactions" in normalized):
                     body_reads.append((normalized, params))
                 if "version.values as base_values" in normalized:
                     publisher_body_scopes.append(set(params[2]))
                 query_started = perf_counter()
                 result = await execute(cur, sql, params, **kwargs)
+                if directory_identity:
+                    # The directory embeds master.raw_json and a source EXISTS,
+                    # but returns identities, not source bodies. Exempt only this
+                    # exact query and prove its actual result shape and org scope.
+                    assert params == ("local",)
+                    assert [cur.pgresult.fname(index) for index in range(cur.pgresult.nfields)] == [b"project_id"]
+                    directory_identity_reads.append(cur.pgresult.ntuples)
                 if normalized.startswith("select * from source_transactions where org_id") and "for update" in normalized:
                     locked_parent_reads.append((params, cur.pgresult.ntuples))
                 stats = sql_times.setdefault(normalized, [0, 0.0])
@@ -266,6 +280,7 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
             assert len(evidence_reads) == 1
             assert evidence_reads[0][1][:2] == ("local", "speed_lark")
             assert len(body_reads) == 3
+            assert len(directory_identity_reads) == int(flow_delta)
             assert all("record_key=any(" in sql for sql, _ in body_reads)
             assert all(set(params[-1]) == set(checked.upload_record_keys) for _, params in body_reads)
             assert len(locked_parent_reads) == 1

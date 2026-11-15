@@ -565,8 +565,14 @@ def test_projection_mapping_conflict_reaches_real_rollup_matcher_without_blockin
         "vendor_id": "supplier-1",
         "vendor_name": "Supplier",
         "warning_flags": list(projected.warning_flags),
+        "code_is_manual": projected.recognized_cost_code_state == "user",
     }
-    control = {**leaf, "row_id": "unaffected", "warning_flags": []}
+    # This matcher fixture reads an already published automatic allocation.
+    # Creating a new allocation remains guarded by the real worker/job scope.
+    control = {**leaf, "row_id": "unaffected", "warning_flags": [], "code_is_manual": False,
+               "contract_allocation": {"contract_id": cid, "code": CODE,
+                   "project_id": "project-1", "amount_minor": 1000,
+                   "source_item_id": "unaffected", "contract_line_ids": [contract["line_id"]]}}
 
     class Cursor:
         def __init__(self):
@@ -574,8 +580,13 @@ def test_projection_mapping_conflict_reaches_real_rollup_matcher_without_blockin
 
         async def execute(self, query, params=None):
             self.query = query
-            if "from business_flow_projection_leaf_rows leaf" in query:
+            if query.lstrip().startswith("select") and "from business_flow_projection_leaf_rows leaf" in query:
                 assert "leaf.warning_flags" in query
+            if query.lstrip().startswith("delete from business_contract_attribution_rows"):
+                from business_api.project_grouping import project_group_sql
+
+                assert project_group_sql() + "=any" in query
+                assert params == ("local", ["project-1"], "local", ["project-1"])
 
         async def fetchall(self):
             if "from business_flow_projection_leaf_rows leaf" in self.query:
@@ -621,8 +632,12 @@ def test_projection_mapping_conflict_reaches_real_rollup_matcher_without_blockin
     )
     writes = {r[1]: r for r in cur.writes}
     assert "unaffected" in writes
-    if choice is None:
-        assert manual.row_id not in writes
-    else:
-        assert manual.row_id in writes
-        assert json.loads(writes[manual.row_id][3]) == ([cid] if choice == "selected" else [])
+    assert json.loads(writes["unaffected"][3]) == [cid]
+    assert manual.row_id in writes
+    assert json.loads(writes[manual.row_id][3]) == ([] if choice == "clear" else [cid])
+    for row_id in ("unaffected", manual.row_id):
+        allocations = json.loads(writes[row_id][4])
+        assert sum(item["amount_minor"] for item in allocations) == 1000
+        assert all(item["project_id"] == "project-1" and item["code"] == CODE for item in allocations)
+    assert leaf["contract_allocation"] == {} and leaf["split_amount"] == 10
+    assert leaf["warning_flags"] == list(projected.warning_flags)

@@ -6,6 +6,7 @@ import pytest
 from business_api.compute_projection_jobs import run_compute_projection_jobs
 from business_api.models import ComputeJobStartRequest, UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.project_grouping import project_group_sql
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 from tests.test_source_flow_evidence import payment_source
@@ -62,18 +63,30 @@ def test_exact_descriptions_and_global_labels_publish_without_guessing(postgres_
                     assert done.completed == 1 and not done.failed, done.model_dump_json()
                 async with repo._pool.connection() as conn:
                     async with conn.cursor() as cur:
-                        await cur.execute("select record_key,recognized_project_id,split_amount,contract_allocation,warning_flags "
-                                          "from business_flow_projection_leaf_rows where is_leaf order by record_key,sort_order,row_id")
+                        await cur.execute("select record_key,recognized_project_id,recognized_project_state,project_name,"
+                                          "split_amount,contract_allocation,warning_flags,"
+                                          f"{project_group_sql()} as project_group "
+                                          "from business_flow_projection_leaf_rows leaf where is_leaf "
+                                          "order by record_key,sort_order,row_id")
                         leaves = await cur.fetchall()
                         grouped = {name: [row for row in leaves if row["record_key"] == "payment_lark:" + name]
                                    for name in ("exact", "mixed", "literal", "nonliteral")}
                         for name, project in (("exact", "A"), ("literal", "ALL")):
                             assert [float(row["split_amount"]) for row in grouped[name]] == [31.17, 68.83], grouped
                             assert all(row["recognized_project_id"] == project for row in grouped[name])
-                        for name in ("mixed", "nonliteral"):
-                            assert sum(float(row["split_amount"]) for row in grouped[name]) == 100, grouped
-                            assert all(not row["recognized_project_id"] for row in grouped[name])
-                            assert any("project_unresolved" in str(row["warning_flags"]) for row in grouped[name])
+                        mixed = grouped["mixed"]
+                        assert sum(float(row["split_amount"]) for row in mixed) == 100, grouped
+                        assert all(not row["recognized_project_id"] for row in mixed)
+                        assert any("project_unresolved" in str(row["warning_flags"]) for row in mixed)
+                        nonliteral = grouped["nonliteral"]
+                        assert [float(row["split_amount"]) for row in nonliteral] == [31.17, 68.83]
+                        assert all(not row["recognized_project_id"] for row in nonliteral)
+                        assert all(row["recognized_project_state"] == "unmatched" for row in nonliteral)
+                        assert all(row["project_name"] == "All Day Inspections" for row in nonliteral)
+                        assert all(row["project_group"] == "raw:All Day Inspections" for row in nonliteral)
+                        assert all(row["project_group"] not in {"A", "ALL"} for row in nonliteral)
+                        # Source-item/work evidence may remain; no contract may be invented.
+                        assert all(not row["contract_allocation"].get("contract_id") for row in nonliteral)
                         if pass_number:
                             assert leaves == previous
                         previous = leaves
