@@ -73,10 +73,18 @@ def test_bulk_publication_reads_shared_directories_once(postgres_dsn, monkeypatc
 
 
 @pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
-@pytest.mark.parametrize("failure", ["directory_bytes", "later_publication"])
-def test_full_shared_preparation_preserves_facts_and_rolls_back_every_output(postgres_dsn, monkeypatch, failure):
+@pytest.mark.parametrize("canonical", [False, True])
+@pytest.mark.parametrize("failure", ["directory_bytes", "later_preparation", "later_publication"])
+def test_full_shared_preparation_preserves_facts_and_rolls_back_every_output(postgres_dsn, monkeypatch, failure, canonical):
     import business_api.project_analysis_outputs as outputs
     import business_api.project_facts_publication as facts
+    import business_api.project_rollup_jobs as rollups
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    if canonical:
+        monkeypatch.setenv("BUSINESS_SCALAR_EDIT_MODE", "atomic_v1")
+    else:
+        monkeypatch.delenv("BUSINESS_SCALAR_EDIT_MODE", raising=False)
 
     tables = ("business_project_financial_seals", "business_project_financial_versions",
         "business_project_financial_presentations", "business_project_financial_publications",
@@ -99,21 +107,65 @@ def test_full_shared_preparation_preserves_facts_and_rolls_back_every_output(pos
                     await outputs.rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
             before = await read_outputs(repository)
             compact, publish = facts.compact_prepared_facts, outputs.publish_project_analysis
+            prepare, publish_rollup = facts.prepare_project_facts, rollups.publish_prepared_project_rollup
+            candidates = facts.prepare_publication_candidates
+            coverage = PostgresReadModelProvider.project_input_coverage
+            identities = PostgresReadModelProvider.publication_flow_identities
             prepared_projects, published_projects = [], []
+            inputs, expected_packets = {}, {}
+            failure_enabled = True
+            projects = ["project-1", "shared-a", "shared-b"]
+
+            async def captured_candidates(*args, **kwargs):
+                inputs["candidates"] = await candidates(*args, **kwargs)
+                return inputs["candidates"]
+
+            def captured_coverage(*args, **kwargs):
+                inputs["coverage"] = coverage(*args, **kwargs)
+                return inputs["coverage"]
+
+            def captured_identities(*args, **kwargs):
+                inputs["identities"] = identities(*args, **kwargs)
+                return inputs["identities"]
+
+            async def checked_rollup(cur, job, prepared):
+                # Recreate the old all-prepare-before-publish ordering only as
+                # this small oracle. Every later streamed packet must match its
+                # complete pre-publication facts, including generated_at.
+                for project_id in projects:
+                    expected_packets[project_id] = await prepare(cur, org_id="local", project_id=project_id,
+                        financial_values=prepared.values_by_project[project_id], source_coverage=inputs["coverage"],
+                        financial_changed=prepared.financial_changed, candidate_inputs=inputs["candidates"],
+                        flow_identity=inputs["identities"][project_id])
+                result = await publish_rollup(cur, job, prepared)
+                from business_api.analysis_projections import _metadata
+
+                after = await outputs._build_with_transaction_reader(cur, lambda fetchall:
+                    _metadata(fetchall, org_id="local", view_key="cost_code", project_ids=("project-1",),
+                              prepared_project_revision=1))
+                assert after["generated_at"] != expected_packets["project-1"]["facts"]["presentation_context"]["native"]["generated_at"]
+                return result
+
+            async def checked_prepare(*args, project_id, **kwargs):
+                if failure_enabled and failure == "later_preparation" and published_projects:
+                    raise RuntimeError("injected later full preparation failure")
+                result = await prepare(*args, project_id=project_id, **kwargs)
+                assert result == expected_packets[project_id]
+                return result
 
             def checked_compact(packet, **kwargs):
-                expected = facts.bind_project_facts(deepcopy(packet), revision=10,
+                expected = facts.bind_project_facts(deepcopy(expected_packets[packet["facts"]["project_id"]]), revision=10,
                     directory=deepcopy(kwargs["directory"]), include_size=True)
                 result = compact(packet, **kwargs)
                 assert facts.bind_project_facts(result, revision=10, include_size=True) == expected
                 assert result.directory_gzip is kwargs["directory_gzip"]
                 prepared_projects.append(packet["facts"]["project_id"])
-                if failure == "directory_bytes":
+                if failure_enabled and failure == "directory_bytes":
                     result.directory_gzip = b"changed after preparation"
                 return result
 
             async def checked_publish(*args, project_id, **kwargs):
-                if failure == "later_publication" and published_projects:
+                if failure_enabled and failure == "later_publication" and published_projects:
                     raise RuntimeError("injected later full publication failure")
                 result = await publish(*args, project_id=project_id, **kwargs)
                 published_projects.append(project_id)
@@ -121,28 +173,37 @@ def test_full_shared_preparation_preserves_facts_and_rolls_back_every_output(pos
 
             with monkeypatch.context() as patch:
                 patch.setattr(facts, "compact_prepared_facts", checked_compact)
+                patch.setattr(facts, "prepare_project_facts", checked_prepare)
+                patch.setattr(facts, "prepare_publication_candidates", captured_candidates)
+                patch.setattr(PostgresReadModelProvider, "project_input_coverage", captured_coverage)
+                patch.setattr(PostgresReadModelProvider, "publication_flow_identities", captured_identities)
+                patch.setattr(rollups, "publish_prepared_project_rollup", checked_rollup)
                 patch.setattr(outputs, "publish_project_analysis", checked_publish)
                 error = ReadModelUnavailable if failure == "directory_bytes" else RuntimeError
-                message = "shared directory" if failure == "directory_bytes" else "later full publication"
+                message = "shared directory" if failure == "directory_bytes" else "later full"
                 with pytest.raises(error, match=message):
                     async with repository._pool.connection() as conn:
                         async with conn.cursor() as cur:
                             await outputs.rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
-            assert prepared_projects == ["project-1", "shared-a", "shared-b"]
-            assert len(published_projects) == (0 if failure == "directory_bytes" else 1)
-            assert await read_outputs(repository) == before, "financial versions, pointers and earlier facts must all roll back"
-            async with repository._pool.connection() as conn:
-                async with conn.cursor() as cur:
-                    result = await outputs.rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
-                    await cur.execute("select project_id,payload_gzip,content_hash from business_project_runtime_snapshots "
-                                      "where revision=%s", (result.output_revision,))
-                    rows = await cur.fetchall()
-            assert {row["project_id"] for row in rows} == set(prepared_projects)
+                assert prepared_projects == projects[:2 if failure == "later_publication" else 1]
+                assert len(published_projects) == (0 if failure == "directory_bytes" else 1)
+                assert await read_outputs(repository) == before, "financial versions, pointers and earlier facts must all roll back"
+                failure_enabled = False
+                prepared_projects.clear()
+                published_projects.clear()
+                async with repository._pool.connection() as conn:
+                    async with conn.cursor() as cur:
+                        result = await outputs.rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
+                        await cur.execute("select project_id,payload_gzip,content_hash from business_project_runtime_snapshots "
+                                          "where revision=%s", (result.output_revision,))
+                        rows = await cur.fetchall()
+            assert prepared_projects == published_projects == projects
+            assert {row["project_id"] for row in rows} == set(projects)
             from costflow.services.project_facts import decode_project_facts
             for row in rows:
                 packet, _, _ = decode_project_facts(gzip.decompress(row["payload_gzip"]), expected_hash=row["content_hash"],
                     expected_org_id="local", expected_project_id=row["project_id"])
-                assert {project["project_id"] for project in packet["scope"]["project_master_rows"]} == set(prepared_projects)
+                assert {project["project_id"] for project in packet["scope"]["project_master_rows"]} == set(projects)
         finally:
             await repository._pool.close()
     _run_async(scenario())

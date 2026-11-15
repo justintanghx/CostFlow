@@ -627,8 +627,15 @@ Full-project preparation retains one immutable compressed directory, with its
 hash bound into each project's private packet, instead of duplicating that
 directory in every prepared gzip. Its retained raw representation, compressed
 bytes and shared fragments remain included in the same capacity check. Binding
-restores the complete directory from the verified bytes; preparation order and
-the atomic publication transaction remain unchanged.
+restores the complete directory from the verified bytes. Global eager publication
+already owns the exclusive organization input gate: it freezes each project's
+metadata and any ledger-only fallback values before advancing the financial head,
+then prepares, binds and publishes one project packet at a time in that same
+transaction. Frozen inputs and the live packet share the unchanged 128 MiB limit;
+any later preparation or publication failure rolls back every earlier write.
+Its financial counter lock is held during this bounded project preparation.
+Scoped eager work still prepares all packets before taking that counter lock, so
+unrelated scoped projects do not acquire additional preparation-time contention.
 Binding can reuse unchanged JSON member fragments from that project's decoded
 preparation; the transient fragments share the
 8 MiB cache budget and are released after binding. Each final project carries its own complete

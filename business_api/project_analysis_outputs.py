@@ -186,7 +186,8 @@ def read_contract_links(fetchall, *, org_id, project_ids):
 
 
 async def rebuild_project_analysis(cur, job):
-    """Prepare protected project facts, then atomically publish their small heads."""
+    """Publish protected project facts in one atomic, bounded transaction."""
+    from .analysis_projections import _metadata
     from .deferred_project_publication import DEFERRED_PUBLICATION_MODE
     from .dependency_scopes import (
         candidate_directory_hash,
@@ -266,28 +267,65 @@ async def rebuild_project_analysis(cur, job):
         provider_for(fetchall).project_input_coverage(project_ids=tuple(active))) if active else None
     flow_identities = await _build_with_transaction_reader(cur, lambda fetchall:
         provider_for(fetchall).publication_flow_identities(project_ids=tuple(active))) if len(active) > 1 else None
+    # Global work already owns the exclusive organization input gate. Freeze
+    # its small prestate before publication, then stream its project packets.
+    # Scoped work keeps preparing before the shared financial counter lock so
+    # unrelated projects do not wait on that counter during preparation.
+    prepared_inputs = {}
     for project_id in active:
         financial_values = prepared_rollup.values_by_project.get(project_id)
+        fallback = None
         if financial_values is None:
             await cur.execute("select values from business_project_financial_current_read where org_id='local' and project_id=%s",
                               (project_id,))
             previous = await cur.fetchone()
             if previous is None:
                 raise ReadModelUnavailable("ledger annotations have no published project financial facts")
-            financial_values = previous["values"]
-        await retain(project_id, await prepare_project_facts(cur, org_id="local", project_id=project_id,
-                                                             financial_values=financial_values, source_coverage=coverage,
-                                                             financial_changed=prepared_rollup.financial_changed,
-                                                             candidate_inputs=candidate_inputs,
-                                                             flow_identity=flow_identities[project_id] if flow_identities is not None else None))
+            fallback = previous["values"]
+            del previous
+            financial_values = fallback
+        if not guard.scope.global_write:
+            await retain(project_id, await prepare_project_facts(cur, org_id="local", project_id=project_id,
+                financial_values=financial_values, source_coverage=coverage,
+                financial_changed=prepared_rollup.financial_changed, candidate_inputs=candidate_inputs,
+                flow_identity=flow_identities[project_id] if flow_identities is not None else None))
+            continue
+        # _metadata observes the latest financial output's time. Ledger-only
+        # fallback values can also change during a legacy version migration.
+        metadata = await _build_with_transaction_reader(cur, lambda fetchall, project_id=project_id:
+            _metadata(fetchall, org_id="local", view_key="cost_code", project_ids=(project_id,),
+                      prepared_project_revision=1))
+        retained = _serialized_preparation_bytes(metadata) + (_serialized_preparation_bytes(fallback) if fallback is not None else 0)
+        prepared_bytes += retained
+        if prepared_bytes > MAX_PREPARED_BYTES:
+            raise ReadModelUnavailable("project publication exceeds the bounded prepared-data capacity")
+        prepared_inputs[project_id] = (metadata, fallback, retained)
     await validate_projection_scope(cur, guard)
     result = await publish_prepared_project_rollup(cur, job, prepared_rollup)
     terminal_jobs = await load_publication_terminal_jobs(cur)
-    for project_id in tuple(prepared):
+    # The same guarded transaction owns every source read and write. Global work
+    # keeps one compact packet at a time; any later preparation/publication
+    # failure still rolls back the financial head and all preceding projects.
+    for project_id in active:
+        if guard.scope.global_write:
+            metadata, fallback, retained = prepared_inputs.pop(project_id)
+            financial_values = prepared_rollup.values_by_project.get(project_id)
+            if financial_values is None:
+                financial_values = fallback
+            await retain(project_id, await prepare_project_facts(cur, org_id="local", project_id=project_id,
+                                                             financial_values=financial_values, source_coverage=coverage,
+                                                             financial_changed=prepared_rollup.financial_changed,
+                                                             candidate_inputs=candidate_inputs,
+                                                              prepared_metadata=metadata,
+                                                             flow_identity=flow_identities[project_id] if flow_identities is not None else None))
+        packet_bytes = len(prepared[project_id])
         await publish_project_analysis(cur, org_id="local", project_id=project_id, revision=result.output_revision,
                                        candidate_inputs_hash=candidate_inputs_hash, prepared=prepared.pop(project_id),
                                        ledger_comparison_input_hash=job.get("_ledger_comparison_input_hashes", {}).get(project_id),
                                        terminal_jobs=terminal_jobs, candidate_inputs=candidate_inputs)
+        if guard.scope.global_write:
+            prepared_bytes -= retained + packet_bytes
+            del metadata, fallback, financial_values
     # Directory-only changes can touch every project. Retain one verified
     # existing packet at a time, not the sum of all historical fact bundles.
     # All writes still use this same guarded transaction: any later failure

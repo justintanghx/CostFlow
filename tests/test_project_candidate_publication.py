@@ -465,10 +465,12 @@ def test_full_preparation_shares_frozen_directory_without_changing_bound_facts(c
         bind_project_facts(packet, revision=10)
 
 
-@pytest.mark.parametrize("capacity", ["all_projects", "shared_too_large", "packet_too_large"])
-def test_active_rebuild_retains_shared_directory_once_and_enforces_capacity(monkeypatch, capacity):
+@pytest.mark.parametrize("canonical", [False, True])
+@pytest.mark.parametrize("capacity", ["all_projects", "shared_too_large", "packet_too_large", "prestate_too_large", "scoped"])
+def test_active_rebuild_retains_shared_directory_once_and_enforces_capacity(monkeypatch, capacity, canonical):
     from types import SimpleNamespace
 
+    import business_api.analysis_projections as analysis
     import business_api.dependency_scopes as dependencies
     import business_api.ledger_comparison_refresh as ledger
     import business_api.project_analysis_outputs as outputs
@@ -477,7 +479,14 @@ def test_active_rebuild_retains_shared_directory_once_and_enforces_capacity(monk
     import business_api.project_runtime_outputs as runtime
     from business_api.postgres_read_models import PostgresReadModelProvider
 
-    facts, _, _ = _published_candidate_input()
+    facts, _, _ = _published_candidate_input(canonical=canonical)
+    # Each project's own facts are large enough that retaining the complete
+    # batch exceeds the limit even after removing every shared directory.
+    facts["profile"]["capacity_probe"] = "".join(hashlib.sha256(str(index).encode()).hexdigest() for index in range(600))
+    metadata = {"generated_at": facts["presentation_context"]["native"]["generated_at"],
+                "component_revisions": deepcopy(facts["component_revisions"])}
+    values = facts["scope"]["project_financial_rows"][0]["values"]
+    values["prestate_marker"] = "original"
     projects = [{"project_id": str(index), "project_name": hashlib.sha256(str(index).encode()).hexdigest()}
                 for index in range(300)]
     directory = {"project_master_rows": projects, "candidate_sources": {}}
@@ -486,25 +495,50 @@ def test_active_rebuild_retains_shared_directory_once_and_enforces_capacity(monk
     candidates = {"directory": directory, "directory_gzip": directory_gzip, "shared_subtrees": shared}
     packet = {"facts": facts, "flow_identity": {"scope_key": "project-1", "authorized_project_ids": ["project-1"],
         "flow_projection_revision": "9", "flow_count": 2}, "financial_changed": True}
-    full_size = len(compact_prepared_facts(deepcopy(packet), directory=directory)) + len(directory_gzip)
+    packet_size = len(compact_prepared_facts(deepcopy(packet), directory=directory))
     shared_size = (outputs._serialized_preparation_bytes(directory) + len(directory_gzip)
                    + sum(len(part) for _, parts in shared.values() for part in parts))
-    limit = shared_size + full_size * 3
+    prestate_size = outputs._serialized_preparation_bytes(metadata) * 10 + outputs._serialized_preparation_bytes(values)
+    limit = shared_size + prestate_size + packet_size * 2
+    assert shared_size + packet_size * 10 > limit
     if capacity == "shared_too_large":
         limit = shared_size - 1
     elif capacity == "packet_too_large":
-        limit = shared_size + 1
+        limit = shared_size + prestate_size + 1
+    elif capacity == "prestate_too_large":
+        limit = shared_size + prestate_size - 1
+    elif capacity == "scoped":
+        limit = shared_size + packet_size * 11
     events, published = [], []
+    state = {"published": False, "fallback": deepcopy(values)}
     class Cursor:
         async def execute(self, *args):
             pass
         async def fetchall(self):
             return []
+        async def fetchone(self):
+            events.append(("fallback", "9"))
+            assert not state["published"]
+            return {"values": deepcopy(state["fallback"])}
     async def fixed(value, *args, **kwargs):
         return value
+    def read_metadata(*args, project_ids, **kwargs):
+        events.append(("metadata", project_ids[0]))
+        assert not state["published"], "metadata must be sealed before the financial head advances"
+        return deepcopy(metadata)
     async def prepare(*args, project_id, **kwargs):
         events.append(("prepare", project_id))
-        return deepcopy(packet)
+        assert kwargs["financial_values"] == values, "ledger-only values must retain the pre-publication state"
+        sealed = kwargs.get("prepared_metadata") or read_metadata(project_ids=(project_id,))
+        assert sealed == metadata
+        result = deepcopy(packet)
+        result["facts"]["presentation_context"]["native"].update(deepcopy(sealed))
+        return result
+    async def publish_rollup(*args):
+        state["published"] = True
+        state["fallback"] = {**values, "prestate_marker": "changed by publication"}
+        events.append(("financial", "all"))
+        return SimpleNamespace(output_revision=10)
     async def publish(*args, project_id, prepared, **kwargs):
         events.append(("publish", project_id))
         assert prepared.directory_gzip is directory_gzip
@@ -512,13 +546,15 @@ def test_active_rebuild_retains_shared_directory_once_and_enforces_capacity(monk
         published.append(project_id)
     async def reader(cur, callback):
         return callback(None)
-    monkeypatch.setattr(dependencies, "lock_projection_scope", lambda *a: fixed(SimpleNamespace(scope=SimpleNamespace(global_write=True))))
+    monkeypatch.setattr(dependencies, "lock_projection_scope", lambda *a: fixed(SimpleNamespace(
+        scope=SimpleNamespace(global_write=capacity != "scoped"))))
     monkeypatch.setattr(dependencies, "validate_projection_scope", lambda *a: fixed(None))
     monkeypatch.setattr(dependencies, "candidate_directory_hash", lambda *a: fixed("directory"))
-    monkeypatch.setattr(ledger, "refresh_ledger_comparisons", lambda *a: fixed(set()))
+    monkeypatch.setattr(ledger, "refresh_ledger_comparisons", lambda *a: fixed({"9"}))
     monkeypatch.setattr(rollups, "prepare_project_rollup", lambda *a: fixed(SimpleNamespace(
-        replay=None, values_by_project={str(index): {} for index in range(10)}, financial_changed=True)))
-    monkeypatch.setattr(rollups, "publish_prepared_project_rollup", lambda *a: fixed(SimpleNamespace(output_revision=10)))
+        replay=None, values_by_project={str(index): deepcopy(values) for index in range(9)}, financial_changed=True)))
+    monkeypatch.setattr(rollups, "publish_prepared_project_rollup", publish_rollup)
+    monkeypatch.setattr(analysis, "_metadata", read_metadata)
     monkeypatch.setattr(runtime, "load_publication_terminal_jobs", lambda *a: fixed([]))
     monkeypatch.setattr(publication, "prepare_publication_candidates", lambda *a, **k: fixed(candidates))
     monkeypatch.setattr(publication, "prepare_project_facts", prepare)
@@ -527,12 +563,20 @@ def test_active_rebuild_retains_shared_directory_once_and_enforces_capacity(monk
     monkeypatch.setattr(outputs, "publish_project_analysis", publish)
     monkeypatch.setattr(PostgresReadModelProvider, "project_input_coverage", lambda *a, **k: {"complete": True})
     monkeypatch.setattr(PostgresReadModelProvider, "publication_flow_identities", lambda *a, **k: {str(index): None for index in range(10)})
-    if capacity == "all_projects":
+    if capacity in {"all_projects", "scoped"}:
         asyncio.run(outputs.rebuild_project_analysis(Cursor(), {}))
         assert published == [str(index) for index in range(10)]
-        assert events[:10] == [("prepare", str(index)) for index in range(10)], "all inputs must still precede publication"
+        if capacity == "scoped":
+            assert events[:22] == [*((action, str(index)) for index in range(9) for action in ("prepare", "metadata")),
+                                   ("fallback", "9"), ("prepare", "9"), ("metadata", "9"), ("financial", "all")]
+            assert events[22:] == [("publish", str(index)) for index in range(10)]
+        else:
+            assert events[:12] == [*(("metadata", str(index)) for index in range(9)),
+                                   ("fallback", "9"), ("metadata", "9"), ("financial", "all")]
+            assert events[12:] == [(action, str(index)) for index in range(10) for action in ("prepare", "publish")]
     else:
         from business_api.read_models import ReadModelUnavailable
         with pytest.raises(ReadModelUnavailable, match="bounded prepared-data"):
             asyncio.run(outputs.rebuild_project_analysis(Cursor(), {}))
         assert published == []
+        assert state["published"] is (capacity == "packet_too_large")

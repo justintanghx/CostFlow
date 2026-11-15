@@ -1,4 +1,4 @@
-"""Prepare canonical project facts before taking the short publication lock."""
+"""Prepare and bind canonical project facts without repeating financial calculations."""
 
 from __future__ import annotations
 
