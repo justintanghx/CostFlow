@@ -158,6 +158,25 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(
             return sorted(jobs, key=lambda job: legacy_order.index(job.job_type))
 
         monkeypatch.setattr(source_contract_rebuild, "queue_source_contract_projection_jobs", queue_legacy_receipt)
+    elif receipt_shape == "interleaved-257":
+        from business_api import file_imports
+
+        original_queue = file_imports._queue_jobs
+        queue_serial = 0
+
+        def reverse_queue_uuid():
+            nonlocal queue_serial
+            queue_serial += 1
+            return SimpleNamespace(hex=f"{(1 << 128) - queue_serial:032x}")
+
+        async def queue_reverse_uuid(*args, **kwargs):
+            # Replace only this module's dependency during its queue call, not
+            # uuid.uuid4 globally or any run/audit/session identity generator.
+            with monkeypatch.context() as queue_patch:
+                queue_patch.setattr(file_imports, "uuid", SimpleNamespace(uuid4=reverse_queue_uuid))
+                return await original_queue(*args, **kwargs)
+
+        monkeypatch.setattr(file_imports, "_queue_jobs", queue_reverse_uuid)
 
     async def scenario():
         repo, schedule, store, _service, adapter, worker, _identity = await setup(postgres_dsn)
@@ -230,6 +249,14 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(
                     assert types.index("recalculate_supplier_rollups") < types.index("recalculate_contract_rollups")
                 elif receipt_shape == "interleaved-257":
                     assert types[:4] == ["rebuild_split_rows", "rebuild_vendor_resolution"] * 2
+                    batch_jobs = result["queued_jobs"][:4]
+                    assert batch_jobs[0]["job_id"] > batch_jobs[2]["job_id"]
+                    assert batch_jobs[1]["job_id"] > batch_jobs[3]["job_id"]
+                    async with repo._pool.connection() as conn:
+                        times = await (await conn.execute(
+                            "select not_before,created_at from business_compute_jobs where job_id=any(%s::text[])",
+                            ([job["job_id"] for job in batch_jobs],))).fetchall()
+                    assert len(times) == 4 and len({(job["not_before"], job["created_at"]) for job in times}) == 1
                     source_sets = [job["request_scope"]["source_records"] for job in result["queued_jobs"]
                                    if job["job_type"] == "rebuild_split_rows"]
                     assert [len(records) for records in source_sets] == [256, 1]
@@ -267,7 +294,8 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(
             if completed["status"] != "succeeded":
                 async with repo._pool.connection() as conn:
                     async with conn.cursor() as cur:
-                        await cur.execute("select job_type,status,last_error from business_compute_jobs")
+                        await cur.execute("select job_id,operation_id,job_type,status,attempts,not_before,created_at,last_error "
+                                          "from business_compute_jobs order by not_before,created_at,job_id")
                         pytest.fail(str(await cur.fetchall()))
             async with repo._pool.connection() as conn:
                 async with conn.cursor() as cur:

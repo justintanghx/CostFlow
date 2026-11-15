@@ -478,7 +478,8 @@ class OriginalMasterImportAdapter:
         )
         from .job_control import PostgresJobRuntimeControl
 
-        if row.get("status")!="succeeded" or row.get("org_id")!=user.org_id or row.get("user_id")!=user.user_id:
+        if (row.get("status")!="succeeded" or user.org_id!="local"
+                or row.get("org_id")!=user.org_id or row.get("user_id")!=user.user_id):
             raise SourceQualificationError("api_original_file_commit_unbound")
         result = dict(row.get("result") or {})
         self.last_import_result = result
@@ -503,7 +504,6 @@ class OriginalMasterImportAdapter:
         for job_id in ids:
             job = await bound_job(job_id)
             ranks[job_id] = compute_job_dependency_rank(job.job_type)
-        ids = tuple(sorted(ids, key=ranks.__getitem__))
         scheduled_marker = None
         if self.source_id == "sfh_contracts":
             from .secure_file_imports import _request_from_durable
@@ -529,6 +529,21 @@ class OriginalMasterImportAdapter:
             self.last_compute["status"] = "succeeded"
             return self.last_compute
         async with self.repository._pool.connection() as conn:
+            # Same-type global batches share transaction timestamps. Their UUID
+            # tie-break, and retry not_before changes, must match claim fairness.
+            ordered = await (await conn.execute(
+                "select job.job_id,job.job_type from business_compute_jobs job "
+                "join business_mutations mutation on mutation.audit_id=job.audit_id "
+                "where job.job_id=any(%s::text[]) and job.audit_id=%s "
+                "and job.operation_id=%s and job.diagnostics_id=%s and mutation.user_id=%s "
+                "order by job.not_before,job.created_at,job.job_id",
+                (list(ids), result.get("audit_id"), result.get("operation_id"),
+                 result.get("diagnostics_id"), user.user_id))).fetchall()
+            ordered_ids = tuple(job["job_id"] for job in ordered)
+            if (len(ordered_ids) != len(ids) or set(ordered_ids) != set(ids)
+                    or any(job["job_type"] != receipt_types[job["job_id"]] for job in ordered)):
+                raise SourceQualificationError("api_original_file_job_owner_changed")
+            ids = tuple(sorted(ordered_ids, key=ranks.__getitem__))
             for job_id in ids:
                 job = await bound_job(job_id)
                 if job.status in {"succeeded", "done"}:

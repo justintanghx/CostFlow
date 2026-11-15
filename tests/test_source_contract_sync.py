@@ -276,7 +276,7 @@ def test_job_receipt_accepts_bounded_repeated_types_but_rejects_unknown_jobs():
         SourceContractImportAdapter._job_ids({"queued_jobs": [{"job_id": "c" * 32, "job_type": "unknown"}]}, COMPUTE_JOBS)
 
 
-def _receipt_consumer_fixture(monkeypatch, types):
+def _receipt_consumer_fixture(monkeypatch, types, *, job_ids=None):
     """Use the real receipt consumer with an offline durable-admission double."""
     from contextlib import asynccontextmanager
 
@@ -284,7 +284,8 @@ def _receipt_consumer_fixture(monkeypatch, types):
     from business_api.models import ComputeJobRunResponse
 
     request, _claim, _payload = request_and_claim()
-    jobs = [{"job_id": f"{index:032x}", "job_type": kind} for index, kind in enumerate(types, 1)]
+    job_ids = job_ids or tuple(f"{index:032x}" for index in range(1, len(types) + 1))
+    jobs = [{"job_id": job_id, "job_type": kind} for job_id, kind in zip(job_ids, types, strict=True)]
     result = {"entity_type": "contract_ledger", "audit_id": "audit", "operation_id": "operation",
               "diagnostics_id": "diagnostics", "queued_jobs": jobs}
     row = {"status": "succeeded", "org_id": USER.org_id, "user_id": USER.user_id,
@@ -293,13 +294,42 @@ def _receipt_consumer_fixture(monkeypatch, types):
               "import_run_id": row["run_id"]}
     persisted = {job["job_id"]: {**job, "audit_id": "audit", "operation_id": "operation",
         "diagnostics_id": "diagnostics", "status": "queued", "attempts": 0,
+        "owner_user_id": USER.user_id, "not_before": datetime(2026, 11, 10, tzinfo=UTC),
+        "created_at": datetime(2026, 11, 10, tzinfo=UTC),
         "request_scope": {"source_schedule_import": marker}} for job in jobs}
-    observed = {"attempted": [], "authorized": [], "stop": None, "denied_type": None}
+    observed = {"attempted": [], "authorized": [], "stop": None, "denied_type": None, "order_drift": None}
+
+    def fairness_key(job):
+        return job["not_before"], job["created_at"], job["job_id"]
+
+    class Connection:
+        async def execute(self, sql, params):
+            assert "order by job.not_before,job.created_at,job.job_id" in sql
+            assert "join business_mutations mutation on mutation.audit_id=job.audit_id" in sql
+            ids, audit, operation, diagnostics, owner = params
+            assert (audit, operation, diagnostics, owner) == ("audit", "operation", "diagnostics", USER.user_id)
+            matches = sorted((job for job in persisted.values() if job["job_id"] in ids
+                              and (job["audit_id"], job["operation_id"], job["diagnostics_id"], job["owner_user_id"])
+                              == (audit, operation, diagnostics, owner)), key=fairness_key)
+            rows = [{"job_id": job["job_id"], "job_type": job["job_type"]} for job in matches]
+            if observed["order_drift"] == "missing":
+                rows.pop()
+            elif observed["order_drift"] == "extra":
+                rows.append({"job_id": "f" * 32, "job_type": "rebuild_split_rows"})
+            elif observed["order_drift"] == "duplicate":
+                rows.append(rows[0])
+            elif observed["order_drift"] == "type":
+                rows[0]["job_type"] = "recalculate_supplier_rollups"
+
+            async def fetchall():
+                return rows
+
+            return SimpleNamespace(fetchall=fetchall)
 
     class Pool:
         @asynccontextmanager
         async def connection(self):
-            yield object()
+            yield Connection()
 
     async def get_job(job_id, *, user):
         assert user == USER
@@ -318,8 +348,16 @@ def _receipt_consumer_fixture(monkeypatch, types):
         await authorize_job(object(), None)
         await authorize_job(object(), job)
         rank = engine._COMPUTE_JOB_DEPENDENCY_ORDER.index(job["job_type"])
-        if any(value["status"] != "succeeded" and engine._COMPUTE_JOB_DEPENDENCY_ORDER.index(value["job_type"]) < rank
+        if any(value["operation_id"] == job["operation_id"] and value["status"] != "succeeded"
+               and engine._COMPUTE_JOB_DEPENDENCY_ORDER.index(value["job_type"]) < rank
                for value in persisted.values()):
+            return ComputeJobRunResponse()
+        ready = [value for value in persisted.values() if value["status"] == "queued" and not any(
+            dependency["operation_id"] == value["operation_id"] and dependency["status"] != "succeeded"
+            and engine._COMPUTE_JOB_DEPENDENCY_ORDER.index(dependency["job_type"])
+            < engine._COMPUTE_JOB_DEPENDENCY_ORDER.index(value["job_type"])
+            for dependency in persisted.values())]
+        if any(fairness_key(value) < fairness_key(job) for value in ready):
             return ComputeJobRunResponse()
         if observed["stop"] == "unclaimable":
             return ComputeJobRunResponse()
@@ -354,6 +392,55 @@ def test_exact_receipt_consumer_orders_verified_dependencies_without_changing_re
     assert [job_id for job_id in observed["attempted"] if job_id in flow_ids] == flow_ids
     for kind in types:
         assert (kind,) in observed["authorized"]
+
+
+@pytest.mark.parametrize("key", ["not_before", "created_at", "job_id"])
+def test_exact_receipt_consumer_uses_persisted_fairness_within_dependency_rank(monkeypatch, key):
+    types = ("rebuild_split_rows", "rebuild_vendor_resolution", "rebuild_split_rows", "rebuild_vendor_resolution",
+             "recalculate_contract_rollups", "recalculate_supplier_rollups", "recalculate_project_rollups")
+    ids = tuple(f"{index:032x}" for index in (7, 6, 5, 4, 3, 2, 1))
+    adapter, row, persisted, observed, authorize = _receipt_consumer_fixture(monkeypatch, types, job_ids=ids)
+    for earlier in (ids[0], ids[1]):
+        if key != "job_id":
+            # Earlier time wins even though its UUID is larger. For not_before,
+            # deliberately make created_at disagree as well.
+            persisted[earlier][key] -= timedelta(seconds=1)
+            if key == "not_before":
+                persisted[earlier]["created_at"] += timedelta(seconds=1)
+    before = deepcopy(row)
+    result = asyncio.run(adapter._consume_committed_import_jobs(row=row, user=USER, authorize=authorize))
+    expected = (ids[2], ids[0], ids[3], ids[1], *ids[4:]) if key == "job_id" else (ids[0], ids[2], ids[1], ids[3], *ids[4:])
+    assert result["status"] == "succeeded" and observed["attempted"] == list(expected)
+    assert row == before and all(job["attempts"] == 1 for job in persisted.values())
+
+
+@pytest.mark.parametrize("drift", ["missing", "extra", "duplicate", "type", "owner", "org"])
+def test_exact_receipt_consumer_rejects_unbound_persisted_order(monkeypatch, drift):
+    adapter, row, persisted, observed, authorize = _receipt_consumer_fixture(
+        monkeypatch, ("recalculate_contract_rollups", "recalculate_supplier_rollups"))
+    user = USER
+    if drift == "owner":
+        next(iter(persisted.values()))["owner_user_id"] = "foreign-owner"
+    elif drift == "org":
+        row["org_id"] = "foreign-org"
+        user = USER.model_copy(update={"org_id": "foreign-org"})
+    else:
+        observed["order_drift"] = drift
+    with pytest.raises(ValueError, match="api_original_file_(job_owner_changed|commit_unbound)"):
+        asyncio.run(adapter._consume_committed_import_jobs(row=row, user=user, authorize=authorize))
+    assert observed["attempted"] == [] and all(job["attempts"] == 0 for job in persisted.values())
+
+
+def test_exact_receipt_consumer_does_not_overtake_foreign_global_job(monkeypatch):
+    adapter, row, persisted, observed, authorize = _receipt_consumer_fixture(
+        monkeypatch, ("recalculate_contract_rollups", "recalculate_supplier_rollups"))
+    foreign = {**deepcopy(next(iter(persisted.values()))), "job_id": "f" * 32, "operation_id": "foreign-operation"}
+    foreign["not_before"] -= timedelta(seconds=1)
+    persisted[foreign["job_id"]] = foreign
+    before = deepcopy(row)
+    result = asyncio.run(adapter._consume_committed_import_jobs(row=row, user=USER, authorize=authorize))
+    assert result["status"] == "pending" and row == before
+    assert observed["attempted"] == [] and all(job["attempts"] == 0 for job in persisted.values())
 
 
 @pytest.mark.parametrize("change", ["unknown", "forged-type", "foreign-operation", "extra-id", "revoked"])
