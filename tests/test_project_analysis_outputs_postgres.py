@@ -1037,11 +1037,38 @@ def test_global_financial_repair_recalculates_changed_amounts_and_new_project(
             assert values["project-1"]["summary_incurred_cost"] == before["values"]["summary_incurred_cost"] + 11
             assert all(row["output_revision"] == result.output_revision for row in rows)
             assert {row["project_id"] for row in snapshots} == set(values)
-            from costflow.services.project_facts import decode_project_facts
+            from costflow.services.project_fact_views import _financial_facts_by_code
+            from costflow.services.project_facts import (
+                CANONICAL_FINANCIAL_SCHEMA,
+                SCHEMA_VERSION,
+                decode_project_facts,
+            )
             for row in snapshots:
-                packet, _, _ = decode_project_facts(gzip.decompress(row["payload_gzip"]), expected_hash=row["content_hash"],
+                packet, scope, _ = decode_project_facts(gzip.decompress(row["payload_gzip"]), expected_hash=row["content_hash"],
                     expected_org_id="local", expected_project_id=row["project_id"])
-                assert packet["scope"]["project_financial_rows"][0]["values"] == values[row["project_id"]]
+                project_id = row["project_id"]
+                expected_values = values[project_id]
+                financial_rows = packet["scope"]["project_financial_rows"]
+                assert len(financial_rows) == 1 and financial_rows[0]["project_id"] == project_id
+                assert financial_rows[0]["output_revision"] == result.output_revision
+                if packet["schema_version"] == CANONICAL_FINANCIAL_SCHEMA:
+                    assert financial_rows[0]["values"] == expected_values
+                else:
+                    # v2 carries cost-code financials in scope.facts, not a
+                    # duplicate financial_by_cost_code inside summary values.
+                    assert packet["schema_version"] == SCHEMA_VERSION
+                    assert financial_rows[0]["values"] == {
+                        key: value for key, value in expected_values.items() if key != "financial_by_cost_code"}
+                expected_facts = _financial_facts_by_code(
+                    [{"project_id": project_id, "values": expected_values, "output_revision": result.output_revision}],
+                    project_ids=(project_id,), entries=scope["entries"], expected_revision=result.output_revision,
+                    presented_codes=tuple(sorted({str(flow.get("scope_cost_code") or "").strip() for flow in scope["flows"]})))
+                assert scope["facts"] == expected_facts
+                if project_id == "global-new":
+                    assert expected_values["financial_by_cost_code"] == [] and scope["flows"] == []
+                    assert set(scope["facts"]) == set(scope["entries"])
+                    assert all(fact[field] == 0 for fact in scope["facts"].values()
+                        for field in ("budget_amount", "incurred_amount", "paid_amount", "contract_amount", "dynamic_amount", "row_count"))
         finally:
             await repository._pool.close()
     _run_async(scenario())
