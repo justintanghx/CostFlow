@@ -276,10 +276,12 @@ def test_actual_speed_unsplit_root_preserves_tombstones_and_manual_authority(pos
 
 
 @pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
-@pytest.mark.parametrize("manual_code,source_amount,amount_origin", [
-    (False, "11660.8", None), (True, "11660.8", None), (False, "12000", "auto")])
+@pytest.mark.parametrize("manual_code,source_amount,amount_origin,item_amount_missing", [
+    (False, "11660.8", None, False), (True, "11660.8", None, False), (False, "12000", "auto", False),
+    (False, "11660.8", None, True)], ids=["False-11660.8-None", "True-11660.8-None", "False-12000-auto",
+        "False-11660.8-None-missing-item-amount"])
 def test_flow_and_contract_jobs_keep_original_exact_code_or_real_manual_choice(
-    postgres_dsn, monkeypatch, manual_code, source_amount, amount_origin,
+    postgres_dsn, monkeypatch, manual_code, source_amount, amount_origin, item_amount_missing,
 ):
     from decimal import Decimal
 
@@ -306,6 +308,8 @@ def test_flow_and_contract_jobs_keep_original_exact_code_or_real_manual_choice(
             original_fields["Confirm Total Amount"] = float(source_amount)
             original_fields["Payment Details-Amount"] = source_amount
             rows[0]["leaf_overrides_json"] = {"__amount_origin_v1": amount_origin}
+        if item_amount_missing:
+            source["raw_json"]["_original_form"]["record"]["fields"].pop("Payment Details-Amount")
         try:
             async with repo._pool.connection() as conn:
                 async with conn.cursor() as cur:
@@ -356,7 +360,7 @@ def test_flow_and_contract_jobs_keep_original_exact_code_or_real_manual_choice(
                     expected_code = "07-24-0000" if manual_code else "07-24-0030"
                     expected_contract = contracts[1 if manual_code else 0]["contract_id"]
                     await cur.execute("select row_id,is_leaf,split_amount,cost_code,recognized_cost_code,recognized_cost_code_state,"
-                        "contract_allocation from business_flow_projection_leaf_rows")
+                        "contract_allocation,source_key,record_key,record_id from business_flow_projection_leaf_rows")
                     projected = await cur.fetchall()
                     assert len(projected) == 1 and projected[0]["is_leaf"]
                     assert projected[0]["row_id"] == rows[0]["row_id"]
@@ -375,6 +379,15 @@ def test_flow_and_contract_jobs_keep_original_exact_code_or_real_manual_choice(
                     if not manual_code:
                         saved = projected[0]["contract_allocation"]
                         assert (saved["contract_id"], saved["code"], saved["amount_minor"]) == (expected_contract, expected_code, expected_minor)
+                        if item_amount_missing:
+                            assert (projected[0]["source_key"], projected[0]["record_key"], projected[0]["record_id"]) == (
+                                source["source_key"], source["record_key"], rows[0]["record_id"])
+                            # The retained manual root keeps its stable identity;
+                            # the scalar contract writer does not invent a detail row.
+                            assert saved["source_item_id"] == allocations[0]["source_item_id"] == rows[0]["row_id"]
+                            assert saved["project_id"] == allocations[0]["project_id"] == "S0176"
+                            assert saved["supplier_key"] == "V1"
+                            assert saved["contract_line_ids"] == allocations[0]["contract_line_ids"] == [contracts[0]["line_id"]]
                     inputs = await load_project_financial_inputs(cur, ("S0176",))
                     facts = compute_project_financial_facts(inputs)[0]["S0176"]
                     assert facts.paid == expected_amount and facts.incurred == Decimal("40000")

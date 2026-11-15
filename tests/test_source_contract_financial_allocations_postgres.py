@@ -111,6 +111,243 @@ def test_mixed_co_original_components_persist_scope_and_contract(postgres_dsn, i
     assert case == original
 
 
+
+@pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
+@pytest.mark.parametrize("code_scope", ["different-code", "same-code-identified-line"])
+def test_included_change_detail_normal_jobs_persist_and_reconcile(postgres_dsn, code_scope):
+    from business_api.canonical_cost_facts import canonical_flow_cost_facts_cte
+    from business_api.compute_projection_jobs import run_compute_projection_jobs
+    from business_api.models import ComputeJobStartRequest, UserContext
+    from tests.test_source_contract_split_terminal import included_change_contract
+
+    source, ledger = included_change_contract(same_code=code_scope == "same-code-identified-line")
+    contract_rows = [{"contract_id": source.contract_id, "contract_project_id": "P1",
+        "contract_amount": 110, "contract_raw_json": {"_source_contract": ledger.source_packet},
+        "line_id": line.line_id, "line_project_id": line.project_id,
+        "scope_cost_code": line.code, "split_amount": line.amount_minor / 100} for line in source.details]
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="test", role="super_admin")
+        operation = "included-change:" + uuid.uuid4().hex
+
+        async def run_jobs(kinds, phase):
+            last = None
+            for kind in kinds:
+                source_job = kind in {"fingerprint_source_rows", "rebuild_split_rows"}
+                last = await repository.queue_compute_job(ComputeJobStartRequest(job_type=kind,
+                    source_key="ramp" if source_job else "", project_ids=[] if source_job else ["P1"],
+                    idempotency_key=f"{operation}:{phase}:{kind}"), user=user,
+                    operation_id=f"{operation}:{phase}", diagnostics_id=operation)
+                async with repository._pool.connection() as connection:
+                    done = await run_compute_projection_jobs(connection, target_job_ids=(last.job_id,), max_jobs=1)
+                assert done.completed == 1, done.model_dump_json()
+            return last.job_id
+
+        async def read_leaves(cur):
+            await cur.execute("select * from business_flow_projection_leaf_rows where org_id='local' "
+                "and source_key='ramp' and is_leaf order by record_key,row_id")
+            return {row["record_key"]: dict(row) for row in await cur.fetchall()}
+
+        async def read_originals(cur):
+            result = {}
+            for table in ("source_transactions", "cloud_contract_ledger", "cloud_contract_ledger_lines"):
+                await cur.execute(f"select to_jsonb(t) as value from {table} t order by to_jsonb(t)::text")
+                result[table] = await cur.fetchall()
+            return result
+
+        async def assert_terminal(cur, job_id, expected):
+            await cur.execute("with " + canonical_flow_cost_facts_cte() +
+                " select * from canonical_flow_cost_facts where project_id='P1' order by record_key", ("local",))
+            canonical = {row["record_key"]: row for row in await cur.fetchall()}
+            assert len(canonical) == 2
+            assert sum(row["split_amount"] for row in canonical.values()) == 110
+            assert all(row["include_in_dynamic"] == "yes" for row in canonical.values())
+            inputs, current = await facts(cur, "P1")
+            assert len(inputs.contract_rows) == 2
+            assert sum(Decimal(str(row["split_amount"])) for row in inputs.contract_rows) == 110
+            assert current.paid == 110 and current.incurred == current.dynamic == expected
+            await cur.execute("select v.values from business_project_rollup_outputs o "
+                "join business_project_financial_publications p using(output_revision) "
+                "join business_project_financial_versions v using(org_id,project_id,financial_revision) "
+                "where o.job_id=%s and p.project_id='P1'", (job_id,))
+            published = (await cur.fetchone())["values"]
+            assert Decimal(str(published["summary_paid_amount"])) == 110
+            assert Decimal(str(published["summary_incurred_cost"])) == expected
+            assert Decimal(str(published["summary_dynamic_cost"])) == expected
+            return canonical
+
+        try:
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    await seed(cur, contract_rows, project="P1", code=source.codes[0],
+                        vendor="V1", amount=100, original_source=True)
+                    await cur.execute("update source_transactions set desc_details='Base frame installation' "
+                        "where source_key='ramp' and record_key='retained-manual-source'")
+                    for code in sorted({source.codes[1], "02-00-0000"} - {source.codes[0]}):
+                        await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) "
+                            "values('local',%s,'Scope',3)", (code,))
+                    await cur.execute("insert into source_transactions(source_key,record_key,source_record_id,"
+                        "amount,flow_type,status,payee,sw_project_addr,sw_cost_code,desc_details) "
+                        "values('ramp','included-change-source','included-change-source','10','Ramp','Approved',"
+                        "'Supplier','P1',%s,%s)", (source.codes[1], "Framing\nExtra window\nCO Contract Amount: $10.00"))
+            # Real FLOW publication creates the required input baselines and generations.
+            await run_jobs(("fingerprint_source_rows", "rebuild_split_rows"), "source")
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    before = await read_leaves(cur)
+                    assert len(before) == 2
+                    change = before["included-change-source"]
+                    assert change["contract_allocation"]["contract_line_ids"] == ["change"]
+                    originals = await read_originals(cur)
+                    # Retained automatic code drift must be repaired by the normal contract job.
+                    await cur.execute("update business_flow_projection_leaf_rows set recognized_cost_code='02-00-0000' "
+                        "where org_id='local' and row_id=%s", (change["row_id"],))
+            jobs = ("rebuild_vendor_resolution", "recalculate_contract_rollups",
+                    "recalculate_supplier_rollups", "recalculate_project_rollups")
+            publication = await run_jobs(jobs, "automatic")
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    current = await read_leaves(cur)
+                    repaired = current["included-change-source"]
+                    assert current["retained-manual-source"] == before["retained-manual-source"]
+                    assert repaired["recognized_cost_code"] == source.codes[1]
+                    assert repaired["split_amount"] == 10
+                    assert repaired["output_revision"] > change["output_revision"]
+                    allocation = repaired["contract_allocation"]
+                    assert allocation["code"] == source.codes[1] and allocation["amount_minor"] == 1000
+                    assert allocation["contract_id"] == source.contract_id and allocation["contract_line_ids"] == ["change"]
+                    await cur.execute("select v.flow_output_revision,max(f.output_revision) as revision "
+                        "from business_vendor_resolution_rows v join business_flow_projection_leaf_rows f "
+                        "using(org_id,source_key,record_key) where f.is_leaf and f.record_key='included-change-source' "
+                        "group by v.flow_output_revision")
+                    binding = await cur.fetchone()
+                    assert binding["flow_output_revision"] == binding["revision"] == repaired["output_revision"]
+                    canonical = await assert_terminal(cur, publication, Decimal(110))
+                    assert canonical["included-change-source"]["cost_code"] == source.codes[1]
+                    # Explicit manual code and contract clear must survive the same normal jobs.
+                    await cur.execute("insert into split_rows(org_id,row_id,record_id,record_key,level,sort_order,"
+                        "split_amount,is_user_modified,recognized_project_id,recognized_project_name,recognized_project_state,"
+                        "recognized_cost_code,recognized_cost_code_state,leaf_overrides_json,raw_json) "
+                        "values('local',%s,%s,'included-change-source',3,1,10,1,'P1','P1','user','02-00-0000','user',%s,%s)",
+                        (repaired["row_id"], repaired["record_id"],
+                         json.dumps({"recognized_cost_code": "02-00-0000", "attributed_contract": ""}),
+                         json.dumps({"note": "preserve manual fields"})))
+                    await cur.execute("insert into cloud_contract_row_overrides(org_id,row_id,contract_ids_json) "
+                        "values('local',%s,'[]')", (repaired["row_id"],))
+                    await cur.execute("update business_flow_projection_leaf_rows set recognized_cost_code='02-00-0000',"
+                        "recognized_cost_code_state='user',is_user_modified=true where org_id='local' and row_id=%s",
+                        (repaired["row_id"],))
+                    protected_leaves = await read_leaves(cur)
+                    await cur.execute("select to_jsonb(s) as value from split_rows s where row_id=%s", (repaired["row_id"],))
+                    protected_manual = await cur.fetchone()
+            manual_publication = await run_jobs(jobs, "manual")
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    assert await read_leaves(cur) == protected_leaves
+                    await cur.execute("select to_jsonb(s) as value from split_rows s where row_id=%s", (change["row_id"],))
+                    assert await cur.fetchone() == protected_manual
+                    canonical = await assert_terminal(cur, manual_publication, Decimal(120))
+                    assert canonical["included-change-source"]["cost_code"] == "02-00-0000"
+                    await cur.execute("select contract_ids_json from business_contract_attribution_rows "
+                        "where org_id='local' and row_id=%s", (change["row_id"],))
+                    assert json.loads((await cur.fetchone())["contract_ids_json"]) == []
+                    assert await read_originals(cur) == originals
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+
+@pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
+def test_kirk_summary_items_reach_raw_project_financial_publication(postgres_dsn):
+    from business_api.canonical_cost_facts import canonical_flow_cost_facts_cte
+    from business_api.compute_projection_jobs import run_compute_projection_jobs
+    from business_api.models import ComputeJobStartRequest, UserContext
+    from tests.test_source_contract_split_terminal import kirk_source_case
+
+    source, contract, packet = kirk_source_case()
+    project = "raw:125 Kirk Ave."
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        operation = "kirk-summary:" + uuid.uuid4().hex
+        user = UserContext(user_id="test", role="super_admin")
+        try:
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) "
+                        "values('local','VEN-0885','FLOWRITE INC.')")
+                    await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) "
+                        "values('local','32-00-0000','Exterior Improvements',1)")
+                    await cur.execute("insert into source_transactions(source_key,record_key,source_record_id,request_no,"
+                        "amount,status,flow_type,payee,raw_json) values(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        tuple(source[k] for k in ("source_key", "record_key", "source_record_id", "request_no",
+                            "amount", "status", "flow_type", "payee")) + (json.dumps(source["raw_json"]),))
+                    await cur.execute("insert into cloud_contract_ledger(org_id,id,project_id,contract_name,"
+                        "vendor_id,contract_amount,award_status,raw_json) values('local',%s,%s,%s,'VEN-0885',264150,'中标',%s)",
+                        (contract.contract_id, project, contract.scope, json.dumps({"_source_contract": packet})))
+                    await cur.execute("insert into cloud_contract_ledger_lines(org_id,id,contract_id,project_id,"
+                        "scope_cost_code,split_amount) values('local','kirk-line',%s,%s,'32-00-0000',264150)",
+                        (contract.contract_id, project))
+            for kind in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution",
+                         "recalculate_contract_rollups", "recalculate_supplier_rollups", "recalculate_project_rollups"):
+                source_job = kind in {"fingerprint_source_rows", "rebuild_split_rows"}
+                queued = await repository.queue_compute_job(ComputeJobStartRequest(job_type=kind,
+                    source_key="speed_lark" if source_job else "", project_ids=[] if source_job else [project],
+                    idempotency_key=f"{operation}:{kind}"), user=user, operation_id=operation, diagnostics_id=operation)
+                async with repository._pool.connection() as connection:
+                    done = await run_compute_projection_jobs(connection, target_job_ids=(queued.job_id,), max_jobs=1)
+                assert done.completed == 1, done.model_dump_json()
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    await cur.execute("with " + canonical_flow_cost_facts_cte() +
+                        " select f.*,a.contract_ids_json,a.allocations_json from canonical_flow_cost_facts f "
+                        "join business_contract_attribution_rows a using(org_id,row_id) where f.record_key=%s "
+                        "order by f.sort_order", ("local", source["record_key"]))
+                    rows = await cur.fetchall()
+                    assert len(rows) == 5
+                    assert sum(row["split_amount"] for row in rows) == Decimal("96699.16")
+                    assert [row["split_amount"] for row in rows] == [Decimal(value) for value in
+                        ("16200", "2250", "18810", "12864.16", "46575")]
+                    assert all(row["project_id"] == project and not row["recognized_project_id"] for row in rows)
+                    assert all(row["cost_code"] == row["recognized_cost_code"] == "32-00-0000" for row in rows)
+                    assert all(json.loads(row["contract_ids_json"]) == [contract.contract_id] for row in rows)
+                    assert all(json.loads(row["allocations_json"])[0]["amount_minor"] == round(row["split_amount"] * 100)
+                        for row in rows)
+                    assert all("invoice_relation_state" not in row["contract_allocation"]["source_work"] for row in rows)
+                    inputs, current = await facts(cur, project)
+                    assert len(inputs.contract_rows) == 1 and Decimal(str(inputs.contract_rows[0]["split_amount"])) == 264150
+                    assert current.paid == Decimal("96699.16")
+                    assert current.incurred == current.dynamic == Decimal(264150)
+                    # The exact original-name bucket remains distinct from aliases or standard IDs.
+                    assert not {row["project_id"] for row in rows} & {"raw:125 Kirk", "S0118"}
+                    await cur.execute("select p.project_id,v.values from business_project_rollup_outputs o "
+                        "join business_project_financial_publications p using(output_revision) "
+                        "join business_project_financial_versions v using(org_id,project_id,financial_revision) "
+                        "where o.job_id=%s", (queued.job_id,))
+                    publications = await cur.fetchall()
+                    assert {row["project_id"] for row in publications} == {project}
+                    published = publications[0]["values"]
+                    assert Decimal(str(published["summary_paid_amount"])) == Decimal("96699.16")
+                    assert Decimal(str(published["summary_incurred_cost"])) == Decimal(264150)
+                    await cur.execute("select amount,raw_json from source_transactions where record_key=%s", (source["record_key"],))
+                    stored = await cur.fetchone()
+                    assert Decimal(stored["amount"]) == Decimal("96699.16")
+                    raw = stored["raw_json"]
+                    assert (json.loads(raw) if isinstance(raw, str) else raw) == source["raw_json"]
+                    await cur.execute("select contract_amount,raw_json from cloud_contract_ledger where id=%s", (contract.contract_id,))
+                    stored = await cur.fetchone()
+                    assert stored["contract_amount"] == 264150
+                    raw = stored["raw_json"]
+                    assert (json.loads(raw) if isinstance(raw, str) else raw) == {"_source_contract": packet}
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 async def seed(cur, contracts, *, project, code, vendor, amount, original_source=False):
     projects = sorted({row["line_project_id"] for row in contracts})
     for project_id in projects:

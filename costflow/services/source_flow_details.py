@@ -19,7 +19,9 @@ from costflow.project_map import (
 )
 from costflow.services.budget_recognition import recognize_split_cost_code
 from costflow.services.contract_source_allocation import (
+    _CHANGE_AMOUNT_LABEL,
     FlowDetail,
+    _declared_work_amounts,
     base_invoice_component,
     money_minor,
 )
@@ -307,12 +309,23 @@ def adapt_source_transaction(
             key = (item.project_id, item.supplier_key, item.work_description)
             groups.setdefault(key, []).append(item)
         relations = {}
+        relation_states = {}
         for key, items in groups.items():
             components = tuple((item.source_item_id, item.amount_minor) for item in items)
             if all(key) and any(base_invoice_component(item.source_item_id, key[2], components)
                                 for item in items):
                 relations.update((item.source_item_id, components) for item in items)
-        details = [replace(item, invoice_components=relations.get(item.source_item_id, ()))
+                relation_states.update((item.source_item_id, "bound") for item in items)
+            elif len(items) > 1 and _declared_work_amounts(key[2], "contract", strict=False):
+                changes = _declared_work_amounts(key[2], _CHANGE_AMOUNT_LABEL, strict=False)
+                candidates = [item for item in items if item.amount_minor in changes]
+                if candidates and (len(candidates) > 1 or len(set(changes)) > 1
+                        or changes != _declared_work_amounts(key[2], _CHANGE_AMOUNT_LABEL)):
+                    # Only actual candidate CO identities can conflict. No matching
+                    # original item means these remain ordinary summary amounts.
+                    relation_states.update((item.source_item_id, "mixed_unresolved") for item in items)
+        details = [replace(item, invoice_components=relations.get(item.source_item_id, ()),
+                           invoice_relation_state=relation_states.get(item.source_item_id, ""))
                    for item in details]
     return SourceFlowResult(
         (channel, identity),

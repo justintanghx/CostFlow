@@ -557,6 +557,42 @@ def test_resolved_financial_baseline_follows_saved_contract_attribution(monkeypa
     assert job["_resolved_financial_leaf_difference"] == "resolved-after-attribution"
 
 
+
+@pytest.mark.parametrize("same_code", [False, True])
+@pytest.mark.parametrize("manual", ["none", "code", "contract", "clear"])
+def test_normal_sync_recognizes_change_in_real_contract_detail(monkeypatch, manual, same_code):
+    from business_api.authority_jobs import _synchronize_automatic_leaf_allocations
+    from costflow.services.contract_matching import LeafKey, match_contracts
+    from tests.test_source_contract_split_terminal import included_change_contract
+
+    source, ledger = included_change_contract(same_code=same_code)
+    leaf = LeafKey("included-change", source.codes[1], amount=10, project_id="P1", vendor_id="V1",
+        detail="Framing\nExtra window\nCO Contract Amount: $10.00")
+    saved = deepcopy(leaf)
+    writes = []
+
+    async def publish(_cur, rows, **_kwargs):
+        writes.extend(rows)
+
+    monkeypatch.setattr("business_api.authority_jobs._publish_automatic_leaf_allocations", publish)
+    overrides = ({leaf.row_id: [source.contract_id]} if manual == "contract" else
+                 {leaf.row_id: []} if manual == "clear" else {})
+    output = asyncio.run(_synchronize_automatic_leaf_allocations(None, [leaf], [ledger], overrides,
+        frozenset(source.codes), protected_row_ids={leaf.row_id} if manual == "code" else set()))
+    assert leaf == saved
+    if manual != "none":
+        assert output == [leaf] and not writes
+        return
+    assert len(writes) == 1
+    persisted = json.loads(writes[0][2])
+    assert persisted["contract_id"] == source.contract_id
+    assert persisted["contract_line_ids"] == ["change"]
+    assert persisted["code"] == source.codes[1] and persisted["amount_minor"] == 1000
+    matched = match_contracts(output, [ledger], cost_code_dictionary=frozenset(source.codes))
+    assert matched.contracts_by_row[leaf.row_id]["contract_id"] == source.contract_id
+    assert not matched.uncontracted_by_code
+
+
 def test_normal_automatic_sync_does_not_erase_unbound_separately_priced_change():
     from business_api.analysis_projections import _p1_ledger_contracts
     from business_api.authority_jobs import _synchronize_automatic_leaf_allocations

@@ -35,22 +35,29 @@ supplier identity prevents automatic contract deduction but retains independent
 expense. Persisted final shares are consumed once rather than averaged again.
 
 Ordinary stage payments and cumulative overpayments retain the established
-project/supplier/code/source allocation rules. An invoice's declared base
-contract total does not require an extra coverage proof or clear attribution.
-A separately priced change remains independent unless a candidate agreement
-already represents that amount. This review stays local to the change item.
-When two original monetary items share one complete base/CO invoice description,
-the source adapter annotates their distinct source identities and amounts only
-if the invoice total closes, exactly one item is the declared CO, and both share
-the same project and supplier. Each item's code remains a separate allocation
-hint, including blank or different codes. That relation lets the base item retain its
-normal attribution without inheriting its sibling's CO review. A lone leaf,
-ambiguous equal amounts or incomplete relation cannot supply this exception.
-Original text and amounts are unchanged; persisted matching revalidates the
-item-bound relation, while manual project/code/amount and contract choices retain
-their separate authority. Existing leaves without this relation require the
-supported original-source reprojection path. Code changes alone do not repair
-stored results or establish new financial publications.
+project/supplier/code/source allocation rules. Co-listed base and CO totals are
+agreement summary text, not proof that the current item is an independent CO.
+An explicit current-item CO heading, a CO-only declaration, or a bound original
+CO item retains local review. Payment amounts need not equal either total.
+A valid agreement can represent the CO in its full amount or in already-selected
+real project/code details. For a CO item, a unique original-work match to a real
+line description precedes a broad contract caption. Unrelated same-amount lines
+cannot supply coverage. Every remaining candidate is checked independently;
+conflicting coverage leaves only that CO item independent, rather than guessing
+one agreement by amount or publishing shares that later fail persisted review.
+
+Complete original monetary items sharing project, supplier and work can identify
+one declared CO component and retain the other items' normal attribution. The
+source amounts must conserve their source total; free-text Invoice Amount or
+base-total differences do not invalidate that conservation. Conflicting CO
+identities, including equal candidate component amounts, remain local. A lone
+conserved source amount with only summary totals does not establish a lost item.
+Relations never cross projects. Only bound or unresolved original relations
+carry state in existing item-bound source_work metadata; ordinary items retain
+their existing metadata shape. Persisted matching revalidates this relation,
+while manual project/code/amount and contract choices retain their authority.
+Existing source relations require supported original-source reprojection;
+code changes alone do not repair stored results or publish financial outputs.
 
 The shared original-form evidence path remains part of this closure. Payment
 approval Vendor Name takes precedence; only a missing direct name allows unique

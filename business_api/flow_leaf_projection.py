@@ -2399,7 +2399,9 @@ def automatic_leaf_allocation(leaf, assessments):
     rows = allocate_source_detail(FlowDetail(source_item_id, leaf.project_id,
         leaf.vendor_id, money_minor(leaf.amount), leaf.code, description,
         invoice_components=work.get("invoice_components", ()) if isinstance(work, dict)
-            and work.get("source_item_id") == source_item_id else ()), assessments)
+            and work.get("source_item_id") == source_item_id else (),
+        invoice_relation_state=work.get("invoice_relation_state", "") if isinstance(work, dict)
+            and work.get("source_item_id") == source_item_id else ""), assessments)
     if len(rows) != 1 or not rows[0].contract_id or rows[0].project_id != leaf.project_id:
         return None
     allocation = {**metadata, **asdict(rows[0]), "supplier_key": leaf.vendor_id}

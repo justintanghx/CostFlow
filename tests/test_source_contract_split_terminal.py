@@ -23,6 +23,86 @@ def mixed_co_case(index):
         encoding="utf8"))["cases"][index]
 
 
+
+def kirk_source_case():
+    """Minimized five original item texts from request 202609180071 readback."""
+    from dataclasses import asdict
+
+    from costflow.services.contract_source_records import source_contract_id
+
+    source = mixed_co_case(0)["source"]
+    amounts = ("16200", "2250", "18810", "12864.16", "46575")
+    work = ("Flowrite Inc.\nExcavate next to existing Carport", "Storm Drain - Traffic Control",
+            "Storm Drain - Manhole", 'Storm Drain 15" RCP', 'Storm Drain - 12" HDPE')
+    invoice = ("16,200.00", "2,250.00", "18,810.00", "12,864.159", "46,575")
+    descriptions = [f"{title}\nContract Amount: $261,820.00\nCO Contract Amount: $44,514.49\n"
+                    f"Invoice Amount: ${paid}\nInvoice Number: 26-0909" for title, paid in zip(work, invoice, strict=True)]
+    source.update(record_key="speed_lark:request:202609180071", source_record_id="7144436442577564052",
+        request_no="202609180071", amount="96699.16", payee="FLOWRITE INC.")
+    original = source["raw_json"]["_original_form"]
+    original["source_identity"] = ["speed_lark", source["source_record_id"]]
+    fields = original["record"]["fields"]
+    fields.update({"Request No.": source["request_no"], "Vendor Name": source["payee"],
+        "Project Name": [{"text": "|".join(["125 Kirk Ave."] * 5), "type": "text"}],
+        "Payment Details": [{"text": "|".join(f"Payment Details{i}" for i in range(1, 6)), "type": "text"}],
+        "Confirm Total Amount": 96699.16,
+        "Payment Details-Amount": [{"text": "|".join(amounts), "type": "text"}],
+        "Payment Details-Reason for payment": [{"text": "|".join(descriptions), "type": "text"}],
+        "Payment Details-Hard Cost Cost Code": [{"text": "|".join([""] * 5), "type": "text"}]})
+    identity = ["tenant", "international", "base", "table", "kirk-existing-agreement"]
+    cid = source_contract_id(identity)
+    contract = SourceContract(cid, "|".join(identity[:-1]), identity[-1], "VEN-0885", 26415000, True,
+        ("raw:125 Kirk Ave.",), ("32-00-0000",),
+        (ContractDetail("kirk-line", "raw:125 Kirk Ave.", "32-00-0000", 26415000, "source_single_project_single_code"),),
+        True, scope="Off Site Improvements | On Site Improvements")
+    packet = {"schema": "costflow.source-contract.v1", "source_identity": identity,
+        "source_contract": asdict(contract), "pending_reasons": []}
+    return source, contract, packet
+
+
+def replay_kirk_source():
+    from business_api.flow_leaf_projection import _automatic_projection_rows
+    from costflow.cost_code import CostCodeEntry
+    from costflow.integrations.source_flow_evidence import source_form_flow_result
+    from costflow.project_map import ProjectResolver, Vendor, VendorIndex, VendorResolver
+    from costflow.services.contract_source_allocation import assess_contract
+
+    source, contract, packet = kirk_source_case()
+    projects = ProjectIndex([])
+    codes = CostCodeIndex([CostCodeEntry("32-00-0000", "Exterior Improvements")])
+    parsed = source_form_flow_result(source, project_resolver=ProjectResolver(projects),
+        vendor_resolver=VendorResolver(VendorIndex([Vendor("VEN-0885", "FLOWRITE INC.")])), code_index=codes)
+    assert parsed.ready, parsed.reasons
+    ci = ContractIndex([])
+    ci.source_eligibilities = (assess_contract(contract, frozenset(codes.by_code)),)
+    assert ci.source_eligibilities[0].eligible
+    engine = SplitEngine(projects, codes)
+    engine.set_contract_index(ci)
+    record = Record(int(source["source_record_id"]), 1, {"amount": source["amount"]}, {"amount": source["amount"]})
+    record.derived["source_flow_result"] = parsed
+    rows = _automatic_projection_rows(source, engine.auto_split(record), output_revision=1, project_identities={})
+    return source, contract, packet, parsed, rows
+
+
+def test_kirk_five_invoice_summaries_do_not_identify_every_item_as_change_order():
+    from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
+
+    source, contract, packet, parsed, rows = replay_kirk_source()
+    leaves = [row for row in rows if row.is_leaf]
+    assert len(leaves) == 5 and parsed.total_minor == 9669916
+    assert sum(round(row.split_amount * 100) for row in leaves) == 9669916
+    assert all(row.recognized_cost_code == "32-00-0000" for row in leaves)
+    assert all(row.contract_allocation["contract_id"] == contract.contract_id for row in leaves)
+    assert all("invoice_relation_state" not in row.contract_allocation["source_work"] for row in leaves)
+    assert all(not row.recognized_project_id and row.project_name == "125 Kirk Ave." for row in leaves)
+    ledger = LedgerContract(contract.contract_id, source_packet=packet, **_physical(contract))
+    keys = [LeafKey(row.row_id, row.recognized_cost_code, amount=row.split_amount,
+        project_id="raw:125 Kirk Ave.", vendor_id="VEN-0885", contract_allocation=row.contract_allocation) for row in leaves]
+    result = match_contracts(keys, [ledger], cost_code_dictionary={"32-00-0000"})
+    assert len(result.contracts_by_row) == 5 and not result.uncontracted_by_code
+    assert contract.total_minor == 26415000 and source["amount"] == "96699.16"
+
+
 def replay_mixed_co_case(case):
     from business_api.flow_leaf_projection import _automatic_projection_rows
     from costflow.cost_code import CostCodeEntry
@@ -89,7 +169,7 @@ def test_mixed_co_original_components_keep_base_and_change_separate(index, code_
     assert case == saved
 
 
-@pytest.mark.parametrize("damage", ["single_item", "invoice_mismatch", "duplicate_co", "invalid_co", "equal_amounts", "different_scope"])
+@pytest.mark.parametrize("damage", ["single_item", "invoice_mismatch", "duplicate_co", "repeated_same_co", "invalid_co", "equal_amounts", "different_scope"])
 def test_mixed_co_relation_is_not_guessed_from_leaf_amount(damage):
     from costflow.services.contract_source_allocation import allocate_source_detail
 
@@ -103,8 +183,8 @@ def test_mixed_co_relation_is_not_guessed_from_leaf_amount(damage):
         fields["Payment Details-Reason for payment"][0]["text"] = reason.split("|")[0]
     elif damage == "invoice_mismatch":
         fields["Payment Details-Reason for payment"][0]["text"] = reason.replace("19,350.00", "19,351.00")
-    elif damage in {"duplicate_co", "invalid_co"}:
-        other = "851.00" if damage == "duplicate_co" else "1" * 80
+    elif damage in {"duplicate_co", "repeated_same_co", "invalid_co"}:
+        other = "851.00" if damage == "duplicate_co" else "850.00" if damage == "repeated_same_co" else "1" * 80
         fields["Payment Details-Reason for payment"][0]["text"] = reason.replace(
             "Change Order Amount: $850.00", f"Change Order Amount: $850.00\nChange Order Amount: ${other}")
     elif damage == "equal_amounts":
@@ -115,8 +195,24 @@ def test_mixed_co_relation_is_not_guessed_from_leaf_amount(damage):
     else:
         fields["Project Name"][0]["text"] = "1151 Hazel Ave|Other Original Project"
     parsed, assessment, _ = replay_mixed_co_case(case)
+    if damage in {"invoice_mismatch", "repeated_same_co"}:
+        assert all(item.invoice_components for item in parsed.details)
+        allocations = [allocate_source_detail(item, (assessment,))[0] for item in parsed.details]
+        assert allocations[0].contract_id == assessment.contract.contract_id
+        assert not allocations[1].contract_id
+        return
     assert not any(item.invoice_components for item in parsed.details)
-    assert all(not allocate_source_detail(item, (assessment,))[0].contract_id for item in parsed.details)
+    allocations = [allocate_source_detail(item, (assessment,))[0] for item in parsed.details]
+    if damage == "single_item":
+        # One conserved original amount plus summary totals does not prove a lost CO item.
+        assert allocations[0].contract_id == assessment.contract.contract_id
+        assert allocations[0].amount_minor == 1935000
+    elif damage == "different_scope":
+        assert allocations[0].contract_id == assessment.contract.contract_id
+        assert not allocations[1].contract_id  # Never borrow a contract across projects.
+    else:
+        assert all(not row.contract_id for row in allocations)
+        assert all(item.invoice_relation_state == "mixed_unresolved" for item in parsed.details)
 
 
 @pytest.mark.parametrize("field,value", [("recognized_project_id", "other-project"),
@@ -168,7 +264,8 @@ def test_mixed_co_persisted_relation_is_identity_bound_and_used_by_normal_sync()
     for identity, relation in ((parsed.details[1].source_item_id, components), ("other", components),
                                (parsed.details[0].source_item_id, [components[0], components[0]])):
         assert _source_contract_conflict(work["description"], (assessment.contract,),
-            source_item_id=identity, invoice_components=relation) == "source_contract_change_order_conflict"
+            source_item_id=identity, invoice_components=relation,
+            invoice_relation_state="bound") == "source_contract_change_order_conflict"
 
 
 @pytest.mark.parametrize("amount,total,scope,work,reason", SCOPE_CONFLICT_CASES)
@@ -319,6 +416,55 @@ def _physical(source):
         "vendor_id": source.supplier_key,
         "physical_lines": [{"line_id": d.line_id, "line_project_id": d.project_id,
             "scope_cost_code": d.code, "split_amount": d.amount_minor / 100} for d in source.details]}
+
+
+
+def included_change_contract(*, same_code=False):
+    from dataclasses import asdict
+
+    from costflow.services.contract_matching import LedgerContract
+    from costflow.services.contract_source_records import source_contract_id
+
+    identity = ["tenant", "international", "base", "table", "included-change"]
+    cid = source_contract_id(identity)
+    change_code = "06-11-0030" if same_code else "08-50-0030"
+    source = SourceContract(cid, "|".join(identity[:-1]), identity[-1], "V1", 11000, True,
+        ("P1",), ("06-11-0030", change_code),
+        (ContractDetail("base", "P1", "06-11-0030", 10000, "source.base", "Base frame installation"),
+         ContractDetail("change", "P1", change_code, 1000, "source.change", "Extra window")), True, scope="Framing")
+    packet = {"schema": "costflow.source-contract.v1", "source_identity": identity,
+              "source_contract": asdict(source), "pending_reasons": []}
+    return source, LedgerContract(cid, source_packet=packet, **_physical(source))
+
+
+@pytest.mark.parametrize("same_code", [False, True])
+def test_included_change_detail_survives_split_and_persisted_matcher(same_code):
+    from costflow.services.contract_matching import LeafKey, match_contracts
+    from costflow.services.contract_source_allocation import assess_contract
+
+    source, ledger = included_change_contract(same_code=same_code)
+    codes = frozenset(source.codes)
+    assessment = assess_contract(source, codes)
+    assert assessment.eligible
+    engine = SplitEngine(ProjectIndex([Project("P1", "975 Berry Ave")]), CostCodeIndex([]))
+    ci = ContractIndex([])
+    ci.source_eligibilities = (assessment,)
+    engine.set_contract_index(ci)
+    record = Record(1, 1, {"amount": "110"}, {"amount": "110"})
+    work = "Framing\nExtra window\nCO Contract Amount: $10.00"
+    record.derived["source_flow_result"] = SourceFlowResult(("speed", "r1"), 11000,
+        (FlowDetail("base-item", "P1", "V1", 10000, source.codes[0], "Base frame installation"),
+         FlowDetail("change-item", "P1", "V1", 1000, source.codes[1], work)), (), {}, ())
+    leaves = [row for row in engine.auto_split(record) if row.level == 3]
+    assert len(leaves) == 2 and sum(row.split_amount for row in leaves) == 110
+    assert {row.contract_allocation["contract_id"] for row in leaves} == {source.contract_id}
+    assert {tuple(row.contract_allocation["contract_line_ids"]) for row in leaves} == {("base",), ("change",)}
+    keys = [LeafKey(row.row_id, row.recognized_cost_code, amount=row.split_amount,
+        project_id="P1", vendor_id="V1", contract_allocation=row.contract_allocation) for row in leaves]
+    result = match_contracts(keys, [ledger], cost_code_dictionary=codes)
+    assert len(result.contracts_by_row) == 2 and not result.uncontracted_by_code
+    assert not result.ambiguous_row_ids
+    assert sum(result.incurred_by_code.values()) == 110
 
 
 def test_auto_split_source_terminal_preserves_multiple_contracts_and_money():
@@ -594,3 +740,80 @@ def test_manual_source_amount_zero_and_blank_do_not_fall_back():
             assert rows[0].recognized_project_id == ""
         else:
             assert rows[0].contract_allocation["amount_origin"] == "manual_source_amount"
+
+
+@pytest.mark.parametrize("same_code", [False, True])
+@pytest.mark.parametrize("all_covered", [False, True])
+def test_local_change_candidates_agree_before_persisting_allocations(all_covered, same_code):
+    from dataclasses import asdict, replace
+
+    from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
+    from costflow.services.contract_source_allocation import (
+        FlowAllocation,
+        allocate_source_detail,
+        assess_contract,
+    )
+    from costflow.services.contract_source_records import source_contract_id
+
+    first, first_ledger = included_change_contract(same_code=same_code)
+    identity = ["tenant", "international", "base", "table", "included-change-second"]
+    change_amount = 1000 if all_covered else 2000
+    second = replace(first, contract_id=source_contract_id(identity), source_record_id=identity[-1],
+        total_minor=20000 + change_amount, details=(
+            replace(first.details[0], line_id="base-second", amount_minor=20000),
+            replace(first.details[1], line_id="change-second", amount_minor=change_amount)))
+    second_ledger = LedgerContract(second.contract_id, source_packet={
+        "schema": "costflow.source-contract.v1", "source_identity": identity,
+        "source_contract": asdict(second), "pending_reasons": []}, **_physical(second))
+    work = "Framing\nExtra window\nCO Contract Amount: $10.00"
+    item = FlowDetail("change-item", "P1", "V1", 1500, first.codes[1], work)
+    allocations = allocate_source_detail(item, tuple(assess_contract(c, frozenset(first.codes))
+        for c in (first, second)))
+    assert sum(row.amount_minor for row in allocations) == 1500
+    if all_covered:
+        assert [row.amount_minor for row in allocations] == [750, 750]
+        assert {row.contract_id for row in allocations} == {first.contract_id, second.contract_id}
+    else:
+        assert len(allocations) == 1 and not allocations[0].contract_id
+        assert allocations[0].code == first.codes[1]
+    leaves = [LeafKey(f"change-{i}", row.code, amount=row.amount_minor / 100, project_id="P1", vendor_id="V1",
+        contract_allocation={**asdict(row), "source_work": {"source_item_id": item.source_item_id, "description": work}})
+        for i, row in enumerate(allocations)]
+    base = FlowAllocation("base-item", "P1", first.codes[0], 10000, first.contract_id, ("base",), "exact_cost_code")
+    leaves.append(LeafKey("base", first.codes[0], amount=100, project_id="P1", vendor_id="V1", contract_allocation=asdict(base)))
+    matched = match_contracts(leaves, [first_ledger, second_ledger], cost_code_dictionary=frozenset(first.codes))
+    assert matched.contracts_by_row["base"]["contract_id"] == first.contract_id
+    for i, row in enumerate(allocations):
+        assert matched.allocations_by_row[f"change-{i}"][0] == row
+    assert not matched.ambiguous_row_ids
+
+
+def test_ordinary_payment_keeps_existing_broad_work_selection():
+    from costflow.services.contract_source_allocation import allocate_source_detail, assess_contract
+
+    source, _ = included_change_contract(same_code=True)
+    item = FlowDetail("ordinary", "P1", "V1", 1500, source.codes[0], "Framing\nExtra window")
+    rows = allocate_source_detail(item, (assess_contract(source, frozenset(source.codes)),))
+    assert len(rows) == 1 and rows[0].amount_minor == 1500
+    assert rows[0].contract_line_ids == ("base", "change")
+
+
+@pytest.mark.parametrize("background_changes", ["CO Contract Amount: $10.00",
+    "CO Contract Amount: $10.00\nCO Contract Amount: $11.00"])
+def test_shared_summary_without_any_original_co_item_keeps_normal_attribution(background_changes):
+    case = mixed_co_case(0)
+    source = case["source"]
+    source["amount"] = "100"
+    fields = source["raw_json"]["_original_form"]["record"]["fields"]
+    fields["Confirm Total Amount"] = 100
+    fields["Payment Details-Amount"][0]["text"] = "40|60"
+    work = "Framing\nContract Amount: $100.00\n" + background_changes
+    fields["Payment Details-Reason for payment"][0]["text"] = "|".join([work, work])
+    parsed, assessment, rows = replay_mixed_co_case(case)
+    assert parsed.total_minor == 10000
+    assert [item.amount_minor for item in parsed.details] == [4000, 6000]
+    assert all(not item.invoice_components and not item.invoice_relation_state for item in parsed.details)
+    leaves = [row for row in rows if row.is_leaf]
+    assert len(leaves) == 2 and sum(row.split_amount for row in leaves) == 100
+    assert all(row.contract_allocation["contract_id"] == assessment.contract.contract_id for row in leaves)
+    assert all("invoice_relation_state" not in row.contract_allocation["source_work"] for row in leaves)

@@ -370,3 +370,55 @@ def test_s0014_mixed_stucco_payment_keeps_base_attribution():
     assert len(rows) == 1 and rows[0].contract_id == base.contract_id
     assert rows[0].code == code and rows[0].amount_minor == 3000000
     assert rows[0].basis == "original_work_description"
+
+
+@pytest.mark.parametrize("amount", [500, 1000, 1500])
+@pytest.mark.parametrize("scope", ["selected", "other_code", "other_project"])
+def test_included_change_uses_only_selected_real_detail_scope(scope, amount):
+    base = contract(codes=("03-31-0030", "08-50-0030"), amounts=(10000, 1000))
+    if scope == "other_project":
+        base = replace(base, projects=("p975", "other"),
+            details=(base.details[0], replace(base.details[1], project_id="other")))
+    code = "03-31-0030" if scope == "other_code" else "08-50-0030"
+    item = flow(code, amount=amount, work_description="CO Contract Amount: $10.00")
+    result = allocate_source_detail(item, allowed(base))
+    assert result[0].amount_minor == amount
+    if scope == "selected":
+        assert result[0].contract_id == base.contract_id
+        assert result[0].contract_line_ids == (base.details[1].line_id,)
+    else:
+        assert not result[0].contract_id
+        assert result[0].basis == "source_contract_change_order_conflict"
+    assert base.total_minor == 11000 and sum(line.amount_minor for line in base.details) == 11000
+
+
+@pytest.mark.parametrize("amount", [500, 1000, 1500])
+@pytest.mark.parametrize("heading", ["Change Order 1012", "CO #1013", "Change Order: Extra trim",
+    "Roofing Change Order 1012", "Stucco Works - Change Order",
+    "Roofing Change Order 1012: repair covered patio", "Change Order 1012: includes extra framing"])
+def test_explicit_change_heading_stays_local_despite_base_summary(amount, heading):
+    work = f"{heading}\nContract Amount: $100.00\nCO Contract Amount: $10.00"
+    row = allocate_source_detail(flow("03-31-0030", amount=amount, work_description=work), allowed(contract()))[0]
+    assert not row.contract_id and row.amount_minor == amount
+    assert row.basis == "source_contract_change_order_conflict"
+
+
+def test_complete_three_item_relation_does_not_erase_two_base_items():
+    work = "Framing\nContract Amount: $280.00\nCO Contract Amount: $8.50\nInvoice Amount: $999.00"
+    components = (("base-one", 1000), ("base-two", 17500), ("co", 850))
+    candidate = contract(amounts=(28000,))
+    rows = [allocate_source_detail(FlowDetail(item, "p975", "v1", amount, "03-31-0030", work,
+        invoice_components=components, invoice_relation_state="bound"), allowed(candidate))[0]
+        for item, amount in components]
+    assert [row.contract_id for row in rows] == [candidate.contract_id, candidate.contract_id, ""]
+    assert [row.amount_minor for row in rows] == [1000, 17500, 850]
+
+
+@pytest.mark.parametrize("caption", ["CO: None", "Change Orders excluded", "Historical Roofing Change Order 1012",
+    "Roofing CO already included", "Roofing Works include a change order", "base includes CO",
+    "CO is covered by base contract"])
+def test_background_change_mentions_do_not_identify_current_item(caption):
+    item = flow("03-31-0030", amount=4000,
+        work_description=f"{caption}\nContract Amount: $100.00\nCO Contract Amount: $10.00")
+    row = allocate_source_detail(item, allowed(contract()))[0]
+    assert row.contract_id == "c1" and row.amount_minor == 4000

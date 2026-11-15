@@ -134,7 +134,12 @@ class SpeedOriginalAdapter:
                 if fields["flow_split_amount"]
                 else []
             )
-            if not amounts or len(labels) != len(amounts):
+            if not any(item.strip() for item in amounts):
+                # No item money was observed. Keep the original total as one
+                # amount; the shared adapter still requires a single project.
+                # Never fill partially missing amounts or invent contract lines.
+                fields["flow_split_amount"] = ""
+            elif len(labels) != len(amounts):
                 reasons.append("source_detail_root_amount_conflict")
         else:
             project = unique(

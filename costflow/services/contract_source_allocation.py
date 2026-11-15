@@ -112,6 +112,7 @@ class FlowDetail:
     source_contract_reference: tuple[str, str] | None = None
     # Complete original monetary siblings sharing one invoice, not current leaves.
     invoice_components: tuple[tuple[str, int], ...] = ()
+    invoice_relation_state: str = ""
 
 
 @dataclass(frozen=True)
@@ -178,31 +179,59 @@ _CHANGE_AMOUNT_LABEL = r"CO[ \t]+contract|change[ \t-]+order(?:[ \t]+contract)?"
 def base_invoice_component(source_item_id: str, work: str, components) -> bool:
     """Bind a base item to a complete original base/CO invoice relation.
 
-    Only two distinct original monetary items with the same scope and description
-    may supply this relation. A lone leaf amount or a base total is insufficient.
-    Equal component amounts, conflicting declarations and incomplete sums never
-    identify which source item is the separately priced change.
+    Complete original monetary items with the same scope and description may
+    supply this relation. Their conservation is checked by the source adapter,
+    not a free-text invoice total. A lone leaf or ambiguous CO identity cannot.
     """
-    if (not isinstance(components, (tuple, list)) or len(components) != 2
+    if (not isinstance(components, (tuple, list)) or len(components) < 2
             or any(not isinstance(item, (tuple, list)) or len(item) != 2
                    or not isinstance(item[0], str) or not item[0]
                    or type(item[1]) is not int or item[1] <= 0 for item in components)):
         return False
     items = dict(components)
-    if len(items) != 2 or source_item_id not in items:
+    if len(items) != len(components) or source_item_id not in items:
         return False
-    change = _declared_work_amounts(work, _CHANGE_AMOUNT_LABEL)
-    invoice = _declared_work_amounts(work, "invoice")
+    change = tuple(dict.fromkeys(_declared_work_amounts(work, _CHANGE_AMOUNT_LABEL)))
     base = _declared_work_amounts(work, "contract")
-    return (len(change) == len(invoice) == len(base) == 1
-            and change[0] > 0 and base[0] > 0
-            and sum(items.values()) == invoice[0]
+    return (len(change) == 1 and bool(base)
+            and change[0] > 0
             and list(items.values()).count(change[0]) == 1
             and items[source_item_id] != change[0])
 
 
+def _ordinary_contract_summary(work: str) -> bool:
+    """Co-listed agreement totals do not identify the current item as a CO."""
+    if (not _declared_work_amounts(work, "contract", strict=False)
+            or not _declared_work_amounts(work, _CHANGE_AMOUNT_LABEL, strict=False)):
+        return False
+    for line in work.splitlines():
+        if re.match(rf"^[ \t]*(?:{_CHANGE_AMOUNT_LABEL})[ \t]+amount[ \t]*:", line, re.IGNORECASE):
+            continue
+        # Background words must describe the CO itself, not its construction work.
+        mention = re.search(r"\b(?:change[ \t-]+orders?|CO)\b", line, re.IGNORECASE)
+        if mention:
+            prefix, suffix = line[:mention.start()], line[mention.end():]
+            if re.match(r"^[ \t]*(?:no|without|historical|previous(?:ly)?|prior|past)\b", prefix, re.IGNORECASE):
+                continue
+            if re.search(r"\b(?:includes?|including|covers?|covered)(?:[ \t]+(?:a|the|this|that))?[ \t]*$", prefix, re.IGNORECASE):
+                continue
+            suffix = re.sub(r"^[ \t]*(?:(?:#|no\.?[ \t]*)?\d[\w-]*)?[ \t]*:?[ \t]*", "", suffix, flags=re.IGNORECASE)
+            if re.fullmatch(r"(?:none|(?:(?:is|was|already|previously|has been|had been)[ \t]+)?"
+                            r"(?:included|covered|excluded)(?:[ \t]+(?:in|under|by|from)\b.*)?)[ \t.]*", suffix, re.IGNORECASE):
+                continue
+        if re.match(r"^[ \t]*(?:change[ \t-]+order|CO)\b", line, re.IGNORECASE):
+            return False
+        # A short trade caption may prefix the explicit title (e.g. Roofing CO 1012).
+        if re.fullmatch(r"[ \t]*(?:[\w/&()]+[ \t]+){1,6}(?:[-:][ \t]*)?"
+                        r"(?:change[ \t-]+order|CO)(?:[ \t]+(?:#|no\.?[ \t]*)?\d[\w-]*"
+                        r"(?:[ \t]*[-:].*)?|[ \t]*:[ \t]*\S.*)?[ \t]*", line, re.IGNORECASE):
+            return False
+    return True
+
+
 def _source_contract_conflict(work: str, contracts: tuple[SourceContract, ...], *,
-                              source_item_id: str = "", invoice_components=()) -> str:
+                              source_item_id: str = "", invoice_components=(), invoice_relation_state="",
+                              matched_details=()) -> str:
     """Review only a separately priced change, never ordinary progress payments.
 
     A generic change-order mention or invoice's declared base total is not a
@@ -211,10 +240,24 @@ def _source_contract_conflict(work: str, contracts: tuple[SourceContract, ...], 
     """
     if base_invoice_component(source_item_id, work, invoice_components):
         return ""
+    if not invoice_components and not invoice_relation_state and _ordinary_contract_summary(work):
+        return ""
     declared = set(_declared_work_amounts(work, _CHANGE_AMOUNT_LABEL, strict=False))
-    if declared and not all(any(contract.total_minor == amount for contract in contracts)
-                            for amount in declared):
+    if not declared:
+        return ""
+    if not contracts:
         return "source_contract_change_order_conflict"
+    for contract in contracts:
+        represented = {contract.total_minor}
+        lines = [line for contract_id, line in matched_details if contract_id == contract.contract_id]
+        # Only the already-selected project/code scope can show an included CO.
+        # An unrelated same-amount detail elsewhere in the agreement cannot.
+        if lines and len({(line.project_id, line.code) for line in lines}) == 1:
+            represented.add(sum(line.amount_minor for line in lines))
+        # One agreement cannot supply another candidate's CO representation.
+        # Keep this item independent rather than guess a contract by its amount.
+        if not declared <= represented:
+            return "source_contract_change_order_conflict"
     return ""
 
 
@@ -288,12 +331,27 @@ def allocate_source_detail(
         selected = [(c, line) for c, line in candidates
                     if _work_mentions_scope(work, c.scope)
                     or _work_mentions_scope(work, line.description)]
+        if (_declared_work_amounts(detail.work_description, _CHANGE_AMOUNT_LABEL, strict=False)
+                and not base_invoice_component(detail.source_item_id, detail.work_description, detail.invoice_components)
+                and (detail.invoice_components or detail.invoice_relation_state
+                     or not _ordinary_contract_summary(detail.work_description))):
+            by_agreement = defaultdict(list)
+            for contract, line in selected:
+                by_agreement[contract.contract_id].append((contract, line))
+            selected = []
+            # Resolve one named detail within each agreement, never use one
+            # agreement's evidence to pick or eliminate another by amount.
+            for lines in by_agreement.values():
+                described = [(c, line) for c, line in lines if _work_mentions_scope(work, line.description)]
+                selected.extend(described if len(described) == 1 else lines)
         if selected:
             candidates, basis = selected, "original_work_description"
 
     conflict = _source_contract_conflict(detail.work_description, tuple(
         {contract.contract_id: contract for contract, _line in candidates}.values()),
-        source_item_id=detail.source_item_id, invoice_components=detail.invoice_components)
+        source_item_id=detail.source_item_id, invoice_components=detail.invoice_components,
+        invoice_relation_state=detail.invoice_relation_state,
+        matched_details=tuple((contract.contract_id, line) for contract, line in candidates))
     if conflict:
         return (FlowAllocation(detail.source_item_id, detail.project_id, detail.code,
                                detail.amount_minor, basis=conflict),)

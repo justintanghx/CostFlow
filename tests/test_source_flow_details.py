@@ -378,6 +378,74 @@ def test_legacy_speed_original_form_retains_single_total_with_multiple_scopes():
     assert row == original == parsed.raw_source
 
 
+@pytest.mark.parametrize("amount", ["50.01", "350.01"])
+@pytest.mark.parametrize("missing_amounts", [None, "", " | "])
+def test_modern_speed_known_total_without_item_amounts_reaches_allocator(amount, missing_amounts):
+    from costflow.integrations.source_flow_evidence import source_form_flow_result
+    from costflow.services.contract_source_allocation import (
+        ContractDetail,
+        SourceContract,
+        allocate_source_detail,
+        assess_contract,
+        money_minor,
+    )
+
+    fields = {"Request No.": "R1", "Status": "Completed", "Confirm Total Amount": amount,
+        "Project Name": "975 Berry Ave", "Vendor Name": "Example Contractor",
+        "Payment Details": "Payment Details1|Payment Details2",
+        "Payment Details-Hard Cost Cost Code": "06-11-0030|08-50-0030",
+        "Payment Details-Reason for payment": "First work|Second work"}
+    if missing_amounts is not None:
+        fields["Payment Details-Amount"] = missing_amounts
+    row = {"source_key": "speed_lark", "source_record_id": "modern-total", "request_no": "R1", "amount": amount,
+        "leaf_overrides_json": {"recognized_cost_code": "", "__amount_origin_v1": "manual"},
+        "raw_json": {"_original_form": {"schema": "costflow.original-form.v1", "source_id": "speed_3",
+            "source_identity": ["speed_lark", "modern-total"], "unique_request_match": True,
+            "record": {"record_id": "rec1", "fields": fields}}}}
+    before = deepcopy(row)
+    result = source_form_flow_result(row, project_resolver=PROJECTS, vendor_resolver=VENDORS, code_index=INDEX)
+    assert result.ready, result.reasons
+    assert len(result.details) == 1
+    detail = result.details[0]
+    assert (detail.project_id, detail.supplier_key, detail.amount_minor, detail.code) == ("P1", "V1", money_minor(amount), "")
+    assert "First work" in detail.work_description and "Second work" in detail.work_description
+    contract = SourceContract("C1", "table", "record", "V1", 30000, True, ("P1",),
+        ("06-11-0030", "08-50-0030"),
+        (ContractDetail("L1", "P1", "06-11-0030", 10000, "source:1"),
+         ContractDetail("L2", "P1", "08-50-0030", 20000, "source:2")), True)
+    allocations = allocate_source_detail(detail, (assess_contract(contract, frozenset(INDEX.by_code)),))
+    assert len(allocations) == 2 and all(item.contract_id == "C1" for item in allocations)
+    assert sum(item.amount_minor for item in allocations) == money_minor(amount)
+    assert tuple(line.amount_minor for line in contract.details) == (10000, 20000)
+    assert result.raw_source == row == before
+
+
+@pytest.mark.parametrize("change,reason", [
+    ({"Project Name": "975 Berry Ave|100 Test Ave"}, "multiple_items_without_real_amounts"),
+    ({"Confirm Total Amount": "99"}, "speed_source_total_changed"),
+    ({"Confirm Total Amount": None}, "original_speed_requires_review"),
+    ({"Payment Details-Amount": "100|"}, "amount_missing_or_invalid"),
+    ({"Payment Details-Amount": "0|0"}, "detail_total_mismatch"),
+    ({"Payment Details-Amount": "bad|bad"}, "amount_missing_or_invalid"),
+    ({"Payment Details-Amount": "100"}, "original_speed_requires_review"),
+])
+def test_modern_speed_missing_item_amount_fallback_keeps_real_conflicts_pending(change, reason):
+    from costflow.integrations.source_flow_evidence import source_form_flow_result
+
+    fields = {"Request No.": "R1", "Confirm Total Amount": "100", "Project Name": "975 Berry Ave",
+        "Vendor Name": "Example Contractor", "Payment Details": "Payment Details1|Payment Details2",
+        "Payment Details-Hard Cost Cost Code": "06-11-0030|08-50-0030", **change}
+    row = {"source_key": "speed_lark", "source_record_id": "modern-total", "request_no": "R1", "amount": "100",
+        "raw_json": {"_original_form": {"schema": "costflow.original-form.v1", "source_id": "speed_3",
+            "source_identity": ["speed_lark", "modern-total"], "unique_request_match": True,
+            "record": {"record_id": "rec1", "fields": fields}}}}
+    before = deepcopy(row)
+    result = source_form_flow_result(row, project_resolver=PROJECTS, vendor_resolver=VENDORS, code_index=INDEX)
+    assert not result.ready and any(reason in value for value in result.reasons)
+    assert result.total_minor == 10000
+    assert result.raw_source == row == before
+
+
 def test_allocation_ambiguity_keeps_manual_leaf_and_markers():
     from costflow.schema import Record
     from costflow.services.contract_index import ContractIndex
