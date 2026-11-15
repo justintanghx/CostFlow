@@ -993,3 +993,55 @@ def test_directory_only_publication_reuses_all_financial_versions(postgres_dsn, 
         finally:
             await repository._pool.close()
     _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
+@pytest.mark.parametrize("reason,candidate_change,source_contract", [
+    ("explicit_repair", True, True), ("shared_rule_change", True, False), ("bootstrap", False, False),
+])
+def test_global_financial_repair_recalculates_changed_amounts_and_new_project(
+        postgres_dsn, monkeypatch, reason, candidate_change, source_contract):
+    import business_api.project_rollup_jobs as rollups
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    baseline = await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
+                before = await (await conn.execute("select values from business_project_financial_current_read "
+                    "where project_id='project-1'")).fetchone()
+                await conn.execute("update cloud_off_process_cost set amount='61',revision=revision+1 where id='cost'")
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                                   "values('local','global-new','New after baseline')")
+            calculate, calculations = rollups.calculate_p1_project_financial_facts, []
+            def counted(**kwargs):
+                calculations.append(1)
+                return calculate(**kwargs)
+            monkeypatch.setattr(rollups, "calculate_p1_project_financial_facts", counted)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    result = await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": [],
+                        "request_scope": {"scope_version": 2, "scope_kind": "global", "global_reason": reason,
+                            "write_project_ids": [], "comparison_project_ids": [], "candidate_change": candidate_change,
+                            **({"source_contract_rebuild": True} if source_contract else {})}})
+                rows = await (await conn.execute("select project_id,values,output_revision "
+                    "from business_project_financial_current_read order by project_id")).fetchall()
+                snapshots = await (await conn.execute("select project_id,payload_gzip,content_hash "
+                    "from business_project_runtime_snapshots where revision=%s", (result.output_revision,))).fetchall()
+            assert result.output_revision > baseline.output_revision
+            assert calculations, "a financial global request must not take directory-only copy-forward"
+            values = {row["project_id"]: row["values"] for row in rows}
+            assert set(values) == {"project-1", "global-new"}
+            assert values["project-1"]["summary_incurred_cost"] == before["values"]["summary_incurred_cost"] + 11
+            assert all(row["output_revision"] == result.output_revision for row in rows)
+            assert {row["project_id"] for row in snapshots} == set(values)
+            from costflow.services.project_facts import decode_project_facts
+            for row in snapshots:
+                packet, _, _ = decode_project_facts(gzip.decompress(row["payload_gzip"]), expected_hash=row["content_hash"],
+                    expected_org_id="local", expected_project_id=row["project_id"])
+                assert packet["scope"]["project_financial_rows"][0]["values"] == values[row["project_id"]]
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())

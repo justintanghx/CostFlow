@@ -441,6 +441,39 @@ def test_eager_global_preparation_still_requires_the_organization_fence(monkeypa
         asyncio.run(project_rollup_jobs.prepare_project_rollup(None, job))
 
 
+@pytest.mark.parametrize("request_changes,job_changes,expected_full", [
+    ({}, {}, False),
+    ({"candidate_change": False}, {}, True),
+    ({"candidate_change": 1}, {}, True),
+    ({"global_reason": "explicit_repair"}, {}, True),
+    ({"global_reason": "shared_rule_change"}, {}, True),
+    ({"source_contract_rebuild": True}, {}, True),
+    ({"source_records": []}, {}, True),
+    ({"source_records": [{"source_key": "ramp", "record_key": "one"}]}, {}, True),
+    ({"write_project_ids": ["project-1"]}, {"project_ids": ["project-1"]}, True),
+    ({}, {"project_ids": ["project-1"]}, True),
+    ({"comparison_project_ids": ["project-1"]}, {}, True),
+    ({"financial_change": True}, {}, True),
+    ({}, {"source_key": "speed_lark"}, True),
+    ({}, {"source_batch_id": "new-batch"}, True),
+])
+def test_eager_global_directory_bootstrap_is_the_only_copy_forward_exception(
+        monkeypatch, request_changes, job_changes, expected_full):
+    from business_api import project_rollup_jobs
+
+    async def lock(cur, job):
+        return SimpleNamespace(scope=SimpleNamespace(global_write=True))
+    async def prepare(cur, job, *, full_scope):
+        return full_scope
+    monkeypatch.setattr(project_rollup_jobs, "lock_projection_scope", lock)
+    monkeypatch.setattr(project_rollup_jobs, "prepare_project_rollup_inputs", prepare)
+    job = {"project_ids": [], **job_changes, "request_scope": {
+        "scope_version": 2, "scope_kind": "global", "global_reason": "bootstrap",
+        "write_project_ids": [], "comparison_project_ids": [], "candidate_change": True, **request_changes}}
+    assert asyncio.run(project_rollup_jobs.prepare_project_rollup(None, job)) is expected_full
+    assert asyncio.run(project_rollup_jobs.prepare_project_rollup(None, job, full_scope=True)) is True
+
+
 @pytest.mark.parametrize("source_key,source_batch_id", [("", ""), ("speed_lark", "current-batch")])
 def test_internal_queue_keeps_explicit_source_binding(source_key, source_batch_id):
     from business_api.file_imports import _queue_jobs

@@ -78,7 +78,16 @@ async def prepare_project_rollup(cur: Any, job: dict[str, Any], *, full_scope: b
     # financial scope. Match deferred preparation without widening record-only
     # jobs or changing the meaning of retained legacy project requests.
     request = job.get("request_scope") or {}
-    full_scope = full_scope or (request.get("scope_version") == 2 and request.get("scope_kind") == "global")
+    # The existing candidate-only bootstrap also holds the global gate, but
+    # explicitly carries no financial/source work. Preserve only that exact
+    # copy-forward shape; repairs and shared-rule changes still rebuild all.
+    directory_only = (request.get("global_reason") == "bootstrap" and request.get("candidate_change") is True
+        and request.get("write_project_ids") == [] and request.get("comparison_project_ids") == []
+        and not job.get("project_ids") and not job.get("source_key") and not job.get("source_batch_id")
+        and "source_records" not in request and not request.get("source_contract_rebuild")
+        and request.get("financial_change") is not True)
+    full_scope = full_scope or (request.get("scope_version") == 2 and request.get("scope_kind") == "global"
+                               and not directory_only)
     if full_scope and not guard.scope.global_write:
         raise RuntimeError("complete project preparation requires the organization input guard")
     return await prepare_project_rollup_inputs(cur, job, full_scope=full_scope)
