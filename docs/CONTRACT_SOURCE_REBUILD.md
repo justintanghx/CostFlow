@@ -141,3 +141,20 @@ The b74 performance/lifecycle fixes remain part of the integration: shared TLS
 trust cache, compact receipt recovery, cached FLOW validation/projection reuse,
 outline handling, OCC/SSE convergence and deleted-Qt-wrapper shutdown protection.
 Focused tests are not full release or production acceptance.
+
+
+## Published attribution and display basis
+
+A stale automatic source-contract review label may be superseded for display only
+when the current leaf and its already-published attribution agree on project,
+recognized cost code, amount, original source item, contract, real line identities
+and successful allocation basis. Manual choices, explicit clears, pending restore
+and inconsistent or unassigned items retain their existing basis. Original-name
+project keys are compared exactly; no standard project identity is fabricated.
+The read side requires the existing attribution writer's canonical compact JSON
+encoding, retaining the old label for malformed or differently encoded publication
+text. It does not parse unchecked allocation-publication TEXT in PostgreSQL or discard whitespace inside
+original names. All original warning flags remain available. Project views derive the label only
+after verifying the published facts hash. FLOW filtering, sorting and content
+hashing use the same display rule. A separate display-derivation identity expires
+view caches without changing financial revisions, source facts or their hashes.

@@ -23,7 +23,8 @@ from costflow.services.cloud_runtime import (
     FLOW_CANONICAL_CONTENT_FIELDS,
     canonical_flow_content_hash,
 )
-from costflow.services.runtime_presentation import flow_display_aliases
+from costflow.services.contract_display import published_allocation_basis
+from costflow.services.runtime_presentation import DISPLAY_DERIVATION_VERSION, flow_display_aliases
 
 from .analysis_projections import (
     RevisionBoundAnalysisRowsCache,
@@ -155,7 +156,7 @@ class PostgresReadModelProvider:
         self._payment_widget_cache_key: tuple[str, tuple[str, ...], str] | None = None
         self._payment_widget_cache_payload: dict[str, Any] | None = None
         self._flow_base_cache_lock = threading.Lock()
-        self._flow_base_cache_key: tuple[int, str] | None = None
+        self._flow_base_cache_key: tuple[int, str, str] | None = None
         self._flow_base_cache_payload: dict[str, Any] | None = None
 
     def metrics_snapshot(self) -> PostgresReadMetrics:
@@ -2513,8 +2514,7 @@ class PostgresReadModelProvider:
                        coalesce(recognized_code_dictionary.description, '')
                          as recognized_cost_code_description,
                        {split_amount_sql} as split_amount,
-                        coalesce(nullif(manual.split_basis, ''), leaf.split_basis,
-                                 source.split_basis, '') as split_basis,
+                        {_flow_query_cell_sql('split_basis', split_amount_sql=split_amount_sql)} as split_basis,
                        coalesce(leaf.warning_flags::text, manual.warning_flags, '[]') as warning_flags,
                        leaf.is_user_modified, leaf.source_batch_id, leaf.output_revision,
                        leaf.contract_allocation,
@@ -2566,6 +2566,7 @@ class PostgresReadModelProvider:
                        coalesce(override.revision, attribution.output_revision, 0)
                          as contract_override_revision,
                        coalesce(override.revision,0) as allocation_assignment_revision,
+                        override.contract_ids_json as override_contract_ids_json,
                        coalesce(manual.leaf_overrides_json::jsonb->>'attributed_contract','') as allocation_line_id,
                        coalesce(vendor_override_revision.revision, 0)
                          as vendor_override_revision,
@@ -2882,7 +2883,7 @@ class PostgresReadModelProvider:
                         last["source_key"],
                     ),
                 )
-            base_cache_key = (output_revision, _flow_scope_hash(clean_project_ids))
+            base_cache_key = (output_revision, _flow_scope_hash(clean_project_ids), DISPLAY_DERIVATION_VERSION)
             with self._flow_base_cache_lock:
                 cached_base = (
                     self._flow_base_cache_payload
@@ -4694,7 +4695,7 @@ def _json_value(value: Any, *, trust_jsonb: bool = True) -> Any:
         if text.startswith("{") or text.startswith("["):
             try:
                 return _json_value(json.loads(text), trust_jsonb=trust_jsonb)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, RecursionError):
                 return value
         return value
     if type(value) in (int, float, bool):
@@ -4800,7 +4801,7 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "recognized_cost_code_description": recognized_description,
         "flow_amount": _to_float(row.get("flow_amount")),
         "split_amount": _money_float(row.get("split_amount")),
-        "split_basis": _text(row.get("split_basis")),
+        "split_basis": published_allocation_basis(row),
         "warning_flags": _json_value(row.get("warning_flags")),
         "is_user_modified": bool(row.get("is_user_modified")),
         "source_batch_id": _text(row.get("source_batch_id")),
@@ -5336,6 +5337,72 @@ def _flow_query_sql(
     return where_sql, tuple(params), " order by " + ", ".join(order_parts)
 
 
+def _published_allocation_basis_sql(*, split_amount_sql: str) -> str:
+    """SQL twin of published_allocation_basis for filtering and content hashes.
+
+    Consume one already-published attribution, never infer or rematch contracts.
+    JSONB array operations are shape-guarded. Published allocations_json TEXT is never parsed;
+    it must equal the existing attribution writer's sorted compact JSON.
+    """
+    from costflow.services.contract_display import AUTOMATIC_ALLOCATION_DISPLAY_BASES
+    from costflow.services.contract_source_allocation import SOURCE_CONTRACT_REVIEW_BASES
+
+    old = "coalesce(nullif(manual.split_basis, ''), leaf.split_basis, source.split_basis, '')"
+    success = sorted(AUTOMATIC_ALLOCATION_DISPLAY_BASES)
+    bases = ",".join("'" + basis + "'" for basis in (*success, *("equal_contract_then_code:" + item for item in success)))
+    reviews = ",".join("'" + basis + "'" for basis in sorted(SOURCE_CONTRACT_REVIEW_BASES))
+    def array(value):
+        return f"case when jsonb_typeof({value})='array' then {value} else '[]'::jsonb end"
+    lines = array("allocation->'contract_line_ids'")
+    warning_flags = array("leaf.warning_flags")
+    fields = ("amount_minor", "assumed_average", "basis", "code", "contract_id",
+              "contract_line_ids", "project_id", "source_item_id")
+    compact_lines = ("'[' || (select string_agg(item::text, ',' order by ordinal) "
+                     f"from jsonb_array_elements({lines}) with ordinality entries(item,ordinal)) || ']'")
+    parts = ["'[{'"]
+    for index, field in enumerate(fields):
+        parts.append("'" + ("," if index else "") + '"' + field + '":' + "'")
+        parts.append(f"({compact_lines})" if field == "contract_line_ids" else f"(allocation->'{field}')::text")
+    parts.append("'}]'")
+    expected_publication = " || ".join(parts)
+    return f"""case when {old} in ({reviews}) then (select case when
+        not coalesce(leaf.is_user_modified,false)
+        and coalesce(leaf.recognized_project_state,'') not in ('user','manual_override','ignored')
+        and coalesce(leaf.recognized_cost_code_state,'') not in ('user','manual_override')
+        and override.row_id is null
+        and coalesce(manual.leaf_overrides_json::jsonb->>'attributed_contract','')=''
+        and jsonb_typeof(leaf.warning_flags)='array'
+        and not exists (select 1 from jsonb_array_elements_text({warning_flags}) flag
+                        where starts_with(flag,'manual_contract_pending_restore:'))
+        and jsonb_typeof(allocation)='object'
+        and allocation->>'basis' in ({bases})
+        and nullif(btrim(allocation->>'source_item_id'),'') is not null
+        and jsonb_typeof(allocation->'source_item_id')='string'
+        and allocation->>'source_item_id'=allocation#>>'{{source_work,source_item_id}}'
+        and jsonb_typeof(allocation#>'{{source_work,source_item_id}}')='string'
+        and jsonb_typeof(allocation#>'{{source_work,description}}')='string'
+        and jsonb_typeof(allocation->'project_id')='string'
+        and allocation->>'project_id'={project_group_sql()}
+        and jsonb_typeof(allocation->'code')='string'
+        and allocation->>'code'=leaf.recognized_cost_code
+        and nullif(btrim(allocation->>'code'),'') is not null
+        and jsonb_typeof(allocation->'amount_minor')='number'
+        and allocation->>'amount_minor' ~ '^-?[0-9]+$'
+        and allocation->'amount_minor'=to_jsonb(round(({split_amount_sql})::numeric*100))
+        and nullif(btrim(allocation->>'contract_id'),'') is not null
+        and jsonb_typeof(allocation->'contract_id')='string'
+        and jsonb_typeof(allocation->'assumed_average')='boolean'
+        and jsonb_array_length({lines})>0
+        and not exists (select 1 from jsonb_array_elements({lines}) item
+                        where jsonb_typeof(item)<>'string' or btrim(item#>>'{{}}')='')
+        and (select count(distinct item) from jsonb_array_elements({lines}) item)=jsonb_array_length({lines})
+        and attribution.allocations_json=({expected_publication})
+        and ({effective_contract_ids_sql()})::jsonb=jsonb_build_array(allocation->>'contract_id')
+      then allocation->>'basis' else {old} end
+      from (select leaf.contract_allocation as allocation) display_basis)
+      else {old} end"""
+
+
 def _flow_query_cell_sql(
     key: str,
     *,
@@ -5390,7 +5457,7 @@ def _flow_query_cell_sql(
             f"{_flow_query_cell_sql('project_name')})"
         )
     if key == "split_basis":
-        return "coalesce(nullif(manual.split_basis, ''), leaf.split_basis, source.split_basis, '')"
+        return _published_allocation_basis_sql(split_amount_sql=split_amount_sql)
     if key == "payer":
         return "coalesce(source.payer, '')"
     if key == "payee":

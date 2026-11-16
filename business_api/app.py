@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from costflow.services.cloud_runtime import canonical_snapshot_content_hash
 from costflow.services.runtime_presentation import (
+    DISPLAY_DERIVATION_VERSION,
     LEGACY_PRESENTATION_CONTRACT_VERSION,
     PRESENTATION_CONTRACT_VERSION,
     SUPPORTED_PRESENTATION_CONTRACT_VERSIONS,
@@ -852,7 +853,7 @@ async def _runtime_materialized_snapshot(
         # Active users read the same non-hidden project facts. Edit scope is
         # enforced at mutation time; personal preferences stay outside this key.
         key = ("published-project", user.org_id, clean_view, scope_key,
-               presentation_contract_version, project_facts_schema, published[1], published[2])
+               presentation_contract_version, DISPLAY_DERIVATION_VERSION, project_facts_schema, published[1], published[2])
 
         async def load_published():
             if clean_view == "project_facts":
@@ -952,6 +953,7 @@ async def _runtime_materialized_snapshot(
         event_scope_keys,
         int(event_sequence),
         presentation_contract_version,
+        DISPLAY_DERIVATION_VERSION,
         generation,
         complete_flow,
         flow_bundle,

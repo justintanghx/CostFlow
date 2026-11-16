@@ -33,6 +33,7 @@ from costflow.services.scalar_flow_delta import FlowDisplayDelta
 from .business_api_read_cache import DpapiPayloadProtector, PayloadProtector
 from .off_process_cost import normalised_in_dynamic
 from .runtime_presentation import (
+    DISPLAY_DERIVATION_VERSION,
     LEGACY_PRESENTATION_CONTRACT_VERSION,
     PRESENTATION_CONTRACT_VERSION,
     RUNTIME_PRESENTATION_STATES,
@@ -1995,7 +1996,8 @@ class HttpCloudRuntime:
             "preferences": dict(preferences.get("preferences") or {}), "revision": int(preferences.get("revision") or 0)})
         identity = (facts.manifest.content_hash, str(facts.manifest.revision),
                     str(facts.payload.get("schema_version") or ""),
-                    str(facts.payload.get("assembler_version") or ""), ASSEMBLER_VERSION, preference_hash)
+                    str(facts.payload.get("assembler_version") or ""), ASSEMBLER_VERSION,
+                    DISPLAY_DERIVATION_VERSION, preference_hash)
         with self._authority_lock:
             cached = self._project_view_cache.get(key)
         if cached is not None and cached.identity == identity:

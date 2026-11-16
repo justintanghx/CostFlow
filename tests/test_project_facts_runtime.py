@@ -413,6 +413,25 @@ def test_derived_cache_reuses_sequence_but_rebuilds_new_preferences_and_facts(tm
     assert project_view_builds == ["cost_code"] * 3
 
 
+def test_derived_cache_rebuilds_display_identity_without_republishing_facts(tmp_path, monkeypatch, project_view_builds):
+    from costflow.services import cloud_runtime
+
+    monkeypatch.setattr(cloud_runtime, "DISPLAY_DERIVATION_VERSION", "display.before", raising=False)
+    runtime, adapter, _, scope = _runtime(tmp_path, canonical_financial_values=True)
+    original_facts = deepcopy(adapter.bundle)
+    first = runtime.load_authoritative_snapshot(scope)
+    assert project_view_builds == ["cost_code"]
+    monkeypatch.setattr(cloud_runtime, "DISPLAY_DERIVATION_VERSION", "display.after")
+    refreshed = runtime.load_authoritative_snapshot(scope)
+    assert project_view_builds == ["cost_code", "cost_code"]
+    assert refreshed.source_manifest == first.source_manifest
+    assert refreshed.manifest.revision == first.manifest.revision
+    assert adapter.bundle == original_facts
+    assert adapter.snapshot_calls == 1
+    assert project_facts_content_hash(adapter.bundle) == first.source_manifest.content_hash
+    assert validate_view_snapshot(refreshed, expected_scope=scope).state == "ready"
+
+
 def test_derived_cache_never_bypasses_source_hash_or_account_validation(tmp_path):
     runtime, adapter, _, scope = _runtime(tmp_path)
     runtime.load_authoritative_snapshot(scope)

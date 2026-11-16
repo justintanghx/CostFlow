@@ -2226,3 +2226,75 @@ def test_contract_ledger_original_name_header_and_line_are_displayed_without_fak
     assert payload["lines"][0]["split_amount"] == "1755.29"
     assert payload["lines"][0]["line_raw_json"] == {"user_edited": True}
     assert all("insert into cloud_project_master" not in sql for sql in observed)
+
+
+def test_flow_published_basis_alias_and_hash_use_the_same_derived_value():
+    from copy import deepcopy
+
+    from business_api.postgres_read_models import (
+        _flow_canonical_row_sql,
+        _flow_detail,
+        _flow_details_content_hash,
+        _flow_query_cell_sql,
+    )
+    from tests.test_contract_display import _published_kirk_display_rows
+
+    rows = _published_kirk_display_rows()
+    originals = deepcopy(rows)
+    for row in rows:
+        row["split_project_name"] = row["project_name"]
+        row["include_in_dynamic"] = "yes"
+        row["contract_ids_json"] = json.dumps(row.pop("contract_ids"))
+        row.pop("contract_allocations")
+    details = [_flow_detail(row) for row in rows]
+    assert [row["split_basis"] for row in details] == ["same_project_supplier_candidates"] * 5
+    assert [row["warning_flags"] for row in details] == [row["warning_flags"] for row in originals]
+    assert all(row["split_basis"] != "source_contract_change_order_conflict" for row in details)
+    unchanged_values = deepcopy(details)
+    for row in unchanged_values:
+        row["split_basis"] = "source_contract_change_order_conflict"
+        row["contract_allocations"] = []
+    assert _flow_details_content_hash(details) != _flow_details_content_hash(unchanged_values)
+    raw = deepcopy(rows[0])
+    raw.pop("project_id")
+    assert not raw["recognized_project_id"]
+    assert _flow_detail(raw)["split_basis"] == "same_project_supplier_candidates"
+    raw["split_project_name"] = "125 Kirk Ave"
+    assert _flow_detail(raw)["split_basis"] == "source_contract_change_order_conflict"
+    raw = {**deepcopy(rows[0]), "override_contract_ids_json": "[]"}
+    assert _flow_detail(raw)["split_basis"] == "source_contract_change_order_conflict"
+    expression = _flow_query_cell_sql("split_basis")
+    assert expression in _flow_canonical_row_sql()
+    assert "attribution.allocations_json" in expression
+    assert "jsonb_array_length" in expression
+    assert "cloud_contract_ledger" not in expression  # Read published evidence, never rematch.
+
+
+def test_flow_noncanonical_attribution_text_keeps_review_through_runtime():
+    from copy import deepcopy
+
+    from business_api.authority_jobs import _json
+    from business_api.postgres_read_models import _flow_detail, _flow_query_cell_sql
+    from costflow.services.runtime_presentation import flow_display_aliases
+    from tests.test_contract_display import _published_kirk_display_rows
+
+    row = _published_kirk_display_rows()[0]
+    row.update(split_project_name=row["project_name"], include_in_dynamic="yes")
+    row["contract_ids_json"] = _json(row["contract_ids"])
+    published = row["contract_allocations"]
+    assert row["contract_allocations_json"] == _json(published)
+    variants = ("{", "[" * 20_000, json.dumps(published), json.dumps(published, indent=2),
+                json.dumps(published, ensure_ascii=False, separators=(",", ":")))
+    for raw_text in variants:
+        assert raw_text != row["contract_allocations_json"]
+        raw = {**deepcopy(row), "contract_allocations_json": raw_text}
+        detail = _flow_detail(raw)
+        assert detail["split_basis"] == "source_contract_change_order_conflict"
+        assert "contract_allocations_json" not in detail
+        assert "override_contract_ids_json" not in detail
+        assert flow_display_aliases(detail)["split_basis"] == "source_contract_change_order_conflict"
+        assert detail["warning_flags"] == row["warning_flags"]
+    expression = _flow_query_cell_sql("split_basis")
+    assert "attribution.allocations_json=" in expression
+    assert "attribution.allocations_json,'[]')::json" not in expression
+    assert "with ordinality entries(item,ordinal)" in expression

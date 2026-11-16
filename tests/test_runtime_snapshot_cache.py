@@ -225,3 +225,76 @@ def test_user_preferences_share_one_business_payload_without_leaking_between_use
         assert "preferences" not in manifest[0] and manifest[1] == alice[1]
         assert len(cache._entries) == 1
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("wire_version", ["costflow.view_presentation.v1", "costflow.view_presentation.v4"])
+def test_flow_content_scope_binds_display_derivation_for_existing_wire_versions(monkeypatch, wire_version):
+    import business_api.flow_content_publication as publication
+
+    monkeypatch.setattr(publication, "DISPLAY_DERIVATION_VERSION", "display.before", raising=False)
+    scope = publication.FlowContentScope("local", "__org__", "editor", ("p1",), (), (), wire_version)
+    old_identity, old_hash = scope.identity, scope.scope_hash
+    monkeypatch.setattr(publication, "DISPLAY_DERIVATION_VERSION", "display.after")
+    assert scope.scope_hash != old_hash
+    assert {key for key in scope.identity if scope.identity[key] != old_identity.get(key)} == {"display_derivation_version"}
+    assert scope.identity["presentation_contract_version"] == wire_version
+
+
+@pytest.mark.parametrize("wire_version", ["costflow.view_presentation.v1", "costflow.view_presentation.v4"])
+def test_server_flow_cache_rebuilds_same_generation_for_new_display(monkeypatch, wire_version):
+    import business_api.app as app
+    from business_api.models import UserContext
+
+    async def scenario():
+        cache = RuntimeSnapshotCache()
+        calls = []
+        async def build(*args, **kwargs):
+            calls.append(kwargs)
+            return {"rows": [{"row_key": "row", "values": {"split_basis": app.DISPLAY_DERIVATION_VERSION}}],
+                "projection_revision": "published-1", "state": "ready"}
+        monkeypatch.setattr(app, "_runtime_complete_snapshot_payload", build)
+        async def fetch():
+            return await app._runtime_materialized_snapshot(cache, object(), view_key="flow", scope_key="p1",
+                user=UserContext(user_id="test", role="editor", project_ids=["p1"]), event_sequence=42,
+                presentation_contract_version=wire_version)
+        monkeypatch.setattr(app, "DISPLAY_DERIVATION_VERSION", "display.before", raising=False)
+        first = await fetch()
+        assert await fetch() == first and len(calls) == 1
+        monkeypatch.setattr(app, "DISPLAY_DERIVATION_VERSION", "display.after")
+        refreshed = await fetch()
+        assert len(calls) == 2
+        assert refreshed[1] != first[1] and refreshed[2] == first[2] == "published-1"
+    asyncio.run(scenario())
+
+
+def test_server_project_display_cache_rebuilds_without_republishing_facts(monkeypatch):
+    import business_api.app as app
+    from business_api.models import UserContext
+    from costflow.services import project_fact_snapshot
+
+    async def scenario():
+        cache = RuntimeSnapshotCache()
+        facts = {"schema_version": "project_facts.v3", "financial_revision": 17, "amount": 264150}
+        original = deepcopy(facts)
+        class Provider:
+            def project_runtime_snapshot(self, **kwargs):
+                return facts, "unchanged-facts-hash", "17", "time"
+        calls = []
+        def build(payload, *args, **kwargs):
+            calls.append(kwargs)
+            assert payload == original and kwargs["expected_hash"] == "unchanged-facts-hash"
+            return {"rows": [{"row_key": "row", "values": {"split_basis": app.DISPLAY_DERIVATION_VERSION}}],
+                "projection_revision": "17", "state": "ready", "total_count": 1}
+        monkeypatch.setattr(project_fact_snapshot, "materialize_project_view", build)
+        async def fetch():
+            return await app._runtime_materialized_snapshot(cache, Provider(), view_key="supplier", scope_key="p1",
+                user=UserContext(user_id="test", role="editor", project_ids=["p1"]), event_sequence=42)
+        monkeypatch.setattr(app, "DISPLAY_DERIVATION_VERSION", "display.before", raising=False)
+        first = await fetch()
+        await fetch()
+        assert len(calls) == 1
+        monkeypatch.setattr(app, "DISPLAY_DERIVATION_VERSION", "display.after")
+        refreshed = await fetch()
+        assert len(calls) == 2 and facts == original
+        assert refreshed[1] != first[1] and refreshed[2] == first[2] == "17"
+    asyncio.run(scenario())

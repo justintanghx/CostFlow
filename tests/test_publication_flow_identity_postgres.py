@@ -3381,3 +3381,206 @@ def test_flow_baseline_capture_rejects_malformed_scope_before_sql(projects):
             user=UserContext(user_id="reader", role="editor"), project_ids=()) == ()
 
     _run_async(exercise())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
+def test_published_allocation_display_basis_sql_matches_rows_without_fact_writes(postgres_dsn):
+    import json
+    from copy import deepcopy
+
+    from business_api.authority_jobs import _json
+    from business_api.postgres_read_models import _flow_detail, _flow_query_cell_sql
+    from tests.test_contract_display import _published_kirk_display_rows
+
+    initial = _published_kirk_display_rows()[0]
+    cases = []
+    for change in ({}, {"is_user_modified": True}, {"recognized_project_state": "ignored"},
+                   {"recognized_cost_code_state": "user"}, {"split_amount": 16200.01},
+                   {"project_name": "125 Kirk Ave"}, {"contract_allocations": []},
+                   {"contract_ids": []}, {"override_contract_ids_json": "[]"},
+                   {"warning_flags": ["manual_contract_pending_restore:line_missing"]}):
+        row = {**deepcopy(initial), **change}
+        if "contract_allocations" in change:
+            row["contract_allocations_json"] = _json(row["contract_allocations"])
+        cases.append(row)
+    for key, value in (("source_item_id", "wrong-item"), ("contract_line_ids", ["wrong-line"]),
+                       ("amount_minor", "1620000"), ("basis", "source_contract_change_order_conflict")):
+        row = deepcopy(initial)
+        row["contract_allocations"][0][key] = value
+        row["contract_allocations_json"] = _json(row["contract_allocations"])
+        cases.append(row)
+    for value in ({}, None, ["kirk-line", "kirk-line"], [1]):
+        row = deepcopy(initial)
+        row["contract_allocation"]["contract_line_ids"] = value
+        cases.append(row)
+
+    escaped = deepcopy(initial)
+    escaped["project_name"] = '陈 家 "A"\\B'
+    escaped["contract_allocation"]["project_id"] = "raw:" + escaped["project_name"]
+    escaped["contract_allocation"]["contract_line_ids"] = ['line "一"', 'site\\west']
+    escaped["contract_allocations"][0].update(project_id=escaped["contract_allocation"]["project_id"],
+        contract_line_ids=escaped["contract_allocation"]["contract_line_ids"])
+    escaped["contract_allocations_json"] = _json(escaped["contract_allocations"])
+    cases.append(escaped)
+    for raw_text in ("{", "[" * 20_000, json.dumps(initial["contract_allocations"]),
+                     json.dumps(initial["contract_allocations"], indent=2),
+                     json.dumps(initial["contract_allocations"], ensure_ascii=False, separators=(",", ":"))):
+        assert raw_text != initial["contract_allocations_json"]
+        cases.append({**deepcopy(initial), "contract_allocations_json": raw_text})
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    for row in cases:
+                        raw = deepcopy(row)
+                        raw.pop("project_id")
+                        raw["split_project_name"] = raw["project_name"]
+                        raw["contract_ids_json"] = json.dumps(raw.pop("contract_ids"))
+                        raw.pop("contract_allocations")
+                        expected = _flow_detail(raw)["split_basis"]
+                        override = raw.get("override_contract_ids_json")
+                        fixture = {"leaf": raw, "attribution": {
+                            "contract_ids_json": raw["contract_ids_json"],
+                            "allocations_json": raw["contract_allocations_json"]}, "override": {
+                            "row_id": "manual" if override is not None else None,
+                            "contract_ids_json": override, "raw_json": "{}"}}
+                        expression = _flow_query_cell_sql("split_basis")
+                        query = """with data as (select %s::jsonb as value)
+                        select """ + expression + """ as basis from data
+                        cross join lateral jsonb_to_record(data.value->'leaf') leaf(
+                            split_basis text,project_name text,recognized_project_id text,
+                            recognized_project_state text,recognized_cost_code text,
+                            recognized_cost_code_state text,split_amount numeric,
+                            contract_allocation jsonb,warning_flags jsonb,is_user_modified boolean)
+                        cross join lateral jsonb_to_record(data.value->'attribution') attribution(
+                            contract_ids_json text,allocations_json text)
+                        cross join lateral jsonb_to_record(data.value->'override') override(
+                            row_id text,contract_ids_json text,raw_json text)
+                        cross join (select ''::text as split_basis,'{}'::text as leaf_overrides_json) manual
+                        cross join (select ''::text as split_basis) source"""
+                        await cur.execute(query, (json.dumps(fixture),))
+                        actual = (await cur.fetchone())["basis"]
+                        assert actual == expected, fixture
+                        await cur.execute("select count(*) as matches from (" + query +
+                            ") rendered where basis='source_contract_change_order_conflict'", (json.dumps(fixture),))
+                        assert (await cur.fetchone())["matches"] == int(expected == "source_contract_change_order_conflict")
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
+def test_published_basis_normal_flow_pages_queries_and_hashes_agree(postgres_dsn):
+    import base64
+    import json
+
+    from business_api.authority_jobs import _json
+    from business_api.postgres_read_models import _flow_details_content_hash
+    from costflow.services.runtime_presentation import flow_display_aliases
+
+    old_basis = "source_contract_change_order_conflict"
+    new_basis = "same_project_supplier_candidates"
+    allocation = {"source_item_id": "published-1:0", "project_id": "project-1",
+        "code": "01-01-0010", "amount_minor": 2500, "contract_id": "basis-contract",
+        "contract_line_ids": ["basis-line"], "basis": new_basis, "assumed_average": False}
+    metadata = {**allocation, "source_work": {"source_item_id": allocation["source_item_id"],
+        "description": "ordinary original item"}}
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("insert into cloud_contract_ledger(org_id,id,project_id,contract_name,"
+                        "contract_amount,vendor_id,award_status) values('local','basis-contract','project-1','Scope',100,'A','中标')")
+                    await cur.execute("insert into cloud_contract_ledger_lines(org_id,id,contract_id,project_id,"
+                        "scope_cost_code,split_amount) values('local','basis-line','basis-contract','project-1','01-01-0010',100)")
+                    await cur.execute("update business_flow_projection_leaf_rows set split_basis=%s,warning_flags=%s::jsonb",
+                        (old_basis, _json([old_basis, "keep-other-warning"])))
+                    await cur.execute("update business_flow_projection_leaf_rows set contract_allocation=%s::jsonb "
+                        "where row_id='published-1-0'", (_json(metadata),))
+                    await cur.execute("update business_flow_projection_leaf_rows set is_user_modified=true,"
+                        "recognized_cost_code_state='user' where row_id='published-2-0'")
+                    await cur.execute("insert into business_contract_attribution_rows(org_id,row_id,project_id,"
+                        "contract_ids_json,allocations_json,output_revision) values('local','published-1-0','project-1',%s,%s,1)",
+                        (_json(["basis-contract"]), _json([allocation])))
+                    manual_allocation = {**allocation, "source_item_id": "published-2:0", "amount_minor": 2000}
+                    manual_metadata = {**manual_allocation, "source_work": {
+                        "source_item_id": "published-2:0", "description": "retained manual item"}}
+                    await cur.execute("update business_flow_projection_leaf_rows set contract_allocation=%s::jsonb "
+                        "where row_id='published-2-0'", (_json(manual_metadata),))
+                    await cur.execute("insert into business_contract_attribution_rows(org_id,row_id,project_id,"
+                        "contract_ids_json,allocations_json,output_revision) values('local','published-2-0','project-1',%s,%s,1)",
+                        (_json(["basis-contract"]), _json([manual_allocation])))
+                    # No financial jobs: only consume the already-published FLOW and attribution.
+                    async def originals():
+                        tables = ("source_transactions", "cloud_contract_ledger", "cloud_contract_ledger_lines",
+                                  "business_flow_projection_leaf_rows", "business_projection_revisions")
+                        result = {}
+                        for table in tables:
+                            await cur.execute(f"select to_jsonb(t) as value from {table} t order by to_jsonb(t)::text")
+                            result[table] = await cur.fetchall()
+                        return result
+
+                    before = await originals()
+                    for published, expected in ((_json([allocation]), new_basis), ("{", old_basis), ("[" * 20_000, old_basis),
+                                                (json.dumps([allocation], indent=2), old_basis)):
+                        await cur.execute("update business_contract_attribution_rows set allocations_json=%s "
+                            "where org_id='local' and row_id='published-1-0'", (published,))
+                        await cur.execute("select to_jsonb(a) as value from business_contract_attribution_rows a order by row_id")
+                        published_before = await cur.fetchall()
+
+                        def read(fetchall):
+                            provider = PostgresReadModelProvider("", query_runner=fetchall, query_runner_trust_jsonb=True)
+                            full = provider.read_complete_flow_projection_at_event(project_ids=("project-1",), event_sequence=0)
+
+                            def pages(query=None):
+                                cursor = "" if query is None else "fq1." + base64.urlsafe_b64encode(
+                                    _json(query).encode()).decode().rstrip("=")
+                                details = []
+                                page_identity = None
+                                while True:
+                                    page = provider.complete_flow_projection_at_event(project_ids=("project-1",),
+                                        event_sequence=0, limit=1, cursor=cursor)
+                                    details.extend(page["details"])
+                                    identity = (page["total_count"], page["result_content_hash"], page["authoritative_footer"])
+                                    assert page_identity is None or identity == page_identity
+                                    page_identity = identity
+                                    assert page["full_content_hash"] == full["full_content_hash"]
+                                    if not page["has_more"]:
+                                        assert page["total_count"] == len(details)
+                                        assert _flow_details_content_hash(details) == page["result_content_hash"]
+                                        return details
+                                    cursor = page["next_cursor"]
+                                    if query is not None:
+                                        assert cursor.startswith("fq2.")
+
+                            assert pages() == full["details"]
+                            assert _flow_details_content_hash(full["details"]) == full["full_content_hash"]
+                            by_id = {row["row_id"]: row for row in full["details"]}
+                            assert len(by_id) == 3
+                            assert by_id["published-1-0"]["split_basis"] == expected
+                            assert by_id["published-1-1"]["split_basis"] == old_basis
+                            assert by_id["published-2-0"]["split_basis"] == old_basis
+                            assert flow_display_aliases(by_id["published-1-0"])["split_basis"] == expected
+                            assert all(row["warning_flags"] == [old_basis, "keep-other-warning"] for row in full["details"])
+                            for basis in (old_basis, new_basis):
+                                selected = pages({"filters": {"split_basis": {"selected_values": [basis]}}, "sorts": []})
+                                assert [row["row_id"] for row in selected] == [row["row_id"] for row in full["details"]
+                                    if row["split_basis"] == basis]
+                            sorted_rows = pages({"filters": {}, "sorts": [["split_basis", "asc"]]})
+                            assert [row["split_basis"] for row in sorted_rows] == sorted(row["split_basis"] for row in full["details"])
+                            return full["full_content_hash"]
+
+                        await _build_with_transaction_reader(cur, read)
+                        assert await originals() == before
+                        await cur.execute("select to_jsonb(a) as value from business_contract_attribution_rows a order by row_id")
+                        assert await cur.fetchall() == published_before
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())

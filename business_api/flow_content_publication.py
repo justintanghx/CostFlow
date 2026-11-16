@@ -20,6 +20,7 @@ from costflow.services.flow_bucket_hash import (
     row_checksum_schema,
 )
 from costflow.services.flow_row_store import FlowValueDict, freeze_flow_value
+from costflow.services.runtime_presentation import DISPLAY_DERIVATION_VERSION
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,7 @@ class FlowContentScope:
                 "role": self.role, "authorized_project_ids": list(self.authorized_project_ids),
                 "project_ids": list(self.project_ids), "source_keys": list(self.source_keys),
                 "presentation_contract_version": self.presentation_contract_version,
+                "display_derivation_version": DISPLAY_DERIVATION_VERSION,
                 **({"row_content_hash_schema": self.row_content_hash_schema,
                     "content_context_schema": "flow_context_refs.v1",
                     "revision_schema": "flow_projection_revision.v1"} if self.row_content_hash_schema else {})}

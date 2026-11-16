@@ -1547,3 +1547,39 @@ def test_subject_off_process_contract_uses_same_assignment_as_source_view(qapp):
     assert row["values"]["attributed_contract"] == source_row["values"]["op_attributed_contract"]
     options = subject["candidate_sources"][subject_edit["options_source"]]["options"]
     assert [option["value"] for option in options] == ["contract-1"]
+
+
+@pytest.mark.parametrize("view", ["cost_code", "supplier"])
+def test_published_allocation_basis_is_derived_only_after_facts_verification(view):
+    _scope, _old, packet = _canonical_financial_fixture()
+    baseline = build_project_view_native(packet, view, expected_hash=project_facts_content_hash(packet),
+        expected_org_id="local", expected_project_id="project-1")
+    leaf = packet["leaves"][0]
+    allocation = {"source_item_id": "original-item", "project_id": "project-1",
+        "code": leaf["recognized_cost_code"], "amount_minor": int(leaf["split_amount"] * 100),
+        "contract_id": "published-contract", "contract_line_ids": ["published-real-line"],
+        "basis": "exact_cost_code", "assumed_average": False}
+    leaf.update(projection_split_basis="source_contract_change_order_conflict",
+        warning_flags=["source_contract_change_order_conflict", "keep_original_warning"],
+        contract_allocation={**allocation, "source_work": {"source_item_id": "original-item", "description": "work"}},
+        contract_ids_json=json.dumps(["published-contract"]), contract_ids=["published-contract"],
+        contract_allocations_json=json.dumps([allocation], ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+    before = deepcopy(packet)
+    expected_hash = project_facts_content_hash(packet)
+    native = build_project_view_native(packet, view, expected_hash=expected_hash,
+        expected_org_id="local", expected_project_id="project-1")
+    values = [row["values"] for row in native["rows"] if row["values"].get("row_id") == leaf["row_id"]]
+    if view == "supplier":
+        # Supplier is a summary-only view; do not invent a new detail column.
+        assert native["rows"] == baseline["rows"]
+    else:
+        assert values and all(value["split_basis"] == "exact_cost_code" for value in values)
+    assert packet == before
+    assert project_facts_content_hash(packet) == expected_hash
+    assert native["projection_revision"] == before["revision"]
+    assert native["financial_contract"] == baseline["financial_contract"]
+    # A view must not accept a repaired label as a substitute for original hash verification.
+    packet["leaves"][0]["split_amount"] += 1
+    with pytest.raises(ReadModelUnavailable, match="content hash"):
+        build_project_view_native(packet, view, expected_hash=expected_hash,
+            expected_org_id="local", expected_project_id="project-1")

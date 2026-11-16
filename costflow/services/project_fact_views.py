@@ -118,6 +118,11 @@ def build_project_view_native(payload, view_key, *, expected_hash, expected_org_
         raise ReadModelUnavailable("project facts view is unsupported")
     scope = unpack_project_facts(payload, expected_hash=expected_hash, content_hash_schema=content_hash_schema, expected_org_id=expected_org_id,
                                  expected_project_id=expected_project_id)
+    # Derive display only after the published facts passed their original hash.
+    from costflow.services.contract_display import published_allocation_basis
+
+    scope = {**scope, "flows": [{**flow, "projection_split_basis": published_allocation_basis(flow)}
+                              for flow in scope.get("flows") or ()]}
     context = payload.get("presentation_context") or {}
     native = {
         **deepcopy(project_native_metadata(payload)),
