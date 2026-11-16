@@ -3479,6 +3479,7 @@ def test_published_basis_normal_flow_pages_queries_and_hashes_agree(postgres_dsn
 
     from business_api.authority_jobs import _json
     from business_api.postgres_read_models import _flow_details_content_hash
+    from business_api.project_analysis_outputs import rebuild_project_analysis
     from costflow.services.runtime_presentation import flow_display_aliases
 
     old_basis = "source_contract_change_order_conflict"
@@ -3516,10 +3517,27 @@ def test_published_basis_normal_flow_pages_queries_and_hashes_agree(postgres_dsn
                     await cur.execute("insert into business_contract_attribution_rows(org_id,row_id,project_id,"
                         "contract_ids_json,allocations_json,output_revision) values('local','published-2-0','project-1',%s,%s,1)",
                         (_json(["basis-contract"]), _json([manual_allocation])))
-                    # No financial jobs: only consume the already-published FLOW and attribution.
+                    # _seed supplies source/FLOW/contract outputs, not a project head.
+                    # Publish this three-leaf fixture once through the normal producer;
+                    # this is setup only, not a real-clone financial recalculation.
+                    publication = await rebuild_project_analysis(cur, {
+                        "job_id": "display-basis-fixture-publication",
+                        "job_type": "recalculate_project_rollups", "project_ids": ["project-1"],
+                    })
+                    await cur.execute("select project_id,revision from business_project_analysis_heads "
+                                      "where org_id='local' order by project_id")
+                    assert await cur.fetchall() == [{"project_id": "project-1", "revision": publication.output_revision}]
+                    assert publication.output_revision > 0
+
+                    # Every display variant below is read-only, including published
+                    # project heads, packed facts and the fixture's financial outputs.
                     async def originals():
                         tables = ("source_transactions", "cloud_contract_ledger", "cloud_contract_ledger_lines",
-                                  "business_flow_projection_leaf_rows", "business_projection_revisions")
+                                  "business_flow_projection_leaf_rows", "business_projection_revisions",
+                                  "business_project_analysis_heads", "business_project_runtime_snapshots",
+                                  "business_project_rollup_outputs", "business_project_financial_seals",
+                                  "business_project_financial_versions", "business_project_financial_presentations",
+                                  "business_project_financial_publications", "business_project_financial_heads")
                         result = {}
                         for table in tables:
                             await cur.execute(f"select to_jsonb(t) as value from {table} t order by to_jsonb(t)::text")
