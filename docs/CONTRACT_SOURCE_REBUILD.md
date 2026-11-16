@@ -158,3 +158,9 @@ original names. All original warning flags remain available. Project views deriv
 after verifying the published facts hash. FLOW filtering, sorting and content
 hashing use the same display rule. A separate display-derivation identity expires
 view caches without changing financial revisions, source facts or their hashes.
+
+Native and exact-record FLOW hash checks preserve the same seven source-authority
+fields as the existing runtime normalizer before applying visible aliases. This
+keeps the established canonical protocol, including an unbound vendor suggestion
+whose visible name falls back to the original payee, without rewriting either
+value or changing normal packet hashes or financial versions.

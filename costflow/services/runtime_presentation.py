@@ -37,6 +37,12 @@ PREVIOUS_PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v2"
 PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v4"
 # Display-only algorithm identity; published facts and negotiated wire fields stay unchanged.
 DISPLAY_DERIVATION_VERSION = "costflow.display_derivation.v1"
+# These authority values, not their visible fallback aliases, bind the existing
+# canonical FLOW protocol. Preserve already-present private values, even clears.
+FLOW_CANONICAL_SOURCE_FIELDS = (
+    "sw_cost_code", "attributed_contract", "recognized_cost_code", "payee",
+    "recognized_vendor_name", "project_name", "recognized_project_name",
+)
 SUPPORTED_PRESENTATION_CONTRACT_VERSIONS = frozenset(
     {LEGACY_PRESENTATION_CONTRACT_VERSION, PREVIOUS_PRESENTATION_CONTRACT_VERSION,
      "costflow.view_presentation.v3", PRESENTATION_CONTRACT_VERSION}
@@ -1058,15 +1064,7 @@ def normalize_runtime_presentation_row(
         # server's canonical full-content hash without applying presentation
         # aliases a second time.  These additive private keys are not visible
         # columns and do not change the released display wire.
-        for field in (
-            "sw_cost_code",
-            "attributed_contract",
-            "recognized_cost_code",
-            "payee",
-            "recognized_vendor_name",
-            "project_name",
-            "recognized_project_name",
-        ):
+        for field in FLOW_CANONICAL_SOURCE_FIELDS:
             normalized_values.setdefault(
                 f"_source_{field}",
                 normalized_values.get(field, ""),

@@ -3480,7 +3480,10 @@ def test_published_basis_normal_flow_pages_queries_and_hashes_agree(postgres_dsn
     from business_api.authority_jobs import _json
     from business_api.postgres_read_models import _flow_details_content_hash
     from business_api.project_analysis_outputs import rebuild_project_analysis
+    from business_api.runtime_snapshot_builder import normalize_runtime_snapshot
+    from costflow.services.cloud_runtime import canonical_flow_content_hash
     from costflow.services.runtime_presentation import flow_display_aliases
+    from tests.test_project_analysis_outputs_postgres import _seal_source_inputs
 
     old_basis = "source_contract_change_order_conflict"
     new_basis = "same_project_supplier_candidates"
@@ -3496,6 +3499,13 @@ def test_published_basis_normal_flow_pages_queries_and_hashes_agree(postgres_dsn
             await _seed(repository)
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
+                    # Like the eleven actual Kirk leaves: the visible presenter
+                    # falls back to the payee while canonical authority retains
+                    # the unbound suggestion. Do not rewrite either identity.
+                    await cur.execute("update business_vendor_resolution_rows set recognized_vendor_id='',"
+                        "recognized_vendor_state='suggested',recognized_vendor_name='Suggested Recipient A' "
+                        "where record_key='published-1'")
+                    await _seal_source_inputs(cur)
                     await cur.execute("insert into cloud_contract_ledger(org_id,id,project_id,contract_name,"
                         "contract_amount,vendor_id,award_status) values('local','basis-contract','project-1','Scope',100,'A','中标')")
                     await cur.execute("insert into cloud_contract_ledger_lines(org_id,id,contract_id,project_id,"
@@ -3533,7 +3543,7 @@ def test_published_basis_normal_flow_pages_queries_and_hashes_agree(postgres_dsn
                     # project heads, packed facts and the fixture's financial outputs.
                     async def originals():
                         tables = ("source_transactions", "cloud_contract_ledger", "cloud_contract_ledger_lines",
-                                  "business_flow_projection_leaf_rows", "business_projection_revisions",
+                                  "business_flow_projection_leaf_rows", "business_vendor_resolution_rows", "business_projection_revisions",
                                   "business_project_analysis_heads", "business_project_runtime_snapshots",
                                   "business_project_rollup_outputs", "business_project_financial_seals",
                                   "business_project_financial_versions", "business_project_financial_presentations",
@@ -3579,7 +3589,20 @@ def test_published_basis_normal_flow_pages_queries_and_hashes_agree(postgres_dsn
 
                             assert pages() == full["details"]
                             assert _flow_details_content_hash(full["details"]) == full["full_content_hash"]
+                            packet = normalize_runtime_snapshot("flow", full)
+                            assert canonical_flow_content_hash(packet["rows"]) == full["full_content_hash"]
+                            packet_by_id = {row["row_id"]: row["values"] for row in packet["rows"]}
+                            assert packet_by_id["published-1-0"]["recognized_vendor_name"] == "Recipient A"
+                            assert packet_by_id["published-1-0"]["_source_recognized_vendor_name"] == "Suggested Recipient A"
+                            assert packet_by_id["published-1-0"]["vendor_name"] == "Suggested Recipient A"
                             by_id = {row["row_id"]: row for row in full["details"]}
+                            assert by_id["published-1-0"]["recognized_vendor_name"] == "Suggested Recipient A"
+                            exact = provider.flow_record(source_key="ramp", record_key="published-1")
+                            assert exact["schema_version"] == "flow_record.v1"
+                            assert exact["details"] == [row for row in full["details"] if row["record_key"] == "published-1"]
+                            exact_packet = normalize_runtime_snapshot("flow", exact)
+                            for key in ("full_content_hash", "result_content_hash", "logical_hash", "base_logical_hash"):
+                                assert exact[key] == canonical_flow_content_hash(exact_packet["rows"])
                             assert len(by_id) == 3
                             assert by_id["published-1-0"]["split_basis"] == expected
                             assert by_id["published-1-1"]["split_basis"] == old_basis

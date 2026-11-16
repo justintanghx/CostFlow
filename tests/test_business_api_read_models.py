@@ -2298,3 +2298,79 @@ def test_flow_noncanonical_attribution_text_keeps_review_through_runtime():
     assert "attribution.allocations_json=" in expression
     assert "attribution.allocations_json,'[]')::json" not in expression
     assert "with ordinality entries(item,ordinal)" in expression
+
+
+def _unbound_vendor_display_cases():
+    # Eleven actual Kirk leaves from the saved 5d60 normal-provider read.
+    # Only the minimal display fields are retained; no business rows are edited.
+    vendors = {
+        "pacific": ("Pacific InterWest Building Consultants, Inc.", "Pacific Interwest"),
+        "kdw": ("KDW Construction", "KDW CONSTRCUTION, LLC"),
+        "blue": ("Blue Mountain Construction Services", "Blue Mountain Construction"),
+    }
+    identities = (
+        ("2094385164246491180-L1", "pacific"), ("3211811687702935748-L1", "pacific"),
+        ("4386556858176671931-SRC-94c82220a5da49541830", "kdw"),
+        ("4386556858176671931-SRC-3be54922cbec012dbe67", "kdw"),
+        ("4573665370355214853-SRC-10b1a7ae77efd306eb89", "pacific"),
+        ("4573665370355214853-SRC-10356653bb441a7fcfee", "pacific"),
+        ("6739497728879976809-L1", "blue"),
+        ("7420250434137778744-SRC-de7304ae1cf4cc74488d", "blue"),
+        ("7420250434137778744-SRC-9c88922a0d3562306720", "blue"),
+        ("8097981985065872097-SRC-5714ae5804159add5666", "kdw"),
+        ("8097981985065872097-SRC-c07399a7c749e9d4677c", "kdw"),
+    )
+    cases = [(row_id, "", "suggested", *vendors[key], {}, vendors[key][1]) for row_id, key in identities]
+    # Preserve the current presenter semantics, including user/clear behavior.
+    cases.extend((label, vendor_id, state, name, payee, overrides, expected) for
+        label, vendor_id, state, name, payee, overrides, expected in (
+        ("confirmed", "VEN-1", "confirmed", "Named", "Raw", {}, "Named"),
+        ("user-no-id", "", "user", "User choice", "Raw", {}, "User choice"),
+        ("user-clear", "", "user", "", "Raw", {}, "Raw"),
+        ("ignored-no-id", "", "ignored", "Ignored suggestion", "Raw", {}, "Raw"),
+        ("ignored-id-retained", "VEN-1", "ignored", "Named", "Raw", {}, "Named"),
+        ("no-raw-payee", "", "suggested", "Suggestion", "", {}, ""),
+        ("manual-name", "", "suggested", "Suggestion", "Raw", {"recognized_vendor_name": "Manual"}, "Manual"),
+        ("manual-name-clear", "VEN-1", "confirmed", "Named", "Raw", {"recognized_vendor_name": ""}, "Raw"),
+        ("manual-id-clear", "VEN-1", "confirmed", "Named", "Raw", {"recognized_vendor_id": ""}, "Raw"),
+        ("manual-name-null", "VEN-1", "confirmed", "Named", "Raw", {"recognized_vendor_name": None}, "Raw"),
+        ("manual-id-null", "VEN-1", "confirmed", "Named", "Raw", {"recognized_vendor_id": None}, "Raw"),
+        ("manual-id", "", "suggested", "Suggestion", "Raw", {"recognized_vendor_id": "VEN-2"}, "Suggestion"),
+        ("trim", "  ", " suggested ", " Named ", " Raw ", {}, "Raw"),
+    ))
+    return cases
+
+
+def test_flow_native_hash_preserves_the_formal_runtime_authority_sources():
+    from copy import deepcopy
+
+    from business_api.postgres_read_models import _flow_detail, _flow_details_content_hash
+    from business_api.runtime_snapshot_builder import normalize_runtime_snapshot
+    from costflow.services.cloud_runtime import canonical_flow_content_hash
+    from costflow.services.runtime_presentation import flow_display_aliases
+
+    details = []
+    for index, (row_id, vendor_id, state, name, payee, overrides, expected) in enumerate(_unbound_vendor_display_cases()):
+        source = {"row_id": row_id, "record_id": index + 1, "source_key": "speed_lark", "record_key": row_id,
+                  "is_leaf": True, "include_in_dynamic": "yes", "vendor_id": overrides.get("recognized_vendor_id", vendor_id),
+                  "vendor_state": "user" if "recognized_vendor_name" in overrides else state,
+                  "vendor_name": overrides.get("recognized_vendor_name", name), "raw_payee": payee}
+        detail = _flow_detail(source)
+        assert flow_display_aliases(detail)["recognized_vendor_name"] == expected, row_id
+        details.append(detail)
+    # The published-source keys are already canonical authority, including clears.
+    for existing in ("Already retained authority", ""):
+        details.append({**details[0], "row_id": "private-" + str(len(details)),
+                        "_source_recognized_vendor_name": existing})
+    before = deepcopy(details)
+    packet = normalize_runtime_snapshot("flow", {"details": details, "output_revision": 54})
+    # Captured from the unchanged formal normalizer before repairing the helper.
+    assert canonical_flow_content_hash(packet["rows"]) == "c507312e017cc7473419085c1c603d8113a7fa39b92c16a80b130c0030a520f8"
+    assert _flow_details_content_hash(details) == canonical_flow_content_hash(packet["rows"])
+    assert details == before
+    for native, row in zip(details, packet["rows"], strict=True):
+        values = row["values"]
+        assert values["_source_recognized_vendor_name"] == native.get(
+            "_source_recognized_vendor_name", native["recognized_vendor_name"])
+        assert values["vendor_name"] == native["vendor_name"]
+        assert values["recognized_vendor_name"] == flow_display_aliases(native)["recognized_vendor_name"]

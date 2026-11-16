@@ -24,7 +24,11 @@ from costflow.services.cloud_runtime import (
     canonical_flow_content_hash,
 )
 from costflow.services.contract_display import published_allocation_basis
-from costflow.services.runtime_presentation import DISPLAY_DERIVATION_VERSION, flow_display_aliases
+from costflow.services.runtime_presentation import (
+    DISPLAY_DERIVATION_VERSION,
+    FLOW_CANONICAL_SOURCE_FIELDS,
+    flow_display_aliases,
+)
 
 from .analysis_projections import (
     RevisionBoundAnalysisRowsCache,
@@ -4935,6 +4939,10 @@ def _flow_details_content_hash(rows: Sequence[Mapping[str, Any]]) -> str:
     canonical_rows = []
     for raw in rows:
         row = dict(raw)
+        # Native details need the same authority preservation as the formal
+        # runtime normalizer before visible aliases replace these seven fields.
+        for field in FLOW_CANONICAL_SOURCE_FIELDS:
+            row.setdefault(f"_source_{field}", row.get(field, ""))
         row.update(flow_display_aliases(row))
         canonical_rows.append(row)
     return canonical_flow_content_hash(canonical_rows)
