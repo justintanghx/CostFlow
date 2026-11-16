@@ -18,6 +18,9 @@ installed-client acceptance and publication are pending.
   FLOW base. Cancel stale scans and keep incomplete results unavailable for edits.
 - Tolerate an already-deleted Qt worker during close/update stop-method lookup;
   continue cooperative shutdown for live workers without changing the UI layout.
+- Preserve valid same-project/vendor allocation for partial and over-contract payments; do not invent missing contract-item amounts or erase unrelated base allocations for a local change-order ambiguity.
+- Carry original project names through FLOW, financial summaries and payment labels; derive display labels from published allocation proof without changing financial authority.
+- Rebuild reviewed source-contract mappings through recoverable imports while protecting current manual FLOW amounts, identified projects and cost codes. The opt-in SFH schedule remains disabled and is not production-qualified.
 - Align hosted PostgreSQL C-lane selection with the retained routine lane, prepare
   the isolated budget-preview fixture, and retain explicit container ownership
   and immutable image requirements. This is test wiring, not production repair.
@@ -30,14 +33,20 @@ installed-client acceptance and publication are pending.
 - 已校验 FLOW 缓存保持紧凑行结构，减少重复编码与校验，复用同一代完整筛选展示；不据此宣称首屏或完整查询时延已经改善。
 - 大表显示检索分片让出事件循环，等待完整已校验 FLOW 数据；取消过期检索，不允许用未完成结果执行编辑。
 - 关闭或更新时，容忍获取停止方法期间已被删除的 Qt worker；仍等待活动 worker 协作结束。
+- 同项目、同识别供应商的有效合同按既定规则分配阶段款和超合同付款；不编造合同缺失科目金额，也不因局部变更疑问取消其他基础费用归属。
+- 原项目名称贯通 FLOW、财务汇总及付款标签；展示依据取自已发布归属证明，不改变财务权威值。
+- 经审核的来源合同映射通过可恢复导入重建，保护当前流程人工金额、识别项目和科目；SFH 定时入口仍关闭，尚未完成生产接入资格。
 - CI 的 PostgreSQL C 分区沿用常规门禁选择，准备独立预算预览测试库，保留容器归属和不可变镜像要求；不代表生产修复。
 
-Full contract recovery/fidelity, Payment recovery and attachment HTTP 403 repair
-are not completed by this candidate. No significant first-paint improvement or
+Contract rebuilding and the stated allocation/display corrections are verified on
+isolated retained inputs, not applied to production and not a claim of complete
+source-contract recovery/fidelity. Payment-source recovery and attachment HTTP
+403 repair remain incomplete. No significant first-paint improvement or
 performance percentage is claimed. The matching compact-receipt API and its
 database migrations must be verified before distributing the client.
 
-本候选未完成全量合同恢复与保真、Payment 恢复或附件 HTTP 403 修复，
+合同重建及上述归属、显示修正已在隔离保留输入中验证，尚未应用生产，
+也不代表全部来源合同恢复与保真完成。Payment 来源恢复及附件 HTTP 403 修复仍未完成，
 也未证明首屏显著加速。分发客户端前仍须核验配套紧凑回执 API 及数据库迁移。
 
 ## 2.4.26

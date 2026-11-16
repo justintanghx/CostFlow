@@ -124,6 +124,9 @@ class ExistingPsqlSession:
         self.process, self.guard, self.deadline, self.clock = process, guard, deadline, clock
         self.allowed = frozenset(hashlib.sha256(s.encode()).hexdigest() for s in allowed)
         self.parameters = frozenset(tuple(row) for row in parameters)
+        self._publication_identity = None
+        self._publication_mode = None
+        self._publication_pairs = frozenset()
         self.read_only = read_only
         self.info = SimpleNamespace(**endpoint, transaction_status=0)
         self.unknown = self.closed = False
@@ -186,6 +189,9 @@ class ExistingPsqlSession:
             "sqlstates": sorted(self.sqlstates),
             "unknown": self.unknown,
             "sender_sealed": self.sender_sealed,
+            "response_lines": getattr(self, "response_lines", 0),
+            "response_failure": getattr(self, "response_failure", None),
+            "fixed_read_site": getattr(self, "fixed_read_site", None),
         }
 
     def _remaining(self):
@@ -198,6 +204,8 @@ class ExistingPsqlSession:
     def _request(self, sql, *, rows=False):
         if self.unknown or self.closed:
             raise SessionOutcomeUnknown("Existing session cannot be reused")
+        self.response_lines = 0
+        self.response_failure = None
         marker = "__contract_" + uuid.uuid4().hex
         packet = sql.rstrip(";") + ";\n\\echo " + marker + "\n"
         try:
@@ -208,24 +216,32 @@ class ExistingPsqlSession:
             while True:
                 line = self.lines.get(timeout=self._remaining())
                 if isinstance(line, BaseException) or not line:
+                    self.response_failure = "pipe_or_bound_failure"
                     raise SessionOutcomeUnknown("Existing session exited without response")
                 text = line.decode().rstrip("\r\n")
                 if text == marker:
                     break
                 output.append(text)
+                self.response_lines = len(output)
                 if len(output) > 1:
+                    self.response_failure = "multiple_physical_response_lines"
                     raise SessionOutcomeUnknown("Unexpected response shape")
             if rows:
                 if len(output) != 1:
+                    self.response_failure = "missing_query_response"
                     raise SessionOutcomeUnknown("Missing query response")
                 result = json.loads(output[0], parse_float=Decimal)
                 if not isinstance(result, list):
+                    self.response_failure = "non_array_query_response"
                     raise SessionOutcomeUnknown("Invalid query response")
                 return result
             if output:
+                self.response_failure = "unexpected_command_output"
                 raise SessionOutcomeUnknown("Unexpected command response")
             return []
         except BaseException as exc:
+            if isinstance(exc, queue.Empty):
+                self.response_failure = "deadline_or_response_timeout"
             self.failure_category = type(exc).__name__
             self.unknown = True
             self.info.transaction_status = 4
@@ -251,7 +267,138 @@ class ExistingPsqlSession:
         if written.get(timeout=self._remaining()) is not True:
             raise SessionOutcomeUnknown("Existing session write failed")
 
+    def register_contract_publication(self, identity, expected_receipt):
+        """Derive exact query/parameter PAIRS from our actual original receipt.
+
+        Only the production provider's runtime session has a bound identity.
+        Maintenance and recovery sessions cannot acquire this query family.
+        """
+        from contract_publication_queries import parameter_keys
+        from contract_transition_export import publication_pairs
+        from contract_transition_readback import SET_REPEATABLE_READ, TRANSACTION, read_receipt
+
+        if not self.read_only or self._publication_identity is None or identity != self._publication_identity:
+            raise ValueError("Original runtime publication identity required")
+        self.guard()
+        expected = {**expected_receipt["receipt"], "source_hash": expected_receipt["source_hash"]}
+        with self.transaction(read_only=True):
+            self.execute(SET_REPEATABLE_READ)
+            if self.execute(TRANSACTION).fetchall() != [{"readonly": "on", "isolation": "repeatable read"}]:
+                raise ValueError("Publication registration requires fresh RO/RR")
+            actual = read_receipt(self, identity, expected, require_completed=True)
+            if actual != expected_receipt:
+                raise ValueError("Original publication receipt differs")
+            pairs = frozenset((hashlib.sha256(sql.encode()).hexdigest(), parameter_keys(params))
+                              for sql, params in publication_pairs(identity, actual))
+        if self._publication_pairs and self._publication_pairs != pairs:
+            raise ValueError("Publication registration cannot change original jobs")
+        self._publication_pairs = pairs
+        return len(pairs)
+
+    async def read_contract_export_inputs(self, identity, expected_receipt, auth_me_user):
+        """Fixed original receipt -> publication -> original summary operation.
+
+        Runtime only; no SQL, callback, provider, alternate identity or capability
+        is accepted. Every operation owns a NEW independent read-only snapshot.
+        """
+        import copy
+
+        from contract_publication_queries import _read_contract_inputs, verify_original_sources
+        from contract_transition_readback import SET_REPEATABLE_READ, TRANSACTION, read_receipt
+
+        if (not self.read_only or self._publication_identity is None
+                or self._publication_identity != identity or self.info.transaction_status != 0):
+            raise ValueError("Original idle runtime session required")
+        verify_original_sources()
+        from contract_publication_queries import verify_reader_mode
+
+        verify_reader_mode(self._publication_mode)
+        identity, expected_receipt, auth_me_user = copy.deepcopy((identity, expected_receipt, auth_me_user))
+        self.register_contract_publication(identity, expected_receipt)
+        with self.transaction(read_only=True):
+            self.execute(SET_REPEATABLE_READ)
+            if self.execute(TRANSACTION).fetchall() != [{"readonly": "on", "isolation": "repeatable read"}]:
+                raise ValueError("Fixed publication operation requires fresh RO/RR")
+            expected = {**expected_receipt["receipt"], "source_hash": expected_receipt["source_hash"]}
+            actual = read_receipt(self, identity, expected, require_completed=True)
+            if actual != expected_receipt:
+                raise ValueError("Original receipt changed before fixed publication operation")
+            return await _read_contract_inputs(self, identity, actual, auth_me_user)
+
+    def read_contract_source_preview(self, identity, capture_reference):
+        """One fixed runtime-only preview query and exact original identity tuple."""
+        import base64
+        import binascii
+
+        from contract_publication_queries import _render_read, verify_original_sources
+        from contract_source_preflight import (
+            SOURCE_CHUNK_BYTES,
+            SOURCE_CHUNK_SQL,
+            SOURCE_PREVIEW_SQL,
+            _json,
+            durable_source_limit,
+        )
+        from contract_transition_readback import SET_REPEATABLE_READ, TRANSACTION
+
+        from business_api.file_imports import MAX_IMPORT_FILE_BYTES
+
+        if (not self.read_only or self._publication_identity is None
+                or identity != self._publication_identity or self.info.transaction_status != 0):
+            raise ValueError('Original idle runtime source identity required')
+        self.guard()
+        verify_original_sources()
+        params = tuple(self._publication_identity[k] for k in ('org_id', 'user_id', 'run_id'))
+        with self.transaction(read_only=True):
+            self.execute(SET_REPEATABLE_READ)
+            if self.execute(TRANSACTION).fetchall() != [{'readonly': 'on', 'isolation': 'repeatable read'}]:
+                raise ValueError('Source preview requires fresh RO/RR')
+            header = self._request(_render_read(SOURCE_PREVIEW_SQL, params), rows=True)
+            if len(header) != 1:
+                raise ValueError('Source preview row missing or ambiguous')
+            row = dict(header[0])
+            length = row.pop('body_length', None)
+            # jsonb rendering/escaping and durable metadata can expand the
+            # original upload. Keep the original upload cap and a separate
+            # conservative expansion bound, without changing global line size.
+            if (type(row.get('file_bytes')) is not int or not 0 < row['file_bytes'] <= MAX_IMPORT_FILE_BYTES
+                    or type(length) is not int or not 0 < length <= durable_source_limit(capture_reference, row.get('filename'))):
+                raise ValueError('Source preview durable size rejected')
+            body = bytearray()
+            for offset in range(0, length, SOURCE_CHUNK_BYTES):
+                size = min(SOURCE_CHUNK_BYTES, length - offset)
+                pieces = self._request(_render_read(SOURCE_CHUNK_SQL, (offset + 1, size, *params)), rows=True)
+                if len(pieces) != 1 or set(pieces[0]) != {'chunk'} or type(pieces[0]['chunk']) is not str:
+                    raise ValueError('Source preview chunk shape rejected')
+                try:
+                    chunk = base64.b64decode(pieces[0]['chunk'], validate=True)
+                except (ValueError, binascii.Error):
+                    raise ValueError('Source preview chunk encoding rejected') from None
+                if len(chunk) != size:
+                    raise ValueError('Source preview chunk length changed')
+                body.extend(chunk)
+            if len(body) != length:
+                raise ValueError('Source preview total length changed')
+            decoded = _json(body.decode('utf-8'))
+            if type(decoded) is not dict or row.pop('request_bound', None) is not True:
+                raise ValueError('Source preview durable body rejected')
+            fingerprint = row.pop('parsed_fingerprint', None)
+            if type(fingerprint) is not str or not re.fullmatch('[0-9a-f]{64}', fingerprint):
+                raise ValueError('Source preview fingerprint rejected')
+            row['parsed_state'] = json.dumps(decoded, ensure_ascii=False, allow_nan=False)
+            row['preview_metadata'] = json.dumps({'parsed_fingerprint': fingerprint, 'request': {
+                'org_id': row['org_id'], 'import_type': row['import_type'], 'base_revision': row['base_revision']}})
+            return [row]
+
     def execute(self, sql, params=None):
+        from contract_publication_queries import encode_parameter, parameter_keys
+        from contract_transition_export import PUBLICATION_QUERIES
+
+        publication = sql in PUBLICATION_QUERIES
+        if publication:
+            pair = (hashlib.sha256(sql.encode()).hexdigest(), parameter_keys(params) if params is not None else None)
+            if (not self.read_only or self.info.transaction_status != 2
+                    or pair not in self._publication_pairs):
+                raise ValueError("Publication SQL/parameter pair is not registered")
         timeout = re.fullmatch(
             r"set local (?:statement_timeout|lock_timeout)='([0-9]+)(ms|s)'", sql
         )
@@ -259,23 +406,24 @@ class ExistingPsqlSession:
             milliseconds = int(timeout[1]) * (1000 if timeout[2] == "s" else 1)
             if not 0 < milliseconds <= 30000:
                 raise ValueError("SQL timeout outside fixed bound")
-        elif hashlib.sha256(sql.encode()).hexdigest() not in self.allowed:
+        elif not publication and hashlib.sha256(sql.encode()).hexdigest() not in self.allowed:
             raise ValueError("Statement is not in the fixed reviewed package")
         if self.read_only and not (sql.lstrip().lower().startswith(("select ", "with ", "set "))):
             raise ValueError("Read-only session cannot execute a mutation")
         query = sql.lstrip().lower().startswith(("select ", "with "))
         if params is not None:
             params = tuple(params)
-            if params not in self.parameters or sql.count("%s") != len(params):
+            if (not publication and params not in self.parameters) or sql.count("%s") != len(params):
                 raise ValueError("Parameters are not in the fixed reviewed package")
             parts = sql.split("%s")
             sql = (
-                "".join(a + quote_parameter(b) for a, b in zip(parts, params, strict=False))
+                "".join(a + (encode_parameter(b) if publication else quote_parameter(b))
+                        for a, b in zip(parts, params, strict=False))
                 + parts[-1]
             )
         if query:
             sql = (
-                "select coalesce(json_agg(__contract_row),'[]'::json) from ("
+                "select coalesce(jsonb_agg(__contract_row),'[]'::jsonb) from ("
                 + sql.rstrip(";")
                 + ") __contract_row"
             )
@@ -427,7 +575,7 @@ def launch_existing_session(
         raise
 
 
-def fixed_statement_package(root, org_ids):
+def fixed_statement_package(root, org_ids, *, transition_identity=None):
     """Only existing fixed executor statements and the reviewed snapshot scope."""
     from contract_schema_executor import BASELINE_ABSENT, LEDGER, RECLAIMED_ROLE_SQL
     from contract_schema_metadata import metadata_sql
@@ -457,11 +605,26 @@ def fixed_statement_package(root, org_ids):
     ]
     statements.extend(
         f"select to_jsonb(t) as row_data from public.{table} t "
-        f"where org_id=%s and ({predicate}) order by {order}"
+        f"where org_id=%s and ({predicate.replace('{alias}', 't')}) order by {order}"
         for table, (order, predicate) in TABLES.items()
     )
     parameters = [(org_id,) for org_id in org_ids]
     parameters.extend((row["version"], row["filename"], row["ledger_sha256"]) for row in pair)
+    if transition_identity is not None:
+        from contract_transition_identity import ContractTransitionIdentity
+        from contract_transition_readback import snapshot_statement_package
+
+        if type(transition_identity) is not ContractTransitionIdentity:
+            raise ValueError("Exact bound contract transition identity required")
+        if transition_identity.org_id not in org_ids:
+            raise ValueError("Transition identity is outside admitted business scope")
+        # Explicit public fields only. Never serialize the identity dataclass:
+        # bearer, preview token and actor session must not enter SQL parameters.
+        public_identity = {key: getattr(transition_identity, key)
+                           for key in ("org_id", "user_id", "run_id", "rebuild_id")}
+        readback_statements, readback_parameters = snapshot_statement_package(public_identity)
+        statements.extend(readback_statements)
+        parameters.extend(readback_parameters)
     return statements, parameters
 
 
@@ -523,6 +686,10 @@ def open_contract_sessions(owner, release_io):
     statements, parameters = fixed_statement_package(
         admission.root, proof["business_fence"]["org_ids"]
     )
+    runtime_statements, runtime_parameters = fixed_statement_package(
+        admission.root, proof["business_fence"]["org_ids"],
+        transition_identity=getattr(release_io, "contract_transition_identity", None),
+    )
     deadline = time.monotonic() + (release_io.deadline - release_io.clock()).total_seconds() - 1
 
     def guard():
@@ -540,11 +707,19 @@ def open_contract_sessions(owner, release_io):
                 endpoint=admission.session_endpoint(maintenance=maintenance),
                 guard=guard,
                 deadline=deadline,
-                allowed=statements,
-                parameters=parameters,
+                allowed=statements if maintenance else runtime_statements,
+                parameters=parameters if maintenance else runtime_parameters,
                 read_only=not maintenance,
             )
             sessions.append(connection)
+            if not maintenance:
+                from contract_transition_identity import ContractTransitionIdentity
+
+                identity = getattr(release_io, "contract_transition_identity", None)
+                if type(identity) is ContractTransitionIdentity:
+                    connection._publication_mode = getattr(release_io, "contract_publication_mode", None)
+                    connection._publication_identity = {key: getattr(identity, key)
+                        for key in ("org_id", "user_id", "run_id", "rebuild_id")}
             with connection.transaction(read_only=True):
                 admission.sql_budget(connection)
                 connection.backend_identity = connection.execute(
@@ -610,6 +785,8 @@ def open_reconciliation_session(database):
     admission, release_io, owner = database.admission, database.release_io, database.owner
     admission.guard(release_io, owner)
     target = admission.target(release_io, owner)
+    # This maintenance reader only reconciles the uncertain schema writer. It
+    # must not inherit runtime business-transition queries or identity tuples.
     statements, parameters = fixed_statement_package(
         admission.root, admission.qualification["business_fence"]["org_ids"]
     )

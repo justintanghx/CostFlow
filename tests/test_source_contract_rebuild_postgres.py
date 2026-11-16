@@ -22,6 +22,68 @@ postgres_dsn = _postgres_dsn
 
 
 @pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
+def test_production_fence_executes_actual_snapshot_predicates(postgres_dsn):
+    """Actual SQL in an isolated schema; synthetic admission is not production approval."""
+    from types import SimpleNamespace
+
+    from psycopg import connect, sql
+    from psycopg.rows import dict_row
+
+    from business_api.source_contract_rebuild import TABLES
+    from scripts.contract_production_admission import digest
+    from scripts.contract_production_sessions import fixed_statement_package
+    from tests.test_contract_production_admission import ROOT, admitted
+
+    _plan, admission, owner, io = admitted()
+    io.cfg = {"managed_names": ["fixture-api", "fixture-worker"], "gateway_name": "fixture-ingress"}
+    io.inspect = lambda _name: {"State": {"Running": False}}
+    admission.qualification["business_fence"]["org_ids"] = ["local"]
+    with connect(postgres_dsn, row_factory=dict_row) as connection:
+        schema = connection.execute("select current_schema() as name").fetchone()["name"]
+        assert schema.startswith("costflow_lane_a_") and schema != "public"
+        connection.execute("insert into cloud_contract_row_overrides(org_id,row_id,contract_ids_json) "
+                           "values('local','fence-manual','[]')")
+        connection.execute("""insert into split_rows(org_id,row_id,record_id,record_key,level,sort_order,
+            split_amount,project_name,recognized_project_id,recognized_project_state,
+            recognized_cost_code,recognized_cost_code_state,is_user_modified,leaf_overrides_json)
+            values('local','fence-manual',812,'fence-source',3,1,17.55,'Manual original project','',
+                'user','06-11-0030','user',1,'{}'),
+                  ('local','fence-unrelated',813,'other-source',3,2,23.50,'Other manual project','',
+                'user','06-11-0030','user',1,'{}')""")
+        snapshot = {}
+        for table, (order, predicate) in TABLES.items():
+            query = f"select to_jsonb(t) as row_data from {table} t " \
+                    f"where org_id=%s and ({predicate.replace('{alias}', 't')}) order by {order}"
+            snapshot[table] = connection.execute(query, ("local",)).fetchall()
+        # This is the limited ledger fence, not the independent all-FLOW input protection.
+        assert [row["row_data"]["row_id"] for row in snapshot["split_rows"]] == ["fence-manual"]
+        admission.qualification["business_fence"]["snapshots"] = {"local": digest(snapshot)}
+        allowed, parameters = fixed_statement_package(ROOT, ["local"])
+        calls = []
+
+        def execute(actual, statement, params=None):
+            assert actual is connection and statement in allowed
+            assert params is None or tuple(params) in parameters
+            assert "{alias}" not in statement
+            calls.append(statement)
+            # The retained fixture substitutes only its disposable schema for public.
+            qualified = sql.Identifier(schema).as_string(connection) + "."
+            return actual.execute(statement.replace("public.", qualified), params)
+
+        database = SimpleNamespace(maintenance=connection, release_io=io, owner=owner, _execute=execute)
+        admission.latest_fence(database)
+        assert admission.fence_observed == {"local": digest(snapshot)}
+        assert any("a.org_id=t.org_id and a.row_id=t.row_id" in query for query in calls)
+        connection.execute("update split_rows set project_name='Newer manual choice',revision=revision+1 "
+                           "where row_id='fence-manual'")
+        with pytest.raises(ValueError, match="Latest protected business edits differ"):
+            admission.latest_fence(database)
+        assert connection.execute("select project_name from split_rows where row_id='fence-manual'").fetchone()[
+            "project_name"] == "Newer manual choice"
+        connection.rollback()
+
+
+@pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
 def test_pending_manual_active_id_stays_independent_in_real_financial_loader(postgres_dsn):
     from decimal import Decimal
 

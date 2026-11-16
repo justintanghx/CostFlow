@@ -40,4 +40,4 @@ def draft_record(entry, status):
     return {"id": commands[0].idempotency_key, "status": status,
             "commands": [asdict(item) for item in commands],
             "context": {key: context.get(key) for key in (
-                "row_id", "field_key", "proposed_value", "old_value", "scope_identity")}}
+                "row_id", "field_key", "proposed_value", "old_value", "scope_identity", "waiting_for_receipt", "never_submitted", "recoverable_failed_retry", "manual_remark_binding", "failed_leaf_marker")}}

@@ -596,6 +596,10 @@ class LocalReleaseIO:
 
     def stage_and_verify(self, owner):
         self.guard(owner)
+        contract = self.plan.get("operation") == "contract-091092"
+        if contract:
+            require(getattr(self, "contract_input_phase", None) == "archives",
+                    "Contract protocol preflight must precede staging")
         require(
             self.latest and self.latest["phase"] == "before_stage", "Stage lacks fresh preflight"
         )
@@ -656,10 +660,38 @@ class LocalReleaseIO:
                 == descriptor,
                 "Received archive disagrees with reviewed descriptor",
             )
-            if role == "candidate" and not source:
+            if role == "candidate" and not source and not contract:
                 require(incoming.read(1) == b"", "Extra bytes beyond the fixed two-archive stream")
             target.rename(directory / (role + ".tar"))
             self.archives[role] = directory / (role + ".tar")
+        if contract:
+            self.contract_input_phase = "export"
+
+    def preflight_contract_transition(self, owner):
+        """Under the original lock, before staging, loads or database sessions."""
+        from contract_transition_callback import preflight_before_changes
+        from contract_transition_identity import read_contract_identity_frame
+
+        self.guard(owner)
+        require(self.plan.get("operation") == "contract-091092",
+                "Contract preflight requires its explicit profile")
+        require(getattr(self, "contract_input_phase", None) is None,
+                "Contract input cannot be replayed")
+        self.contract_admission.bind(self, owner)
+        self.contract_input_phase = "preflight"
+        self.contract_transition_identity = read_contract_identity_frame(self.input_stream)
+        preflight_before_changes(self, owner, self.contract_transition_identity)
+        self.contract_input_phase = "archives"
+
+    def finish_contract_input(self, owner):
+        """Only after the bridge has consumed and validated its final frame."""
+        self.guard(owner)
+        require(self.plan.get("operation") == "contract-091092",
+                "Contract stream completion requires its explicit profile")
+        require(getattr(self, "contract_input_phase", None) == "export",
+                "Contract export stream phase mismatch")
+        require(self.input_stream.read(1) == b"", "Extra bytes beyond contract export frame")
+        self.contract_input_phase = "complete"
 
     def assert_reserve(self):
         sample = os.statvfs(self.cfg["paths"]["staging"])
@@ -811,7 +843,7 @@ class LocalReleaseIO:
 
         self.guard(owner)
         admission = self.contract_admission
-        admission.bind(self, owner)
+        admission.guard(self, owner)
         # Open through the explicitly supplied existing-account transport only.
         # No fallback DSN, SET ROLE, credentials or implicit network is selected.
         maintenance, runtime, metadata = self.contract_sessions(owner, self)
@@ -848,6 +880,8 @@ class LocalReleaseIO:
                 "Business transition cannot be replayed")
         self.contract_admission.business_transition_started = True
         result = self.contract_business_transition(owner)
+        require(getattr(self, "contract_input_phase", None) == "complete",
+                "Contract export stream completion unproven")
         require(isinstance(result, dict) and result.get("result") == "passed"
                 and result.get("candidate_image") == self.plan["candidate_image"]
                 and result.get("migration_versions") == ["091", "092"]

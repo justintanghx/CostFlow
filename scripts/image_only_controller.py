@@ -873,6 +873,9 @@ def build_production_backend(plan, *, contract_sessions=None, contract_business_
             from contract_production_sessions import open_contract_sessions
             contract_sessions = open_contract_sessions
         require(callable(contract_sessions), "Exact existing maintenance/runtime session provider missing")
+        if contract_business_transition is None:
+            from contract_transition_callback import make_owner_bound_transition
+            contract_business_transition = make_owner_bound_transition(io)
         require(callable(contract_business_transition), "Current-edit-safe business transition adapter missing")
         io.contract_admission = contract_admission(plan)
         io.contract_admission.bind_transports(contract_sessions, contract_business_transition)

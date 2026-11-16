@@ -109,10 +109,13 @@ class ScopedWorkbenchDialog(QDialog):
         self._project_info_rows_provider = project_info_rows_provider
         self._metrics_rows_provider = metrics_rows_provider
         self._on_authority_refresh = on_authority_refresh
+        self._on_authority_repaint: Callable[[], None] | None = None
+        self._on_authority_project_rows: Callable[[list[GridRow]], None] | None = None
         self._authority_ready = not self._cloud_authority
         self._authority_message_state: dict[str, object] = {}
         self._authority_revision = ""
         self._authority_rows_by_mode: dict[ViewMode, list[GridRow]] = {}
+        self._authority_row_positions_by_mode: dict[ViewMode, dict[str, int]] = {}
         self._authority_columns_by_mode: dict[ViewMode, list] = {}
         self._authority_context_by_mode: dict[ViewMode, dict[str, Any]] = {}
         self._rows_cache: dict[tuple, list[GridRow]] = {}
@@ -285,6 +288,7 @@ class ScopedWorkbenchDialog(QDialog):
             fallback_key="dlg.scoped.authority.loading",
         )
         self._authority_rows_by_mode = {}
+        self._authority_row_positions_by_mode = {}
         self._authority_columns_by_mode = {}
         self._authority_context_by_mode = {}
         self._rows_cache.clear()
@@ -300,6 +304,7 @@ class ScopedWorkbenchDialog(QDialog):
             fallback_key="dlg.scoped.authority.unavailable",
         )
         self._authority_rows_by_mode = {}
+        self._authority_row_positions_by_mode = {}
         self._authority_columns_by_mode = {}
         self._authority_context_by_mode = {}
         self._rows_cache.clear()
@@ -320,9 +325,17 @@ class ScopedWorkbenchDialog(QDialog):
         required = {mode for mode, _label_key in VIEW_BUTTONS}
         if set(rows_by_mode) != required or set(context_by_mode) != required:
             raise ValueError("scoped authority bundle is incomplete")
-        self._authority_rows_by_mode = {
-            mode: list(rows_by_mode[mode]) for mode in required
-        }
+        self._authority_rows_by_mode = {}
+        self._authority_row_positions_by_mode = {}
+        for mode in required:
+            rows, positions = [], {}
+            # Build stable candidate lookup in the existing materialization pass,
+            # not a new scan on each search or local edit repaint.
+            for row in rows_by_mode[mode]:
+                positions[row.row_id] = len(rows)
+                rows.append(row)
+            self._authority_rows_by_mode[mode] = rows
+            self._authority_row_positions_by_mode[mode] = positions
         self._authority_columns_by_mode = {
             mode: list(columns)
             for mode, columns in dict(columns_by_mode or {}).items()
@@ -377,16 +390,21 @@ class ScopedWorkbenchDialog(QDialog):
             self.grid.set_view_mode(self._mode, hidden_keys=hidden)
         else:
             self.grid.set_matrix_columns(_readonly_columns(self._mode, hidden))
-        self.apply_local_filter()
         self.scope_label_widget.setText(self._scope_banner_text())
         if self._cloud_authority and not self._authority_ready:
             self.status_label.setText(self._authority_message_text())
             self.status_label.setStyleSheet("color:#b3261e;font-weight:bold;")
         else:
             self.status_label.setStyleSheet("")
+        self.apply_local_filter()
 
     def apply_local_filter(self) -> None:
-        rows = self._apply_header_state_to_rows(list(self._base_rows))
+        rows = list(self._base_rows)
+        if self._cloud_authority and self._authority_ready and self._on_authority_project_rows is not None:
+            # Only matching proposals replace rows in this existing local copy.
+            # Both header filters and text search see effective local values.
+            self._on_authority_project_rows(rows)
+        rows = self._apply_header_state_to_rows(rows)
         query = self.search_edit.text().strip().casefold()
         if query:
             rows = [
@@ -397,6 +415,9 @@ class ScopedWorkbenchDialog(QDialog):
         self.grid.set_rows(rows)
         self._update_filter_sort_labels(len(rows))
         self._update_header_markers()
+        if self._cloud_authority and self._authority_ready and self._on_authority_repaint is not None:
+            # Local repaint only, after row-count/status text. No read or save.
+            self._on_authority_repaint()
 
     def _header_filters(self) -> dict:
         return self._header_filters_by_mode.setdefault(self._mode, {})

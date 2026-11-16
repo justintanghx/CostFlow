@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 
 def _env(name: str, default: str = "") -> str:
@@ -34,6 +35,7 @@ class Settings:
     service_name: str = "costflow-business-api"
     supabase_url: str = "http://kong:8000"
     supabase_anon_key: str = ""
+    gotrue_internal_url: str = ""
     source_identity_read_url: str = ""
     source_identity_read_token_file: str = ""
     business_db_dsn: str = ""
@@ -83,6 +85,7 @@ class Settings:
             service_name=_env("BUSINESS_API_SERVICE_NAME", cls.service_name),
             supabase_url=_env("SUPABASE_URL", cls.supabase_url).rstrip("/"),
             supabase_anon_key=_env("SUPABASE_ANON_KEY", cls.supabase_anon_key),
+            gotrue_internal_url=_env("BUSINESS_API_GOTRUE_INTERNAL_URL", cls.gotrue_internal_url),
             source_identity_read_url=_env("BUSINESS_API_SOURCE_IDENTITY_READ_URL", cls.source_identity_read_url),
             source_identity_read_token_file=_env("BUSINESS_API_SOURCE_IDENTITY_READ_TOKEN_FILE", cls.source_identity_read_token_file),
             business_db_dsn=_env("BUSINESS_DB_DSN", cls.business_db_dsn),
@@ -198,4 +201,21 @@ class Settings:
 
     @property
     def gotrue_url(self) -> str:
+        # Explicit deployment configuration only, never a request-supplied URL.
+        # Direct GoTrue routing keeps online identity checks available while the
+        # public gateway is drained; it does not bypass authentication.
+        if self.gotrue_internal_url:
+            value = self.gotrue_internal_url
+            try:
+                parsed = urlsplit(value)
+                port = parsed.port
+            except ValueError:
+                raise ValueError("Invalid internal GoTrue origin") from None
+            if (value != value.strip() or any(c.isspace() for c in value)
+                    or parsed.scheme not in {"http", "https"} or not parsed.hostname
+                    or parsed.username is not None or parsed.password is not None
+                    or parsed.path not in {"", "/"} or parsed.query or parsed.fragment
+                    or "?" in value or "#" in value or port == 0):
+                raise ValueError("Invalid internal GoTrue origin")
+            return value.rstrip("/")
         return f"{self.supabase_url.rstrip('/')}/auth/v1"

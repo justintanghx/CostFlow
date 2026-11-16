@@ -331,7 +331,11 @@ def test_claim_collision_retains_the_unsent_edit_in_its_window_queue(qtbot, tmp_
     assert not sent
     assert window._v2_cloud_mutation_queue == [entry]
     if not cleared_before_callback:
-        assert history.pending == pending_edit_request((first,))
+        # The conflicting same-ID input is not a successful draft write, so no
+        # waiting/refresh callback runs. The original durable fence must survive.
+        assert history.store.read_all(("org", "alice")) == (pending_edit_request((first,)),)
+        assert window._v2_cloud_last_mutation_error == {"message_key": "status.cloud.draft_store_failed"}
+        assert history.store.drafts(("org", "alice")) == []
     history.store.clear(("org", "alice"), pending_edit_request((first,)))
     resumed = []
     window._v2_start_next_authoritative_mutation = lambda: resumed.append(window._v2_cloud_mutation_queue.pop(0))
@@ -340,3 +344,78 @@ def test_claim_collision_retains_the_unsent_edit_in_its_window_queue(qtbot, tmp_
     assert resumed == [entry]
     assert resumed[0]["command"].expected_revision == second.expected_revision
     assert history.canUndo()
+
+
+@pytest.mark.parametrize("queued_newer", [False, True])
+@pytest.mark.parametrize("write_fails", [False, True])
+def test_claim_collision_draft_write_failure_keeps_local_failure_visible(qtbot, tmp_path, monkeypatch, queued_newer, write_fails):
+    import sqlite3
+    from dataclasses import replace
+    from types import MethodType
+
+    from PyQt6.QtWidgets import QLabel, QWidget
+
+    from costflow.app.controllers import cloud_authority
+    from costflow.services.edit_history_pending import PendingHistoryStore
+    from costflow.services.i18n import t
+    from costflow.services.pending_edit import PendingEditInProgress, pending_edit_request
+    from costflow.services.queued_edits import draft_record
+    from costflow.views.grid import Grid, GridRow
+    from costflow.views.grid_columns import ViewMode
+    from tests.test_cloud_runtime import _Protector
+
+    command = _commands()[0]
+    entry = {"command": command, "context": {}, "generation": 1}
+    newer = {"command": replace(command, idempotency_key="newer-input", client_mutation_id="newer-input",
+                                 payload={**command.payload, "new_value": "200"}),
+             "context": {"proposed_value": "200"}}
+    identity = ("org", "alice")
+    store = PendingHistoryStore(tmp_path, protector=_Protector())
+    original = draft_record(entry, "inflight")
+    store.save_draft(identity, original)
+    saved = [original]
+    if queued_newer:
+        saved.append(draft_record(newer, "queued"))
+        store.save_draft(identity, saved[-1])
+    pending = pending_edit_request((_commands()[1],))
+    store.claim(identity, pending)
+    notices, refreshes = [], []
+    history = SimpleNamespace(store=store, blocks_new_edits=lambda: False,
+                              request_refresh=lambda: refreshes.append(True))
+    window = QWidget()
+    qtbot.addWidget(window)
+    window._v2_undo_stack = history
+    window._v2_cloud_org_id, window._v2_cloud_account_id = identity
+    window._v2_cloud_active_mutation = entry
+    window._v2_cloud_mutation_queue = [newer] if queued_newer else []
+    window._v2_notify_mutation_dialog = lambda *args: notices.append(args)
+    window.lbl_table_hint = QLabel(t("status.cloud.saving_change"), window)
+    grid = Grid(window)
+    grid.set_view_mode(ViewMode.FLOW)
+    row = GridRow(row_id="visible", record_id=1, level=0, cells={"split_amount": "200.00"})
+    grid.set_rows([row])
+    for name in ("_v2_take_active_mutation", "_v2_save_edit_draft", "_v2_restore_cloud_mutation_failure_hint"):
+        setattr(window, name, MethodType(getattr(cloud_authority.CloudAuthorityMixin, name), window))
+    monkeypatch.setattr(cloud_authority, "log_exception", lambda *args, **kwargs: None)
+
+    with sqlite3.connect(store.path) as blocker:
+        if write_fails:
+            blocker.execute("begin exclusive")
+        cloud_authority.CloudAuthorityMixin._v2_on_authoritative_mutation_failed(
+            window, 1, PendingEditInProgress("synthetic claim collision"))
+    assert window._v2_cloud_mutation_queue == ([entry, newer] if queued_newer else [entry])
+    assert entry["command"] is command and newer["command"].payload["new_value"] == "200"
+    assert row.cells["split_amount"] == "200.00"
+    if write_fails:
+        assert window._v2_cloud_last_mutation_error == {"message_key": "status.cloud.draft_store_failed"}
+        assert t("status.cloud.draft_store_failed") in window.lbl_table_hint.text()
+        assert "#b3261e" in window.lbl_table_hint.styleSheet()
+        assert not notices, "A failed local write must not advertise a newly persisted waiting state"
+        assert not refreshes
+    else:
+        assert window._v2_cloud_last_mutation_error == ""
+        assert notices == [(entry, "waiting")] and refreshes == [True]
+        saved[0] = {**original, "status": "uncertain"}  # Classification is a separate change.
+    assert window._v2_cloud_active_mutation is None
+    reopened = PendingHistoryStore(tmp_path, protector=_Protector())
+    assert reopened.drafts(identity) == saved and reopened.read_all(identity) == (pending,)

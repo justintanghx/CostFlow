@@ -13,12 +13,19 @@ from .source_contract_recovery import (
     read_recovery_status,
     recover_contract_replacement,
     require_recovery_actor,
+    run_replacement_job,
 )
 
 
 class RestoreContractRebuild(BaseModel):
     model_config = {"extra": "forbid"}
     base_revision: int = Field(ge=0, strict=True)
+
+
+class RunReplacementJob(BaseModel):
+    model_config = {"extra": "forbid"}
+    run_id: str = Field(min_length=36, max_length=36)
+    job_id: str = Field(min_length=1, max_length=128)
 
 
 _RESTORE_ERRORS = frozenset({
@@ -83,5 +90,28 @@ def create_source_contract_recovery_router(*, resolve_user):
     @router.post("/imports/contracts/rebuilds/{rebuild_id}/restore")
     async def restore(rebuild_id: str, body: RestoreContractRebuild, request: Request):
         return await execute(request, rebuild_id, body)
+
+    @router.post("/imports/contracts/rebuilds/{rebuild_id}/jobs/run-once")
+    async def run_job(rebuild_id: str, body: RunReplacementJob, request: Request):
+        try:
+            user, session = await authority(request)
+            if not re.fullmatch(r"[0-9a-f]{64}", rebuild_id):
+                raise RecoveryRejected(400, "source_contract_recovery_id_invalid")
+
+            async def reauthorize():
+                current, current_session = await authority(request)
+                if current != user or current_session != session:
+                    raise RecoveryRejected(401, "account_changed")
+
+            result = await run_replacement_job(request.app.state.repository, rebuild_id,
+                run_id=body.run_id, job_id=body.job_id, user=user, session_id=session,
+                reauthorize=reauthorize)
+            return JSONResponse(result, headers={"Cache-Control": "no-store"})
+        except RecoveryRejected as exc:
+            raise HTTPException(exc.status_code, detail={"code": exc.code}) from None
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(503, detail={"code": "source_contract_job_outcome_unconfirmed"}) from None
 
     return router

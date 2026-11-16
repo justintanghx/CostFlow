@@ -254,6 +254,9 @@ class SourceDataMixin:
                 rows=rows,
                 row_metadata=metadata,
             )
+            overlay = getattr(self, "_v2_overlay_queued_edit_values", None)
+            if callable(overlay):
+                overlay(dialog=dialog)
         except Exception as exc:  # noqa: BLE001 - visible fail-closed authority state
             dialog.set_authority_unavailable(exc)
 

@@ -1561,6 +1561,12 @@ class AuthorityAccessMixin:
             dialog._on_authority_refresh = (
                 lambda: self._v2_request_scoped_workbench_bundle(dialog)
             )
+            dialog._on_authority_repaint = (
+                lambda: self._v2_overlay_queued_edit_values(dialog=dialog)
+            )
+            dialog._on_authority_project_rows = (
+                lambda rows: self._v2_project_scoped_edit_rows(dialog, rows)
+            )
 
         dialog._on_context_request = (
             lambda row_id, col_key, pos: self._v2_scoped_grid_context_stub(

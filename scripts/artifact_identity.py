@@ -6,6 +6,7 @@ Allocation is the existing 4 KiB model, not a measured daemon import peak.
 import gzip
 import hashlib
 import json
+import re
 import tarfile
 from pathlib import Path, PurePosixPath
 
@@ -43,6 +44,14 @@ def safe_name(name):
     return str(path)
 
 
+def unique_object(pairs):
+    value = {}
+    for key, item in pairs:
+        require(key not in value, "Duplicate metadata key")
+        value[key] = item
+    return value
+
+
 def inspect_archive(
     path, expected_sha256, expected_bytes, *, block_size=4096, maximum_uncompressed=4 * 1024**3
 ):
@@ -74,11 +83,11 @@ def inspect_archive(
                     for block in iter(lambda: source.read(1024 * 1024), b""):
                         h.update(block)
                 require(h.hexdigest() == member.name.rsplit("/", 1)[-1], "OCI blob digest mismatch")
-        manifests = json.loads(read("manifest.json"))
+        manifests = json.loads(read("manifest.json"), object_pairs_hook=unique_object)
         require(len(manifests) == 1, "Ambiguous image archive")
         manifest = manifests[0]
         config_raw = read(manifest["Config"])
-        config = json.loads(config_raw)
+        config = json.loads(config_raw, object_pairs_hook=unique_object)
         config_id = "sha256:" + hashlib.sha256(config_raw).hexdigest()
         diff_ids = config["rootfs"]["diff_ids"]
         require(len(diff_ids) == len(manifest["Layers"]), "Layer/config length mismatch")
@@ -119,19 +128,54 @@ def inspect_archive(
                     allocation_model_bytes=allocated + len(directories) * block_size,
                 )
             )
-        root_index = json.loads(read("index.json"))
+        def descriptor_blob(descriptor, *, complete=False):
+            digest = descriptor["digest"]
+            require(isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest),
+                    "Invalid OCI descriptor digest")
+            raw = read("blobs/sha256/" + digest.removeprefix("sha256:"))
+            require("sha256:" + hashlib.sha256(raw).hexdigest() == digest,
+                    "OCI descriptor digest mismatch")
+            if complete or "size" in descriptor:
+                require(type(descriptor.get("size")) is int and descriptor["size"] == len(raw),
+                        "OCI descriptor size mismatch")
+            return json.loads(raw, object_pairs_hook=unique_object)
+
+        root_index = json.loads(read("index.json"), object_pairs_hook=unique_object)
         require(len(root_index["manifests"]) == 1, "Ambiguous root OCI index")
-        oci_index = root_index["manifests"][0]["digest"]
-        index = json.loads(read("blobs/sha256/" + oci_index.removeprefix("sha256:")))
-        platforms = [
-            m
-            for m in index["manifests"]
-            if m.get("platform") == {"architecture": "amd64", "os": "linux"}
-        ]
-        require(len(platforms) == 1, "Missing unique linux/amd64 platform")
-        platform = json.loads(
-            read("blobs/sha256/" + platforms[0]["digest"].removeprefix("sha256:"))
-        )
+        root_descriptor = root_index["manifests"][0]
+        oci_index = root_descriptor["digest"]
+        index = descriptor_blob(root_descriptor)
+        platform_identity = {"architecture": "amd64", "os": "linux"}
+        manifest_types = {"application/vnd.oci.image.manifest.v1+json",
+                          "application/vnd.docker.distribution.manifest.v2+json"}
+        if root_descriptor.get("mediaType") in manifest_types:
+            # Docker's containerd image store may save a single manifest directly.
+            # Keep its actual root digest as the engine OCI identity, not config_id.
+            platform = descriptor_blob(root_descriptor, complete=True)
+            require(platform.get("schemaVersion") == 2
+                    and platform.get("mediaType") == root_descriptor["mediaType"]
+                    and "manifests" not in platform, "Invalid direct OCI manifest")
+            require("platform" not in root_descriptor
+                    or root_descriptor["platform"] == platform_identity,
+                    "Direct OCI platform mismatch")
+            platform_descriptor = root_descriptor
+            descriptor_blob(platform["config"], complete=True)
+            for layer_descriptor in platform["layers"]:
+                digest = layer_descriptor["digest"]
+                require(isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest),
+                        "Invalid layer descriptor digest")
+                member = archive.getmember("blobs/sha256/" + digest.removeprefix("sha256:"))
+                require(member.isfile() and type(layer_descriptor.get("size")) is int
+                        and layer_descriptor["size"] == member.size, "Layer descriptor size mismatch")
+        else:
+            require(root_descriptor.get("mediaType") in (None,
+                    "application/vnd.oci.image.index.v1+json",
+                    "application/vnd.docker.distribution.manifest.list.v2+json"),
+                    "Unsupported OCI root descriptor")
+            platforms = [m for m in index["manifests"] if m.get("platform") == platform_identity]
+            require(len(platforms) == 1, "Missing unique linux/amd64 platform")
+            platform_descriptor = platforms[0]
+            platform = descriptor_blob(platform_descriptor)
         require(platform["config"]["digest"] == config_id, "OCI platform/config mapping mismatch")
         require(
             [i["digest"] for i in platform["layers"]]
@@ -162,7 +206,7 @@ def inspect_archive(
         archive_allocated_bytes=(expected_bytes + block_size - 1) // block_size * block_size,
         config_id=config_id,
         oci_index=oci_index,
-        platform_manifest=platforms[0]["digest"],
+        platform_manifest=platform_descriptor["digest"],
         repo_tags=manifest.get("RepoTags") or [],
         config=config["config"],
         diff_ids=diff_ids,

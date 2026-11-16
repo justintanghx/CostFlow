@@ -7,7 +7,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from costflow.services.grid_filter_sort import CostCodeFilterScope
@@ -603,7 +603,12 @@ def _sum_authoritative_column(
             if marker in seen_visual_groups:
                 continue
             seen_visual_groups.add(marker)
-        total += _decimal(_raw_value(row, key))
+        value = _decimal(_raw_value(row, key))
+        if view_key == "flow" and key in {"flow_amount", "split_amount"}:
+            # Match server cents per unique flow / eligible leaf split.
+            rounding = ROUND_HALF_UP if key == "flow_amount" else ROUND_HALF_EVEN
+            value = value.quantize(Decimal("0.01"), rounding=rounding)
+        total += value
     return total.quantize(Decimal("0.01"))
 
 

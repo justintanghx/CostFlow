@@ -356,6 +356,9 @@ def locked_release(backend, *, lock_factory=ProductionWriteLock, clock=lambda: d
 
             refresh("before_stage")
             owner.assert_owned()
+            if plan.get("operation") == "contract-091092":
+                backend.release_io.preflight_contract_transition(owner)
+                owner.assert_owned()
             backend.release_io.stage_and_verify(owner)
             for role, image in (("recovery", backend.recovery), ("candidate", backend.candidate)):
                 refresh("before_" + role + "_load")

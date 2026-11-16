@@ -2070,28 +2070,50 @@ async def run_compute_projection_jobs(
                 raise RuntimeError(
                     "compute cancellation cleanup failed closed"
                 ) from exc
-            if control is not None:
+            if authorize_job is not None:
+                # Serialize identity validation and failure publication. A separate
+                # progress connection while this row is locked would deadlock;
+                # this exact-authority path needs only failed/last_error output.
                 try:
-                    await checkpoint_job(job, stage="failed", current=1, total=1)
-                except ComputeJobCancelled:
-                    await control.finalize_cancelled(job)
-                    items.append(
-                        ComputeJobRunItem(
-                            job_id=job_id,
-                            job_type=job_type,
-                            status="cancelled",
-                            detail="cancelled at a safe server boundary",
+                    async with connection.cursor() as failure_cur:
+                        await failure_cur.execute(
+                            "select job_id from business_compute_jobs where job_id=%s for update",
+                            (job_id,),
                         )
+                        if await failure_cur.fetchone() is None:
+                            raise RuntimeError("authorized failure job disappeared")
+                        await require_authorized(failure_cur, job)
+                        status = await fail_flow_job(
+                            failure_cur, job, exc, retry_delay_seconds=retry_delay_seconds,
+                        )
+                        await require_authorized(failure_cur, job)
+                    await connection.commit()
+                except BaseException:
+                    await connection.rollback()
+                    raise
+            else:
+                if control is not None:
+                    try:
+                        await checkpoint_job(job, stage="failed", current=1, total=1)
+                    except ComputeJobCancelled:
+                        await control.finalize_cancelled(job)
+                        items.append(
+                            ComputeJobRunItem(
+                                job_id=job_id,
+                                job_type=job_type,
+                                status="cancelled",
+                                detail="cancelled at a safe server boundary",
+                            )
+                        )
+                        continue
+                async with connection.cursor() as cur:
+                    status = await fail_flow_job(
+                        cur,
+                        job,
+                        exc,
+                        retry_delay_seconds=retry_delay_seconds,
                     )
-                    continue
-            async with connection.cursor() as cur:
-                status = await fail_flow_job(
-                    cur,
-                    job,
-                    exc,
-                    retry_delay_seconds=retry_delay_seconds,
-                )
-            await connection.commit()
+                await connection.commit()
             items.append(
                 ComputeJobRunItem(
                     job_id=job_id,

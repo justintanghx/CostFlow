@@ -1101,8 +1101,19 @@ class MainWindow(
             dlg.setRange(0, 0)  # 不确定模式: 持续转圈
             QApplication.processEvents()  # 让新文案立刻刷出来
             log_update_phase("on_finished installing_shown (forced)")
+            from costflow.views.close_confirmation import UnsavedUpdateExitGuard
+
+            exit_guard = UnsavedUpdateExitGuard(self)
+            if not exit_guard.confirm():
+                dlg.close()
+                self._v2_enter_readonly_old_version(current, floor)
+                return
             self._v2_prepare_for_update_apply("forced")
             log_update_phase("on_finished sync_done (forced)")
+            if not exit_guard.confirm():
+                dlg.close()
+                self._v2_enter_readonly_old_version(current, floor)
+                return
             try:
                 if getattr(worker, "is_velopack", False):
                     # Velopack 路径: spawn apply(本身不退出), 由下面 QTimer 延迟 os._exit
@@ -1131,6 +1142,10 @@ class MainWindow(
 
             # 固定 dwell: 下载框继续举着"正在安装更新…"几秒盖住 Velopack 进度窗启动, 再硬退出。
             def _do_exit() -> None:
+                if not exit_guard.confirm():
+                    dlg.close()
+                    self._v2_enter_readonly_old_version(current, floor)
+                    return
                 log_update_phase("on_finished os_exit (forced)")
                 os._exit(0)  # 秒死本进程 → Update.exe 换码并重启到新版
 
@@ -1204,8 +1219,17 @@ class MainWindow(
             dlg.setRange(0, 0)  # 不确定模式: 持续转圈, 不卡进度
             QApplication.processEvents()  # 让新文案立刻刷出来
             log_update_phase("on_finished installing_shown (manual)")
+            from costflow.views.close_confirmation import UnsavedUpdateExitGuard
+
+            exit_guard = UnsavedUpdateExitGuard(self)
+            if not exit_guard.confirm():
+                dlg.close()
+                return
             self._v2_prepare_for_update_apply("manual")
             log_update_phase("on_finished sync_done (manual)")
+            if not exit_guard.confirm():
+                dlg.close()
+                return
             try:
                 if getattr(worker, "is_velopack", False):
                     # Velopack 路径: spawn apply(本身不退出), 由下面 QTimer 延迟 os._exit
@@ -1231,6 +1255,9 @@ class MainWindow(
             # 固定 dwell: 下载框继续举着"正在安装更新…"几秒, 盖住 Velopack 进度窗启动+画窗,
             # 然后硬退出。退出瞬间 --waitPid 满足 → Velopack 窗已在屏并接管换码 → 零空窗。
             def _do_exit() -> None:
+                if not exit_guard.confirm():
+                    dlg.close()
+                    return
                 log_update_phase("on_finished os_exit (manual)")
                 os._exit(0)  # 秒死本进程 → Update.exe 换码并重启到新版
 

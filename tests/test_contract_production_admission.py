@@ -220,6 +220,9 @@ def test_fence_uses_current_snapshot_and_rejects_new_manual_edit():
     admission.latest_fence(db)
     assert calls[0][0].startswith("lock table public.cloud_contract_ledger")
     assert all(args == ("org",) for sql, args in calls[1:])
+    assert all("{alias}" not in sql for sql, _args in calls)
+    split_sql = next(sql for sql, _args in calls if "from public.split_rows t" in sql)
+    assert "a.org_id=t.org_id and a.row_id=t.row_id" in split_sql
     admission.qualification["business_fence"]["snapshots"] = {"org": "stale"}
     with pytest.raises(ValueError, match="Latest protected"):
         admission.latest_fence(db)
@@ -299,6 +302,11 @@ def test_original_single_lock_installs_and_closes_contract_phase_under_same_owne
     backend.plan["operation"] = "contract-091092"
     owners = []
 
+    def preflight(owner):
+        owner.assert_owned()
+        assert owner is backend.lock_owner
+        backend.calls.append("protocol-preflight")
+
     def install(owner):
         owner.assert_owned()
         owners.append(owner)
@@ -310,8 +318,10 @@ def test_original_single_lock_installs_and_closes_contract_phase_under_same_owne
         backend.calls.append("close-contract")
 
     backend.release_io.install_contract_phase = install
+    backend.release_io.preflight_contract_transition = preflight
     backend.release_io.close_contract_sessions = close
     backend.execute()
+    assert backend.calls.index("protocol-preflight") < backend.calls.index("stage")
     assert (
         backend.calls.index("before_switch")
         < backend.calls.index("install-contract")

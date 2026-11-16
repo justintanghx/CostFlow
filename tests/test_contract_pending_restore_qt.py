@@ -340,13 +340,20 @@ class _CloudSurface(CloudAuthorityMixin, EditingMixin):
 
 
 @pytest.mark.parametrize("action", ["clear_button", "delete_key", "same_id", "new_id"])
-def test_cloud_pending_real_qt_dispatch_and_successor_repaint(qapp, monkeypatch, action):
+def test_cloud_pending_real_qt_dispatch_and_successor_repaint(qapp, monkeypatch, tmp_path, action):
     """Pending same-value intent must reach the real mutation dispatch queue."""
     assert qapp.platformName() == "offscreen"
     monkeypatch.setenv("COSTFLOW_PERF_LOG", "0")
     previous_language = current_language()
     set_language("en")
     host = _CloudSurface()
+    from costflow.services.edit_history_pending import PendingHistoryStore
+
+    # Real dispatch now requires durable local acceptance before queueing.
+    # Keep this fixture at the transport boundary, not before persistence.
+    host._v2_cloud_org_id = "local"
+    host._v2_cloud_account_id = "account"
+    host._v2_undo_stack = SimpleNamespace(store=PendingHistoryStore(tmp_path))
     grid = host._v2_dyn_grid
     grid.resize(900, 300)
     old = "old" if action == "same_id" else ""
@@ -386,6 +393,9 @@ def test_cloud_pending_real_qt_dispatch_and_successor_repaint(qapp, monkeypatch,
         assert len(changes) == 1
         assert len(host.requests) == 1
         command = host.requests[0]["command"]
+        drafts = host._v2_undo_stack.store.drafts(("local", "account"))
+        assert len(drafts) == 1 and drafts[0]["status"] == "queued"
+        assert drafts[0]["commands"][0]["idempotency_key"] == command.idempotency_key
         assert command.entity_type == "split_row" and command.entity_id == "leaf"
         assert command.field_key == FIELD and command.operation == "update"
         assert command.payload["new_value"] == (selected + "-line" if selected else "")

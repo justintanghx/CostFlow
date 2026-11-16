@@ -300,6 +300,24 @@ files. Unsupported URI options, duplicate options and decoded line delimiters
 are rejected rather than silently discarded. PGOPTIONS is restricted to empty
 or the exact observed bytes `-c jit=off`; actual runtime JIT must also read off.
 
+## Authentication while the gateway is drained
+
+The optional `BUSINESS_API_GOTRUE_INTERNAL_URL` selects the existing GoTrue
+service's direct origin for online authentication. An empty value retains the
+original `SUPABASE_URL/auth/v1` route. This candidate does not set the option in
+production or change the compose network. The direct target must first be
+verified against the existing authentication container, DNS, port and network,
+then bound in the reviewed deployment configuration. Request input cannot select
+this URL. Userinfo, paths, query strings and fragments are rejected; HTTP
+redirects are not followed. Existing user/role/organization and session checks
+remain in place. Neither local JWT parsing nor starting the public gateway early
+is an acceptable substitute for the live identity check.
+
+This configuration alone is not controller qualification: the one-time current
+session transport, normal import/confirm and exact receipt-job continuation,
+and real terminal readback must still be connected and rehearsed. No production
+identity, deployment or business-transition success is claimed by these tests.
+
 ## Subsequent default-off SFH schedule candidate
 
 The source-only SFH schedule follow-up supersedes the scheduler exclusions above

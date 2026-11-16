@@ -2,19 +2,19 @@
   "version": "2.4.27",
   "highlights": {
     "en": [
-      "Coalesce idle receipt polling and use compact queries with the matching API; retain original uncertain requests and authority checks.",
-      "Keep unchanged grids during permission renewal and retry the guarded installed-ledger receipt transition after fresh authority returns.",
-      "Retain compact verified FLOW rows, reduce redundant encoding and validation, and reuse same-generation filter displays; first-paint gains remain unproven.",
-      "Run large display searches in bounded slices over complete verified data; cancel stale scans and prevent editing from incomplete results.",
+      "Coalesce idle receipt polling and retain unchanged grids during permission renewal; preserve original uncertain requests, authority checks and guarded receipt transitions.",
+      "Retain compact verified FLOW rows and same-generation filter displays, with bounded complete-data search; first-paint gains remain unproven and incomplete results cannot authorize edits.",
       "Handle already-deleted Qt workers during close/update method lookup while preserving cooperative shutdown and the existing interface.",
+      "Preserve valid automatic contract allocation for partial and over-contract payments, manual choices and item-local change-order boundaries; carry original project names and published allocation labels through verified views.",
+      "Rebuild reviewed source-contract mappings through recoverable imports with current manual FLOW amount, project and cost-code protection; isolated validation does not mean a production rebuild, and opt-in SFH scheduling remains disabled and unqualified for production.",
       "Align hosted PostgreSQL C-lane selection and isolated budget-preview fixtures with the retained Gate; preserve container ownership and image requirements."
     ],
     "zh-CN": [
-      "合并空闲回执轮询，配套 API 使用紧凑查询；保留原始不确定请求及权限校验。",
-      "同权限续期保留原表格，获得新的有效权限后重试已显示台账的受保护回执终态。",
-      "已校验 FLOW 数据保持紧凑行结构，减少重复编码与校验，复用同一代筛选展示；首屏加速仍未证实。",
-      "基于完整已校验数据分片检索大表，取消过期检索，不允许用未完成结果执行编辑。",
+      "合并空闲回执轮询，同权限续期保留原表格；保留原始不确定请求、权限校验及受保护回执终态。",
+      "已校验 FLOW 保持紧凑行与同代筛选展示，基于完整数据分片检索；首屏加速仍未证实，不允许用未完成结果执行编辑。",
       "关闭或更新时容忍获取方法期间已删除的 Qt worker，保留协作退出及既定界面。",
+      "按既定规则处理阶段款及超合同付款的自动归属，保护人工选择并逐项核对变更；原项目名称和已发布归属依据贯通已校验展示。",
+      "经审核的来源合同映射通过可恢复导入重建并保护当前流程人工金额、项目和科目；隔离验证不代表已重建生产，SFH 定时仍关闭且未完成生产接入资格。",
       "CI 的 PostgreSQL C 分区与独立预算预览测试库遵循现有门禁，保留容器归属及镜像要求。"
     ]
   },
@@ -45,7 +45,24 @@
     "tests/test_ci_retained_policy_images.py",
     "tests/test_ci_linux_postgres.py",
     "scripts/prepare_hosted_containerd.py",
-    "tests/test_hosted_containerd_prepare.py"
+    "tests/test_hosted_containerd_prepare.py",
+    "business_api/canonical_cost_facts.py",
+    "business_api/source_contract_rebuild.py",
+    "business_api/source_contract_sync.py",
+    "business_api/source_contract_authorization.py",
+    "business_api/postgres_read_models.py",
+    "business_api/widget_projections.py",
+    "costflow/services/source_flow_details.py",
+    "costflow/services/contract_matching.py",
+    "costflow/services/contract_display.py",
+    "costflow/services/project_fact_views.py",
+    "tests/test_publication_flow_identity_postgres.py",
+    "docs/CONTRACT_SOURCE_REBUILD.md",
+    "business_api/source_contract_recovery.py",
+    "business_api/source_contract_recovery_router.py",
+    "business_api/compute_projection_jobs.py",
+    "scripts/contract_production_admission.py",
+    "scripts/contract_production_sessions.py"
   ],
   "review_sha256": {
     "README.md": "512a65287691a00e555115838ec35b0e2e7e6f1b12fcd3277e80161c08d4a06c",

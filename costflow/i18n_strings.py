@@ -478,6 +478,10 @@ COMMON: dict[str, dict[str, str]] = {
     "common.search": {"zh": "搜索", "en": "Search"},
     "common.export": {"zh": "导出", "en": "Export"},
     "close.confirm.title": {"zh": "确认退出", "en": "Exit CostFlow"},
+    "close.confirm.unsaved_input": {
+        "zh": "有些输入未能保存到本机，仅保留在当前窗口内存中。关闭后无法恢复这些未保存的输入。是否仍要退出？",
+        "en": "Some input could not be saved locally and exists only in this window's memory. These unsaved edits cannot be recovered after closing. Exit anyway?",
+    },
     "close.confirm.text": {
         "zh": "确定要退出 CostFlow 吗？",
         "en": "Are you sure you want to exit CostFlow?",
@@ -4447,6 +4451,11 @@ APP_CHROME: dict[str, dict[str, str]] = {
     "undo_history.retry_required": {"zh": "尚未确认操作结果。请再次点击原来的撤销或重做按钮重试，系统会避免重复执行。", "en": "The result is not confirmed. Click the same Undo or Redo button to retry without applying it twice."},
     "undo_history.retry": {"zh": "重试上一次操作", "en": "Retry the previous action"},
     "undo_history.load": {"zh": "重新读取我的编辑历史", "en": "Reload my edit history"},
+    "status.cloud.unsaved_contract_conflict": {
+        "zh": "编辑范围或操作约束已变化，存在冲突。本次输入仍保留在内存中，未发送到云端；请核对当前云端数据。",
+        "en": "The edit scope or operation constraints changed, creating a conflict. Your input remains in memory and was not sent to the cloud; review the current cloud data.",
+    },
+    "status.cloud.draft_waiting_receipt": {"zh": "新修改已暂存本机，旧请求结果仍待确认；尚未提交新修改。", "en": "New changes are saved locally. The previous request is still unconfirmed; new changes have not been submitted."},
     "status.cloud.draft_store_failed": {"zh": "输入未能保存到本机，请重试；未提交新的云端写入。", "en": "Could not preserve the input locally. Retry; no new cloud write was submitted."},
     "status.cloud.queue_full": {"zh": "待同步输入已达上限，请等待或查看待同步输入。", "en": "The pending input queue is full. Wait or review pending inputs."},
     "drafts.title": {"zh": "待同步与未完成输入", "en": "Pending and unfinished inputs"},

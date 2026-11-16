@@ -154,8 +154,26 @@ class PendingHistoryStore:
 
     def save_draft(self, identity, record, *, replaced_id=None):
         with sqlite3.connect(self.path, timeout=0.01) as connection:
-            self._draft_schema(connection)
             connection.execute("begin immediate")
+            self._schema(connection)
+            self._draft_schema(connection)
+            # A legacy pending request can exist without any UI draft. Check it
+            # in the same write transaction, never infer "unsent" from absence
+            # in edit_drafts or erase it through scalar coalescing.
+            def request_ids(value):
+                return {str(value.get("idempotency_key") or value.get("id") or ""),
+                        *(str(command.get("idempotency_key") or "") for command in value.get("commands", ()))} - {""}
+
+            ids = request_ids(record)
+            for pending in self._read_all(connection, identity):
+                pending_ids = request_ids(pending)
+                if replaced_id and str(replaced_id) in pending_ids:
+                    raise ValueError("replacement cannot remove preserved pending evidence")
+                if ids & pending_ids:
+                    if record.get("status") in {"queued", "inflight"}:
+                        raise ValueError("preserved pending request cannot become unsent")
+                    if record["commands"] != pending.get("commands"):
+                        raise ValueError("preserved pending input identity changed")
             row = connection.execute("select payload from edit_drafts where scope=? and id=?",
                                      (self._key(identity), self._draft_key(record["id"]))).fetchone()
             if row is not None:
@@ -163,17 +181,81 @@ class PendingHistoryStore:
                 previous = envelope["record"]
                 if envelope["identity"] != list(identity):
                     raise ValueError("draft identity mismatch")
+                if previous["commands"] != record["commands"]:
+                    # Only a still-unclaimed queued command may advance its OCC
+                    # token after a verified earlier ACK; input identity stays fixed.
+                    def without_revision(commands):
+                        return [{key: value for key, value in command.items()
+                                 if key != "expected_revision"} for command in commands]
+                    if not (previous.get("status") == "queued" and record.get("status") in {"queued", "inflight"}
+                            and without_revision(previous["commands"]) == without_revision(record["commands"])):
+                        raise ValueError("preserved draft input identity changed")
+                if previous.get("status") in {"inflight", "uncertain", "review", "failed"} or previous.get("rejection"):
+                    if previous["commands"] != record["commands"]:
+                        raise ValueError("preserved draft identity changed")
+                    if record.get("status") in {"queued", "inflight"}:
+                        raise ValueError("preserved draft requires its original result")
                 if previous.get("rejection"):
                     if previous["commands"] != record["commands"]:
                         raise ValueError("rejected input identity changed")
                     # A queued UI callback may carry only its older display draft.
                     record = {**record, "status": "failed", "pending_request": previous["pending_request"],
                               "rejection": previous["rejection"]}
-            payload = self.protector.protect(json.dumps({"identity": list(identity), "record": record}).encode())
+            plaintext = json.dumps({"identity": list(identity), "record": record}).encode()
+            payload = self.protector.protect(plaintext)
             if replaced_id:
+                replaced = connection.execute("select payload from edit_drafts where scope=? and id=?",
+                    (self._key(identity), self._draft_key(replaced_id))).fetchone()
+                if replaced is not None:
+                    envelope = json.loads(self.protector.unprotect(replaced[0]))
+                    if envelope["identity"] != list(identity):
+                        raise ValueError("draft identity mismatch")
+                    previous = envelope["record"]
+                    if previous.get("status") != "queued" or previous.get("rejection"):
+                        raise ValueError("replacement cannot remove a preserved draft")
                 connection.execute("delete from edit_drafts where scope=? and id=?", (self._key(identity), self._draft_key(replaced_id)))
             connection.execute("insert into edit_drafts values(?,?,?) on conflict(scope,id) do update set payload=excluded.payload",
                                (self._key(identity), self._draft_key(record["id"]), payload))
+        # The transaction has committed. Return what actually reached disk,
+        # including any retained terminal metadata, not the caller's proposal.
+        return json.loads(plaintext)["record"]
+
+    def resolve_failed_leaf(self, identity, draft_id, marker, *, replacement=None):
+        """Atomically discard or supersede only an explicitly qualified failure."""
+        from .failed_leaf_recovery import validate_replacement, validated_failure
+        with sqlite3.connect(self.path, timeout=0.01) as connection:
+            connection.execute("begin immediate")
+            self._schema(connection)
+            self._draft_schema(connection)
+            pending_ids = {str(command.get("idempotency_key"))
+                           for request in self._read_all(connection, identity)
+                           for command in request.get("commands", ())}
+            pending_ids.update(str(request.get("idempotency_key")) for request in self._read_all(connection, identity))
+            if str(draft_id) in pending_ids or (replacement and str(replacement.get("id")) in pending_ids):
+                raise ValueError("pending evidence cannot be retired")
+            row=connection.execute("select payload from edit_drafts where scope=? and id=?",
+                (self._key(identity),self._draft_key(draft_id))).fetchone()
+            if row is None:
+                raise ValueError("failed proposal no longer matches")
+            envelope=json.loads(self.protector.unprotect(row[0]))
+            old=envelope["record"]
+            if envelope["identity"] != list(identity):
+                raise ValueError("failed account changed")
+            _, saved_marker=validated_failure(old,identity)
+            if saved_marker != marker:
+                raise ValueError("failed marker changed")
+            if replacement is not None:
+                validate_replacement(old,replacement,identity)
+                if connection.execute("select 1 from edit_drafts where scope=? and id=?",
+                    (self._key(identity),self._draft_key(replacement["id"]))).fetchone():
+                    raise ValueError("replacement identity already exists")
+                plaintext=json.dumps({"identity":list(identity),"record":replacement})
+                payload=self.protector.protect(plaintext.encode())
+                connection.execute("insert into edit_drafts values(?,?,?)",
+                    (self._key(identity),self._draft_key(replacement["id"]),payload))
+            connection.execute("delete from edit_drafts where scope=? and id=?",
+                (self._key(identity),self._draft_key(draft_id)))
+        return json.loads(plaintext)["record"] if replacement is not None else True
 
     def remove_draft(self, identity, draft_id):
         with sqlite3.connect(self.path, timeout=0.01) as connection:

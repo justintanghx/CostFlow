@@ -47,7 +47,7 @@ class Process:
             self.released.wait()
         match = re.search(rb"\\echo (__contract_[0-9a-f]+)", raw)
         if match and self.answer:
-            if raw.startswith(b"select coalesce(json_agg"):
+            if raw.startswith(b"select coalesce(jsonb_agg"):
                 self.stdout.q.put(b'[{"v":1}]\n')
             self.stdout.q.put(match[1] + b"\n")
 
@@ -476,3 +476,105 @@ def test_private_fields_reject_unsupported_or_unsafe_semantics(dsn):
     from contract_production_sessions import runtime_private_fields
     with pytest.raises(ValueError):
         runtime_private_fields(dsn, 'prefer', '-c jit=off')
+
+
+def transition_identity():
+    from contract_transition_identity import ContractTransitionIdentity
+    return ContractTransitionIdentity(bearer='private-bearer', actor_session_id='private-session',
+        user_id='owner', org_id='local', run_id='a4ed0514-7d8f-4e93-8293-b59417049d27',
+        preview_token='private-preview', base_revision=0, rebuild_id='a' * 64)
+
+
+def test_transition_package_extends_only_fixed_public_identity_scope():
+    from contract_transition_readback import snapshot_statement_package
+    who = transition_identity()
+    base, base_params = fixed_statement_package(ROOT, ['local'])
+    statements, params = fixed_statement_package(ROOT, ['local'], transition_identity=who)
+    public = {key: getattr(who, key) for key in ('org_id', 'user_id', 'run_id', 'rebuild_id')}
+    extra, extra_params = snapshot_statement_package(public)
+    assert statements == base + extra and params == base_params + extra_params
+    assert not any(secret in repr((statements, params)) for secret in
+                   (who.bearer, who.actor_session_id, who.preview_token))
+    for invalid in (public, SimpleNamespace(**public), True):
+        with pytest.raises(ValueError, match='Exact bound'):
+            fixed_statement_package(ROOT, ['local'], transition_identity=invalid)
+    with pytest.raises(ValueError, match='outside admitted'):
+        fixed_statement_package(ROOT, ['other'], transition_identity=who)
+
+
+def test_bound_transition_package_is_runtime_only(monkeypatch):
+    import contract_production_sessions as provider
+    from contract_transition_readback import RUN, SET_REPEATABLE_READ
+    admission, owner, release_io = provider_fixture()
+    admission.qualification['business_fence']['org_ids'] = ['local']
+    release_io.contract_transition_identity = transition_identity()
+    calls = []
+    def launch(**kwargs):
+        calls.append(kwargs)
+        return ProviderConnection(kwargs['maintenance'])
+    monkeypatch.setattr(provider, 'launch_existing_session', launch)
+    provider.open_contract_sessions(owner, release_io)
+    assert RUN not in calls[0]['allowed'] and RUN in calls[1]['allowed']
+    assert SET_REPEATABLE_READ in calls[1]['allowed']
+    assert ('local', 'owner', release_io.contract_transition_identity.run_id) in calls[1]['parameters']
+    assert calls[1]['read_only'] is True
+
+
+def test_reconciliation_does_not_expand_to_runtime_transition_reads(monkeypatch):
+    import contract_production_sessions as provider
+    from contract_transition_readback import RUN
+    admission, owner, release_io = provider_fixture()
+    release_io.contract_transition_identity = transition_identity()
+    release_io.active_contract_sessions = ()
+    old = SimpleNamespace(unknown=True, backend_identity={'backend_pid': 1, 'backend_start': 'old'},
+                          sender_sealed=True, seal_sender=lambda: None)
+    reader = ProviderConnection(True)
+    original = reader.execute
+    reader.execute = lambda statement, params=None: (SimpleNamespace(fetchall=lambda: [])
+        if statement == provider.RECONCILE_BACKEND else original(statement, params))
+    calls = []
+    def launch(**kwargs):
+        calls.append(kwargs)
+        return reader
+    monkeypatch.setattr(provider, 'launch_existing_session', launch)
+    provider.open_reconciliation_session(SimpleNamespace(maintenance=old, admission=admission,
+        release_io=release_io, owner=owner))
+    assert RUN not in calls[0]['allowed'] and calls[0]['read_only'] is True
+
+
+def test_multiline_response_remains_poisoned_and_diagnostic_has_no_content():
+    process = Process(answer=False)
+    value = session(process)
+    process.stdout.q.put(b'[{"secret":"do-not-log"},\n')
+    process.stdout.q.put(b'{"secret":"also-private"}]\n')
+    with pytest.raises(SessionOutcomeUnknown):
+        value._request('select fixture_only', rows=True)
+    diagnostic = value.diagnostic()
+    assert diagnostic['response_lines'] == 2
+    assert diagnostic['response_failure'] == 'multiple_physical_response_lines'
+    assert diagnostic['unknown'] is True
+    assert 'do-not-log' not in repr(diagnostic) and 'also-private' not in repr(diagnostic)
+    with pytest.raises(SessionOutcomeUnknown):
+        value._request('select fixture_only', rows=True)
+    with pytest.raises(SessionOutcomeUnknown):
+        value.close()
+
+
+def test_jsonb_single_line_transport_preserves_embedded_newline_decimal_and_rows():
+    from decimal import Decimal
+    process = Process(answer=False)
+    value = session(process)
+    def write(raw):
+        process.writes.append(raw)
+        marker = re.search(rb"\\echo (__contract_[0-9a-f]+)", raw)[1]
+        assert raw.startswith(b"select coalesce(jsonb_agg(__contract_row),'[]'::jsonb)")
+        process.stdout.q.put(b'[{"s":"first\\nsecond","n":1.2500},{"s":"next","n":2.5}]\n')
+        process.stdout.q.put(marker + b'\n')
+    process.write = write
+    rows = value.execute('select 1 as v').fetchall()
+    assert rows == [{'s': 'first\nsecond', 'n': Decimal('1.2500')},
+                    {'s': 'next', 'n': Decimal('2.5')}]
+    assert all(type(row['n']) is Decimal for row in rows)
+    assert value.diagnostic()['response_lines'] == 1
+    assert not value.unknown
+    value.close()

@@ -69,8 +69,22 @@ legacy transformer is unchanged.
 The explicit `/source/refresh/original-forms` entry and existing source-import
 continuation retain normal session, lease, receipt, audit and bounded batching.
 Source commit success does not claim complete original-form verification. This
-candidate does not install nightly routes/configuration or enable migration 093,
-and does not add the extra Payment capture-file import interface.
+candidate includes an opt-in SFH nightly route and runtime, but does not deploy
+or enable them. Production SFH identity/transport wiring and migration 093
+enablement remain unqualified; ordinary imports retain the 091/092 boundary. It
+does not add the extra Payment capture-file import interface.
+
+## Receipt-bound replacement jobs
+
+An applied ordinary replacement may advance one job from its own persisted import
+receipt through `POST /imports/contracts/rebuilds/{rebuild_id}/jobs/run-once`,
+with the original `run_id` and one `job_id`. Current actor/session and the
+receipt, journal, audit and job identity are checked before business commits and
+failure publication. Empty, unrelated, old and scheduled jobs are not accepted;
+completed jobs are read back rather than re-executed. Pending or unknown outcomes
+are not success and never authorize replaying the replacement or draining the
+general queue. This API does not supply the still-unqualified production
+controller identity/transport wiring.
 
 ## Recoverable ledger replacement
 
@@ -81,6 +95,10 @@ snapshot, applies verified source rows, soft-deletes replaced heads/lines, and
 migrates manual references only through reliable source or unique complete
 business identity. Unresolved references remain `pending_restore`; explicit
 clears, manual amount/project/code/include choices and remarks remain protected.
+Explicit replacement retires custom-cell values in the `contract_ledger` view;
+other views and manual FLOW amount/project/code inputs remain protected. This
+ledger-cell behavior must not be confused with upsert or with permission to
+overwrite manual FLOW choices.
 
 Pending original IDs are not effective eligible assignments, even if an old ID
 still exists. The existing UI shows the reason. Explicit clear or same-ID

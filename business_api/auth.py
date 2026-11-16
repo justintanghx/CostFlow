@@ -8,10 +8,10 @@ import os
 import re
 import stat
 import uuid
-from pathlib import Path
-from urllib.parse import urlsplit
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -156,6 +156,7 @@ class SupabaseAuthBackend:
         self._client = httpx.AsyncClient(
             timeout=self._settings.request_timeout_seconds,
             verify=self._settings.verify_tls,
+            follow_redirects=False,
         )
 
     async def close(self) -> None:
@@ -173,7 +174,7 @@ class SupabaseAuthBackend:
                     or parsed.path not in {"/internal/source-identities/current",
                                            "/admin-api/internal/source-identities/current"}):
                 raise ValueError()
-            parsed.port  # Reject malformed or out-of-range ports without echoing the URL.
+            _ = parsed.port  # Reject malformed or out-of-range ports without echoing the URL.
         except (ValueError,TypeError,AttributeError):
             raise AuthBackendUnavailable("source identity reader is not configured",
                 code="backend_current_identity_unwired",status_code=503) from None

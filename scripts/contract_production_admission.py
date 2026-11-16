@@ -22,6 +22,13 @@ MODULES = (
     "contract_schema_metadata.py",
     "phase9_shadow_gate.py",
     "contract_production_sessions.py",
+    "contract_transition_identity.py",
+    "contract_transition_transport.py",
+    "contract_transition_readback.py",
+    "contract_transition_callback.py",
+    "contract_transition_export.py",
+    "contract_publication_queries.py",
+    "contract_source_preflight.py",
 )
 
 
@@ -292,6 +299,7 @@ class ContractProductionAdmission:
         for org_id in self.qualification["business_fence"]["org_ids"]:
             snapshot = {}
             for table, (order, predicate) in TABLES.items():
+                predicate = predicate.replace("{alias}", "t")
                 snapshot[table] = database._execute(
                     connection,
                     f"select to_jsonb(t) as row_data from public.{table} t "

@@ -157,3 +157,93 @@ async def recover_contract_replacement(repository, rebuild_id, *, user, session_
             # whole transaction, including journal, jobs, revisions and event.
             await reauthorize()
     return {**result, "replayed": False}
+
+
+async def run_replacement_job(repository, rebuild_id, *, run_id, job_id, user, session_id, reauthorize):
+    """Consume one original ordinary replacement job, never a general queue."""
+    from .compute_projection_jobs import run_compute_projection_jobs
+    from .import_lifecycle import PostgresImportLifecycleStore
+    from .job_control import PostgresJobRuntimeControl
+    from .source_contract_import import digest
+    from .source_contract_rebuild import ledger_snapshot_hash, replacement_id
+
+    await require_recovery_actor(repository, user, session_id)
+    if not callable(reauthorize) or not job_id or str(uuid.UUID(run_id)) != run_id:
+        raise RecoveryRejected(400, "source_contract_job_identity_invalid")
+    store = PostgresImportLifecycleStore(repository._dsn, connection_pool=repository._pool)
+
+    verified_journal = None
+
+    async def authorize(cur, job):
+        nonlocal verified_journal
+        await reauthorize()
+        await require_recovery_actor(repository, user, session_id)
+        saved = await store.load(run_id, org_id=user.org_id, user_id=user.user_id, validation_cursor=cur)
+        request = (saved.get("preview_metadata") or {}).get("request") or {}
+        parsed = saved.get("parsed_state") or {}
+        metadata = parsed.get("source_metadata") or {}
+        result = saved.get("result") or {}
+        if (saved.get("status") != "succeeded" or request.get("import_type") != "contract_ledger"
+                or request.get("source_binding") is not None or request.get("scheduled_authorization") is not None
+                or parsed.get("source_kind") != "verified_lark_contract_capture"
+                or parsed.get("import_type") != "contract_ledger" or parsed.get("entity_type") != "contract_ledger"
+                or result.get("import_type") != "contract_ledger" or result.get("entity_type") != "contract_ledger"
+                or (result.get("contract_rebuild") or {}).get("rebuild_id") != rebuild_id
+                or metadata.get("mode") != "replace_all_recoverable"
+                or metadata.get("historical_contract_reset") is not None
+                or replacement_id(metadata) != rebuild_id):
+            raise RecoveryRejected(409, "source_contract_job_receipt_unbound")
+        expected = result.get("queued_jobs") or []
+        types = {row["job_id"]: row["job_type"] for row in expected}
+        allowed = {"rebuild_split_rows", "rebuild_vendor_resolution", "recalculate_contract_rollups",
+                   "recalculate_supplier_rollups", "recalculate_project_rollups"}
+        if (not types or len(types) != len(expected) or job_id not in types or not set(types.values()) <= allowed):
+            raise RecoveryRejected(409, "source_contract_job_receipt_unbound")
+        snapshot_column = ",before_snapshot" if verified_journal is None else ""
+        await cur.execute("select status,source_hash,before_hash,actor_user_id" + snapshot_column + " from business_source_contract_rebuilds "
+                          "where org_id=%s and rebuild_id=%s", (user.org_id, rebuild_id))
+        journal = await cur.fetchone()
+        if (not journal or journal["actor_user_id"] != user.user_id or journal["status"] != "applied" or journal["source_hash"] != metadata["source_hash"]
+                or (verified_journal is None and (digest(journal["before_snapshot"]) != journal["before_hash"]
+                    or ledger_snapshot_hash(journal["before_snapshot"]) != metadata["expected_ledger_hash"]))
+                or (verified_journal is not None and verified_journal != (
+                    journal["source_hash"], journal["before_hash"], journal["actor_user_id"], metadata["expected_ledger_hash"]))):
+            raise RecoveryRejected(409, "source_contract_job_journal_unbound")
+        # Migration 092 makes this original snapshot and all bound identity fields
+        # immutable. Cache only its verified hashes for this single request.
+        verified_journal = (journal["source_hash"], journal["before_hash"], journal["actor_user_id"], metadata["expected_ledger_hash"])
+        await cur.execute("select job.job_id,job.job_type,job.operation_id,job.diagnostics_id,"
+                          "coalesce(job.request_scope ? 'source_schedule_import',false) as scheduled "
+                          "from business_compute_jobs job join business_mutations mutation "
+                          "on mutation.audit_id=job.audit_id where job.audit_id=%s and mutation.user_id=%s "
+                          "and mutation.entity_key=%s and mutation.operation='import'",
+                          (result.get("audit_id"), user.user_id, ENTITY_KEY))
+        rows = await cur.fetchall()
+        if (len(rows) != len(types) or {r["job_id"] for r in rows} != set(types)
+                or any(r["job_type"] != types[r["job_id"]]
+                       or r["operation_id"] != result.get("operation_id")
+                       or r["diagnostics_id"] != result.get("diagnostics_id")
+                       or r["scheduled"] is not False for r in rows)):
+            raise RecoveryRejected(409, "source_contract_job_owner_changed")
+        if job is not None and (job.get("job_id") != job_id or job.get("audit_id") != result.get("audit_id")
+                or job.get("job_type") != types[job_id]
+                or job.get("operation_id") != result.get("operation_id")
+                or job.get("diagnostics_id") != result.get("diagnostics_id")
+                or "source_schedule_import" in (job.get("request_scope") or {})):
+            raise RecoveryRejected(409, "source_contract_job_owner_changed")
+
+    async with repository._pool.connection() as conn:
+        async with conn.cursor() as cur:
+            await authorize(cur, None)
+            await cur.execute("select status from business_compute_jobs where job_id=%s", (job_id,))
+            state = (await cur.fetchone())["status"]
+        await conn.rollback()
+        if state in {"succeeded", "done"}:
+            return {"status": "succeeded", "rebuild_id": rebuild_id, "run_id": run_id,
+                    "job_id": job_id, "execution": None, "already_completed": True}
+        response = await run_compute_projection_jobs(conn, max_jobs=1,
+            worker_id="ordinary-contract-replacement", target_job_ids=(job_id,),
+            control=PostgresJobRuntimeControl(repository._pool), authorize_job=authorize)
+        return {"status": "succeeded" if response.attempted == response.completed == 1 and not response.failed else "pending",
+                "rebuild_id": rebuild_id, "run_id": run_id, "job_id": job_id,
+                "execution": response.model_dump(), "already_completed": False}

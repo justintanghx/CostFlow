@@ -5,6 +5,29 @@ import pytest
 import yaml
 
 
+def test_internal_gotrue_origin_is_explicit_and_default_unchanged(monkeypatch):
+    from business_api.config import Settings
+
+    monkeypatch.delenv("BUSINESS_API_GOTRUE_INTERNAL_URL", raising=False)
+    assert Settings().gotrue_url == "http://kong:8000/auth/v1"
+    assert Settings.from_env().gotrue_internal_url == ""
+    monkeypatch.setenv("BUSINESS_API_GOTRUE_INTERNAL_URL", "http://fixture-auth:9999/")
+    assert Settings.from_env().gotrue_url == "http://fixture-auth:9999"
+
+
+@pytest.mark.parametrize("origin", [
+    "file:///tmp/auth", "http://user:secret@auth:9999", "http://auth:9999/user",
+    "http://auth:9999?", "http://auth:9999#", "http://auth:9999/?token=x",
+    "http://auth:99999", "http://auth:bad", "http://auth:9999\n", "http:///",
+    "http://[broken", "http://auth:0", "http://auth\uff0fexample.test",
+])
+def test_internal_gotrue_rejects_ambiguous_origins(origin):
+    from business_api.config import Settings
+
+    with pytest.raises(ValueError, match="Invalid internal GoTrue origin"):
+        _ = Settings(gotrue_internal_url=origin).gotrue_url
+
+
 def test_diagnostics_retention_config_matches_binding_180_day_contract(monkeypatch) -> None:
     from business_api.config import Settings
     from business_api.diagnostics_retention_scheduler import RETENTION_DAYS
