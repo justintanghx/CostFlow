@@ -3562,7 +3562,7 @@ def test_published_basis_normal_flow_pages_queries_and_hashes_agree(postgres_dsn
                         await cur.execute("select to_jsonb(a) as value from business_contract_attribution_rows a order by row_id")
                         published_before = await cur.fetchall()
 
-                        def read(fetchall):
+                        def read(fetchall, expected=expected):
                             provider = PostgresReadModelProvider("", query_runner=fetchall, query_runner_trust_jsonb=True)
                             full = provider.read_complete_flow_projection_at_event(project_ids=("project-1",), event_sequence=0)
 
