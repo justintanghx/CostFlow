@@ -164,3 +164,17 @@ fields as the existing runtime normalizer before applying visible aliases. This
 keeps the established canonical protocol, including an unbound vendor suggestion
 whose visible name falls back to the original payee, without rewriting either
 value or changing normal packet hashes or financial versions.
+
+Project-scoped FLOW continuation keys use the existing exact project-group key,
+including `raw:` original names, rather than an empty standard recognition ID.
+Sorting, returned cursor identity and continuation comparison share that key;
+recognized fields and financial facts remain unchanged. Distinct punctuation in
+original names remains distinct. Normal display-cache identity advances when
+this routing order changes, without relaxing cursor scope or revision checks.
+
+Payment publication uses the same authorized project directory, including exact
+original-name groups. For already-published facts whose payment directory omitted
+that raw label, the verified single-project display may fill the missing name on
+a widget copy from its exact `raw:` identity. Original facts, hashes, financial
+versions, manual fields and amounts are unchanged; existing labels, distinct
+punctuation and the normal coverage checks remain authoritative.

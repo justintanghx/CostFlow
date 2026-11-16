@@ -14,6 +14,7 @@ from business_api.postgres_read_models import (
     PostgresReadModelProvider,
     _flow_effective_in_dynamic_value_sql,
 )
+from business_api.project_grouping import project_group_sql
 from business_api.runtime_snapshots import normalize_runtime_snapshot
 
 
@@ -581,7 +582,7 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
     ]
     assert all(" offset " not in f" {sql} " for sql in base_detail_sql)
     assert any(
-        "(leaf.recognized_project_id, leaf.record_id, leaf.sort_order, leaf.row_id, leaf.source_key) >"
+        f"({project_group_sql()}, leaf.record_id, leaf.sort_order, leaf.row_id, leaf.source_key) >"
         in sql
         for sql in detail_sql
     )
@@ -773,3 +774,26 @@ def test_scalar_footer_delta_preserves_visible_precision_and_source_membership(
         {"project_id": target, "split_amount": new_amount}, project_id=project,
         flow_amount=flow_amount, record_count_delta=record_delta)
     assert (delta["flow_amount"], delta["split_amount"], delta["leaf_count_delta"]) == expected
+
+
+
+@pytest.mark.parametrize("project", ["S0118", "raw:125 Kirk Ave.", "raw:125 Kirk Ave"])
+def test_flow_cursor_roundtrip_keeps_standard_and_exact_original_name_scopes(project):
+    from business_api.postgres_read_models import (
+        _decode_flow_cursor,
+        _encode_flow_cursor,
+        _flow_scope_hash,
+    )
+    from business_api.read_models import InvalidReadModelCursor
+
+    key = (project, 4386556858176671931, 1, "raw-second-leaf", "speed_lark")
+    scope = _flow_scope_hash((project,))
+    token = _encode_flow_cursor(output_revision=54, scope_hash=scope, key=key)
+    assert _decode_flow_cursor(token, output_revision=54, scope_hash=scope) == key
+    # A blank standard recognition cannot become the routing key for a raw leaf.
+    invalid = _encode_flow_cursor(output_revision=54, scope_hash=scope, key=("", *key[1:]))
+    with pytest.raises(InvalidReadModelCursor):
+        _decode_flow_cursor(invalid, output_revision=54, scope_hash=scope)
+    for other in {"S0118", "raw:125 Kirk Ave.", "raw:125 Kirk Ave"} - {project}:
+        with pytest.raises(InvalidReadModelCursor):
+            _decode_flow_cursor(token, output_revision=54, scope_hash=_flow_scope_hash((other,)))

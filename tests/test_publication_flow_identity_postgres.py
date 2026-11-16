@@ -3599,7 +3599,16 @@ def test_published_basis_normal_flow_pages_queries_and_hashes_agree(postgres_dsn
                             assert by_id["published-1-0"]["recognized_vendor_name"] == "Suggested Recipient A"
                             exact = provider.flow_record(source_key="ramp", record_key="published-1")
                             assert exact["schema_version"] == "flow_record.v1"
-                            assert exact["details"] == [row for row in full["details"] if row["record_key"] == "published-1"]
+                            scoped_record = [row for row in full["details"] if row["record_key"] == "published-1"]
+                            # The organization-scoped exact reader and project page
+                            # intentionally use different transport cursor prefixes.
+                            # Every other field, including private authority, must agree.
+                            for exact_row, scoped_row in zip(exact["details"], scoped_record, strict=True):
+                                assert exact_row.keys() == scoped_row.keys()
+                                differences = {key: (exact_row[key], scoped_row[key]) for key in exact_row
+                                               if exact_row[key] != scoped_row[key]}
+                                assert differences == {"_cursor_project_id": ("local", "project-1")}, (exact_row["row_id"], differences)
+                            assert _flow_details_content_hash(exact["details"]) == _flow_details_content_hash(scoped_record)
                             exact_packet = normalize_runtime_snapshot("flow", exact)
                             for key in ("full_content_hash", "result_content_hash", "logical_hash", "base_logical_hash"):
                                 assert exact[key] == canonical_flow_content_hash(exact_packet["rows"])
@@ -3621,6 +3630,139 @@ def test_published_basis_normal_flow_pages_queries_and_hashes_agree(postgres_dsn
                         assert await originals() == before
                         await cur.execute("select to_jsonb(a) as value from business_contract_attribution_rows a order by row_id")
                         assert await cur.fetchall() == published_before
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+
+@pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
+def test_raw_project_flow_cursor_pages_keep_original_name_scope_and_authority(postgres_dsn):
+    import base64
+    import json
+
+    from business_api.postgres_read_models import _flow_details_content_hash
+    from business_api.project_analysis_outputs import rebuild_project_analysis
+    from business_api.read_models import InvalidReadModelCursor
+    from business_api.runtime_snapshot_builder import normalize_runtime_snapshot
+    from costflow.services.cloud_runtime import canonical_flow_content_hash
+    from costflow.services.project_fact_snapshot import materialize_project_view
+    from costflow.services.project_facts import project_facts_content_hash
+
+    dotted, plain, standard = "raw:125 Kirk Ave.", "raw:125 Kirk Ave", "project-1"
+    expected = {dotted: {"published-1-0", "published-1-1"}, plain: {"published-2-1"}, standard: {"published-2-0"}}
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    # Source totals stay 50 and 20. Split the second source's 20
+                    # into two real ten-dollar fixture leaves in distinct groups.
+                    await cur.execute("update business_flow_projection_leaf_rows set recognized_project_id='',"
+                        "recognized_project_state='unmatched',recognized_project_name='',project_name='125 Kirk Ave.' "
+                        "where record_key='published-1'")
+                    await cur.execute("update business_flow_projection_leaf_rows set split_amount=10 where row_id='published-2-0'")
+                    await cur.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,row_id,"
+                        "level,sort_order,is_leaf,recognized_project_id,recognized_project_name,recognized_project_state,project_name,"
+                        "recognized_cost_code,recognized_cost_code_state,cost_code,split_amount,output_revision) "
+                        "select org_id,source_key,record_key,record_id,'published-2-1',level,1,is_leaf,'','','unmatched','125 Kirk Ave',"
+                        "recognized_cost_code,recognized_cost_code_state,cost_code,10,output_revision "
+                        "from business_flow_projection_leaf_rows where row_id='published-2-0'")
+                    # The retained producer counts (source_key, standard ID),
+                    # not display groups: ramp/empty and ramp/project-1.
+                    await cur.execute("update business_flow_projection_outputs set leaf_rows=4,rollup_rows=2 where output_revision=1")
+                    await rebuild_project_analysis(cur, {"job_id": "raw-flow-cursor-fixture-publication",
+                        "job_type": "recalculate_project_rollups", "project_ids": [dotted, plain, standard]})
+
+                    async def protected():
+                        tables = ("source_transactions", "business_flow_projection_leaf_rows", "business_flow_projection_outputs", "business_vendor_resolution_rows",
+                                  "business_project_analysis_heads", "business_project_runtime_snapshots", "business_projection_revisions",
+                                  "business_project_financial_heads", "business_project_financial_versions", "business_project_financial_seals")
+                        result = {}
+                        for table in tables:
+                            await cur.execute(f"select to_jsonb(t) as value from {table} t order by to_jsonb(t)::text")
+                            result[table] = await cur.fetchall()
+                        return result
+
+                    before = await protected()
+
+                    def read(fetchall):
+                        provider = PostgresReadModelProvider("", query_runner=fetchall, query_runner_trust_jsonb=True)
+                        for project in (dotted, plain, standard):
+                            facts, digest, revision, _ = provider.project_runtime_snapshot(
+                                project_id=project, view_key="project_facts", metadata_only=False)
+                            assert project_facts_content_hash(facts) == digest
+                            label = "Published project" if project == standard else project[4:]
+                            # The normal fixture producer, not display fallback,
+                            # must persist the exact authorized raw directory.
+                            assert facts["payment_facts"]["context"]["project_names"] == {project: label}
+                            shown = materialize_project_view(facts, "payment", expected_hash=digest,
+                                expected_org_id="local", expected_project_id=project)
+                            assert shown["state"] == "ready" and shown["projection_revision"] == revision
+                            assert not shown["missing_requirements"]
+                            assert project_facts_content_hash(facts) == digest
+                        for projects in ((dotted,), (plain,), (standard,), (dotted, plain, standard)):
+                            full = provider.read_complete_flow_projection_at_event(project_ids=projects, event_sequence=0)
+                            assert {row["row_id"] for row in full["details"]} == set().union(*(expected[p] for p in projects))
+                            pages, cursor = [], ""
+                            while True:
+                                page = provider.complete_flow_projection_at_event(project_ids=projects, event_sequence=0, limit=1, cursor=cursor)
+                                assert page["total_count"] == full["total_count"]
+                                assert page["full_content_hash"] == full["full_content_hash"]
+                                assert page["authoritative_footer"] == full["authoritative_footer"]
+                                pages.extend(page["details"])
+                                if not page["has_more"]:
+                                    break
+                                assert page["next_cursor"] and page["next_cursor"] != cursor
+                                cursor = page["next_cursor"]
+                            assert pages == full["details"]
+                            assert len({row["row_id"] for row in pages}) == len(pages)
+                            assert _flow_details_content_hash(pages) == full["full_content_hash"]
+                            assert canonical_flow_content_hash(normalize_runtime_snapshot("flow", full)["rows"]) == full["full_content_hash"]
+                            for row in pages:
+                                group = next(p for p, ids in expected.items() if row["row_id"] in ids)
+                                assert row["_cursor_project_id"] == group
+                                assert row["recognized_project_id"] == (standard if group == standard else "")
+                                if group != standard:
+                                    assert row["split_project_name"] == group.removeprefix("raw:")
+                            assert sum(row["split_amount"] for row in pages) == sum({dotted: 50, plain: 10, standard: 10}[p] for p in projects)
+                            filtered_ids = set().union(*(expected[p] for p in projects))
+                            filters = {"request_no": {"selected_values": ["2026083101"]}}
+                            if len(projects) > 1:
+                                # Exercise a real two-page subset, not just an
+                                # all-matching query cursor over the four rows.
+                                filters["split_amount"] = {"num_min": 20}
+                                filtered_ids = expected[dotted]
+                            query = {"filters": filters,
+                                     "sorts": [["split_amount", "desc"]]}
+                            query_cursor = "fq1." + base64.urlsafe_b64encode(json.dumps(query).encode()).decode().rstrip("=")
+                            selected, result_hash = [], None
+                            while True:
+                                page = provider.complete_flow_projection_at_event(project_ids=projects, event_sequence=0, limit=1, cursor=query_cursor)
+                                assert page["full_content_hash"] == full["full_content_hash"]
+                                assert page["total_count"] == len(filtered_ids)
+                                assert result_hash is None or result_hash == page["result_content_hash"]
+                                result_hash = page["result_content_hash"]
+                                selected.extend(page["details"])
+                                if not page["has_more"]:
+                                    break
+                                assert page["next_cursor"].startswith("fq2.") and page["next_cursor"] != query_cursor
+                                query_cursor = page["next_cursor"]
+                            assert {row["row_id"] for row in selected} == filtered_ids
+                            assert len(selected) == len(filtered_ids)
+                            assert _flow_details_content_hash(selected) == result_hash
+                        first = provider.complete_flow_projection_at_event(project_ids=(dotted,), event_sequence=0, limit=1)
+                        assert first["has_more"]
+                        for other in (plain, standard):
+                            with pytest.raises(InvalidReadModelCursor):
+                                provider.complete_flow_projection_at_event(project_ids=(other,), event_sequence=0,
+                                                                           limit=1, cursor=first["next_cursor"])
+
+                    await _build_with_transaction_reader(cur, read)
+                    assert await protected() == before
         finally:
             await repository._pool.close()
 

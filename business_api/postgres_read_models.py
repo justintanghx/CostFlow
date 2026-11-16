@@ -2190,7 +2190,10 @@ class PostgresReadModelProvider:
                 recognized_project_state_sql = "leaf.recognized_project_state"
                 recognized_project_name_sql = "leaf.recognized_project_name"
                 split_amount_sql = "coalesce(leaf.split_amount, 0)"
-                cursor_project_sql = recognized_project_sql
+                # Cursor routing uses the same stable group identity as scope
+                # selection. Original-name leaves deliberately keep an empty
+                # recognized_project_id; that is not a valid continuation key.
+                cursor_project_sql = project_group_sql()
                 detail_from_sql = """
                 from scoped_records scope
                 join business_flow_projection_leaf_rows leaf

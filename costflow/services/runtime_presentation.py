@@ -36,7 +36,7 @@ LEGACY_PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v1"
 PREVIOUS_PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v2"
 PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v4"
 # Display-only algorithm identity; published facts and negotiated wire fields stay unchanged.
-DISPLAY_DERIVATION_VERSION = "costflow.display_derivation.v1"
+DISPLAY_DERIVATION_VERSION = "costflow.display_derivation.v2"
 # These authority values, not their visible fallback aliases, bind the existing
 # canonical FLOW protocol. Preserve already-present private values, even clears.
 FLOW_CANONICAL_SOURCE_FIELDS = (

@@ -145,7 +145,18 @@ def build_project_view_native(payload, view_key, *, expected_hash, expected_org_
                 for row in scope.get("project_financial_rows") or ()]
     else:
         rows = []
-        native["widget_payload"] = payment_widget_from_facts(project_payment_facts(payload))
+        payment = project_payment_facts(payload)
+        widget = payment_widget_from_facts(payment)
+        project = payload["project_id"]
+        names = widget.get("project_names")
+        # Older verified facts omitted original-name groups from the master-only
+        # payment directory. Derive only this scope's label on a display copy;
+        # keep the published facts, existing labels and coverage checks intact.
+        if (project.startswith("raw:") and project[4:] and project[4:] == project[4:].strip()
+                and tuple(payment.get("project_ids") or ()) == (project,)
+                and isinstance(names, Mapping) and project not in names):
+            widget = {**widget, "project_names": {**names, project: project[4:]}}
+        native["widget_payload"] = widget
     native["rows"] = [{key: value for key, value in row.items() if key != "_sort_key"} for row in rows]
     native["total_count"] = len(rows)
     native["empty_authority_verified"] = not rows

@@ -6356,33 +6356,33 @@ _Local views over published project facts; no database or source recognition.._
 | function | `normalize_project_flow_input` | 45 | Normalize one authoritative leaf for display using explicit shared inputs. |
 | function | `_contract_ids `(private)`` | 88 |  |
 | function | `build_project_view_native` | 101 | Verify one project generation before constructing any requested display. |
-| function | `_p1_presenter_rows `(private)`` | 156 | Run the shipping P1 presenter over the exact Cloud projection inputs. |
-| function | `_string_values `(private)`` | 323 |  |
-| function | `_attributed_contract_display `(private)`` | 334 |  |
-| function | `_empty_cost_code_source_values `(private)`` | 339 |  |
-| function | `_cost_code_source_values `(private)`` | 376 |  |
-| function | `_grid_row_presentation_values `(private)`` | 452 | Preserve the released presenter styling across the runtime wire seam. |
-| function | `_build_cost_code_rows `(private)`` | 468 |  |
-| function | `_build_empty_flow_cost_code_rows `(private)`` | 877 | Render authoritative budget facts when a project legitimately has no Flow rows. |
-| function | `_build_fee_category_rows `(private)`` | 1029 |  |
-| function | `_build_empty_flow_fee_category_rows `(private)`` | 1166 | Aggregate the same project-rollup facts used by the empty-flow Cost Code view. |
-| function | `_scope_cost_code `(private)`` | 1314 | Resolve only complete dictionary identities; never guess an ancestor. |
-| function | `_cost_code_parent_key `(private)`` | 1322 | Bind a presenter detail to the same canonical dictionary header. |
-| function | `_cost_code_sort_key `(private)`` | 1342 |  |
-| function | `_fmt_amount `(private)`` | 1351 |  |
-| function | `_fmt_optional_amount `(private)`` | 1355 |  |
-| function | `_supplier_row `(private)`` | 1358 |  |
-| function | `_legacy_fee_leaf_note `(private)`` | 1384 |  |
-| function | `_text `(private)`` | 1387 |  |
-| function | `_display_text `(private)`` | 1390 |  |
-| function | `_int `(private)`` | 1393 |  |
-| function | `_to_float `(private)`` | 1399 |  |
-| function | `build_subject_supplier_rows` | 1406 | Group the exact subject details, including manual and ledger costs. |
-| function | `_financial_facts_by_code `(private)`` | 1441 |  |
-| function | `_financial_values_object `(private)`` | 1569 |  |
-| function | `build_contract_displays` | 1582 | Format server-recognized contract allocations against canonical leaves. |
-| function | `_format_amount_or_dash `(private)`` | 1691 |  |
-| function | `_format_contract_scope_line `(private)`` | 1695 |  |
+| function | `_p1_presenter_rows `(private)`` | 167 | Run the shipping P1 presenter over the exact Cloud projection inputs. |
+| function | `_string_values `(private)`` | 334 |  |
+| function | `_attributed_contract_display `(private)`` | 345 |  |
+| function | `_empty_cost_code_source_values `(private)`` | 350 |  |
+| function | `_cost_code_source_values `(private)`` | 387 |  |
+| function | `_grid_row_presentation_values `(private)`` | 463 | Preserve the released presenter styling across the runtime wire seam. |
+| function | `_build_cost_code_rows `(private)`` | 479 |  |
+| function | `_build_empty_flow_cost_code_rows `(private)`` | 888 | Render authoritative budget facts when a project legitimately has no Flow rows. |
+| function | `_build_fee_category_rows `(private)`` | 1040 |  |
+| function | `_build_empty_flow_fee_category_rows `(private)`` | 1177 | Aggregate the same project-rollup facts used by the empty-flow Cost Code view. |
+| function | `_scope_cost_code `(private)`` | 1325 | Resolve only complete dictionary identities; never guess an ancestor. |
+| function | `_cost_code_parent_key `(private)`` | 1333 | Bind a presenter detail to the same canonical dictionary header. |
+| function | `_cost_code_sort_key `(private)`` | 1353 |  |
+| function | `_fmt_amount `(private)`` | 1362 |  |
+| function | `_fmt_optional_amount `(private)`` | 1366 |  |
+| function | `_supplier_row `(private)`` | 1369 |  |
+| function | `_legacy_fee_leaf_note `(private)`` | 1395 |  |
+| function | `_text `(private)`` | 1398 |  |
+| function | `_display_text `(private)`` | 1401 |  |
+| function | `_int `(private)`` | 1404 |  |
+| function | `_to_float `(private)`` | 1410 |  |
+| function | `build_subject_supplier_rows` | 1417 | Group the exact subject details, including manual and ledger costs. |
+| function | `_financial_facts_by_code `(private)`` | 1452 |  |
+| function | `_financial_values_object `(private)`` | 1580 |  |
+| function | `build_contract_displays` | 1593 | Format server-recognized contract allocations against canonical leaves. |
+| function | `_format_amount_or_dash `(private)`` | 1702 |  |
+| function | `_format_contract_scope_line `(private)`` | 1706 |  |
 
 ### `costflow/services/project_facts.py`
 

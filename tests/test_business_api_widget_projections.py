@@ -58,6 +58,23 @@ def test_off_process_registry_preserves_shipped_wire_contract(version):
     assert presentation_contract_payload(" off_process_cost ", version) == payload
 
 
+def test_payment_project_names_use_authorized_original_name_directory():
+    from business_api.project_grouping import project_directory_sql
+    from business_api.widget_projections import _project_names
+
+    projects = ("S0118", "raw:125 Kirk Ave.", "raw:125 Kirk Ave", "raw:345 Morse", "missing")
+    expected = {"S0118": "Standard project", "raw:125 Kirk Ave.": "125 Kirk Ave.",
+                "raw:125 Kirk Ave": "125 Kirk Ave", "raw:345 Morse": "345 Morse"}
+
+    def fetchall(sql, params):
+        assert f"from {project_directory_sql()} project" in sql
+        assert "project.org_id=%s" in sql and "project.project_id=any(%s::text[])" in sql
+        assert params == ("local", list(projects))
+        return [{"project_id": key, "project_name": name} for key, name in expected.items()]
+
+    assert _project_names(fetchall, org_id="local", project_ids=projects) == expected
+
+
 def test_presentation_registry_covers_every_view_and_matches_grid_fields() -> None:
     from costflow.services.i18n import translator
     from costflow.services.runtime_presentation import (

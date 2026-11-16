@@ -1583,3 +1583,76 @@ def test_published_allocation_basis_is_derived_only_after_facts_verification(vie
     with pytest.raises(ReadModelUnavailable, match="content hash"):
         build_project_view_native(packet, view, expected_hash=expected_hash,
             expected_org_id="local", expected_project_id="project-1")
+
+
+def _original_name_payment_packet(project, *, names=None, payment_projects=None):
+    projects = [project] if payment_projects is None else payment_projects
+    return pack_project_facts({"project_ids": (project,), "flows": [{
+        "source_key": "speed_lark", "record_key": "manual-source", "row_id": "manual-leaf",
+        "project_id": project, "project_name": project.removeprefix("raw:"),
+        "recognized_project_id": "", "recognized_project_state": "unmatched",
+        "flow_project": "Different original source project", "is_user_modified": True,
+        "split_amount": 10,
+    }], "project_financial_rows": [{"project_id": project, "output_revision": 54,
+                                     "values": {"summary_incurred_cost": 10}}]},
+        org_id="local", project_id=project, revision=54, component_revisions={"project_rollup": 54},
+        payment_facts={"schema_version": "project_payment_facts.v1", "project_ids": projects,
+            "events": [[projects[0], "32-00-0000", "2026-09-18", 10]],
+            "context": {"project_names": {} if names is None else names,
+                "desc_by_code": {}, "combined_by_code": {}, "all_codes": [],
+                "amounts_by_project": {project: {}}, "budget_total_by_project": {project: 0},
+                "amount_cost_code_keys_by_project": {project: {}},
+                "incurred_total_by_project": {project: 10}}})
+
+
+@pytest.mark.parametrize("project", ["raw:125 Kirk Ave.", "raw:125 Kirk Ave", "raw:345 Morse"])
+def test_payment_original_name_label_is_derived_after_verification_without_fact_changes(project):
+    from costflow.services.project_fact_payment import (
+        payment_widget_from_facts,
+        project_payment_facts,
+    )
+
+    packet = _original_name_payment_packet(project)
+    original, expected_hash = deepcopy(packet), project_facts_content_hash(packet)
+    prior_widget = payment_widget_from_facts(project_payment_facts(packet))
+    native = build_project_view_native(packet, "payment", expected_hash=expected_hash,
+        expected_org_id="local", expected_project_id=project)
+    assert native["widget_payload"] == {**prior_widget, "project_names": {project: project[4:]}}
+    displayed = materialize_project_view(packet, "payment", expected_hash=expected_hash,
+        expected_org_id="local", expected_project_id=project)
+    assert displayed["state"] == "ready"
+    assert not displayed["missing_requirements"]
+    assert native["projection_revision"] == "54" and native["component_revisions"] == {"project_rollup": 54}
+    assert packet == original and project_facts_content_hash(packet) == expected_hash
+    assert packet["payment_facts"]["context"]["project_names"] == {}
+    for invalid in ({"expected_hash": "invalid"}, {"expected_org_id": "other"},
+                    {"expected_project_id": project + "."}):
+        args = {"expected_hash": expected_hash, "expected_org_id": "local", "expected_project_id": project, **invalid}
+        with pytest.raises(ReadModelUnavailable):
+            build_project_view_native(packet, "payment", **args)
+
+
+@pytest.mark.parametrize(("project", "names", "payment_projects", "expected_names", "missing"), [
+    ("S0118", {}, None, {}, "widget.project_coverage"),
+    ("raw:", {}, None, {}, "widget.project_coverage"),
+    ("raw:125 Kirk Ave.", [], None, [], "widget.project_names.type"),
+    ("raw:125 Kirk Ave.", {}, ["raw:125 Kirk Ave"], {}, "widget.project_coverage"),
+    ("raw:125 Kirk Ave.", {"raw:125 Kirk Ave": "Retained other bucket"}, None,
+     {"raw:125 Kirk Ave": "Retained other bucket", "raw:125 Kirk Ave.": "125 Kirk Ave."}, "widget.project_coverage"),
+    ("raw:125 Kirk Ave.", {"raw:125 Kirk Ave.": "Retained label"}, None,
+     {"raw:125 Kirk Ave.": "Retained label"}, None),
+])
+def test_payment_original_name_fallback_does_not_relax_coverage_or_replace_labels(
+        project, names, payment_projects, expected_names, missing):
+    packet = _original_name_payment_packet(project, names=names, payment_projects=payment_projects)
+    original = deepcopy(packet)
+    native = build_project_view_native(packet, "payment", expected_hash=project_facts_content_hash(packet),
+        expected_org_id="local", expected_project_id=project)
+    assert native["widget_payload"]["project_names"] == expected_names
+    displayed = materialize_project_view(packet, "payment", expected_hash=project_facts_content_hash(packet),
+        expected_org_id="local", expected_project_id=project)
+    if missing:
+        assert displayed["state"] == "incomplete" and missing in displayed["missing_requirements"]
+    else:
+        assert displayed["state"] == "ready"
+    assert packet == original

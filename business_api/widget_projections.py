@@ -43,6 +43,7 @@ from costflow.services.project_fact_payment import (
 )
 
 from .canonical_cost_facts import canonical_flow_cost_facts_cte
+from .project_grouping import project_directory_sql
 
 QueryRunner = Callable[[str, tuple[Any, ...]], Sequence[Mapping[str, Any]]]
 
@@ -353,8 +354,9 @@ def _project_names(
     return {
         _text(row.get("project_id")): _text(row.get("project_name")) or _text(row.get("project_id"))
         for row in fetchall(
-            """select project_id,project_name from cloud_project_master
-            where org_id=%s and project_id=any(%s::text[]) and coalesce(is_deleted,0)=0""",
+            f"""select project.project_id,project.project_name from {project_directory_sql()} project
+            where project.org_id=%s and project.project_id=any(%s::text[])
+              and coalesce(project.is_deleted,0)=0""",
             (org_id, list(project_ids)),
         )
     }
