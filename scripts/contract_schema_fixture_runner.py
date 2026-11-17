@@ -42,7 +42,7 @@ SOURCES = ('scripts/contract_schema_fixture_runner.py', 'scripts/contract_fixtur
            'scripts/contract_schema_executor.py', 'scripts/contract_schema_metadata.py',
            'scripts/release_io.py', 'scripts/single_lock_release.py',
            'scripts/phase9_shadow_gate.py', 'scripts/phase9_business_api_deploy.py',
-           'business_api/source_contract_schema.py',
+           'business_api/source_contract_schema.py', 'business_api/contract_maintenance_acl.py',
            'business_api/sql/091_source_contract_allocations.sql',
            'business_api/sql/092_source_contract_rebuilds.sql')
 

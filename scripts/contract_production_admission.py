@@ -32,6 +32,8 @@ MODULES = (
 )
 
 
+SHARED_MODULES = ("business_api/contract_maintenance_acl.py",)
+
 def digest(value):
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()
@@ -106,6 +108,12 @@ class ContractProductionAdmission:
                 == hashlib.sha256((self.root / "scripts" / name).read_bytes()).hexdigest(),
                 "Contract operational module drift",
             )
+        for relative in SHARED_MODULES:
+            require(
+                qualification.get("operational_modules", {}).get(relative)
+                == hashlib.sha256((self.root / relative).read_bytes()).hexdigest(),
+                "Shared maintenance contract source drift",
+            )
         require(
             qualification.get("schema_guard_sha256")
             == hashlib.sha256(
@@ -161,6 +169,20 @@ class ContractProductionAdmission:
                 "Concrete transport source drift",
             )
 
+    def maintenance_role(self):
+        """Select only an original, independently qualified maintenance channel.
+
+        postgres is the legacy observer. supabase_admin is the original phase9
+        DDL owner. Neither selection changes authentication or runtime authority.
+        """
+        channel = self.qualification["connection_channels"]["maintenance"]
+        role = channel.get("role")
+        require(role in {"postgres", "supabase_admin"}, "Unsupported maintenance owner role")
+        require(channel == {"kind": "existing-container-unix-socket", "role": role,
+                            "database": self.qualification["database_target"]["database"]},
+                "Original maintenance socket binding missing")
+        return role
+
     def session_endpoint(self, *, maintenance):
         channels = self.qualification["connection_channels"]
         if maintenance:
@@ -168,7 +190,7 @@ class ContractProductionAdmission:
                 channels["maintenance"]
                 == {
                     "kind": "existing-container-unix-socket",
-                    "role": "postgres",
+                    "role": self.maintenance_role(),
                     "database": self.qualification["database_target"]["database"],
                 },
                 "Original maintenance socket binding missing",
@@ -197,7 +219,7 @@ class ContractProductionAdmission:
 
     def verify_session(self, database, connection, *, maintenance):
         role = database._execute(connection, "select current_user as role,session_user").fetchone()
-        expected = "postgres" if maintenance else "costflow_business"
+        expected = self.maintenance_role() if maintenance else "costflow_business"
         require(
             role == {"role": expected, "session_user": expected}, "Actual session identity changed"
         )

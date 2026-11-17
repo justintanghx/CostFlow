@@ -11,7 +11,7 @@ def metadata_sql() -> str:
     This observes facts only and never authorizes a migration or an ACL remedy.
     """
     return """with recursive role_closure(oid) as (
-        select oid from pg_roles where rolname in (current_user,session_user,'costflow_business')
+        select oid from pg_roles where rolname in (current_user,session_user,'costflow_business','postgres')
         union select m.roleid from pg_auth_members m join role_closure c on m.member=c.oid
     ) select json_build_object(
         'session',json_build_object('current_user',current_user,'session_user',session_user,

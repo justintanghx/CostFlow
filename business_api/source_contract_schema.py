@@ -117,11 +117,15 @@ def schema_checks() -> dict[str, str]:
     checks["journal_public_denied"] = f"""not exists(select 1 from pg_class c,
         lateral aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) acl
         where c.oid={journal} and acl.grantee=0)"""
+    from .contract_maintenance_acl import maintenance_table_acl_clause
+
+    maintenance_acl = maintenance_table_acl_clause(journal)
     checks["journal_table_acl"] = f"""not exists(select 1 from pg_class c,
         lateral aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) acl
         where c.oid={journal} and acl.grantee<>c.relowner and not (
             acl.grantee=(select oid from pg_roles where rolname='costflow_business')
-            and acl.privilege_type in ('SELECT','INSERT','UPDATE') and not acl.is_grantable))"""
+            and acl.privilege_type in ('SELECT','INSERT','UPDATE') and not acl.is_grantable
+            or {maintenance_acl}))"""
     checks["journal_column_acl"] = f"""not exists(select 1 from pg_attribute a
         join pg_class c on c.oid=a.attrelid,
         lateral aclexplode(case when cardinality(a.attacl)>0 then a.attacl else null end) acl

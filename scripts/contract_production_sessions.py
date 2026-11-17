@@ -512,6 +512,7 @@ def launch_existing_session(
     *,
     container_id,
     maintenance,
+    maintenance_role="postgres",
     runtime_dsn=None,
     runtime_sslmode=None,
     runtime_options="",
@@ -528,10 +529,22 @@ def launch_existing_session(
     if not re.fullmatch("[0-9a-f]{64}", container_id):
         raise ValueError("Exact existing database container ID required")
     args = ["docker", "exec", "-i", "-u", "postgres", "-e", "PGCONNECT_TIMEOUT=5", container_id]
+    if maintenance_role not in {"postgres", "supabase_admin"} or (
+        not maintenance and maintenance_role != "postgres"
+    ):
+        raise ValueError("Unsupported explicit maintenance role")
     if maintenance:
         if runtime_dsn is not None or endpoint != dict(host=None, port=None, dbname="postgres"):
             raise ValueError("Original maintenance socket identity required")
-        args += ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres"]
+        if maintenance_role == "supabase_admin":
+            # Original phase9 owner channel, not SET ROLE or runtime escalation.
+            # Use existing container authentication; never fetch credentials or retry
+            # a different identity. Explicit socket prevents inherited PGHOST routing.
+            args = ["docker", "exec", "-i", "-e", "PGCONNECT_TIMEOUT=5", container_id,
+                    "psql", "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1",
+                    "-h", "/var/run/postgresql", "-U", "supabase_admin", "-d", "postgres"]
+        else:
+            args += ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres"]
     else:
         if runtime_endpoint(runtime_dsn) != endpoint:
             raise ValueError("Original runtime endpoint differs from reviewed identity")
@@ -701,6 +714,7 @@ def open_contract_sessions(owner, release_io):
             connection = launch_existing_session(
                 container_id=target["container_id"],
                 maintenance=maintenance,
+                maintenance_role=admission.maintenance_role() if maintenance else "postgres",
                 runtime_dsn=None if maintenance else values[0],
                 runtime_sslmode=None if maintenance else sslmode,
                 runtime_options="" if maintenance else options,
@@ -796,6 +810,7 @@ def open_reconciliation_session(database):
     reader = launch_existing_session(
         container_id=target["container_id"],
         maintenance=True,
+        maintenance_role=admission.maintenance_role(),
         endpoint=admission.session_endpoint(maintenance=True),
         guard=lambda: admission.guard(release_io, owner),
         deadline=time.monotonic() + (release_io.deadline - release_io.clock()).total_seconds() - 1,

@@ -12,6 +12,7 @@ from contract_schema_metadata import metadata_sql, validate_metadata_shape
 from phase9_shadow_gate import discover_migrations
 
 from business_api import source_contract_schema as schema
+from business_api.contract_maintenance_acl import maintenance_default_grantee
 
 LEDGER = ('select migration_version,filename,sha256 from public.phase9_shadow_migrations '
           'order by migration_version')
@@ -47,6 +48,7 @@ def safe_creator_defaults(metadata, reclaimed_roles=()):
     roles = {row['name']: row for row in metadata['roles']}
     creator = str(roles[metadata['session']['current_user']]['oid'])
     runtime = str(roles['costflow_business']['oid'])
+    maintenance_grantee = maintenance_default_grantee(metadata)
     # Revised, checksum-pinned 092 explicitly removes these inherited grants on
     # the new journal before commit. They are not permitted in its final ACL.
     reclaimed = set()
@@ -69,7 +71,7 @@ def safe_creator_defaults(metadata, reclaimed_roles=()):
         if str(default['creator']) != creator or not isinstance(entries, list):
             raise ValueError('Creator default ACL facts are incomplete')
         for acl in entries:
-            if str(acl['grantee']) not in {creator, *reclaimed} and not (
+            if str(acl['grantee']) not in {creator, *reclaimed} and str(acl['grantee']) != maintenance_grantee and not (
                 str(acl['grantee']) == runtime and acl['privilege'] in {'SELECT', 'INSERT', 'UPDATE'}
                 and acl['grantable'] is False
             ):

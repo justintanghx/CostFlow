@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import image_only_controller as controller  # noqa: E402
 from contract_production_admission import (  # noqa: E402
     MODULES,
+    SHARED_MODULES,
     ContractProductionAdmission,
     digest,
     plan_binding,
@@ -50,7 +51,8 @@ def inputs():
             for r in schema.migration_contracts(ROOT)
         ],
         operational_modules={
-            n: hashlib.sha256((ROOT / "scripts" / n).read_bytes()).hexdigest() for n in MODULES
+            **{n: hashlib.sha256((ROOT / "scripts" / n).read_bytes()).hexdigest() for n in MODULES},
+            **{n: hashlib.sha256((ROOT / n).read_bytes()).hexdigest() for n in SHARED_MODULES},
         },
         schema_guard_sha256=hashlib.sha256(
             (ROOT / "business_api/source_contract_schema.py").read_bytes()
@@ -508,3 +510,15 @@ def test_deadline_expiry_before_commit_rolls_back_fixed_pair():
     assert len(maintenance.ledger) == 75
     assert maintenance.info.transaction_status == 0
     assert executor.attempted is True
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_shared_maintenance_source_missing_or_drift_rejected(changed):
+    plan, proof = inputs()
+    key = "business_api/contract_maintenance_acl.py"
+    if changed:
+        proof["operational_modules"][key] = "0" * 64
+    else:
+        del proof["operational_modules"][key]
+    with pytest.raises(ValueError, match="Shared maintenance contract source drift"):
+        ContractProductionAdmission(plan, proof, root=ROOT)

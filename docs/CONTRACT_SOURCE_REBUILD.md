@@ -247,3 +247,25 @@ Independent supplemental documents are not represented as byte-identical provide
 attachments unless that equality was separately verified. Successful isolated
 preparation or rollback tests do not establish real-account confirmation, worker
 publication, production acceptance, or final dynamic-cost changes.
+
+
+## Existing Supabase maintenance responsibilities
+
+The contract controller supports the original fixed local-socket maintenance
+owner, `supabase_admin`, as well as its retained `postgres` path. The reviewed
+connection channel must explicitly select one; actual session/current identities,
+target container, database and system identifier remain bound. The Supabase owner
+path preserves the original default container OS identity and never uses SET ROLE,
+reads credentials, changes authentication, or falls back to TCP. Application
+`costflow_business` remains a separate restricted runtime session.
+
+Readiness and migration-default checks share the live maintenance ACL contract.
+For the existing Supabase role design, an owner-created journal may retain
+postgres's complete seven table privileges without grant option. Both named roles
+must match the existing role attributes read from current catalogs. This does not
+make the journal an anti-DBA boundary or remove existing maintenance DELETE and
+TRUNCATE powers. Ordinary grantees, PUBLIC and added column ACLs are not permitted.
+RLS, runtime's three privileges, policy, trigger and original 091/092 SQL remain
+unchanged. No database grant or default privilege change is required. The shared
+module is part of the original source-bound operational qualification, not an
+independent authorization flag.
