@@ -108,3 +108,18 @@ def test_raw_summary_visibility_does_not_change_standard_project_visibility():
     assert _effective_show_in_cost_summary({"project_raw_json": {"original_name_group": True}}) == YES_VALUE
     assert _effective_show_in_cost_summary({"project_raw_json": {"original_name_group": True},
                                             "show_in_cost_summary": "no"}) == NO_VALUE
+
+
+def test_project_directory_json_literal_preserves_native_storage_type():
+    from business_api.postgres_read_models import _json_dict
+    from business_api.project_grouping import project_directory_sql
+
+    sql = _normalized(project_directory_sql())
+    assert "'{\"original_name_group\":true}' as raw_json" in sql
+    assert "raw_json,revision,is_deleted" in sql
+    assert "::jsonb as raw_json" not in sql
+    assert "raw_json::" not in sql
+    for raw in (None, "", "not json", "null", "[]"):
+        assert _json_dict(raw) == {}
+    for raw in ({"original_name_group": True}, '{"original_name_group":true}'):
+        assert _json_dict(raw) == {"original_name_group": True}

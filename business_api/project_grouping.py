@@ -30,7 +30,7 @@ def project_directory_sql() -> str:
       union all
       select groups.org_id,groups.project_id,'' as project_number,
         substring(groups.project_id from 5) as project_name,
-        '{{"original_name_group":true}}'::jsonb as raw_json,0 as revision,0 as is_deleted
+        '{{"original_name_group":true}}' as raw_json,0 as revision,0 as is_deleted
       from (
         select leaf.org_id,{project_group_sql()} as project_id
           from business_flow_projection_leaf_rows leaf
