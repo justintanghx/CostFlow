@@ -1026,6 +1026,10 @@ WIDGETS: dict[str, dict[str, str]] = {
         "zh": "设为当前失败：该版本可能已被删除。",
         "en": "Failed to set as current: this version may have been deleted.",
     },
+    "dlg.budget_history.set_current_pending": {
+        "zh": "请求已接收，等待服务器确认。当前版本尚未确认切换。",
+        "en": "Request accepted; awaiting server confirmation. The current version has not yet been confirmed changed.",
+    },
     "dlg.budget_history.set_current_done": {
         "zh": "已切换为当前预算版本。",
         "en": "Current budget version updated.",

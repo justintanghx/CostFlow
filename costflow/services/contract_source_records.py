@@ -7,7 +7,7 @@ provider record. It does not perform writes or authorize a ledger replacement.
 import hashlib
 import json
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from uuid import NAMESPACE_URL, uuid5
 
 from costflow.services.contract_source_allocation import (
@@ -131,13 +131,34 @@ def source_contract_packet(mapped, duplicate, dictionary):
     }
 
 
-def mapped_contract_packets(mapped_rows, dictionary):
+def mapped_contract_packets(mapped_rows, dictionary, *, reviewed_lots=None):
     """Classify once across the complete capture; never drop pending records."""
     decisions = {item.source_identity: item for item in classify_source_duplicates(mapped_rows)}
-    return tuple(
-        source_contract_packet(row, decisions[tuple(row["source_identity"])], dictionary)
-        for row in mapped_rows
-    )
+    original = tuple(source_contract_packet(row, decisions[tuple(row["source_identity"])], dictionary)
+                     for row in mapped_rows)
+    if reviewed_lots is None:
+        return original
+    from .reviewed_contract_lots import ReviewedLotRegistry
+    from .reviewed_contract_lots import digest as evidence_digest
+    if type(reviewed_lots) is not ReviewedLotRegistry:
+        raise ValueError("reviewed_lot_registry_type")
+    evidence = reviewed_lots.partition(mapped_rows, original)
+    # Only complete independently reviewed business groups are split. Remaining
+    # rows retain the original complete-capture duplicate decisions unchanged.
+    for row in mapped_rows:
+        key = tuple(row["source_identity"])
+        if key in evidence:
+            decisions[key] = replace(classify_source_duplicates([row])[0],
+                                     reason="reviewed_distinct_obligation")
+    result = []
+    for row in mapped_rows:
+        key = tuple(row["source_identity"])
+        packet = source_contract_packet(row, decisions[key], dictionary)
+        if key in evidence:
+            packet["reviewed_obligation"] = deepcopy(evidence[key])
+            packet["reviewed_obligation_sha256"] = evidence_digest(evidence[key])
+        result.append(packet)
+    return tuple(result)
 
 
 def source_contract_packet_from_raw(raw):
@@ -169,6 +190,8 @@ def assess_source_contract_packet(packet, *, contract_id, dictionary):
     """Revalidate stored source evidence against the current code dictionary."""
     if not isinstance(packet, dict) or packet.get("schema") != SOURCE_CONTRACT_SCHEMA:
         raise ValueError("contract_source_packet_schema_invalid")
+    from .reviewed_contract_lots import validate_persisted_obligation
+    validate_persisted_obligation(packet)
     identity = packet.get("source_identity")
     if source_contract_id(identity) != contract_id:
         raise ValueError("contract_source_packet_id_mismatch")

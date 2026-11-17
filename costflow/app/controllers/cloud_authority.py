@@ -1873,6 +1873,7 @@ class CloudAuthorityMixin:
             from PyQt6.QtCore import Qt
             columns = {column.key: index for index, column in enumerate(model.columns())}
             permitted = {}
+            rows = None
             for row_id, meta in (self.__dict__.get("_v2_cloud_row_metadata") or {}).items():
                 position = model.row_for_id(row_id)
                 if position is None:
@@ -1880,8 +1881,10 @@ class CloudAuthorityMixin:
                 fields = [field for field in meta.get("editable_fields", (meta.get("field_mutations") or {}).keys())
                           if field in columns and model.flags(model.index(position, columns[field]))
                           & Qt.ItemFlag.ItemIsEditable]
+                if "remark" in fields and rows is None:
+                    rows = model.rows()
                 permitted[row_id] = {**meta, "editable_fields": fields,
-                    "manual_remark_contract": (self._v2_leaf_edit_contract(model.rows()[position], "remark")
+                    "manual_remark_contract": (self._v2_leaf_edit_contract(rows[position], "remark")
                         if "remark" in fields else None)}
             recovered = recover_waiting_drafts(records, scope, permitted, excluded)
             from costflow.services.queued_edits import MAX_WAITING_EDITS
@@ -7217,8 +7220,7 @@ class CloudAuthorityMixin:
             "kwargs": kwargs,
             "proposed_value": merged_payload,
         }
-        self._v2_dispatch_authoritative_mutation(factory(**kwargs))
-        return True
+        return self._v2_dispatch_authoritative_mutation(factory(**kwargs))
 
     def _v2_submit_cloud_field_descriptor(
         self,

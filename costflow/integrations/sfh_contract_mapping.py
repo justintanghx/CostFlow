@@ -4,6 +4,7 @@ No writes or implicit coverage inference. Callers must supply shared resolvers,
 a code dictionary before candidates can become cost facts.
 """
 
+import re
 from copy import deepcopy
 from datetime import UTC, datetime
 
@@ -12,7 +13,14 @@ from costflow.integrations.lark_business_mapping import (
     bind_fields,
     lark_text_value,
 )
-from costflow.project_map import expanded_address_cores, project_label_positions
+from costflow.project_map import (
+    _ADDRESS_DOOR_RE,
+    _STREET_SUFFIX_MAP,
+    _name_key,
+    expanded_address_cores,
+    normalize_address_core,
+    project_label_positions,
+)
 from costflow.services.cost_code_utils import (
     exact_cost_code_entry,
     source_cost_code_items,
@@ -148,10 +156,10 @@ class SFHContractMapper:
             resolved_projects = {}
             unresolved = []
             for token in source_tokens:
-                variants = expanded_address_cores(token)
-                probes = variants if len(variants) > 1 else [token]
-                for probe in probes:
-                    result = self.project_resolver.resolve_token(probe)
+                for probe, result in source_project_resolutions(token, self.project_resolver):
+                    if result is None:
+                        unresolved.append(probe)
+                        continue
                     if (
                         (result.state not in {"confirmed", "suggested"}
                          and not (result.project_id.startswith("raw:") and result.state != "ignored"))
@@ -280,3 +288,44 @@ class SFHContractMapper:
             and not blocking
         )
         return out
+
+
+def source_project_resolutions(token, resolver):
+    """Group match aliases for one complete source address, not extra projects."""
+    variants = expanded_address_cores(token)
+    if len(variants) <= 1:
+        # This was already one original probe: preserve its exact raw identity.
+        return [(token, resolver.resolve_token(token))]
+    if not _single_source_address(token):
+        probes = variants if len(variants) > 1 else [token]
+        return [(probe, resolver.resolve_token(probe)) for probe in probes]
+    core = normalize_address_core(token)
+    probes = list(dict.fromkeys([core, token, *variants]))
+    results = [(probe, resolver.resolve_token(probe)) for probe in probes]
+    # An explicit ignored probe cannot be overcome by another spelling.
+    if any(result.state == 'ignored' for _, result in results):
+        return [(token, None)]
+    masters = {}
+    for _, result in results:
+        if (result.project_id and not result.project_id.startswith('raw:')
+                and result.state in {'confirmed', 'suggested'}):
+            masters.setdefault(result.project_id, result)
+    if len(masters) > 1:
+        return [(token, None)]
+    if masters:
+        return [(token, next(iter(masters.values())))]
+    # Preserve the old complete-core fallback identity, not an arbitrary alias
+    # or a differently cased display token.
+    return [(core, results[0][1])]
+
+
+def _single_source_address(token):
+    text = _name_key(token)
+    if not _ADDRESS_DOOR_RE.fullmatch(text):
+        return False
+    # The shared matching regex deliberately accepts arbitrary street words;
+    # it is not proof that omitted-door conjunctions describe one address.
+    if re.search(r"\b(?:and|or)\b|[&/;,|]", text):
+        return False
+    suffixes = sum(word.rstrip('.') in _STREET_SUFFIX_MAP for word in text.split())
+    return suffixes == 1

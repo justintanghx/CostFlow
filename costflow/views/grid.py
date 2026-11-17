@@ -636,6 +636,14 @@ class GridModel(QAbstractTableModel):
     ALIGN_ROLE = Qt.ItemDataRole.TextAlignmentRole
     TOOL_ROLE = Qt.ItemDataRole.ToolTipRole
     SEMANTIC_EDIT_ROLE = int(Qt.ItemDataRole.UserRole) + 1
+    # Exact notification for edit eligibility only, never display content.
+    EDIT_ELIGIBILITY_ROLE = int(Qt.ItemDataRole.UserRole) + 2
+    # QAbstractTableModel's fixed valid-item flags, including its leaf marker.
+    # These are immutable enum combinations, not cached edit permissions.
+    _BASE_ITEM_FLAGS = (Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled
+                        | Qt.ItemFlag.ItemNeverHasChildren)
+    _EDITABLE_ITEM_FLAGS = _BASE_ITEM_FLAGS | Qt.ItemFlag.ItemIsEditable
+    _CHECKABLE_ITEM_FLAGS = _BASE_ITEM_FLAGS | Qt.ItemFlag.ItemIsUserCheckable
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -695,7 +703,7 @@ class GridModel(QAbstractTableModel):
             return
         self._business_read_only = enabled
         if self._rows and self._cols:
-            self.dataChanged.emit(self.index(0, 0), self.index(len(self._rows) - 1, len(self._cols) - 1), [])
+            self.dataChanged.emit(self.index(0, 0), self.index(len(self._rows) - 1, len(self._cols) - 1), [self.EDIT_ELIGIBILITY_ROLE])
 
     def set_pending_editable_cells(self, cells, *, leaf_busy=False, retry_cells=(), blocked_cells=()) -> None:
         """Apply the controller's exact ACK-bound exceptions to the busy fence."""
@@ -711,7 +719,7 @@ class GridModel(QAbstractTableModel):
         self._pending_retry_cells = retry_cells
         self._pending_blocked_cells = blocked_cells
         if self._rows and self._cols:
-            self.dataChanged.emit(self.index(0, 0), self.index(len(self._rows) - 1, len(self._cols) - 1), [])
+            self.dataChanged.emit(self.index(0, 0), self.index(len(self._rows) - 1, len(self._cols) - 1), [self.EDIT_ELIGIBILITY_ROLE])
 
     def _cell_editable(self, col: GridColumn, row: GridRow) -> bool:
         if (row.row_id, col.key) in getattr(self, "_pending_blocked_cells", ()):
@@ -1133,16 +1141,13 @@ class GridModel(QAbstractTableModel):
     def flags(self, index: QModelIndex):
         if not index.isValid():
             return Qt.ItemFlag.NoItemFlags
-        base = super().flags(index)
         col = self._cols[index.column()]
         row = self._rows[index.row()]
         if col.key == DOWNLOAD_CHECK_KEY:
-            if row.row_id in self.download_selection.visible:
-                base |= Qt.ItemFlag.ItemIsUserCheckable
-            return base
-        if self._cell_editable(col, row):
-            base |= Qt.ItemFlag.ItemIsEditable
-        return base
+            return (self._CHECKABLE_ITEM_FLAGS if row.row_id in self.download_selection.visible
+                    else self._BASE_ITEM_FLAGS)
+        return (self._EDITABLE_ITEM_FLAGS if self._cell_editable(col, row)
+                else self._BASE_ITEM_FLAGS)
 
     def headerData(self, section: int, orientation, role: int = Qt.ItemDataRole.DisplayRole):
         if orientation == Qt.Orientation.Horizontal:

@@ -206,7 +206,7 @@ async def verify_current_capture(parsed):
     return rows
 
 
-def prepare_packets(rows, schema, *, projects, vendors, codes):
+def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=None):
     """One mapper for interactive imports and an authorized future source worker."""
     from costflow.project_map import ProjectResolution, ProjectResolver, is_project_placeholder
     from costflow.services.supplier_identity import supplier_resolver
@@ -216,6 +216,11 @@ def prepare_packets(rows, schema, *, projects, vendors, codes):
         _project_recognition_authority_from_rows,
     )
 
+    if reviewed_lots is not None:
+        from costflow.services.reviewed_contract_lots import ReviewedLotRegistry
+        if type(reviewed_lots) is not ReviewedLotRegistry:
+            raise ValueError("reviewed_lot_registry_type")
+        reviewed_lots.bind_source(rows, schema)
     index, identities = _project_recognition_authority_from_rows(projects)
     resolver = ProjectResolver(index)
 
@@ -247,7 +252,7 @@ def prepare_packets(rows, schema, *, projects, vendors, codes):
         code_index=dictionary,
     )
     return mapped_contract_packets(
-        [mapper.map_record(row) for row in rows], frozenset(dictionary.by_code)
+        [mapper.map_record(row) for row in rows], frozenset(dictionary.by_code), reviewed_lots=reviewed_lots
     )
 
 
@@ -260,6 +265,8 @@ class PreparedSourceContracts:
     master_hash: str
     packets_hash: str
     packets: list
+    reviewed_lots: object = None
+    reviewed_lots_digest: str | None = None
 
 
 async def _mapping_masters(cur):
@@ -275,15 +282,18 @@ async def _mapping_masters(cur):
 
 async def prepare_source_contract_import(repository, parsed):
     """Calculate without holding the shared business writer fence or a DB lease."""
+    from costflow.services.reviewed_contract_lots import require_preview_binding
+    registry = require_preview_binding(repository, parsed)
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute("set transaction isolation level repeatable read read only")
             masters = await _mapping_masters(cur)
     source_hash, schema_digest = digest(parsed.rows), digest(parsed.source_metadata["schema"])
     packets = await asyncio.to_thread(
-        prepare_packets, parsed.rows, parsed.source_metadata["schema"], **masters
+        prepare_packets, parsed.rows, parsed.source_metadata["schema"], **masters, reviewed_lots=registry
     )
-    return PreparedSourceContracts(source_hash, schema_digest, digest(masters), digest(packets), packets)
+    return PreparedSourceContracts(source_hash, schema_digest, digest(masters), digest(packets), packets,
+                                   registry, registry.registry_sha256 if registry else None)
 
 
 async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepared=None):
@@ -315,6 +325,8 @@ async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepare
     await lock_global_scope(cur, org_id=user.org_id)
     masters = await _mapping_masters(cur)
     if prepared is None:
+        if parsed.source_metadata.get("reviewed_lot_registry_sha256") is not None:
+            raise ValueError("reviewed_lot_preparation_required")
         # Internal transaction-level callers retain a safe bounded-fixture path.
         # The user-facing import always prepares before taking this fence.
         packets = prepare_packets(parsed.rows, parsed.source_metadata["schema"], **masters)
@@ -325,6 +337,23 @@ async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepare
                 or prepared.schema_digest != digest(parsed.source_metadata["schema"])
                 or prepared.packets_hash != digest(prepared.packets)):
             raise ValueError("source_contract_preparation_changed_retry_required")
+        registry = prepared.reviewed_lots
+        bound = parsed.source_metadata.get("reviewed_lot_registry_sha256")
+        if registry is None:
+            if bound is not None or prepared.reviewed_lots_digest is not None:
+                raise ValueError("reviewed_lot_preparation_changed")
+        else:
+            from costflow.services.reviewed_contract_lots import ReviewedLotRegistry
+            if (type(registry) is not ReviewedLotRegistry
+                    or registry.bind_source(parsed.rows, parsed.source_metadata["schema"]) != bound
+                    or bound != prepared.reviewed_lots_digest):
+                raise ValueError("reviewed_lot_preparation_changed")
+            # Recompute all original mapper/dedup evidence under current masters
+            # before any source write. Process-local mutated packets are rejected.
+            expected_packets = prepare_packets(parsed.rows, parsed.source_metadata["schema"],
+                                               **masters, reviewed_lots=registry)
+            if digest(expected_packets) != prepared.packets_hash:
+                raise ValueError("reviewed_lot_packets_changed")
         packets = prepared.packets
     dictionary = frozenset(r["code"] for r in masters["codes"])
     replacement = await begin_replacement(cur, parsed, user=user)

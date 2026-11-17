@@ -1197,6 +1197,7 @@ def create_app(
     import_lifecycle_store: PostgresImportLifecycleStore | None = None,
     secure_import_apply: Callable[[Any, Any, str], Awaitable[dict[str, Any]]] | None = None,
     lark_login: LarkLoginService | None = None,
+    reviewed_contract_lots: object | None = None,
 ) -> FastAPI:
     from .deferred_project_publication import deferred_publication_enabled
 
@@ -1244,6 +1245,16 @@ def create_app(
         settings,
         connection_pool=app.state.async_postgres_pool,
     )
+    # Owner-reviewed deployment injection only. No HTTP field/environment
+    # boolean constructs this object or selects its pinned evidence files.
+    from costflow.services.reviewed_contract_lots import ReviewedLotRegistry
+    if getattr(app.state.repository, "_reviewed_contract_lots", None) is not None:
+        raise ValueError("reviewed_lot_repository_already_configured")
+    if reviewed_contract_lots is not None:
+        if type(reviewed_contract_lots) is not ReviewedLotRegistry:
+            raise ValueError("reviewed_lot_bootstrap_type_invalid")
+        reviewed_contract_lots.read()  # Fail before serving any request.
+        app.state.repository._reviewed_contract_lots = reviewed_contract_lots
     from .source_refresh import FEATURE as REFRESH_FEATURE
     from .source_refresh import PostgresSourceRefresh, RefreshRejected
 

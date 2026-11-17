@@ -219,11 +219,13 @@ class SecureImportService:
             from .api_project_directory_publication import parse_project_directory_json
             with open(staged,"rb") as source:
                 return parse_project_directory_json(source.read(),source_binding=request.source_binding)
-        return parse_import_path(
+        parsed = parse_import_path(
             import_type=request.import_type, filename=request.filename, upload_path=staged,
             form_key=request.form_key, snapshot_mode=request.snapshot_mode,
             identity_version=request.identity_version, import_mode=request.import_mode,
             **({"column_mapping":request.column_mapping} if request.column_mapping is not None else {}))
+        from costflow.services.reviewed_contract_lots import bind_preview
+        return bind_preview(self._repository, parsed)
 
     async def preview_async_stream(self, *, user: UserContext, request: ImportRequest, stream: AsyncIterable[bytes], apply: Callable[..., Awaitable[dict[str, Any]]]) -> dict[str, Any]:
         await self.authorize(user=user, request=request)

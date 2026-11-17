@@ -43,6 +43,8 @@ from .grid import FilterDropdownEditor
 from .grid_columns import column_title
 
 LOCAL_ORG = "local"
+# Accepted asynchronously; not evidence that the current version changed.
+_BUDGET_ACTION_PENDING = object()
 
 
 def _fmt_ts(value) -> str:
@@ -520,8 +522,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
                 _ui_t('budget.cloud_action_unavailable.message'),
             )
             return False
-        self._authoritative_submit(descriptor, operation, dict(payload or {}))
-        return True
+        return self._authoritative_submit(descriptor, operation, dict(payload or {})) is True
 
     def _go_summary(self) -> None:
         # bug D1(owner 2026-06-23): 汇总表在单项目范围被隐藏 →「汇总」按钮不得跳到隐藏页(否则
@@ -644,7 +645,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
                     str(version_id),
                     "set_current",
                 ):
-                    return versions
+                    return _BUDGET_ACTION_PENDING
                 return None
 
             BudgetVersionHistoryDialog(
@@ -960,7 +961,7 @@ class _AuthoritativeBudgetMutationAdapter:
     ) -> None:
         if str(project_id) != str(self._descriptor["payload"]["project_id"]):
             raise ValueError("cloud budget project identity changed during edit")
-        self._submit_action(
+        accepted = self._submit_action(
             self._descriptor,
             "update_current",
             {
@@ -972,6 +973,8 @@ class _AuthoritativeBudgetMutationAdapter:
                 "budget_amount": budget_amount,
             },
         )
+        if accepted is not True:
+            raise RuntimeError("Budget edit was not reliably accepted; the current input remains unsaved.")
 
 
 class _SummaryFilterProxy(QSortFilterProxyModel):
@@ -1678,7 +1681,14 @@ class BudgetVersionHistoryDialog(QDialog):
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, _ui_t("dlg.budget_history.set_current_title"), _ui_error_message('ui.view.budget_workbook.set_current.message', e, context='budget_workbook._set_current'))
             return
-        if new_versions is None:
+        if new_versions is _BUDGET_ACTION_PENDING:
+            QMessageBox.information(
+                self,
+                t("dlg.budget_history.set_current_title"),
+                t("dlg.budget_history.set_current_pending"),
+            )
+            return
+        if new_versions is None or new_versions is False:
             QMessageBox.warning(
                 self,
                 t("dlg.budget_history.set_current_title"),

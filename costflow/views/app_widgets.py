@@ -711,8 +711,11 @@ class SearchDialog(QDialog):
     def _start_local_search(self, grid, rows, cols, query):
         """Yield between bounded display scans; pending results are not actionable."""
         model = grid.grid_model()
-        signals = (model.modelReset, model.dataChanged, model.rowsInserted,
-                   model.rowsRemoved, model.layoutChanged)
+        signals = ((model.modelReset, self._cancel_local_search),
+                   (model.dataChanged, self._on_local_search_data_changed),
+                   (model.rowsInserted, self._cancel_local_search),
+                   (model.rowsRemoved, self._cancel_local_search),
+                   (model.layoutChanged, self._cancel_local_search))
         controls = (self.lst_results, self.btn_prev, self.btn_next,
                     self.btn_replace, self.btn_replace_all)
         self._local_search = {
@@ -723,8 +726,8 @@ class SearchDialog(QDialog):
             "controls": [(control, control.isEnabled()) for control in controls],
         }
         self._matches_context = None
-        for signal in signals:
-            signal.connect(self._cancel_local_search)
+        for signal, slot in signals:
+            signal.connect(slot)
         for control in controls:
             control.setEnabled(False)
         self.status_label.setText(_ui_t("ui.view.app_widgets.search_all.item_3"))
@@ -734,14 +737,25 @@ class SearchDialog(QDialog):
         state, self._local_search = self._local_search, None
         self._local_search_timer.stop()
         if state is not None:
-            for signal in state["signals"]:
+            for signal, slot in state["signals"]:
                 try:
-                    signal.disconnect(self._cancel_local_search)
+                    signal.disconnect(slot)
                 except (RuntimeError, TypeError):
                     pass  # The source model may have been destroyed by navigation.
             for control, enabled in state["controls"]:
                 control.setEnabled(enabled)
         return state
+
+    def _on_local_search_data_changed(self, _top_left, _bottom_right, roles=()):
+        # Only the real GridModel's explicit permission-only notification is
+        # exempt. Empty, unknown and mixed roles still invalidate the scan.
+        from costflow.views.grid import GridModel
+        state = self._local_search
+        if (state is not None
+                and isinstance(state["grid"].grid_model(), GridModel)
+                and list(roles) == [GridModel.EDIT_ELIGIBILITY_ROLE]):
+            return
+        self._cancel_local_search()
 
     def _cancel_local_search(self, *_):
         if self._release_local_search() is not None:
