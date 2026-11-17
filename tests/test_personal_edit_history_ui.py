@@ -117,6 +117,11 @@ def _window(qtbot, tmp_path, server):
     from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
 
     window._v2_notify_mutation_dialog = lambda *args: CloudAuthorityMixin._v2_notify_mutation_dialog(window, *args)
+    # Dispatch and durable draft saving now share the real failed-leaf fence.
+    # Keep the existing authenticated history/store instead of bypassing it.
+    for name in ("_v2_isolated_failed_leaf_contexts", "_v2_isolated_failed_leaf_cells",
+                 "_v2_isolated_failed_leaf_allows"):
+        setattr(window, name, MethodType(getattr(CloudAuthorityMixin, name), window))
     window._v2_save_edit_draft = MethodType(CloudAuthorityMixin._v2_save_edit_draft, window)
     window._v2_update_cloud_grid_editability = MethodType(CloudAuthorityMixin._v2_update_cloud_grid_editability, window)
     controller = PersonalEditHistory(window)

@@ -11,7 +11,7 @@ from scripts.contract_schema_metadata import readonly_packet
 
 TRANSPORT = ('ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15',
              'costflow-prod', 'sudo -n python3 -I -B -')
-PACKET_SHA256 = '6926ac7b629847e8d6c91bb5740f8927e034d00e5d634595764f6e7ba324b1bc'
+PACKET_SHA256 = '4090d499ff4c57e2a8ca280e3b5a5e0ec9044b246f1ee1cda4a18b29792fe93c'
 
 
 def remote_script() -> str:

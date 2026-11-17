@@ -7,13 +7,14 @@ from costflow.services.pending_edit import edit_commands
 
 def waiting_draft_supported(command, context):
     """Version-one intents with matching acceptance and restart contracts."""
-    if isinstance(command, (tuple, list)) or command.payload.get("restore_auto"):
+    payload = getattr(command, "payload", None)
+    if isinstance(command, (tuple, list)) or not isinstance(payload, dict) or payload.get("restore_auto"):
         return False
     if "new_value" not in command.payload or isinstance(
         command.payload["new_value"], (dict, list, tuple)
     ):
         return False
-    if command.entity_type == "cost_code_override":
+    if getattr(command, "entity_type", None) == "cost_code_override":
         return bool(context.get("field_key"))
     # Only two ordinary text fields have been qualified. Identity/name, enums,
     # money, arbitrary profile keys and non-row revision authorities are not
@@ -29,12 +30,12 @@ def waiting_draft_supported(command, context):
         return False
     field = fields.get((scope[3], context.get("field_key")))
     return bool(
-        command.entity_type == "project_profile"
-        and command.operation == "upsert"
-        and command.entity_id
-        and command.revision_scope == "row"
+        getattr(command, "entity_type", None) == "project_profile"
+        and getattr(command, "operation", None) == "upsert"
+        and getattr(command, "entity_id", None)
+        and getattr(command, "revision_scope", None) == "row"
         and field
-        and command.field_key == field
+        and getattr(command, "field_key", None) == field
         and set(command.payload) == {"field_key", "new_value"}
         and command.payload["field_key"] == field
         and (

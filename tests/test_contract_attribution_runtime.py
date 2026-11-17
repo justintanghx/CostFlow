@@ -1,7 +1,7 @@
 """Contract attribution crosses the cloud snapshot and Qt editor boundary."""
 
 import asyncio
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import pytest
 from PyQt6.QtCore import Qt
@@ -439,6 +439,9 @@ def test_contract_choice_uses_project_allocation_line_and_qt_submit(qapp, select
         payload=runtime,
     )
     host = SimpleNamespace(_v2_hidden_keys=set(), _v2_is_admin_user=lambda: True)
+    # Use the actual failed-leaf target fence; commands_out does not dispatch.
+    for name in ("_v2_isolated_failed_leaf_contexts", "_v2_isolated_failed_leaf_cells"):
+        setattr(host, name, MethodType(getattr(CloudAuthorityMixin, name), host))
     rows, _, metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
         host, snapshot, ViewMode.COST_CODE
     )

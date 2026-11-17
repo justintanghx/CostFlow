@@ -1055,7 +1055,8 @@ class CloudAuthorityMixin:
     def _v2_isolated_failed_leaf_allows(self, command, context):
         if not self._v2_isolated_failed_leaf_contexts():
             return True
-        if isinstance(command, (tuple, list)) or command.entity_type != "split_row" or command.field_key != "remark":
+        if (isinstance(command, (tuple, list)) or getattr(command, "entity_type", None) != "split_row"
+                or getattr(command, "field_key", None) != "remark"):
             return False
         grid = getattr(self, "_v2_dyn_grid", None)
         model = grid.grid_model() if grid is not None else None
@@ -9423,7 +9424,7 @@ class CloudAuthorityMixin:
         from costflow.services.waiting_draft_recovery import waiting_draft_supported
         manual_binding = (capture_manual_remark_binding(command,
             (self.__dict__.get("_v2_cloud_mutation_context") or {}).get("leaf_edit_contract"))
-            if (not isinstance(command, (tuple, list)) and command.entity_type == "split_row"
+            if (not isinstance(command, (tuple, list)) and getattr(command, "entity_type", None) == "split_row"
                 and self._v2_snapshot_is_locally_complete(self.__dict__.get("_v2_cloud_snapshot"))) else None)
         defer_for_receipt = (blocked and not _project_owner_history_pending(self)
                              and reason.get("code") == "pending_request"

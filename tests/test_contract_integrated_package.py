@@ -33,7 +33,7 @@ proof={'bridge_root':str(bridge),'bridge_modules':{name:hashlib.sha256((bridge/n
 m=f._load_bridge(proof)
 assert q.verify_original_sources()==root
 q.prepare_fixed_readers(bridge,proof['bridge_modules'])
-assert m['export_packet'].source_hash(root)=='823fff76021b7f26520948257f85fe407be27068ebefc45992fb645b3515892d'
+assert m['export_packet'].source_hash(root)=='64a1651f97ff8d30f7c9e9f145a7d5f95d4f5fffea696973f0d7240cbb67ab34'
 assert all(Path(x.__file__).resolve().parent==bridge for x in m.values())
 try:f._require_registered_dependencies()
 except f.ProductionExportNotReady:pass

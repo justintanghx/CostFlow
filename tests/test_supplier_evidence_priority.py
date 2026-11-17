@@ -8,7 +8,7 @@ def row(i, n, s=False, a=()):
 
 
 class Tests(unittest.TestCase):
-    def test_unique_alias_beats_weak(self):
+    def test_auto_alias_does_not_override_standard_suggestion(self):
         r = m.supplier_resolver(
             [
                 row("A", "Acme Plumbing Services"),
@@ -16,16 +16,18 @@ class Tests(unittest.TestCase):
             ],
             prefer_standard=True,
         ).resolve("Acme Plumbing")
-        self.assertEqual((r.state, r.vendor_id, r.method), ("confirmed", "B", "alias"))
+        self.assertEqual((r.state, r.vendor_id), ("suggested", ""))
+        self.assertEqual(r.raw_name, "Acme Plumbing")
 
-    def test_normalized_beats_weak(self):
+    def test_supplemental_normalized_name_does_not_override_standard_suggestion(self):
         r = m.supplier_resolver(
             [row("A", "Acme Plumbing Services"), row("B", "Acme Plumbing LLC", True)],
             prefer_standard=True,
         ).resolve("Acme Plumbing, LLC")
-        self.assertEqual((r.state, r.vendor_id), ("confirmed", "B"))
+        self.assertEqual((r.state, r.vendor_id), ("suggested", ""))
+        self.assertEqual(r.raw_name, "Acme Plumbing, LLC")
 
-    def test_alias_conflict(self):
+    def test_supplemental_aliases_do_not_replace_standard_suggestion(self):
         r = m.supplier_resolver(
             [
                 row("A", "Acme Plumbing Services"),
@@ -34,7 +36,7 @@ class Tests(unittest.TestCase):
             ],
             prefer_standard=True,
         ).resolve("Acme Plumbing")
-        self.assertEqual((r.state, r.vendor_id), ("ambiguous", ""))
+        self.assertEqual((r.state, r.vendor_id), ("suggested", ""))
 
     def test_exact_vs_alias_conflict(self):
         r = m.supplier_resolver(

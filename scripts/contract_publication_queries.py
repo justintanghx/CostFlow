@@ -88,7 +88,7 @@ def restore_published_bytea(rows):
 
 # Original query-generating source tree. This is independent of the controller
 # tools manifest, which binds this module itself. No downloaded/plugin SQL.
-ORIGINAL_TREE_SHA256 = "4681fc83d234f5f4dcb156ae4fab17660e8598945c2ad512f3ebf18112a71bf0"
+ORIGINAL_TREE_SHA256 = "fa47a0beaf1c84f2efe35806132cef540cf862813f6077ed0ad3d0805afce6ec"
 # Exact audited read callsites, not all SELECTs in a module. The eager
 # _published_rows branch and unpublished diagnostic queries are not admitted.
 CALLS = {

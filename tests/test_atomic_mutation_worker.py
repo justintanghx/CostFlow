@@ -394,7 +394,8 @@ def test_claim_collision_draft_write_failure_keeps_local_failure_visible(qtbot, 
     grid.set_view_mode(ViewMode.FLOW)
     row = GridRow(row_id="visible", record_id=1, level=0, cells={"split_amount": "200.00"})
     grid.set_rows([row])
-    for name in ("_v2_take_active_mutation", "_v2_save_edit_draft", "_v2_restore_cloud_mutation_failure_hint"):
+    for name in ("_v2_take_active_mutation", "_v2_save_edit_draft", "_v2_restore_cloud_mutation_failure_hint",
+                 "_v2_isolated_failed_leaf_contexts"):
         setattr(window, name, MethodType(getattr(cloud_authority.CloudAuthorityMixin, name), window))
     monkeypatch.setattr(cloud_authority, "log_exception", lambda *args, **kwargs: None)
 

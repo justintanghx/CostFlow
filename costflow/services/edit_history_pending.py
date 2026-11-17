@@ -142,8 +142,12 @@ class PendingHistoryStore:
         if not self.path.is_file():
             return []
         with sqlite3.connect(self.path, timeout=0.01) as connection:
-            self._draft_schema(connection)
-            rows = connection.execute("select payload from edit_drafts where scope=? order by rowid", (self._key(identity),)).fetchall()
+            key = self._key(identity)
+            # Reading a legacy pending-only store must not create a draft table.
+            # Schema creation remains in the transactional write entry points.
+            if connection.execute("select 1 from sqlite_schema where type='table' and name='edit_drafts'").fetchone() is None:
+                return []
+            rows = connection.execute("select payload from edit_drafts where scope=? order by rowid", (key,)).fetchall()
         records = []
         for (payload,) in rows:
             envelope = json.loads(self.protector.unprotect(payload))
