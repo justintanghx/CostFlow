@@ -218,9 +218,21 @@ server-only settings, all present or all absent:
 Paths must be distinct absolute files. The normal `business_api.app:app` startup
 verifies their pinned bytes before serving. These deployment settings do not grant
 an account import permission. Request fields, uploaded manifests and approval
-booleans cannot install a registry. Install private evidence through an explicitly
-approved configuration release; the image-only release path does not authorize
-new environment values or mounts.
+booleans cannot install a registry. The settings require an explicitly approved
+configuration release; image-only release never authorizes environment or mount
+changes. Alternatively, an approved private image data layer may supply exactly
+`/app/deployment/reviewed_lots/manifest.json` and its two pinned local files. The
+manifest has schema `costflow.reviewed-lot-private-bundle.v1`, with only `registry`
+and `document` entries, each containing `basename` and `sha256`. Startup rejects
+path escapes, links, conflicting settings and changed bytes; absent manifest
+leaves the feature disabled. The manifest proves content consistency, not approval.
+
+Private contract data must not enter shared Git or third-party image registries
+without separate authorization. Keep it outside the source archive, bind its
+hashes and the final image/TAR independently to the owner-reviewed release, and
+use the existing approved direct artifact transfer. Source provenance describes
+code only. Runtime configuration and mounts remain unchanged; rollback uses the
+separately verified compatible recovery image.
 
 Preview persists the registry identity. Confirmation retains original user,
 fresh-source, schema and master checks, and revalidates the same reviewed registry

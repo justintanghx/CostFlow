@@ -11,6 +11,70 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 
+def _reviewed_lot_bundle_path():
+    """Fixed private image data layer; no request/environment path override."""
+    from pathlib import Path
+
+    return Path("/app/deployment/reviewed_lots/manifest.json")
+
+
+def _reviewed_lot_bundle_values():
+    """Content consistency only. Release-owner authorization is external."""
+    import json
+    import re
+
+    path = _reviewed_lot_bundle_path()
+    # Reject links (including dangling links/junctions), not silently absent.
+    for part in (path, *path.parents):
+        if part.is_symlink() or part.is_junction():
+            raise ValueError("reviewed_lot_bundle_path_invalid")
+    try:
+        size = path.stat().st_size
+    except FileNotFoundError:
+        return None
+    if not path.is_file() or not 0 < size <= 16384:
+        raise ValueError("reviewed_lot_bundle_manifest_invalid")
+
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("reviewed_lot_bundle_manifest_invalid")
+            result[key] = value
+        return result
+
+    with path.open("rb") as stream:
+        raw = stream.read(16385)
+    if len(raw) > 16384:
+        raise ValueError("reviewed_lot_bundle_manifest_invalid")
+    try:
+        data = json.loads(raw, object_pairs_hook=unique_keys)
+    except (ValueError, UnicodeError):
+        raise ValueError("reviewed_lot_bundle_manifest_invalid") from None
+    if (type(data) is not dict or set(data) != {"schema", "registry", "document"}
+            or data["schema"] != "costflow.reviewed-lot-private-bundle.v1"):
+        raise ValueError("reviewed_lot_bundle_manifest_invalid")
+    values = []
+    for key in ("registry", "document"):
+        entry = data[key]
+        if type(entry) is not dict or set(entry) != {"basename", "sha256"}:
+            raise ValueError("reviewed_lot_bundle_manifest_invalid")
+        name, pin = entry["basename"], entry["sha256"]
+        if (type(name) is not str or len(name) > 128
+                or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name) is None
+                or name in {".", "..", "manifest.json"}
+                or type(pin) is not str or re.fullmatch("[a-f0-9]{64}", pin) is None):
+            raise ValueError("reviewed_lot_bundle_manifest_invalid")
+        item = path.parent / name
+        if (item.is_symlink() or item.is_junction() or not item.is_file()
+                or item.resolve().parent != path.parent.resolve()):
+            raise ValueError("reviewed_lot_bundle_path_invalid")
+        values.extend((str(item.resolve()), pin))
+    if values[0] == values[2]:
+        raise ValueError("reviewed_lot_bundle_path_invalid")
+    return tuple(values)
+
+
 def _env(name: str, default: str = "") -> str:
     return (os.environ.get(name) or default).strip()
 
@@ -214,6 +278,11 @@ class Settings:
 
         values = (self.reviewed_lot_registry_path, self.reviewed_lot_registry_sha256,
                   self.reviewed_lot_document_path, self.reviewed_lot_document_sha256)
+        bundle = _reviewed_lot_bundle_values()
+        if bundle is not None:
+            if any(values):
+                raise ValueError("reviewed_lot_deployment_bundle_conflict")
+            values = bundle
         if not any(values):
             return None
         if not all(type(value) is str and value and value == value.strip() for value in values):
