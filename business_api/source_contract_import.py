@@ -252,7 +252,8 @@ def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=Non
         code_index=dictionary,
     )
     return mapped_contract_packets(
-        [mapper.map_record(row) for row in rows], frozenset(dictionary.by_code), reviewed_lots=reviewed_lots
+        [mapper.map_record(row) for row in rows], frozenset(dictionary.by_code), reviewed_lots=reviewed_lots,
+        current_source_hash=digest(rows) if reviewed_lots is not None else None
     )
 
 

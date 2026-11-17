@@ -104,7 +104,10 @@ class LotWiringTests(unittest.TestCase):
 
     def run_packets(self, rows=None, registry=None):
         return mapped_contract_packets(
-            rows or self.rows, self.dictionary, reviewed_lots=registry or self.registry
+            rows or self.rows,
+            self.dictionary,
+            reviewed_lots=registry or self.registry,
+            current_source_hash=digest([r["raw_record"] for r in (rows or self.rows)]),
         )
 
     def test_default_unchanged(self):
@@ -249,3 +252,64 @@ class PersistedEvidenceTests(unittest.TestCase):
     def test_default_packet_has_no_new_requirement(self):
         p = self.f.original[0]
         self.assertFalse(self.assess(p).eligible)
+
+
+class CurrentCaptureTests(unittest.TestCase):
+    def setUp(self):
+        self.f = LotWiringTests()
+        self.f.setUp()
+        self.addCleanup(self.f.doCleanups)
+
+    def test_unrelated_updated_row_allowed_current_digest_recorded(self):
+        other = copy.deepcopy(self.f.rows[0])
+        other["source_identity"][-1] = "unrelated"
+        other["raw_record"]["record_id"] = "unrelated"
+        other["project_id"] = "Q"
+        other["projects"][0]["project_id"] = "Q"
+        rows = self.f.rows + [other]
+        raw = [r["raw_record"] for r in rows]
+        self.assertEqual(self.f.registry.bind_source(raw, []), self.f.registry.registry_sha256)
+        before = self.f.run_packets(rows)
+        oldhash = before[0]["reviewed_obligation"]["source_hash"]
+        other["raw_record"]["fields"]["unrelated_update"] = "new"
+        raw = [r["raw_record"] for r in rows]
+        self.f.registry.bind_source(raw, [])
+        after = self.f.run_packets(rows)
+        proof = after[0]["reviewed_obligation"]
+        self.assertEqual(proof["source_hash"], digest(raw))
+        self.assertNotEqual(proof["source_hash"], oldhash)
+        self.assertEqual(proof["reviewed_source_hash"], self.f.payload["source_hash"])
+        self.assertEqual(after[-1], mapped_contract_packets(rows, self.f.dictionary)[-1])
+
+    def test_selected_record_raw_changed_or_missing_rejected(self):
+        raw = [copy.deepcopy(r["raw_record"]) for r in self.f.rows]
+        raw[0]["fields"]["proposal"] = "different"
+        with self.assertRaises(ValueError):
+            self.f.registry.bind_source(raw, [])
+        with self.assertRaises(ValueError):
+            self.f.registry.bind_source(raw[1:], [])
+
+    def test_duplicate_raw_record_rejected(self):
+        raw = [r["raw_record"] for r in self.f.rows]
+        with self.assertRaises(ValueError):
+            self.f.registry.bind_source(raw + [raw[0]], [])
+
+    def test_schema_drift_rejected(self):
+        with self.assertRaises(ValueError):
+            self.f.registry.bind_source([r["raw_record"] for r in self.f.rows], [{"new": "field"}])
+
+    def test_missing_current_source_hash_is_not_inferred_from_mapped(self):
+        with self.assertRaises(ValueError):
+            mapped_contract_packets(self.f.rows, self.f.dictionary, reviewed_lots=self.f.registry)
+
+    def test_stored_v1_remains_readable(self):
+        p = copy.deepcopy(self.f.run_packets()[0])
+        e = p["reviewed_obligation"]
+        e["schema"] = "costflow.reviewed-lot-binding.v1"
+        e.pop("reviewed_source_hash")
+        p["reviewed_obligation_sha256"] = digest(e)
+        self.assertTrue(
+            assess_source_contract_packet(
+                p, contract_id=p["source_contract"]["contract_id"], dictionary=self.f.dictionary
+            ).eligible
+        )

@@ -6800,11 +6800,11 @@ _Server-installed, content-pinned supplementary lot registry. No client authorit
 | class | `ReviewedLotRegistry` | 28 |  |
 | method | `ReviewedLotRegistry.read` | 34 |  |
 | method | `ReviewedLotRegistry.bind_source` | 56 |  |
-| method | `ReviewedLotRegistry.partition` | 61 |  |
-| function | `installed` | 147 |  |
-| function | `bind_preview` | 153 |  |
-| function | `require_preview_binding` | 166 |  |
-| function | `validate_persisted_obligation` | 175 | Validate stored binding, not re-authorize an arbitrary DB writer. |
+| method | `ReviewedLotRegistry.partition` | 86 |  |
+| function | `installed` | 178 |  |
+| function | `bind_preview` | 184 |  |
+| function | `require_preview_binding` | 197 |  |
+| function | `validate_persisted_obligation` | 206 | Validate stored binding, not re-authorize an arbitrary DB writer. |
 
 ### `costflow/services/right_click_actions.py`
 

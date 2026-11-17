@@ -1203,6 +1203,11 @@ def create_app(
 
     deferred_publication_enabled()  # Reject misspelled policy before accepting requests.
     settings = settings or Settings.from_env()
+    configured_reviewed_lots = settings.reviewed_lot_registry()
+    if configured_reviewed_lots is not None:
+        if reviewed_contract_lots is not None:
+            raise ValueError("reviewed_lot_deployment_keyword_conflict")
+        reviewed_contract_lots = configured_reviewed_lots
     _validate_production_settings(settings)
     graph = impact_graph or ImpactGraph()
     app = FastAPI(
@@ -1245,8 +1250,8 @@ def create_app(
         settings,
         connection_pool=app.state.async_postgres_pool,
     )
-    # Owner-reviewed deployment injection only. No HTTP field/environment
-    # boolean constructs this object or selects its pinned evidence files.
+    # Owner-reviewed deployment injection only. No HTTP field or approval
+    # boolean selects these independently pinned server evidence files.
     from costflow.services.reviewed_contract_lots import ReviewedLotRegistry
     if getattr(app.state.repository, "_reviewed_contract_lots", None) is not None:
         raise ValueError("reviewed_lot_repository_already_configured")

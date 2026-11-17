@@ -196,3 +196,42 @@ that raw label, the verified single-project display may fill the missing name on
 a widget copy from its exact `raw:` identity. Original facts, hashes, financial
 versions, manual fields and amounts are unchanged; existing labels, distinct
 punctuation and the normal coverage checks remain authoritative.
+
+## Owner-reviewed supplemental lot evidence
+
+An independently reviewed document may distinguish existing source obligations
+that collide under the ordinary project/vendor/scope/date duplicate key. This is
+optional, not a new evidence requirement for ordinary contracts. It never creates
+project masters, new source records, inferred detail amounts or equal allocations.
+Original detail codes and amounts must already be complete and reconcile to the
+source total. All members of an affected original duplicate group must be covered;
+an extra unreviewed member, reused lot or changed reviewed record is rejected.
+
+The release owner supplies the reviewed registry and document through these four
+server-only settings, all present or all absent:
+
+- `BUSINESS_API_REVIEWED_LOT_REGISTRY_PATH`
+- `BUSINESS_API_REVIEWED_LOT_REGISTRY_SHA256`
+- `BUSINESS_API_REVIEWED_LOT_DOCUMENT_PATH`
+- `BUSINESS_API_REVIEWED_LOT_DOCUMENT_SHA256`
+
+Paths must be distinct absolute files. The normal `business_api.app:app` startup
+verifies their pinned bytes before serving. These deployment settings do not grant
+an account import permission. Request fields, uploaded manifests and approval
+booleans cannot install a registry. Install private evidence through an explicitly
+approved configuration release; the image-only release path does not authorize
+new environment values or mounts.
+
+Preview persists the registry identity. Confirmation retains original user,
+fresh-source, schema and master checks, and revalidates the same reviewed registry
+before writes. The reviewed capture hash is audit provenance, not a permanent lock
+on unrelated contracts: current source hashes remain bound by the normal preview
+and confirmation protocol. Exact reviewed records and schema remain pinned.
+
+Persisted packets retain the original source, financial values and identifiers,
+plus a distinct-obligation marker and hashed evidence. Cost consumers validate
+their relationship before accepting these packets; ordinary packets are unchanged.
+Independent supplemental documents are not represented as byte-identical provider
+attachments unless that equality was separately verified. Successful isolated
+preparation or rollback tests do not establish real-account confirmation, worker
+publication, production acceptance, or final dynamic-cost changes.

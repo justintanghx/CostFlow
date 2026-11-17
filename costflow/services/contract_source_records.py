@@ -131,7 +131,7 @@ def source_contract_packet(mapped, duplicate, dictionary):
     }
 
 
-def mapped_contract_packets(mapped_rows, dictionary, *, reviewed_lots=None):
+def mapped_contract_packets(mapped_rows, dictionary, *, reviewed_lots=None, current_source_hash=None):
     """Classify once across the complete capture; never drop pending records."""
     decisions = {item.source_identity: item for item in classify_source_duplicates(mapped_rows)}
     original = tuple(source_contract_packet(row, decisions[tuple(row["source_identity"])], dictionary)
@@ -142,7 +142,7 @@ def mapped_contract_packets(mapped_rows, dictionary, *, reviewed_lots=None):
     from .reviewed_contract_lots import digest as evidence_digest
     if type(reviewed_lots) is not ReviewedLotRegistry:
         raise ValueError("reviewed_lot_registry_type")
-    evidence = reviewed_lots.partition(mapped_rows, original)
+    evidence = reviewed_lots.partition(mapped_rows, original, current_source_hash=current_source_hash)
     # Only complete independently reviewed business groups are split. Remaining
     # rows retain the original complete-capture duplicate decisions unchanged.
     for row in mapped_rows:

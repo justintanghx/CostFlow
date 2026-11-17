@@ -38,6 +38,10 @@ class Settings:
     gotrue_internal_url: str = ""
     source_identity_read_url: str = ""
     source_identity_read_token_file: str = ""
+    reviewed_lot_registry_path: str = ""
+    reviewed_lot_registry_sha256: str = ""
+    reviewed_lot_document_path: str = ""
+    reviewed_lot_document_sha256: str = ""
     business_db_dsn: str = ""
     business_read_db_path: str = ""
     internal_email_domain: str = "costflow.local"
@@ -88,6 +92,10 @@ class Settings:
             gotrue_internal_url=_env("BUSINESS_API_GOTRUE_INTERNAL_URL", cls.gotrue_internal_url),
             source_identity_read_url=_env("BUSINESS_API_SOURCE_IDENTITY_READ_URL", cls.source_identity_read_url),
             source_identity_read_token_file=_env("BUSINESS_API_SOURCE_IDENTITY_READ_TOKEN_FILE", cls.source_identity_read_token_file),
+            reviewed_lot_registry_path=_env("BUSINESS_API_REVIEWED_LOT_REGISTRY_PATH"),
+            reviewed_lot_registry_sha256=_env("BUSINESS_API_REVIEWED_LOT_REGISTRY_SHA256"),
+            reviewed_lot_document_path=_env("BUSINESS_API_REVIEWED_LOT_DOCUMENT_PATH"),
+            reviewed_lot_document_sha256=_env("BUSINESS_API_REVIEWED_LOT_DOCUMENT_SHA256"),
             business_db_dsn=_env("BUSINESS_DB_DSN", cls.business_db_dsn),
             business_read_db_path=_env("BUSINESS_READ_DB_PATH", cls.business_read_db_path),
             internal_email_domain=_env("INTERNAL_EMAIL_DOMAIN", cls.internal_email_domain),
@@ -194,6 +202,34 @@ class Settings:
                 if item.strip()
             ),
         )
+
+    def reviewed_lot_registry(self):
+        """Pinned server deployment inputs, never request-supplied authorization.
+
+        The release owner independently reviews hashes and installs files
+        read-only. This does not grant a user permission to confirm imports.
+        """
+        import re
+        from pathlib import Path
+
+        values = (self.reviewed_lot_registry_path, self.reviewed_lot_registry_sha256,
+                  self.reviewed_lot_document_path, self.reviewed_lot_document_sha256)
+        if not any(values):
+            return None
+        if not all(type(value) is str and value and value == value.strip() for value in values):
+            raise ValueError("reviewed_lot_deployment_configuration_incomplete")
+        if any(re.fullmatch("[a-f0-9]{64}", value) is None for value in (values[1], values[3])):
+            raise ValueError("reviewed_lot_deployment_digest_invalid")
+        registry_path, document_path = Path(values[0]), Path(values[2])
+        if (not registry_path.is_absolute() or not document_path.is_absolute()
+                or not registry_path.is_file() or not document_path.is_file()
+                or registry_path.resolve() == document_path.resolve()):
+            raise ValueError("reviewed_lot_deployment_files_invalid")
+        from costflow.services.reviewed_contract_lots import ReviewedLotRegistry
+
+        registry = ReviewedLotRegistry(registry_path, values[1], document_path, values[3])
+        registry.read()
+        return registry
 
     @property
     def is_production(self) -> bool:

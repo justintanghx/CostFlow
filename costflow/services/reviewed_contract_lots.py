@@ -55,12 +55,42 @@ class ReviewedLotRegistry:
 
     def bind_source(self, rows, schema):
         data = self.read()
-        require(data["source_hash"] == digest(rows) and data["schema_digest"] == digest(schema))
+        require(data["schema_digest"] == digest(schema))
+        import re
+
+        require(
+            type(data["source_hash"]) is str and re.fullmatch("[a-f0-9]{64}", data["source_hash"])
+        )
+        # The reviewed full capture is audit provenance, not a perpetual freeze
+        # of unrelated contracts. Exact reviewed records remain immutable.
+        require(type(rows) in (list, tuple))
+        records = {}
+        for row in rows:
+            require(type(row) is dict and type(row.get("record_id")) is str and row["record_id"])
+            require(row["record_id"] not in records)
+            records[row["record_id"]] = row
+        selected = set()
+        for item in data["items"]:
+            key = item.get("source_identity")
+            require(
+                type(key) in (list, tuple)
+                and len(key) == 5
+                and all(type(x) is str and x for x in key)
+            )
+            rid = key[-1]
+            require(rid not in selected and rid in records)
+            require(digest(records[rid]) == item["raw_record_sha256"])
+            selected.add(rid)
         return self.registry_sha256
 
-    def partition(self, mapped_rows, original_packets):
+    def partition(self, mapped_rows, original_packets, *, current_source_hash):
+        import re
+
         from costflow.services.contract_source_dedup import _business_key
 
+        require(
+            type(current_source_hash) is str and re.fullmatch("[a-f0-9]{64}", current_source_hash)
+        )
         data = self.read()
         packets = {tuple(p["source_identity"]): p for p in original_packets}
         rows = {tuple(r["source_identity"]): r for r in mapped_rows}
@@ -128,10 +158,11 @@ class ReviewedLotRegistry:
             lots.add(lot)
             total += item["amount_minor"]
             evidence[key] = {
-                "schema": "costflow.reviewed-lot-binding.v1",
+                "schema": "costflow.reviewed-lot-binding.v2",
                 "registry_sha256": self.registry_sha256,
                 "document": data["document"],
-                "source_hash": data["source_hash"],
+                "source_hash": current_source_hash,
+                "reviewed_source_hash": data["source_hash"],
                 "schema_digest": data["schema_digest"],
                 "item": item,
                 "drive_equals_lark_bytes": False,
@@ -188,23 +219,28 @@ def validate_persisted_obligation(packet):
         return
     require(marker and present)
     e = packet["reviewed_obligation"]
-    require(
-        type(e) is dict
-        and set(e)
-        == {
-            "schema",
-            "registry_sha256",
-            "document",
-            "source_hash",
-            "schema_digest",
-            "item",
-            "drive_equals_lark_bytes",
-        }
-    )
+    require(type(e) is dict)
+    keys = {
+        "schema",
+        "registry_sha256",
+        "document",
+        "source_hash",
+        "schema_digest",
+        "item",
+        "drive_equals_lark_bytes",
+    }
+    if e.get("schema") == "costflow.reviewed-lot-binding.v2":
+        keys.add("reviewed_source_hash")
+        require(
+            type(e.get("reviewed_source_hash")) is str
+            and re.fullmatch("[a-f0-9]{64}", e["reviewed_source_hash"]) is not None
+        )
+    else:
+        # Previously stored v1 used source_hash for both current and review.
+        require(e.get("schema") == "costflow.reviewed-lot-binding.v1")
+    require(set(e) == keys)
     require(packet.get("reviewed_obligation_sha256") == digest(e))
-    require(
-        e["schema"] == "costflow.reviewed-lot-binding.v1" and e["drive_equals_lark_bytes"] is False
-    )
+    require(e["drive_equals_lark_bytes"] is False)
     doc = e["document"]
     item = e["item"]
     require(type(doc) is dict and set(doc) == {"provider", "file_id", "sha256", "currency"})
