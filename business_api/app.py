@@ -1382,29 +1382,42 @@ def create_app(
         )
 
     app.state.scheduled_original_import_authorizer = None
-    if os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1":
+    if (os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1"
+            or os.environ.get("BUSINESS_API_SOURCE_CONTRACT_RUNTIME_ENABLED", "0") == "1"):
         from .api_source_nightly_schedule import ApiSourceNightlySchedule
         from .postgres_repository import PostgresBusinessRepository
         if (not isinstance(app.state.repository, PostgresBusinessRepository)
                 or app.state.import_lifecycle_store is None):
             raise RuntimeError("backend_source_import_binding_required")
-        current_actor_resolver = getattr(app.state.auth_backend, "current_user_by_id", None)
-        if (not callable(current_actor_resolver)
-                or getattr(app.state.auth_backend, "current_identity_reader_ready", True) is not True):
+        backend = app.state.auth_backend
+        master_enabled = os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1"
+        sfh_enabled = os.environ.get("BUSINESS_API_SOURCE_CONTRACT_RUNTIME_ENABLED", "0") == "1"
+        master_reader = getattr(backend, "current_user_by_id", None)
+        sfh_reader = getattr(backend, "current_sfh_user_by_id", None)
+        if sfh_enabled:
+            sources = getattr(backend, "current_identity_source_ids", frozenset())
+            if type(sources) not in {set, frozenset} or "sfh_contracts" not in sources or not callable(sfh_reader):
+                raise RuntimeError("source_contract_identity_scope_unwired")
+            if getattr(backend, "sfh_identity_reader_ready", False) is not True:
+                raise RuntimeError("source_contract_identity_reader_unwired")
+        if master_enabled and (not callable(master_reader)
+                or getattr(backend, "current_identity_reader_ready", True) is not True):
             raise RuntimeError("backend_current_identity_unwired")
 
-        async def original_master_current_user(user_id):
-            # The identity provider must reject missing, disabled and banned users.
-            current = await current_actor_resolver(user_id)
-            if not isinstance(current, UserContext) or current.user_id != user_id:
-                return None
-            forced = await app.state.account_security.requires_password_change(
-                user_id=current.user_id, token_flag=current.force_password_change)
-            return current.model_copy(update={"force_password_change": True}) if forced else current
+        def bind_current_reader(reader):
+            async def current_user(user_id):
+                current = await reader(user_id)
+                if not isinstance(current, UserContext) or current.user_id != user_id:
+                    return None
+                forced = await app.state.account_security.requires_password_change(
+                    user_id=current.user_id, token_flag=current.force_password_change)
+                return current.model_copy(update={"force_password_change": True}) if forced else current
+            return current_user
 
         app.state.scheduled_original_import_authorizer = ApiSourceNightlySchedule(
             app.state.repository._pool, repository=app.state.repository, impact_graph=graph,
-            current_actor_resolver=original_master_current_user
+            current_actor_resolver=bind_current_reader(master_reader) if master_enabled else None,
+            sfh_actor_resolver=bind_current_reader(sfh_reader) if sfh_enabled else None,
         ).require_backend_import_authorization
     app.state.secure_import_service = SecureImportService(
         repository=app.state.repository,
@@ -3739,6 +3752,9 @@ def create_app(
     if os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1":
         from .api_project_directory_runtime import install_project_directory_runtime
         install_project_directory_runtime(app, _require_user)
+    if os.environ.get("BUSINESS_API_SOURCE_CONTRACT_RUNTIME_ENABLED", "0") == "1":
+        from .source_contract_sync import install_source_contract_runtime
+        install_source_contract_runtime(app, _require_user)
 
     return app
 

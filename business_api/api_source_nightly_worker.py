@@ -16,9 +16,15 @@ from collections.abc import Mapping
 
 from psycopg.errors import LockNotAvailable, QueryCanceled
 
-from .api_source_nightly_schedule import ApiSourceNightlySchedule, original_import_key, BACKEND_IMPORT_PROTOCOL
 from .api_source_nightly_failure import persist_nightly_failure
+from .api_source_nightly_schedule import (
+    ApiSourceNightlySchedule,
+    original_import_key,
+    source_import_protocol,
+    source_import_type,
+)
 from .api_source_staging import digest
+from .auth import ScheduledSfhActorRevoked
 
 LOGGER = logging.getLogger(__name__)
 FEATURE = "BUSINESS_API_LARK_SOURCE_NIGHTLY_ENABLED"
@@ -96,7 +102,7 @@ class OriginalMasterImportAdapter:
     def __init__(self, repository, *, user, source_id, import_service,
                  session_checker, actor_session_id, capture_excel, verify_preview,
                  impact_graph, schedule=None, scheduled_authorizer=None):
-        if source_id not in {"project_master", "vendor_master"}:
+        if source_id not in {"project_master", "vendor_master", "sfh_contracts"}:
             raise ValueError("api_original_file_source_unapproved")
         if ((not actor_session_id and not callable(scheduled_authorizer)) or not callable(verify_preview)
                 or import_service._durable_lifecycle is None
@@ -109,6 +115,7 @@ class OriginalMasterImportAdapter:
             raise ValueError("api_original_file_service_binding_changed")
         self.scheduled_authorizer = scheduled_authorizer
         self.repository, self.user, self.source_id = repository, user, source_id
+        self.import_type = source_import_type(source_id)
         self.service, self.store = import_service, import_service._durable_lifecycle
         self.sessions, self.session_id = session_checker, actor_session_id
         self.capture_excel, self.verify_preview = capture_excel, verify_preview
@@ -144,10 +151,11 @@ class OriginalMasterImportAdapter:
     async def _run(self, claim):
         return await self.store.find_idempotent_preview(
             org_id=self.user.org_id, user_id=self.user.user_id,
-            import_type=self.source_id, idempotency_key=self._key(claim))
+            import_type=self.import_type, idempotency_key=self._key(claim))
 
     def _verify_run(self, claim, row):
         import hashlib
+
         from .secure_file_imports import _request_from_durable
 
         if not isinstance(row, dict):
@@ -155,7 +163,7 @@ class OriginalMasterImportAdapter:
         request = _request_from_durable(row)
         binding = request.source_binding
         if (row.get("org_id") != self.user.org_id or row.get("user_id") != self.user.user_id
-                or request.import_type != self.source_id
+                or request.import_type != self.import_type
                 or request.actor_session_id != self.session_id
                 or request.idempotency_key != self._key(claim)
                 or request.org_id != self.user.org_id or request.project_ids
@@ -170,7 +178,7 @@ class OriginalMasterImportAdapter:
         elif (not isinstance(origin, dict)
                 or set(origin) != {"protocol", "source_id", "slot_date", "config_revision", "generation",
                                    "claim_id", "run_id", "configured_by", "backend_actor"}
-                or origin.get("protocol") != BACKEND_IMPORT_PROTOCOL
+                or origin.get("protocol") != source_import_protocol(self.source_id)
                 or origin.get("configured_by") != self.user.user_id
                 or origin.get("backend_actor") != "api-source-nightly:" + self.source_id.replace("_", "-")
                 or origin.get("run_id") != claim.run_id
@@ -187,7 +195,10 @@ class OriginalMasterImportAdapter:
             raise SourceQualificationError("api_original_file_bytes_changed")
         parsed = row.get("parsed_state") or {}
         rows = parsed.get("rows") or []
-        if not rows or {item.get("source_sheet") for item in rows} != {binding["worksheet_title"]}:
+        if self.source_id == "sfh_contracts":
+            from .source_contract_authorization import require_source_binding
+            require_source_binding(binding)
+        elif not rows or {item.get("source_sheet") for item in rows} != {binding["worksheet_title"]}:
             raise SourceQualificationError("api_original_file_target_sheet_changed")
         return request
 
@@ -196,7 +207,6 @@ class OriginalMasterImportAdapter:
 
     async def collect(self, claim):
         from dataclasses import replace
-        from .secure_file_imports import ImportRequest
 
         await self._active(claim=claim)
         key = self._key(claim)
@@ -204,7 +214,7 @@ class OriginalMasterImportAdapter:
         if row is None:
             if self.scheduled_authorizer is not None and await self.store.has_unresolved_prior_import(
                     org_id=self.user.org_id, user_id=self.user.user_id,
-                    import_type=self.source_id, idempotency_key=key):
+                    import_type=self.import_type, idempotency_key=key):
                 raise SourceQualificationError("api_original_file_prior_run_unresolved")
             from costflow.integrations.lark_api_capture import CaptureError
             from costflow.integrations.lark_read_transport import LarkReadError
@@ -220,24 +230,8 @@ class OriginalMasterImportAdapter:
                 if str(error) == "lark_master_excel_export_timeout":
                     raise SourceRetryableError("capture_failed") from None
                 raise SourceQualificationError("api_original_file_capture_unverified") from None
-            payload, binding = capture["payload"], capture["source_binding"]
-            request = ImportRequest(
-                import_type=self.source_id,
-                filename=capture.get("filename", f"{self.source_id}-{binding['registered_sheet_id']}.xlsx"),
-                org_id=self.user.org_id, actor_session_id=self.session_id,
-                idempotency_key=key, source_binding=binding,
-                scheduled_authorization=({"protocol": BACKEND_IMPORT_PROTOCOL,
-                    "source_id": claim.source_id, "slot_date": claim.slot_date.isoformat(),
-                    "config_revision": claim.config_revision, "generation": claim.generation,
-                    "claim_id": claim.claim_id, "run_id": claim.run_id,
-                    "configured_by": self.user.user_id,
-                    "backend_actor": "api-source-nightly:" + self.source_id.replace("_", "-")}
-                    if self.scheduled_authorizer is not None else None),
-                operation_id=digest([key, "operation"])[:32],
-                diagnostics_id=digest([key, "diagnostics"])[:32],
-                column_mapping=({"sheet": binding["worksheet_title"], "header_row": 1,
-                                 "columns": {"vendor_id": 0, "vendor_name": 1}}
-                                if self.source_id == "vendor_master" else None))
+            payload = capture["payload"]
+            request = self._capture_request(claim, capture, key)
             request = replace(request, base_revision=await self.service._current_revision(request))
 
             async def stream():
@@ -259,6 +253,29 @@ class OriginalMasterImportAdapter:
         if row["status"] != "succeeded" and await self.verify_preview(claim=claim, run=row) is not True:
             raise SourceQualificationError("api_original_file_preview_unverified")
         return self._captured_run(claim, row, request)
+
+
+    def _capture_request(self, claim, capture, key):
+        from .secure_file_imports import ImportRequest
+        binding = capture["source_binding"]
+        return ImportRequest(
+            import_type=self.import_type,
+            filename=("sfh-contracts.json" if self.source_id == "sfh_contracts" else
+                      capture.get("filename", f"{self.source_id}-{binding['registered_sheet_id']}.xlsx")),
+            org_id=self.user.org_id, actor_session_id=self.session_id,
+            idempotency_key=key, source_binding=binding,
+            scheduled_authorization=({"protocol": source_import_protocol(self.source_id),
+                "source_id": claim.source_id, "slot_date": claim.slot_date.isoformat(),
+                "config_revision": claim.config_revision, "generation": claim.generation,
+                "claim_id": claim.claim_id, "run_id": claim.run_id,
+                "configured_by": self.user.user_id,
+                "backend_actor": "api-source-nightly:" + self.source_id.replace("_", "-")}
+                if self.scheduled_authorizer is not None else None),
+            operation_id=digest([key, "operation"])[:32],
+            diagnostics_id=digest([key, "diagnostics"])[:32],
+            column_mapping=({"sheet": binding["worksheet_title"], "header_row": 1,
+                             "columns": {"vendor_id": 0, "vendor_name": 1}}
+                            if self.source_id == "vendor_master" else None))
 
     def _captured_run(self, claim, row, request):
         return {"source_id": self.source_id, "claim_id": claim.claim_id,
@@ -312,7 +329,7 @@ class OriginalMasterImportAdapter:
                     or run.user_id != user.user_id or run.request != request
                     or not run.apply_claim_id):
                 raise SourceQualificationError("api_original_file_apply_changed")
-            impact = self.impact_graph.resolve("import", parsed.entity_type)
+            impact = self._impact(parsed.entity_type)
             if impact.operation == "*":
                 raise SourceQualificationError("api_original_file_impact_unapproved")
 
@@ -334,10 +351,9 @@ class OriginalMasterImportAdapter:
                 self.repository, parsed, user=user, impact=impact,
                 operation_id=request.operation_id, diagnostics_id=request.diagnostics_id,
                 idempotency_key=idempotency_key, actor_session_id=request.actor_session_id,
-                base_revision=request.base_revision, source_binding=request.source_binding,
+                base_revision=request.base_revision,
                 finalize_in_transaction=finalize, validate_in_transaction=validate,
-                **({"project_directory": self.project_directory, "import_run_id": run.run_id}
-                   if self.source_id == "project_master" and parsed.source_kind == "project_directory_json" else {}))
+                **self._apply_options(claim, request, run, parsed))
 
         try:
             result = await self.service.confirm(
@@ -355,6 +371,15 @@ class OriginalMasterImportAdapter:
         self.last_import_result = dict(result)
         self._published = (claim, receipt)
         return result
+
+    def _apply_options(self, claim, request, run, parsed):
+        options = {"source_binding": request.source_binding}
+        if self.source_id == "project_master" and parsed.source_kind == "project_directory_json":
+            options.update(project_directory=self.project_directory, import_run_id=run.run_id)
+        return options
+
+    def _impact(self, entity_type):
+        return self.impact_graph.resolve("import", entity_type)
 
     @staticmethod
     def _job_ids(result, allowed_types):
@@ -375,6 +400,7 @@ class OriginalMasterImportAdapter:
         # Recover durable publications each time: a newer import must not hide
         # unfinished jobs belonging to an older publication under the current configuration.
         from datetime import date
+
         from .api_source_nightly_schedule import SourceClaim
 
         await self._active()
@@ -443,41 +469,147 @@ class OriginalMasterImportAdapter:
             raise SourceQualificationError("api_original_file_commit_unbound")
         async def authorize(cursor=None, job_types=()):
             await self._active(claim=claim,request=request,cursor=cursor,job_types=job_types)
-        return await self._consume_committed_import_jobs(row=row,user=self.user,authorize=authorize)
+        # This context can be supplied only by the already verified scheduled receipt path.
+        sfh_publication = (claim, receipt) if self.source_id == "sfh_contracts" else None
+        return await self._consume_committed_import_jobs(
+            row=row, user=self.user, authorize=authorize, sfh_publication=sfh_publication)
 
-    async def _consume_committed_import_jobs(self, *, row, user, authorize):
+    async def _consume_committed_import_jobs(self, *, row, user, authorize, sfh_publication=None):
         """Shared exact-run consumer for original scheduled and human-review commits."""
-        from .compute_projection_jobs import run_compute_projection_jobs
+        from .compute_projection_jobs import (
+            compute_job_dependency_rank,
+            run_compute_projection_jobs,
+        )
         from .job_control import PostgresJobRuntimeControl
 
-        if row.get("status")!="succeeded" or row.get("org_id")!=user.org_id or row.get("user_id")!=user.user_id:
+        if (row.get("status") != "succeeded" or row.get("org_id") != user.org_id
+                or row.get("user_id") != user.user_id
+                or (self.source_id == "sfh_contracts" and user.org_id != "local")):
             raise SourceQualificationError("api_original_file_commit_unbound")
         result = dict(row.get("result") or {})
         self.last_import_result = result
-        impact = self.impact_graph.resolve("import", result.get("entity_type"))
+        impact = self._impact(result.get("entity_type"))
         ids = self._job_ids(result, impact.compute_jobs)
         await authorize(job_types=impact.compute_jobs)
+        receipt_types = ({job["job_id"]: job["job_type"] for job in result["queued_jobs"]}
+                         if self.source_id == "sfh_contracts" else None)
+
+        async def bound_job(job_id):
+            job = await self.repository.get_compute_job(job_id, user=user)
+            if (job.audit_id != result.get("audit_id")
+                    or job.operation_id != result.get("operation_id")
+                    or job.diagnostics_id != result.get("diagnostics_id")
+                    or receipt_types is not None and (job.job_id != job_id or job.job_type != receipt_types[job_id])):
+                raise SourceQualificationError("api_original_file_job_owner_changed")
+            return job
+
+        # Old receipts retain their original order, including interleaved FLOW/
+        # vendor batches. Validate every original ID before ordering by persisted
+        # type; never let unverified receipt metadata reorder authorized work.
+        ranks = {}
+        if receipt_types is not None:
+            for job_id in ids:
+                job = await bound_job(job_id)
+                ranks[job_id] = compute_job_dependency_rank(job.job_type)
+        scheduled_marker = None
+        if self.source_id == "sfh_contracts":
+            from .secure_file_imports import _request_from_durable
+            request = _request_from_durable(row)
+            scheduled_marker = {"source_id": self.source_id,
+                "run_id": request.scheduled_authorization["run_id"], "import_run_id": str(row["run_id"])}
 
         async def authorize_job(cur, job):
             if job is not None and (str(job.get("job_id")) not in ids
                     or job.get("job_type") not in impact.compute_jobs
+                    or (receipt_types is not None
+                        and job.get("job_type") != receipt_types.get(str(job.get("job_id"))))
                     or job.get("audit_id") != result.get("audit_id")
                     or job.get("operation_id") != result.get("operation_id")
                     or job.get("diagnostics_id") != result.get("diagnostics_id")):
                 raise SourceQualificationError("api_original_file_job_owner_changed")
+            if (scheduled_marker is not None and job is not None
+                    and (job.get("request_scope") or {}).get("source_schedule_import") != scheduled_marker):
+                raise SourceQualificationError("api_original_file_job_owner_changed")
             await authorize(cursor=cur,job_types=(job["job_type"],) if job is not None else impact.compute_jobs)
+
+        async def close_revoked_owned_sfh_claim(cur, job, revocation):
+            """Terminal metadata for the exact previously authorized lease, never business output."""
+            from psycopg.types.json import Jsonb
+            if (type(revocation) is not ScheduledSfhActorRevoked or revocation.actor_id != user.user_id
+                    or sfh_publication is None or scheduled_marker is None or receipt_types is None
+                    or self.source_id != "sfh_contracts"
+                    or user.org_id != "local" or row.get("org_id") != "local"
+                    or row.get("user_id") != user.user_id or job.get("lease_owner") != "original-file-sfh_contracts"
+                    or not job.get("lease_token") or type(job.get("attempts")) is not int or job["attempts"] < 1
+                    or receipt_types.get(job.get("job_id")) != job.get("job_type")
+                    or any(job.get(k) != result.get(k) for k in ("audit_id", "operation_id", "diagnostics_id"))
+                    or (job.get("request_scope") or {}).get("source_schedule_import") != scheduled_marker):
+                raise PermissionError("revoked SFH lease ownership not established")
+            claim, receipt = sfh_publication
+            if (claim.source_id != "sfh_contracts" or claim.run_id != scheduled_marker["run_id"]
+                    or receipt.get("batch_id") != scheduled_marker["import_run_id"]):
+                raise PermissionError("revoked SFH slot ownership not established")
+
+            # A single write touches only job state and the existing audit-linked error.
+            # Lock read-only owner records in this transaction; row predicates are the CAS.
+            await cur.execute("""
+                with slot as materialized (
+                  select 1 from business_api_source_schedule_slots
+                  where org_id='local' and source_id='sfh_contracts' and run_id=%s
+                    and slot_date=%s and config_revision=%s and generation=%s and claim_id=%s
+                    and state='published' and publication_receipt=%s
+                  for share
+                ), imported as materialized (
+                  select 1 from file_import_runs
+                  where run_id=%s and org_id='local' and user_id=%s and import_type=%s
+                    and status='succeeded' and result=%s
+                  for share
+                )
+                update business_compute_jobs j
+                set status='dead',finished_at=clock_timestamp(),heartbeat_at=clock_timestamp(),
+                    last_error='source_actor_revoked',
+                    progress_stage='source_actor_revoked',progress_current=1,progress_total=1,
+                    progress_updated_at=clock_timestamp(),lease_owner=null,lease_token=null,lease_expires_at=null
+                where j.job_id=%s and j.job_type=%s and j.audit_id=%s and j.operation_id=%s and j.diagnostics_id=%s
+                  and j.request_scope->'source_schedule_import'=%s
+                  and not (coalesce(j.request_scope,'{}'::jsonb) ? 'isolated_native_rule_watermark')
+                  and j.status in ('leased','running') and j.lease_owner='original-file-sfh_contracts'
+                  and j.lease_token=%s and j.attempts=%s and j.lease_expires_at>clock_timestamp()
+                  and j.cancel_requested_at is null and j.output_revision is null
+                  and exists (select 1 from slot) and exists (select 1 from imported)
+                  and exists (select 1 from business_mutations m where m.audit_id=j.audit_id
+                    and m.operation_id=j.operation_id and m.diagnostics_id=j.diagnostics_id
+                    and m.user_id=%s and m.operation='import')
+                """, (claim.run_id, claim.slot_date, claim.config_revision, claim.generation, claim.claim_id,
+                      Jsonb(receipt), row["run_id"], user.user_id, self.import_type, Jsonb(result),
+                      job["job_id"], job["job_type"], job["audit_id"], job["operation_id"], job["diagnostics_id"],
+                      Jsonb(scheduled_marker), job["lease_token"], job["attempts"], user.user_id))
+            if cur.rowcount != 1:
+                raise PermissionError("revoked SFH lease no longer owned")
 
         self.last_compute = {"status": "running", "jobs": []}
         if not ids:
             self.last_compute["status"] = "succeeded"
             return self.last_compute
         async with self.repository._pool.connection() as conn:
-            for job_id in ids:
-                job = await self.repository.get_compute_job(job_id, user=user)
-                if (job.audit_id != result.get("audit_id")
-                        or job.operation_id != result.get("operation_id")
-                        or job.diagnostics_id != result.get("diagnostics_id")):
+            if receipt_types is not None:
+                # Same-type global batches share transaction timestamps. Their UUID
+                # tie-break, and retry not_before changes, must match claim fairness.
+                ordered = await (await conn.execute(
+                    "select job.job_id,job.job_type from business_compute_jobs job "
+                    "join business_mutations mutation on mutation.audit_id=job.audit_id "
+                    "where job.job_id=any(%s::text[]) and job.audit_id=%s "
+                    "and job.operation_id=%s and job.diagnostics_id=%s and mutation.user_id=%s "
+                    "order by job.not_before,job.created_at,job.job_id",
+                    (list(ids), result.get("audit_id"), result.get("operation_id"),
+                     result.get("diagnostics_id"), user.user_id))).fetchall()
+                ordered_ids = tuple(job["job_id"] for job in ordered)
+                if (len(ordered_ids) != len(ids) or set(ordered_ids) != set(ids)
+                        or any(job["job_type"] != receipt_types[job["job_id"]] for job in ordered)):
                     raise SourceQualificationError("api_original_file_job_owner_changed")
+                ids = tuple(sorted(ordered_ids, key=ranks.__getitem__))
+            for job_id in ids:
+                job = await bound_job(job_id)
                 if job.status in {"succeeded", "done"}:
                     continue
                 if job.status not in {"queued", "ready", "failed", "leased", "running"}:
@@ -487,7 +619,8 @@ class OriginalMasterImportAdapter:
                 response = await run_compute_projection_jobs(
                     conn,max_jobs=1,worker_id=f"original-file-{self.source_id}",
                     target_job_ids=(job_id,),control=PostgresJobRuntimeControl(self.repository._pool),
-                    authorize_job=authorize_job)
+                    authorize_job=authorize_job,
+                    close_revoked_sfh_claim=close_revoked_owned_sfh_claim if sfh_publication is not None else None)
                 self.last_compute["jobs"].append(response.model_dump())
                 if response.attempted != 1 or response.completed != 1 or response.failed:
                     self.last_compute["status"] = "pending"
@@ -508,6 +641,8 @@ def build_original_master_import_factory(*, user, actor_session_id, scheduled_au
         raise ValueError("api_original_file_import_unwired")
 
     def factory(*, app, source_id):
+        if source_id not in {"project_master", "vendor_master"}:
+            raise ValueError("api_original_file_source_unapproved")
         repository = app.state.repository
 
         async def capture(source):
@@ -579,8 +714,8 @@ def build_scheduled_original_master_import_factory(*, app, source_id):
 async def _check_original_master_rows(cur, parsed, source_binding):
     """Reuse original identity/parent checks; refuse unattended manual overwrites."""
     if parsed.import_type == "project_master":
-        from .file_imports import _resolve_project_import_bindings, _project_import_parent_uids
         from .api_project_directory_publication import apply_project_parent_uids
+        from .file_imports import _project_import_parent_uids, _resolve_project_import_bindings
 
         allowed = {"project_name", "project_number", "project_id", "parent_source_id",
                    "source_sheet", "source_row"}
@@ -641,12 +776,15 @@ async def _check_original_master_rows(cur, parsed, source_binding):
 
 
 class ApiSourceNightlyWorker:
-    def __init__(self, repository, *, user, source_id, collector, publisher, schedule=None):
+    def __init__(self, repository, *, user, source_id, collector, publisher, schedule=None,
+                 actor_resolver=None, reconcile=None):
         self.repo = repository
         self.user = user
         self.source_id = source_id
         self.collector = collector
         self.publisher = publisher
+        self.actor_resolver, self.reconcile = actor_resolver, reconcile
+        self.last_result = {"status": "not_started"}
         self.schedule = (ApiSourceNightlySchedule(repository._pool)
                          if schedule is None else schedule)
 
@@ -680,6 +818,10 @@ class ApiSourceNightlyWorker:
             return {"status": "disabled"}
         if self.collector is None or self.publisher is None:
             raise ValueError("api_source_nightly_unwired")
+        if self.actor_resolver is not None:
+            self.user = await self.actor_resolver()
+            if self.user is None:
+                return {"status": "not_configured"}
         claim = await self.schedule.claim(self.source_id, user=self.user)
         if claim is None:
             return {"status": "not_due"}
@@ -759,10 +901,15 @@ class ApiSourceNightlyWorker:
                     await asyncio.gather(running, return_exceptions=True)
                     return
                 try:
-                    running.result()
+                    self.last_result = running.result()
+                    if (self.reconcile is not None and self.user is not None
+                            and self.last_result.get("status") != "disabled"):
+                        await self.reconcile()
                 except Exception:
+                    self.last_result = {"status": "blocked", "error": "source_worker_check_failed"}
                     LOGGER.error("api_source_nightly_loop_error source=%s", self.source_id)
-                    raise
+                    if self.actor_resolver is None:
+                        raise
             finally:
                 if not stopping.done():
                     stopping.cancel()

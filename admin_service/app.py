@@ -50,6 +50,8 @@ SUPABASE_URL = os.environ.get("SUPABASE_URL", "http://kong:8000").rstrip("/")
 SERVICE_ROLE_KEY = os.environ.get("SERVICE_ROLE_KEY", "")
 # Existing vendor-only internal reader; blank verifier keeps it disabled.
 SOURCE_IDENTITY_READ_TOKEN_SHA256 = os.environ.get("SOURCE_IDENTITY_READ_TOKEN_SHA256", "")
+SOURCE_IDENTITY_SFH_TOKEN_SHA256 = os.environ.get("SOURCE_IDENTITY_SFH_TOKEN_SHA256", "")
+SOURCE_IDENTITY_SFH_ACTOR_ID = os.environ.get("SOURCE_IDENTITY_SFH_ACTOR_ID", "")
 # Usernames map to this internal email domain (must match the client).
 INTERNAL_EMAIL_DOMAIN = os.environ.get("INTERNAL_EMAIL_DOMAIN", "costflow.local")
 # Bootstrap admins: comma-separated GoTrue user ids that are always treated as
@@ -122,7 +124,8 @@ def _svc_headers() -> dict[str, str]:
 
 
 async def current_user_by_id(
-    user_id: str, *, transport: httpx.AsyncBaseTransport | None = None
+    user_id: str, *, transport: httpx.AsyncBaseTransport | None = None,
+    require_explicit_scope: bool = False
 ) -> dict[str, Any]:
     """Internal current-identity reader; not an HTTP route or a session grant."""
     try:
@@ -165,6 +168,11 @@ async def current_user_by_id(
                 or type(force_password_change) is not bool
                 or type(projects) is not list or any(type(value) is not str for value in projects)):
             raise ValueError()
+        if require_explicit_scope:
+            if not role or not org_id:
+                raise ValueError()
+            if role not in {"admin", "super_admin"} or org_id != "local":
+                raise HTTPException(403, detail={"code": "source_identity_scope_denied"})
         role, org_id, display_name = role or "editor", org_id or "local", display_name or ""
         deleted_at = data.get("deleted_at")
         if deleted_at is not None and type(deleted_at) is not str:
@@ -213,6 +221,45 @@ async def read_current_source_identity(
     user = await current_user_by_id(body.user_id)
     if user["org_id"] != body.org_id:
         raise HTTPException(403, detail={"code": "source_identity_scope_denied"})
+    return {key: user[key] for key in
+            ("user_id", "role", "org_id", "project_ids", "force_password_change")}
+
+
+@app.post("/internal/source-identities/sfh/current")
+async def read_current_sfh_identity(
+    body: SourceIdentityReadRequest,
+    read_token: str | None = Header(default=None, alias="X-CostFlow-Source-Identity-Token"),
+) -> dict[str, Any]:
+    """Dedicated read-only identity proof for the one explicitly configured SFH actor."""
+    import re
+
+    verifier, actor = SOURCE_IDENTITY_SFH_TOKEN_SHA256, SOURCE_IDENTITY_SFH_ACTOR_ID
+    try:
+        if str(uuid.UUID(actor)) != actor:
+            raise ValueError()
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(503, detail={"code": "source_identity_reader_unconfigured"}) from None
+    if (not re.fullmatch("[0-9a-f]{64}", verifier)
+            or hmac.compare_digest(verifier, SOURCE_IDENTITY_READ_TOKEN_SHA256)):
+        raise HTTPException(503, detail={"code": "source_identity_reader_unconfigured"})
+    if (type(read_token) is not str or not re.fullmatch("[0-9a-f]{64}", read_token)
+            or not hmac.compare_digest(hashlib.sha256(read_token.encode("ascii")).hexdigest(), verifier)):
+        raise HTTPException(401, detail={"code": "source_identity_reader_unauthorized"})
+    if body.source_id != "sfh_contracts" or body.org_id != "local" or body.user_id != actor:
+        raise HTTPException(403, detail={"code": "source_identity_scope_denied"})
+    try:
+        user = await current_user_by_id(actor, require_explicit_scope=True)
+    except HTTPException as exc:
+        detail = exc.detail
+        if isinstance(detail, dict) and (exc.status_code, detail.get("code")) in {
+            (404, "current_identity_not_found"), (403, "current_identity_inactive"),
+            (403, "source_identity_scope_denied"),
+        }:
+            raise HTTPException(403, detail={"code": "sfh_current_actor_revoked"}) from None
+        raise
+    if (user["user_id"] != actor or user["org_id"] != "local"
+            or user["role"] not in {"admin", "super_admin"} or user["force_password_change"]):
+        raise HTTPException(403, detail={"code": "sfh_current_actor_revoked"})
     return {key: user[key] for key in
             ("user_id", "role", "org_id", "project_ids", "force_password_change")}
 

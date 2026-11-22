@@ -597,6 +597,7 @@ async def apply_business_file_import(
     validate_in_transaction=None,
     project_directory=None,
     import_run_id=None,
+    scheduled_contract_import=None,
 ) -> dict[str, Any]:
     if parsed.import_type == "contract_ledger" and parsed.source_kind == "reviewed_lark_contracts":
         raise ValueError("reviewed_contract_native_sync_unavailable")
@@ -606,13 +607,25 @@ async def apply_business_file_import(
     if native_contract:
         from .source_contract_import import validate_replacement_operation
         validate_replacement_operation(parsed.source_metadata)
+    if scheduled_contract_import is not None:
+        from .source_contract_authorization import ScheduledSourceContractImport
+        if (not native_contract or type(scheduled_contract_import) is not ScheduledSourceContractImport
+                or actor_session_id):
+            raise ValueError("source_contract_scheduled_authorization_denied")
+        request = scheduled_contract_import.request
+        if (getattr(request, "operation_id", None) != operation_id
+                or getattr(request, "diagnostics_id", None) != diagnostics_id
+                or getattr(request, "idempotency_key", None) != idempotency_key
+                or getattr(request, "base_revision", None) != base_revision):
+            raise ValueError("source_contract_scheduled_authorization_denied")
+        await scheduled_contract_import.require_authorized(repository, user=user, parsed=parsed)
     if native_contract:
         from .permissions import check_business_permission
         from .source_contract_import import prepare_source_contract_import, verify_current_capture
         if (type(user) is not UserContext or user.role not in {"admin", "super_admin"}
                 or user.org_id != "local" or user.force_password_change
                 or not user.user_id or user.user_id == "local"
-                or not actor_session_id):
+                or (not actor_session_id and scheduled_contract_import is None)):
             raise ValueError("source_contract_authenticated_global_actor_required")
         decision = await check_business_permission(repository, user, action="import_contract_ledger")
         if not decision.allowed:
@@ -716,6 +729,8 @@ async def apply_business_file_import(
                 from .cost_code_projection_jobs import lock_cost_code_dictionary
 
                 await lock_cost_code_dictionary(cur)
+            if scheduled_contract_import is not None:
+                await scheduled_contract_import.require_authorized(repository, user=user, parsed=parsed, cursor=cur)
             if validate_in_transaction is not None:
                 await validate_in_transaction(cur)
             project_ids: list[str] = []
@@ -830,6 +845,14 @@ async def apply_business_file_import(
                 from .source_contract_rebuild import queue_source_contract_projection_jobs
                 queue_jobs = queue_source_contract_projection_jobs
                 queue_scope = {"historical_reset_rebuild_id": parsed.source_metadata.get("historical_reset_rebuild_id")}
+                if scheduled_contract_import is not None:
+                    # A restriction, not an authorization grant: ordinary queue consumers
+                    # must leave these jobs to the same-run current-actor consumer.
+                    queue_scope["source_schedule_import"] = {
+                        "source_id": "sfh_contracts",
+                        "run_id": scheduled_contract_import.claim.run_id,
+                        "import_run_id": scheduled_contract_import.run_id,
+                    }
             queued_jobs = (
                 await queue_jobs(
                     cur,
