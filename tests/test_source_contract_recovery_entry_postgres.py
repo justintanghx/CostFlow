@@ -314,8 +314,18 @@ def test_normal_replacement_receipt_job_entry(import_dsn, monkeypatch, revoked_b
                 preview = await client.post("/imports/files", headers=headers, content=json.dumps(payload).encode())
                 assert preview.status_code == 200, preview.text
                 preview = preview.json()
-                confirmed = await client.post("/imports/files/" + preview["run_id"] + "/confirm", headers=headers,
-                    json={"base_revision": 0, "preview_token": preview["preview_token"]})
+                report = preview["report"]
+                assert report["import_mode"] == "replace_all_recoverable"
+                binding = report["source_contract_replacement"]
+                assert binding["operation_scope"] == "organization"
+                assert binding["expected_ledger_hash"] == payload["expected_ledger_hash"]
+                confirm_path = "/imports/files/" + preview["run_id"] + "/confirm"
+                confirm_body = {"base_revision": 0, "preview_token": preview["preview_token"]}
+                missing_scope = await client.post(confirm_path, headers=headers, json=confirm_body)
+                assert missing_scope.status_code == 409
+                assert missing_scope.json()["detail"]["message"] == "source_contract_organization_replacement_ack_required"
+                confirmed = await client.post(confirm_path, headers=headers,
+                    json={**confirm_body, "source_contract_replacement": binding})
                 assert confirmed.status_code == 200, confirmed.text
                 saved = await store.load(preview["run_id"], org_id="local", user_id=user.user_id)
                 result = saved["result"]
