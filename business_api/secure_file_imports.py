@@ -7,6 +7,7 @@ import hashlib
 import inspect
 import json
 import os
+import re
 import secrets
 import tempfile
 import uuid
@@ -41,6 +42,48 @@ from .ramp_legacy_migration import (
     validate_phase3_ramp_staging_binding,
 )
 from .source_identity import validate_source_import_contract
+
+def _source_contract_replacement_binding(
+    parsed: ParsedImportFile | dict[str, Any], *, base_revision: int
+) -> dict[str, Any] | None:
+    def field(key: str):
+        return parsed.get(key) if isinstance(parsed, dict) else getattr(parsed, key)
+
+    if field("import_type") != "contract_ledger":
+        return None
+    from .source_contract_import import SOURCE_KIND, validate_replacement_operation
+
+    if field("source_kind") != SOURCE_KIND:
+        return None
+    from .source_contract_rebuild import REPLACE_MODE
+
+    metadata = field("source_metadata")
+    if not isinstance(metadata, dict) or metadata.get("mode") not in {"upsert", REPLACE_MODE}:
+        raise ValueError("source_contract_replacement_binding_invalid")
+    if metadata["mode"] != REPLACE_MODE:
+        return None
+    validate_replacement_operation(metadata)
+    if "historical_contract_reset" in metadata:
+        raise ValueError("source_contract_replacement_ack_does_not_authorize_historical_reset")
+    hashes = {key: metadata.get(key) for key in ("source_hash", "expected_ledger_hash")}
+    if (field("source_key") != "sfh_contracts" or type(base_revision) is not int
+            or base_revision < 0 or any(type(value) is not str or not re.fullmatch(
+                r"[0-9a-f]{64}", value) for value in hashes.values())):
+        raise ValueError("source_contract_replacement_binding_invalid")
+    return {"mode": REPLACE_MODE, "operation_scope": "organization",
+            "source_kind": SOURCE_KIND, "source_key": "sfh_contracts",
+            "base_revision": base_revision, **hashes}
+
+
+def _require_source_contract_replacement_ack(expected, supplied):
+    if expected is None:
+        if supplied is not None:
+            raise ValueError("source_contract_replacement_ack_not_applicable")
+    elif (type(supplied) is not dict or supplied.keys() != expected.keys()
+            or any(type(supplied[key]) is not type(value) or supplied[key] != value
+                   for key, value in expected.items())):
+        raise ValueError("source_contract_organization_replacement_ack_required")
+
 
 IMPORT_ACTIONS = {
     "contract_ledger": "import_contract_ledger",
@@ -383,6 +426,7 @@ class SecureImportService:
         ramp_resolutions: list[dict[str, Any]] | None = None,
         actor_session_id: str = "",
         reauthorize=None,
+        source_contract_replacement: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         if user is not None:
             if not org_id or user.org_id != org_id:
@@ -392,15 +436,23 @@ class SecureImportService:
                     run_id, org_id=org_id, user_id=user.user_id
                 )
                 owned_request = _request_from_durable(owned)
-                del owned
+                owned_parsed = owned.get("parsed_state")
+                if owned_request.import_type == "contract_ledger" and not isinstance(owned_parsed, dict):
+                    raise ValueError("source_contract_replacement_binding_invalid")
+                expected_replacement = _source_contract_replacement_binding(
+                    owned_parsed or {}, base_revision=owned_request.base_revision)
+                del owned_parsed, owned
             else:
                 _parsed, owned_run, _apply, _payload = self._pending[run_id]
                 if owned_run.user_id != user.user_id or owned_run.request.org_id != org_id:
                     raise KeyError(run_id)
                 owned_request = owned_run.request
+                expected_replacement = _source_contract_replacement_binding(
+                    _parsed, base_revision=owned_request.base_revision)
             # Preview permissions are not execution authority: reload the current
             # decision, including scheduled/source guards, before claiming or replaying.
             await self.authorize(user=user, request=owned_request)
+            _require_source_contract_replacement_ack(expected_replacement, source_contract_replacement)
         if (user is None or not org_id or user.org_id != org_id
                 or org_id != self._org_id):
             raise ImportAuthorizationError("import confirmation requires the current organization owner")
@@ -1063,6 +1115,10 @@ class SecureImportService:
                 "import_mode": request.import_mode,
             }
         )
+        replacement = _source_contract_replacement_binding(parsed, base_revision=request.base_revision)
+        if replacement is not None:
+            report["import_mode"] = replacement["mode"]
+            report["source_contract_replacement"] = replacement
         if request.column_mapping is not None:
             report["column_mapping"] = request.column_mapping
         if request.import_type == "project_budget":

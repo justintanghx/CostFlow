@@ -3633,6 +3633,8 @@ def create_app(
                 actor_session_id=session_id,
                 reauthorize=reauthorize,
                 ramp_resolutions=body.get("ramp_resolutions"),
+                **({"source_contract_replacement": body["source_contract_replacement"]}
+                   if "source_contract_replacement" in body else {}),
             )
         except ImportAuthorizationError as exc:
             raise HTTPException(
