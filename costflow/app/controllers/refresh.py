@@ -141,6 +141,8 @@ def format_source_import_preview(label: str, preview: dict) -> str:
         {
             "incremental": "import.preview.mode.incremental",
             "snapshot": "import.preview.mode.snapshot",
+            "replace_all_recoverable": "import.preview.mode.contract_replacement",
+            "contract_capture_upsert": "import.preview.mode.contract_upsert",
         }.get(import_mode, "import.preview.identity.unknown")
     )
     form_key = str(report.get("form_key") or "")
@@ -202,6 +204,10 @@ def format_source_import_preview(label: str, preview: dict) -> str:
             run_id=run_id,
         )
     ]
+    if isinstance(report.get("source_contract_replacement"), dict):
+        lines.insert(0, t("import.preview.contract_json.replace_warning"))
+        if preview.get("status") == "recovery_confirmation_required":
+            lines.insert(0, t("import.preview.contract_json.recovery_warning"))
     if budget_detail:
         lines.insert(0, budget_detail + "\n\n")
     if unsafe:
