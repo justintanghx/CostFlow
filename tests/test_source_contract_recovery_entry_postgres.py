@@ -323,7 +323,7 @@ def test_normal_replacement_receipt_job_entry(import_dsn, monkeypatch, revoked_b
                 confirm_body = {"base_revision": 0, "preview_token": preview["preview_token"]}
                 missing_scope = await client.post(confirm_path, headers=headers, json=confirm_body)
                 assert missing_scope.status_code == 409
-                assert missing_scope.json()["detail"]["message"] == "source_contract_organization_replacement_ack_required"
+                assert missing_scope.json()["message"] == "source_contract_organization_replacement_ack_required"
                 confirmed = await client.post(confirm_path, headers=headers,
                     json={**confirm_body, "source_contract_replacement": binding})
                 assert confirmed.status_code == 200, confirmed.text
