@@ -1204,7 +1204,17 @@ class PostgresBusinessRepository:
         # Its inverse may restore automatic/unmatched text, which is not a new
         # selection from today's project master. Lock the original typed edit;
         # restore_effects still validates OCC and restores the guarded inputs.
-        await lock_accounting_mutation_scope(cur, restore["original"] if restore is not None else body, user)
+        if restore is not None:
+            from .financial_ledger_accounting import lock_accounting_mutation_scopes
+
+            # Only the internal history mover supplies this scope, after its
+            # action permission check. The normal lock helper rechecks access.
+            # Keep both restored owners even when the original command names
+            # the project the row is currently leaving during undo.
+            await lock_accounting_mutation_scopes(cur, (restore["original"],), user,
+                extra_project_ids=restore.get("authorized_project_ids", ()))
+        else:
+            await lock_accounting_mutation_scope(cur, body, user)
         contract_projects = set()
         if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
             from .contract_edit_history import contract_project_scope
@@ -1519,6 +1529,12 @@ class PostgresBusinessRepository:
         compute_jobs = impact.compute_jobs
         if scalar_edit is not None:
             compute_jobs = []  # Required FLOW/financial authority already committed with this mutation.
+        elif body.entity_type == "split_row" and (not request_scope["financial_change"]
+                or not project_ids and request_scope.get("scope_kind") == "records"):
+            # This legacy consumer interprets [] as all projects. An explicit
+            # empty leaf ownership scope has no contract attribution to rebuild;
+            # notes also retain their existing non-financial path.
+            compute_jobs = [kind for kind in compute_jobs if kind != "recalculate_contract_rollups"]
         if body.entity_type == "financial_ledger" and not authoritative.get("financial_changed"):
             from .ledger_projection import comparison_published_or_pending
 

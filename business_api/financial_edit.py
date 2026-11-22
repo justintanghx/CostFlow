@@ -194,6 +194,14 @@ async def prepare_scalar_edit(cur, body, user, *, operation_id):
     if (body.entity_type != "split_row" or body.operation != "update" or field not in _FIELDS
             or user.org_id != "local" or not operation_id):
         raise ValueError("scalar preparation requires a supported deployment leaf edit")
+    from .contract_allocation_edits import ALLOCATION_INPUT_FIELDS, requires_contract_reattribution
+
+    if field in ALLOCATION_INPUT_FIELDS | {"recognized_vendor_name"}:
+        candidate = await read_financial_edit_leaf(cur, org_id=user.org_id, row_id=body.entity_id)
+        if requires_contract_reattribution(candidate, field, body.payload.get("new_value")):
+            # Keep the typed transaction/history intact and let its existing
+            # bounded jobs rebuild attribution before publishing financials.
+            return None
     scope = await mutation_scope(cur, (body,), user)
     if scope.global_write or scope.write_project_ids is None:
         raise ValueError("scalar preparation requires resolved leaf ownership")
@@ -222,6 +230,8 @@ async def prepare_scalar_edit(cur, body, user, *, operation_id):
     guard = await lock_project_publication_snapshot(cur, job, snapshot)
     if before is None:
         before = await read_financial_edit_leaf(cur, org_id=user.org_id, row_id=body.entity_id)
+    if requires_contract_reattribution(before, field, body.payload.get("new_value")):
+        return None  # Recheck the locked image if attribution changed during capture.
     inputs = await load_project_financial_inputs(cur, projects, org_id=user.org_id)
     if not projects:
         from .project_rollup_jobs import load_project_cost_code_rows
@@ -577,14 +587,14 @@ _FIELDS = frozenset({"recognized_cost_code", "recognized_project_name", "split_a
 
 async def read_financial_edit_leaf(cur, *, org_id: str, row_id: str) -> dict:
     """Resolve one published leaf, using the same contract precedence as rollups."""
-    from .canonical_cost_facts import canonical_flow_cost_facts_cte
+    from .canonical_cost_facts import canonical_flow_cost_facts_cte, effective_contract_ids_sql
 
     # Keep the one-row canonical derivation separate from the outer contract,
     # supplier and dictionary joins. Inlining both join graphs spends more
     # time planning alternatives than executing this indexed singleton read.
     await cur.execute(f"""with {canonical_flow_cost_facts_cte(row_scoped=True, materialized=True)}
         select (select count(*) from canonical_flow_cost_facts_row_leaves) as identity_count,fact.org_id,fact.source_key,fact.record_key,fact.row_id,fact.project_id,
-          fact.cost_code,fact.split_amount,fact.include_in_dynamic,fact.output_revision,
+          fact.cost_code,fact.split_amount,fact.include_in_dynamic,fact.output_revision,fact.contract_allocation,
           fact.leaf_vendor_id,fact.leaf_vendor_name,fact.allocation_line_id,
           coalesce(manual.revision,0) as manual_revision,
           coalesce(dictionary.description,fact.recognized_cost_code_desc,'') as cost_code_description,
@@ -593,7 +603,9 @@ async def read_financial_edit_leaf(cur, *, org_id: str, row_id: str) -> dict:
           coalesce(fact.leaf_vendor_id,resolution.recognized_vendor_id,'') as supplier_id,
           coalesce(fact.leaf_vendor_name,resolution.recognized_vendor_name,fact.payee,'') as supplier_name,
           coalesce(manual.leaf_overrides_json,'{{}}') as leaf_overrides_json,
-          coalesce(override.contract_ids_json,attribution.contract_ids_json,'[]') as contract_ids_json
+          {effective_contract_ids_sql()} as contract_ids_json,
+          (override.row_id is not null) as has_manual_contract_override,
+          coalesce(attribution.allocations_json,'[]') as contract_allocations_json
         from canonical_flow_cost_facts fact
         left join cloud_cost_code_dict dictionary on dictionary.org_id=fact.org_id and dictionary.code=fact.cost_code
           and coalesce(dictionary.is_deleted,0)=0
@@ -642,6 +654,7 @@ async def write_projected_leaf_edit(cur, *, before: dict, field: str, expected_m
     from .dependency_scopes import ScopeGuard, validate_projection_scope
     from .flow_leaf_projection import (
         FlowLeafProjectionRow,
+        _text,
         _warning_flags,
         project_manual_leaf_update,
     )
@@ -665,7 +678,7 @@ async def write_projected_leaf_edit(cur, *, before: dict, field: str, expected_m
         raise ValueError("projected edit before version changed")
     # amount_origin is derived from the manual overlay, not a projection column.
     current = FlowLeafProjectionRow(**{key: persisted[key] for key in FlowLeafProjectionRow.__dataclass_fields__
-                                      if key != "amount_origin"})
+                                      if key in persisted and key != "amount_origin"})
     current = replace(current, warning_flags=_warning_flags(current.warning_flags))
     await cur.execute("select * from split_rows where org_id=%s and row_id=%s for update",
                       (before["org_id"], before["row_id"]))
@@ -676,9 +689,18 @@ async def write_projected_leaf_edit(cur, *, before: dict, field: str, expected_m
     fields = ("row_id", "parent_row_id", "level", "sort_order", "project_name", "cost_code",
               "recognized_project_id", "recognized_project_state", "recognized_project_name",
               "recognized_cost_code", "recognized_cost_code_state", "recognized_cost_code_desc")
+    from costflow.services.contract_manual_migration import manual_allocation_protection
+
     from .manual_source_amounts import amount_origin
 
-    candidate = replace(current, **{key: manual[key] for key in fields}, amount_origin=amount_origin(manual),
+    protection = manual_allocation_protection(manual)
+    # Full projection canonicalizes nullable raw captions before storing them.
+    # Match that boundary without relaxing the scalar identity/structure guard.
+    manual_fields = {key: _text(manual[key]) if key in {"project_name", "cost_code"} else manual[key]
+                     for key in fields}
+    candidate = replace(current, **manual_fields, amount_origin=amount_origin(manual),
+                        attribution_locked=protection.attribution_locked,
+                        protected_fields=tuple(sorted(protection.protected_fields)),
                         split_amount=_amount(manual["split_amount"]), is_user_modified=bool(manual["is_user_modified"]))
     after = project_manual_leaf_update(current, candidate, output_revision=output_revision)
     if field != "remark" and not guard.scope.global_write:
@@ -688,11 +710,11 @@ async def write_projected_leaf_edit(cur, *, before: dict, field: str, expected_m
     await cur.execute("""update business_flow_projection_leaf_rows set
         recognized_project_id=%s,recognized_project_state=%s,recognized_project_name=%s,
         recognized_cost_code=%s,recognized_cost_code_state=%s,recognized_cost_code_desc=%s,
-        split_amount=%s,is_user_modified=true,output_revision=%s,updated_at=now()
+        split_amount=%s,is_user_modified=true,contract_allocation=%s::jsonb,output_revision=%s,updated_at=now()
         where org_id=%s and source_key=%s and record_key=%s and row_id=%s and output_revision=%s
         returning row_id""", (after.recognized_project_id, after.recognized_project_state, after.recognized_project_name,
         after.recognized_cost_code, after.recognized_cost_code_state, after.recognized_cost_code_desc,
-        after.split_amount, output_revision, before["org_id"], *record, before["row_id"], before["output_revision"]))
+        after.split_amount, json.dumps(after.contract_allocation, ensure_ascii=False), output_revision, before["org_id"], *record, before["row_id"], before["output_revision"]))
     if not await cur.fetchone():
         raise ValueError("projected edit lost its before version")
     from .vendor_supplier_jobs import advance_scalar_leaf_vendor_binding
@@ -720,7 +742,19 @@ def _group(row):
 def _contribution(row):
     if row["include_in_dynamic"] not in {"yes", "no"}:
         raise ValueError("financial edit requires canonical dynamic membership")
-    return (*_group(row), _amount(row["split_amount"])) if row["include_in_dynamic"] == "yes" else None
+    if row["include_in_dynamic"] != "yes":
+        return None
+    key = _group(row)
+    return (*key, _amount(row["split_amount"]),
+            _allocation_leaf(row) if len(json.loads(key[2])) > 1 else None)
+
+
+
+def _allocation_leaf(row):
+    from .project_rollup_jobs import _allocation_array
+
+    return {"row_id": row["row_id"], "split_amount": _amount(row["split_amount"]),
+            "allocations": deepcopy(_allocation_array(row.get("contract_allocations_json")))}
 
 
 def derive_edit_impact(before: dict, after: dict, field: str) -> EditImpact:
@@ -752,7 +786,7 @@ def compute_financial_patch(inputs: ProjectFinancialInputs, impact: EditImpact) 
         return FinancialPatch(inputs, (), None)
     if not set(impact.project_ids) <= set(inputs.project_ids):
         raise ValueError("financial edit inputs omit an affected project")
-    grouped = {}
+    grouped, allocated_leaves = {}, {}
     for row in inputs.flow_rows:
         key = _group(row)
         count = row["row_count"]
@@ -760,11 +794,32 @@ def compute_financial_patch(inputs: ProjectFinancialInputs, impact: EditImpact) 
             raise ValueError("financial input row count is invalid")
         amount, previous_count = grouped.get(key, (Decimal(0), 0))
         grouped[key] = amount + _amount(row["paid_amount"]), previous_count + count
+        if len(json.loads(key[2])) > 1:
+            from .project_rollup_jobs import _allocation_array
+
+            allocated_leaves.setdefault(key, []).extend(deepcopy(
+                _allocation_array(row.get("contract_allocation_leaves"))))
     for row, direction in ((impact.before, -1), (impact.after, 1)):
         contribution = _contribution(row)
         if contribution is None:
             continue
         key, value = contribution[:3], contribution[3]
+        if contribution[4] is not None:
+            leaves = allocated_leaves.setdefault(key, [])
+            matches = [leaf for leaf in leaves if leaf.get("row_id") == row["row_id"]]
+            if direction == -1:
+                if len(matches) != 1:
+                    raise ValueError("financial input does not contain the old allocated leaf")
+                retained = matches[0]
+                retained_value = {**retained, "split_amount": _amount(retained["split_amount"]),
+                                  "allocations": _allocation_array(retained.get("allocations"))}
+                if retained_value != contribution[4]:
+                    raise ValueError("financial input differs from the old contract allocations")
+                leaves.remove(retained)
+            elif matches:
+                raise ValueError("financial input duplicates an allocated leaf")
+            else:
+                leaves.append(contribution[4])
         amount, count = grouped.get(key, (Decimal(0), 0))
         if direction == -1 and count == 0:
             raise ValueError("financial input does not contain the old leaf contribution")
@@ -778,6 +833,7 @@ def compute_financial_patch(inputs: ProjectFinancialInputs, impact: EditImpact) 
     updated = replace(inputs, flow_rows=[{
         "project_id": key[0], "cost_code": key[1], "contract_ids_json": key[2],
         "paid_amount": amount, "row_count": count,
+        **({"contract_allocation_leaves": allocated_leaves[key]} if key in allocated_leaves else {}),
     } for key, (amount, count) in sorted(grouped.items())])
     before_result, after_result = compute_project_financial_pair(inputs, updated.flow_rows)
     changed = tuple(project for project in impact.project_ids

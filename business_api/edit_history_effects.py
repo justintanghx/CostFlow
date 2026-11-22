@@ -97,6 +97,11 @@ def targets_for(body):
             targets.append({"table": "cloud_contract_row_overrides", "keys": {"row_id": body.entity_id},
                             "fields": ["contract_ids_json", "raw_json", "is_deleted"],
                             "value_field": "contract_ids_json", "split_assignment_guard": True})
+        elif field in {"split_amount", "recognized_cost_code", "recognized_project_name"}:
+            targets.append({"table": "cloud_contract_row_overrides", "keys": {"row_id": body.entity_id},
+                            "fields": ["contract_ids_json", "raw_json", "is_deleted"],
+                            "value_field": "contract_ids_json", "split_assignment_guard": True,
+                            "allocation_input_guard": True})
         return targets
     if body.entity_type == "cell_state" and body.operation == "upsert":
         record_id, column = _cell_state_identity(body)
@@ -138,7 +143,18 @@ def _where(target, org_id):
     return sql.SQL(" and ").join(sql.SQL("{}=%s").format(sql.Identifier(key)) for key in keys), tuple(keys.values())
 
 
-async def read_effects(cur, body, user, *, lock=False, before_forward=False):
+def recorded_effect_targets(expected, effects):
+    """Accept the precise pre-allocation-guard split history, no arbitrary targets."""
+    actual = [item["target"] for item in effects]
+    if actual == expected:
+        return expected
+    if len(expected) == 2 and expected[-1].get("allocation_input_guard") and actual == expected[:1]:
+        return expected[:1]
+    raise MutationRejected(409, "edit_history_rules_changed", "this edit's restoration rules changed")
+
+
+
+async def read_effects(cur, body, user, *, lock=False, before_forward=False, recorded_effects=None):
     from psycopg import sql
 
     result = []
@@ -148,6 +164,8 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
 
     structural = await structure_targets(cur, body, user)
     targets = structural or await contract_targets(cur, body, user) or await budget_current_targets(cur, body, user) or targets_for(body)
+    if recorded_effects is not None:
+        targets = recorded_effect_targets(targets, recorded_effects)
     structural_rows = await read_structure_rows(cur, structural, user, lock=lock) if structural else {}
     for target in targets:
         if structural:
@@ -544,8 +562,7 @@ async def apply_inverse(cur, body, user, effects, *, side):
     )
 
     expected_targets = await structure_targets(cur, body, user) or await contract_targets(cur, body, user) or await budget_current_targets(cur, body, user) or targets_for(body)
-    if [item["target"] for item in effects] != expected_targets:
-        raise MutationRejected(409, "edit_history_rules_changed", "this edit's restoration rules changed")
+    recorded_effect_targets(expected_targets, effects)
     if body.entity_type == "project_budget_version" and body.operation == "rename":
         from .budget_move_history import apply_move_inverse
 
@@ -608,6 +625,8 @@ async def apply_inverse(cur, body, user, effects, *, side):
     for effect in effects:
         target = effect["target"]
         desired = effect[side]
+        if target.get("allocation_input_guard") and effect["before"] == effect["after"]:
+            continue  # The typed edit did not invalidate this assignment.
         values = dict(desired) if desired is not None else {"is_deleted": 1}
         if desired is None and target["table"] == "cell_state":
             values.update(source="auto", is_user_modified=0)

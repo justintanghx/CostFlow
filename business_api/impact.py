@@ -223,6 +223,7 @@ DEFAULT_RULES: tuple[ImpactRule, ...] = (
         compute_jobs=[
             "rebuild_split_rows",
             "rebuild_vendor_resolution",
+            "recalculate_contract_rollups",
             "recalculate_supplier_rollups",
             "recalculate_project_rollups",
         ],
