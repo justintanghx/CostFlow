@@ -1,0 +1,73 @@
+"""Native contract displays consume the same validated leaf shares as finance."""
+
+from copy import deepcopy
+
+import pytest
+
+from business_api.analysis_projections import _contract_display_allocations
+from costflow.services.project_fact_views import (
+    build_contract_displays,
+    normalize_project_flow_input,
+)
+from costflow.services.project_facts import (
+    ReadModelUnavailable,
+    _unpack_project_scope,
+    pack_project_facts,
+)
+from tests.test_source_contract_financial_allocations import CODE, allocation_inputs
+
+
+def display_inputs():
+    inputs, leaf = allocation_inputs()
+    rows = [{**row, "physical_lines": [row]} for row in inputs.contract_rows]
+    allocations = _contract_display_allocations(rows, cost_code_rows=inputs.cost_code_rows, project_ids=("project-1",))
+    flow = normalize_project_flow_input({**leaf, "include_in_dynamic": "yes"},
+        entries={CODE: {"description": "Scope", "level": 3}}, contract_entries={}, ledger_annotations={})
+    return inputs, rows, allocations, flow
+
+
+def test_native_display_and_packed_context_preserve_actual_multi_contract_overrun():
+    from tests.test_project_fact_views import _canonical_financial_fixture
+
+    inputs, rows, allocations, flow = display_inputs()
+    displayed = build_contract_displays(allocations, flow_rows=[flow], contract_rows=rows)
+    assert sorted(item["paid"] for item in displayed[CODE]["entries"]) == [30, 120]
+    assert displayed[CODE]["commitment"] == 200
+    scope, old, _ = _canonical_financial_fixture()
+    scope.update(flows=[flow], contract_rows=rows, contract_display_inputs=allocations,
+                 contract_displays=displayed, cost_code_rows=inputs.cost_code_rows)
+    packet = pack_project_facts(scope, org_id="local", project_id="project-1", revision=old["revision"],
+                               component_revisions=old["component_revisions"], canonical_financial_values=True)
+    assert all("physical_lines" not in row and "contract_raw_json" not in row for row in packet["scope"]["contract_rows"])
+    assert _unpack_project_scope(packet, "project-1")["contract_displays"] == displayed
+
+
+@pytest.mark.parametrize("damage", ["amount", "scope", "line", "duplicate", "missing", "ids", "physical_duplicate"])
+def test_native_display_uses_financial_evidence_guards(damage):
+    _inputs, rows, allocations, flow = display_inputs()
+    shares = flow["contract_allocations_json"]
+    if damage == "amount":
+        shares[0]["amount_minor"] += 1
+    elif damage == "scope":
+        shares[0]["code"] = "02-00-0000"
+    elif damage == "line":
+        shares[0]["contract_line_ids"] = ["foreign"]
+    elif damage == "duplicate":
+        shares.append(deepcopy(shares[0]))
+    elif damage == "missing":
+        flow.pop("contract_allocations_json")
+    elif damage == "ids":
+        flow["contract_ids"] = [flow["contract_ids"][0], "foreign"]
+    else:
+        rows.append(deepcopy(rows[0]))
+    with pytest.raises(ReadModelUnavailable):
+        build_contract_displays(allocations, flow_rows=[flow], contract_rows=rows)
+
+
+@pytest.mark.parametrize("ids", [[], ["first"]])
+def test_native_manual_effective_clear_or_single_choice_ignores_old_shares(ids):
+    _inputs, rows, allocations, flow = display_inputs()
+    flow["contract_ids"] = [allocations[0]["contract_id"]] if ids else []
+    flow["contract_allocations_json"] = "malformed stale automatic evidence"
+    displayed = build_contract_displays(allocations, flow_rows=[flow], contract_rows=rows)
+    assert sorted(item["paid"] for item in displayed[CODE]["entries"]) == ([0, 150] if ids else [0, 0])

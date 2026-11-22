@@ -349,3 +349,47 @@ def test_exact_link_to_wholly_unclassified_contract_does_not_duplicate_commitmen
     facts = _load(contracts=[_contract("Unclassified agreement", 800, code="")],
                   flows=[_flow(500, "Unclassified agreement")])
     assert facts.incurred == Decimal("800")
+
+
+def _source_contract(identity, amount, *, awarded=True, date="2026-01-01"):
+    from costflow.services.contract_source_records import mapped_contract_packets
+    mapped = {
+        "source_identity": ["tenant", "international", "base", "table", identity],
+        "raw_record": {"record_id": identity, "fields": {"Final": amount}},
+        "issues": [], "eligible": True, "vendor_id": "supplier-1", "vendor_name": "Supplier",
+        "project_id": "project-1", "projects": [{"project_id": "project-1", "project_name": "Project"}],
+        "amount": str(amount), "awarded": awarded, "change_order": False,
+        "scope": ["Scope"], "date_utc": date, "codes": [CODE],
+        "details": [{"project_id": "project-1", "code": CODE, "amount": str(amount),
+                     "basis": "source_single_project_single_code"}],
+    }
+    (packet,) = mapped_contract_packets([mapped], {CODE})
+    contract = packet["source_contract"]
+    return {**_contract(contract["contract_id"], amount), "contract_name": "Same Scope",
+            "vendor_id": "supplier-1", "vendor_name": "Supplier", "signed_date": date,
+            "line_id": contract["details"][0]["line_id"], "contract_raw_json": {"_source_contract": packet}}
+
+
+def test_actual_financial_loader_counts_only_complete_source_contracts_and_deduplicates_paid():
+    eligible = _source_contract("source-a", 100)
+    pending = _source_contract("source-b", 900, awarded=False)
+    for _ in range(2):
+        facts = _load(contracts=[eligible, pending],
+                      flows=[_flow(80, eligible["contract_id"]), _flow(50, pending["contract_id"])])
+        assert facts.incurred == Decimal("150")
+        assert facts.paid == Decimal("130")
+
+
+def test_actual_financial_loader_keeps_date_distinct_source_contracts_independent():
+    first = _source_contract("source-a", 100)
+    second = _source_contract("source-b", 100, date="2026-02-01")
+    facts = _load(contracts=[first, second], flows=[_flow(120, first["contract_id"])])
+    assert facts.incurred == Decimal("220")
+    assert facts.paid == Decimal("120")
+
+
+def test_actual_financial_loader_does_not_count_stale_physical_source_lines():
+    row = _source_contract("source-a", 100)
+    row["split_amount"] = 500
+    facts = _load(contracts=[row], flows=[_flow(80, row["contract_id"])])
+    assert facts.incurred == Decimal("80")

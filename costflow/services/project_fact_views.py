@@ -1571,23 +1571,46 @@ def _financial_values_object(value: Any) -> dict[str, Any]:
     raise ReadModelUnavailable("authoritative JSON object is missing")
 
 
-def build_contract_displays(allocations, *, flow_rows):
+def build_contract_displays(allocations, *, flow_rows, contract_rows=()):
     """Format server-recognized contract allocations against canonical leaves."""
+    from .contract_cost_shares import ContractAllocationError, flow_contract_cost_shares
+
+    contract_lines = None
     paid_by_contract_code: dict[tuple[str, str], float] = {}
     for flow in flow_rows:
         contract_ids = tuple(flow.get("contract_ids") or ())
-        if len(contract_ids) > 1:
-            raise ReadModelUnavailable(
-                "a flow leaf has ambiguous authoritative contract attribution"
-            )
-        if not contract_ids:
-            continue
         code = _text(flow.get("scope_cost_code"))
-        key = (contract_ids[0], code)
-        paid_by_contract_code[key] = round(
-            paid_by_contract_code.get(key, 0.0) + _to_float(flow.get("split_amount")),
-            2,
-        )
+        if len(contract_ids) > 1:
+            if contract_lines is None:
+                contract_lines = {}
+                display_scopes = {(item["contract_id"], item["leaf_code"]) for item in allocations}
+                for row in contract_rows:
+                    cid, line_id = _text(row.get("contract_id")), _text(row.get("line_id"))
+                    line_code = _text(row.get("scope_cost_code"))
+                    if not line_id or (cid, line_code) not in display_scopes:
+                        continue
+                    if line_id in contract_lines:
+                        raise ReadModelUnavailable("contract display contains duplicate physical lines")
+                    contract_lines[line_id] = (cid,
+                        _text(row.get("line_project_id") or row.get("contract_project_id")), line_code)
+            scope = (_text(flow.get("project_id") or flow.get("recognized_project_id")), code)
+            try:
+                shares = flow_contract_cost_shares({"contract_ids_json": list(contract_ids),
+                    "paid_amount": flow.get("split_amount"), "row_count": 1,
+                    "contract_allocation_leaves": [{"row_id": flow.get("row_id"),
+                        "split_amount": flow.get("split_amount"), "allocations": flow.get("contract_allocations_json")}]},
+                    scope, contract_lines)
+            except ContractAllocationError as exc:
+                raise ReadModelUnavailable(str(exc)) from exc
+        else:
+            # Pending/cleared choices and a new single manual selection never
+            # consult stale automatic multi-contract evidence.
+            shares = [(contract_ids, flow.get("split_amount"))]
+        for ids, amount in shares:
+            if not ids:
+                continue
+            key = (ids[0], code)
+            paid_by_contract_code[key] = round(paid_by_contract_code.get(key, 0.0) + _to_float(amount), 2)
 
     codes = {fact["leaf_code"] for fact in allocations}
     for code in list(codes):
