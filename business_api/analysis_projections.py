@@ -17,6 +17,7 @@ from typing import Any
 
 from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
 from costflow.cost_rollup import code_level
+from costflow.services.contract_source_records import source_contract_packet_from_raw
 from costflow.services.project_fact_views import (
     _attributed_contract_display as _attributed_contract_display,
 )
@@ -90,7 +91,8 @@ from costflow.services.project_fact_views import (
 )
 
 from .cache_memory import retained_payload_bytes
-from .canonical_cost_facts import canonical_flow_cost_facts_cte
+from .canonical_cost_facts import canonical_flow_cost_facts_cte, effective_contract_ids_sql
+from .project_grouping import project_directory_sql, project_group_sql
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
 ANALYSIS_VIEW_KEYS = frozenset({"cost_code", "fee_category", "metrics", "supplier", "payment", "cost_summary_detail"})
@@ -314,6 +316,7 @@ def exact_metrics_widget_payload(
         fetchall,
         org_id=org_id,
         project_ids=tuple(projects),
+        dictionary=desc_by_code,
     )
     contract = metrics_view.build_contract_table(
         indicator_views.contract_unit_rates(
@@ -346,12 +349,14 @@ def _metrics_contract_inputs(
     *,
     org_id: str,
     project_ids: tuple[str, ...],
+    dictionary=(),
 ) -> list[dict[str, Any]]:
     rows = fetchall(
         """select contract.id,contract.contract_name,
           coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
                    contract.vendor_name) as vendor_name,
           contract.contract_amount,contract.signed_date,contract.remark,
+          contract.vendor_id,contract.raw_json as contract_raw_json,
           contract.project_id as contract_project_id,
           line.id as line_id,line.scope_cost_code,line.split_amount,
           line.raw_json as line_raw_json,
@@ -375,17 +380,29 @@ def _metrics_contract_inputs(
          and imported_vendor.vendor_id=contract.vendor_id
          and coalesce(imported_vendor.is_deleted,0)=0
         where contract.org_id=%s and coalesce(contract.is_deleted,0)=0
-          and coalesce(nullif(line.project_id,''),contract.project_id)=any(%s::text[])
-        order by contract.created_at,contract.id,line.created_at,line.id""",
-        (org_id, list(project_ids)),
+          and (contract.project_id=any(%s::text[]) or exists(
+            select 1 from cloud_contract_ledger_lines selected_line
+            where selected_line.org_id=contract.org_id and selected_line.contract_id=contract.id
+              and coalesce(selected_line.is_deleted,0)=0
+              and coalesce(nullif(selected_line.project_id,''),contract.project_id)=any(%s::text[])))
+        order by contract.created_at,contract.id,line.created_at,line.id limit %s""",
+        (org_id, list(project_ids), list(project_ids), _ANALYSIS_INPUT_ROW_LIMIT + 1),
     )
+    rows = list(rows)
+    if len(rows) > _ANALYSIS_INPUT_ROW_LIMIT:
+        raise ReadModelUnavailable("metrics contract physical lines exceed bounded analysis input")
     from costflow.services.contract_ledger_split import (
         reconcile_effective_contract_line_amounts,
     )
 
     by_id: dict[str, dict[str, Any]] = {}
-    for raw in reconcile_effective_contract_line_amounts(rows):
+    from costflow.services.contract_source_records import cost_eligible_contract_rows
+
+    physical = reconcile_effective_contract_line_amounts(rows)
+    for raw in cost_eligible_contract_rows(physical, dictionary, complete_contract_rows=physical):
         row = dict(raw)
+        if _text(row.get("line_project_id") or row.get("contract_project_id")) not in project_ids:
+            continue
         contract_id = _text(row.get("id"))
         if not contract_id:
             continue
@@ -660,10 +677,11 @@ def _metadata(
     view_key: str,
     project_ids: tuple[str, ...],
     prepared_project_revision: int | None = None,
+    transaction_directory=None,
 ) -> dict[str, Any]:
     if view_key == "supplier":
         rows = fetchall(
-            """
+            f"""
             select output.output_revision,output.created_at as generated_at,
               output.vendor_resolution_revision,
               (select count(*) from cloud_vendor_master vendor
@@ -673,11 +691,11 @@ def _metadata(
                from cloud_vendor_master vendor
                where vendor.org_id=%s and coalesce(vendor.is_deleted,0)=0)
                as vendor_master_revision_sum,
-              (select count(*) from cloud_project_master project
+              (select count(*) from {project_directory_sql()} project
                where project.org_id=%s and project.project_id=any(%s)
                  and coalesce(project.is_deleted,0)=0) as project_count,
               (select coalesce(sum(coalesce(project.revision,0)),0)
-               from cloud_project_master project
+               from {project_directory_sql()} project
                where project.org_id=%s and project.project_id=any(%s)
                  and coalesce(project.is_deleted,0)=0)
                as project_revision_sum
@@ -707,13 +725,13 @@ def _metadata(
         }
     if view_key == "metrics":
         rows = fetchall(
-            """
+            f"""
             select output.output_revision, output.created_at as generated_at,
-              (select count(*) from cloud_project_master project
+              (select count(*) from {project_directory_sql()} project
                where project.org_id=%s and project.project_id=any(%s)
                  and coalesce(project.is_deleted,0)=0) as project_count,
               (select coalesce(sum(coalesce(project.revision,0)),0)
-               from cloud_project_master project
+               from {project_directory_sql()} project
                where project.org_id=%s and project.project_id=any(%s)
                  and coalesce(project.is_deleted,0)=0)
                as project_revision_sum
@@ -764,8 +782,11 @@ def _metadata(
         }
     if view_key not in {"cost_code", "fee_category"}:
         raise ReadModelUnavailable(f"analysis projection {view_key!r} is unavailable")
+    directory_prefix, directory_source, directory_params = (
+        transaction_directory.query_parts() if transaction_directory is not None
+        else ("", project_directory_sql(), ()))
     rows = fetchall(
-        """
+        f"""{directory_prefix}
         select output.output_revision, output.created_at as flow_generated_at,
           coalesce(project_rollup.output_revision,0) as project_rollup_revision,
           coalesce(project_rollup.created_at::text,'') as project_generated_at,
@@ -805,11 +826,11 @@ def _metadata(
           (select coalesce(sum(coalesce(dict.revision,0)),0)
            from cloud_cost_code_dict dict
            where dict.org_id=%s and coalesce(dict.is_deleted,0)=0) as cost_code_revision_sum,
-          (select count(*) from cloud_project_master project
+          (select count(*) from {directory_source} project
            where project.org_id=%s and project.project_id=any(%s)
              and coalesce(project.is_deleted,0)=0) as project_count,
           (select coalesce(sum(coalesce(project.revision,0)),0)
-           from cloud_project_master project
+           from {directory_source} project
            where project.org_id=%s and project.project_id=any(%s)
              and coalesce(project.is_deleted,0)=0) as project_revision_sum,
           (select coalesce(sum(ledger.revision),0) from business_financial_ledgers ledger
@@ -832,7 +853,7 @@ def _metadata(
         order by output.output_revision desc
         limit 1
         """,
-        (
+        directory_params + (
             org_id,
             list(project_ids),
             list(project_ids),
@@ -993,11 +1014,11 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
               select scoped.org_id,scoped.source_key,scoped.record_key,
                      scoped.row_id,scoped.parent_row_id,
                      scoped.row_id as origin_row_id,
-                     scoped.recognized_project_id as project_id,
+                     {project_group_sql("scoped")} as project_id,
                      scoped.split_amount as selected_split_amount
               from business_flow_projection_leaf_rows scoped
               where scoped.org_id=%s and scoped.is_leaf=true
-                and scoped.recognized_project_id=any(%s)
+                and {project_group_sql("scoped")}=any(%s)
               union
               select parent.org_id,parent.source_key,parent.record_key,
                      parent.row_id,parent.parent_row_id,
@@ -1043,13 +1064,13 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
                      -- this boundary the planner can use the project-order index
                      -- with no project predicate for every displayed leaf.
                      with record_projects as materialized (
-                       select sibling.recognized_project_id
+                       select {project_group_sql("sibling")} as recognized_project_id
                        from business_flow_projection_leaf_rows sibling
                        where sibling.org_id=fact.org_id
                          and sibling.source_key=fact.source_key
                          and sibling.record_key=fact.record_key
                          and sibling.is_leaf=true
-                         and nullif(btrim(sibling.recognized_project_id),'') is not null
+                         and {project_group_sql("sibling")} is not null
                      )
                      select distinct recognized_project_id from record_projects
                      order by recognized_project_id
@@ -1086,7 +1107,7 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
                    ) as attachment_count,
                    fact.attachment,fact.split_row_type,fact.split_basis,
                    fact.remark,
-                   fact.allocation_line_id,
+                   fact.allocation_line_id,fact.contract_allocation,
                    fact.include_in_dynamic,
                    fact.include_in_dynamic_revision as cell_state_revision,
                    fact.remark_state_revision,
@@ -1097,8 +1118,8 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
                         else coalesce(vendor.recognized_vendor_state,'') end as vendor_state,
                    override.contract_ids_json as override_contract_ids_json,
                    coalesce(override.revision,0) as allocation_assignment_revision,
-                   coalesce(override.contract_ids_json,
-                            attribution.contract_ids_json,'[]') as contract_ids_json,
+                   {effective_contract_ids_sql()} as contract_ids_json,
+                   coalesce(attribution.allocations_json,'[]') as contract_allocations_json,
                    coalesce(override.revision,attribution.output_revision,0)
                      as contract_override_revision,
                    coalesce(vendor_override_revision.revision,0)
@@ -1125,6 +1146,7 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
             left join business_contract_attribution_rows attribution
               on attribution.org_id=fact.org_id
              and attribution.row_id=fact.row_id
+             and attribution.project_id=fact.project_id
             where fact.org_id=%s
               {project_filter}
               {dynamic_filter}
@@ -1172,7 +1194,8 @@ def read_cost_scope_contract_rows(fetchall: QueryRunner, *, org_id: str,
                             contract.vendor_name) as vendor_name,
                    contract.contract_amount,
                    contract.signed_date,contract.contracting_method,
-                   contract.award_status,
+                   contract.award_status,contract.vendor_id,
+                   contract.raw_json as contract_raw_json,
                    contract.project_id as contract_project_id,
                    line.id as line_id,line.project_id as line_project_id,
                    line.scope_cost_code,line.split_amount,
@@ -1221,8 +1244,42 @@ def read_cost_scope_contract_rows(fetchall: QueryRunner, *, org_id: str,
     )
 
     contract_rows = reconcile_effective_contract_line_amounts(contract_rows)
+    source_ids = sorted({_text(row.get("contract_id")) for row in contract_rows
+                         if source_contract_packet_from_raw(row.get("contract_raw_json")) is not None})
+    if source_ids:
+        physical = list(fetchall(
+            """select line.contract_id,line.id as line_id,line.project_id as line_project_id,
+              line.scope_cost_code,line.split_amount,head.project_id as contract_project_id,
+              head.contract_amount,head.vendor_id,head.raw_json as contract_raw_json
+            from cloud_contract_ledger_lines line join cloud_contract_ledger head
+              on head.org_id=line.org_id and head.id=line.contract_id
+            where line.org_id=%s and line.contract_id=any(%s::text[])
+              and coalesce(line.is_deleted,0)=0 order by line.contract_id,line.id limit %s""",
+            (org_id, source_ids, _ANALYSIS_INPUT_ROW_LIMIT + 1)))
+        if len(physical) > _ANALYSIS_INPUT_ROW_LIMIT:
+            raise ReadModelUnavailable("source contract physical lines exceed bounded analysis input")
+        by_contract = {}
+        for line in physical:
+            by_contract.setdefault(line["contract_id"], []).append(dict(line))
+        contract_rows = [{**row, "physical_lines": by_contract.get(_text(row.get("contract_id")), [])}
+                         if _text(row.get("contract_id")) in source_ids else row for row in contract_rows]
 
     return contract_rows
+
+
+def _cost_eligible_scope_contract_rows(rows, dictionary):
+    from costflow.services.contract_source_records import cost_eligible_contract_rows
+
+    complete, seen = [], set()
+    for row in rows:
+        if source_contract_packet_from_raw(row.get("contract_raw_json")) is None:
+            complete.append(row)
+            continue
+        cid = _text(row.get("contract_id"))
+        if cid not in seen:
+            complete.extend(row.get("physical_lines") or ())
+            seen.add(cid)
+    return cost_eligible_contract_rows(rows, dictionary, complete_contract_rows=complete)
 
 
 def _load_cost_scope(
@@ -1318,7 +1375,10 @@ def _load_cost_scope(
             "project rollup facts are incomplete for the analysis scope"
         )
 
-    contract_rows = read_cost_scope_contract_rows(fetchall, org_id=org_id, project_ids=project_ids)
+    contract_rows = _cost_eligible_scope_contract_rows(
+        read_cost_scope_contract_rows(fetchall, org_id=org_id, project_ids=project_ids),
+        {_text(row.get("code")) for row in cost_code_rows},
+    )
 
     project_master_rows = list(
         fetchall(
@@ -1394,7 +1454,8 @@ def _load_cost_scope(
         cost_code_rows=cost_code_rows,
         project_ids=project_ids,
     )
-    contract_displays = build_contract_displays(contract_display_inputs, flow_rows=normalized_flows)
+    contract_displays = build_contract_displays(contract_display_inputs, flow_rows=normalized_flows,
+                                               contract_rows=contract_rows)
     return {
         "entries": entries,
         "facts": facts,
@@ -1460,6 +1521,10 @@ def _p1_ledger_contracts(
                 "contract_id": contract_id,
                 "name": str(row.get("contract_name") or ""),
                 "vendor": str(row.get("vendor_name") or ""),
+                "project_id": _text(row.get("line_project_id") or row.get("contract_project_id")),
+                "vendor_id": _text(row.get("vendor_id")),
+                "source_packet": source_contract_packet_from_raw(row.get("contract_raw_json")),
+                "physical_lines": row.get("physical_lines"),
                 "project": project_id,
                 "amount": _to_float(row.get("contract_amount")),
                 "signed_date": str(row.get("signed_date") or ""),
@@ -1497,7 +1562,7 @@ def _p1_ledger_contracts(
 
 def _contract_display_by_code(contract_rows, *, cost_code_rows, flow_rows, project_ids):
     return build_contract_displays(_contract_display_allocations(contract_rows,
-        cost_code_rows=cost_code_rows, project_ids=project_ids), flow_rows=flow_rows)
+        cost_code_rows=cost_code_rows, project_ids=project_ids), flow_rows=flow_rows, contract_rows=contract_rows)
 
 
 def _contract_display_allocations(
@@ -1537,6 +1602,10 @@ def _contract_display_allocations(
                 "contract_id": contract_id,
                 "name": _text(row.get("contract_name")),
                 "vendor": _text(row.get("vendor_name")),
+                "project_id": project_id,
+                "vendor_id": _text(row.get("vendor_id")),
+                "source_packet": source_contract_packet_from_raw(row.get("contract_raw_json")),
+                "physical_lines": row.get("physical_lines"),
                 "project": project_id,
                 "amount": _to_float(row.get("contract_amount")),
                 "signed_date": _text(row.get("signed_date")),
@@ -1565,7 +1634,9 @@ def _contract_display_allocations(
     }
     allocations: dict[tuple[str, str], dict[str, Any]] = {}
     for item in recognized:
-        if not item.signed or not item.leaf_code:
+        # Complete physical rows validate a source contract across projects;
+        # only the authorized project slice is displayable in this view.
+        if not item.signed or not item.leaf_code or item.project not in project_ids:
             continue
         key = (item.contract_id, item.leaf_code)
         contract = metadata.get((item.contract_id, _text(item.project).casefold()))
@@ -1626,7 +1697,7 @@ def _metric_rows(
     limit: int,
 ) -> list[dict[str, Any]]:
     rows = fetchall(
-        """
+        f"""
         select 'metrics:' || rollup.project_id as sort_key,
                rollup.project_id,
                coalesce(nullif(project.project_name,''),
@@ -1637,7 +1708,7 @@ def _metric_rows(
                rollup.values->>'summary_budget_unit_metric' as budget_unit_metric,
                rollup.values->>'summary_dynamic_unit_metric' as dynamic_unit_metric
         from business_project_financial_current_read rollup
-        join cloud_project_master project
+        join {project_directory_sql()} project
           on project.org_id=rollup.org_id
          and project.project_id=rollup.project_id
          and coalesce(project.is_deleted,0)=0
@@ -1749,7 +1820,7 @@ def _load_supplier_rows(
                  master.vendor_id is null as is_unmatched,
                  fact.split_amount::numeric as split_amount
           from canonical_flow_cost_facts fact
-          join cloud_project_master project
+          join {project_directory_sql()} project
             on project.org_id=fact.org_id
            and project.project_id=fact.project_id
            and coalesce(project.is_deleted,0)=0
@@ -1901,13 +1972,13 @@ def _load_payment_source_rows(
           sum(fact.split_amount) as split_amount,
           fact.flow_type,fact.flow_status as status,fact.request_no,
           fact.include_in_dynamic_override as dynamic_override,
-          fact.recognized_project_name as project_name,
+          coalesce(nullif(fact.recognized_project_name,''),project.project_name) as project_name,
           dict.description as cost_code_description,
           dict.desc_zh as cost_code_description_zh,rollup.values->>'summary_budget_amount' as budget_amount,
           rollup.values->>'summary_dynamic_cost' as dynamic_cost,
           rollup.values->>'summary_incurred_cost' as incurred_cost
         from canonical_flow_cost_facts fact
-        join cloud_project_master project on project.org_id=fact.org_id and project.project_id=fact.project_id
+        join {project_directory_sql()} project on project.org_id=fact.org_id and project.project_id=fact.project_id
           and coalesce(project.is_deleted,0)=0
         left join cloud_cost_code_dict dict on dict.org_id=fact.org_id and dict.code=fact.cost_code
           and coalesce(dict.is_deleted,0)=0
@@ -1917,7 +1988,7 @@ def _load_payment_source_rows(
           and (%s::text[] = '{{}}'::text[] or fact.record_key=any(%s))
         group by fact.project_id,fact.cost_code,
           fact.flow_type,fact.flow_status,fact.request_no,
-          fact.include_in_dynamic_override,fact.recognized_project_name,
+          fact.include_in_dynamic_override,fact.recognized_project_name,project.project_name,
           dict.description,dict.desc_zh,
           rollup.values->>'summary_budget_amount',
           rollup.values->>'summary_dynamic_cost',

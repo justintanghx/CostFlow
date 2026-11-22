@@ -10,8 +10,32 @@ from __future__ import annotations
 
 from .financial_authority import p1_effective_in_dynamic_sql
 from .leaf_cell_overrides import effective_recognized_code_sql, leaf_override_sql
+from .project_grouping import project_group_sql
 
 CANONICAL_FLOW_COST_FACT_INTERFACE = "canonical_flow_cost_facts.v1"
+
+
+def effective_contract_ids_sql(*, override_alias: str = "override", attribution_alias: str = "attribution") -> str:
+    """Unresolved retained manual IDs are locked choices, never deductions.
+
+    Their original values remain in the input table and recovery journal. A
+    matching active ID alone does not prove that the restored association is
+    valid. Returning an explicit empty list also prevents automatic fallback.
+    """
+    if not override_alias.isidentifier() or not attribution_alias.isidentifier():
+        raise ValueError("contract assignment aliases must be identifiers")
+    return (f"case when coalesce(nullif({override_alias}.raw_json,''),'{{}}')::jsonb "
+            "#>> '{contract_rebuild,status}' = 'pending_restore' then '[]' "
+            f"else coalesce({override_alias}.contract_ids_json,"
+            f"{attribution_alias}.contract_ids_json,'[]') end")
+
+
+def source_currency_cost_eligible_sql(*, leaf_alias: str = "leaf") -> str:
+    """Consume the verified source warning, without reinterpreting manual data."""
+    if not leaf_alias.isidentifier():
+        raise ValueError("leaf alias must be an identifier")
+    return (f"not (coalesce({leaf_alias}.warning_flags,'[]'::jsonb) "
+            "? 'source_currency_unsupported_or_ambiguous')")
 
 
 def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", project_scoped: bool = False,
@@ -41,6 +65,7 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
         cell_alias="include_state",
     )
     effective = leaf_override_sql("include_in_dynamic", f"case when {effective} then 'yes' else 'no' end")
+    effective = f"case when {source_currency_cost_eligible_sql()} then {effective} else 'no' end"
     remark = leaf_override_sql("remark", "coalesce(remark_state.value,source.remark,'')")
     dynamic_override = leaf_override_sql("include_in_dynamic", "coalesce(include_state.value,'')")
     leaf_relation = "business_flow_projection_leaf_rows"
@@ -49,7 +74,7 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
         leaf_relation = f"{name}_project_leaves"
         scoped_input = f"""{leaf_relation} as materialized (
           select * from business_flow_projection_leaf_rows
-          where org_id=%s and is_leaf=true and recognized_project_id=any(%s)
+          where org_id=%s and is_leaf=true and {project_group_sql("business_flow_projection_leaf_rows")}=any(%s)
         ), """
     elif record_scoped:
         leaf_relation = f"{name}_record_leaves"
@@ -69,7 +94,7 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
       select /* {CANONICAL_FLOW_COST_FACT_INTERFACE} */
              leaf.org_id,leaf.source_key,leaf.record_key,leaf.record_id,
              leaf.row_id,leaf.parent_row_id,leaf.level,leaf.sort_order,
-             leaf.recognized_project_id as project_id,
+             {project_group_sql()} as project_id,
              leaf.recognized_project_id,leaf.recognized_project_name,
              leaf.recognized_project_state,
              leaf.recognized_cost_code,leaf.recognized_cost_code_desc,
@@ -82,6 +107,7 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
              coalesce(leaf.split_amount,0)::numeric as split_amount,
              leaf.split_basis as projection_split_basis,
              leaf.warning_flags,leaf.is_user_modified,leaf.output_revision,
+             leaf.contract_allocation,
              source.source_row,source.amount as source_flow_amount,
              coalesce(nullif(amount_state.value,''),source.amount) as flow_amount,
              source.request_no,source.flow_type,source.status as flow_status,
@@ -126,8 +152,9 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
        and remark_state.column='remark'
        and coalesce(remark_state.is_deleted,0)=0
       where leaf.org_id=%s and leaf.is_leaf=true
-        and nullif(btrim(leaf.recognized_project_id),'') is not null
-        and leaf.recognized_project_state in
+        and {project_group_sql()} is not null
+        and (leaf.recognized_project_state in
             ('confirmed','suggested','manual_override','user')
+          or nullif(btrim(leaf.recognized_project_id),'') is null)
     )
     """.strip()

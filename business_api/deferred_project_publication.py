@@ -9,6 +9,7 @@ import uuid
 from costflow.services.project_facts import ASSEMBLER_VERSION, SCHEMA_VERSION
 
 from .change_events import canonical_content_hash
+from .project_grouping import project_directory_sql
 from .read_models import ProjectRuntimeRepairRequired, ReadModelPending, ReadModelUnavailable
 
 DEFERRED_PUBLICATION_MODE = "deferred_v1"
@@ -167,7 +168,7 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids, include_financ
           offset 0
         ) uncovered where global_financial or (empty_scope_global and project_ids='[]'::jsonb)
           or project_ids ? project.project_id or directory) as blocked
-      from cloud_project_master project left join latest on true
+      from {project_directory_sql()} project left join latest on true
       left join business_dependency_revisions display on display.org_id=project.org_id
         and display.scope_key='project-display:' || project.project_id
       left join snapshots snapshot

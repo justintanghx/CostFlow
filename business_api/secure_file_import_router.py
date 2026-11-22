@@ -58,7 +58,16 @@ def create_secure_file_import_router(
             metadata = _import_request_from_headers(request)
             user = await resolve_user(request)
             await require_session(user, metadata.actor_session_id)
-            return await service.resume_preview(user=user, request=metadata)
+
+            async def reauthorize():
+                current = await resolve_user(request)
+                await require_session(current, metadata.actor_session_id)
+                if current != user:
+                    raise ImportAuthorizationError("import recovery identity changed")
+                return current
+
+            return await service.resume_preview(
+                user=user, request=metadata, reauthorize=reauthorize)
         except KeyError as exc:
             raise HTTPException(
                 status_code=404,

@@ -61,10 +61,14 @@ class RecognizedContract:
     method_suffix: str = (
         "0030"  # 承包方式分类(0010人工/0020材料/0030分包); division 合同归集 20 的判据
     )
+    source_bound: bool = False
 
 
 class ContractIndex:
     def __init__(self, recognized: List[RecognizedContract]):
+        self.vendor_resolver = None
+        self.source_mode = False
+        self.source_eligibilities = ()
         self.recognized = recognized
         self.commitment_by_project_code: Dict[Tuple[str, str], float] = {}
         self.names_by_project_code: Dict[Tuple[str, str], List[str]] = {}
@@ -79,9 +83,14 @@ class ContractIndex:
             nm = self.names_by_project_code.setdefault(pk, [])
             if rc.name and rc.name not in nm:
                 nm.append(rc.name)
-            self._by_project_section.setdefault((_norm(rc.project), rc.section), []).append(rc)
+            if not rc.source_bound:
+                self._by_project_section.setdefault((_norm(rc.project), rc.section), []).append(rc)
         for lst in self._by_project_section.values():
             lst.sort(key=lambda r: r.contract_id)  # 确定性
+
+    def allocate_source_detail(self, detail):
+        from .contract_source_allocation import allocate_source_detail
+        return allocate_source_detail(detail, self.source_eligibilities)
 
     def commitment_for_project(self, project) -> Dict[str, float]:
         """某项目 ``{叶子码: 承诺额}``(仅已签)。供视角承诺口径 commitment_by_code。"""
@@ -143,7 +152,20 @@ class ContractIndex:
         vendor_resolver,
     ) -> "ContractIndex":
         recognized: List[RecognizedContract] = []
+        assessments = {}
+        source_displays = {}
+        project_displays = {c.project_id: c.project for c in contracts if c.source_packet is not None and c.project_id and c.project}
+        from .contract_matching import assess_ledger_source_contract
         for c in contracts:
+            if c.source_packet is not None:
+                assessed = assess_ledger_source_contract(c, cost_code_index.by_code)
+                previous = assessments.get(c.contract_id)
+                if previous is not None and previous != assessed:
+                    raise ValueError("source_contract_duplicate_conflict")
+                assessments[c.contract_id] = assessed
+                source_displays[c.contract_id] = c
+                continue
+
             signed = _is_signed(getattr(c, "award_status", ""))
             vk, vname = vendor_key(vendor_resolver, getattr(c, "vendor", ""))
             method = getattr(c, "contract_method", "")
@@ -168,7 +190,26 @@ class ContractIndex:
                         method_suffix=msuffix,
                     )
                 )
-        return cls(recognized)
+        for cid, assessed in assessments.items():
+            if not assessed.eligible:
+                continue
+            c = source_displays[cid]
+            display = c.source_packet.get("display", {})
+            for line in assessed.contract.details:
+                recognized.append(RecognizedContract(
+                    contract_id=cid,
+                    project=project_displays.get(line.project_id, line.project_id),
+                    leaf_code=line.code, section=_section_of(line.code),
+                    vendor_key=assessed.contract.supplier_key,
+                    vendor_name=display.get("vendor_name", c.vendor),
+                    commitment=line.amount_minor / 100, signed=True,
+                    name=c.name or assessed.contract.scope, source_bound=True,
+                    method_suffix=line.code.rsplit("-", 1)[-1]))
+        index = cls(recognized)
+        index.vendor_resolver = vendor_resolver
+        index.source_mode = bool(assessments)
+        index.source_eligibilities = tuple(assessments.values())
+        return index
 
 
 def _dedup_ledger_contracts(contracts: List[LedgerContract]) -> List[LedgerContract]:
@@ -192,7 +233,16 @@ def _dedup_ledger_contracts(contracts: List[LedgerContract]) -> List[LedgerContr
             str(getattr(x, "contract_id", "")),
         )
 
+    source_seen = {}
     for c in sorted(contracts, key=_prefer):
+        if c.source_packet is not None:
+            identity = tuple(c.source_packet.get("source_identity", ()))
+            key = (identity, c.project_id)
+            previous = source_seen.get(key)
+            if previous is not None and previous.source_packet != c.source_packet:
+                raise ValueError("source_contract_duplicate_conflict")
+            source_seen.setdefault(key, c)
+            continue
         sig = (
             _norm(getattr(c, "project", "")),
             _norm(getattr(c, "name", "")),
@@ -201,7 +251,7 @@ def _dedup_ledger_contracts(contracts: List[LedgerContract]) -> List[LedgerContr
         )
         if sig not in seen:
             seen[sig] = c
-    return list(seen.values())
+    return list(source_seen.values()) + list(seen.values())
 
 
 def _default_project_canon(db, org_id):
@@ -253,6 +303,8 @@ def _h1_recanon_ambiguous(db, org_id, contracts: List[LedgerContract]) -> List[L
     # 已确认拼写的 (名,供应商,金额) → 标准项目名。
     confirmed: Dict[Tuple[str, str, float], str] = {}
     for c in contracts:
+        if c.source_packet is not None:
+            continue
         try:
             r = pr.resolve_token(str(getattr(c, "project", "") or ""))
         except Exception:  # noqa: BLE001
@@ -265,6 +317,8 @@ def _h1_recanon_ambiguous(db, org_id, contracts: List[LedgerContract]) -> List[L
         return contracts
 
     for c in contracts:
+        if c.source_packet is not None:
+            continue
         try:
             r = pr.resolve_token(str(getattr(c, "project", "") or ""))
         except Exception:  # noqa: BLE001
@@ -301,6 +355,21 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
     contracts: List[LedgerContract] = []
     for c, lines in ledger_dao.list_with_lines(org_id):
         keys = c.keys()
+        raw = c["raw_json"] if "raw_json" in keys else {}
+        from .contract_source_records import source_contract_packet_from_raw
+        source_packet = source_contract_packet_from_raw(raw)
+        if source_packet is not None:
+            contracts.append(LedgerContract(
+                contract_id=str(c["id"]), name=str(c["contract_name"] or ""),
+                vendor=str(c["vendor_name"] or ""), project=project_canon(str(c["project_id"] or "")),
+                project_id=str(c["project_id"] or ""), vendor_id=str(c["vendor_id"] or ""),
+                amount=c["contract_amount"],
+                source_packet=source_packet,
+                physical_lines=[{"line_id": str(ln["id"]),
+                    "line_project_id": str(ln["project_id"] or ""),
+                    "scope_cost_code": str(ln["scope_cost_code"] or ""),
+                    "split_amount": ln["split_amount"]} for ln in lines]))
+            continue
         head_proj = project_canon(str(c["project_id"] or ""))
         # owner 2026-06-21: 一个合同可涉及**多项目**(每条明细行带自己的 project_id)。按明细行各自项目(归一)
         # 分组, **每个项目出一份** LedgerContract(同 contract_id 不同 project)→ 承诺/合同金额/归属按项目

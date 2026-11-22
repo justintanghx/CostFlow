@@ -8,6 +8,7 @@ import zlib
 from costflow.services.cloud_runtime import canonical_snapshot_content_hash
 from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
 
+from .project_grouping import project_directory_sql
 from .read_models import ReadModelPending, ReadModelUnavailable
 from .runtime_snapshot_cache import RuntimeSnapshotCache
 from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, encode_published_payload
@@ -130,7 +131,7 @@ def _published_rows(fetchall, *, org_id, project_ids, full=False, encoded=False,
         return fetchall(
             f"select head.project_id,{column} as payload{transfer},snapshot.content_hash,head.schema_version,"
             "false as pending,false as terminal_blocked from business_project_analysis_heads head "
-            "join cloud_project_master project on project.org_id=head.org_id and project.project_id=head.project_id "
+            f"join {project_directory_sql()} project on project.org_id=head.org_id and project.project_id=head.project_id "
             "and coalesce(project.is_deleted,0)=0 "
             "join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id "
             "and snapshot.project_id=head.project_id and snapshot.revision=head.revision and snapshot.content_hash=head.manifest#>>'{facts,content_hash}' "
@@ -147,7 +148,7 @@ def _published_rows(fetchall, *, org_id, project_ids, full=False, encoded=False,
             snapshot.content_hash,head.schema_version,
             snapshot.terminal_coverage_hash,snapshot.included_terminal_jobs
           from business_project_analysis_heads head
-          join cloud_project_master project on project.org_id=head.org_id and project.project_id=head.project_id
+          join {project_directory_sql()} project on project.org_id=head.org_id and project.project_id=head.project_id
             and coalesce(project.is_deleted,0)=0
           join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id
             and snapshot.project_id=head.project_id and snapshot.revision=head.revision and snapshot.content_hash=head.manifest#>>'{{facts,content_hash}}'
@@ -216,7 +217,7 @@ def _raise_unpublished_scope(fetchall, *, org_id, project_ids, rows):
         raise ReadModelUnavailable("project desktop snapshot is awaiting publication")
     if missing:
         # A missing head has no terminal-job coverage to acknowledge old errors.
-        work = fetchall("""with jobs as materialized (
+        work = fetchall(f"""with jobs as materialized (
             select status,project_ids,audit_id in (select audit_id from business_mutations
               where entity_type in ('project_master','vendor_master','cost_code_dict')) as directory
             from business_compute_jobs where job_type='recalculate_project_rollups'
@@ -226,7 +227,7 @@ def _raise_unpublished_scope(fetchall, *, org_id, project_ids, rows):
               and (project_ids='[]'::jsonb or project_ids ? project.project_id or directory)) as pending,
             exists(select 1 from jobs where status in ('dead','cancelled')
               and (project_ids='[]'::jsonb or project_ids ? project.project_id or directory)) as blocked
-          from cloud_project_master project where org_id=%s and project_id=any(%s::text[])
+          from {project_directory_sql()} project where org_id=%s and project_id=any(%s::text[])
             and coalesce(is_deleted,0)=0 order by project_id""", (org_id, missing))
         if len(work) != len(missing) or any(not row["pending"] or row["blocked"] for row in work):
             raise ReadModelUnavailable("project desktop snapshot is awaiting publication")

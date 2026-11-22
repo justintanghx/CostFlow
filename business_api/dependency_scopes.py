@@ -204,6 +204,8 @@ async def validate_projection_scope(cur, guard):
 async def _expand_scope(cur, *, org_id="local", projects=(), records=(), numbers=(), ramp=False,
                         global_write=False, candidate_write=False, expand_ledgers=False, comparison_write=False,
                         expand_project_candidates=False, candidate_dependencies=True):
+    from .project_grouping import project_group_sql
+
     projects, records, numbers = set(filter(None, projects)), set(records), set(filter(None, numbers))
     if global_write:
         return DependencyScope(org_id=org_id, global_write=True,
@@ -213,23 +215,41 @@ async def _expand_scope(cur, *, org_id="local", projects=(), records=(), numbers
     scoped_records = set(records)
     source_keys = [item[0] for item in records]
     record_keys = [item[1] for item in records]
-    await cur.execute("""with selected(source_key,record_key) as (
+    # Keep every existing standard ownership fence. Original-name fallback,
+    # however, belongs only to financial leaves: an aggregate parent's joined
+    # label is not another project. Retain tombstoned terminal manual owners so
+    # a delete/move still fences the former bucket until publication retires it.
+    leaf_project = (f"case when leaf.is_leaf then {project_group_sql('leaf')} "
+                    "else nullif(btrim(leaf.recognized_project_id),'') end")
+    # Match _manual_projection_rows: an unsplit level-0 root becomes a leaf
+    # after its active children disappear; level-1/2 groups with historical
+    # children stay empty. Do not turn their tombstoned children into parents.
+    manual_leaf = """not exists(select 1 from split_rows child
+        where child.org_id=split.org_id and child.record_id=split.record_id
+          and child.parent_row_id=split.row_id and coalesce(child.is_deleted,0)=0)
+        and ((split.level=0 and nullif(btrim(split.parent_row_id),'') is null)
+          or not exists(select 1 from split_rows child
+            where child.org_id=split.org_id and child.record_id=split.record_id
+              and child.parent_row_id=split.row_id))"""
+    manual_project = ("coalesce(nullif(btrim(split.recognized_project_id),''),"
+                      f"case when {manual_leaf} then {project_group_sql('split')} end)")
+    await cur.execute(f"""with selected(source_key,record_key) as (
         select * from unnest(%s::text[],%s::text[])), inputs as (
-        select leaf.org_id,leaf.source_key,leaf.record_key,leaf.recognized_project_id project_id
+        select leaf.org_id,leaf.source_key,leaf.record_key,{leaf_project} project_id
           from business_flow_projection_leaf_rows leaf
-          where leaf.org_id=%s and leaf.recognized_project_id=any(%s::text[])
+          where leaf.org_id=%s and {leaf_project}=any(%s::text[])
         union all
-        select leaf.org_id,leaf.source_key,leaf.record_key,leaf.recognized_project_id
+        select leaf.org_id,leaf.source_key,leaf.record_key,{leaf_project}
           from selected join business_flow_projection_leaf_rows leaf
             on leaf.source_key=selected.source_key and leaf.record_key=selected.record_key
           where leaf.org_id=%s
         union all
-        select split.org_id,source.source_key,split.record_key,split.recognized_project_id
+        select split.org_id,source.source_key,split.record_key,{manual_project}
           from split_rows split join source_transactions source
             on source.org_id=split.org_id and source.record_key=split.record_key
-          where split.org_id=%s and split.recognized_project_id=any(%s::text[])
+          where split.org_id=%s and {manual_project}=any(%s::text[])
         union all
-        select split.org_id,source.source_key,split.record_key,split.recognized_project_id
+        select split.org_id,source.source_key,split.record_key,{manual_project}
           from selected join source_transactions source
             on source.source_key=selected.source_key and source.record_key=selected.record_key
           join split_rows split on split.org_id=source.org_id and split.record_key=source.record_key
@@ -368,6 +388,21 @@ async def projection_scope(cur, job: Mapping):
     projects = tuple(str(p) for p in (job.get("project_ids") or ()) if p)
     records = source_record_scope(dict(job))
     global_write = projection_global_write(job)
+    contract_projects = (tuple(sorted(set(projects))) if projects and records is None and not global_write
+                         and job.get("job_type") == "recalculate_contract_rollups" else ())
+    if contract_projects:
+        from .project_grouping import project_group_sql
+
+        # A project contract job may correct automatic codes before attribution.
+        # Resolve its record fence before acquiring locks, then repeat this query
+        # through lock_projection_scope's normal membership recheck. These are
+        # server-derived records, not an expansion supplied by the client.
+        await cur.execute(f"""select distinct leaf.source_key,leaf.record_key
+            from business_flow_projection_leaf_rows leaf
+            where leaf.org_id='local' and leaf.is_leaf=true
+              and {project_group_sql()}=any(%s::text[])
+            order by leaf.source_key,leaf.record_key""", (list(contract_projects),))
+        records = tuple((row["source_key"], row["record_key"]) for row in await cur.fetchall())
     if (projection_write_projects(job) is None and not global_write
             and job.get("job_type", "recalculate_project_rollups") == "recalculate_project_rollups"):
         # A manual retry may have no original mutation metadata. Persisted
@@ -386,7 +421,12 @@ async def projection_scope(cur, job: Mapping):
                                expand_ledgers=bool((job.get("request_scope") or {}).get("candidate_change", candidate_write)),
                                expand_project_candidates=(records is None and bool(
                                    (job.get("request_scope") or {}).get("candidate_change", False))))
-    return _explicit_projection_scope(scope, job)
+    scope = _explicit_projection_scope(scope, job)
+    if contract_projects and projection_write_projects(job) is None:
+        # Shared records can have sibling owners. Fence those dependencies but
+        # keep a public project-only request's financial writes exactly scoped.
+        scope = replace(scope, write_project_ids=contract_projects, comparison_project_ids=())
+    return scope
 
 
 async def lock_projection_scope(cur, job: Mapping):
@@ -402,7 +442,7 @@ async def lock_projection_scope(cur, job: Mapping):
     if isinstance(job, dict):
         job["_dependency_guard"] = guard
         if not scope.global_write and projection_write_projects(job) is None:
-            job["project_ids"] = list(scope.project_ids)
+            job["project_ids"] = list(scope.write_project_ids if scope.write_project_ids is not None else scope.project_ids)
     return guard
 
 
@@ -515,6 +555,12 @@ async def mutation_scope(cur, bodies, user, *, extra_project_ids=()):
                                 comparison_write=comparison_write, candidate_dependencies=not classification_only)
     leaf_writes = await _leaf_value_write_projects(cur, bodies, user)
     if leaf_writes is not None:
+        if extra_project_ids and any(body.entity_type == "split_row" and body.operation == "update"
+                and _descriptor_field_key(body) == "recognized_project_name" for body in bodies):
+            # Internal history restoration supplies already-authorized original
+            # and restored owners. Do not drop one when its original command
+            # now resolves to the row's current (opposite) side of the move.
+            leaf_writes = tuple(sorted(set(leaf_writes) | set(extra_project_ids)))
         scope = replace(scope, project_ids=tuple(sorted(set(scope.project_ids) | set(leaf_writes))),
                         write_project_ids=leaf_writes,
                         comparison_project_ids=scope.project_ids if comparison_write else ())

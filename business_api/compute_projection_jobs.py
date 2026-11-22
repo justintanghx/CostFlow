@@ -112,8 +112,8 @@ _COMPUTE_JOB_DEPENDENCY_ORDER = (
     FLOW_JOB_TYPE,
     PROJECT_RESOLUTION_JOB_TYPE,
     VENDOR_RESOLUTION_JOB_TYPE,
-    SUPPLIER_ROLLUP_JOB_TYPE,
     CONTRACT_ROLLUP_JOB_TYPE,
+    SUPPLIER_ROLLUP_JOB_TYPE,
     COST_CODE_SCAN_JOB_TYPE,
     PROJECT_ROLLUP_JOB_TYPE,
     MATERIALIZE_PROJECT_FACTS_JOB,
@@ -121,6 +121,15 @@ _COMPUTE_JOB_DEPENDENCY_ORDER = (
     APPLY_AI_COST_ANALYSIS_JOB_TYPE,
     RUNTIME_TRANSFER_JOB,
 )
+
+
+def compute_job_dependency_rank(job_type: str) -> int:
+    """Order verified exact receipt jobs by the same dependencies as claims.
+
+    Unknown receipt types must fail closed, not acquire the SQL fallback rank.
+    This is ordering only; callers must retain identity and live authorization.
+    """
+    return _COMPUTE_JOB_DEPENDENCY_ORDER.index(job_type)
 
 
 def _compute_job_dependency_order_sql(column: str) -> str:
@@ -158,6 +167,27 @@ def _compute_worker_concurrency() -> int:
     return max(1, min(2, int(os.environ.get("BUSINESS_COMPUTE_CONCURRENCY", "2"))))
 
 
+def _split_compensation_ready_sql(alias: str) -> str:
+    """Native consumers also await exact compensations in another operation."""
+    if not alias.isidentifier():
+        raise ValueError("job SQL alias must be an identifier")
+    return f"""({alias}.job_type not in ('rebuild_vendor_resolution','recalculate_supplier_rollups',
+        'recalculate_contract_rollups','recalculate_project_rollups') or not exists (
+      select 1 from business_compute_jobs compensation
+      join business_compute_jobs original
+        on original.job_id=compensation.request_scope->'split_compensation'->>'compensates_job_id'
+      where original.operation_id={alias}.operation_id and original.job_type='rebuild_split_rows'
+        and compensation.job_type='rebuild_split_rows'
+        and jsonb_typeof(compensation.request_scope->'split_compensation')='object'
+        and (compensation.status<>'succeeded' or compensation.cancel_requested_at is not null
+          or not exists(select 1 from business_flow_projection_outputs output
+            where output.output_revision=compensation.output_revision
+              and compensation.output_revision>0
+              and output.source_key=compensation.source_key
+              and output.source_batch_id=compensation.source_batch_id))
+    ))"""
+
+
 def _compute_job_live_owner_sql(alias: str) -> str:
     """A terminal dependency leaves audit work, not a runnable live owner."""
     return f"""(
@@ -192,9 +222,10 @@ def _compute_job_scopes_overlap_sql(left: str, right: str) -> str:
       {_compute_job_global_scope_sql(left)} or {_compute_job_global_scope_sql(right)}
       or exists(select 1 from jsonb_array_elements_text({left}.project_ids) project
                 where {right}.project_ids ? project)
-      or exists(select 1
+      or (case when jsonb_array_length(coalesce({right}.request_scope->'source_records','[]'::jsonb))=0
+          then false else exists(select 1
                 from jsonb_array_elements(coalesce({left}.request_scope->'source_records','[]'::jsonb)) record
-                where coalesce({right}.request_scope->'source_records','[]'::jsonb) @> jsonb_build_array(record))
+                where coalesce({right}.request_scope->'source_records','[]'::jsonb) @> jsonb_build_array(record)) end)
     )"""
 
 
@@ -256,7 +287,7 @@ async def _defer_project_publication(cur: Any, job: Mapping[str, Any]) -> bool:
     return cur.rowcount == 1
 
 
-async def _run_deferred_publication_handler(cur, job, handler):
+async def _run_deferred_publication_handler(cur, job, handler, *, require_authorized=None):
     """Keep costly RR preparation outside all domain locks, then seal freshly."""
     from .project_analysis_outputs import prepare_deferred_publication
     from .project_publication_inputs import lock_project_publication_snapshot
@@ -273,6 +304,8 @@ async def _run_deferred_publication_handler(cur, job, handler):
     if not await _project_publication_inputs_ready(cur, job):
         raise ProjectPublicationInputsChanged("project publication awaits newly queued inputs")
     await lock_running_flow_job(cur, job)
+    if require_authorized is not None:
+        await require_authorized(cur, job)
     return await handler(cur, job)
 
 
@@ -1209,6 +1242,7 @@ async def claim_compute_job(
     lease_seconds: int = 60,
     target_job_id: str = "",
     bypass_terminal_gate: bool = False,
+    allow_scheduled_source: bool = False,
 ) -> dict[str, Any] | None:
     """Claim the next queued job of any type so unsupported work fails visibly."""
     # Claims commit before domain execution. A separate statement is required:
@@ -1228,6 +1262,12 @@ async def claim_compute_job(
         else f"pg_try_advisory_xact_lock_shared({TERMINAL_JOB_RECEIPT_LOCK})"
     )
     target_clause = "and candidate_job.job_id=%s" if clean_target else ""
+    # Only the exact-run consumer supplies its live authorization callback.
+    # A scheduler marker is restrictive; it never grants worker authority.
+    scheduled_clause = ("true" if allow_scheduled_source and clean_target else
+                        "not (candidate_job.request_scope ? 'source_schedule_import')")
+    global_scheduled_clause = ("true" if allow_scheduled_source and clean_target else
+                               "not (global_job.request_scope ? 'source_schedule_import')")
     params: tuple[Any, ...] = (
         *((clean_target,) if clean_target else ()),
         worker_id,
@@ -1236,10 +1276,31 @@ async def claim_compute_job(
     )
     await cur.execute(
         f"""
-        with candidate as (
+        with global_ready as materialized (
+          select global_job.not_before,global_job.created_at,global_job.job_id
+          from business_compute_jobs global_job
+          where {_compute_job_global_scope_sql("global_job")}
+            and {global_scheduled_clause}
+            and {_split_compensation_ready_sql("global_job")}
+            and global_job.job_type<>'publish_runtime_transfer'
+            and {_project_publication_inputs_ready_sql("global_job")}
+            and global_job.status in ('queued','failed')
+            and global_job.attempts<global_job.max_attempts
+            and global_job.cancel_requested_at is null and global_job.not_before<=now()
+            and not exists (
+              select 1 from business_compute_jobs dependency
+              where dependency.operation_id=global_job.operation_id
+                and {_compute_job_dependency_order_sql("dependency.job_type")}
+                    < {_compute_job_dependency_order_sql("global_job.job_type")}
+                and dependency.status not in ('succeeded','done')
+                and not {_coalesced_dependency_sql(require_success=True)}
+            )
+        ), candidate as (
           select candidate_job.job_id
           from business_compute_jobs candidate_job
           where {terminal_gate}
+            and {scheduled_clause}
+            and {_split_compensation_ready_sql("candidate_job")}
             and (candidate_job.job_type not in ('recalculate_project_rollups','recalculate_supplier_rollups')
               or candidate_job.request_scope->'financial_scope_pending' is distinct from 'true'::jsonb)
             and candidate_job.attempts < candidate_job.max_attempts
@@ -1257,23 +1318,9 @@ async def claim_compute_job(
                 and {_compute_job_scopes_overlap_sql("active_job", "candidate_job")}
             )
             and not exists (
-              select 1 from business_compute_jobs global_job
-              where {_compute_job_global_scope_sql("global_job")}
-                and global_job.job_type<>'publish_runtime_transfer'
-                and {_project_publication_inputs_ready_sql("global_job")}
-                and global_job.status in ('queued','failed')
-                and global_job.attempts<global_job.max_attempts
-                and global_job.cancel_requested_at is null and global_job.not_before<=now()
-                and (global_job.not_before,global_job.created_at,global_job.job_id)
+              select 1 from global_ready global_job
+              where (global_job.not_before,global_job.created_at,global_job.job_id)
                     < (candidate_job.not_before,candidate_job.created_at,candidate_job.job_id)
-                and not exists (
-                  select 1 from business_compute_jobs dependency
-                  where dependency.operation_id=global_job.operation_id
-                    and {_compute_job_dependency_order_sql("dependency.job_type")}
-                        < {_compute_job_dependency_order_sql("global_job.job_type")}
-                    and dependency.status not in ('succeeded','done')
-                    and not {_coalesced_dependency_sql(require_success=True)}
-                )
             )
             and {_project_publication_inputs_ready_sql("candidate_job")}
             and (candidate_job.job_type<>'publish_runtime_transfer' or not exists (
@@ -1364,6 +1411,7 @@ async def _validated_compute_job_target_order(
                job.job_id is not null as job_exists,
                coalesce(
                  terminal_gate.allowed
+                 and {_split_compensation_ready_sql("job")}
                  and job.attempts < job.max_attempts
                  and job.cancel_requested_at is null
                  and (
@@ -1685,6 +1733,19 @@ async def complete_compute_job(
 
     from .source_flow_preparation import source_flow_dependency_step
 
+    attribution_child = job.get("_source_contract_attribution_job_id")
+    if job_type == VENDOR_RESOLUTION_JOB_TYPE and attribution_child:
+        from psycopg.types.json import Jsonb
+
+        output_detail_sql += " || %s::jsonb"
+        output_params = (*output_params, Jsonb({"source_contract_attribution_job_id": attribution_child}))
+    if (job_type == CONTRACT_ROLLUP_JOB_TYPE
+            and (job.get("request_scope") or {}).get("source_contract_attribution_stage") is True):
+        from psycopg.types.json import Jsonb
+
+        output_detail_sql += " || %s::jsonb"
+        output_params = (*output_params, Jsonb({"source_contract_attribution": {
+            "flow_successor_revision": job.get("_automatic_allocation_flow_revision")}}))
     dependency_step = await source_flow_dependency_step(cur, job)
     if (job_type == VENDOR_RESOLUTION_JOB_TYPE and job.get("_resolved_financial_leaf_difference") is not None
             and (job.get("request_scope") or {}).get("work_counts_version") == 1):
@@ -1755,8 +1816,9 @@ async def run_compute_projection_jobs(
     target_job_id: str = "",
     target_job_ids: Sequence[str] = (),
     bypass_terminal_gate: bool = False,
+    authorize_job: Callable[[Any, Mapping[str, Any] | None], Awaitable[None]] | None = None,
 ) -> ComputeJobRunResponse:
-    """Run all queued types through the explicit registry; unsupported types fail."""
+    """Run persisted handlers; an exact-run caller may add, never replace, authority checks."""
     bounded_limit = max(0, min(int(max_jobs), 200))
     clean_worker_id = str(worker_id or "").strip() or f"worker-{uuid.uuid4().hex}"
     active_handlers = dict(PERSISTED_OUTPUT_HANDLERS if handlers is None else handlers)
@@ -1764,6 +1826,18 @@ async def run_compute_projection_jobs(
     clean_targets = tuple(
         str(job_id or "").strip() for job_id in target_job_ids
     )
+    if authorize_job is not None and (not callable(authorize_job) or not clean_targets):
+        raise ValueError("compute authorization requires a callable and exact target_job_ids")
+
+    async def require_authorized(cur, job):
+        if (job is not None and "source_schedule_import" in (job.get("request_scope") or {})
+                and authorize_job is None):
+            raise PermissionError("scheduled source compute requires current exact-run authorization")
+        # This is an additional caller-owned restriction, not a grant. Existing
+        # claim, cancellation, dependency and output checks remain mandatory.
+        if authorize_job is not None and await authorize_job(cur, job) is not None:
+            raise PermissionError("compute authorization must raise on denial and return None")
+
     if clean_target and clean_targets:
         raise ValueError("target_job_id and target_job_ids are mutually exclusive")
     if clean_targets and (
@@ -1775,42 +1849,56 @@ async def run_compute_projection_jobs(
             "target_job_ids must be unique, non-empty and within max_jobs"
         )
     if clean_targets:
-        async with connection.cursor() as cur:
-            clean_targets = await _validated_compute_job_target_order(
-                cur,
-                target_job_ids=clean_targets,
-                bypass_terminal_gate=bypass_terminal_gate,
-            )
-        await connection.commit()
+        try:
+            async with connection.cursor() as cur:
+                await require_authorized(cur, None)
+                clean_targets = await _validated_compute_job_target_order(
+                    cur,
+                    target_job_ids=clean_targets,
+                    bypass_terminal_gate=bypass_terminal_gate,
+                )
+            await connection.commit()
+        except BaseException:
+            await connection.rollback()
+            raise
         if not clean_targets:
             return ComputeJobRunResponse()
     items: list[ComputeJobRunItem] = []
     loop_limit = len(clean_targets) if clean_targets else bounded_limit
     for index in range(loop_limit):
-        async with connection.cursor() as cur:
-            if clean_targets:
-                target_job_id = clean_targets[index]
-                await _dead_letter_expired_compute_jobs(
-                    cur,
-                    target_job_ids=(target_job_id,),
-                )
-                job = await claim_compute_job(
-                    cur,
-                    worker_id=clean_worker_id,
-                    lease_seconds=lease_seconds,
-                    target_job_id=target_job_id,
-                    bypass_terminal_gate=bypass_terminal_gate,
-                )
-            else:
-                await _dead_letter_expired_compute_jobs(cur)
-                job = await claim_compute_job(
-                    cur,
-                    worker_id=clean_worker_id,
-                    lease_seconds=lease_seconds,
-                    target_job_id=clean_target,
-                    bypass_terminal_gate=bypass_terminal_gate,
-                )
-        await connection.commit()
+        try:
+            async with connection.cursor() as cur:
+                await require_authorized(cur, None)
+                if clean_targets:
+                    target_job_id = clean_targets[index]
+                    await _dead_letter_expired_compute_jobs(
+                        cur,
+                        target_job_ids=(target_job_id,),
+                    )
+                    job = await claim_compute_job(
+                        cur,
+                        worker_id=clean_worker_id,
+                        lease_seconds=lease_seconds,
+                        target_job_id=target_job_id,
+                        bypass_terminal_gate=bypass_terminal_gate,
+                        allow_scheduled_source=False,
+                    )
+                else:
+                    await _dead_letter_expired_compute_jobs(cur)
+                    job = await claim_compute_job(
+                        cur,
+                        worker_id=clean_worker_id,
+                        lease_seconds=lease_seconds,
+                        target_job_id=clean_target,
+                        bypass_terminal_gate=bypass_terminal_gate,
+                    )
+                if job is not None:
+                    await require_authorized(cur, job)
+            await connection.commit()
+        except BaseException:
+            # A rejected/foreign claim must not leave an attempt or lease behind.
+            await connection.rollback()
+            raise
         if job is None:
             if clean_targets:
                 continue
@@ -1841,6 +1929,7 @@ async def run_compute_projection_jobs(
                 )
                 if await cur.fetchone() is None:
                     raise RuntimeError("compute job lease was lost before execution")
+                await require_authorized(cur, job)
             await connection.commit()
             await checkpoint_job(job, stage="executing", current=1, total=4)
             if control is not None:
@@ -1874,12 +1963,17 @@ async def run_compute_projection_jobs(
                         raise ProjectPublicationInputsChanged("project publication awaits queued inputs")
                 if not deferred_publication:
                     await lock_running_flow_job(cur, job)
+                    await require_authorized(cur, job)
+                from .split_compensation import validate_split_compensation
+
+                await validate_split_compensation(cur, job)
                 handler = active_handlers.get(job_type)
                 if handler is None:
                     raise RuntimeError(f"no persisted-output handler for compute job type {job_type!r}")
                 async def execute_handler(cur=cur, job=job, handler=handler, deferred_publication=deferred_publication):
                     if deferred_publication:
-                        return await _run_deferred_publication_handler(cur, job, handler)
+                        return await _run_deferred_publication_handler(
+                            cur, job, handler, require_authorized=require_authorized)
                     return await handler(cur, job)
 
                 if replayed_output:
@@ -1929,7 +2023,11 @@ async def run_compute_projection_jobs(
                     from .dependency_scopes import validate_projection_scope
 
                     await validate_projection_scope(cur, job["_dependency_guard"])
+                await validate_split_compensation(cur, job, after_output=True)
                 await complete_compute_job(cur, job, result)
+                # Recheck after output/event writes while the original fences
+                # are held. A revocation rolls back both domain data and success.
+                await require_authorized(cur, job)
             await connection.commit()
             items.append(
                 ComputeJobRunItem(
@@ -1985,28 +2083,50 @@ async def run_compute_projection_jobs(
                 raise RuntimeError(
                     "compute cancellation cleanup failed closed"
                 ) from exc
-            if control is not None:
+            if authorize_job is not None:
+                # Serialize identity validation and failure publication. A separate
+                # progress connection while this row is locked would deadlock;
+                # this exact-authority path needs only failed/last_error output.
                 try:
-                    await checkpoint_job(job, stage="failed", current=1, total=1)
-                except ComputeJobCancelled:
-                    await control.finalize_cancelled(job)
-                    items.append(
-                        ComputeJobRunItem(
-                            job_id=job_id,
-                            job_type=job_type,
-                            status="cancelled",
-                            detail="cancelled at a safe server boundary",
+                    async with connection.cursor() as failure_cur:
+                        await failure_cur.execute(
+                            "select job_id from business_compute_jobs where job_id=%s for update",
+                            (job_id,),
                         )
+                        if await failure_cur.fetchone() is None:
+                            raise RuntimeError("authorized failure job disappeared")
+                        await require_authorized(failure_cur, job)
+                        status = await fail_flow_job(
+                            failure_cur, job, exc, retry_delay_seconds=retry_delay_seconds,
+                        )
+                        await require_authorized(failure_cur, job)
+                    await connection.commit()
+                except BaseException:
+                    await connection.rollback()
+                    raise
+            else:
+                if control is not None:
+                    try:
+                        await checkpoint_job(job, stage="failed", current=1, total=1)
+                    except ComputeJobCancelled:
+                        await control.finalize_cancelled(job)
+                        items.append(
+                            ComputeJobRunItem(
+                                job_id=job_id,
+                                job_type=job_type,
+                                status="cancelled",
+                                detail="cancelled at a safe server boundary",
+                            )
+                        )
+                        continue
+                async with connection.cursor() as cur:
+                    status = await fail_flow_job(
+                        cur,
+                        job,
+                        exc,
+                        retry_delay_seconds=retry_delay_seconds,
                     )
-                    continue
-            async with connection.cursor() as cur:
-                status = await fail_flow_job(
-                    cur,
-                    job,
-                    exc,
-                    retry_delay_seconds=retry_delay_seconds,
-                )
-            await connection.commit()
+                await connection.commit()
             items.append(
                 ComputeJobRunItem(
                     job_id=job_id,
@@ -2042,7 +2162,16 @@ async def run_compute_projection_jobs(
                 }, separators=(",", ":")), flush=True)
     from .source_flow_publication import finish_ready_source_flows
 
-    await finish_ready_source_flows(connection, target_job_ids=clean_targets or ((clean_target,) if clean_target else ()))
+    if authorize_job is None:
+        await finish_ready_source_flows(connection, target_job_ids=clean_targets or ((clean_target,) if clean_target else ()))
+    elif all(item.status == "succeeded" for item in items):
+        # Finalization opens its own transactions. Nest them in one guarded
+        # transaction so a late rejection also rolls back publication metadata.
+        async with connection.transaction():
+            async with connection.cursor() as cur:
+                await require_authorized(cur, None)
+                await finish_ready_source_flows(connection, target_job_ids=clean_targets)
+                await require_authorized(cur, None)
     return ComputeJobRunResponse(
         attempted=len(items),
         completed=sum(item.status == "succeeded" for item in items),

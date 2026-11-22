@@ -10,7 +10,7 @@ import asyncio
 import json
 import random
 import re
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
@@ -69,12 +69,45 @@ class LarkReadTransport:
             "GET", f"/open-apis/drive/v1/export_tasks/file/{file_token}/download",
             response_bytes=True)
 
+    async def download_bitable_attachment(self, attachment: dict, *, table_id: str) -> bytes:
+        """Read bounded bytes from a fresh official attachment metadata value.
+
+        Caller must read and bind the record/field first. Do not accept an arbitrary
+        URL or substitute a temporary link when this official endpoint rejects.
+        """
+        if not isinstance(attachment, dict):
+            raise LarkReadError("lark_attachment_metadata_invalid")
+        token, size = attachment.get("file_token"), attachment.get("size")
+        if (not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", token)
+                or not isinstance(table_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", table_id)
+                or type(size) is not int or not 0 < size <= MAX_RESPONSE_BYTES
+                or not isinstance(attachment.get("url"), str)):
+            raise LarkReadError("lark_attachment_metadata_invalid")
+        try:
+            url = urlsplit(attachment.get("url") or "")
+            query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
+            extra = json.loads(query["extra"][0])
+            permission = extra["bitablePerm"]
+        except (ValueError, TypeError, KeyError, IndexError):
+            raise LarkReadError("lark_attachment_binding_invalid") from None
+        path = f"/open-apis/drive/v1/medias/{token}/download"
+        if (url.scheme != "https" or url.netloc != "open.larksuite.com"
+                or url.path != path or url.fragment
+                or set(query) != {"extra"} or len(query["extra"]) != 1
+                or not isinstance(permission, dict) or permission.get("tableId") != table_id):
+            raise LarkReadError("lark_attachment_binding_invalid")
+        payload = await self.request("GET", path, params={"extra": query["extra"][0]},
+                                     response_bytes=True, attempts=1)
+        if len(payload) != size:
+            raise LarkReadError("lark_attachment_size_mismatch")
+        return payload
+
     async def request(self, method: str, path: str, *, params=None, body=None,
                       response_bytes: bool = False, attempts: int = 5) -> dict | bytes:
         if type(attempts) is not int or not 1 <= attempts <= 5:
             raise LarkReadError("lark_read_retry_bound")
         if response_bytes and (method != "GET" or not re.fullmatch(
-                r"/open-apis/drive/v1/export_tasks/file/[A-Za-z0-9_-]{1,256}/download", path)):
+                r"/open-apis/drive/v1/(?:export_tasks/file|medias)/[A-Za-z0-9_-]{1,256}/download", path)):
             raise LarkReadError("lark_read_endpoint_unapproved")
         if path == "/open-apis/drive/v1/export_tasks" and method == "POST" and attempts != 1:
             raise LarkReadError("lark_export_creation_retry_forbidden")
@@ -91,7 +124,7 @@ class LarkReadTransport:
                 async with self.provider.client.stream(
                     method, url,
                     headers={"Authorization": "Bearer " + self._token},
-                    params=params or {}, **({"json": body} if body is not None else {}),
+                    params=params or {}, follow_redirects=False, **({"json": body} if body is not None else {}),
                 ) as response:
                     if response.status_code == 401 and attempt == 0:
                         await self._refresh()
@@ -111,6 +144,13 @@ class LarkReadTransport:
                             raise LarkReadError("lark_read_response_byte_bound")
                         payload.extend(chunk)
                     if response_bytes:
+                        if "/medias/" in path:
+                            # A 200 response can still carry an API refusal. Never
+                            # save error JSON or an HTML login page as a document.
+                            media_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
+                            if (media_type in {"application/json", "text/json", "text/html"}
+                                    or bytes(payload).lstrip()[:32].lower().startswith((b"{", b"[", b"<!doctype", b"<html"))):
+                                raise LarkReadError("lark_attachment_document_unavailable")
                         return bytes(payload)
                     result = json.loads(payload)
                     if not isinstance(result, dict) or result.get("code") != 0:

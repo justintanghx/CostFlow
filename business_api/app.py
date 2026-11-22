@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from costflow.services.cloud_runtime import canonical_snapshot_content_hash
 from costflow.services.runtime_presentation import (
+    DISPLAY_DERIVATION_VERSION,
     LEGACY_PRESENTATION_CONTRACT_VERSION,
     PRESENTATION_CONTRACT_VERSION,
     SUPPORTED_PRESENTATION_CONTRACT_VERSIONS,
@@ -724,8 +725,16 @@ async def _require_postgres_ready(connection_pool: AsyncPostgresPool) -> None:
                 """
             )
             row = await cur.fetchone()
-    if not row or not all(bool(row[key]) for key in row):
-        raise RuntimeError("production database role or required migrations are not ready")
+            if not row or not all(bool(row[key]) for key in row):
+                raise RuntimeError("production database role or required migrations are not ready")
+            # This candidate includes the ordinary contract paths. Readiness
+            # must therefore prove their fixed schema on the actual runtime
+            # connection, not merely the older image-only baseline.
+            from pathlib import Path
+
+            from .source_contract_schema import require_schema_ready
+
+            await require_schema_ready(cur, root=Path(__file__).resolve().parents[1])
 
 
 def _default_read_model_provider(settings: Settings) -> ReadModelProvider:
@@ -843,7 +852,7 @@ async def _runtime_materialized_snapshot(
         # Active users read the same non-hidden project facts. Edit scope is
         # enforced at mutation time; personal preferences stay outside this key.
         key = ("published-project", user.org_id, clean_view, scope_key,
-               presentation_contract_version, project_facts_schema, published[1], published[2])
+               presentation_contract_version, DISPLAY_DERIVATION_VERSION, project_facts_schema, published[1], published[2])
 
         async def load_published():
             if clean_view == "project_facts":
@@ -3482,6 +3491,9 @@ def create_app(
 
     app.include_router(create_source_refresh_router(source_refresh_authority))
 
+    from .source_contract_recovery_router import create_source_contract_recovery_router
+    app.include_router(create_source_contract_recovery_router(resolve_user=resolve_secure_import_user))
+
     async def require_secure_import_session(user: UserContext, session_id: str) -> None:
         checker: SessionChecker = app.state.session_checker
         try:
@@ -3539,6 +3551,38 @@ def create_app(
         impacted = active_graph.resolve("import", parsed.entity_type)
         if impacted.operation == "*":
             raise ValueError(f"file import has no approved impact rule: {parsed.import_type}")
+        transaction_hooks = {}
+        native_contract = (parsed.source_kind == "verified_lark_contract_capture"
+                           and parsed.import_type == "contract_ledger")
+        if native_contract and getattr(repository, "_dsn", ""):
+            store = app.state.import_lifecycle_store
+            claim_id = str(getattr(run, "apply_claim_id", "") or "")
+            reauthorize = getattr(run, "reauthorize", None)
+            pool = getattr(repository, "_pool", None)
+            if (not isinstance(store, PostgresImportLifecycleStore)
+                    or pool is None or store._pool is not pool
+                    or not claim_id or not callable(reauthorize)
+                    or not getattr(run, "confirmation_session_id", "")):
+                raise ImportAuthorizationError("native import requires a durable claim and current session")
+
+            async def validate_native_claim(cur, *, require_live=True):
+                current = await reauthorize()
+                if current != user:
+                    raise ImportAuthorizationError("import confirmation identity changed")
+                await _require_business_permission(
+                    repository, current, action="import_contract_ledger", project_ids=[])
+                await store.require_active_claim_in_transaction(
+                    cur, run_id=run.run_id, org_id=user.org_id,
+                    user_id=user.user_id, claim_id=claim_id, require_live=require_live)
+
+            async def finalize_native_claim(cur, result):
+                await validate_native_claim(cur, require_live=False)
+                await store.mark_succeeded_in_transaction(
+                    cur, run_id=run.run_id, org_id=user.org_id,
+                    user_id=user.user_id, claim_id=claim_id, result=result)
+
+            transaction_hooks = dict(validate_in_transaction=validate_native_claim,
+                                     finalize_in_transaction=finalize_native_claim)
         return await apply_business_file_import(
             repository,
             parsed,
@@ -3547,8 +3591,10 @@ def create_app(
             operation_id=request.operation_id,
             diagnostics_id=request.diagnostics_id,
             idempotency_key=idempotency_key,
-            actor_session_id=request.actor_session_id,
+            actor_session_id=((getattr(run, "confirmation_session_id", "") or request.actor_session_id)
+                              if native_contract else request.actor_session_id),
             base_revision=request.base_revision,
+            **transaction_hooks,
         )
 
     effective_secure_import_apply = secure_import_apply or apply_secure_file_import
@@ -3566,6 +3612,16 @@ def create_app(
     async def confirm_file_import(run_id: str, request: Request) -> dict[str, Any]:
         user = await resolve_secure_import_user(request)
         body = await request.json()
+        session_id = request.headers.get("X-CostFlow-Actor-Session-Id", "").strip()
+
+        async def reauthorize():
+            current = await resolve_secure_import_user(request)
+            current_session = request.headers.get("X-CostFlow-Actor-Session-Id", "").strip()
+            if current != user or current_session != session_id:
+                raise ImportAuthorizationError("import confirmation identity or session changed")
+            await require_secure_import_session(current, current_session)
+            return current
+
         try:
             return await app.state.secure_import_service.confirm(
                 run_id=run_id,
@@ -3574,6 +3630,8 @@ def create_app(
                 user=user,
                 org_id=ORG_ID,
                 apply=effective_secure_import_apply,
+                actor_session_id=session_id,
+                reauthorize=reauthorize,
                 ramp_resolutions=body.get("ramp_resolutions"),
             )
         except ImportAuthorizationError as exc:

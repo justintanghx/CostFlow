@@ -1,9 +1,10 @@
-"""Prepare canonical project facts before taking the short publication lock."""
+"""Prepare and bind canonical project facts without repeating financial calculations."""
 
 from __future__ import annotations
 
 import asyncio
 import gzip
+import hashlib
 import json
 from copy import deepcopy
 from dataclasses import dataclass
@@ -32,6 +33,11 @@ MAX_PREPARED_BYTES = 128 * 1024 * 1024
 class CanonicalPreparedFacts(bytes):
     """Private preparation bytes emitted by this canonical project producer."""
 
+    def __new__(cls, value, *, directory_gzip=None):
+        instance = super().__new__(cls, value)
+        instance.directory_gzip = directory_gzip
+        return instance
+
 
 @dataclass(frozen=True)
 class PreparedCandidateFacts:
@@ -57,14 +63,26 @@ def _attach_shared_directory(facts, directory):
             **facts["presentation_context"]["candidate_sources"], **directory["candidate_sources"]}
 
 
-def compact_prepared_facts(prepared, *, directory=None, shared_subtrees=None):
+def compact_prepared_facts(prepared, *, directory=None, shared_subtrees=None, directory_gzip=None):
     """Keep only compressed preparation bytes while other projects are built."""
     if isinstance(prepared, PreparedCandidateFacts):
         return prepared
-    _attach_shared_directory(prepared["facts"], directory)
     shared = shared_subtrees if isinstance(shared_subtrees, CanonicalJsonSubtrees) else None
+    if directory is not None:
+        # Keep the transaction's immutable directory once, not inside every
+        # project's gzip. Bind its exact bytes before later projects can change
+        # mutable candidate objects; the final published facts remain complete.
+        if directory_gzip is None:
+            directory_gzip = encode_published_payload(directory, shared_subtrees=shared)
+        facts = prepared["facts"]
+        context = facts["presentation_context"]
+        prepared = {**prepared, "_shared_directory_hash": hashlib.sha256(directory_gzip).hexdigest(), "facts": {
+            **facts, "scope": {key: value for key, value in facts["scope"].items() if key != "project_master_rows"},
+            "presentation_context": {**context, "candidate_sources": {
+                key: value for key, value in context["candidate_sources"].items()
+                if key not in directory["candidate_sources"]}}}}
     encoded, _digest = encode_project_facts(prepared, shared_subtrees=shared)
-    return CanonicalPreparedFacts(encoded)
+    return CanonicalPreparedFacts(encoded, directory_gzip=directory_gzip)
 
 
 def _decode_prepared_facts(encoded, *, shared_subtrees=None, wrapped=False, canonical=False, retain_spans=True):
@@ -316,7 +334,8 @@ def _refresh_contract_candidate_scopes(scope, candidates):
 
 
 async def prepare_project_facts(cur, *, org_id, project_id, financial_values, source_coverage, financial_changed=True,
-                                candidate_inputs=None, flow_identity=None, prepared_metadata=None):
+                                candidate_inputs=None, flow_identity=None, prepared_metadata=None,
+                                transaction_directory=None):
     """Read one protected scope and prepare its bytes without a global counter lock."""
     import os
 
@@ -343,7 +362,7 @@ async def prepare_project_facts(cur, *, org_id, project_id, financial_values, so
     def build(fetchall):
         metadata = (deepcopy(prepared_metadata) if prepared_metadata is not None else
                     _metadata(fetchall, org_id=org_id, view_key="cost_code", project_ids=(project_id,),
-                              prepared_project_revision=1))
+                              prepared_project_revision=1, transaction_directory=transaction_directory))
         if (not isinstance(metadata, dict) or not metadata.get("generated_at")
                 or not isinstance(metadata.get("component_revisions"), dict)
                 or metadata["component_revisions"].get("project_rollup") != 1):
@@ -371,6 +390,7 @@ async def prepare_project_facts(cur, *, org_id, project_id, financial_values, so
                                    component_revisions=metadata["component_revisions"],
                                    profile=dict(profiles[0]) if profiles else {}, supplier_masters=masters,
                                    payment_facts=payment_fact_payload(fetchall, org_id=org_id, project_ids=(project_id,),
+                                     transaction_directory=transaction_directory,
                                        prepared_financial_rows=financial_rows,
                                        flow_events_from_project_leaves=os.environ.get("BUSINESS_SCALAR_EDIT_MODE") == "atomic_v1"),
                                    contract_links=links, authority=authority,
@@ -459,9 +479,17 @@ def bind_project_facts(prepared, *, revision, directory=None, shared_subtrees=No
             **directory["candidate_sources"], **overlay.pop("contract_candidates")}
         prepared = {**overlay, "financial_changed": False}
     elif isinstance(prepared, bytes):
+        directory_gzip = getattr(prepared, "directory_gzip", None)
         shared_subtrees = shared_subtrees if isinstance(shared_subtrees, CanonicalJsonSubtrees) else None
         prepared, shared_subtrees = _decode_prepared_facts(prepared, shared_subtrees=shared_subtrees, wrapped=True,
             canonical=True, retain_spans=isinstance(prepared, CanonicalPreparedFacts))
+        if "_shared_directory_hash" in prepared:
+            if (not isinstance(directory_gzip, bytes)
+                    or hashlib.sha256(directory_gzip).hexdigest() != prepared["_shared_directory_hash"]):
+                raise ReadModelUnavailable("prepared project shared directory is unavailable or changed")
+            # This private decoded tree cannot reuse stale identity-cached
+            # fragments from the mutable preparation directory.
+            directory = json.loads(gzip.decompress(directory_gzip))
         facts = prepared["facts"]  # Decoding already created an exclusively owned tree.
     else:
         facts = deepcopy(prepared["facts"])

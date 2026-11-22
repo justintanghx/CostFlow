@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 
 from .change_events import canonical_content_hash
 from .postgres_bulk import execute_values
+from .project_grouping import project_directory_sql
 
 REFERENCE_HASH_SCHEMA = "project_refs.v1"
 
@@ -100,6 +101,15 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
                           "and project_id=any(%s::text[]) and coalesce(is_deleted,0)<>0",
                           (org_id, omitted))
         retired = {row["project_id"] for row in await cur.fetchall()}
+        # Raw groups have no master tombstone. Only retire a previously
+        # published raw bucket once its last active leaf/contract disappears.
+        raw_omitted = [project for project in omitted if project.startswith("raw:") and project in prior]
+        if raw_omitted:
+            await cur.execute(f"select project_id from {project_directory_sql()} project where org_id=%s "
+                              "and project_id=any(%s::text[]) and coalesce(is_deleted,0)=0",
+                              (org_id, raw_omitted))
+            active_raw = {row["project_id"] for row in await cur.fetchall()}
+            retired.update(set(raw_omitted) - active_raw)
         if retired != set(omitted):
             raise RuntimeError("scoped financial publication omitted an active or unknown project")
         for project_id in retired:

@@ -4,19 +4,24 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 from costflow.project_map import ProjectIndex, ProjectResolver, make_project
-from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
+from costflow.services.contract_matching import (
+    LeafKey, LedgerContract, apply_physical_singleton_matches, match_contracts,
+)
+from costflow.services.contract_source_records import source_contract_packet_from_raw
 from costflow.services.project_facts import COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
 
+from .canonical_cost_facts import source_currency_cost_eligible_sql
 from .currency import BASE_CURRENCY
 from .flow_leaf_projection import source_record_scope
 from .job_control import checkpoint_job
 from .leaf_cell_overrides import effective_recognized_code_sql, leaf_override_sql
+from .project_grouping import project_group_sql
 
 ORG_ID = "local"
 SOURCE_FINGERPRINT_JOB_TYPE = "fingerprint_source_rows"
@@ -257,6 +262,20 @@ async def recalculate_contract_rollups(
 ) -> ContractRollupResult:
     job_id = _text(job.get("job_id"))
     project_ids = _project_ids(job)
+    request = job.get("request_scope") or {}
+    source_contract_stage = request.get("source_contract_attribution_stage") is True
+    source_records = source_record_scope(job) if source_contract_stage else None
+    if source_contract_stage:
+        from .dependency_scopes import ScopeGuard, validate_projection_scope
+
+        guard = job.get("_dependency_guard")
+        if (not isinstance(guard, ScopeGuard) or guard.scope.global_write or not project_ids
+                or request.get("scope_version") != 2 or request.get("scope_kind") != "records"
+                or not source_records or not job.get("source_batch_id") or "source_schedule_import" in request
+                or not set(source_records) <= set(guard.scope.source_records)
+                or any(pair[0] != job.get("source_key") for pair in source_records)):
+            raise ValueError("ordinary source contract attribution requires exact owned records")
+        await validate_projection_scope(cur, guard)
     await checkpoint_job(job, stage="contract_rollups", current=0, total=1)
     await cur.execute(
         """select output_revision,row_count from business_contract_rollup_outputs
@@ -270,6 +289,8 @@ async def recalculate_contract_rollups(
             row_count=int(replay.get("row_count") or 0),
         )
 
+    if source_contract_stage:
+        await _require_ordinary_source_attribution_input(cur, job, source_records)
     output_revision = await _next_projection_revision(cur, CONTRACT_ROLLUP_KEY)
     await cur.execute(
         """select project_id,project_number,project_name,raw_json
@@ -357,7 +378,15 @@ async def recalculate_contract_rollups(
         output_revision=output_revision,
         project_resolver=project_resolver,
         project_name_by_id={project.project_id: project.name for project in projects},
+        job=job,
+        source_records=source_records,
     )
+    if source_contract_stage:
+        from .vendor_supplier_jobs import _publish_resolved_leaf_difference
+
+        await _publish_resolved_leaf_difference(cur, job, guard, source_key=job["source_key"],
+            source_records=source_records, repairing=False, source_contract_stage=True)
+        await validate_projection_scope(cur, guard)
     if project_ids:
         scoped_contract_ids = {
             _text(row.get("contract_id"))
@@ -450,6 +479,49 @@ async def recalculate_contract_rollups(
     return ContractRollupResult(output_revision=output_revision, row_count=len(rows))
 
 
+async def _require_ordinary_source_attribution_input(cur, job, source_records):
+    """Retried jobs may not attach current leaves to a superseded source batch."""
+    keys, records = [r[0] for r in source_records], [r[1] for r in source_records]
+    await cur.execute("""with scoped(source_key,record_key) as (
+        select * from unnest(%s::text[],%s::text[])),
+        upstream as (
+          select flow.output_revision,audit.revision as source_revision,
+            audit.payload#>'{ramp_reconciliation,source_attribution_promotions}' as promotions
+          from business_compute_jobs flow join business_mutations audit
+            on audit.audit_id=flow.audit_id and audit.operation_id=flow.operation_id
+          where flow.audit_id=%s and flow.operation_id=%s
+            and flow.job_type='rebuild_split_rows' and flow.status='succeeded'
+            and flow.source_key=%s and flow.source_batch_id=%s
+            and flow.output_revision>0
+            and audit.operation='import' and audit.entity_type='source_rows' and audit.entity_id=%s
+            and audit.payload->>'source_batch_id'=%s),
+        allowed_missing as (
+          select old.source_key,old.record_key from upstream
+          cross join lateral jsonb_to_recordset(coalesce(promotions,'[]'::jsonb))
+            as proof(old_record_key text,new_record_key text)
+          join scoped old on old.source_key='ramp' and old.record_key=proof.old_record_key
+          join scoped target on target.source_key=old.source_key and target.record_key=proof.new_record_key
+          join source_transactions replacement on replacement.source_key=target.source_key
+            and replacement.record_key=target.record_key
+          where target.record_key<>old.record_key and replacement.revision=upstream.source_revision
+            and coalesce(replacement.is_deleted,0)=0
+          group by old.source_key,old.record_key having count(*)=1)
+        select (select count(*) from upstream)=1 and not exists(
+          select 1 from scoped
+          left join source_transactions source using(source_key,record_key)
+          left join allowed_missing using(source_key,record_key)
+          cross join upstream
+          where source.revision is distinct from upstream.source_revision
+            and (source.record_key is not null or allowed_missing.record_key is null)) and not exists(
+          select 1 from business_flow_projection_leaf_rows leaf
+          join scoped using(source_key,record_key) cross join upstream
+          where leaf.org_id=%s and leaf.output_revision<>upstream.output_revision) as matches""",
+        (keys, records, job["audit_id"], job["operation_id"], job["source_key"],
+         job["source_batch_id"], job["source_key"], job["source_batch_id"], ORG_ID))
+    if not (await cur.fetchone() or {}).get("matches"):
+        raise ValueError("ordinary source contract attribution input was superseded")
+
+
 def _project_resolver_from_rows(rows: Any) -> tuple[ProjectResolver, list[Any]]:
     projects = []
     for row in rows:
@@ -472,6 +544,15 @@ def _project_resolver_from_rows(rows: Any) -> tuple[ProjectResolver, list[Any]]:
     return ProjectResolver(ProjectIndex(projects)), projects
 
 
+def _attribution_source_supplier_name(row: dict[str, Any]) -> str:
+    """Use the same source-bound supplier observation as FLOW/vendor rebuild."""
+    if row.get("supplier_recognition_state") != "unmatched" or row.get("vendor_is_manual"):
+        return ""
+    from costflow.integrations.source_flow_evidence import source_supplier_name
+
+    return _text(source_supplier_name(row))
+
+
 async def _rebuild_contract_attributions(
     cur: Any,
     *,
@@ -479,14 +560,39 @@ async def _rebuild_contract_attributions(
     output_revision: int,
     project_resolver: ProjectResolver | None = None,
     project_name_by_id: dict[str, str] | None = None,
+    job: dict | None = None,
+    source_records: tuple[tuple[str, str], ...] | None = None,
 ) -> None:
     """Persist the shared pure contract matcher result for authoritative reads."""
+    if source_records == ():
+        raise ValueError("an empty attribution record scope must not widen to all")
+    scoped_sql = ("and (leaf.source_key,leaf.record_key) in "
+                  "(select * from unnest(%s::text[],%s::text[]))" if source_records is not None else "")
+    scoped_params = (([r[0] for r in source_records], [r[1] for r in source_records])
+                     if source_records is not None else ())
     await cur.execute(
-        f"""select leaf.row_id,leaf.recognized_project_id,
+        f"""select leaf.row_id,leaf.source_key,leaf.record_key,leaf.org_id,leaf.output_revision,{project_group_sql()} as recognized_project_id,
           coalesce(leaf.recognized_project_name,'') as project_name,
           {effective_recognized_code_sql()} as cost_code,
           leaf.split_amount,
-          {leaf_override_sql("recognized_vendor_name", "coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'')")} as vendor_name,
+          leaf.contract_allocation,leaf.warning_flags,
+          (leaf.recognized_cost_code_state in ('user','manual_override') or
+            (coalesce(nullif(manual.leaf_overrides_json,''),'{{}}')::jsonb
+              ?| array['recognized_cost_code','attributed_contract'])) as code_is_manual,
+          {leaf_override_sql("recognized_vendor_id", "case when vendor.is_user_override then coalesce(vendor.recognized_vendor_id,'') else coalesce(nullif(leaf.contract_allocation->>'supplier_key',''),vendor.recognized_vendor_id,'') end")} as vendor_id,
+          {leaf_override_sql("recognized_vendor_name", "case when vendor.is_user_override then coalesce(vendor.recognized_vendor_name,'') else coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'') end")} as vendor_name,
+          (coalesce(vendor.is_user_override,false) or
+            (coalesce(nullif(manual.leaf_overrides_json,''),'{{}}')::jsonb
+              ?| array['recognized_vendor_id','recognized_vendor_name'])) as vendor_is_manual,
+          {leaf_override_sql("recognized_vendor_id", "coalesce(vendor.recognized_vendor_id,'')")} as current_vendor_id,
+          leaf.recognized_project_state as current_project_state,
+          leaf.cost_code as materialized_base_cost_code,
+          vendor.recognized_vendor_state as supplier_recognition_state,
+          source.source_record_id,source.request_no,
+          case when vendor.recognized_vendor_state='unmatched' then source.payee end as payee,
+          case when vendor.recognized_vendor_state='unmatched' and source.source_key='payment_lark'
+            then coalesce(nullif(source.raw_json::text,''),'{{}}')::jsonb->'_original_form'
+          end as original_form,
           concat_ws(' ',source.desc_details,source.desc_reason) as detail
         from business_flow_projection_leaf_rows leaf
         join source_transactions source using(source_key,record_key)
@@ -499,11 +605,14 @@ async def _rebuild_contract_attributions(
           on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
          and cell.column='include_in_dynamic' and coalesce(cell.is_deleted,0)=0
         where leaf.org_id=%s and leaf.is_leaf=true and coalesce(source.is_deleted,0)=0
-          and leaf.recognized_project_state in
-              ('confirmed','suggested','manual_override','user')
-          and (cardinality(%s::text[])=0 or leaf.recognized_project_id=any(%s::text[]))
+          and {source_currency_cost_eligible_sql()}
+          and (leaf.recognized_project_state in ('confirmed','suggested','manual_override','user')
+               or nullif(btrim(leaf.recognized_project_id),'') is null)
+          and {project_group_sql()} is not null
+          and (cardinality(%s::text[])=0 or {project_group_sql()}=any(%s::text[]))
+          {scoped_sql}
         order by leaf.row_id""",
-        (ORG_ID, list(project_ids), list(project_ids)),
+        (ORG_ID, list(project_ids), list(project_ids), *scoped_params),
     )
     leaf_rows = [dict(row) for row in await cur.fetchall()]
     leaves = [
@@ -514,6 +623,12 @@ async def _rebuild_contract_attributions(
             vendor=_text(row.get("vendor_name")),
             amount=float(_decimal(row.get("split_amount"))),
             detail=_text(row.get("detail")),
+            project_id=_text(row.get("recognized_project_id")),
+            vendor_id=_text(row.get("vendor_id")),
+            vendor_is_manual=bool(row.get("vendor_is_manual")),
+            source_supplier_name=_attribution_source_supplier_name(row),
+            contract_allocation=_json_object(row.get("contract_allocation")),
+            warning_flags=_contract_warning_flags(row.get("warning_flags")),
         )
         for row in leaf_rows
     ]
@@ -539,9 +654,11 @@ async def _rebuild_contract_attributions(
         """select c.id,c.contract_name,
           coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
                    c.vendor_name) as vendor_name,
-          c.project_id,l.id as line_id,l.project_id as line_project_id,
+          c.project_id,c.vendor_id,c.raw_json as contract_raw_json,
+          imported_vendor.vendor_id as active_vendor_id,vendor_override.value as vendor_override_id,
+          l.id as line_id,l.project_id as line_project_id,
           c.contract_amount,c.signed_date,c.contract_status,
-          c.contracting_method,
+          c.contracting_method,c.award_status,
           l.scope_cost_code,l.split_amount
         from cloud_contract_ledger c
         left join cloud_contract_ledger_lines l
@@ -564,8 +681,13 @@ async def _rebuild_contract_attributions(
         order by c.id,l.id""",
         (ORG_ID,),
     )
+    contract_rows = [dict(row) for row in await cur.fetchall()]
+    physical_lines = {}
+    for row in contract_rows:
+        if _text(row.get("line_id")):
+            physical_lines.setdefault(_text(row.get("id")), []).append(row)
     contracts_by_key: dict[tuple[str, str], LedgerContract] = {}
-    for row in await cur.fetchall():
+    for row in contract_rows:
         contract_id = _text(row.get("id"))
         project_name = canonical_project_name(
             row.get("line_project_id") or row.get("project_id")
@@ -581,8 +703,12 @@ async def _rebuild_contract_attributions(
                 amount=float(_decimal(row.get("contract_amount"))),
                 signed_date=_text(row.get("signed_date")),
                 contract_method=_text(row.get("contracting_method")),
-                award_status=_text(row.get("contract_status")),
+                award_status=_text(row.get("award_status") or row.get("contract_status")),
                 lines=[],
+                project_id=_text(row.get("line_project_id") or row.get("project_id")),
+                vendor_id=_text(row.get("vendor_id")),
+                source_packet=source_contract_packet_from_raw(row.get("contract_raw_json")),
+                physical_lines=physical_lines.get(contract_id, []),
             )
             contracts_by_key[contract_key] = contract
         scope_cost_code = _text(row.get("scope_cost_code"))
@@ -595,11 +721,13 @@ async def _rebuild_contract_attributions(
                 (scope_cost_code, float(_decimal(row.get("split_amount"))))
             )
     await cur.execute(
-        """select row_id,contract_ids_json from cloud_contract_row_overrides
+        """select row_id,contract_ids_json,raw_json from cloud_contract_row_overrides
         where org_id=%s and coalesce(is_deleted,0)=0""",
         (ORG_ID,),
     )
     overrides: dict[str, list[str]] = {}
+    from costflow.services.contract_override_state import pending_contract_restore
+
     for row in await cur.fetchall():
         try:
             values = json.loads(_text(row.get("contract_ids_json")) or "[]")
@@ -607,42 +735,295 @@ async def _rebuild_contract_attributions(
             raise RuntimeError("contract override JSON is invalid") from exc
         if not isinstance(values, list):
             raise RuntimeError("contract override JSON must be an array")
-        overrides[_text(row.get("row_id"))] = [_text(value) for value in values if _text(value)]
-    matched = match_contracts(
-        leaves, list(contracts_by_key.values()), overrides
-    ).contracts_by_row
-    if project_ids:
+        # Keep the override present: unresolved choices lock out automatic
+        # matching without deleting the original IDs or excluding the expense.
+        overrides[_text(row.get("row_id"))] = (
+            [] if pending_contract_restore(row.get("raw_json")) is not None
+            else [_text(value) for value in values if _text(value)]
+        )
+    await cur.execute(
+        "select code from cloud_cost_code_dict where org_id=%s and coalesce(is_deleted,0)=0",
+        (ORG_ID,),
+    )
+    dictionary = frozenset(_text(row.get("code")) for row in await cur.fetchall())
+    physical_matches = {}
+    leaves = await _synchronize_automatic_leaf_allocations(
+        cur, leaves, list(contracts_by_key.values()), overrides, dictionary,
+        protected_row_ids={_text(row.get("row_id")) for row in leaf_rows if row.get("code_is_manual")},
+        leaf_rows=leaf_rows, job=job, physical_matches=physical_matches,
+        current_projects=frozenset(project_name_by_id),
+    )
+    matching = match_contracts(
+        [leaf for leaf in leaves if leaf.row_id not in physical_matches],
+        list(contracts_by_key.values()), overrides, cost_code_dictionary=dictionary
+    )
+    apply_physical_singleton_matches(matching, physical_matches)
+    matched = matching.contracts_by_row
+    if source_records is not None:
+        # Include earlier resolved leaves removed by a new split tree. Their
+        # record-bound fingerprints remain until this phase publishes outputs.
+        # Never clear all other leaves in the same project.
+        await cur.execute("""with scoped(source_key,record_key) as (
+              select * from unnest(%s::text[],%s::text[])), owned_rows as (
+              select leaf.row_id from business_flow_projection_leaf_rows leaf
+                join scoped using(source_key,record_key) where leaf.org_id=%s
+              union
+              select baseline.row_id from business_flow_leaf_financial_fingerprints baseline
+                join scoped using(source_key,record_key) where baseline.org_id=%s)
+            delete from business_contract_attribution_rows attribution
+            where attribution.org_id=%s and attribution.row_id in (select row_id from owned_rows)""",
+            (*scoped_params, ORG_ID, ORG_ID, ORG_ID))
+    elif project_ids:
+        # A stable row identity can move between independently rebuilt project
+        # batches. Remove its previous attribution even if its old project is
+        # outside this batch, including leaves that are no longer matchable.
+        # Keep the old-project predicate to clear removed/superseded leaves too.
         await cur.execute(
-            """delete from business_contract_attribution_rows
-            where org_id=%s and project_id=any(%s::text[])""",
-            (ORG_ID, list(project_ids)),
+            f"""delete from business_contract_attribution_rows
+            where org_id=%s and (project_id=any(%s::text[]) or row_id in (
+              select leaf.row_id from business_flow_projection_leaf_rows leaf
+              where leaf.org_id=%s and leaf.is_leaf=true
+                and {project_group_sql()}=any(%s::text[])
+            ))""",
+            (ORG_ID, list(project_ids), ORG_ID, list(project_ids)),
         )
     else:
         await cur.execute(
             "delete from business_contract_attribution_rows where org_id=%s",
             (ORG_ID,),
         )
-    if matched:
+    if matched or matching.allocations_by_row:
         project_by_row = {
             _text(row.get("row_id")): _text(row.get("recognized_project_id"))
             for row in leaf_rows
         }
         await cur.executemany(
             """insert into business_contract_attribution_rows(
-              org_id,row_id,project_id,contract_ids_json,output_revision,updated_at
-            ) values(%s,%s,%s,%s,%s,now())""",
+              org_id,row_id,project_id,contract_ids_json,allocations_json,output_revision,updated_at
+            ) values(%s,%s,%s,%s,%s,%s,now())""",
             [
                 (
                     ORG_ID,
                     row_id,
                     project_by_row.get(row_id, ""),
-                    _json([_text(contract.get("contract_id"))]),
+                    _json(_matched_contract_ids(matched.get(row_id, {}))),
+                    _json([asdict(item) for item in matching.allocations_by_row.get(row_id, ())]),
                     output_revision,
                 )
-                for row_id, contract in sorted(matched.items())
-                if _text(contract.get("contract_id"))
+                for row_id in sorted(set(matched) | set(matching.allocations_by_row))
             ],
         )
+
+    if source_records is None and job and job.get("_automatic_allocation_source_records"):
+        from .flow_financial_changes import publish_resolved_financial_leaf_outputs
+
+        job["_resolved_financial_leaf_difference"] = await publish_resolved_financial_leaf_outputs(
+            cur, org_id=ORG_ID, source_key="", source_records=job["_automatic_allocation_source_records"])
+
+
+async def _physical_vendor_binding_snapshot(cur, pairs):
+    """Re-use the scalar writer's vendor proof also for no-change deductions."""
+    if not pairs:
+        return {}
+    from .vendor_supplier_jobs import VENDOR_RECOGNITION_SCHEMA_VERSION
+
+    await cur.execute("""with selected(source_key,record_key) as (
+        select * from unnest(%s::text[],%s::text[])
+      )
+      select r.source_key,r.record_key,r.recognized_vendor_id
+      from selected join business_vendor_resolution_rows r using(source_key,record_key)
+      join source_transactions s on s.org_id=r.org_id and s.source_key=r.source_key
+        and s.record_key=r.record_key and coalesce(s.is_deleted,0)=0
+      where r.org_id=%s and r.recognized_vendor_state='confirmed'
+        and r.source_batch_id is not distinct from s.source_batch_id
+        and btrim(coalesce(r.raw_payee,''))=btrim(coalesce(s.payee,''))
+        and r.effective_match_key is not null and r.recognition_schema_version=%s
+        and r.flow_output_revision=(select max(l.output_revision)
+          from business_flow_projection_leaf_rows l
+          where l.org_id=r.org_id and l.source_key=r.source_key and l.record_key=r.record_key and l.is_leaf)
+      order by r.source_key,r.record_key""",
+      ([key[0] for key in pairs], [key[1] for key in pairs], ORG_ID, VENDOR_RECOGNITION_SCHEMA_VERSION))
+    return {(row["source_key"], row["record_key"]): row["recognized_vendor_id"]
+            for row in await cur.fetchall()}
+
+
+async def _synchronize_automatic_leaf_allocations(cur, leaves, contracts, overrides, dictionary, *, protected_row_ids,
+                                                  leaf_rows=(), job=None, physical_matches=None, current_projects=()):
+    """Save a single automatic scope correction before attribution reads it.
+
+    This runs in the existing contract job transaction and project scope. It
+    changes neither amounts nor topology nor any split_rows/manual input. A
+    multi-code result still requires the normal SplitEngine projection rebuild.
+    """
+    from dataclasses import replace
+
+    from costflow.services.contract_matching import (
+        PHYSICAL_SINGLETON_BASIS, assess_ledger_source_contract,
+        physical_singleton_flow_choice, verified_physical_singleton_candidates,
+    )
+    from costflow.services.contract_source_allocation import FlowAllocation, money_minor, source_supplier_name_key
+
+    from .flow_leaf_projection import automatic_leaf_allocation
+
+    assessments = tuple({c.contract_id: assess_ledger_source_contract(c, dictionary)
+        for c in contracts if c.source_packet is not None}.values())
+    physical, complex_scopes = (verified_physical_singleton_candidates(contracts, dictionary, project_ids=current_projects)
+                                if physical_matches is not None else ({}, set()))
+    competitors = complex_scopes | {(line.project_id, a.contract.supplier_key)
+                                    for a in assessments if a.eligible and a.contract.supplier_key
+                                    for line in a.contract.details}
+    competing_names = {(line.project_id, key) for a in assessments if a.eligible and not a.contract.supplier_key
+                       if (key := source_supplier_name_key(a.contract.source_supplier_name))
+                       for line in a.contract.details}
+    vendors = {_text(row.get("row_id")): _text(row.get("current_vendor_id")) for row in leaf_rows
+               if row.get("current_project_state") in {"confirmed", "manual_override", "user"}
+               and row.get("supplier_recognition_state") == "confirmed"}
+    authority_rows = {row["row_id"]: row for row in leaf_rows}
+    vendor_pairs = {leaf.row_id: (authority_rows[leaf.row_id]["source_key"], authority_rows[leaf.row_id]["record_key"])
+                    for leaf in leaves if physical_matches is not None and leaf.row_id in vendors
+                    and leaf.row_id not in protected_row_ids and leaf.row_id not in overrides
+                    and ((leaf.project_id, vendors[leaf.row_id]) in physical
+                         or (leaf.contract_allocation or {}).get("basis") == PHYSICAL_SINGLETON_BASIS)}
+    live_vendors = await _physical_vendor_binding_snapshot(cur, tuple(sorted(set(vendor_pairs.values()))))
+    refreshed = []
+    writes = []
+    for leaf in leaves:
+        if leaf.row_id in protected_row_ids or leaf.row_id in overrides:
+            refreshed.append(leaf)
+            continue
+        previous = leaf.contract_allocation or {}
+        baseline = authority_rows.get(leaf.row_id, {}).get("materialized_base_cost_code")
+        was_physical = previous.get("basis") == PHYSICAL_SINGLETON_BASIS
+        vendor = vendors.get(leaf.row_id, "")
+        # The correction writer cannot change leaf.cost_code. Require the old
+        # effective code to equal that independently materialized authority,
+        # or a previous server marker to agree with the same stable leaf.
+        base_matches = (isinstance(baseline, str) and baseline ==
+                        (previous.get("pre_physical_code") if was_physical else leaf.code))
+        vendor_live = bool(vendor and live_vendors.get(vendor_pairs.get(leaf.row_id)) == vendor)
+        choice = physical_singleton_flow_choice(leaf, physical, competitors,
+            authoritative_vendor_id=vendor, competing_names=competing_names
+        ) if physical_matches is not None and base_matches and vendor_live else None
+        if choice is not None:
+            contract, selected = choice
+            physical_matches[leaf.row_id] = choice
+            allocation = {**previous, **asdict(selected), "supplier_key": contract.vendor_id,
+                          "pre_physical_code": baseline}
+            # PostgreSQL's JSON reader returns the list form.
+            allocation["contract_line_ids"] = list(allocation["contract_line_ids"])
+        else:
+            if physical_matches is not None and was_physical:
+                if not vendor_live:
+                    # Confirmed-looking but unverified old input cannot retain
+                    # an automatic deduction; source code stays untouched.
+                    physical_matches[leaf.row_id] = (None, FlowAllocation(leaf.row_id,
+                        leaf.project_id, leaf.code, money_minor(leaf.amount),
+                        basis="physical_contract_supplier_binding_unverified"))
+                    refreshed.append(leaf)
+                    continue
+                # Recheck old physical choices; a new competing row or deletion
+                # may not retain a stale contract ID merely because code/amount agree.
+                # Keep the original item evidence available to the normal allocator.
+                if not base_matches:
+                    # No trustworthy correction history: keep the persisted
+                    # code unmodified, but do not silently retain a deduction.
+                    physical_matches[leaf.row_id] = (None, FlowAllocation(leaf.row_id,
+                        leaf.project_id, leaf.code, money_minor(leaf.amount),
+                        basis="physical_contract_original_code_unverified"))
+                    refreshed.append(leaf)
+                    continue
+                payload = {key: previous[key] for key in ("source_item_id", "source_work")
+                           if key in previous}
+                allocation = automatic_leaf_allocation(
+                    replace(leaf, code=baseline, contract_allocation=payload), assessments)
+                if allocation is None:
+                    retired = FlowAllocation(previous.get("source_item_id") or leaf.row_id,
+                        leaf.project_id, baseline, money_minor(leaf.amount),
+                        basis="physical_contract_not_unique_or_ineligible")
+                    physical_matches[leaf.row_id] = (None, retired)
+                    allocation = {**payload, **asdict(retired), "contract_line_ids": []}
+            else:
+                allocation = automatic_leaf_allocation(leaf, assessments)
+        if allocation is None or (leaf.contract_allocation == allocation and leaf.code == allocation["code"]):
+            refreshed.append(leaf)
+            continue
+        refreshed.append(replace(leaf, code=allocation["code"], contract_allocation=allocation))
+        writes.append((allocation["code"], allocation["code"], _json(allocation), ORG_ID, leaf.row_id))
+    if writes:
+        await _publish_automatic_leaf_allocations(cur, writes, leaf_rows=leaf_rows, job=job)
+    return refreshed
+
+
+async def _publish_automatic_leaf_allocations(cur, writes, *, leaf_rows, job):
+    """Use the normal FLOW generation and financial baselines for scope fixes."""
+    from .dependency_scopes import ScopeGuard, validate_projection_scope
+    from .flow_financial_changes import (
+        publish_financial_leaf_baseline,
+        read_financial_leaf_baseline,
+    )
+    from .flow_projection_jobs import _next_flow_revision, _publish_flow_output
+
+    guard = (job or {}).get("_dependency_guard")
+    if not isinstance(guard, ScopeGuard):
+        raise ValueError("automatic allocation synchronization requires the FLOW dependency guard")
+    ids = {row[-1] for row in writes}
+    records = tuple(sorted({(row["source_key"], row["record_key"]) for row in leaf_rows if row["row_id"] in ids}))
+    if not records or not guard.scope.global_write and not set(records) <= set(guard.scope.source_records):
+        raise ValueError("automatic allocation synchronization exceeds its record guard")
+    await validate_projection_scope(cur, guard)
+    baseline = await read_financial_leaf_baseline(cur, org_id=ORG_ID, source_key="", source_records=records)
+    if baseline.missing_leaf_count:
+        raise ValueError("automatic allocation synchronization requires complete financial leaf baselines")
+    revision = await _next_flow_revision(cur)
+    from .vendor_supplier_jobs import advance_scalar_leaf_vendor_binding
+
+    before_by_id = {row["row_id"]: row for row in leaf_rows}
+    for row in writes:
+        before = before_by_id[row[-1]]
+        await cur.execute(
+            """update business_flow_projection_leaf_rows set recognized_cost_code=%s,
+                recognized_cost_code_state='confirmed',
+                recognized_cost_code_desc=coalesce((select description from cloud_cost_code_dict
+                  where org_id=business_flow_projection_leaf_rows.org_id and code=%s
+                  and coalesce(is_deleted,0)=0),''), contract_allocation=%s::jsonb,
+                output_revision=%s,updated_at=now()
+                where org_id=%s and row_id=%s and is_leaf=true and output_revision=%s returning row_id""",
+            (*row[:3], revision, *row[3:], before["output_revision"]))
+        if not await cur.fetchone():
+            raise ValueError("automatic allocation synchronization lost its before version")
+        # Rebind immediately, before another leaf in the same record advances.
+        # This retains the scalar writer's source/rule/override freshness proof.
+        await advance_scalar_leaf_vendor_binding(cur, before=before, output_revision=revision, guard=guard)
+    await validate_projection_scope(cur, guard)
+    await _publish_flow_output(cur, output_revision=revision, source_key="", source_batch_id="",
+        detail_rows=len(records), rollup_rows=len({(row["source_key"], row["recognized_project_id"]) for row in leaf_rows if row["row_id"] in ids}),
+        leaf_rows=len(writes))
+    difference = await publish_financial_leaf_baseline(cur, org_id=ORG_ID, source_key="",
+        source_records=records, before=baseline)
+    job["_financial_leaf_input_difference"] = difference
+    job["_automatic_allocation_source_records"] = records
+    job["_automatic_allocation_flow_revision"] = revision
+
+
+def _contract_warning_flags(value):
+    flags = json.loads(value) if isinstance(value, str) else value or ()
+    if not isinstance(flags, (list, tuple)) or any(not isinstance(flag, str) for flag in flags):
+        raise ValueError("invalid projection warning flags")
+    return tuple(flags)
+
+
+def _json_object(value):
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _matched_contract_ids(contract):
+    values = contract.get("contracts", []) if contract.get("multiple") else [contract]
+    return sorted({_text(item.get("contract_id")) for item in values if _text(item.get("contract_id"))})
 
 
 async def capture_cost_report_snapshot(

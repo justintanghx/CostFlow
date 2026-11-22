@@ -562,6 +562,7 @@ class PostgresImportLifecycleStore:
                     return self._run(row)
                 if status not in {"awaiting_confirmation", "applying"}:
                     raise RuntimeError("preview confirmation cannot be claimed")
+                del row
                 claim_id = str(uuid.uuid4())
                 await cur.execute(
                     f"""
@@ -679,10 +680,11 @@ class PostgresImportLifecycleStore:
                     f"""
                     /* lifecycle:renew_apply_lease */
                     update file_import_runs
-                    set apply_lease_until = now() + (%s * interval '1 second'),
+                    set apply_lease_until = clock_timestamp() + (%s * interval '1 second'),
                         updated_at = now()
                     where run_id = %s and org_id = %s and user_id = %s
                       and status = 'applying' and apply_claim_id = %s
+                      and apply_lease_until > clock_timestamp()
                     returning {self._SELECT_COLUMNS}
                     """,
                     (
@@ -719,6 +721,7 @@ class PostgresImportLifecycleStore:
                     raise RuntimeError("only a claimed import can succeed")
                 if str(row.get("apply_claim_id") or "") != str(claim_id or ""):
                     raise RuntimeError("import apply claim is no longer authoritative")
+                del row
                 await cur.execute(
                     f"""
                     /* lifecycle:mark_succeeded */
@@ -742,6 +745,37 @@ class PostgresImportLifecycleStore:
             raise RuntimeError("claimed import state changed before success")
         return self._run(row)
 
+    async def require_active_claim_in_transaction(
+        self, cur, *, run_id: str, org_id: str, user_id: str, claim_id: str,
+        require_live: bool = True,
+    ) -> None:
+        """Fence a business write without loading its large immutable preview again."""
+        await cur.execute(
+            "/* lifecycle:require_active_claim */ select status,apply_claim_id::text as claim_id,"
+            "apply_lease_until > clock_timestamp() as lease_live from file_import_runs "
+            "where run_id=%s and org_id=%s and user_id=%s for update",
+            (str(run_id), str(org_id), str(user_id)),
+        )
+        row = await cur.fetchone()
+        if (row is None or row["status"] != "applying" or not claim_id
+                or row["claim_id"] != str(claim_id)
+                or (require_live and row["lease_live"] is not True)):
+            raise RuntimeError("import apply claim is no longer authoritative")
+
+    async def successful_claim_result(
+        self, *, run_id: str, org_id: str, user_id: str, claim_id: str,
+    ) -> dict[str, Any] | None:
+        """Reconcile lost acknowledgement without loading the immutable upload."""
+        async with self._cursor() as cur:
+            await cur.execute(
+                "/* lifecycle:successful_claim_result */ select result from file_import_runs "
+                "where run_id=%s and org_id=%s and user_id=%s and apply_claim_id=%s "
+                "and status='succeeded' and result is not null",
+                (str(run_id), str(org_id), str(user_id), str(claim_id)),
+            )
+            row = await cur.fetchone()
+        return dict(row["result"]) if row else None
+
     async def mark_succeeded_in_transaction(
         self,
         cur,
@@ -762,6 +796,7 @@ class PostgresImportLifecycleStore:
             raise RuntimeError("only a claimed import can succeed")
         if str(row.get("apply_claim_id") or "") != str(claim_id or ""):
             raise RuntimeError("import apply claim is no longer authoritative")
+        del row
         await cur.execute(
             f"""
             /* lifecycle:mark_succeeded */
@@ -835,6 +870,7 @@ class PostgresImportLifecycleStore:
                     raise RuntimeError("only a claimed import can fail")
                 if str(row.get("apply_claim_id") or "") != str(claim_id or ""):
                     raise RuntimeError("import apply claim is no longer authoritative")
+                del row
                 await cur.execute(
                     f"""
                     /* lifecycle:mark_failed */
@@ -843,6 +879,7 @@ class PostgresImportLifecycleStore:
                         apply_lease_until = null, updated_at = now()
                     where run_id = %s and org_id = %s and user_id = %s
                       and status = 'applying' and apply_claim_id = %s
+                      and apply_lease_until > clock_timestamp()
                     returning {self._SELECT_COLUMNS}
                     """,
                     (

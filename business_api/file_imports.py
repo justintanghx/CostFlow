@@ -87,6 +87,7 @@ class ParsedImportFile:
     form_key: str = ""
     snapshot_mode: str = ""
     identity_version: str = ""
+    source_metadata: dict[str, Any] = dataclass_field(default_factory=dict)
 
 
 def parse_import_file(
@@ -204,6 +205,7 @@ def _parse_source_import(
     source_columns: list[str] = []
     matched_columns: dict[str, str] = {}
     warnings: list[str] = []
+    source_metadata: dict[str, Any] = {}
     if parser_source_key == SOURCE_RAMP:
         parsed_rows, ramp_report = transform_ramp_artifact_to_flow_rows(
             upload_path,
@@ -242,6 +244,7 @@ def _parse_source_import(
         form_key=normalized_form_key,
         snapshot_mode=normalized_snapshot_mode,
         identity_version=normalized_identity_version,
+        source_metadata=source_metadata,
     )
 
 
@@ -260,6 +263,17 @@ def _with_source_identity(
 
 
 def _parse_business_import(import_type: str, safe_name: str, upload_path: str, *, column_mapping=None) -> ParsedImportFile:
+    if import_type == "contract_ledger" and safe_name.lower().endswith(".json"):
+        from .source_contract_import import SOURCE_KIND, parse_capture_manifest
+        with open(upload_path, encoding="utf-8-sig") as source:
+            rows, metadata = parse_capture_manifest(json.load(source))
+        return ParsedImportFile(import_type=import_type, entity_type="contract_ledger",
+            source_kind=SOURCE_KIND, source_key="sfh_contracts", source_detail=safe_name,
+            source_columns=[field["field_name"] for field in metadata["schema"]],
+            rows=rows, source_metadata=metadata,
+            warnings=(["Full recoverable ledger replacement: old ledger edits are replaced; "
+                       "manual flow choices are preserved or retained as pending."]
+                      if metadata.get("mode") == "replace_all_recoverable" else []))
     if import_type == "cost_code_dict":
         return _parsed(import_type, safe_name, _parse_cost_code_dict(upload_path))
     if import_type == "project_budget":
@@ -586,6 +600,29 @@ async def apply_business_file_import(
 ) -> dict[str, Any]:
     if parsed.import_type == "contract_ledger" and parsed.source_kind == "reviewed_lark_contracts":
         raise ValueError("reviewed_contract_native_sync_unavailable")
+    native_contract = (parsed.import_type == "contract_ledger"
+                       and parsed.source_kind == "verified_lark_contract_capture")
+    source_contract_preparation = None
+    if native_contract:
+        from .source_contract_import import validate_replacement_operation
+        validate_replacement_operation(parsed.source_metadata)
+    if native_contract:
+        from .permissions import check_business_permission
+        from .source_contract_import import prepare_source_contract_import, verify_current_capture
+        if (type(user) is not UserContext or user.role not in {"admin", "super_admin"}
+                or user.org_id != "local" or user.force_password_change
+                or not user.user_id or user.user_id == "local"
+                or not actor_session_id):
+            raise ValueError("source_contract_authenticated_global_actor_required")
+        decision = await check_business_permission(repository, user, action="import_contract_ledger")
+        if not decision.allowed:
+            raise ValueError("source_contract_import_permission_denied")
+        if not getattr(repository, "_dsn", None):
+            raise ValueError("source_contract_import_transaction_required")
+        source_contract_preparation = await prepare_source_contract_import(repository, parsed)
+        # Verify the official capture after CPU preparation, immediately before
+        # the locked OCC check. Concurrent master changes reject preparation.
+        await verify_current_capture(parsed)
     native_project = parsed.import_type == "project_master" and parsed.source_kind == "project_directory_json"
     if native_project:
         from .api_project_directory_publication import ApiProjectDirectoryPublication
@@ -619,7 +656,7 @@ async def apply_business_file_import(
 
     entity_key = f"file_import:{parsed.import_type}"
     changed_master_rows: list[str] | None = (
-        [] if parsed.import_type in {"project_master", "vendor_master", "cost_code_dict"} else None
+        [] if native_contract or parsed.import_type in {"project_master", "vendor_master", "cost_code_dict"} else None
     )
     audit_id = uuid.uuid4().hex
     pool = getattr(repository, "_pool", None)
@@ -645,7 +682,7 @@ async def apply_business_file_import(
                     changed_budget_projects = []
                 else:
                     await lock_global_scope(cur, org_id=user.org_id)
-            elif changed_master_rows is None:
+            elif changed_master_rows is None or native_contract:
                 await lock_global_scope(cur, org_id=user.org_id)
             else:
                 # Serialize comparison with all business writers without making
@@ -691,6 +728,7 @@ async def apply_business_file_import(
                 rows_imported = await _apply_rows(
                     cur, parsed, user=user, changed_master_rows=changed_master_rows,
                     changed_budget_projects=changed_budget_projects,
+                    source_contract_preparation=source_contract_preparation,
                 )
             business_changed = (changed_master_rows is None or bool(changed_master_rows)
                                 or directory_result.get("source_owner_changed",False))
@@ -716,6 +754,11 @@ async def apply_business_file_import(
                     "receipt_status": "applied" if business_changed else "audit_only",
                 }
             )
+            if native_contract and parsed.source_metadata.get("mode") == "replace_all_recoverable":
+                from .source_contract_rebuild import read_replacement_result
+                change_summary["contract_rebuild"] = await read_replacement_result(
+                    cur, parsed.source_metadata, org_id=user.org_id
+                )
             if native_project and business_changed:
                 # New or renamed entries can recognize short/compound source
                 # names that have no project UID yet. Refresh recognition via
@@ -781,8 +824,14 @@ async def apply_business_file_import(
                     "cost_code_dictionary": await cost_code_dictionary_snapshot(cur),
                     "flow_projection_authority": await flow_projection_authority_snapshot(cur),
                 }
+            queue_jobs = _queue_jobs
+            queue_scope = {"project_ids": project_ids, "request_scope": request_scope}
+            if native_contract:
+                from .source_contract_rebuild import queue_source_contract_projection_jobs
+                queue_jobs = queue_source_contract_projection_jobs
+                queue_scope = {"historical_reset_rebuild_id": parsed.source_metadata.get("historical_reset_rebuild_id")}
             queued_jobs = (
-                await _queue_jobs(
+                await queue_jobs(
                     cur,
                     impact,
                     audit_id=audit_id,
@@ -791,8 +840,7 @@ async def apply_business_file_import(
                     source_detail=parsed.source_detail,
                     rows_imported=rows_imported,
                     rows_skipped=parsed.rows_skipped,
-                    project_ids=project_ids,
-                    request_scope=request_scope,
+                    **queue_scope,
                 )
                 if business_changed
                 else []
@@ -904,6 +952,8 @@ async def _queue_jobs(
     rows_skipped: int,
     project_ids: list[str] | None = None,
     request_scope: dict[str, Any] | None = None,
+    source_key: str = "",
+    source_batch_id: str = "",
 ) -> list[QueuedJob]:
     from psycopg.types.json import Jsonb
 
@@ -936,8 +986,8 @@ async def _queue_jobs(
                 job.job_type,
                 Jsonb(job.cache_scopes),
                 Jsonb(job.project_ids),
-                "",
-                "",
+                source_key,
+                source_batch_id,
                 Jsonb(job.request_scope),
                 source_detail,
                 rows_imported,
@@ -1060,9 +1110,16 @@ async def _apply_rows(
     user: UserContext,
     changed_master_rows: list[str] | None = None,
     changed_budget_projects: list[str] | None = None,
+    source_contract_preparation=None,
 ) -> int:
     if parsed.import_type == "contract_ledger" and parsed.source_kind == "reviewed_lark_contracts":
         raise ValueError("reviewed_contract_native_sync_unavailable")
+    if parsed.import_type == "contract_ledger" and parsed.source_kind == "verified_lark_contract_capture":
+        from .source_contract_import import apply_source_contract_rows
+        if changed_master_rows is None:
+            raise ValueError("source_contract_change_tracking_required")
+        return await apply_source_contract_rows(cur, parsed, user=user, changed_rows=changed_master_rows,
+                                               prepared=source_contract_preparation)
     if parsed.import_type == "project_master":
         return await _apply_project_master(cur, parsed.rows, changed_rows=changed_master_rows)
     if parsed.import_type == "vendor_master":

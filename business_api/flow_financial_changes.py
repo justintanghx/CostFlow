@@ -11,8 +11,9 @@ import json
 from dataclasses import dataclass
 from decimal import Decimal
 
-from .canonical_cost_facts import canonical_flow_cost_facts_cte
+from .canonical_cost_facts import canonical_flow_cost_facts_cte, effective_contract_ids_sql
 from .change_events import canonical_content_hash
+from .project_grouping import project_group_sql
 
 
 @dataclass(frozen=True)
@@ -52,13 +53,14 @@ async def read_financial_leaf_baseline(cur, *, org_id, source_key, source_record
     rows = {row["row_id"]: {"project_id": row["project_id"], "financial_hash": row["financial_hash"]}
             for row in await cur.fetchall()}
     predicate, params = _scope(source_key, source_records, alias="leaf")
-    await cur.execute("""select count(*) as missing_leaf_count
+    await cur.execute(f"""select count(*) as missing_leaf_count
         from business_flow_projection_leaf_rows leaf
         left join business_flow_leaf_financial_fingerprints baseline
           on baseline.org_id=leaf.org_id and baseline.row_id=leaf.row_id
         where leaf.org_id=%s and leaf.is_leaf=true and baseline.row_id is null
-          and nullif(btrim(leaf.recognized_project_id),'') is not null
-          and leaf.recognized_project_state in ('confirmed','suggested','manual_override','user')
+          and {project_group_sql()} is not null
+          and (leaf.recognized_project_state in ('confirmed','suggested','manual_override','user')
+            or nullif(btrim(leaf.recognized_project_id),'') is null)
           and """ + predicate, (org_id, *params))
     return FinancialLeafBaseline(rows, int((await cur.fetchone())["missing_leaf_count"]))
 
@@ -164,7 +166,7 @@ async def publish_resolved_financial_leaf_outputs(cur, *, org_id, source_key, so
             when nullif(btrim(coalesce(nullif(fact.leaf_vendor_name,''),resolution.raw_payee)), '') is not null
               then 'unmatched:'||btrim(coalesce(nullif(fact.leaf_vendor_name,''),resolution.raw_payee))
             else 'empty:' end as supplier_group,
-          coalesce(override.contract_ids_json,attribution.contract_ids_json,'[]') as contract_ids_json
+          {effective_contract_ids_sql()} as contract_ids_json
         from canonical_flow_cost_facts fact
         join business_vendor_resolution_rows resolution on resolution.org_id=fact.org_id
           and resolution.source_key=fact.source_key and resolution.record_key=fact.record_key

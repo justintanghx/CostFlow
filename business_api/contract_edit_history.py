@@ -106,7 +106,21 @@ async def publish_cascade_line_revisions(cur, rows, *, entity_type="contract_led
     """Cascades and imports invalidate retained editors as well as history."""
     if entity_type not in CONTRACT_INPUTS:
         raise ValueError("unsupported contract revision entity")
-    for row in sorted(rows, key=lambda item: item["id"]):
+    rows = sorted(rows, key=lambda item: item["id"])
+    if rows and len({row["id"] for row in rows}) == len(rows):
+        # Imports contain thousands of distinct identities. One bounded batch
+        # preserves the same per-entity revision rule without a network round
+        # trip for every row. Keep legacy duplicate semantics below.
+        for offset in range(0, len(rows), 256):
+            selected = rows[offset:offset + 256]
+            await cur.execute("""insert into business_revisions(entity_key,revision)
+                select * from unnest(%s::text[],%s::bigint[])
+                on conflict(entity_key) do update
+                set revision=greatest(business_revisions.revision+1,excluded.revision),updated_at=now()""",
+                ([f"{entity_type}:{row['id']}" for row in selected],
+                 [row["revision"] for row in selected]))
+        return
+    for row in rows:
         await cur.execute("""insert into business_revisions(entity_key,revision) values(%s,%s)
             on conflict(entity_key) do update set revision=greatest(business_revisions.revision+1,excluded.revision),
             updated_at=now()""", (f"{entity_type}:{row['id']}", row["revision"]))

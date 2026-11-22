@@ -35,6 +35,14 @@ RUNTIME_PRESENTATION_SCHEMA = "runtime_presentation.v1"
 LEGACY_PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v1"
 PREVIOUS_PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v2"
 PRESENTATION_CONTRACT_VERSION = "costflow.view_presentation.v4"
+# Display-only algorithm identity; published facts and negotiated wire fields stay unchanged.
+DISPLAY_DERIVATION_VERSION = "costflow.display_derivation.v2"
+# These authority values, not their visible fallback aliases, bind the existing
+# canonical FLOW protocol. Preserve already-present private values, even clears.
+FLOW_CANONICAL_SOURCE_FIELDS = (
+    "sw_cost_code", "attributed_contract", "recognized_cost_code", "payee",
+    "recognized_vendor_name", "project_name", "recognized_project_name",
+)
 SUPPORTED_PRESENTATION_CONTRACT_VERSIONS = frozenset(
     {LEGACY_PRESENTATION_CONTRACT_VERSION, PREVIOUS_PRESENTATION_CONTRACT_VERSION,
      "costflow.view_presentation.v3", PRESENTATION_CONTRACT_VERSION}
@@ -1056,15 +1064,7 @@ def normalize_runtime_presentation_row(
         # server's canonical full-content hash without applying presentation
         # aliases a second time.  These additive private keys are not visible
         # columns and do not change the released display wire.
-        for field in (
-            "sw_cost_code",
-            "attributed_contract",
-            "recognized_cost_code",
-            "payee",
-            "recognized_vendor_name",
-            "project_name",
-            "recognized_project_name",
-        ):
+        for field in FLOW_CANONICAL_SOURCE_FIELDS:
             normalized_values.setdefault(
                 f"_source_{field}",
                 normalized_values.get(field, ""),
@@ -1320,6 +1320,17 @@ def _runtime_style_defaults(
                 tip("recognized_vendor_name", "grid.tooltip.vendor.unmatched")
 
         warning_flags = _text(value("warning_flags")).casefold()
+        from costflow.services.contract_override_state import contract_restore_reason
+
+        pending_reason = contract_restore_reason(value("warning_flags"))
+        if pending_reason:
+            backgrounds["attributed_contract"] = ui_colors.WARN
+            tips["attributed_contract"] = {
+                "message_key": "grid.tooltip.contract.pending_restore", "params": {}}
+        from costflow.services.original_form_input_summary import source_total_changed
+        if source_total_changed(value("warning_flags")):
+            backgrounds["split_amount"] = ui_colors.WARN
+            tips["split_amount"] = {"message_key": "grid.tooltip.original_form.source_total_changed", "params": {}}
         if "legacy_manual_amount_unknown" in warning_flags:
             backgrounds["split_amount"] = ui_colors.WARN
             tips.setdefault("split_amount", {"message_key": "grid.tooltip.cell.user_modified",
@@ -1730,11 +1741,14 @@ def cost_code_display_aliases(
 ) -> dict[str, Any]:
     """Return the complete Cost Code desktop display contract."""
 
+    from costflow.services.contract_display import published_allocation_basis
+
+    displayed_basis = published_allocation_basis(values)
     if (
         _presentation_contract_version(presentation_contract_version)
         == LEGACY_PRESENTATION_CONTRACT_VERSION
     ):
-        return _legacy_cost_code_display_aliases(values)
+        return _legacy_cost_code_display_aliases({**values, "split_basis": displayed_basis})
 
     recognized_authority = values.get(
         "recognized_cost_code_key",
@@ -1746,6 +1760,7 @@ def cost_code_display_aliases(
     )
     if values.get("_exact_p1_display") is True:
         aliases = {field: values.get(field, "") for field in (COST_CODE_DISPLAY_FIELDS[17:] if _flow_only else COST_CODE_DISPLAY_FIELDS)}
+        aliases["split_basis"] = displayed_basis
         if "contract_ids" in values:
             from costflow.services.contract_display import attributed_contract_text
 
@@ -1883,7 +1898,7 @@ def cost_code_display_aliases(
         "split_row_type": (
             split_row_type_key(level) if is_detail else values.get("split_row_type", "")
         ),
-        "split_basis": values.get("split_basis", ""),
+        "split_basis": displayed_basis,
         "remark": values.get("remark", ""),
         "adjustment_log": values.get("adjustment_log", ""),
         "download_info": (

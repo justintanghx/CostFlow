@@ -14,6 +14,7 @@ from costflow.services.project_fact_views import (
 )
 
 from .change_events import canonical_content_hash
+from .project_grouping import project_directory_sql, capture_transaction_project_directory
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
 # v9 publishes one canonical fact bundle; desktop views are built locally.
@@ -158,7 +159,7 @@ async def _build_with_transaction_reader(cur, build: Callable, *, disable_jit: b
 def read_contract_links(fetchall, *, org_id, project_ids):
     projects = tuple(sorted({str(item).strip() for item in project_ids if str(item).strip()}))
     rows = fetchall("""select contract.id as contract_id,contract.contract_name,
-        contract.preview_url,contract.download_url,
+        contract.preview_url,contract.download_url,contract.raw_json,
         coalesce(version.revision,contract.revision,0) as revision
         from cloud_contract_ledger contract
         left join business_revisions version on version.entity_key='contract_ledger:' || contract.id
@@ -171,12 +172,22 @@ def read_contract_links(fetchall, *, org_id, project_ids):
     items = [{key: (int(row.get(key) or 0) if key == "revision" else str(row.get(key) or ""))
               for key in ("contract_id", "contract_name", "preview_url", "download_url", "revision")}
              for row in rows if row.get("contract_id")]
+    from costflow.services.contract_source_links import contract_source_record_url
+    from costflow.services.contract_source_records import source_contract_packet_from_raw
+    for item, row in zip(items, (row for row in rows if row.get("contract_id")), strict=True):
+        item["source_record_url"] = contract_source_record_url(row.get("raw_json"), item["contract_id"])
+        try:
+            packet = source_contract_packet_from_raw(row.get("raw_json"))
+            item["has_source_proposals"] = bool(packet and packet.get("display", {}).get("proposals"))
+        except (ValueError, TypeError, AttributeError):
+            item["has_source_proposals"] = False
     identity = {"schema_version": "contract_links.v1", "project_ids": list(projects), "items": items}
     return {**identity, "revision": canonical_content_hash(identity)[:24]}
 
 
 async def rebuild_project_analysis(cur, job):
-    """Prepare protected project facts, then atomically publish their small heads."""
+    """Publish protected project facts in one atomic, bounded transaction."""
+    from .analysis_projections import _metadata
     from .deferred_project_publication import DEFERRED_PUBLICATION_MODE
     from .dependency_scopes import (
         candidate_directory_hash,
@@ -213,7 +224,7 @@ async def rebuild_project_analysis(cur, job):
     candidate_projects = []
     if guard.scope.global_write:
         await cur.execute("select head.project_id from business_project_analysis_heads head "
-                          "join cloud_project_master project on project.org_id=head.org_id and project.project_id=head.project_id "
+                          f"join {project_directory_sql()} project on project.org_id=head.org_id and project.project_id=head.project_id "
                           "where head.org_id='local' and coalesce(project.is_deleted,0)=0 "
                           "and head.manifest->>'candidate_inputs_hash' is distinct from %s order by head.project_id",
                           (candidate_inputs_hash,))
@@ -224,17 +235,36 @@ async def rebuild_project_analysis(cur, job):
                         if len(candidate_scopes) > 1 else None)
     prepared = {}
     shared = (candidate_inputs or {}).get("shared_subtrees", {})
-    prepared_bytes = sum(len(part) for _value, parts in shared.values() for part in parts)
+    directory = (candidate_inputs or {}).get("directory")
+    directory_gzip = (candidate_inputs or {}).get("directory_gzip")
+    shared_bytes = sum(len(part) for _value, parts in shared.values() for part in parts)
+    if directory is not None:
+        shared_bytes += _serialized_preparation_bytes(directory) + len(directory_gzip)
+    prepared_bytes = shared_bytes
     retained_shared = {id(shared)}
+    retained_directories = {id(directory)}
+    if prepared_bytes > MAX_PREPARED_BYTES:
+        raise ReadModelUnavailable("project publication exceeds the bounded prepared-data capacity")
+
+    # Only this locked global transaction owns and consumes the snapshot.
+    # Scoped/default readers retain their original query path.
+    transaction_directory = None
+    if guard.scope.global_write and active:
+        transaction_directory = await capture_transaction_project_directory(
+            cur, max_bytes=MAX_PREPARED_BYTES - prepared_bytes)
+        prepared_bytes += transaction_directory.retained_bytes
 
     async def retain(project_id, packet):
         nonlocal prepared_bytes
         compressed = await _build_with_transaction_reader(cur, lambda _fetchall: compact_prepared_facts(
-            packet, directory=(candidate_inputs or {}).get("directory"), shared_subtrees=shared))
+            packet, directory=directory, shared_subtrees=shared, directory_gzip=directory_gzip))
         prepared_bytes += len(compressed)
         if isinstance(compressed, PreparedCandidateFacts) and id(compressed.shared_subtrees) not in retained_shared:
             retained_shared.add(id(compressed.shared_subtrees))
             prepared_bytes += sum(len(part) for _value, parts in compressed.shared_subtrees.values() for part in parts)
+        if isinstance(compressed, PreparedCandidateFacts) and id(compressed.directory) not in retained_directories:
+            retained_directories.add(id(compressed.directory))
+            prepared_bytes += _serialized_preparation_bytes(compressed.directory)
         if prepared_bytes > MAX_PREPARED_BYTES:
             raise ReadModelUnavailable("project publication exceeds the bounded prepared-data capacity")
         prepared[project_id] = compressed
@@ -242,37 +272,76 @@ async def rebuild_project_analysis(cur, job):
     def provider_for(fetchall):
         return PostgresReadModelProvider("", org_id="local", query_runner=fetchall, query_runner_trust_jsonb=True)
     coverage = await _build_with_transaction_reader(cur, lambda fetchall:
-        provider_for(fetchall).project_input_coverage(project_ids=tuple(active))) if active else None
+        provider_for(fetchall).project_input_coverage(
+            project_ids=tuple(active), global_source_job_scan=guard.scope.global_write)) if active else None
     flow_identities = await _build_with_transaction_reader(cur, lambda fetchall:
         provider_for(fetchall).publication_flow_identities(project_ids=tuple(active))) if len(active) > 1 else None
+    # Global work already owns the exclusive organization input gate. Freeze
+    # its small prestate before publication, then stream its project packets.
+    # Scoped work keeps preparing before the shared financial counter lock so
+    # unrelated projects do not wait on that counter during preparation.
+    prepared_inputs = {}
     for project_id in active:
         financial_values = prepared_rollup.values_by_project.get(project_id)
+        fallback = None
         if financial_values is None:
             await cur.execute("select values from business_project_financial_current_read where org_id='local' and project_id=%s",
                               (project_id,))
             previous = await cur.fetchone()
             if previous is None:
                 raise ReadModelUnavailable("ledger annotations have no published project financial facts")
-            financial_values = previous["values"]
-        await retain(project_id, await prepare_project_facts(cur, org_id="local", project_id=project_id,
-                                                             financial_values=financial_values, source_coverage=coverage,
-                                                             financial_changed=prepared_rollup.financial_changed,
-                                                             candidate_inputs=candidate_inputs,
-                                                             flow_identity=flow_identities[project_id] if flow_identities is not None else None))
+            fallback = previous["values"]
+            del previous
+            financial_values = fallback
+        if not guard.scope.global_write:
+            await retain(project_id, await prepare_project_facts(cur, org_id="local", project_id=project_id,
+                financial_values=financial_values, source_coverage=coverage,
+                financial_changed=prepared_rollup.financial_changed, candidate_inputs=candidate_inputs,
+                flow_identity=flow_identities[project_id] if flow_identities is not None else None))
+            continue
+        # _metadata observes the latest financial output's time. Ledger-only
+        # fallback values can also change during a legacy version migration.
+        metadata = await _build_with_transaction_reader(cur, lambda fetchall, project_id=project_id:
+            _metadata(fetchall, org_id="local", view_key="cost_code", project_ids=(project_id,),
+                      prepared_project_revision=1, transaction_directory=transaction_directory))
+        retained = _serialized_preparation_bytes(metadata) + (_serialized_preparation_bytes(fallback) if fallback is not None else 0)
+        prepared_bytes += retained
+        if prepared_bytes > MAX_PREPARED_BYTES:
+            raise ReadModelUnavailable("project publication exceeds the bounded prepared-data capacity")
+        prepared_inputs[project_id] = (metadata, fallback, retained)
     await validate_projection_scope(cur, guard)
     result = await publish_prepared_project_rollup(cur, job, prepared_rollup)
     terminal_jobs = await load_publication_terminal_jobs(cur)
-    for project_id in tuple(prepared):
+    # The same guarded transaction owns every source read and write. Global work
+    # keeps one compact packet at a time; any later preparation/publication
+    # failure still rolls back the financial head and all preceding projects.
+    for project_id in active:
+        if guard.scope.global_write:
+            metadata, fallback, retained = prepared_inputs.pop(project_id)
+            financial_values = prepared_rollup.values_by_project.get(project_id)
+            if financial_values is None:
+                financial_values = fallback
+            await retain(project_id, await prepare_project_facts(cur, org_id="local", project_id=project_id,
+                                                             financial_values=financial_values, source_coverage=coverage,
+                                                             financial_changed=prepared_rollup.financial_changed,
+                                                             candidate_inputs=candidate_inputs,
+                                                              prepared_metadata=metadata,
+                                                             transaction_directory=transaction_directory,
+                                                             flow_identity=flow_identities[project_id] if flow_identities is not None else None))
+        packet_bytes = len(prepared[project_id])
         await publish_project_analysis(cur, org_id="local", project_id=project_id, revision=result.output_revision,
                                        candidate_inputs_hash=candidate_inputs_hash, prepared=prepared.pop(project_id),
                                        ledger_comparison_input_hash=job.get("_ledger_comparison_input_hashes", {}).get(project_id),
                                        terminal_jobs=terminal_jobs, candidate_inputs=candidate_inputs)
+        if guard.scope.global_write:
+            prepared_bytes -= retained + packet_bytes
+            del metadata, fallback, financial_values
     # Directory-only changes can touch every project. Retain one verified
     # existing packet at a time, not the sum of all historical fact bundles.
     # All writes still use this same guarded transaction: any later failure
     # rolls back the financial head and every candidate published before it.
     prepared.clear()
-    prepared_bytes = sum(len(part) for _value, parts in shared.values() for part in parts)
+    prepared_bytes = shared_bytes
     for project_id in candidate_projects:
         await retain(project_id, await prepare_project_candidates(cur, org_id="local", project_id=project_id,
                                                                   candidate_inputs=candidate_inputs))
@@ -280,11 +349,12 @@ async def rebuild_project_analysis(cur, job):
                                        candidate_inputs_hash=candidate_inputs_hash, prepared=prepared.pop(project_id),
                                        ledger_comparison_input_hash=job.get("_ledger_comparison_input_hashes", {}).get(project_id),
                                        terminal_jobs=terminal_jobs, candidate_inputs=candidate_inputs)
-        prepared_bytes = sum(len(part) for _value, parts in shared.values() for part in parts)
+        prepared_bytes = shared_bytes
         retained_shared = {id(shared)}
+        retained_directories = {id(directory)}
     if guard.scope.global_write:
         await cur.execute("delete from business_project_analysis_heads head where org_id='local' and not exists("
-                          "select 1 from cloud_project_master project where project.org_id=head.org_id "
+                          f"select 1 from {project_directory_sql()} project where project.org_id=head.org_id "
                           "and project.project_id=head.project_id and coalesce(project.is_deleted,0)=0)")
         await cur.execute("delete from business_project_analysis_rows rows where org_id='local' and not exists("
                           "select 1 from business_project_analysis_heads head where head.org_id=rows.org_id and head.project_id=rows.project_id)")
@@ -438,7 +508,7 @@ def _financial_publication_metadata(fetchall, *, org_id, project_ids):
     # aggregate their union only to overwrite all five scoped components.
     common = _metadata(fetchall, org_id=org_id, view_key="cost_code", project_ids=(),
                        prepared_project_revision=1)
-    rows = fetchall("""with requested as materialized (select unnest(%s::text[]) as project_id),
+    rows = fetchall(f"""with requested as materialized (select unnest(%s::text[]) as project_id),
       contract_bindings as (
         select matched.project_id,contract.id,coalesce(contract.revision,0)
           + coalesce(sum(coalesce(line.revision,0)),0) as revision_binding
@@ -458,7 +528,7 @@ def _financial_publication_metadata(fetchall, *, org_id, project_ids):
       select requested.project_id,case when project.project_id is null then 0 else 1 end as project_count,
         coalesce(project.revision,0) as project_revision_sum,coalesce(contracts.revision,0) as contract_revision_sum,
         coalesce(ledgers.revision,0) as financial_ledger,coalesce(costs.revision,0) as off_process
-      from requested left join cloud_project_master project on project.org_id=%s
+      from requested left join {project_directory_sql()} project on project.org_id=%s
         and project.project_id=requested.project_id and coalesce(project.is_deleted,0)=0
       left join contracts on contracts.project_id=requested.project_id
       left join ledgers on ledgers.project_id=requested.project_id
