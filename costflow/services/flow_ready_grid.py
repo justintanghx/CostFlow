@@ -5,6 +5,7 @@ import copy
 from collections.abc import MutableMapping, Sequence, Set
 
 from costflow.services.bounded_json import CanonicalJsonFloat
+from costflow.services.flow_prepared_metadata import DeferredHeadValues
 from costflow.views.grid_columns import FlowGridRow
 
 HEAD = ("record_id", "level", "is_group", "background", "cost_code_level", "default_collapsed",
@@ -138,6 +139,7 @@ class FlowReadyGrid:
         self.styles = [{field: (kind, items) for field, kind, items in record} for record in styles]
         if (type(self.heads) is not list or len(self.heads) != len(HEAD) + 2
                 or any(isinstance(column, list) and len(column) != len(identities) for column in self.heads)
+                or any(isinstance(column, DeferredHeadValues) and column.size != len(identities) for column in self.heads)
                 or len(self.style_positions) != len(identities)
                 or any(type(i) is not int or not 0 <= i < len(self.styles) for i in self.style_positions)):
             raise ValueError("invalid FLOW display heads")
@@ -510,6 +512,27 @@ class FlowGroupedRows(Sequence):
             ids[index] = str(row.row_id or "")
         return tuple(ids)
 
+    def selection_cell_reader(self, key):
+        """Read one displayed column without creating unopened leaves for a header selection."""
+        column = self.ready._column("cell/" + key)
+        if column is _FALLBACK:
+            return None
+        pool, slots = column
+
+        def read(index):
+            entry = self.entries[index]
+            if type(entry) is int and index not in self.accessed:
+                slot = slots[entry]
+                if type(slot) is not int or not 0 <= slot < len(pool) + 2:
+                    raise ValueError("invalid FLOW selection cell position")
+                if slot == 0:
+                    return ""
+                if slot != 1:
+                    return pool[slot - 2]
+            return self[index].cells.get(key, "")
+
+        return read
+
     def search_entries(self):
         for index, entry in enumerate(self.entries):
             yield index, self.accessed.get(index, entry)
@@ -538,7 +561,11 @@ class _HeadValue:
         if row is None:
             return self
         column = row.ready.heads[self.index]
-        return column[row.position] if type(column) is list else column
+        if type(column) is list:
+            return column[row.position]
+        if isinstance(column, DeferredHeadValues):
+            return column.at(row.position)
+        return column
 
 
 class ReadyGridRow(FlowGridRow):

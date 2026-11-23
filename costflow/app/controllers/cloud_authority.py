@@ -38,7 +38,6 @@ from costflow.services.cloud_view_authority import (
     snapshot_presentation_identity,
 )
 from costflow.services.contract_override_state import contract_restore_reason
-from costflow.services.flow_ready_grid import ReadyCanonicalRows, canonical_row_sequence
 from costflow.services.error_guard import (
     log_exception,
     record_error_diagnostic,
@@ -50,6 +49,7 @@ from costflow.services.flow_column_values import (
     FlowDisplayCells,
     FlowFieldSet,
 )
+from costflow.services.flow_ready_grid import ReadyCanonicalRows, canonical_row_sequence
 from costflow.services.i18n import current_language, t, t_for_language
 from costflow.services.i18n import t as _ui_t
 from costflow.services.link_opening import normalize_authoritative_url
@@ -514,14 +514,14 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
             layout = saved_layout[0]
             columns = warm[2] if warm is not None else search_store.read_flow_display_columns(snapshot.scope, layout_key)
             if columns is not None:
+                import zlib
+
+                from costflow.services.business_api_read_cache import ReadCacheProtectionError
                 from costflow.services.flow_ready_grid import (
                     FlowGroupedRows,
                     FlowReadyGrid,
                     FlowRowMetadata,
                 )
-                import zlib
-
-                from costflow.services.business_api_read_cache import ReadCacheProtectionError
                 from costflow.services.flow_search_projection import PackedFlowSearch
 
                 row_adapter = {}
@@ -597,11 +597,10 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
         retained_children=children, group_layout=layout, record_layout=record_layout,
         ) if context.mode == ViewMode.FLOW else None)
     if display is not None and (layout is not None or record_layout is not None):
-        from costflow.services.flow_selection_index import FlowSelectionIndex
-
         from itertools import islice
 
         from costflow.services.flow_ready_grid import columns_for_storage
+        from costflow.services.flow_selection_index import FlowSelectionIndex
 
         groups = layout if layout is not None else record_layout
         first_positions = list(islice((i for _, members, _ in groups for i in members), 128))

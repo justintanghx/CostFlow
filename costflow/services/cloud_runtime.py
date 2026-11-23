@@ -548,6 +548,7 @@ class VerifiedSnapshotStore:
                     "flow_display_search",
                     "flow_display_layout",
                     "flow_display_fast_search",
+                    "flow_display_head_parts",
                     "flow_prepared_metadata",
                     "flow_display_columns",
                     "flow_prepared_blocks",
@@ -1663,9 +1664,17 @@ class VerifiedSnapshotStore:
                     logging.getLogger(__name__).warning("FLOW display column unavailable (%s); using verified facts",
                                                         type(exc).__name__)
                     return None
-            header, value = self._decode_payload(data)
-            if header != ["flow.column.v4", scope_key, name]:
-                raise ValueError("FLOW display column binding changed")
+            def decode_column(blob):
+                header, value = self._decode_payload(blob)
+                if header != ["flow.column.v4", scope_key, name]:
+                    raise ValueError("FLOW display column binding changed")
+                return value
+
+            if first_viewport and name == "head" and len(data) >= 262144:
+                from .flow_prepared_metadata import read_display_head
+
+                return read_display_head(self, scope_key, digests[name], data, decode_column)
+            value = decode_column(data)
             if name == "style":
                 from .flow_ready_grid import compact_legacy_editor_styles
 

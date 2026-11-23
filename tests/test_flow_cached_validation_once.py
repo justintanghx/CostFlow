@@ -832,6 +832,51 @@ def test_bound_contract_columns_keep_field_order_and_isolate_mutable_values():
     assert list(freeze_bound_columns(overlay, plans)) == ["override", "contracts"]
 
 
+def test_deferred_head_rejects_changed_column_and_uses_pinned_original(tmp_path):
+    import hashlib
+    import random
+
+    from costflow.services.cloud_runtime import _scope_key
+    from costflow.services.flow_ready_grid import HEAD
+
+    _, cache, envelope = _cached_runtime(tmp_path)
+    manifest = envelope.manifest
+    scope = manifest.scope
+    head = [None] * (len(HEAD) + 2)
+    column = HEAD.index("source_row_id")
+    source = [random.Random(i).randbytes(400).hex() for i in range(1400)]
+    head[column] = source
+
+    def publish(binding, values):
+        fields = [("head", values), ("style", [])]
+        cache.write_flow_display_columns(scope, binding, fields, revision=manifest.revision,
+                                         content_hash=manifest.content_hash)
+
+    def read(binding):
+        return cache.read_flow_display_columns(scope, binding, first_viewport=True)[0]("head")
+
+    publish("old", head)
+    assert read("old") == head
+    first = read("old")[column]
+    assert first.values is None and first.at(1399) == source[-1]
+    late = read("old")[column]
+    with cache._connect() as conn:
+        key = _scope_key(scope)
+        conn.execute("UPDATE flow_display_head_parts SET payload=? WHERE scope_key=? AND part='source_row_id'",
+                     (hashlib.sha256(b"damaged").digest(), key))
+    assert late.at(123) == source[123]
+    pinned = read("old")[column]
+    updated = head.copy()
+    updated[column] = list(reversed(source))
+    publish("new", updated)
+    assert read("new") == updated
+    assert read("new")[column].at(0) == source[-1]
+    assert pinned.at(0) == source[0]
+    cache.clear_scope(scope)
+    with cache._connect() as conn:
+        assert conn.execute("SELECT count(*) FROM flow_display_head_parts WHERE scope_key=?", (key,)).fetchone()[0] == 0
+
+
 def test_compressed_query_verifies_actual_bytes_and_rejects_stale_writes(tmp_path):
     import base64
     import random
@@ -861,6 +906,41 @@ def test_compressed_query_verifies_actual_bytes_and_rejects_stale_writes(tmp_pat
     assert older("search") == text
     with cache._connect() as db:
         assert tuple(db.execute("SELECT source_digest,payload FROM flow_display_fast_search").fetchone()) == head
+
+
+def test_flow_metadata_reads_budget_diagnostics_from_its_original_generation(tmp_path):
+    import hashlib
+    import json
+
+    pytest.importorskip("compression.zstd")
+    from costflow.services.flow_prepared_metadata import read_head
+
+    _, cache, _ = _cached_runtime(tmp_path)
+    reads = []
+
+    def decode(blob):
+        reads.append(hashlib.sha256(blob).digest())
+        return json.loads(blob)
+
+    def source(value):
+        contract = {"budget_diagnostics": {"p": {"note": value, "items": [1, True]}}}
+        return json.dumps({"metadata": {"presentation": {"metadata": {"financial_contract": contract}}}}).encode()
+
+    original, newer = source("a" * 270000), source("changed" * 50000)
+    with cache._connect() as db:
+        def read(blob):
+            return read_head(db, "scope", blob, hashlib.sha256(blob).hexdigest(), decode, cache._protector)
+
+        read(original)
+        pinned = read(original)["metadata"]["presentation"]["metadata"]["financial_contract"]["budget_diagnostics"]
+        assert tuple(pinned) == ("p",) and len(reads) == 1
+        read(newer)
+        assert len(reads) == 2
+        assert {**pinned}["p"]["note"] == "a" * 270000 and len(reads) == 3
+        assert json.loads(json.dumps(pinned))["p"]["items"] == [1, True]
+        assert len(reads) == 3
+        with pytest.raises(TypeError):
+            pinned["p"]["items"].append(3)
 
 
 def test_prepared_metadata_checks_source_bytes_and_restores_typed_immutable_values(tmp_path):

@@ -34,9 +34,9 @@ import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Any
+from urllib.parse import quote
 
 from costflow.deployment import SERVICE_BASE
-from urllib.parse import quote
 
 from ..db import Database
 

@@ -7,8 +7,10 @@
 
 from __future__ import annotations
 
+from math import ceil
+
 from PyQt6.QtCore import QRectF, Qt
-from PyQt6.QtGui import QColor, QPainter
+from PyQt6.QtGui import QColor, QPainter, QPixmap
 from PyQt6.QtWidgets import QWidget
 
 from costflow.views.shell import theme
@@ -21,18 +23,30 @@ class CanvasArea(QWidget):
         super().__init__(parent)
         self.setObjectName("DataColCanvas")
         self._card: QWidget | None = None
+        self._backdrop = None
+        self._backdrop_key = None
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
 
     def set_card(self, card: QWidget) -> None:
         self._card = card
         self.update()
 
     def paintEvent(self, event) -> None:  # type: ignore[override]
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.fillRect(self.rect(), QColor(theme.CANVAS))
         card = self._card
-        if card is not None and card.isVisible():
-            g = card.geometry()
+        target = QPainter(self)
+        if card is None or not card.isVisible():
+            target.fillRect(self.rect(), QColor(theme.CANVAS))
+            target.end()
+            return
+        g = card.geometry()
+        ratio = self.devicePixelRatioF()
+        key = (self.size(), g, ratio, theme.CANVAS, theme.CARD_RADIUS)
+        if key != self._backdrop_key:
+            backdrop = QPixmap(ceil(self.width() * ratio), ceil(self.height() * ratio))
+            backdrop.setDevicePixelRatio(ratio)
+            backdrop.fill(QColor(theme.CANVAS))
+            p = QPainter(backdrop)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             p.setPen(Qt.PenStyle.NoPen)
             layers = 16
             for i in range(1, layers + 1):
@@ -48,4 +62,7 @@ class CanvasArea(QWidget):
                     g.height() + 2 * i,
                 )
                 p.drawRoundedRect(r, theme.CARD_RADIUS + i, theme.CARD_RADIUS + i)
-        p.end()
+            p.end()
+            self._backdrop, self._backdrop_key = backdrop, key
+        target.drawPixmap(0, 0, self._backdrop)
+        target.end()

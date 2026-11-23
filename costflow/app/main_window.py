@@ -2839,6 +2839,9 @@ class MainWindow(
         origins = grid.span_origin_map()
         if not origins and key == DOWNLOAD_CHECK_KEY:
             return []
+        from costflow.services.flow_ready_grid import FlowGroupedRows
+
+        read_cell = rows.selection_cell_reader(key) if isinstance(rows, FlowGroupedRows) and not origins else None
         has_hidden_rows = grid.verticalHeader().sectionsHidden()
         # Common status labels recur thousands of times in a selected column.
         # Cache only this reduction. No value survives a data, language or selection change.
@@ -2861,7 +2864,7 @@ class MainWindow(
                     r, cell_key = i, key
                 if cell_key == DOWNLOAD_CHECK_KEY:
                     continue
-                value = rows[r].cells.get(cell_key, "")
+                value = read_cell(r) if read_cell is not None else rows[r].cells.get(cell_key, "")
                 if isinstance(value, str):
                     if value in parsed_text:
                         number = parsed_text[value]

@@ -52,6 +52,73 @@ def _unpack(data):
     return values[root]
 
 
+class _DeferredDiagnostics(FlowValueDict):
+    """Preserve the ordered diagnostics mapping without decoding it when painting FLOW."""
+    def __init__(self, keys, load):
+        super().__init__(dict.fromkeys(keys))
+        self._load = load
+
+    def _contents(self):
+        from .flow_row_store import freeze_flow_value
+
+        load = self._load
+        if load is not None:
+            values = load()
+            if not isinstance(values, dict) or tuple(values) != tuple(self):
+                raise ValueError("FLOW diagnostics directory differs from its protected source")
+            dict.update(self, freeze_flow_value(values))
+            self._load = None
+        return self
+
+    def __iter__(self):
+        return dict.__iter__(self)
+
+    def __getitem__(self, key):
+        return dict.__getitem__(self._contents(), key)
+
+    def get(self, key, default=None):
+        return self[key] if key in self else default
+
+    def items(self):
+        return dict.items(self._contents())
+
+    def values(self):
+        return dict.values(self._contents())
+
+    def copy(self):
+        return dict.copy(self._contents())
+
+    def __eq__(self, other):
+        if isinstance(other, _DeferredDiagnostics):
+            other._contents()
+        return dict.__eq__(self._contents(), other)
+
+    def __ne__(self, other):
+        equal = self.__eq__(other)
+        return NotImplemented if equal is NotImplemented else not equal
+
+    def __or__(self, other):
+        return self.copy() | other
+
+    def __ror__(self, other):
+        return other | self.copy()
+
+    def __repr__(self):
+        return dict.__repr__(self._contents())
+
+
+def _diagnostics(metadata):
+    return metadata["presentation"]["metadata"]["financial_contract"]["budget_diagnostics"]
+
+
+def _with_diagnostics(metadata, diagnostics):
+    presentation = metadata["presentation"]
+    fields = presentation["metadata"]
+    contract = FlowValueDict({**fields["financial_contract"], "budget_diagnostics": diagnostics})
+    fields = FlowValueDict({**fields, "financial_contract": contract})
+    return FlowValueDict({**metadata, "presentation": FlowValueDict({**presentation, "metadata": fields})})
+
+
 def read_head(conn, scope_key, protected, digest, decode, protector):
     """Use a lossless derivative only for this exact transaction's source ciphertext."""
     if len(protected) < 262144:
@@ -65,7 +132,7 @@ def read_head(conn, scope_key, protected, digest, decode, protector):
 
     from .business_api_read_cache import ReadCacheProtectionError
 
-    prefix = b"CostFlow FLOW metadata v1\0" + scope_key.encode("utf8") + b"\0" + bytes.fromhex(digest)
+    prefix = b"CostFlow FLOW metadata v2\0" + scope_key.encode("utf8") + b"\0" + bytes.fromhex(digest)
     errors = (sqlite3.Error, ValueError, TypeError, IndexError, KeyError, OSError,
               ReadCacheProtectionError, zstd.ZstdError)
     try:
@@ -74,8 +141,14 @@ def read_head(conn, scope_key, protected, digest, decode, protector):
         if row is not None:
             packet = protector.unprotect(row[0])
             if packet.startswith(prefix):
-                head, graph = json.loads(zstd.decompress(packet[len(prefix):]))
-                head["metadata"] = _unpack(graph)
+                head, graph, keys = json.loads(zstd.decompress(packet[len(prefix):]))
+                metadata = _unpack(graph)
+                if keys is not None:
+                    # The original ciphertext stays pinned to this generation even
+                    # when an increment replaces the on-disk snapshot.
+                    deferred = _DeferredDiagnostics(keys, lambda: _diagnostics(decode(protected)["metadata"]))
+                    metadata = _with_diagnostics(metadata, deferred)
+                head["metadata"] = metadata
                 return head
     except errors:
         pass
@@ -84,7 +157,16 @@ def read_head(conn, scope_key, protected, digest, decode, protector):
     if not isinstance(head, dict) or not isinstance(head.get("metadata"), dict):
         return head
     try:
-        data = [{k: v for k, v in head.items() if k != "metadata"}, _pack(head["metadata"])]
+        metadata = head["metadata"]
+        keys = None
+        try:
+            diagnostics = _diagnostics(metadata)
+        except (KeyError, TypeError):
+            diagnostics = None
+        if isinstance(diagnostics, dict) and diagnostics:
+            keys = list(diagnostics)
+            metadata = _with_diagnostics(metadata, FlowValueDict())
+        data = [{k: v for k, v in head.items() if k != "metadata"}, _pack(metadata), keys]
         raw = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf8")
         packet = protector.protect(prefix + zstd.compress(raw, level=8))
         # Source and derivative are read/written through the same SQLite snapshot.
@@ -94,3 +176,106 @@ def read_head(conn, scope_key, protected, digest, decode, protector):
     except errors:
         pass
     return head
+
+
+class DeferredHeadValues:
+    """Read one indexed identity column from the same protected display generation."""
+
+    def __init__(self, size, load):
+        self.size = size
+        self.load = load
+        self.values = None
+
+    def at(self, position):
+        if self.values is None:
+            column = self.load()
+            if type(column) is not list or len(column) != self.size:
+                raise ValueError("invalid FLOW identity column length")
+            self.values = column
+        return self.values[position]
+
+
+def read_display_head(store, scope_key, digest, original, original_head):
+    """Keep the record and source identifiers independently readable after a cold open."""
+    import hashlib
+    import sqlite3
+    import zlib
+
+    from .business_api_read_cache import ReadCacheProtectionError
+    from .flow_ready_grid import HEAD
+
+    columns = {name: HEAD.index(name) for name in ("record_key", "source_row_id")}
+    prefix = b"CostFlow display head v2\0" + scope_key.encode("utf8") + b"\0" + bytes.fromhex(digest)
+    errors = (sqlite3.Error, ReadCacheProtectionError, ValueError, TypeError, KeyError, IndexError, OSError, zlib.error)
+    original_values = None
+
+    def source():
+        nonlocal original_values
+        if original_values is None:
+            original_values = original_head(original)
+        return original_values
+
+    def read(part):
+        with store._connect() as conn:
+            row = conn.execute("SELECT payload FROM flow_display_head_parts WHERE scope_key=? AND part=? AND digest=?",
+                               (scope_key, part, digest)).fetchone()
+        if row is None:
+            raise ValueError("missing FLOW display head part")
+        packet = store._protector.unprotect(row[0])
+        tag = prefix + part.encode("ascii") + b"\0"
+        if not packet.startswith(tag):
+            raise ValueError("FLOW display head part changed")
+        start = len(tag)
+        plain = zlib.decompress(packet[start + 32:])
+        if hashlib.sha256(plain).digest() != packet[start:start + 32]:
+            raise ValueError("FLOW display head content changed")
+        return json.loads(plain)
+
+    def identity_column(part, size):
+        try:
+            vector = read(part)
+            if type(vector) is list and len(vector) == size:
+                return vector
+        except errors:
+            pass
+        return source()[columns[part]]
+
+    try:
+        heads, sizes = read("structure")
+        if (type(heads) is not list or len(heads) != len(HEAD) + 2 or type(sizes) is not dict
+                or not sizes or not sizes.keys() <= columns.keys()):
+            raise ValueError("invalid FLOW display head structure")
+        for part, size in sizes.items():
+            if type(size) is not int or size < 1 or heads[columns[part]] is not None:
+                raise ValueError("invalid FLOW display head column")
+            heads[columns[part]] = DeferredHeadValues(size, lambda name=part, n=size: identity_column(name, n))
+        return heads
+    except errors:
+        pass
+
+    heads = source()
+    if type(heads) is not list or len(heads) != len(HEAD) + 2:
+        return heads
+    parts = {name: heads[index] for name, index in columns.items() if type(heads[index]) is list and heads[index]}
+    if not parts:
+        return heads
+    structure = heads.copy()
+    for name in parts:
+        structure[columns[name]] = None
+    sizes = {name: len(value) for name, value in parts.items()}
+    parts["structure"] = [structure, sizes]
+    try:
+        records = []
+        for part, value in parts.items():
+            data = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf8")
+            packet = prefix + part.encode("ascii") + b"\0" + hashlib.sha256(data).digest() + zlib.compress(data, 3)
+            records.append((scope_key, part, digest, store._protector.protect(packet)))
+        with store._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = conn.execute("SELECT payload FROM flow_display_columns WHERE scope_key=? AND field='head'",
+                                   (scope_key,)).fetchone()
+            if current is not None and current[0] == original:
+                conn.executemany("INSERT OR REPLACE INTO flow_display_head_parts VALUES(?,?,?,?)", records)
+    except errors:
+        pass
+    return heads

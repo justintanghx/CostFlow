@@ -62,6 +62,8 @@ def test_grouped_model_indexes_unopened_rows_and_isolates_edited_leaf(qapp):
     assert facts[3].cells["remark"] == "3"
     assert list(directory.search_entries())[-1] == (4, leaf)
     assert directory.ordered_ids()[1:3] == ("2::local-cost-code::leaf", "1::local-cost-code::leaf")
+    read = directory.selection_cell_reader("remark")
+    assert [read(i) for i in range(5)] == ["", "2", "1", "0", "private"]
     assert list(directory.children) == ["3"] and directory[0] is header
     replacement = FlowGridRow(row_id=leaf.row_id, level=0, record_id=3, cells={"remark": "received"})
     model.replace_flat_rows_by_id([replacement])

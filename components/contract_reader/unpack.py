@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 from zipfile import ZipFile
 
-
 ARCHIVE_SHA256 = "f68b94150a865a2fb3c3da4a208407dd47aa3870337f7b6d25eda2072064fad4"
 CLIENT_SHA256 = "64a1651f97ff8d30f7c9e9f145a7d5f95d4f5fffea696973f0d7240cbb67ab34"
 
