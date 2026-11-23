@@ -421,6 +421,10 @@ class VerifiedSnapshotStore:
 
             initialize(conn)
             initialize_projects(conn)
+            from .flow_cache_frame import StartupFrames
+
+            self._flow_startup_frames = StartupFrames(conn)
+
             schema_upgraded = False
             conn.execute(
                 """
@@ -680,6 +684,7 @@ class VerifiedSnapshotStore:
                     except (ValueError, TypeError, KeyError, IndexError, AttributeError, OSError,
                             ReadCacheProtectionError, zlib.error):
                         payload = None
+                ready_facts = payload is not None
                 if payload is None:
                     payload = self._decode_stored_payload(conn, protected, scope_key)
                 envelope = SnapshotEnvelope(manifest=manifest, payload=payload)
@@ -687,6 +692,8 @@ class VerifiedSnapshotStore:
                 # binds every non-row field. The block reader separately proves
                 # the contents and order of the facts to their canonical root.
                 self._verify_restored_flow(conn, envelope, head_digest=head_digest)
+                if ready_facts:
+                    self._flow_startup_frames.prepare(self, conn, scope_key, protected, head_digest)
             except Exception:
                 conn.execute(
                     "DELETE FROM verified_snapshots WHERE cache_key=?",
@@ -1698,13 +1705,13 @@ class VerifiedSnapshotStore:
         source_id = b"CostFlow search frame v3\0" + scope_key.encode("ascii") + bytes.fromhex(digest)
         if zstd is not None:
             try:
-                from .flow_search_projection import open_query_frame
+                from .flow_cache_frame import open_frame
 
                 with self._connect() as conn:
                     row = conn.execute("SELECT payload FROM flow_display_fast_search "
                                        "WHERE scope_key=? AND source_digest=?", (scope_key, digest)).fetchone()
                 if row is not None:
-                    frame = open_query_frame(row[0], source_id, self._protector)
+                    frame = open_frame(row[0], source_id, self._protector)
                     return zstd.decompress(frame)
             except (ImportError, sqlite3.Error, ReadCacheProtectionError, zstd.ZstdError, ValueError, OSError):
                 pass
@@ -1728,9 +1735,9 @@ class VerifiedSnapshotStore:
                 frame = zstd.compress(query, level=8)
                 if zstd.decompress(frame) != query:
                     raise ValueError("FLOW query frame differs from verified source")
-                from .flow_search_projection import protect_query_frame
+                from .flow_cache_frame import protect_frame
 
-                packed = protect_query_frame(frame, source_id, self._protector)
+                packed = protect_frame(frame, source_id, self._protector)
                 with self._connect() as conn:
                     conn.execute(
                         "INSERT OR REPLACE INTO flow_display_fast_search "
@@ -1891,6 +1898,10 @@ class VerifiedSnapshotStore:
             logging.getLogger(__name__).warning("FLOW search cache write failed (%s)", type(exc).__name__)
 
     def _decode_payload(self, protected: bytes, *, parsed_floats=False) -> Any:
+        if not parsed_floats and (frames := getattr(self, "_flow_startup_frames", None)) is not None:
+            restored = frames.read(self, protected)
+            if restored is not None:
+                return restored
         encoded = self._protector.unprotect(protected)
         if encoded.startswith(_SNAPSHOT_CACHE_ZLIB_PREFIX):
             encoded = zlib.decompress(encoded[len(_SNAPSHOT_CACHE_ZLIB_PREFIX) :])

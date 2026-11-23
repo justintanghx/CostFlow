@@ -9,43 +9,6 @@ from costflow.services.cloud_view_authority import snapshot_presentation_identit
 from costflow.services.runtime_presentation import DISPLAY_DERIVATION_VERSION
 from costflow.text_utils import normalize_for_search
 
-_QUERY_FRAME = b"CostFlow encrypted FLOW query v1\0"
-
-
-def protect_query_frame(frame, binding, protector):
-    """Protect a single-use data key with the existing Windows user protector."""
-    import os
-
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-    key = AESGCM.generate_key(bit_length=256)
-    wrapped = protector.protect(key)
-    nonce = os.urandom(12)
-    header = _QUERY_FRAME + len(wrapped).to_bytes(4, "big") + wrapped + nonce
-    return header + AESGCM(key).encrypt(nonce, frame, header + binding)
-
-
-def open_query_frame(record, binding, protector):
-    """Authenticate the ciphertext, its exact source and scope before decompressing."""
-    from cryptography.exceptions import InvalidTag
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-    start = len(_QUERY_FRAME) + 4
-    if not record.startswith(_QUERY_FRAME) or len(record) < start:
-        raise ValueError("unrecognized FLOW query frame")
-    size = int.from_bytes(record[start - 4:start], "big")
-    end = start + size
-    if not 0 < size <= 65536 or end + 12 + 16 > len(record):
-        raise ValueError("invalid FLOW query key envelope")
-    key = protector.unprotect(record[start:end])
-    if len(key) != 32:
-        raise ValueError("invalid FLOW query data key")
-    nonce = record[end:end + 12]
-    try:
-        return AESGCM(key).decrypt(nonce, memoryview(record)[end + 12:], record[:end + 12] + binding)
-    except InvalidTag as exc:
-        raise ValueError("FLOW query frame authentication failed") from exc
-
 
 def search_binding(snapshot, context):
     # The snapshot binds the authority-supplied catalog. The fallback catalog

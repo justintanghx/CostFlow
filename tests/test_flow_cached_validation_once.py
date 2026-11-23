@@ -936,22 +936,52 @@ def test_compressed_query_verifies_actual_bytes_and_rejects_stale_writes(tmp_pat
 
 
 def test_query_frame_binds_scope_source_and_ciphertext():
-    from costflow.services.flow_search_projection import open_query_frame, protect_query_frame
+    from costflow.services.flow_cache_frame import open_frame, protect_frame
 
     protector = _Protector()
     value = b"compressed query column"
-    first = protect_query_frame(value, b"scope-A/source-1", protector)
-    second = protect_query_frame(value, b"scope-A/source-1", protector)
+    first = protect_frame(value, b"scope-A/source-1", protector)
+    second = protect_frame(value, b"scope-A/source-1", protector)
     assert first != second
-    assert open_query_frame(first, b"scope-A/source-1", protector) == value
+    assert open_frame(first, b"scope-A/source-1", protector) == value
     for binding in (b"scope-B/source-1", b"scope-A/source-2"):
         with pytest.raises(ValueError, match="authentication failed"):
-            open_query_frame(first, binding, protector)
+            open_frame(first, binding, protector)
     for position in (-1, -20):
         altered = bytearray(first)
         altered[position] ^= 1
         with pytest.raises(ValueError):
-            open_query_frame(bytes(altered), b"scope-A/source-1", protector)
+            open_frame(bytes(altered), b"scope-A/source-1", protector)
+
+
+def test_startup_frames_bind_actual_source_and_recover_exact_json(tmp_path):
+    import hashlib
+    import json
+
+    pytest.importorskip("compression.zstd")
+    _, cache, envelope = _cached_runtime(tmp_path)
+    scope = cloud_runtime._scope_key(envelope.manifest.scope)
+    value = {"padding": "v" * 270000, "huge": 2**87, "negative_zero": -0.0, "nested": [1, True, None]}
+    source = cache._protector.protect(json.dumps(value).encode())
+    digest = hashlib.sha256(source).hexdigest()
+    with cache._connect() as conn:
+        conn.execute("UPDATE verified_snapshots SET payload=? WHERE scope_key=?", (source, scope))
+        cache._flow_startup_frames.prepare(cache, conn, scope, source, digest)
+    frames = VerifiedSnapshotStore(cache.path, protector=_Protector())
+    assert json.dumps(frames._flow_startup_frames.read(frames, source)) == json.dumps(value)
+    restored = frames._decode_payload(source)
+    restored["nested"].append("private")
+    assert frames._decode_payload(source) == value
+    with frames._connect() as conn:
+        conn.execute("UPDATE flow_startup_frames SET payload=X'00' WHERE scope_key=?", (scope,))
+    assert frames._flow_startup_frames.read(frames, source) is None
+    assert frames._decode_payload(source) == value
+    with frames._connect() as conn:
+        frames._flow_startup_frames.prepare(frames, conn, scope, source, digest)
+    assert frames._flow_startup_frames.read(frames, source) == value
+    changed = source.replace(b"vvvv", b"VVVV", 1)
+    assert changed != source and len(changed) == len(source)
+    assert frames._flow_startup_frames.read(frames, changed) is None
 
 
 def test_flow_metadata_catalog_opens_on_access_and_recovers_from_damaged_part(tmp_path):
