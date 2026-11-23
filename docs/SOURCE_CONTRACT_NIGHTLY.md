@@ -12,14 +12,17 @@ The entry reuses `ApiSourceNightlySchedule`, `ApiSourceNightlyWorker`,
 compute queue. It creates no account, token, role alias, synthetic session,
 operating-system task, or independent scheduling framework.
 
-Migration 093 supplies the three persistence tables already referenced by the
-source scheduler: configurations, source heads, and run/claim slots. Earlier
-source code contained the queries but no corresponding migration in this
-checkout. This migration creates no rows. Configuration defaults are disabled,
-and runtime access has local-organization RLS and no DELETE privilege. An
-unknown pre-existing table causes migration failure for review rather than
-being replaced or silently treated as compatible. Deployment must separately
-verify any existing server schema before applying it.
+Migration 093 creates missing scheduler storage on a fresh database. On the reviewed
+legacy installation it locks the three shared tables and verifies the complete
+set against the PostgreSQL 15 catalog fingerprint before upgrading them in place.
+A partial or changed set, unfinished slots, or incompatible stored values abort
+the transaction. The existing project and vendor configuration revisions, run
+identities, source receipts, and nullable historical actor/session fields survive.
+PostgreSQL enforces presence of those two fields on subsequent writes. The
+migration grants the business role SELECT, INSERT and UPDATE under local-organization
+RLS and revokes the three platform roles' previous table grants. Check readiness
+as the real runtime role. Enabling SFH requires its own current administrator
+configuration after migration.
 
 The app is off unless `BUSINESS_API_SOURCE_CONTRACT_RUNTIME_ENABLED=1` and the
 existing API-sync, source-nightly, and atomic-publication gates are all enabled.

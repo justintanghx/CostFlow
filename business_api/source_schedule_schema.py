@@ -35,10 +35,19 @@ def schema_checks() -> dict[str, str]:
         select 1 from pg_roles where rolname=current_user and not rolsuper and not rolbypassrls)"""}
     for suffix, columns in _TABLES.items():
         table = f"to_regclass('public.business_api_source_schedule_{suffix}')"
-        expected_columns = "array[" + ",".join(f"'{value}'" for value in columns) + "]"
-        checks[f"{suffix}_columns"] = f"""(select array_agg(attname::text || ':' ||
-            format_type(atttypid,atttypmod) || ':' || attnotnull::text order by attnum)
-            from pg_attribute where attrelid={table} and attnum>0 and not attisdropped)
+        expected_columns = "array[" + ",".join(f"'{value}'" for value in sorted(columns)) + "]"
+        # An upgraded scheduler preserves null actors on old terminal runs. Its
+        # check constraints enforce exactly the fresh schema on all new writes.
+        required = "a.attnotnull"
+        if suffix == "slots":
+            required = """(a.attnotnull or (a.attname in ('requested_by','actor_session_id')
+                and exists(select 1 from pg_constraint k where k.conrelid=a.attrelid
+                    and k.contype='c' and k.conname='schedule_'||a.attname||'_present'
+                    and k.conkey=array[a.attnum] and not k.connoinherit
+                    and pg_get_expr(k.conbin,k.conrelid)='('||a.attname||' IS NOT NULL)')))"""
+        checks[f"{suffix}_columns"] = f"""(select array_agg(a.attname::text || ':' ||
+            format_type(a.atttypid,a.atttypmod) || ':' || {required}::text order by a.attname collate "C")
+            from pg_attribute a where a.attrelid={table} and a.attnum>0 and not a.attisdropped)
             = {expected_columns}"""
         checks[f"{suffix}_version"] = (
             f"obj_description({table},'pg_class')='costflow.source-schedule.v1; {_COMMENTS[suffix]}'"
