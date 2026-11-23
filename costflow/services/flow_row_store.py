@@ -5,7 +5,7 @@ import json
 from collections.abc import ItemsView, ValuesView
 from types import MappingProxyType
 
-from .flow_bucket_hash import FlowBucketIndex
+from .flow_bucket_hash import FlowBucketIndex, bucket_id
 
 
 def _readonly(*args, **kwargs):
@@ -183,6 +183,8 @@ class _FlowFactReference(FlowValueDict):
         self._identity = identity
 
     def _row(self):
+        if self._number is None:
+            self._number = bucket_id(self._identity)
         return self._pages.read(self._number, self._identity)
 
     def __getitem__(self, key):
@@ -282,7 +284,10 @@ class FlowRowStore(FlowValueList):
     @classmethod
     def from_verified_pages(cls, context, index, identities, order_hash, bucket_numbers, pages):
         result = list.__new__(cls)
-        list.__init__(result, (_FlowFactReference(pages, bucket_numbers[key], key) for key in identities))
+        if bucket_numbers is None:
+            list.__init__(result, (_FlowFactReference(pages, None, key) for key in identities))
+        else:
+            list.__init__(result, (_FlowFactReference(pages, bucket_numbers[key], key) for key in identities))
         result.context = freeze_flow_value(context)
         result.value_layouts = MappingProxyType({})
         result.bucket_index = index

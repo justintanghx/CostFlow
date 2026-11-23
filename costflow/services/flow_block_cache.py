@@ -185,25 +185,24 @@ def read_ready_facts(conn, scope_key, stub, decode, decode_prepared, head_digest
             return tuple(MappingProxyType(items) for items in data["row_hashes"])
 
         index = FlowBucketIndex.from_checked_page_manifest(reference["manifest"], load_hashes)
-        by_identity = {key: bucket_id(key) for key in identities}
+        # The protected head above matches the previously verified order, original
+        # blocks and prepared blocks byte for byte. Resolve a row's bucket only
+        # when a caller actually needs its business facts.
+        by_identity = None
     else:
         index = _restore_bucket_index(conn, scope_key, reference, context, hashes, decode)
         if index is None:
             return None
         by_identity = {k: number for number in range(256) for k in index.row_hashes(number)}
-    if (len(by_identity) != len(identities) or index.row_count != len(identities)
-            or not checked and set(identities) != by_identity.keys()):
+    if index.row_count != len(identities) or (not checked and set(identities) != by_identity.keys()):
         return None
-    members = [set() for _ in range(256)]
-    for key, number in by_identity.items():
-        members[number].add(key)
 
     def open_bucket(number, layouts):
         header, packed = decode_prepared(blobs[number])
         if header != [flow_prepared_block.SCHEMA, scope_key, number, originals[number]]:
             raise ValueError("FLOW prepared bucket belongs to a different authority")
         values = {row["row_key"]: row for row in flow_prepared_block.unpack(packed, layouts)}
-        if values.keys() != members[number]:
+        if not checked and values.keys() != index.row_hashes(number).keys():
             raise ValueError("FLOW prepared identities changed")
         return values
 

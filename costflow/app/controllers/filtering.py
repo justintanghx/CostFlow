@@ -1552,20 +1552,25 @@ class FilteringMixin:
             except Exception as e:
                 choice_cache = None
                 print(f"_v2_show_grid_header_menu cascade warning: {e}")
-            for row in candidate_rows:
-                cell_values = getattr(row, "cells", row if isinstance(row, Mapping) else {})
-                v = cell_values.get(col_key, "") if isinstance(cell_values, Mapping) else ""
-                if v is not None:
-                    sv = str(v)
-                    if sv not in seen:
-                        seen.add(sv)
-                        values.append(sv)
-                # 收集该列出现过的背景色，供"颜色筛选"标签页 (Excel 式)。
-                bg = getattr(row, "cell_backgrounds", None)
-                cv = str((bg or {}).get(col_key, "") or "") if isinstance(bg, dict) else ""
-                if cv not in seen_color:
-                    seen_color.add(cv)
-                    colors.append(cv)
+            ready = getattr(candidate_rows[0], "ready", None) if choice_cache is not None and candidate_rows else None
+            choices = ready.header_choices(candidate_rows, col_key) if ready is not None else None
+            if choices is not None:
+                values, colors = choices
+            else:
+                for row in candidate_rows:
+                    cell_values = getattr(row, "cells", row if isinstance(row, Mapping) else {})
+                    v = cell_values.get(col_key, "") if isinstance(cell_values, Mapping) else ""
+                    if v is not None:
+                        sv = str(v)
+                        if sv not in seen:
+                            seen.add(sv)
+                            values.append(sv)
+                    # 收集该列出现过的背景色，供"颜色筛选"标签页 (Excel 式)。
+                    bg = getattr(row, "cell_backgrounds", None)
+                    cv = str((bg or {}).get(col_key, "") or "") if isinstance(bg, dict) else ""
+                    if cv not in seen_color:
+                        seen_color.add(cv)
+                        colors.append(cv)
             if choice_cache is not None:
                 if len(choice_cache) >= 6:
                     del choice_cache[next(iter(choice_cache))]

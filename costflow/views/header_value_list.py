@@ -1,6 +1,6 @@
 """Value checklist for the column filter. Qt asks for the visible indexes only."""
 from PyQt6.QtCore import QAbstractListModel, QEvent, QModelIndex, Qt
-from PyQt6.QtWidgets import QListView, QPushButton
+from PyQt6.QtWidgets import QHeaderView, QPushButton, QTableView
 
 from costflow.services.i18n import t
 
@@ -95,13 +95,22 @@ class _ChoiceModel(QAbstractListModel):
         self.endResetModel()
 
 
-class HeaderValueList(QListView):
+class HeaderValueList(QTableView):
     def __init__(self, values, selected, parent, only_callback):
         super().__init__(parent)
         self.choices = _ChoiceModel(values, selected, self)
         self._items = {}
-        self.setUniformItemSizes(True)
+        # One fixed-height column gives Qt direct access to any visible index,
+        # including the last candidate, without laying out the whole checklist.
         self.setModel(self.choices)
+        self.setShowGrid(False)
+        self.setWordWrap(False)
+        self.horizontalHeader().hide()
+        self.horizontalHeader().setStretchLastSection(True)
+        header = self.verticalHeader()
+        header.hide()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        header.setDefaultSectionSize(max(header.minimumSectionSize(), self.fontMetrics().height() + 6))
         self.setMouseTracking(True)
         self._hover_item = None
         self._only_btn = QPushButton(t("ui.chrome.only_this"), self.viewport())

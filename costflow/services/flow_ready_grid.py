@@ -94,14 +94,15 @@ def columns_for_storage(rows, columns, cancelled):
 
 
 class FlowReadyGrid:
-    def __init__(self, read_column, names, identities, query_index, row_factory):
+    def __init__(self, read_column, names, identities, query_index, row_factory, *, structure=None):
         self.read_column = read_column
         self.names = frozenset(names)
         self.ids = identities
         self.queries = query_index
         self.row_factory = row_factory
-        self.heads = read_column("head")
-        styles, self.style_positions = read_column("style")
+        self.heads, (styles, self.style_positions) = (
+            structure if structure is not None else (read_column("head"), read_column("style"))
+        )
         self.styles = [{field: (kind, items) for field, kind, items in record} for record in styles]
         if (type(self.heads) is not list or len(self.heads) != len(HEAD) + 2
                 or any(isinstance(column, list) and len(column) != len(identities) for column in self.heads)
@@ -111,13 +112,19 @@ class FlowReadyGrid:
         self.columns = {}
         self.original = {}
 
+    def is_flat(self):
+        for field in ("cost_code_level", "parent_row_key", "level"):
+            column = self.heads[HEAD.index(field)]
+            if (any(column) if isinstance(column, list) else bool(column)):
+                return False
+        return True
+
     def concrete(self, position):
         if position not in self.original:
             self.original[position] = self.row_factory(position)
         return self.original[position]
 
-    def get(self, raw, position, name, default):
-        field = ("raw/" if raw else "cell/") + name
+    def _column(self, field):
         column = self.columns.get(field)
         if column is None:
             if field not in self.names:
@@ -128,6 +135,46 @@ class FlowReadyGrid:
             pool = [CanonicalJsonFloat(value[1]) if isinstance(value, list) and len(value) == 2
                     and value[0] == "canonical-float" else value for value in pool]
             column = self.columns[field] = (pool, positions)
+        return column
+
+    def header_choices(self, rows, key):
+        """Read distinct values and colours from a complete, pristine canonical column."""
+        if len(rows) != len(self.ids):
+            return None
+        for position, row in enumerate(rows):
+            if (not isinstance(row, ReadyGridRow) or row.ready is not self or row.position != position
+                    or row._private is not None or row.group_parent is not None):
+                return None
+            data = vars(row)
+            if ("cell_backgrounds" in data or ("cells" in data and not isinstance(data["cells"], _Cells))):
+                return None
+        column = self._column("cell/" + key)
+        if column is _FALLBACK:
+            return None
+        pool, positions = column
+        slots = dict.fromkeys(positions)
+        if 1 in slots:
+            return None
+        values = {}
+        for slot in slots:
+            if type(slot) is not int or not 0 <= slot < len(pool) + 2:
+                raise ValueError("invalid FLOW display position")
+            value = "" if slot == 0 else pool[slot - 2]
+            if value is not None:
+                values[str(value)] = None
+        colors = {}
+        for style in dict.fromkeys(self.style_positions):
+            saved = self.styles[style].get("cell_backgrounds")
+            if saved is not None and saved[0] != "dict":
+                return None
+            color = next((v for k, _, v in saved[1] if k == key), "") if saved else ""
+            colors[str(color or "")] = None
+        return tuple(values), tuple(colors)
+
+    def get(self, raw, position, name, default):
+        column = self._column(("raw/" if raw else "cell/") + name)
+        if column is _FALLBACK:
+            return _FALLBACK
         pool, positions = column
         slot = positions[position]
         if type(slot) is not int or not 0 <= slot < len(pool) + 2:

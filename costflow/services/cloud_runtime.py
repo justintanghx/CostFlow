@@ -1675,13 +1675,15 @@ class VerifiedSnapshotStore:
             logging.getLogger(__name__).warning("FLOW layout cache read failed (%s)", type(exc).__name__)
         return None
 
-    def write_flow_layout(self, scope, binding, groups):
+    def write_flow_layout(self, scope, binding, groups, *, revision, content_hash):
         scope_key = _scope_key(scope)
         try:
             raw = json.dumps([[1, scope_key, binding], groups], ensure_ascii=False, separators=(",", ":")).encode()
             protected = self._protector.protect(_SNAPSHOT_CACHE_ZLIB_PREFIX + zlib.compress(raw, level=1))
             with self._connect() as conn:
-                conn.execute("INSERT OR REPLACE INTO flow_display_layout VALUES (?,?,?)", (scope_key, binding, protected))
+                conn.execute("INSERT OR REPLACE INTO flow_display_layout SELECT ?,?,? WHERE EXISTS "
+                             "(SELECT 1 FROM verified_snapshots WHERE scope_key=? AND revision=? AND content_hash=?)",
+                             (scope_key, binding, protected, scope_key, str(revision), content_hash))
         except (sqlite3.Error, OSError, ReadCacheProtectionError) as exc:
             logging.getLogger(__name__).warning("FLOW layout cache write failed (%s)", type(exc).__name__)
 
@@ -1705,7 +1707,7 @@ class VerifiedSnapshotStore:
             logging.getLogger(__name__).warning("FLOW search cache read failed (%s)", type(exc).__name__)
         return None
 
-    def write_flow_search(self, scope, binding, rows):
+    def write_flow_search(self, scope, binding, rows, *, revision=None, content_hash=None):
         import gzip
         import io
         import logging
@@ -1719,8 +1721,10 @@ class VerifiedSnapshotStore:
                     stream.write(chunk.encode("utf8") + b"\n")
             protected = self._protector.protect(output.getvalue())
             with self._connect() as conn:
-                conn.execute("INSERT OR REPLACE INTO flow_display_search VALUES (?,?,?)",
-                             (_scope_key(scope), binding, protected))
+                scope_key = _scope_key(scope)
+                conn.execute("INSERT OR REPLACE INTO flow_display_search SELECT ?,?,? WHERE ? IS NULL OR EXISTS "
+                             "(SELECT 1 FROM verified_snapshots WHERE scope_key=? AND revision=? AND content_hash=?)",
+                             (scope_key, binding, protected, revision, scope_key, str(revision), content_hash))
         except (sqlite3.Error, ReadCacheProtectionError) as exc:
             logging.getLogger(__name__).warning("FLOW search cache write failed (%s)", type(exc).__name__)
 

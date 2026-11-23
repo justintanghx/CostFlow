@@ -432,7 +432,11 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
                 or any(row_id not in retained_metadata for row_id in row_ids)):
             base_projection = None
         else:
-            metadata = {row.row_id: retained_metadata[row.row_id] for row in rows}
+            if (hasattr(retained_metadata, "canonical_copy")
+                    and retained_metadata.positions.keys() == canonical_ids):
+                metadata = retained_metadata.canonical_copy()
+            else:
+                metadata = {row.row_id: retained_metadata[row.row_id] for row in rows}
             if dirty_ids:
                 from costflow.services.flow_row_store import FlowRowStore
 
@@ -486,10 +490,18 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
                 try:
                     read, names = columns
                     if "search" in names:
-                        query_index = (tuple(c.key for c in context.columns),
-                                       PackedFlowSearch(read("search"), snapshot.rows.row_id_to_position))
-                    if query_index is not None:
-                        ready = FlowReadyGrid(*columns, ordered_ids, query_index, materialize)
+                        # These protected blobs belong to one pinned generation. The
+                        # query stream and two structural columns decode independently.
+                        from concurrent.futures import ThreadPoolExecutor
+
+                        with ThreadPoolExecutor(max_workers=2) as pool:
+                            query = pool.submit(read, "search")
+                            styles = pool.submit(read, "style")
+                            heads = read("head")
+                            query_index = (tuple(c.key for c in context.columns),
+                                           PackedFlowSearch(query.result(), snapshot.rows.row_id_to_position))
+                            ready = FlowReadyGrid(*columns, ordered_ids, query_index, materialize,
+                                                  structure=(heads, styles.result()))
                 except (OSError, TypeError, KeyError, ValueError):
                     ready = None
         else:
@@ -500,7 +512,7 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
         query_index = read_search_index(search_store, snapshot, context, ordered_ids)
     if ready is not None:
         rows = [ReadyGridRow(ready, i) for i in range(len(ordered_ids))]
-        flat = not any(r.cost_code_level or r.parent_row_key or r.level for r in rows)
+        flat = ready.is_flat()
         metadata = FlowRowMetadata(ready, snapshot.rows.row_id_to_position)
     elif base_projection is None:
         rows, flat, metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
@@ -538,7 +550,8 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
             overlaps = FlowSelectionIndex.overlaps(display.rows, _cloud_grid_row_identity_candidates)
             selection_index = FlowSelectionIndex.restore(display.rows, overlaps)
             search_store.write_flow_layout(snapshot.scope, layout_key,
-                                          [record_layout if record_layout is not None else layout, overlaps])
+                                          [record_layout if record_layout is not None else layout, overlaps],
+                                          revision=snapshot.revision, content_hash=snapshot.content_hash)
         display = replace(display, selection_index=selection_index)
     return _PreparedCloudGrid(context, snapshot_presentation_identity(snapshot), rows, flat, metadata, display)
 

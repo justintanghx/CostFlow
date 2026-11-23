@@ -52,6 +52,11 @@ def test_ready_rows_materialize_only_requested_edits_and_keep_private_children()
     assert leaf.raw_cells.get("project_uid", "missing") == "missing"
     assert base.cell_fg == leaf.cell_fg == {"remark": "red"}
     assert not calls
+    assert ready.is_flat()
+    assert ready.header_choices([base], "remark") == (("before",), ("",))
+    assert ready.header_choices([leaf], "remark") is None
+    base.cell_backgrounds["remark"] = "red"
+    assert ready.header_choices([base], "remark") is None
     meta = FlowRowMetadata(ready, {"r": 0})
     meta.alias(leaf.row_id, "r")
     cropped = meta.canonical_copy()

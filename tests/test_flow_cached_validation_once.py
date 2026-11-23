@@ -484,6 +484,36 @@ def test_display_search_cache_binds_scope_and_content(tmp_path):
         assert conn.execute("SELECT COUNT(*) FROM flow_display_search").fetchone()[0] == 0
 
 
+def test_late_display_writers_preserve_current_generation(tmp_path):
+    _, cache, envelope = _cached_runtime(tmp_path)
+    manifest = envelope.manifest
+    scope = manifest.scope
+    current = dict(revision=manifest.revision, content_hash=manifest.content_hash)
+    old = dict(revision=manifest.revision, content_hash="older")
+    groups = [[["group", [0], ["3", "3", 1, ""]]], []]
+    for writer, reader, payload in (
+        (cache.write_flow_search, cache.read_flow_search, [["row", "text"]]),
+        (cache.write_flow_layout, cache.read_flow_layout, groups),
+    ):
+        writer(scope, "current", payload, **current)
+        writer(scope, "stale", payload, **old)
+        assert reader(scope, "current") == payload
+        assert reader(scope, "stale") is None
+
+    fields = [("head", ["structure"]), ("style", ["styles"]), ("cell/n", [[], [0]])]
+    cache.write_flow_display_columns(scope, "current", fields, **current)
+    read, _ = cache.read_flow_display_columns(scope, "current")
+    assert read("cell/n") == [[], [0]]
+    cache.write_flow_display_columns(scope, "stale", fields, **old)
+    assert cache.read_flow_display_columns(scope, "stale") is None
+    with cache._connect() as conn:
+        conn.execute("UPDATE flow_display_columns SET payload=? WHERE field=?", (b"damage", "cell/n"))
+    assert cache.read_flow_display_columns(scope, "current") is None
+    cache.write_flow_display_columns(scope, "current", fields, **current)
+    read, _ = cache.read_flow_display_columns(scope, "current")
+    assert read("cell/n") == [[], [0]]
+
+
 def test_display_search_draft_and_raw_changes_invalidate_privately():
     from copy import deepcopy
 

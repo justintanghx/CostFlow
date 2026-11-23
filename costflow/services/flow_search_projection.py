@@ -139,4 +139,5 @@ def prepare_search_rows(store, snapshot, context, rows, cancelled, *, checked_di
         text = "\0".join(normalize(row.cells.get(key, "")) for key in keys)
         row.cells.bind_search(keys, text)
         packed.append((row.row_id, text))
-    store.write_flow_search(snapshot.scope, search_binding(snapshot, context), packed)
+    store.write_flow_search(snapshot.scope, search_binding(snapshot, context), packed,
+                            revision=snapshot.revision, content_hash=snapshot.content_hash)
