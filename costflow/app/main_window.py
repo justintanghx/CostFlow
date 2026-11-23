@@ -2810,11 +2810,15 @@ class MainWindow(
         from costflow.views.grid import GridModel
         from costflow.services.download_selection import DOWNLOAD_CHECK_KEY
 
-        if type(model) is not GridModel or len(selection) != 1:
+        if type(model) is not GridModel or not selection:
             return None
-        area = selection[0]
-        column = area.left()
-        if column != area.right() or area.height() < 1000:
+        column = selection[0].left()
+        ranges = []
+        for area in selection:
+            if area.left() != column or area.right() != column:
+                return None
+            ranges.append((area.top(), area.bottom()))
+        if sum(end - start + 1 for start, end in ranges) < 1000:
             return None
         if grid.isColumnHidden(column):
             return []
@@ -2823,25 +2827,26 @@ class MainWindow(
         origins = grid.span_origin_map()
         seen_origins = set()
         values = []
-        for i in range(area.top(), area.bottom() + 1):
-            if grid.isRowHidden(i):
-                continue
-            if origins:
-                origin = origins.get((i, column), (i, column))
-                if origin in seen_origins:
+        last = -1
+        for start, end in sorted(ranges):
+            for i in range(max(last + 1, start), end + 1):
+                if grid.isRowHidden(i):
                     continue
-                seen_origins.add(origin)
-                r, c = origin
-                cell_key = columns[c].key
-            else:
-                r, cell_key = i, key
-            if cell_key == DOWNLOAD_CHECK_KEY:
-                continue
-            # DisplayRole adds only leading whitespace to hierarchical codes.
-            # Decimal parsing already trims that whitespace.
-            number = parse_amount_decimal(rows[r].cells.get(cell_key, ""))
-            if number is not None:
-                values.append(float(number))
+                if origins:
+                    origin = origins.get((i, column), (i, column))
+                    if origin in seen_origins:
+                        continue
+                    seen_origins.add(origin)
+                    r, c = origin
+                    cell_key = columns[c].key
+                else:
+                    r, cell_key = i, key
+                if cell_key == DOWNLOAD_CHECK_KEY:
+                    continue
+                number = parse_amount_decimal(rows[r].cells.get(cell_key, ""))
+                if number is not None:
+                    values.append(float(number))
+            last = max(end, last)
         return values
 
     def _v2_update_selection_stats(self, grid=None) -> None:

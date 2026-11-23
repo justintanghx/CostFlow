@@ -545,5 +545,28 @@ class SelectionAmountValuesTest(unittest.TestCase):
         self.assertNotIn("600.00", text)
 
 
+
+
+def test_disjoint_large_column_stats_match_visible_cells(qapp):
+    from PyQt6.QtCore import QItemSelection
+    from costflow.app.main_window import MainWindow
+    from costflow.views.grid import Grid, GridRow
+    from costflow.views.grid_columns import GridColumn
+
+    grid = Grid()
+    try:
+        rows = [GridRow(row_id=str(i), record_id=i, level=0, cells={"value": str(i)}) for i in range(1200)]
+        grid.apply_state(rows=rows, matrix_columns=[GridColumn("value", "Value", "g")])
+        grid.setRowHidden(2, True)
+        model = grid.grid_model()
+        selection = QItemSelection()
+        for start, end in ((0, 550), (650, 1199)):
+            selection.select(model.index(start, 0), model.index(end, 0))
+        result = MainWindow._grid_selection_numbers(grid, model, selection)
+        assert result == [float(i) for i in range(1200) if (i <= 550 or i >= 650) and i != 2]
+    finally:
+        grid.close()
+        grid.deleteLater()
+
 if __name__ == "__main__":
     unittest.main()

@@ -541,6 +541,7 @@ class VerifiedSnapshotStore:
                     "verified_flow_block_checks",
                     "flow_display_search",
                     "flow_prepared_blocks",
+                    "flow_legacy_row_checks",
                     "verified_flow_order",
                     "verified_flow_content_checks",
                     "verified_snapshot_deltas",
@@ -1468,6 +1469,43 @@ class VerifiedSnapshotStore:
             conn.commit()
         return envelope
 
+    def _complete_flow_checksum(self, envelope, rows, calculate):
+        """Reuse a computed legacy row checksum only for identical, verified contents."""
+        from .flow_row_store import FlowRowStore
+
+        if type(rows) is not FlowRowStore or rows is not envelope.payload.get("rows"):
+            return calculate(rows)
+        scope_key = _scope_key(envelope.manifest.scope)
+        binding = canonical_content_hash({
+            "schema": "costflow.local.complete-flow-checksum.v1",
+            "fields": FLOW_CANONICAL_CONTENT_FIELDS,
+            "scope": asdict(envelope.manifest.scope),
+            "manifest": asdict(envelope.manifest),
+            "actual_root": rows.bucket_index.root,
+            "actual_order": rows.order_hash,
+        })
+        try:
+            with self._connect() as conn:
+                row = conn.execute("SELECT payload FROM flow_legacy_row_checks WHERE scope_key=?",
+                                   (scope_key,)).fetchone()
+            if row:
+                check = json.loads(self._protector.unprotect(row[0]))
+                if (isinstance(check, list) and len(check) == 2 and check[0] == binding
+                        and isinstance(check[1], str) and len(check[1]) == 64):
+                    return check[1]
+        except (sqlite3.Error, ValueError, OSError, ReadCacheProtectionError):
+            pass
+        actual = calculate(rows)
+        if actual == envelope.payload["paging"].get("result_content_hash"):
+            try:
+                protected = self._protector.protect(json.dumps([binding, actual]).encode("ascii"))
+                with self._connect() as conn:
+                    conn.execute("INSERT OR REPLACE INTO flow_legacy_row_checks VALUES (?,?)",
+                                 (scope_key, protected))
+            except (sqlite3.Error, OSError, ReadCacheProtectionError):
+                pass
+        return actual
+
     def read_flow_search(self, scope, binding):
         """Read only the protected index for this scope and presentation version."""
         import gzip
@@ -2243,7 +2281,9 @@ class HttpCloudRuntime:
                 envelope, expected_scope=scope,
                 authorized_project_ids=self._authorized_project_ids,
             )
-            return _validate_view_snapshot_structure(envelope, expected_scope=scope)
+            return _validate_view_snapshot_structure(
+                envelope, expected_scope=scope, _complete_flow_checksum=self._cache._complete_flow_checksum,
+            )
 
         with self._project_fact_lock(scope) if self._uses_project_facts(scope) else nullcontext():
             preview = confirmed = None

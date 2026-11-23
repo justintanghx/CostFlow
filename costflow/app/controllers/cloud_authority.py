@@ -8240,7 +8240,9 @@ class CloudAuthorityMixin:
                 )
             if grouping and not same_projection:
                 self._v2_apply_import_flash(display_rows)
-        captured = _capture_cloud_grid_repaint_state(grid)
+        captured = _capture_cloud_grid_repaint_state(
+            grid, target_rows=display_rows if retained_projection is not None else None,
+        )
         # Capture panel conditions only when their local filtering result is
         # applied. Editing an unapplied panel or repainting the table must not
         # reset the user's download choices.
@@ -11227,7 +11229,7 @@ def _cloud_grid_row_identity_candidates(row: Any) -> set[str]:
     return candidates
 
 
-def _capture_cloud_grid_repaint_state(grid) -> dict[str, Any]:
+def _capture_cloud_grid_repaint_state(grid, *, target_rows=None) -> dict[str, Any]:
     """Capture FLOW selection before a fail-closed model reset."""
 
     model = grid.grid_model()
@@ -11241,6 +11243,14 @@ def _capture_cloud_grid_repaint_state(grid) -> dict[str, Any]:
             # Every valid GridModel cell is selectable, including read-only
             # cells. Visit a selected business row once across all columns.
             ranges = sorted((area.top(), area.bottom()) for area in selection.selection())
+            if target_rows is not None and ranges and ranges[0] == (0, len(rows) - 1):
+                # A column selection covers every source row. For a pure local
+                # repaint, each target with a selected row_id is already an exact
+                # match; no secondary identity can select additional rows.
+                selected_ids = {row.row_id for row in rows if row.row_id and row.row_id != "-1"}
+                if all(row.row_id in selected_ids for row in target_rows):
+                    return {"all_target_rows": True, "scroll": grid.verticalScrollBar().value(),
+                            "identity_candidates": ()}
             last = -1
             for first, end in ranges:
                 for i in range(max(first, last + 1), min(end + 1, len(rows))):
@@ -11251,7 +11261,7 @@ def _capture_cloud_grid_repaint_state(grid) -> dict[str, Any]:
                 if 0 <= index.row() < len(rows):
                     identity_candidates.update(_cloud_grid_row_identity_candidates(rows[index.row()]))
     return {
-        "identity_candidates": tuple(sorted(identity_candidates)),
+        "identity_candidates": frozenset(identity_candidates),
         "scroll": grid.verticalScrollBar().value(),
     }
 
@@ -11259,8 +11269,16 @@ def _capture_cloud_grid_repaint_state(grid) -> dict[str, Any]:
 def _restore_cloud_grid_repaint_state(grid, captured: dict[str, Any]) -> None:
     """Restore selection and scroll after a device-local model reset."""
 
-    wanted_ids = set(captured.get("identity_candidates") or ())
-    if wanted_ids:
+    wanted_ids = captured.get("identity_candidates") or frozenset()
+    if captured.get("all_target_rows"):
+        from PyQt6.QtCore import QItemSelection, QItemSelectionModel
+
+        model = grid.grid_model()
+        if model.rowCount():
+            chosen = QItemSelection(model.index(0, 0), model.index(model.rowCount() - 1, 0))
+            grid.selectionModel().select(chosen, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+    elif wanted_ids:
+        wanted_ids = frozenset(wanted_ids)
         from PyQt6.QtCore import QItemSelection, QItemSelectionModel
 
         model = grid.grid_model()
@@ -11268,7 +11286,9 @@ def _restore_cloud_grid_repaint_state(grid, captured: dict[str, Any]) -> None:
         start = None
         rows = model.rows()
         for index, row in enumerate(rows):
-            match = bool(_cloud_grid_row_identity_candidates(row) & wanted_ids)
+            identity = str(getattr(row, "row_id", "") or "").strip()
+            match = (f"row_id:{identity}" in wanted_ids
+                     or not wanted_ids.isdisjoint(_cloud_grid_row_identity_candidates(row)))
             if match and start is None:
                 start = index
             elif not match and start is not None:

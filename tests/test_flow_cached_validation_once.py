@@ -545,3 +545,26 @@ def test_block_proof_requires_actual_protected_bytes_and_matches_delta_index(tmp
             == first.bucket_index.changed(context=first.context, deletes=dropped).manifest())
 
 
+
+@pytest.mark.parametrize("damage", [False, True])
+def test_complete_checksum_requires_matching_protected_proof(tmp_path, monkeypatch, damage):
+    runtime, cache, envelope = _cached_runtime(tmp_path)
+    scope = envelope.manifest.scope
+    initial = runtime.load_validated_view_snapshot(scope, last_known=True)
+    with cache._connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM flow_legacy_row_checks").fetchone()[0] == 1
+        if damage:
+            conn.execute("UPDATE flow_legacy_row_checks SET payload=?", (b"damaged",))
+    reopened = HttpCloudRuntime(runtime._adapter, cache=VerifiedSnapshotStore(cache.path, protector=_Protector()),
+                                authorized_project_ids=(scope.project_id,))
+    calls = []
+    original = cloud_view_authority.canonical_flow_content_hash
+
+    def calculate(rows):
+        calls.append(1)
+        return original(rows)
+
+    monkeypatch.setattr(cloud_view_authority, "canonical_flow_content_hash", calculate)
+    restored = reopened.load_validated_view_snapshot(scope, last_known=True)
+    assert restored.rows.identity_order == initial.rows.identity_order
+    assert len(calls) == int(damage)
