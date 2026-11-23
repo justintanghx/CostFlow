@@ -132,3 +132,71 @@ def test_disk_flow_paints_before_http_and_keeps_local_reads(
         server.shutdown()
         server.server_close()
         thread.join(2)
+
+
+@pytest.mark.parametrize("response", ["immediate", "stalled", "offline", "revoked"])
+def test_grouped_cache_preparation_overlaps_manifest_without_double_publication(qapp, monkeypatch, response):
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+
+    from costflow.services.cloud_runtime import CloudRuntimeAuthError
+    from costflow.workers.cloud_runtime_worker import CloudSnapshotWorker
+
+    class Rows(list):
+        _prepared_display_read = True
+
+    scope = _scope(project_id="project")
+    snapshot = SimpleNamespace(scope=scope, rows=Rows([1]), revision="r1", projection_revision="r1",
+                               content_hash="hash", source_manifest=None, payload={})
+    entered, finish_manifest, release_grid = threading.Event(), threading.Event(), threading.Event()
+    waiting_for_grid = threading.Event()
+    result = Future.result
+    worker_thread = []
+
+    def observe_wait(future, *args, **kwargs):
+        if worker_thread and threading.get_ident() == worker_thread[0]:
+            waiting_for_grid.set()
+        return result(future, *args, **kwargs)
+
+    monkeypatch.setattr(Future, "result", observe_wait)
+    runtime = SimpleNamespace(load_last_known_snapshot=lambda _scope: None,
+                              load_grouped_flow_preview=lambda _scope: snapshot)
+    def load(*args, **kwargs):
+        worker_thread.append(threading.get_ident())
+        entered.set()
+        assert finish_manifest.wait(10)
+        if response == "offline":
+            raise TimeoutError("controlled offline read")
+        if response == "revoked":
+            raise CloudRuntimeAuthError("controlled revoked session", code="session_revoked")
+        return snapshot
+
+    prepared = []
+    def prepare(value, *, cancelled):
+        assert release_grid.wait(10)
+        prepared.append(value)
+        return value
+
+    worker = CloudSnapshotWorker(state=SimpleNamespace(load=load), runtime=runtime, scope=scope, generation=1,
+                                 prepare_snapshot=prepare, grouped_flow_preview=True)
+    signals = []
+    worker.loaded.connect(lambda *_: signals.append("loaded"))
+    worker.last_known.connect(lambda *_: signals.append("preview"))
+    worker.failed.connect(lambda *_: signals.append("failed"))
+    worker.start()
+    try:
+        assert entered.wait(5)
+        if response == "stalled":
+            release_grid.set()
+            assert _wait_until(qapp, lambda: signals == ["preview"])
+        finish_manifest.set()
+        assert waiting_for_grid.wait(5)
+        release_grid.set()
+        assert _wait_until(qapp, lambda: "loaded" in signals or "failed" in signals)
+        assert signals == {"immediate": ["loaded"], "stalled": ["preview", "loaded"],
+                           "offline": ["preview", "failed"], "revoked": ["failed"]}[response]
+        assert prepared == [snapshot]
+    finally:
+        release_grid.set()
+        finish_manifest.set()
+        assert worker.wait(10000)

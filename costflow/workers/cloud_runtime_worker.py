@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from typing import Any
 
 from PyQt6.QtCore import QThread, pyqtSignal
@@ -126,11 +126,22 @@ class CloudSnapshotWorker(QThread):
             if not self._cancelled.is_set():
                 self.load_progress.emit(self._generation, self._scope,
                     {"stage": stage, "received": received, "total": total})
-        with cycle(), (observe(progress) if callable(observe) else nullcontext()):
+        with cycle(), (observe(progress) if callable(observe) else nullcontext()), ExitStack() as pending:
             progress("request", 0, 0)
-            self._load()
+            self._load(pending)
 
-    def _load(self) -> None:
+    def _load(self, pending) -> None:
+        preview_task = None
+        confirmed = threading.Event()
+
+        def prepare_preview(cached):
+            try:
+                self._prepare(cached)
+                if not confirmed.is_set() and not self._cancelled.is_set():
+                    self.last_known.emit(self._generation, self._scope, cached)
+            except Exception as exc:  # The ordinary online result remains authoritative.
+                _mark_perf("CLOUD-CACHE-REJECTED", error=type(exc).__name__)
+
         if self._cancelled.is_set():
             return
         if (not self._skip_last_known_preview and not self._cursor
@@ -154,13 +165,23 @@ class CloudSnapshotWorker(QThread):
                         envelope = load_cached(self._scope)
                         cached = None if envelope is None else validate_view_snapshot(envelope, expected_scope=self._scope)
                     if cached is not None and not self._cancelled.is_set():
-                        if cached is preview:
-                            self._prepare_cached_view(cached)
+                        if (self._grouped_flow_preview and cached is not preview and callable(self._prepare_snapshot)
+                                and getattr(cached.rows, "_prepared_display_read", None) is not None):
+                            # Prepare the already scope-checked cache while the original
+                            # worker independently asks for its current manifest. A slow
+                            # connection still gets a read-only preview immediately.
+                            from concurrent.futures import ThreadPoolExecutor
+
+                            pool = pending.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="flow-grid"))
+                            preview_task = pool.submit(prepare_preview, cached)
                         else:
-                            self._prepare(cached)
-                        if self._cancelled.is_set():
-                            return
-                        self.last_known.emit(self._generation, self._scope, cached)
+                            if cached is preview:
+                                self._prepare_cached_view(cached)
+                            else:
+                                self._prepare(cached)
+                            if self._cancelled.is_set():
+                                return
+                            self.last_known.emit(self._generation, self._scope, cached)
                 except Exception as exc:  # noqa: BLE001 - a rejected cache never prevents online validation
                     _mark_perf("CLOUD-CACHE-REJECTED", error=type(exc).__name__)
         if self._cancelled.is_set():
@@ -193,10 +214,19 @@ class CloudSnapshotWorker(QThread):
                     **({"expected_project_root": self._expected_project_root} if self._expected_project_root else {}),
                 )
         except Exception as exc:  # noqa: BLE001 - surface every authority failure
+            if preview_task is not None:
+                from costflow.services.cloud_runtime import CloudRuntimeAuthError
+
+                if isinstance(exc, CloudRuntimeAuthError) or getattr(exc, "status_code", None) in (401, 403):
+                    confirmed.set()
+                preview_task.result()
             if not self._cancelled.is_set():
                 self.failed.emit(self._generation, self._scope, exc)
                 _mark_perf("CLOUD-VIEW-FAILED", error=str(exc)[:160])
             return
+        if preview_task is not None:
+            confirmed.set()
+            preview_task.result()
         if not self._cancelled.is_set():
             self.load_progress.emit(self._generation, self._scope,
                 {"stage": "prepare", "received": 0, "total": 0})

@@ -3183,30 +3183,30 @@ _Cancelable Qt workers for authoritative cloud snapshots, mutations and jobs.._
 | method | `CloudSnapshotWorker._prepare_cached_view `(private)`` | 104 |  |
 | method | `CloudSnapshotWorker.run` | 110 |  |
 | method | `CloudSnapshotWorker._load `(private)`` | 133 |  |
-| class | `CloudScopeBundleWorker` | 236 | Load a complete set of verified scoped-workbench snapshots off the UI. |
-| method | `CloudScopeBundleWorker.__init__ `(private)`` | 242 |  |
-| method | `CloudScopeBundleWorker.cancel` | 258 |  |
-| method | `CloudScopeBundleWorker.run` | 261 |  |
-| class | `CloudFlowPrefetchWorker` | 316 | Fill and verify a FLOW cursor chain without repainting every page. |
-| method | `CloudFlowPrefetchWorker.__init__ `(private)`` | 323 |  |
-| method | `CloudFlowPrefetchWorker.cancel` | 341 |  |
-| method | `CloudFlowPrefetchWorker._current `(private)`` | 344 |  |
-| method | `CloudFlowPrefetchWorker._require_same_base `(private)`` | 353 |  |
-| method | `CloudFlowPrefetchWorker._require_complete_base `(private)`` | 377 |  |
-| method | `CloudFlowPrefetchWorker.run` | 403 |  |
-| class | `CloudMutationWorker` | 500 |  |
-| method | `CloudMutationWorker.__init__ `(private)`` | 504 |  |
-| method | `CloudMutationWorker.cancel` | 522 |  |
-| method | `CloudMutationWorker.run` | 525 |  |
-| class | `CloudChangeListenerWorker` | 578 | Bridge validated runtime scope events into Qt's queued signal boundary. |
-| method | `CloudChangeListenerWorker.__init__ `(private)`` | 584 |  |
-| method | `CloudChangeListenerWorker.cancel` | 601 |  |
-| method | `CloudChangeListenerWorker.run` | 605 |  |
-| class | `CloudJobWorker` | 625 |  |
-| method | `CloudJobWorker.__init__ `(private)`` | 633 |  |
-| method | `CloudJobWorker.cancel` | 649 |  |
-| method | `CloudJobWorker.run` | 652 |  |
-| function | `_mark_perf `(private)`` | 678 | Write diagnostics from a worker thread, never the Qt event loop. |
+| class | `CloudScopeBundleWorker` | 266 | Load a complete set of verified scoped-workbench snapshots off the UI. |
+| method | `CloudScopeBundleWorker.__init__ `(private)`` | 272 |  |
+| method | `CloudScopeBundleWorker.cancel` | 288 |  |
+| method | `CloudScopeBundleWorker.run` | 291 |  |
+| class | `CloudFlowPrefetchWorker` | 346 | Fill and verify a FLOW cursor chain without repainting every page. |
+| method | `CloudFlowPrefetchWorker.__init__ `(private)`` | 353 |  |
+| method | `CloudFlowPrefetchWorker.cancel` | 371 |  |
+| method | `CloudFlowPrefetchWorker._current `(private)`` | 374 |  |
+| method | `CloudFlowPrefetchWorker._require_same_base `(private)`` | 383 |  |
+| method | `CloudFlowPrefetchWorker._require_complete_base `(private)`` | 407 |  |
+| method | `CloudFlowPrefetchWorker.run` | 433 |  |
+| class | `CloudMutationWorker` | 530 |  |
+| method | `CloudMutationWorker.__init__ `(private)`` | 534 |  |
+| method | `CloudMutationWorker.cancel` | 552 |  |
+| method | `CloudMutationWorker.run` | 555 |  |
+| class | `CloudChangeListenerWorker` | 608 | Bridge validated runtime scope events into Qt's queued signal boundary. |
+| method | `CloudChangeListenerWorker.__init__ `(private)`` | 614 |  |
+| method | `CloudChangeListenerWorker.cancel` | 631 |  |
+| method | `CloudChangeListenerWorker.run` | 635 |  |
+| class | `CloudJobWorker` | 655 |  |
+| method | `CloudJobWorker.__init__ `(private)`` | 663 |  |
+| method | `CloudJobWorker.cancel` | 679 |  |
+| method | `CloudJobWorker.run` | 682 |  |
+| function | `_mark_perf `(private)`` | 708 | Write diagnostics from a worker thread, never the Qt event loop. |
 
 ### `costflow/workers/cloud_session.py`
 
