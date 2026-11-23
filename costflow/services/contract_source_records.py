@@ -331,7 +331,8 @@ def strict_complete_physical_contract_lines(rows, dictionary):
             if amount <= 0:
                 return ()
             allocated += amount
-            lines.add(line); projects.add(project)
+            lines.add(line)
+            projects.add(project)
     except ValueError:
         return ()
     if allocated != total or (header and header not in projects):

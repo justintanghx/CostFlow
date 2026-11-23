@@ -21,11 +21,11 @@ from costflow.project_map import (
     normalize_address_core,
     project_label_positions,
 )
+from costflow.services.contract_source_allocation import source_supplier_name_key
 from costflow.services.cost_code_utils import (
     exact_cost_code_entry,
     source_cost_code_items,
 )
-from costflow.services.contract_source_allocation import source_supplier_name_key
 from costflow.services.source_values import money_cell
 
 SFH_BINDINGS = tuple(

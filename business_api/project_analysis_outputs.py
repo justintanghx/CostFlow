@@ -14,7 +14,7 @@ from costflow.services.project_fact_views import (
 )
 
 from .change_events import canonical_content_hash
-from .project_grouping import project_directory_sql, capture_transaction_project_directory
+from .project_grouping import capture_transaction_project_directory, project_directory_sql
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
 # v9 publishes one canonical fact bundle; desktop views are built locally.

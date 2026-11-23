@@ -4733,9 +4733,9 @@ _动态成本大改造 M4: 合同匹配引擎（纯函数, 无 Qt / 无 DB）。
 | function | `match_contracts` | 166 |  |
 | function | `assess_ledger_source_contract` | 313 | Source eligibility plus current physical ledger agreement, fail closed. |
 | function | `verified_physical_singleton_candidates` | 347 | Resolve physical-only candidates without changing the source packet model. |
-| function | `physical_singleton_flow_choice` | 370 | A correction is allowed only with one current eligible contract across origins. |
-| function | `apply_physical_singleton_matches` | 402 |  |
-| function | `_match_source_contracts `(private)`` | 412 |  |
+| function | `physical_singleton_flow_choice` | 373 | A correction is allowed only with one current eligible contract across origins. |
+| function | `apply_physical_singleton_matches` | 410 |  |
+| function | `_match_source_contracts `(private)`` | 420 |  |
 
 ### `costflow/services/contract_override_state.py`
 
@@ -4810,8 +4810,8 @@ _Persistable source-contract evidence shared by import and cost consumers.._
 | function | `assess_source_contract_packet` | 216 | Revalidate stored source evidence against the current code dictionary. |
 | function | `cost_eligible_contract_rows` | 261 | Validate requested rows, and optionally their complete physical contracts. |
 | function | `strict_complete_physical_contract_lines` | 296 | Validate the whole physical obligation without fabricating a provider packet. |
-| function | `strict_physical_singleton_line` | 342 |  |
-| function | `_cost_eligible_contract_rows `(private)`` | 349 | Filter cost inputs, not the ledger, using complete source evidence. |
+| function | `strict_physical_singleton_line` | 343 |  |
+| function | `_cost_eligible_contract_rows `(private)`` | 350 | Filter cost inputs, not the ledger, using complete source evidence. |
 
 ### `costflow/services/correctness_oracle.py`
 

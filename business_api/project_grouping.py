@@ -70,7 +70,7 @@ class TransactionProjectDirectory:
         allowed = {"text", "bigint", "integer", "smallint", "jsonb", "json", "numeric", "character varying"}
         if len(self.column_types) != len(columns) or not all(t in allowed for t in self.column_types):
             raise ValueError("invalid transaction directory column types")
-        definition = ",".join(name + " " + kind for name, kind in zip(columns, self.column_types))
+        definition = ",".join(name + " " + kind for name, kind in zip(columns, self.column_types, strict=True))
         prefix = ("with transaction_project_directory as materialized "
                   "(select * from jsonb_to_recordset(%s::jsonb) as directory(" + definition + ")) ")
         return prefix, "transaction_project_directory", (self.rows_json,)

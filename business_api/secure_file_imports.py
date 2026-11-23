@@ -43,6 +43,7 @@ from .ramp_legacy_migration import (
 )
 from .source_identity import validate_source_import_contract
 
+
 def _source_contract_replacement_binding(
     parsed: ParsedImportFile | dict[str, Any], *, base_revision: int
 ) -> dict[str, Any] | None:
