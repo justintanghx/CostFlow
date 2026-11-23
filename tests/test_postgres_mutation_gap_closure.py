@@ -1309,6 +1309,7 @@ def test_flow_snapshot_edits_recognition_fields_without_exposing_source_fields()
     assert ImpactGraph().resolve("update", "split_row").compute_jobs == [
         "rebuild_split_rows",
         "rebuild_vendor_resolution",
+        "recalculate_contract_rollups",
         "recalculate_supplier_rollups",
         "recalculate_project_rollups",
     ]

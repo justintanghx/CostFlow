@@ -1,0 +1,32 @@
+{
+  "version": "2.4.27",
+  "highlights": {
+    "en": [
+      "Preview and confirm a recoverable SFH contract ledger replacement through the ordinary administrator import entry.",
+      "Update historical flow allocations after import while retaining manual field values and explicit clears. Show source proposal links in cost-code detail.",
+      "Resume existing ordinary import previews using their original run."
+    ],
+    "zh-CN": [
+      "普通管理员可预览飞书 SFH 合同，核对本次来源和当前台账后，确认可恢复的全组织替换。",
+      "合同导入后的历史流程重识别按项目、供应商和科目更新合同归属，保留有效的人工修改和人工清空。科目明细支持显示来源报价链接。",
+      "旧版本已保存的普通导入预览可以沿用原任务确认。"
+    ]
+  },
+  "source_paths": [
+    "costflow/services/raw_file_import_client.py",
+    "business_api/source_contract_import.py",
+    "business_api/source_contract_confirmation.py",
+    "business_api/secure_file_imports.py",
+    "business_api/flow_leaf_projection.py",
+    "business_api/project_analysis_outputs.py"
+  ],
+  "review_sha256": {
+    "README.md": "512a65287691a00e555115838ec35b0e2e7e6f1b12fcd3277e80161c08d4a06c",
+    "README.zh-CN.md": "ed7922c8ed20123161d9e4ee78805a15aca646c023a3f33aa4dc0393ed728467",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
+    "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
+    "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
+    "docs/assets/costflow-architecture-en.svg": "e3f32a306143579e3f0aef804bc22a1fa56c3a81106ae860f0a2dee4713eb857",
+    "docs/assets/costflow-architecture-zh.svg": "9ab738593b74235b40f376fc0daa0fc3a53326e23b9739fb094798e69c54f233"
+  }
+}

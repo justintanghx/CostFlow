@@ -1482,8 +1482,10 @@ def _request_from_durable(row: dict[str, Any]) -> ImportRequest:
     return ImportRequest(**request_state)
 
 
-def _parsed_fingerprint(parsed: ParsedImportFile) -> str:
+def _parsed_fingerprint(parsed: ParsedImportFile, *, legacy_state: bool = False) -> str:
     state = asdict(parsed)
+    if legacy_state:
+        del state["source_metadata"]
     for row in state.get("rows", []):
         if isinstance(row, dict):
             for key in ("source_artifact_path", "imported_at", "updated_at"):
@@ -1516,7 +1518,18 @@ def _verify_durable_preview_binding(
     expected_parsed_fingerprint = str(
         metadata.get("parsed_fingerprint") or ""
     ).strip().lower()
-    actual_parsed_fingerprint = _parsed_fingerprint(parsed)
+    from .source_contract_import import SOURCE_KIND
+
+    stored = row.get("parsed_state")
+    # Only an older, non-capture preview used the schema without this field.
+    # New captures bind their complete metadata, including replacement scope.
+    legacy_state = (
+        isinstance(stored, dict)
+        and "source_metadata" not in stored
+        and not parsed.source_metadata
+        and parsed.source_kind != SOURCE_KIND
+    )
+    actual_parsed_fingerprint = _parsed_fingerprint(parsed, legacy_state=legacy_state)
     if (
         len(expected_parsed_fingerprint) != 64
         or not secrets.compare_digest(

@@ -424,6 +424,7 @@ def test_flow_projection_persists_exact_local_oracle_leaf_tree() -> None:
             "is_user_modified": False,
             "source_batch_id": "batch-7",
             "output_revision": 0,
+            "contract_allocation": "{}",
         }
     assert sum(row["split_amount"] for row in persisted if row["is_leaf"]) == 100.0
     assert result.output_revision == 5
@@ -1400,7 +1401,7 @@ def test_cost_code_scan_does_not_exclude_a_persisted_automatic_tree(
     )
 
     assert scanned == 1
-    assert staged_sources == [(0, source)]
+    assert staged_sources == [(0, {**source, "_original_source": source})]
     assert staged_rows == automatic
     manual_lookups = [
         (sql, params) for sql, params in cursor.calls if "from split_rows selected" in sql.lower()
@@ -2091,6 +2092,7 @@ def test_worker_source_payload_applies_only_permitted_business_overrides() -> No
         {
             "amount": "700",
             "_amount_override_applied": True,
+            "_original_source": source,
         }
     )
     assert rows == [expected]
@@ -2122,7 +2124,12 @@ def test_worker_source_payload_applies_only_permitted_business_overrides() -> No
         "source_record_id",
     ):
         assert field in sql
-    assert "source.raw_json" not in sql
+    assert "source.raw_json as raw_json" not in sql
+    assert "as original_form" not in sql
+    assert "jsonb_object_agg(input.key,input.value)" in sql
+    assert "where input.value is not null)::text as raw_json" in sql
+    assert set(re.findall(r"::jsonb->'([^']+)'", sql)) == {
+        "_original_form", "__payment_capture_new_only", "__payment_capture_file"}
     assert "jsonb_strip_nulls" not in sql
     assert "source_artifact_path" not in sql
     assert "imported_at" not in sql
@@ -2357,6 +2364,8 @@ def test_parallel_manual_worker_skips_automatic_rows_that_cannot_merge(
     }
 
     class RejectAutomaticEngine:
+        contract_index = None  # Match the real engine's default legacy state.
+
         def auto_split(self, _record):
             pytest.fail("non-mergeable persisted tree ran automatic recognition")
 

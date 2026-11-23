@@ -116,7 +116,9 @@ def test_postgres_scope_status_project_count_is_distinct_source_record_identity(
     assert calls[1][1] == ("org-1", ["P-1"])
     sql, params = calls[0]
     assert "count(distinct (leaf.source_key, leaf.record_key))" in sql
-    assert "leaf.recognized_project_id=any" in sql
+    from business_api.project_grouping import project_group_sql
+
+    assert project_group_sql() + "=any" in sql
     assert "include_in_dynamic" not in sql
     assert "flow_type" not in sql
     assert "status" not in sql

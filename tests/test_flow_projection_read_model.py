@@ -14,6 +14,7 @@ from business_api.postgres_read_models import (
     PostgresReadModelProvider,
     _flow_effective_in_dynamic_value_sql,
 )
+from business_api.project_grouping import project_group_sql
 from business_api.runtime_snapshots import normalize_runtime_snapshot
 
 
@@ -334,6 +335,7 @@ def test_flow_projection_empty_filter_reads_all_non_hidden_projects() -> None:
         if "where leaf.org_id=%s and leaf.is_leaf=true" in sql
         and " as recognized_project_id" in sql
         and "from scoped_records scope" not in sql
+        and "sum(leaf.split_amount) as split_amount,count(*) as row_count" not in sql
     ]
     assert organization_detail_sql
     assert all(
@@ -580,7 +582,7 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
     ]
     assert all(" offset " not in f" {sql} " for sql in base_detail_sql)
     assert any(
-        "(leaf.recognized_project_id, leaf.record_id, leaf.sort_order, leaf.row_id, leaf.source_key) >"
+        f"({project_group_sql()}, leaf.record_id, leaf.sort_order, leaf.row_id, leaf.source_key) >"
         in sql
         for sql in detail_sql
     )

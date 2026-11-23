@@ -1069,7 +1069,7 @@ def test_exact_target_runner_never_falls_back_to_global_claim_after_race() -> No
 
     assert [item.job_id for item in result.items] == ["target-b"]
     claim_calls = [
-        (sql, params) for sql, params in cursor.calls if "with candidate as" in sql.lower()
+        (sql, params) for sql, params in cursor.calls if "from candidate" in sql.lower() and "returning job.*" in sql.lower()
     ]
     assert [params[0] for _sql, params in claim_calls] == [
         "target-a",
@@ -1112,7 +1112,7 @@ def test_exact_target_runner_uses_persisted_dependency_order() -> None:
     )
 
     claim_calls = [
-        (sql, params) for sql, params in cursor.calls if "with candidate as" in sql.lower()
+        (sql, params) for sql, params in cursor.calls if "from candidate" in sql.lower() and "returning job.*" in sql.lower()
     ]
     assert [params[0] for _sql, params in claim_calls] == [
         "job-vendor",
@@ -1197,6 +1197,7 @@ def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
             [],
             [],
             [],
+            [],  # Exact cost-code dictionary read for the source-aware matcher.
             [
                 {
                     "contract_id": "removed-contract",
@@ -1294,6 +1295,7 @@ def test_contract_rollup_persists_shared_matcher_leaf_attribution() -> None:
         "leaf-1",
         "project-1",
         '["contract-1"]',
+        '[]',
         7,
     )
     attribution_query = next(
@@ -1373,6 +1375,7 @@ def test_contract_attribution_groups_one_contract_by_each_line_project() -> None
         "leaf-project-2",
         "project-2",
         '["contract-multi-project"]',
+        '[]',
         8,
     )
     contract_query = next(

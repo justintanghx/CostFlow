@@ -45,8 +45,9 @@ class _Row:
         self.recognized_project_name = proj
         self.level = 3
         # P3: re_recognize_flows 现会按当前字典重标 unknown_cost_code 黄旗(基于裸 cost_code)。
-        # 真 SplitRow 恒有这两个字段; 补到 stub 上(_StubCI 无字典含义, cost_code 留空=不标旗)。
+        # Match the real SplitRow fields; empty allocation keeps this legacy alignment path.
         self.warning_flags = []
+        self.contract_allocation = {}
         self.cost_code = ""
 
 

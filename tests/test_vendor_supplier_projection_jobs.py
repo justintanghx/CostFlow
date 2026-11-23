@@ -59,7 +59,11 @@ class _VendorCursor(DependencyCursor):
         if dependency is not None:
             self._rows = dependency
             return
-        if "missing_leaf_count" in normalized:
+        if "vendor_record_flow_provenance" in normalized:
+            self._rows = [{"source_key": source, "record_key": record, "required_revision": 11,
+                           "active_source": True, "leaf_count": 1, "stale_leaf_count": 0,
+                           "unproven_leaf_count": 0} for source, record in zip(params[0], params[1], strict=True)]
+        elif "missing_leaf_count" in normalized:
             self._rows = [{"missing_leaf_count": 0}]
         elif "business_flow_leaf_financial_fingerprints" in normalized:
             self._rows = []
@@ -91,6 +95,7 @@ class _VendorCursor(DependencyCursor):
             self._rows = [
                 {
                     "active_identity_count": 5,
+                    "extra_resolution_count": 0,
                     "current_resolution_count": 5,
                     "missing_resolution_count": 0,
                     "duplicate_resolution_count": 0,
@@ -252,7 +257,9 @@ class _SupplierCursor(DependencyCursor):
         if dependency is not None:
             self._rows = dependency
             return
-        if "invalid_supplier_versions" in normalized:
+        if "supplier_current_vendor_revision" in normalized:
+            self._rows = [{"revision": 5}]
+        elif "invalid_supplier_versions" in normalized:
             self._rows = [{"invalid_supplier_versions": 0}]
         elif (
             "from business_supplier_rollup_outputs" in normalized
@@ -458,9 +465,9 @@ def _persisted_supplier_rows(cursor: _SupplierCursor) -> list[dict[str, Any]]:
     ("split_row", True, ["project-1"], True),
     ("project_master", False, ["project-1"], False),
     ("project_mapping", False, ["project-1"], False),
-    ("split_row", False, [], False),
+    ("split_row", False, [], True),
 ])
-def test_scoped_vendor_freshness_does_not_relax_master_or_unknown_project_coverage(
+def test_proven_record_vendor_freshness_does_not_relax_master_coverage(
     entity, candidate_change, projects, scoped,
 ) -> None:
     class PendingPeerCursor(_VendorCursor):
@@ -470,6 +477,7 @@ def test_scoped_vendor_freshness_does_not_relax_master_or_unknown_project_covera
                 scoped_query = len(params) == 3
                 self._rows = [{
                     "organization_active_identity_count": 5,
+                    "extra_resolution_count": 0,
                     "active_identity_count": 1 if scoped_query else 5,
                     "current_resolution_count": 1 if scoped_query else 4,
                     "missing_resolution_count": 0,
@@ -791,7 +799,9 @@ def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> Non
         for sql, _params in cursor.calls
         if "from canonical_flow_cost_facts fact" in sql
     )
-    assert "join cloud_project_master project" in leaf_query
+    assert "from cloud_project_master" in leaf_query
+    assert "original_name_group" in leaf_query
+    assert "project.project_id=fact.project_id" in leaf_query
     assert "coalesce(project.is_deleted,0)=0" in leaf_query
     assert "canonical_flow_cost_facts.v1" in leaf_query
     assert "leaf.recognized_project_state in" in leaf_query

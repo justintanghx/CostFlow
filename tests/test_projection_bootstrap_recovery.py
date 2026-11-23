@@ -63,7 +63,7 @@ class _RecoveryCursor:
             proof = {
                 "schema_version": 1, "org_id": "local", "project_id": project,
                 "inputs": {
-                    "rules": "costflow.project-financial-inputs.v2",
+                    "rules": "costflow.project-financial-inputs.v3",
                     "scope": {"project_ids": [project], "source_records": [],
                               "flow_numbers": [], "ramp": False},
                     "versions": {"global": 2, f"project:{project}": self.revisions[f"project:{project}"]},
@@ -451,7 +451,8 @@ class _DependencyCursor:
         elif statement.startswith("select scope_key,revision from business_dependency_revisions"):
             self.result = [{"scope_key": key, "revision": self.revisions[key]}
                            for key in params[1] if key in self.revisions]
-        elif ("pg_advisory_xact_lock" in statement or statement.startswith("with selected(source_key,record_key)")
+        elif (statement.startswith("select distinct leaf.source_key,leaf.record_key")
+              or "pg_advisory_xact_lock" in statement or statement.startswith("with selected(source_key,record_key)")
               or statement.startswith("select ledger.project_id,ledger.ledger_lines")):
             pass
         else:

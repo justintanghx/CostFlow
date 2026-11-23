@@ -234,10 +234,10 @@ def test_cost_code_scope_requires_complete_dictionary_identity() -> None:
         "32-17-0000": {"description": "Driveway Approach", "desc_zh": "车道入口"},
     }
 
-    assert _scope_cost_code("001-2100 Allowances", entries) == "01-21-0000"
+    assert _scope_cost_code("001-2100 Allowances", entries) == "(unrecognized)"
     assert _scope_cost_code("legacy 预留金", entries) == "(unrecognized)"
     assert _cost_code_parent_key("cc-001-2100 Allowances", entries) == (
-        "scope:01-21-0000"
+        "scope:__costflow_bucket__:cost_code:uncategorized"
     )
     assert _scope_cost_code(
         "32-17-0030 Exterior Improvements - Driveway Approach - Driveway Approach Subcontractor",
@@ -246,7 +246,7 @@ def test_cost_code_scope_requires_complete_dictionary_identity() -> None:
     assert _scope_cost_code(
         "010-1400 Signage",
         {"10-14-0000": {"description": "Signage"}, "10-14-0030": {"description": "Signage"}},
-    ) == "10-14-0000"
+    ) == "(unrecognized)"
 
 
 def test_cost_code_scope_alias_does_not_publish_a_duplicate_header(
@@ -282,7 +282,7 @@ def test_cost_code_scope_alias_does_not_publish_a_duplicate_header(
         raw_cells={},
         cost_code_level=4,
         level=3,
-        merge_group="cc-001-2100 Allowances",
+        merge_group="cc-01-21-0000 | Allowances",
         cells={},
         span_overrides={"legacy_alias": "legacy_alias"},
         default_collapsed=False,
@@ -300,7 +300,7 @@ def test_cost_code_scope_alias_does_not_publish_a_duplicate_header(
         "project_id": "project-1",
         "recognized_cost_code": "01-21-0000",
         "scope_cost_code": "01-21-0000",
-        "cost_code": "001-2100 Allowances",
+        "cost_code": "01-21-0000 | Allowances",
         "split_amount": 10,
     }
 
@@ -315,7 +315,7 @@ def test_cost_code_scope_alias_does_not_publish_a_duplicate_header(
                     level=2,
                     span_overrides={"bg_amount": "scope:01-21-0000"},
                 ),
-                group("cc-001-2100 Allowances", "001-2100 Allowances", level=3),
+                group("cc-01-21-0000 | Allowances", "01-21-0000 | Allowances", level=3),
                 detail,
             ],
             {"leaf-allowance": flow},
@@ -1073,6 +1073,8 @@ class _AnalysisRunner:
     def __call__(self, query: str, params: tuple[Any, ...]):
         normalized = " ".join(query.lower().split())
         self.calls.append((normalized, params))
+        if normalized.startswith("select project_id from (") and "original_name_group" in normalized:
+            return list(self.project_master_rows)
         if "from business_project_rollup_rows" in normalized and "incurred_total" in normalized:
             return []
         if "from business_supplier_rollup_outputs" in normalized:
@@ -1371,7 +1373,9 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
     )
     assert "from business_supplier_rollup_rows" not in supplier_sql
     assert "from business_flow_projection_leaf_rows leaf" in supplier_sql
-    assert "join cloud_project_master project" in supplier_sql
+    assert "from cloud_project_master" in supplier_sql
+    assert "original_name_group" in supplier_sql
+    assert "project.project_id=fact.project_id" in supplier_sql
     assert "canonical_flow_cost_facts.v1" in supplier_sql
     assert "fact.include_in_dynamic='yes'" in supplier_sql
     assert "dynamic.column='include_in_dynamic'" not in supplier_sql
@@ -1640,7 +1644,10 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     assert len(data_sql) == 1
     assert data_calls[0][1][:5] == ("local", ["project-1"], "local", "local", ["project-1"])
     assert "canonical_flow_cost_facts_project_leaves as materialized" in data_sql[0]
-    assert "where org_id=%s and is_leaf=true and recognized_project_id=any(%s)" in data_sql[0]
+    from business_api.project_grouping import project_group_sql
+
+    assert ("where org_id=%s and is_leaf=true and " +
+            " ".join(project_group_sql("business_flow_projection_leaf_rows").casefold().split()) + "=any(%s)") in data_sql[0]
     assert any(
         "select project_id,values,output_revision" in sql for sql, _params in runner.calls
     )
@@ -2187,9 +2194,9 @@ def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> 
     assert all(row["parent_row_key"].startswith("fee:") for row in details)
     assert FEE_SUBCONTRACTOR not in expected
     fee_sql = next(
-        sql for sql, _params in runner.calls if "business_flow_projection_leaf_rows" in sql
+        sql for sql, _params in runner.calls if "canonical_flow_cost_facts.v1" in sql
     )
-    assert "canonical_flow_cost_facts.v1" in fee_sql
+    assert "business_flow_projection_leaf_rows" in fee_sql
     assert "include_state.column='include_in_dynamic'" in fee_sql
     assert "fact.include_in_dynamic='yes'" in fee_sql
     assert "scoped_records as materialized" in fee_sql
@@ -3389,7 +3396,7 @@ def test_cost_code_runtime_keeps_ambiguous_unsplit_source_in_one_unclassified_sc
     assert display.footer_raw_cells["split_amount"] == 55.0
 
 
-def test_cost_code_runtime_rejoins_legacy_alias_details_to_canonical_parent() -> None:
+def test_cost_code_runtime_rejoins_description_alias_details_to_canonical_parent() -> None:
     runner = _AnalysisRunner()
     replacements = {
         "01": "01",
@@ -3403,9 +3410,9 @@ def test_cost_code_runtime_rejoins_legacy_alias_details_to_canonical_parent() ->
         for fact in project["values"]["financial_by_cost_code"]:
             if fact["cost_code"] in replacements:
                 fact["cost_code"] = replacements[fact["cost_code"]]
-    runner.flow_rows[0]["recognized_cost_code"] = "001-2100 Allowances"
-    runner.flow_rows[0]["cost_code"] = "001-2100 Allowances"
-    runner.flow_rows[0]["flow_cost_code"] = "001-2100 Allowances"
+    runner.flow_rows[0]["recognized_cost_code"] = "01-21-0000 | Allowances"
+    runner.flow_rows[0]["cost_code"] = "01-21-0000 | Allowances"
+    runner.flow_rows[0]["flow_cost_code"] = "01-21-0000 | Allowances"
     runner.flow_rows[1]["recognized_cost_code"] = "01-21-0016"
     runner.flow_rows[1]["cost_code"] = "01-21-0016"
     runner.flow_rows[2]["recognized_cost_code"] = "01-21-0016"

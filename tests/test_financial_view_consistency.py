@@ -517,7 +517,13 @@ def test_cost_code_projection_publishes_revision_bound_postgres_contract_links()
 
     def published_runner(sql, params):
         calls.append((sql, params))
-        assert "from cloud_contract_ledger" not in sql
+        from business_api.project_grouping import project_directory_sql
+
+        directory = project_directory_sql()
+        assert directory in sql
+        # The directory may expose original-name groups, but contract links
+        # must still come from the one revision-bound fact snapshot.
+        assert "cloud_contract_ledger" not in sql.replace(directory, "")
         assert "from business_project_analysis_heads" in sql
         return [{"project_id": "project-1", "schema_version": SCHEMA_VERSION, "payload": facts,
                  "pending": False, "terminal_blocked": terminal_blocked, "content_hash": digest}]
@@ -530,7 +536,7 @@ def test_cost_code_projection_publishes_revision_bound_postgres_contract_links()
     links = snapshot["presentation"]["metadata"]["contract_links"]
     assert len(calls) == 1, "links travel inside the same verified project fact generation"
     assert links["projection_revision"] == snapshot["projection_revision"]
-    assert links["items"] == [expected]
+    assert links["items"] == [{**expected, "source_record_url": "", "has_source_proposals": False}]
     assert links["revision"] == published_links["revision"] and len(links["revision"]) == 24
     assert len(payload["canonical_hash"]) == 64
 
