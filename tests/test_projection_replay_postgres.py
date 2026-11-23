@@ -26,6 +26,7 @@ _current_compute_functions = None
 
 
 def test_reused_matcher_has_distinct_policy_and_rejects_wrong_source_pair(monkeypatch):
+    from business_api import compute_projection_jobs, postgres_repository
     from business_api import vendor_supplier_jobs as module
 
     assert module.VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v5"
@@ -39,10 +40,24 @@ def test_reused_matcher_has_distinct_policy_and_rejects_wrong_source_pair(monkey
         patch.setattr(module, "_POLICY_MATCHER_HASHES", {"vendor_names.v5": {("0" * 64, "1" * 64)}})
         with pytest.raises(RuntimeError, match="actual matcher sources"):
             module.require_recognition_runtime_policy()
+    with monkeypatch.context() as patch:
+        for version in ("vendor_names.v2", "vendor_names.v5"):
+            _policy_runtime(patch, version)
+            runner = postgres_repository.run_compute_projection_jobs
+            assert runner is compute_projection_jobs.run_compute_projection_jobs
+            assert runner.__globals__["claim_compute_job"] is compute_projection_jobs.claim_compute_job
+            assert runner.__globals__["VENDOR_RECOGNITION_SCHEMA_VERSION"] == version
+            from costflow.integrations.source_flow_evidence import source_supplier_name
+
+            assert source_supplier_name({"source_key": "ramp", "payee": "The Recipient A"}) == "The Recipient A"
 
 
 def _policy_runtime(monkeypatch, version, *, load_matcher=True):
-    from business_api import compute_projection_jobs, vendor_supplier_jobs
+    from business_api import compute_projection_jobs, postgres_repository, vendor_supplier_jobs
+
+    # Current evidence adapters use current project helpers, not the retained
+    # vendor matcher. Bind those imports before replacing the matcher module.
+    importlib.import_module("costflow.integrations.source_flow_evidence")
 
     global _current_compute_functions
     names = ("ensure_required_projection_bootstrap_jobs", "claim_compute_job", "run_compute_projection_jobs")
@@ -67,7 +82,7 @@ def _policy_runtime(monkeypatch, version, *, load_matcher=True):
     else:
         paths = [canonical / "costflow/project_map.py", canonical / "costflow/services/supplier_identity.py",
                  canonical / "business_api/supplier_master.py"]
-        hashes = ["0bdca306f9a346a4e64bb5931277b00473f5d4da5b36d16f447b2f0770149dc2",
+        hashes = ["dab8447006f348c1020e6b8cf03e39b1de47715638b9716974ea114271a872d8",
                   "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f", None]
     for name, path, expected in zip(("costflow.project_map", "costflow.services.supplier_identity", "business_api.supplier_master"),
                                     paths, hashes, strict=True):
@@ -105,6 +120,11 @@ def _policy_runtime(monkeypatch, version, *, load_matcher=True):
     else:
         for name, function in _current_compute_functions.items():
             monkeypatch.setattr(compute_projection_jobs, name, function)
+    # The repository imports its runner by value; switch that alias as well so
+    # policy replays never combine the current runner with retained claim code.
+    monkeypatch.setattr(
+        postgres_repository, "run_compute_projection_jobs", compute_projection_jobs.run_compute_projection_jobs
+    )
 
 
 async def _policy_jobs(repository):

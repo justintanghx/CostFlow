@@ -7,6 +7,7 @@ from time import perf_counter
 
 import pytest
 
+from business_api.authority_jobs import recalculate_contract_rollups
 from business_api.impact import ImpactGraph
 from business_api.models import (
     SourceDeltaCommitRequest,
@@ -26,6 +27,8 @@ postgres_dsn = _postgres_dsn
 @pytest.mark.parametrize("flow_delta", [False, True], ids=["financial-terminal", "flow-candidate-terminal"])
 def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, monkeypatch, record_property, flow_delta):
     from psycopg import AsyncCursor
+
+    from business_api.project_grouping import project_directory_sql, project_group_sql
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     if flow_delta:
@@ -54,8 +57,10 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                     "from generate_series(1,437) n")
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                     "('local','01-00-0000','General',1),('local','01-01-0010','Original',3)")
-                await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
-                    "values(1,'scale-contracts','recalculate_contract_rollups',0)")
+                # A real empty baseline keeps the output and revision counter aligned.
+                async with conn.cursor() as cur:
+                    baseline = await recalculate_contract_rollups(cur, {"job_id": "scale-contracts"})
+                    assert baseline.output_revision == 1 and baseline.row_count == 0
             initial = SourceImportRequest(source_kind="source_rows", source_key="speed_lark", base_revision=0,
                 client_import_id=uuid.uuid4().hex, import_mode="snapshot", rows=rows)
             started = perf_counter()
@@ -102,6 +107,18 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 rows=incoming[:200], inventory=inventory, inventory_hash=checked.inventory_hash)
             assert len(json.dumps(commit.model_dump()).encode()) < len(json.dumps(initial.model_dump()).encode())
             body_reads, sql_times, publisher_body_scopes, rollup_reads = [], {}, [], []
+            directory_identity_reads = []
+            directory_identity_sql = " ".join((f"select project_id from {project_directory_sql()} project "
+                "where org_id=%s and coalesce(is_deleted,0)=0 order by project_id").lower().split())
+            scoped_rollup_sql = " ".join(f"""select {project_group_sql()} as recognized_project_id,
+                sum(leaf.split_amount) as split_amount,count(*) as row_count,
+                max(leaf.output_revision) as output_revision
+                from business_flow_projection_leaf_rows leaf
+                join source_transactions source on source.org_id=leaf.org_id
+                  and source.source_key=leaf.source_key and source.record_key=leaf.record_key
+                  and coalesce(source.is_deleted,0)=0
+                where leaf.org_id=%s and leaf.is_leaf=true and {project_group_sql()}=any(%s::text[])
+                group by {project_group_sql()} order by {project_group_sql()}""".lower().split())
             locked_parent_reads = []
             diagnostic_queries = {}
             execute = AsyncCursor.execute
@@ -213,7 +230,10 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
 
             async def observe(cur, sql, params=None, **kwargs):
                 normalized = " ".join(str(sql).lower().split())
-                if normalized.startswith("select leaf.recognized_project_id, sum(leaf.split_amount)"):
+                # Collect aggregate candidates broadly, then require the exact
+                # grouped/scoped query below; unknown variants must not pass.
+                if (normalized.startswith("select") and "sum(leaf.split_amount)" in normalized
+                        and "from business_flow_projection_leaf_rows leaf" in normalized):
                     rollup_reads.append((normalized, params))
                 diagnostic = None
                 if os.environ.get("COSTFLOW_DIAGNOSE_GENERATION_SQL") == "1" and "pending_jobs as materialized" in normalized:
@@ -227,12 +247,21 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                         diagnostic_queries.setdefault("source_coverage", (sql, params))
                     elif "pending_jobs as materialized" in normalized:
                         diagnostic_queries.setdefault("publication_inputs", (sql, params))
-                if normalized.startswith("select") and "raw_json" in normalized and "from source_transactions" in normalized:
-                    body_reads.append(params)
+                directory_identity = normalized == directory_identity_sql
+                if (not directory_identity and normalized.startswith("select")
+                        and "raw_json" in normalized and "from source_transactions" in normalized):
+                    body_reads.append((normalized, params))
                 if "version.values as base_values" in normalized:
                     publisher_body_scopes.append(set(params[2]))
                 query_started = perf_counter()
                 result = await execute(cur, sql, params, **kwargs)
+                if directory_identity:
+                    # The directory embeds master.raw_json and a source EXISTS,
+                    # but returns identities, not source bodies. Exempt only this
+                    # exact query and prove its actual result shape and org scope.
+                    assert params == ("local",)
+                    assert [cur.pgresult.fname(index) for index in range(cur.pgresult.nfields)] == [b"project_id"]
+                    directory_identity_reads.append(cur.pgresult.ntuples)
                 if normalized.startswith("select * from source_transactions where org_id") and "for update" in normalized:
                     locked_parent_reads.append((params, cur.pgresult.ntuples))
                 stats = sql_times.setdefault(normalized, [0, 0.0])
@@ -256,10 +285,16 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                     profile.disable()
             record_property("delta_source_commit_ms", (perf_counter() - started) * 1000)
             assert changed.revision == first.revision + 1 and changed.rows_imported == 25208
-            # Initial comparison and persisted hashes; reconciliation reuses its
-            # locked parents instead of reading the same bodies a third time.
-            assert len(body_reads) == 2
-            assert all(set(params[1]) == set(checked.upload_record_keys) for params in body_reads)
+            # Original-form evidence adds one bounded cache read. The two
+            # ordinary body reads still reuse only the 200 changed identities.
+            evidence_reads = [(sql, params) for sql, params in body_reads
+                              if "raw_json ? '_original_form'" in sql]
+            assert len(evidence_reads) == 1
+            assert evidence_reads[0][1][:2] == ("local", "speed_lark")
+            assert len(body_reads) == 3
+            assert len(directory_identity_reads) == int(flow_delta)
+            assert all("record_key=any(" in sql for sql, _ in body_reads)
+            assert all(set(params[-1]) == set(checked.upload_record_keys) for _, params in body_reads)
             assert len(locked_parent_reads) == 1
             parent_params, parent_count = locked_parent_reads[0]
             assert parent_count == 200 and set(parent_params[3]) == set(checked.upload_record_keys)
@@ -313,7 +348,8 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 record_property("delta_publication_stages_ms", json.dumps(publication_stages))
             if flow_delta:
                 assert len(rollup_reads) == 1
-                assert "leaf.recognized_project_id=any(%s::text[])" in rollup_reads[0][0]
+                assert rollup_reads[0][0] == scoped_rollup_sql
+                assert len(rollup_reads[0][1]) == 2 and rollup_reads[0][1][0] == "local"
                 assert set(rollup_reads[0][1][1]) == {f"scale-{index:03d}" for index in range(12)}
             record_property("delta_lease_renew_statements", sum(stats[0] for statement, stats in sql_times.items()
                 if statement.startswith("update business_compute_jobs set heartbeat_at=now()")))

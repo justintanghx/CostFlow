@@ -127,8 +127,10 @@ async def _budget_conflict(dsn, change):
         await _save(repository, other, operation="upsert", payload={"version": _sample_version("v2", amount=9000)})
     history = await repository.edit_history(user=user)
     before = await _state(repository, "cloud_project_budget_versions")
-    with pytest.raises(MutationRejected, match="changed after your edit"):
+    with pytest.raises(MutationRejected, match="changed after your edit") as conflict:
         await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"], revision=history["revision"])
+    assert conflict.value.status_code == 409
+    assert conflict.value.code == "edit_history_conflict"
     assert await repository.edit_history(user=user) == history
     assert await _state(repository, "cloud_project_budget_versions") == before
     await repository._pool.close()

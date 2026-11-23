@@ -50,7 +50,7 @@ async def prepare(repo, user):
             await lock_global_scope(cur)
             before = await read_rebuild_snapshot(cur, org_id="local")
             parsed = parse()
-            metadata = {**parsed.source_metadata, "mode": "replace_all_recoverable",
+            metadata = {**parsed.source_metadata, "mode": "replace_all_recoverable", "operation_scope": "organization",
                         "expected_ledger_hash": ledger_snapshot_hash(before)}
             await _apply_rows(cur, replace(parsed, source_metadata=metadata), user=user, changed_master_rows=[])
             await cur.execute("select rebuild_id from business_source_contract_rebuilds")
