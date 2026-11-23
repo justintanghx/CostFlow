@@ -581,6 +581,9 @@ def test_style_upgrade_changes_only_its_pinned_generation(tmp_path):
 
 @pytest.mark.parametrize("root", [False, True])
 def test_ready_facts_support_verified_delta_and_reject_altered_bytes(tmp_path, root):
+    import json
+
+    from costflow.services.flow_column_values import flow_json_default
     from costflow.services.flow_row_store import _FlowFactReference
 
     runtime, cache, envelope = _cached_runtime(tmp_path, root=root)
@@ -595,6 +598,19 @@ def test_ready_facts_support_verified_delta_and_reject_altered_bytes(tmp_path, r
     reopened = HttpCloudRuntime(runtime._adapter, cache=VerifiedSnapshotStore(cache.path, protector=_Protector()),
                                 authorized_project_ids=(scope.project_id,))
     rows = reopened.load_validated_view_snapshot(scope, last_known=True).rows
+
+    # Normal iteration, list operations and JSON must only expose business rows,
+    # even if most of the authenticated row handles have never been accessed.
+    if not root:
+        assert type(list.__getitem__(rows, -1)) is str
+    assert rows[-1] is rows[-1]
+    assert rows[:1] == original[:1] and list(reversed(rows)) == original[::-1]
+    assert rows == original and original == rows
+    assert rows.index(original[-1]) == len(rows) - 1 and rows.count(original[-1]) == 1
+    assert original[-1] in rows and rows.copy() == original
+    assert rows + [] == [] + rows == rows * 1 == 1 * rows == original
+    assert json.dumps(rows, default=flow_json_default, sort_keys=True) == json.dumps(
+        original, default=flow_json_default, sort_keys=True)
     assert isinstance(rows[0], _FlowFactReference) and rows.identity_order == first.rows.identity_order
     updates = dict(original[0], row_revision="row-r2")
     target = original.bucket_index.changed(context=original.context, upserts=[updates])

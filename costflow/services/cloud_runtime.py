@@ -701,12 +701,12 @@ class VerifiedSnapshotStore:
 
     def _verify_restored_flow(self, conn, envelope, *, head_digest=None):
         """Bind the legacy canonical verification to facts recomputed on this read."""
-        from .flow_row_store import FlowRowStore
+        from .flow_row_store import FlowRowStore, _PagedFlowRows
 
         manifest = envelope.manifest
         payload = envelope.payload
         rows = payload.get("rows") if isinstance(payload, dict) else None
-        if (type(self) is not VerifiedSnapshotStore or type(rows) is not FlowRowStore
+        if (type(self) is not VerifiedSnapshotStore or type(rows) not in (FlowRowStore, _PagedFlowRows)
                 or manifest.scope.view_key != "flow" or manifest.content_hash_schema != "snapshot_canonical.v1"
                 or rows.bucket_index.row_hash_schema
                 or any(name in vars(self) for name in ("_decode_stored_payload", "_decode_payload", "_connect"))):
@@ -1521,11 +1521,11 @@ class VerifiedSnapshotStore:
         from dataclasses import fields
 
         from .cloud_view_authority import ValidatedViewSnapshot
-        from .flow_row_store import FlowRowStore
+        from .flow_row_store import FlowRowStore, _PagedFlowRows
 
         payload = envelope.payload
         rows = payload["rows"]
-        if type(rows) is not FlowRowStore:
+        if type(rows) not in (FlowRowStore, _PagedFlowRows):
             return validate()
         manifest = envelope.manifest
         scope = manifest.scope

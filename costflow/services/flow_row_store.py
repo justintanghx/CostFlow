@@ -283,11 +283,10 @@ class FlowRowStore(FlowValueList):
 
     @classmethod
     def from_verified_pages(cls, context, index, identities, order_hash, bucket_numbers, pages):
-        result = list.__new__(cls)
-        if bucket_numbers is None:
-            list.__init__(result, (_FlowFactReference(pages, None, key) for key in identities))
-        else:
-            list.__init__(result, (_FlowFactReference(pages, bucket_numbers[key], key) for key in identities))
+        result = list.__new__(_PagedFlowRows)
+        list.__init__(result, identities)
+        result._pages = pages
+        result._buckets = bucket_numbers
         result.context = freeze_flow_value(context)
         result.value_layouts = MappingProxyType({})
         result.bucket_index = index
@@ -321,7 +320,7 @@ class FlowRowStore(FlowValueList):
             raise ValueError("FLOW delta target root or buckets mismatch")
         replacements = {row["row_key"]: row for row in upserts}
         removed = set(deletes)
-        candidate = list.__new__(type(self))
+        candidate = list.__new__(FlowRowStore)
         candidate.context = frozen_context
         candidate.value_layouts = MappingProxyType(layouts)
         candidate.bucket_index = index
@@ -329,7 +328,7 @@ class FlowRowStore(FlowValueList):
             # Copy references for atomic activation, not business values. Existing
             # identities keep their positions, so no unchanged row needs inspection
             # and the immutable position/order indexes can be shared verbatim.
-            list.__init__(candidate, list.__iter__(self))
+            list.__init__(candidate, iter(self))
             for identity, row in replacements.items():
                 list.__setitem__(candidate, self.row_id_to_position[identity], row)
             candidate.row_id_to_position = self.row_id_to_position
@@ -343,3 +342,79 @@ class FlowRowStore(FlowValueList):
             candidate.identity_order = FlowValueList(candidate.row_id_to_position)
             candidate.order_hash = identity_order_hash(candidate.identity_order)
         return candidate
+
+
+class _PagedFlowRows(FlowRowStore):
+    """List of verified rows with stable row handles, instantiated only on access."""
+
+    def __getitem__(self, position):
+        if isinstance(position, slice):
+            return [self[i] for i in range(*position.indices(len(self)))]
+        item = list.__getitem__(self, position)
+        if type(item) is str:
+            with self._pages._lock:
+                item = list.__getitem__(self, position)
+                if type(item) is str:
+                    number = None if self._buckets is None else self._buckets[item]
+                    item = _FlowFactReference(self._pages, number, item)
+                    list.__setitem__(self, position, item)
+        return item
+
+    def __iter__(self):
+        return (self[i] for i in range(len(self)))
+
+    def __reversed__(self):
+        return (self[i] for i in range(len(self) - 1, -1, -1))
+
+    def copy(self):
+        return list(self)
+
+    def __contains__(self, value):
+        return any(row is value or row == value for row in self)
+
+    def count(self, value):
+        return sum(row is value or row == value for row in self)
+
+    def index(self, value, start=0, stop=None):
+        for i in range(*slice(start, stop).indices(len(self))):
+            row = self[i]
+            if row is value or row == value:
+                return i
+        raise ValueError("row is not in this FLOW snapshot")
+
+    def __repr__(self):
+        return repr(list(self))
+
+    def __add__(self, other):
+        return list(self) + other
+
+    def __radd__(self, other):
+        return other + list(self)
+
+    def __mul__(self, count):
+        return list(self) * count
+
+    __rmul__ = __mul__
+
+    def __eq__(self, other):
+        if self is other:
+            return True
+        if not isinstance(other, list):
+            return NotImplemented
+        return len(self) == len(other) and all(a is b or a == b for a, b in zip(self, other, strict=False))
+
+    def __ne__(self, other):
+        equal = self.__eq__(other)
+        return NotImplemented if equal is NotImplemented else not equal
+
+    def __lt__(self, other):
+        return list(self) < list(other) if isinstance(other, list) else NotImplemented
+
+    def __le__(self, other):
+        return list(self) <= list(other) if isinstance(other, list) else NotImplemented
+
+    def __gt__(self, other):
+        return list(self) > list(other) if isinstance(other, list) else NotImplemented
+
+    def __ge__(self, other):
+        return list(self) >= list(other) if isinstance(other, list) else NotImplemented
