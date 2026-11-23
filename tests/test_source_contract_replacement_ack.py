@@ -8,7 +8,6 @@ from business_api.file_imports import ParsedImportFile
 from business_api.models import UserContext
 from business_api.secure_file_imports import ImportRequest, SecureImportService
 
-
 OWNER = UserContext(user_id="synthetic-owner", role="admin", org_id="local")
 REQUEST = ImportRequest("contract_ledger", "fixture.json", "local", base_revision=1)
 ACK = dict(mode="replace_all_recoverable", operation_scope="organization",

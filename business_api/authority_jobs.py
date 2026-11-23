@@ -11,7 +11,10 @@ from typing import Any
 
 from costflow.project_map import ProjectIndex, ProjectResolver, make_project
 from costflow.services.contract_matching import (
-    LeafKey, LedgerContract, apply_physical_singleton_matches, match_contracts,
+    LeafKey,
+    LedgerContract,
+    apply_physical_singleton_matches,
+    match_contracts,
 )
 from costflow.services.contract_source_records import source_contract_packet_from_raw
 from costflow.services.project_facts import COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
@@ -858,10 +861,16 @@ async def _synchronize_automatic_leaf_allocations(cur, leaves, contracts, overri
     from dataclasses import replace
 
     from costflow.services.contract_matching import (
-        PHYSICAL_SINGLETON_BASIS, assess_ledger_source_contract,
-        physical_singleton_flow_choice, verified_physical_singleton_candidates,
+        PHYSICAL_SINGLETON_BASIS,
+        assess_ledger_source_contract,
+        physical_singleton_flow_choice,
+        verified_physical_singleton_candidates,
     )
-    from costflow.services.contract_source_allocation import FlowAllocation, money_minor, source_supplier_name_key
+    from costflow.services.contract_source_allocation import (
+        FlowAllocation,
+        money_minor,
+        source_supplier_name_key,
+    )
 
     from .flow_leaf_projection import automatic_leaf_allocation
 

@@ -346,7 +346,10 @@ PHYSICAL_SINGLETON_BASIS = "verified_physical_singleton_contract"
 
 def verified_physical_singleton_candidates(contracts, dictionary, *, project_ids):
     """Resolve physical-only candidates without changing the source packet model."""
-    from .contract_source_records import strict_complete_physical_contract_lines, strict_physical_singleton_line
+    from .contract_source_records import (
+        strict_complete_physical_contract_lines,
+        strict_physical_singleton_line,
+    )
 
     result = defaultdict(dict)
     complex_scopes = set()
@@ -369,7 +372,12 @@ def verified_physical_singleton_candidates(contracts, dictionary, *, project_ids
 
 def physical_singleton_flow_choice(leaf, candidates, source_candidates, *, authoritative_vendor_id, competing_names=()):
     """A correction is allowed only with one current eligible contract across origins."""
-    from .contract_source_allocation import FlowAllocation, _source_contract_conflict, money_minor, source_supplier_name_key
+    from .contract_source_allocation import (
+        FlowAllocation,
+        _source_contract_conflict,
+        money_minor,
+        source_supplier_name_key,
+    )
 
     scope = (leaf.project_id, authoritative_vendor_id)
     metadata = leaf.contract_allocation or {}

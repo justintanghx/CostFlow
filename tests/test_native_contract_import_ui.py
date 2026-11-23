@@ -4,7 +4,10 @@ import json
 import pytest
 
 from costflow.services.raw_file_import_client import (
-    RawFileImportClient, RawFileImportWorker, RawImportFailed, RawImportRequest,
+    RawFileImportClient,
+    RawFileImportWorker,
+    RawImportFailed,
+    RawImportRequest,
 )
 
 
@@ -108,13 +111,14 @@ def test_timeout_uses_original_key_and_never_reuploads(tmp_path):
 
 def test_qt_worker_waits_for_explicit_decision(tmp_path):
     from PyQt6.QtCore import QCoreApplication, QEventLoop, QTimer
+
     from costflow.app.controllers.refresh import format_source_import_preview
     from costflow.workers.business_api_source_import_worker import BusinessApiSourceImportWorker
 
     request, preview, _ = fixture(tmp_path)
     posts, verified = [], []
     app = QCoreApplication.instance() or QCoreApplication([])
-    loop = QEventLoop()
+    loop = QEventLoop(app)
 
     def transport(_method, url, _headers, _chunks, _timeout):
         posts.append(url)
