@@ -212,6 +212,11 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
         for row in display_rows:
             if cancelled is not None and cancelled.is_set():
                 raise RuntimeError("FLOW display preparation cancelled")
+            if isinstance(row, ReadyGridRow):
+                saved_code = row.prepared_group_code(hide_split_rows)
+                if saved_code is not None:
+                    buckets.setdefault(saved_code, []).append(row)
+                    continue
             row_kind = str(row.raw_cells.get("row_kind") or "").strip().casefold()
             if row.is_group or row_kind in {"group", "header"}:
                 continue
@@ -476,11 +481,14 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
         from costflow.services.flow_search_projection import layout_binding, valid_group_layout
 
         layout_key = layout_binding(snapshot, context)
-        saved_layout = search_store.read_flow_layout(snapshot.scope, layout_key)
+        warm = getattr(snapshot.rows, "__dict__", {}).pop("_prepared_display_read", None)
+        if warm is not None and warm[0] != layout_key:
+            warm = None
+        saved_layout = warm[1] if warm is not None else search_store.read_flow_layout(snapshot.scope, layout_key)
         if (isinstance(saved_layout, list) and len(saved_layout) == 2
                 and valid_group_layout(saved_layout[0], len(ordered_ids))):
             layout = saved_layout[0]
-            columns = search_store.read_flow_display_columns(snapshot.scope, layout_key)
+            columns = warm[2] if warm is not None else search_store.read_flow_display_columns(snapshot.scope, layout_key)
             if columns is not None:
                 from costflow.services.flow_ready_grid import (
                     FlowReadyGrid,
@@ -517,6 +525,7 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
                             heads = read("head")
                             ready = FlowReadyGrid(*columns, ordered_ids, None, materialize,
                                                   structure=(heads, styles.result()))
+                            ready.bind_group_codes(layout, context.hide_split_rows)
                             rows = [ReadyGridRow(ready, i) for i in range(len(ordered_ids))]
                             flat = ready.is_flat()
                             metadata = FlowRowMetadata(ready, snapshot.rows.row_id_to_position)
@@ -4670,6 +4679,8 @@ class CloudAuthorityMixin:
             generation=generation,
             prepare_snapshot=prepare,
             preview_snapshot=preview_snapshot,
+            **({"grouped_flow_preview": True} if mode == ViewMode.FLOW and context.group_by_cost_code
+               and callable(getattr(runtime, "load_grouped_flow_preview", None)) else {}),
             **({"skip_last_known_preview": True} if skip_last_known_preview else {}),
             **({"expected_project_root": expected_project_root} if expected_project_root else {}),
             parent=self,

@@ -153,6 +153,14 @@ class FlowReadyGrid:
             self.viewport_columns = {field: self._unpack_column(value, len(positions)) for field, value in columns.items()}
         self.original = {}
 
+    def bind_group_codes(self, layout, hide_split_rows):
+        codes = [None] * len(self.ids)
+        for code, positions, _stats in layout:
+            for position in positions:
+                codes[position] = code
+        self.group_codes = codes
+        self.hide_split_rows = hide_split_rows
+
     def is_flat(self):
         for field in ("cost_code_level", "parent_row_key", "level"):
             column = self.heads[HEAD.index(field)]
@@ -357,6 +365,17 @@ class ReadyGridRow(FlowGridRow):
             self.row_id += "::local-cost-code::leaf"
             self.parent_row_key = parent
             self.cost_code_level = 2
+
+    def prepared_group_code(self, hide_split_rows):
+        directory = getattr(self.ready, "group_codes", None)
+        raw = vars(self).get("raw_cells")
+        if (directory is None or self.ready.hide_split_rows != hide_split_rows
+                or self._private is not None or self.group_parent is not None
+                or self.row_id != self.ready.ids[self.position]
+                or "is_group" in vars(self)
+                or raw is not None and not (isinstance(raw, _Cells) and raw.row is self and raw.raw)):
+            return None
+        return directory[self.position]
 
     def append_search_matches(self, keys, query, destination, offset):
         binding = self.ready.queries

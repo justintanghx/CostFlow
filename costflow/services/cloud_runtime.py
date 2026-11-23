@@ -547,6 +547,7 @@ class VerifiedSnapshotStore:
                     "verified_flow_page_heads",
                     "flow_display_search",
                     "flow_display_layout",
+                    "flow_display_fast_search",
                     "flow_display_columns",
                     "flow_prepared_blocks",
                     "flow_validated_views",
@@ -1571,6 +1572,38 @@ class VerifiedSnapshotStore:
                 pass
         return view
 
+    def _read_grouped_flow_projection(self, scope):
+        """Read a single scoped display generation while verifying the facts."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        scope_key = _scope_key(scope)
+        try:
+            with self._connect() as conn:
+                record = conn.execute("SELECT binding,payload FROM flow_display_layout WHERE scope_key=?",
+                                      (scope_key,)).fetchone()
+            if record is None:
+                return None
+            binding, payload = record
+            identity, layout = self._decode_payload(payload)
+            if identity != [1, scope_key, binding]:
+                return None
+            columns = self.read_flow_display_columns(scope, binding)
+            if columns is None:
+                return None
+            read, names = columns
+            if not {"head", "style", "search"} <= names:
+                return None
+            fields = [name for name in ("search", "head", "style", "viewport") if name in names]
+            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="flow-display") as pool:
+                decoded = dict(zip(fields, pool.map(read, fields), strict=True))
+
+            def read_field(name):
+                return decoded.pop(name) if name in decoded else read(name)
+
+            return binding, layout, (read_field, names)
+        except (sqlite3.Error, OSError, TypeError, ValueError, KeyError, zlib.error, ReadCacheProtectionError):
+            return None
+
     def read_flow_display_columns(self, scope, binding):
         """Pin the authenticated column generation. Decode individual columns on demand."""
         scope_key = _scope_key(scope)
@@ -1599,12 +1632,7 @@ class VerifiedSnapshotStore:
 
         def read(name):
             if name == "search":
-                encoded = self._protector.unprotect(blobs[name])
-                prefix = ("flow.search.utf8.v1/" + scope_key + "\n").encode("ascii")
-                decoded = zlib.decompress(encoded[len(_SNAPSHOT_CACHE_ZLIB_PREFIX):])
-                if not encoded.startswith(_SNAPSHOT_CACHE_ZLIB_PREFIX) or not decoded.startswith(prefix):
-                    raise ValueError("FLOW query column binding changed")
-                return decoded[len(prefix):]
+                return self._read_packed_flow_search(scope_key, binding, record[0], blobs[name], digests[name])
             header, value = self._decode_payload(blobs[name])
             if header != ["flow.column.v4", scope_key, name]:
                 raise ValueError("FLOW display column binding changed")
@@ -1618,6 +1646,50 @@ class VerifiedSnapshotStore:
             return value
 
         return read, blobs.keys()
+
+    def _read_packed_flow_search(self, scope_key, binding, previous_head, original, digest):
+        prefix = ("flow.search.utf8.v1/" + scope_key + "\n").encode("ascii")
+        try:
+            from compression import zstd
+        except ImportError:  # Older Python runtimes still use the original protected column.
+            zstd = None
+
+        source_id = b"CostFlow compressed search v1\0" + bytes.fromhex(digest)
+        if zstd is not None:
+            try:
+                with self._connect() as conn:
+                    row = conn.execute("SELECT payload FROM flow_display_fast_search "
+                                       "WHERE scope_key=? AND source_digest=?", (scope_key, digest)).fetchone()
+                if row is not None:
+                    packet = self._protector.unprotect(row[0])
+                    if packet.startswith(source_id):
+                        offset = len(source_id)
+                        data = zstd.decompress(packet[offset + 32:])
+                        if hashlib.sha256(data).digest() == packet[offset:offset + 32] and data.startswith(prefix):
+                            return data[len(prefix):]
+            except (sqlite3.Error, ReadCacheProtectionError, zstd.ZstdError, ValueError, OSError):
+                pass  # The original authenticated column is the recovery source.
+
+        encoded = self._protector.unprotect(original)
+        if not encoded.startswith(_SNAPSHOT_CACHE_ZLIB_PREFIX):
+            raise ValueError("FLOW query encoding changed")
+        data = zlib.decompress(encoded[len(_SNAPSHOT_CACHE_ZLIB_PREFIX):])
+        if not data.startswith(prefix):
+            raise ValueError("FLOW query column binding changed")
+        if zstd is not None and len(original) >= 262144:
+            try:
+                packet = source_id + hashlib.sha256(data).digest() + zstd.compress(data, level=8)
+                packed = self._protector.protect(packet)
+                with self._connect() as conn:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO flow_display_fast_search "
+                        "SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM flow_display_columns "
+                        "WHERE scope_key=? AND field='' AND binding=? AND payload=?)",
+                        (scope_key, digest, packed, scope_key, binding, previous_head),
+                    )
+            except (sqlite3.Error, ReadCacheProtectionError, zstd.ZstdError, ValueError, OSError):
+                pass
+        return data[len(prefix):]
 
     def _compact_flow_style(self, scope_key, binding, previous_head, digests, previous_style, style):
         """Replace just the verified style column within its original display generation."""
@@ -2473,8 +2545,11 @@ class HttpCloudRuntime:
             progress(count, len(views))
         return True
 
+    def load_grouped_flow_preview(self, scope):
+        return self.load_validated_view_snapshot(scope, last_known=True, prepare_grouped_display=True)
+
     def load_validated_view_snapshot(self, scope: CloudScope, *, last_known: bool = False,
-                                     revalidate: bool = False):
+                                     revalidate: bool = False, prepare_grouped_display: bool = False):
         """Return a UI snapshot through this runtime's private verification path.
 
         This accepts a scope, never caller-provided bytes or a wire trust flag.
@@ -2515,7 +2590,8 @@ class HttpCloudRuntime:
             preview = confirmed = None
             cycle = getattr(self._snapshot_load_local, "cycle", None)
             if last_known:
-                preview = self._load_last_known_snapshot(scope, consume_fresh=consume_fresh)
+                preview = self._load_last_known_snapshot(scope, consume_fresh=consume_fresh,
+                                                         prepare_grouped_display=prepare_grouped_display)
                 envelope = None if preview is None else preview.envelope
             else:
                 load = self.revalidate_authoritative_snapshot if revalidate else self.load_authoritative_snapshot
@@ -2632,7 +2708,8 @@ class HttpCloudRuntime:
         loaded = self._load_last_known_snapshot(scope)
         return None if loaded is None else loaded.envelope
 
-    def _load_last_known_snapshot(self, scope: CloudScope, *, consume_fresh=None) -> _LastKnownSnapshotLoad | None:
+    def _load_last_known_snapshot(self, scope: CloudScope, *, consume_fresh=None,
+                                  prepare_grouped_display=False) -> _LastKnownSnapshotLoad | None:
         if self._uses_project_facts(scope):
             with self._project_fact_lock(scope):
                 facts = self._load_last_known_snapshot(self._project_facts_scope(scope))
@@ -2694,7 +2771,18 @@ class HttpCloudRuntime:
                     if view is not None:
                         prepared = _LastKnownSnapshotLoad(fresh, preview_epoch, view)
 
-                envelope = owned_reader(scope, consume_fresh=consume_current)
+                if prepare_grouped_display and scope.view_key == "flow" and type(self._cache) is VerifiedSnapshotStore:
+                    from concurrent.futures import ThreadPoolExecutor
+
+                    # Session and scope checks precede either read. Both must
+                    # finish before a verified view leaves this method.
+                    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="flow-preview") as pool:
+                        projection = pool.submit(self._cache._read_grouped_flow_projection, scope)
+                        envelope = owned_reader(scope, consume_fresh=consume_current)
+                        if prepared is not None and isinstance(prepared.validated_view.rows, FlowRowStore):
+                            prepared.validated_view.rows._prepared_display_read = projection.result()
+                else:
+                    envelope = owned_reader(scope, consume_fresh=consume_current)
         if envelope is None:
             return None
         paging = envelope.payload.get("paging") or {}

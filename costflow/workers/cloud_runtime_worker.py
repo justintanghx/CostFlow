@@ -35,6 +35,7 @@ class CloudSnapshotWorker(QThread):
         cached_snapshot=None,
         preview_snapshot=None,
         skip_last_known_preview: bool = False,
+        grouped_flow_preview: bool = False,
         expected_project_root: str = "",
         parent=None,
     ) -> None:
@@ -54,6 +55,7 @@ class CloudSnapshotWorker(QThread):
         self._cached_only = cached_snapshot is not None
         self._preview_snapshot = preview_snapshot
         self._skip_last_known_preview = bool(skip_last_known_preview)
+        self._grouped_flow_preview = grouped_flow_preview
         self._expected_project_root = expected_project_root
         self._prepared_identity = None
         self._prepared_rows = None
@@ -143,6 +145,9 @@ class CloudSnapshotWorker(QThread):
                     is_current = getattr(self._runtime, "is_view_snapshot_current", None)
                     if preview is not None and (not callable(is_current) or is_current(preview)):
                         cached = preview
+                    elif self._grouped_flow_preview and callable(grouped_reader := getattr(
+                            self._runtime, "load_grouped_flow_preview", None)):
+                        cached = grouped_reader(self._scope)
                     elif callable(verified_reader):
                         cached = verified_reader(self._scope, last_known=True)
                     else:

@@ -12,6 +12,8 @@ from typing import Any
 
 from costflow.services.grid_filter_sort import CostCodeFilterScope
 
+_MISSING_CELL = object()
+
 FINANCIAL_CONTRACT_SCHEMA = "financial_contract.v1"
 FINANCIAL_CONTRACT_CURRENCY = "USD"
 
@@ -550,14 +552,21 @@ def _sum_authoritative_column(
         for row in rows
         if str(getattr(row, "row_id", "") or "") != "__totals__" and not _row_is_deleted(row)
     ]
-    authoritative_own = [(row, own[key]) for row in eligible if key in (own := _footer_own(row))]
+    authoritative_own = [own[key] for row in eligible if key in (own := _footer_own(row))]
     if authoritative_own:
         return sum(
-            (_decimal(value) for _row, value in authoritative_own),
+            (_decimal(value) for value in authoritative_own),
             Decimal(),
         ).quantize(Decimal("0.01"))
 
-    candidates = [row for row in eligible if _has_numeric_value(row, key)]
+    values = {}
+    candidates = []
+    for row in eligible:
+        raw = _raw_value(row, key)
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            continue
+        values[id(row)] = _decimal(raw)
+        candidates.append(row)
     if not candidates:
         return Decimal()
 
@@ -581,14 +590,15 @@ def _sum_authoritative_column(
             )
     elif key == "flow_amount":
         candidates = [row for row in candidates if not bool(getattr(row, "is_group", False))]
-        if any(not all(_flow_identity(row)) for row in candidates):
-            raise CloudFinancialDisplayError(
-                "flow amount source_key/record_key identity is missing"
-            )
-        candidates = _unique_rows(
-            candidates,
-            identity=_flow_identity,
-        )
+        unique = {}
+        for row in candidates:
+            identity = _flow_identity(row)
+            if not all(identity):
+                raise CloudFinancialDisplayError(
+                    "flow amount source_key/record_key identity is missing"
+                )
+            unique.setdefault(identity, row)
+        candidates = unique.values()
     elif key.startswith(("subject_", "bg_", "fee_")):
         group_rows = [row for row in candidates if bool(getattr(row, "is_group", False))]
         candidates = group_rows or [
@@ -607,7 +617,7 @@ def _sum_authoritative_column(
             if marker in seen_visual_groups:
                 continue
             seen_visual_groups.add(marker)
-        value = _decimal(_raw_value(row, key))
+        value = values[id(row)]
         if view_key == "flow" and key in {"flow_amount", "split_amount"}:
             # Match server cents per unique flow / eligible leaf split.
             rounding = ROUND_HALF_UP if key == "flow_amount" else ROUND_HALF_EVEN
@@ -648,16 +658,16 @@ def _unique_rows(rows: Sequence[Any], *, identity) -> list[Any]:
 
 
 def _merge_identity(row: Any, key: str) -> str:
-    shared = set(getattr(row, "shared_columns", set()) or ())
+    shared = getattr(row, "shared_columns", ()) or ()
     if key in shared:
         return str(getattr(row, "merge_group", "") or "")
     return str((getattr(row, "span_overrides", {}) or {}).get(key) or "")
 
 
-def _footer_own(row: Any) -> dict[str, Any]:
+def _footer_own(row: Any) -> Mapping[str, Any]:
     own = getattr(row, "footer_own", None)
     if isinstance(own, Mapping):
-        return dict(own)
+        return own
     raw = _raw_cells(row)
     own = raw.get("__footer_own")
     return dict(own) if isinstance(own, Mapping) else {}
@@ -689,18 +699,11 @@ def _cost_code_source_row_identity(row: Any) -> str:
 
 
 
-def _has_numeric_value(row: Any, key: str) -> bool:
-    value = _raw_value(row, key)
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return False
-    _decimal(value)
-    return True
-
-
 def _raw_value(row: Any, key: str) -> Any:
     raw = _raw_cells(row)
-    if key in raw:
-        return raw[key]
+    value = raw.get(key, _MISSING_CELL)
+    if value is not _MISSING_CELL:
+        return value
     return (getattr(row, "cells", {}) or {}).get(key)
 
 

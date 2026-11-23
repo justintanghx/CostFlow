@@ -793,3 +793,34 @@ def test_bound_contract_columns_keep_field_order_and_isolate_mutable_values():
         fact["contracts"][0]["id"] = "write"
     del overlay["unchanged"]
     assert list(freeze_bound_columns(overlay, plans)) == ["override", "contracts"]
+
+
+def test_compressed_query_verifies_actual_bytes_and_rejects_stale_writes(tmp_path):
+    import base64
+    import random
+
+    pytest.importorskip("compression.zstd")
+    _, cache, envelope = _cached_runtime(tmp_path)
+    manifest = envelope.manifest
+    scope = manifest.scope
+    current = dict(revision=manifest.revision, content_hash=manifest.content_hash)
+    text = base64.b64encode(random.Random(37).randbytes(300000))
+
+    def publish(key, value):
+        fields = [("head", []), ("style", []), ("search", value)]
+        cache.write_flow_display_columns(scope, key, fields, **current)
+        return cache.read_flow_display_columns(scope, key)[0]
+
+    older = publish("before", text)
+    assert older("search") == text
+    with cache._connect() as db:
+        original = db.execute("SELECT payload FROM flow_display_fast_search").fetchone()[0]
+        db.execute("UPDATE flow_display_fast_search SET payload=?", (original[:-1],))
+    assert older("search") == text
+    newer = publish("after", text[::-1])
+    assert newer("search") == text[::-1]
+    with cache._connect() as db:
+        head = tuple(db.execute("SELECT source_digest,payload FROM flow_display_fast_search").fetchone())
+    assert older("search") == text
+    with cache._connect() as db:
+        assert tuple(db.execute("SELECT source_digest,payload FROM flow_display_fast_search").fetchone()) == head
