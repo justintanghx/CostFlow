@@ -4467,6 +4467,22 @@ def test_internal_ai_snapshot_uses_the_same_manifest_payload_and_hash_gate(tmp_p
         tampered.load_authoritative_snapshot(scope)
 
 
+@pytest.mark.parametrize("validation", [False, True])
+def test_runtime_factory_negotiates_flow_delta_for_matching_deployment(tmp_path, monkeypatch, validation):
+    from costflow import deployment
+    from costflow.services.cloud_runtime import VerifiedSnapshotStore, build_cloud_runtime
+
+    monkeypatch.setattr(deployment, "IS_VALIDATION", validation)
+    store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
+    adapter = build_cloud_runtime(None, None, cache=store)._adapter
+    try:
+        assert adapter._flow_root_enabled is validation
+        assert adapter._flow_bucket_rows_enabled is validation
+        assert adapter._project_facts_schema == ("project_facts.v3" if validation else "project_facts.v2")
+    finally:
+        adapter.close()
+
+
 def test_runtime_factory_uses_public_endpoint_unless_dev_override_is_explicit(tmp_path):
     from costflow.services.cloud_runtime import VerifiedSnapshotStore, build_cloud_runtime
 
