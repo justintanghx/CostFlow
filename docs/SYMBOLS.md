@@ -5587,29 +5587,29 @@ _Lossless storage for repeated immutable values in a prepared FLOW metadata head
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_pack `(private)`` | 8 | Share exact typed values and ordered object shapes within this head. |
-| function | `_unpack `(private)`` | 38 | Rebuild ordinary read-only JSON mappings and lists in dependency order. |
-| class | `_DeferredDiagnostics `(private)`` | 55 | Preserve the ordered diagnostics mapping without decoding it when painting FLOW. |
-| method | `_DeferredDiagnostics.__init__ `(private)`` | 57 |  |
-| method | `_DeferredDiagnostics._contents `(private)`` | 61 |  |
-| method | `_DeferredDiagnostics.__iter__ `(private)`` | 73 |  |
-| method | `_DeferredDiagnostics.__getitem__ `(private)`` | 76 |  |
-| method | `_DeferredDiagnostics.get` | 79 |  |
-| method | `_DeferredDiagnostics.items` | 82 |  |
-| method | `_DeferredDiagnostics.values` | 85 |  |
-| method | `_DeferredDiagnostics.copy` | 88 |  |
-| method | `_DeferredDiagnostics.__eq__ `(private)`` | 91 |  |
-| method | `_DeferredDiagnostics.__ne__ `(private)`` | 96 |  |
-| method | `_DeferredDiagnostics.__or__ `(private)`` | 100 |  |
-| method | `_DeferredDiagnostics.__ror__ `(private)`` | 103 |  |
-| method | `_DeferredDiagnostics.__repr__ `(private)`` | 106 |  |
-| function | `_diagnostics `(private)`` | 110 |  |
-| function | `_with_diagnostics `(private)`` | 114 |  |
-| function | `read_head` | 122 | Use a lossless derivative only for this exact transaction's source ciphertext. |
-| class | `DeferredHeadValues` | 181 | Read one indexed identity column from the same protected display generation. |
-| method | `DeferredHeadValues.__init__ `(private)`` | 184 |  |
-| method | `DeferredHeadValues.at` | 189 |  |
-| function | `read_display_head` | 198 | Keep the record and source identifiers independently readable after a cold open. |
+| function | `_pack `(private)`` | 9 | Share exact typed values and ordered object shapes within this head. |
+| function | `_unpack `(private)`` | 39 | Rebuild ordinary read-only JSON mappings and lists in dependency order. |
+| class | `_DeferredFlowMap `(private)`` | 56 | Keep exact ordered keys while a verified, unopened metadata section stays packed. |
+| method | `_DeferredFlowMap.__init__ `(private)`` | 58 |  |
+| method | `_DeferredFlowMap._contents `(private)`` | 67 |  |
+| method | `_DeferredFlowMap.__iter__ `(private)`` | 80 |  |
+| method | `_DeferredFlowMap.__getitem__ `(private)`` | 83 |  |
+| method | `_DeferredFlowMap.get` | 86 |  |
+| method | `_DeferredFlowMap.items` | 89 |  |
+| method | `_DeferredFlowMap.values` | 92 |  |
+| method | `_DeferredFlowMap.copy` | 95 |  |
+| method | `_DeferredFlowMap.__eq__ `(private)`` | 98 |  |
+| method | `_DeferredFlowMap.__ne__ `(private)`` | 105 |  |
+| method | `_DeferredFlowMap.__or__ `(private)`` | 109 |  |
+| method | `_DeferredFlowMap.__ror__ `(private)`` | 112 |  |
+| method | `_DeferredFlowMap.__repr__ `(private)`` | 115 |  |
+| function | `_diagnostics `(private)`` | 119 |  |
+| function | `_with_diagnostics `(private)`` | 123 |  |
+| function | `read_head` | 131 | Use a lossless derivative only for this exact transaction's source ciphertext. |
+| class | `DeferredHeadValues` | 219 | Read one indexed identity column from the same protected display generation. |
+| method | `DeferredHeadValues.__init__ `(private)`` | 222 |  |
+| method | `DeferredHeadValues.at` | 228 |  |
+| function | `read_display_head` | 240 | Keep the record and source identifiers independently readable after a cold open. |
 
 ### `costflow/services/flow_ready_grid.py`
 

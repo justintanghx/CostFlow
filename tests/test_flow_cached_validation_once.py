@@ -908,6 +908,59 @@ def test_compressed_query_verifies_actual_bytes_and_rejects_stale_writes(tmp_pat
         assert tuple(db.execute("SELECT source_digest,payload FROM flow_display_fast_search").fetchone()) == head
 
 
+def test_flow_metadata_catalog_opens_on_access_and_recovers_from_damaged_part(tmp_path):
+    import hashlib
+    import json
+
+    pytest.importorskip("compression.zstd")
+    from costflow.services.flow_prepared_metadata import read_head
+
+    _, cache, _ = _cached_runtime(tmp_path)
+    catalog = {"field": {"options": [{"label": "A", "value": 2**75}, {"label": "B", "value": None}]}}
+    source = {"metadata": {"padding": "x" * 270000, "candidate_sources": catalog}}
+    blob = json.dumps(source).encode()
+    digest = hashlib.sha256(blob).hexdigest()
+    reads = []
+
+    def decode(value):
+        reads.append(1)
+        return json.loads(value)
+
+    with cache._connect() as db:
+        def read():
+            return read_head(db, "scope", blob, digest, decode, cache._protector)["metadata"]["candidate_sources"]
+
+        assert read() == catalog
+        saved = read()
+        assert tuple(saved) == ("field",) and saved._load is not None and len(reads) == 1
+        assert saved["field"]["options"][0]["value"] == 2**75
+        assert len(reads) == 1 and saved._load is None
+        with pytest.raises(TypeError):
+            saved["field"]["options"].append(None)
+        (ciphertext,) = db.execute("SELECT payload FROM flow_prepared_metadata WHERE scope_key='scope'").fetchone()
+        packet = cache._protector.unprotect(ciphertext)
+        changed = cache._protector.protect(packet[:-1] + bytes([packet[-1] ^ 1]))
+        db.execute("UPDATE flow_prepared_metadata SET payload=? WHERE scope_key='scope'", (changed,))
+        recovered = read()
+        assert len(reads) == 1 and recovered.copy() == catalog and len(reads) == 2
+
+        # A readable catalog with a different key directory must also recover.
+        from compression import zstd
+
+        from costflow.services.flow_prepared_metadata import _pack
+
+        prefix = b"CostFlow FLOW metadata v3\0scope\0" + bytes.fromhex(digest)
+        start = len(prefix) + 4
+        size = int.from_bytes(packet[len(prefix):start], "big")
+        primary = json.loads(zstd.decompress(packet[start:start + size]))
+        wrong = zstd.compress(json.dumps(_pack({"other": {}})).encode())
+        primary[3][1] = hashlib.sha256(wrong).hexdigest()
+        encoded = zstd.compress(json.dumps(primary).encode())
+        changed = cache._protector.protect(prefix + len(encoded).to_bytes(4, "big") + encoded + wrong)
+        db.execute("UPDATE flow_prepared_metadata SET payload=? WHERE scope_key='scope'", (changed,))
+        assert read().copy() == catalog and len(reads) == 3
+
+
 def test_flow_metadata_reads_budget_diagnostics_from_its_original_generation(tmp_path):
     import hashlib
     import json

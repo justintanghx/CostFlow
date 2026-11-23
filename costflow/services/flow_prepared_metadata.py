@@ -1,6 +1,7 @@
 """Lossless storage for repeated immutable values in a prepared FLOW metadata head."""
 import json
 import struct
+from threading import Lock
 
 from .flow_row_store import FlowValueDict, FlowValueList
 
@@ -52,22 +53,28 @@ def _unpack(data):
     return values[root]
 
 
-class _DeferredDiagnostics(FlowValueDict):
-    """Preserve the ordered diagnostics mapping without decoding it when painting FLOW."""
+class _DeferredFlowMap(FlowValueDict):
+    """Keep exact ordered keys while a verified, unopened metadata section stays packed."""
     def __init__(self, keys, load):
+        if type(keys) is not list or not all(type(key) is str for key in keys):
+            raise ValueError("invalid FLOW metadata directory")
         super().__init__(dict.fromkeys(keys))
+        if len(self) != len(keys):
+            raise ValueError("duplicate FLOW metadata key")
         self._load = load
+        self._lock = Lock()
 
     def _contents(self):
-        from .flow_row_store import freeze_flow_value
+        if self._load is not None:
+            from .flow_row_store import freeze_flow_value
 
-        load = self._load
-        if load is not None:
-            values = load()
-            if not isinstance(values, dict) or tuple(values) != tuple(self):
-                raise ValueError("FLOW diagnostics directory differs from its protected source")
-            dict.update(self, freeze_flow_value(values))
-            self._load = None
+            with self._lock:
+                if self._load is not None:
+                    values = self._load()
+                    if not isinstance(values, dict) or tuple(values) != tuple(self):
+                        raise ValueError("FLOW metadata keys differ from their protected source")
+                    dict.update(self, freeze_flow_value(values))
+                    self._load = None
         return self
 
     def __iter__(self):
@@ -89,7 +96,9 @@ class _DeferredDiagnostics(FlowValueDict):
         return dict.copy(self._contents())
 
     def __eq__(self, other):
-        if isinstance(other, _DeferredDiagnostics):
+        if other is self:
+            return True
+        if isinstance(other, _DeferredFlowMap):
             other._contents()
         return dict.__eq__(self._contents(), other)
 
@@ -128,11 +137,12 @@ def read_head(conn, scope_key, protected, digest, decode, protector):
     except ImportError:
         return decode(protected)
 
+    import hashlib
     import sqlite3
 
     from .business_api_read_cache import ReadCacheProtectionError
 
-    prefix = b"CostFlow FLOW metadata v2\0" + scope_key.encode("utf8") + b"\0" + bytes.fromhex(digest)
+    prefix = b"CostFlow FLOW metadata v3\0" + scope_key.encode("utf8") + b"\0" + bytes.fromhex(digest)
     errors = (sqlite3.Error, ValueError, TypeError, IndexError, KeyError, OSError,
               ReadCacheProtectionError, zstd.ZstdError)
     try:
@@ -141,12 +151,31 @@ def read_head(conn, scope_key, protected, digest, decode, protector):
         if row is not None:
             packet = protector.unprotect(row[0])
             if packet.startswith(prefix):
-                head, graph, keys = json.loads(zstd.decompress(packet[len(prefix):]))
+                size = int.from_bytes(packet[len(prefix):len(prefix) + 4], "big")
+                start = len(prefix) + 4
+                if size < 1 or start + size > len(packet):
+                    raise ValueError("invalid FLOW metadata section length")
+                head, graph, keys, catalog = json.loads(zstd.decompress(packet[start:start + size]))
                 metadata = _unpack(graph)
+                if catalog is not None:
+                    catalog_keys, checksum = catalog
+                    packed = packet[start + size:]
+
+                    def load_catalog():
+                        try:
+                            if hashlib.sha256(packed).hexdigest() == checksum:
+                                values = _unpack(json.loads(zstd.decompress(packed)))
+                                if isinstance(values, dict) and list(values) == catalog_keys:
+                                    return values
+                        except errors:
+                            pass
+                        return decode(protected)["metadata"]["candidate_sources"]
+
+                    metadata = FlowValueDict({**metadata, "candidate_sources": _DeferredFlowMap(catalog_keys, load_catalog)})
                 if keys is not None:
                     # The original ciphertext stays pinned to this generation even
                     # when an increment replaces the on-disk snapshot.
-                    deferred = _DeferredDiagnostics(keys, lambda: _diagnostics(decode(protected)["metadata"]))
+                    deferred = _DeferredFlowMap(keys, lambda: _diagnostics(decode(protected)["metadata"]))
                     metadata = _with_diagnostics(metadata, deferred)
                 head["metadata"] = metadata
                 return head
@@ -166,9 +195,18 @@ def read_head(conn, scope_key, protected, digest, decode, protector):
         if isinstance(diagnostics, dict) and diagnostics:
             keys = list(diagnostics)
             metadata = _with_diagnostics(metadata, FlowValueDict())
-        data = [{k: v for k, v in head.items() if k != "metadata"}, _pack(metadata), keys]
+        sources = metadata.get("candidate_sources")
+        catalog = None
+        packed = b""
+        if isinstance(sources, dict) and sources:
+            raw = json.dumps(_pack(sources), ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf8")
+            packed = zstd.compress(raw, level=8)
+            catalog = [list(sources), hashlib.sha256(packed).hexdigest()]
+            metadata = {**metadata, "candidate_sources": {}}
+        data = [{k: v for k, v in head.items() if k != "metadata"}, _pack(metadata), keys, catalog]
         raw = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf8")
-        packet = protector.protect(prefix + zstd.compress(raw, level=8))
+        primary = zstd.compress(raw, level=8)
+        packet = protector.protect(prefix + len(primary).to_bytes(4, "big") + primary + packed)
         # Source and derivative are read/written through the same SQLite snapshot.
         # An intervening writer makes an upgrade fail without invalidating business data.
         conn.execute("INSERT OR REPLACE INTO flow_prepared_metadata(scope_key,source_digest,payload) VALUES(?,?,?)",
@@ -185,13 +223,17 @@ class DeferredHeadValues:
         self.size = size
         self.load = load
         self.values = None
+        self._lock = Lock()
 
     def at(self, position):
         if self.values is None:
-            column = self.load()
-            if type(column) is not list or len(column) != self.size:
-                raise ValueError("invalid FLOW identity column length")
-            self.values = column
+            with self._lock:
+                if self.values is None:
+                    column = self.load()
+                    if type(column) is not list or len(column) != self.size:
+                        raise ValueError("invalid FLOW identity column length")
+                    self.values = column
+                    self.load = None
         return self.values[position]
 
 
