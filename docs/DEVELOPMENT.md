@@ -1233,6 +1233,11 @@ The worker observes active cancellation on a separate control connection every
 output at the next safe checkpoint, and cannot publish a stale output revision
 after cancellation. The same small `job_control.checkpoint_job` boundary is used
 by sequential and bounded-parallel projection implementations.
+After an ordinary native import, an administrator with a current session and import permission
+can request split compensation through `POST /jobs` for a subset of the original records.
+The request binds the completed split job, its output revision, and the exact source records.
+A retry uses the same idempotency key. Scheduled SFH work resumes through its original
+authorized run. Import timeouts are resolved through the original import receipt.
 Migration 034 adds a partial composite index over immutable leaf projection rows
 for the real project-scoped flow, metrics, payment and cost-summary read path.
 The query-plan collector chooses one deterministic, populated project scope (the

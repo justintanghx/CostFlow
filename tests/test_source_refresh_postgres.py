@@ -2537,15 +2537,14 @@ def test_partial_inventory_reads_only_submitted_identities(postgres_dsn):
                     partial = await compare_source_inventory(observed, body, org_id="local")
                     assert partial.upload_record_keys == ["new-record", "partial-2"]
                     assert partial.unchanged_count == 1 and partial.removed_record_keys == []
-                    # Bounded original-form mismatch and parent-identity reads both
-                    # return zero: these rows have no evidence cache or Request No.
-                    assert observed.row_counts == [2, 2, 0, 0]
+                    # The parent-identity lookup returns zero for rows without Request No.
+                    assert observed.row_counts == [2, 2, 0]
                     observed.row_counts.clear()
                     full = await compare_source_inventory(observed,
                         body.model_copy(update={"import_mode": "snapshot"}), org_id="local")
                     assert full.upload_record_keys == partial.upload_record_keys
                     assert full.unchanged_count == 1 and len(full.removed_record_keys) == 998
-                    assert observed.row_counts == [1000, 1000, 0, 0]
+                    assert observed.row_counts == [1000, 1000, 0]
                     await conn.commit()
                     await cur.execute("update source_transactions set amount='11' where record_key='partial-1'")
                     stale = await compare_source_inventory(cur, body, org_id="local")

@@ -309,6 +309,17 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(
                     receipt_owners = {job["job_id"]: {key: result[key] for key in
                                       ("audit_id", "operation_id", "diagnostics_id")}
                                       for result in imported for job in result["queued_jobs"]}
+                    from business_api.models import SplitCompensationRequest
+                    from business_api.repository import MutationRejected
+                    from business_api.split_compensation import prepare_split_compensation
+
+                    split_job = next(job for job in jobs
+                                     if receipt_jobs[job["job_id"]]["job_type"] == "rebuild_split_rows")
+                    request = SplitCompensationRequest(compensates_job_id=split_job["job_id"],
+                        expected_output_revision=split_job["output_revision"],
+                        source_records=split_job["request_scope"]["source_records"][:1])
+                    with pytest.raises(MutationRejected, match="original authorized run"):
+                        await prepare_split_compensation(cur, request, user=USER)
                     output_tables = {"rebuild_split_rows": "business_flow_projection_outputs",
                                      "rebuild_vendor_resolution": "business_vendor_resolution_outputs",
                                      "recalculate_contract_rollups": "business_contract_rollup_outputs",

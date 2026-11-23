@@ -285,13 +285,8 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                     profile.disable()
             record_property("delta_source_commit_ms", (perf_counter() - started) * 1000)
             assert changed.revision == first.revision + 1 and changed.rows_imported == 25208
-            # Original-form evidence adds one bounded cache read. The two
-            # ordinary body reads still reuse only the 200 changed identities.
-            evidence_reads = [(sql, params) for sql, params in body_reads
-                              if "raw_json ? '_original_form'" in sql]
-            assert len(evidence_reads) == 1
-            assert evidence_reads[0][1][:2] == ("local", "speed_lark")
-            assert len(body_reads) == 3
+            # The two source body reads must cover only the uploaded identities.
+            assert len(body_reads) == 2
             assert len(directory_identity_reads) == int(flow_delta)
             assert all("record_key=any(" in sql for sql, _ in body_reads)
             assert all(set(params[-1]) == set(checked.upload_record_keys) for _, params in body_reads)

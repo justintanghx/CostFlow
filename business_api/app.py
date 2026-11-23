@@ -3241,6 +3241,21 @@ def create_app(
         request: Request,
         user: UserContext = Depends(_require_user),
     ) -> ComputeJobResponse:
+        if body.split_compensation is not None:
+            from .postgres_repository import PostgresBusinessRepository
+
+            if (user.org_id != ORG_ID or user.role not in {"admin", "super_admin"}
+                    or not user.user_id or user.user_id == "local" or user.force_password_change):
+                raise HTTPException(403, detail={"code": "split_compensation_denied",
+                    "message": "authenticated organization administrator required"})
+            session_id = request.headers.get("X-CostFlow-Actor-Session-Id", "").strip()
+            if not session_id:
+                raise HTTPException(401, detail={"code": "actor_session_id_required",
+                    "message": "split compensation requires an active actor session"})
+            await require_secure_import_session(user, session_id)
+            if not isinstance(app.state.repository, PostgresBusinessRepository):
+                raise HTTPException(503, detail={"code": "split_compensation_storage_required",
+                    "message": "split compensation requires PostgreSQL evidence"})
         requested_account_id = str(body.scope.get("account_id") or "").strip()
         if requested_account_id and requested_account_id != user.user_id:
             raise HTTPException(

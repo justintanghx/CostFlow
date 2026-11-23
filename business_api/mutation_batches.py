@@ -41,6 +41,7 @@ def net_effects(actions):
     """Compare the user action's initial/final inputs, including input modes."""
     rows = {}
     for action in actions:
+        structural = any(effect["target"].get("split_structure") for effect in action["effects"])
         for effect in action["effects"]:
             target = effect["target"]
             key = json.dumps([target["table"], target["keys"]], sort_keys=True)
@@ -48,7 +49,9 @@ def net_effects(actions):
                                         "absent": effect["before"] is None, "command": action["commands"][0],
                                         "before_versions": effect.get("before_versions", []), "target": target})
             if target.get("split_structure") or target.get("split_assignment_guard"):
-                row.setdefault("structure_command", action["commands"][0])
+                # A structural read includes the split and its assignment guard.
+                # Prefer it even when a field edit touched the guard first.
+                row.setdefault("structure_command" if structural else "assignment_command", action["commands"][0])
             for field in target["fields"]:
                 row["before"].setdefault(field, (effect["before"] or {}).get(field))
                 row["after"][field] = (effect["after"] or {}).get(field)
@@ -128,8 +131,9 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
                 structural_reads = {}
                 for row in touched:
                     command = MutationDryRunRequest.model_validate(row["command"])
-                    if row.get("structure_command"):
-                        structural_command = MutationDryRunRequest.model_validate(row["structure_command"])
+                    guard_command = row.get("structure_command") or row.get("assignment_command")
+                    if guard_command:
+                        structural_command = MutationDryRunRequest.model_validate(guard_command)
                         key = (structural_command.entity_id, structural_command.operation)
                         if key not in structural_reads:
                             structural_reads[key] = await read_effects(cur, structural_command, user)
