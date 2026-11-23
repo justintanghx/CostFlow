@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import math
 import sqlite3
 import threading
@@ -543,7 +544,10 @@ class VerifiedSnapshotStore:
                     "verified_project_layout",
                     "verified_flow_blocks",
                     "verified_flow_block_checks",
+                    "verified_flow_page_heads",
                     "flow_display_search",
+                    "flow_display_layout",
+                    "flow_display_columns",
                     "flow_prepared_blocks",
                     "flow_validated_views",
                     "verified_flow_order",
@@ -646,9 +650,29 @@ class VerifiedSnapshotStore:
                 ),
             )
             try:
-                payload = self._decode_stored_payload(conn, bytes(row["payload"]), scope_key)
+                protected = bytes(row["payload"])
+                payload = None
+                if (consume_fresh is not None and scope.view_key == "flow"
+                        and manifest.content_hash_schema == "snapshot_canonical.v1"
+                        and type(self) is VerifiedSnapshotStore
+                        and not {"_decode_stored_payload", "_decode_payload", "_connect"}.intersection(vars(self))
+                        and conn.execute("SELECT 1 FROM flow_display_layout WHERE scope_key=?", (scope_key,)).fetchone()):
+                    from .flow_block_cache import read_ready_facts
+
+                    try:
+                        payload = read_ready_facts(conn, scope_key, self._decode_payload(protected), self._decode_payload,
+                                                   lambda data: self._decode_payload(data, parsed_floats=True),
+                                                   hashlib.sha256(protected).hexdigest())
+                    except (ValueError, TypeError, KeyError, OSError, ReadCacheProtectionError, zlib.error):
+                        payload = None
+                if payload is None:
+                    payload = self._decode_stored_payload(conn, protected, scope_key)
                 envelope = SnapshotEnvelope(manifest=manifest, payload=payload)
-                self._verify_restored_flow(conn, envelope)
+                # A digest of the head bytes actually decoded in this transaction
+                # binds every non-row field. The block reader separately proves
+                # the contents and order of the facts to their canonical root.
+                head_digest = hashlib.sha256(protected).hexdigest()
+                self._verify_restored_flow(conn, envelope, head_digest=head_digest)
             except Exception:
                 conn.execute(
                     "DELETE FROM verified_snapshots WHERE cache_key=?",
@@ -658,10 +682,10 @@ class VerifiedSnapshotStore:
         # A UI/authority failure is not cache corruption. Keep the consumer out
         # of the eviction handler and release SQLite before walking UI rows.
         if consume_fresh is not None:
-            consume_fresh(envelope)
+            consume_fresh(envelope, head_digest)
         return envelope
 
-    def _verify_restored_flow(self, conn, envelope):
+    def _verify_restored_flow(self, conn, envelope, *, head_digest=None):
         """Bind the legacy canonical verification to facts recomputed on this read."""
         from .flow_row_store import FlowRowStore
 
@@ -680,13 +704,17 @@ class VerifiedSnapshotStore:
         # Include every other payload field (even preferences), and the complete
         # manifest including account, project grants, footer, revision and cursor.
         scope_key = _scope_key(manifest.scope)
-        digest = b"CostFlow verified FLOW canonical v1:" + canonical_content_hash({
-            "domain": "costflow.local.verified-flow-canonical.v1",
-            "manifest": asdict(manifest),
-            "metadata": {k: v for k, v in payload.items() if k != "rows"},
-            "actual_bucket_root": rows.bucket_index.root,
-            "actual_order_hash": rows.order_hash,
-        }).encode("ascii")
+        def proof_digest(*, actual_head=None):
+            return b"CostFlow verified FLOW canonical v1:" + canonical_content_hash({
+                "domain": ("costflow.local.checked-flow-head.v1" if actual_head is not None
+                           else "costflow.local.verified-flow-canonical.v1"),
+                "manifest": asdict(manifest),
+                "metadata": actual_head if actual_head is not None else {k: v for k, v in payload.items() if k != "rows"},
+                "actual_bucket_root": rows.bucket_index.root,
+                "actual_order_hash": rows.order_hash,
+            }).encode("ascii")
+
+        digest = proof_digest(actual_head=head_digest)
         try:
             record = conn.execute(
                 "SELECT protected_digest FROM verified_flow_content_checks WHERE scope_key=?",
@@ -697,7 +725,8 @@ class VerifiedSnapshotStore:
             previous = None
         if previous == digest:
             return
-        _verify_snapshot(envelope, expected=manifest)
+        if head_digest is None or previous is None or previous != proof_digest():
+            _verify_snapshot(envelope, expected=manifest)
         # A failed optional cache fill must never evict the verified snapshot.
         try:
             protected = self._protector.protect(digest)
@@ -1473,7 +1502,7 @@ class VerifiedSnapshotStore:
             conn.commit()
         return envelope
 
-    def _validated_flow_view(self, envelope, grants, validate):
+    def _validated_flow_view(self, envelope, grants, validate, *, head_digest=None):
         """Restore the result of validation for an identical, freshly authenticated block set."""
         from dataclasses import fields
 
@@ -1490,17 +1519,20 @@ class VerifiedSnapshotStore:
         # Changes to the validator semantics require a new cache schema. The
         # current permission grant and every non-row field (including the
         # normally independent preferences and financial footer) participate.
-        binding = canonical_content_hash({
-            "schema": "costflow.local.checked-flow-view.v1",
-            "contract": presentation_contract_payload("flow", manifest.presentation_contract_version),
-            "derivation": DISPLAY_DERIVATION_VERSION,
-            "fields": FLOW_CANONICAL_CONTENT_FIELDS,
-            "manifest": asdict(manifest),
-            "grants": grants,
-            "metadata": {key: value for key, value in payload.items() if key != "rows"},
-            "actual_root": rows.bucket_index.root,
-            "actual_order": rows.order_hash,
-        })
+        def validation_binding(actual_head):
+            return canonical_content_hash({
+                "schema": ("costflow.local.checked-flow-view.v1" if actual_head is None
+                           else "costflow.local.checked-flow-view-head.v1"),
+                "contract": presentation_contract_payload("flow", manifest.presentation_contract_version),
+                "derivation": DISPLAY_DERIVATION_VERSION,
+                "fields": FLOW_CANONICAL_CONTENT_FIELDS,
+                "manifest": asdict(manifest), "grants": grants,
+                "metadata": actual_head if actual_head is not None else {k: v for k, v in payload.items() if k != "rows"},
+                "actual_root": rows.bucket_index.root, "actual_order": rows.order_hash,
+            })
+
+        binding = validation_binding(head_digest)
+        restored = None
         containers = {"scope", "rows", "payload", "presentation", "preferences", "source_manifest"}
         scalar_fields = {field.name for field in fields(ValidatedViewSnapshot)} - containers
         try:
@@ -1509,15 +1541,18 @@ class VerifiedSnapshotStore:
                                       (scope_key,)).fetchone()
             if record:
                 saved_binding, scalars = json.loads(self._protector.unprotect(record[0]))
-                if saved_binding == binding and isinstance(scalars, dict) and scalars.keys() == scalar_fields:
+                if (isinstance(scalars, dict) and scalars.keys() == scalar_fields
+                        and (saved_binding == binding or head_digest is not None and saved_binding == validation_binding(None))):
                     scalars["missing_requirements"] = tuple(scalars["missing_requirements"])
-                    return ValidatedViewSnapshot(
+                    restored = ValidatedViewSnapshot(
                         scope=scope, rows=rows, payload=dict(payload), presentation=dict(payload["presentation"]),
                         preferences=dict(payload["preferences"]["preferences"]), source_manifest=None, **scalars,
                     )
+                    if saved_binding == binding:
+                        return restored
         except (sqlite3.Error, ValueError, TypeError, OSError, ReadCacheProtectionError):
             pass
-        view = validate()
+        view = restored if restored is not None else validate()
         if view.rows is rows:
             scalars = {key: getattr(view, key) for key in scalar_fields}
             try:
@@ -1527,6 +1562,128 @@ class VerifiedSnapshotStore:
             except (sqlite3.Error, OSError, ReadCacheProtectionError):
                 pass
         return view
+
+    def read_flow_display_columns(self, scope, binding):
+        """Pin the authenticated column generation. Decode individual columns on demand."""
+        scope_key = _scope_key(scope)
+        try:
+            with self._connect() as conn:
+                conn.execute("BEGIN")
+                record = conn.execute("SELECT payload FROM flow_display_columns WHERE scope_key=? AND field='' "
+                                      "AND binding=?", (scope_key, binding)).fetchone()
+                if record is None:
+                    return None
+                identity, digests = self._decode_payload(bytes(record[0]))
+                if identity != ["flow.columns.v4", scope_key, binding] or not isinstance(digests, dict):
+                    return None
+                blobs = {}
+                for name, data in conn.execute("SELECT field,payload FROM flow_display_columns "
+                                               "WHERE scope_key=? AND field<>''", (scope_key,)):
+                    if hashlib.sha256(data).hexdigest() != digests.get(name):
+                        return None
+                    blobs[name] = data
+                if blobs.keys() != digests.keys() or not {"head", "style"} <= blobs.keys():
+                    return None
+        except (sqlite3.Error, ValueError, TypeError, KeyError, OSError, ReadCacheProtectionError, zlib.error) as exc:
+            logging.getLogger(__name__).warning("FLOW display columns rejected (%s)", type(exc).__name__)
+            return None
+
+        def read(name):
+            if name == "search":
+                encoded = self._protector.unprotect(blobs[name])
+                prefix = ("flow.search.utf8.v1/" + scope_key + "\n").encode("ascii")
+                decoded = zlib.decompress(encoded[len(_SNAPSHOT_CACHE_ZLIB_PREFIX):])
+                if not encoded.startswith(_SNAPSHOT_CACHE_ZLIB_PREFIX) or not decoded.startswith(prefix):
+                    raise ValueError("FLOW query column binding changed")
+                return decoded[len(prefix):]
+            header, value = self._decode_payload(blobs[name])
+            if header != ["flow.column.v4", scope_key, name]:
+                raise ValueError("FLOW display column binding changed")
+            return value
+
+        return read, blobs.keys()
+
+    def write_flow_display_columns(self, scope, binding, columns, *, revision, content_hash):
+        scope_key = _scope_key(scope)
+        try:
+            # Generate and protect each column outside the database writer lock.
+            # The authenticated head binds every actual ciphertext to the verified
+            # display. Identical columns may retain their previous encrypted bytes.
+            with self._connect() as conn:
+                previous = {name: value for name, value in conn.execute(
+                    "SELECT field,binding FROM flow_display_columns WHERE scope_key=? AND field<>''", (scope_key,))}
+            changed, hashes, verified_blobs = {}, {}, {}
+            for name, column in columns:
+                if name == "search":
+                    raw = ("flow.search.utf8.v1/" + scope_key + "\n").encode("ascii") + column
+                else:
+                    raw = json.dumps([["flow.column.v4", scope_key, name], column], ensure_ascii=False,
+                                     allow_nan=False, separators=(",", ":")).encode()
+                digest = hashlib.sha256(raw).hexdigest()
+                hashes[name] = digest
+                if previous.get(name) == digest:
+                    with self._connect() as conn:
+                        saved = conn.execute("SELECT payload FROM flow_display_columns WHERE scope_key=? AND field=?",
+                                             (scope_key, name)).fetchone()
+                    if saved is not None:
+                        try:
+                            encoded = self._protector.unprotect(saved[0])
+                            if (encoded.startswith(_SNAPSHOT_CACHE_ZLIB_PREFIX)
+                                    and zlib.decompress(encoded[len(_SNAPSHOT_CACHE_ZLIB_PREFIX):]) == raw):
+                                verified_blobs[name] = hashlib.sha256(saved[0]).hexdigest()
+                                continue
+                        except (ValueError, OSError, ReadCacheProtectionError, zlib.error):
+                            pass
+                changed[name] = self._protector.protect(_SNAPSHOT_CACHE_ZLIB_PREFIX + zlib.compress(raw, 1))
+                verified_blobs[name] = hashlib.sha256(changed[name]).hexdigest()
+            with self._lock, self._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                head = conn.execute("SELECT revision,content_hash FROM verified_snapshots WHERE scope_key=?",
+                                    (scope_key,)).fetchone()
+                if head is None or tuple(head) != (str(revision), content_hash):
+                    return
+                current = {name: value for name, value in conn.execute(
+                    "SELECT field,binding FROM flow_display_columns WHERE scope_key=? AND field<>''", (scope_key,))}
+                if previous != current:
+                    return
+                for name, data in changed.items():
+                    conn.execute("INSERT OR REPLACE INTO flow_display_columns VALUES (?,?,?,?)",
+                                 (scope_key, name, hashes[name], data))
+                for name in previous.keys() - hashes.keys():
+                    conn.execute("DELETE FROM flow_display_columns WHERE scope_key=? AND field=?", (scope_key, name))
+                digests = {name: hashlib.sha256(data).hexdigest() for name, data in conn.execute(
+                    "SELECT field,payload FROM flow_display_columns WHERE scope_key=? AND field<>''", (scope_key,))}
+                if digests != verified_blobs:
+                    raise ValueError("FLOW display columns changed during preparation")
+                raw = json.dumps([["flow.columns.v4", scope_key, binding], digests], separators=(",", ":")).encode()
+                conn.execute("INSERT OR REPLACE INTO flow_display_columns VALUES (?,?,?,?)",
+                             (scope_key, "", binding, self._protector.protect(raw)))
+        except (sqlite3.Error, OSError, ValueError, TypeError, ReadCacheProtectionError) as exc:
+            logging.getLogger(__name__).warning("FLOW display cache write failed (%s)", type(exc).__name__)
+
+    def read_flow_layout(self, scope, binding):
+        """Read the grouped row order and totals independently of the business rows."""
+        try:
+            with self._connect() as conn:
+                record = conn.execute("SELECT payload FROM flow_display_layout WHERE scope_key=? AND binding=?",
+                                      (_scope_key(scope), binding)).fetchone()
+            if record is not None:
+                identity, groups = self._decode_payload(bytes(record[0]))
+                if identity == [1, _scope_key(scope), binding]:
+                    return groups
+        except (sqlite3.Error, OSError, ValueError, TypeError, ReadCacheProtectionError, zlib.error) as exc:
+            logging.getLogger(__name__).warning("FLOW layout cache read failed (%s)", type(exc).__name__)
+        return None
+
+    def write_flow_layout(self, scope, binding, groups):
+        scope_key = _scope_key(scope)
+        try:
+            raw = json.dumps([[1, scope_key, binding], groups], ensure_ascii=False, separators=(",", ":")).encode()
+            protected = self._protector.protect(_SNAPSHOT_CACHE_ZLIB_PREFIX + zlib.compress(raw, level=1))
+            with self._connect() as conn:
+                conn.execute("INSERT OR REPLACE INTO flow_display_layout VALUES (?,?,?)", (scope_key, binding, protected))
+        except (sqlite3.Error, OSError, ReadCacheProtectionError) as exc:
+            logging.getLogger(__name__).warning("FLOW layout cache write failed (%s)", type(exc).__name__)
 
     def read_flow_search(self, scope, binding):
         """Read only the protected index for this scope and presentation version."""
@@ -1614,7 +1771,8 @@ class VerifiedSnapshotStore:
                         lambda block: self._decode_payload(block, parsed_floats=True), parsed_floats=True,
                         encode_proof=protect_proof if trusted_reader else None,
                         encode_prepared=protect_prepared if trusted_reader else None,
-                        parallel_decode=trusted_reader and type(self._protector) is DpapiPayloadProtector)
+                        parallel_decode=trusted_reader and type(self._protector) is DpapiPayloadProtector,
+                        head_digest=hashlib.sha256(protected).hexdigest() if trusted_reader else None)
         return payload
 
     def clear_scope(self, scope: CloudScope) -> None:
@@ -2285,7 +2443,7 @@ class HttpCloudRuntime:
             validate_view_snapshot,
         )
 
-        def consume_fresh(envelope):
+        def consume_fresh(envelope, head_digest=None):
             payload = envelope.payload
             if (scope.view_key != "flow" or envelope.source_manifest is not None
                     or envelope.manifest.content_hash_schema != "snapshot_canonical.v1"
@@ -2308,7 +2466,7 @@ class HttpCloudRuntime:
                 )
                 return _validate_view_snapshot_structure(envelope, expected_scope=scope)
 
-            return self._cache._validated_flow_view(envelope, grants, validate)
+            return self._cache._validated_flow_view(envelope, grants, validate, head_digest=head_digest)
 
         with self._project_fact_lock(scope) if self._uses_project_facts(scope) else nullcontext():
             preview = confirmed = None
@@ -2487,9 +2645,9 @@ class HttpCloudRuntime:
                 # Decoder overrides can retain aliases even with standard readers.
                 envelope = self._cache.load_current(scope)
             else:
-                def consume_current(fresh):
+                def consume_current(fresh, head_digest=None):
                     nonlocal prepared
-                    view = consume_fresh(fresh)
+                    view = consume_fresh(fresh, head_digest)
                     if view is not None:
                         prepared = _LastKnownSnapshotLoad(fresh, preview_epoch, view)
 

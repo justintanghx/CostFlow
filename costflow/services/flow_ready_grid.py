@@ -1,0 +1,327 @@
+"""Direct display columns and private edit materialization for a verified complete FLOW."""
+from __future__ import annotations
+
+import copy
+from collections.abc import MutableMapping, Set
+
+from costflow.services.bounded_json import CanonicalJsonFloat
+from costflow.services.flow_column_values import FlowCellOverlay
+from costflow.views.grid_columns import FlowGridRow
+
+HEAD = ("record_id", "level", "is_group", "background", "cost_code_level", "default_collapsed",
+        "source_key", "record_key", "source_row_id", "parent_row_key", "merge_group")
+STYLES = ("cell_backgrounds", "cell_fg", "cell_bold", "shared_columns", "span_overrides", "footer_own",
+          "editable_override", "readonly_override", "tooltips", "semantic_edit_values")
+SET_FIELDS = frozenset({"cell_bold", "shared_columns", "editable_override", "readonly_override"})
+RAW_KEYS = ("_canonical_row_id", "row_id", "source_key", "is_deleted", "ledger_comparison", "__cloud_authoritative", "warning_flags", "row_kind", "record_key", "project_uid", "project_id", "entity_id", "id",
+            "recognized_cost_code_key", "_source_recognized_cost_code", "flow_cost_code",
+            "_source_sw_cost_code", "cost_code", "sw_cost_code", "recognized_cost_code_description")
+_MISSING = object()
+_FALLBACK = object()
+
+
+def _pack_column(rows, name, raw):
+    """Index scalars by type, retaining the difference between missing, null and empty."""
+    pool = []
+    positions = []
+    lookup = {}
+    for row in rows:
+        cells = row.raw_cells if raw else row.cells
+        value = cells.get(name, _MISSING)
+        if value is _MISSING:
+            positions.append(0)
+        elif value is None or type(value) in (str, bool, int, float, CanonicalJsonFloat):
+            key = type(value), value
+            slot = lookup.get(key)
+            if slot is None:
+                slot = len(pool) + 2
+                lookup[key] = slot
+                pool.append(["canonical-float", float(value)] if type(value) is CanonicalJsonFloat else value)
+            positions.append(slot)
+        else:
+            positions.append(1)
+    return pool, positions
+
+
+def columns_for_storage(rows, columns, cancelled):
+    """Generate one column at a time. Large edit-route dictionaries stay in the facts."""
+    keys = tuple(dict.fromkeys(column.key for column in columns))
+    heads = []
+    for field in HEAD:
+        values = [getattr(row, field) for row in rows]
+        heads.append(values[0] if values and values.count(values[0]) == len(values) else values)
+    for raw in (False, True):
+        values = [bool(row.raw_cells if raw else row.cells) for row in rows]
+        heads.append(values[0] if values and values.count(values[0]) == len(values) else values)
+    yield "head", heads
+    from costflow.services.flow_search_projection import PackedFlowSearch
+
+    yield "search", PackedFlowSearch.encode(rows, keys)
+    del heads
+    # Most rows have no non-default styles. These are row-owned values on access.
+    # Use only losslessly JSON-encodable scalar maps or sets. Other values take
+    # the existing single-row presentation route.
+    style_pool = []
+    positions = []
+    style_ids = {}
+    for row in rows:
+        data = vars(row)
+        entries = []
+        for field in STYLES:
+            value = data.get(field)
+            if not value:
+                continue
+            if field in SET_FIELDS and isinstance(value, Set) and all(isinstance(k, str) for k in value):
+                entries.append((field, "set", tuple(sorted(value))))
+            elif isinstance(value, dict) and all(type(k) is str and (x is None or type(x) in (str, bool, int, float))
+                                                  for k, x in value.items()):
+                # Include the scalar type so 1 and True remain distinct in the pool.
+                entries.append((field, "dict", tuple((k, type(x).__name__, x) for k, x in value.items())))
+            else:
+                entries.append((field, "source", ()))
+        signature = tuple(entries)
+        index = style_ids.get(signature)
+        if index is None:
+            index = style_ids[signature] = len(style_pool)
+            style_pool.append(entries)
+        positions.append(index)
+    yield "style", [style_pool, positions]
+    for raw, names in ((False, keys), (True, tuple(dict.fromkeys((*keys, *RAW_KEYS))))):
+        for name in names:
+            if cancelled is not None and cancelled.is_set():
+                raise InterruptedError("FLOW display preparation cancelled")
+            yield ("raw/" if raw else "cell/") + name, _pack_column(rows, name, raw)
+
+
+class FlowReadyGrid:
+    def __init__(self, read_column, names, identities, query_index, row_factory):
+        self.read_column = read_column
+        self.names = frozenset(names)
+        self.ids = identities
+        self.queries = query_index
+        self.row_factory = row_factory
+        self.heads = read_column("head")
+        styles, self.style_positions = read_column("style")
+        self.styles = [{field: (kind, items) for field, kind, items in record} for record in styles]
+        if (type(self.heads) is not list or len(self.heads) != len(HEAD) + 2
+                or any(isinstance(column, list) and len(column) != len(identities) for column in self.heads)
+                or len(self.style_positions) != len(identities)
+                or any(type(i) is not int or not 0 <= i < len(self.styles) for i in self.style_positions)):
+            raise ValueError("invalid FLOW display heads")
+        self.columns = {}
+        self.original = {}
+
+    def concrete(self, position):
+        if position not in self.original:
+            self.original[position] = self.row_factory(position)
+        return self.original[position]
+
+    def get(self, raw, position, name, default):
+        field = ("raw/" if raw else "cell/") + name
+        column = self.columns.get(field)
+        if column is None:
+            if field not in self.names:
+                return _FALLBACK
+            pool, positions = self.read_column(field)
+            if not isinstance(pool, list) or not isinstance(positions, list) or len(positions) != len(self.ids):
+                raise ValueError("invalid FLOW display column")
+            pool = [CanonicalJsonFloat(value[1]) if isinstance(value, list) and len(value) == 2
+                    and value[0] == "canonical-float" else value for value in pool]
+            column = self.columns[field] = (pool, positions)
+        pool, positions = column
+        slot = positions[position]
+        if type(slot) is not int or not 0 <= slot < len(pool) + 2:
+            raise ValueError("invalid FLOW display position")
+        if slot == 0:
+            return default
+        return _FALLBACK if slot == 1 else pool[slot - 2]
+
+
+class _Cells(FlowCellOverlay):
+    # Filtering and financial consumers already accept FlowCellOverlay. A private
+    # business row takes over for writes, iteration and non-indexable values.
+    def __init__(self, row, raw):
+        self.row = row
+        self.raw = raw
+
+    def _real_cells(self):
+        row = self.row.materialize()
+        return row.raw_cells if self.raw else row.cells
+
+    def get(self, key, default=None):
+        owner = self.row
+        if owner._private is None:
+            if self.raw and key == "_canonical_row_id" and owner.group_parent is not None:
+                return owner.ready.ids[owner.position]
+            value = owner.ready.get(self.raw, owner.position, key, default)
+            if value is not _FALLBACK:
+                return value
+        return self._real_cells().get(key, default)
+
+    def search_text(self, keys):
+        owner = self.row
+        if not self.raw and owner._private is None and owner.ready.queries is not None:
+            bound, by_id = owner.ready.queries
+            if keys == bound:
+                return by_id[owner.ready.ids[owner.position]]
+        cells = self._real_cells()
+        read = getattr(cells, "search_text", None)
+        return read(keys) if read is not None else None
+
+    def __getitem__(self, key):
+        value = self.get(key, _MISSING)
+        if value is _MISSING:
+            raise KeyError(key)
+        return value
+
+    def __contains__(self, key):
+        return self.get(key, _MISSING) is not _MISSING
+
+    def __setitem__(self, key, value):
+        self._real_cells()[key] = value
+
+    def __delitem__(self, key):
+        del self._real_cells()[key]
+
+    def __iter__(self):
+        return iter(self._real_cells())
+
+    def __bool__(self):
+        if self.row._private is not None:
+            return bool(self._real_cells())
+        presence = self.row.ready.heads[len(HEAD) + int(self.raw)]
+        return presence[self.row.position] if isinstance(presence, list) else presence
+
+    def __len__(self):
+        return len(self._real_cells())
+
+    def items(self):
+        return self._real_cells().items()
+
+    def __deepcopy__(self, memo):
+        return copy.deepcopy(self._real_cells(), memo)
+
+
+class _HeadValue:
+    """Read an immutable structural column unless this private row overrides it."""
+    def __init__(self, index):
+        self.index = index
+
+    def __get__(self, row, owner):
+        if row is None:
+            return self
+        column = row.ready.heads[self.index]
+        return column[row.position] if type(column) is list else column
+
+
+class ReadyGridRow(FlowGridRow):
+    __slots__ = ("ready", "position", "group_parent", "_private")
+
+    for _index, _field in enumerate(HEAD):
+        locals()[_field] = _HeadValue(_index)
+    del _index, _field
+
+    def __init__(self, ready, position, parent=None):
+        self.ready = ready
+        self.position = position
+        self.group_parent = parent
+        self._private = None
+        self.row_id = ready.ids[position]
+        if parent is not None:
+            self.row_id += "::local-cost-code::leaf"
+            self.parent_row_key = parent
+            self.cost_code_level = 2
+
+    def materialize(self):
+        if self._private is None:
+            original = self.ready.concrete(self.position)[0]
+            row = copy.deepcopy(original)
+            if self.group_parent is not None:
+                row.raw_cells["_canonical_row_id"] = original.row_id
+            row.row_id, row.parent_row_key, row.cost_code_level = self.row_id, self.parent_row_key, self.cost_code_level
+            self._private = row
+        return self._private
+
+    def __getattr__(self, name):
+        if name in ("cells", "raw_cells"):
+            value = _Cells(self, name == "raw_cells")
+        elif name in STYLES and self._private is None:
+            saved = self.ready.styles[self.ready.style_positions[self.position]].get(name)
+            if saved is None:
+                value = set() if name in SET_FIELDS else {}
+            elif saved[0] == "set":
+                value = set(saved[1])
+            elif saved[0] == "dict":
+                value = {key: item for key, _kind, item in saved[1]}
+            else:
+                value = getattr(self.materialize(), name)
+        elif name in ("editable_override", "readonly_override", "semantic_edit_values", "tooltips", *STYLES):
+            value = getattr(self.materialize(), name)
+        else:
+            raise AttributeError(name)
+        setattr(self, name, value)
+        return value
+
+    def __deepcopy__(self, memo):
+        result = copy.deepcopy(self.materialize(), memo)
+        for name in (*HEAD, "row_id", *STYLES):
+            if name in vars(self):
+                setattr(result, name, copy.deepcopy(vars(self)[name], memo))
+        return result
+
+
+class FlowRowMetadata(MutableMapping):
+    """One immutable authority index with local metadata overrides and display aliases."""
+    def __init__(self, ready, positions):
+        self.ready = ready
+        self.positions = positions
+        self.aliases = {}
+        self.changes = {}
+        self.deleted = set()
+
+    def copy(self):
+        result = type(self)(self.ready, self.positions)
+        result.aliases = self.aliases.copy()
+        result.changes = self.changes.copy()
+        result.deleted = self.deleted.copy()
+        return result
+
+    def canonical_copy(self):
+        result = type(self)(self.ready, self.positions)
+        result.changes = {key: v for key, v in self.changes.items() if key not in self.aliases}
+        result.deleted = {key for key in self.deleted if key in self.positions}
+        return result
+
+    def alias(self, key, canonical):
+        self.deleted.discard(key)
+        self.aliases[key] = canonical
+
+    def __contains__(self, key):
+        return key not in self.deleted and (key in self.changes or key in self.aliases or key in self.positions)
+
+    def __getitem__(self, key):
+        if key in self.deleted:
+            raise KeyError(key)
+        if key in self.changes:
+            return self.changes[key]
+        canonical = self.aliases.get(key, key)
+        if canonical in self.changes:
+            return self.changes[canonical]
+        return self.ready.concrete(self.positions[canonical])[1]
+
+    def __setitem__(self, key, value):
+        self.deleted.discard(key)
+        self.changes[key] = value
+
+    def __delitem__(self, key):
+        if key not in self:
+            raise KeyError(key)
+        self.deleted.add(key)
+        self.changes.pop(key, None)
+
+    def __iter__(self):
+        return (key for key in dict.fromkeys((*self.positions, *self.aliases, *self.changes)) if key not in self.deleted)
+
+    def __len__(self):
+        return (len(self.positions) + len(self.aliases) - len(self.deleted)
+                + sum(key not in self.positions and key not in self.aliases for key in self.changes))

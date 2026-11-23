@@ -341,6 +341,11 @@ def bind_contract_candidates(rows, sources, *, allocation_lines=False):
 
 
 def iter_bound_contract_candidates(rows, sources, *, allocation_lines=False, retain_flow_values=False):
+    bind = contract_candidate_binder(sources, allocation_lines=allocation_lines, retain_flow_values=retain_flow_values)
+    yield from map(bind, rows)
+
+
+def contract_candidate_binder(sources, *, allocation_lines=False, retain_flow_values=False):
     """Store one typed list per project/code scope, reused by every split row."""
     # These bounded caches live only for this binding pass. They retain no
     # catalog or permission state across snapshots, and preserve wire keys.
@@ -359,7 +364,7 @@ def iter_bound_contract_candidates(rows, sources, *, allocation_lines=False, ret
         }
         for project_id in projects:
             entries_by_project.setdefault(project_id, []).append(entry)
-    for raw in rows:
+    def bind(raw):
         row = dict(raw)
         original_values = row.get("values") or row
         if retain_flow_values:
@@ -426,4 +431,6 @@ def iter_bound_contract_candidates(rows, sources, *, allocation_lines=False, ret
                 for cid in ids
             ]
         row["values"] = values
-        yield row
+        return row
+
+    return bind

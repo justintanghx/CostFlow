@@ -10,13 +10,7 @@ from costflow.services.runtime_presentation import DISPLAY_DERIVATION_VERSION
 from costflow.text_utils import normalize_for_search
 
 
-def prepare_search_rows(store, snapshot, context, rows, cancelled):
-    """Bind protected, display-specific search strings to freshly prepared rows."""
-    from .flow_column_values import FlowDisplayCells
-
-    if not rows or not all(type(row.cells) is FlowDisplayCells for row in rows):
-        return
-    keys = tuple(column.key for column in context.columns)
+def search_binding(snapshot, context):
     # The snapshot binds the authority-supplied catalog. The fallback catalog
     # and the local presentation options can change independently of that hash.
     identity = (
@@ -24,16 +18,118 @@ def prepare_search_rows(store, snapshot, context, rows, cancelled):
         context.language, context.is_admin, sorted(context.hidden_keys),
         [(c.key, c.is_amount, c.is_percent) for c in context.columns], context.candidate_sources,
     )
-    binding = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False,
+    return hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False,
         separators=(",", ":")).encode()).hexdigest()
-    saved = store.read_flow_search(snapshot.scope, binding)
-    if (isinstance(saved, list) and len(saved) == len(rows)
-            and all(type(pair) is list and len(pair) == 2 and pair[0] == row.row_id
-                and type(pair[1]) is str and pair[1].count("\0") == len(keys) - 1
-                for row, pair in zip(rows, saved, strict=True))):
-        for row, (_, text) in zip(rows, saved, strict=True):
-            row.cells.bind_search(keys, text)
+
+
+def layout_binding(snapshot, context):
+    """Bind cached group membership to the verified base order and display settings."""
+    return hashlib.sha256(json.dumps([
+        "flow.grouped-layout.v1", search_binding(snapshot, context), snapshot.rows.order_hash,
+        context.group_by_cost_code, context.hide_split_rows,
+    ], separators=(",", ":")).encode()).hexdigest()
+
+
+def valid_group_layout(groups, count):
+    from decimal import Decimal, InvalidOperation
+
+    if type(groups) is not list:
+        return False
+    seen_codes = set()
+    used = bytearray(count)
+    try:
+        for code, indices, stats in groups:
+            if (not isinstance(code, str) or not code or code in seen_codes or type(indices) is not list
+                    or not indices or type(stats) is not list or len(stats) != 4
+                    or type(stats[2]) is not int or not 0 < stats[2] <= len(indices)
+                    or not isinstance(stats[3], str)
+                    or not all(isinstance(total, str) and Decimal(total).is_finite() for total in stats[:2])):
+                return False
+            seen_codes.add(code)
+            for index in indices:
+                if type(index) is not int or not 0 <= index < count or used[index]:
+                    return False
+                used[index] = 1
+    except (TypeError, ValueError, InvalidOperation):
+        return False
+    return True
+
+
+class PackedFlowSearch:
+    """Sequential UTF-8 cell records with stable row positions and no GridRow dependency."""
+    def __init__(self, data, positions):
+        from array import array
+        from struct import unpack_from
+        from sys import byteorder
+
+        count = unpack_from("<I", data)[0]
+        cut = 4 + 4 * (count + 1)
+        if count != len(positions) or cut > len(data):
+            raise ValueError("FLOW search row count changed")
+        offsets = array("I")
+        offsets.frombytes(data[4:cut])
+        if byteorder != "little":
+            offsets.byteswap()
+        if (offsets[0] != 0 or offsets[-1] != len(data) - cut
+                or any(right < left for left, right in zip(offsets, offsets[1:]))):
+            raise ValueError("invalid FLOW search offsets")
+        self.offsets, self.data, self.base, self.positions = offsets, data, cut, positions
+
+    @staticmethod
+    def encode(rows, keys):
+        from array import array
+        from struct import pack
+        from sys import byteorder
+
+        offsets = array("I", [0])
+        text = bytearray()
+        for row in rows:
+            reader = getattr(row.cells, "search_text", None)
+            value = reader(keys) if reader is not None else None
+            if value is None:
+                value = "\0".join(normalize_for_search(row.cells.get(key, "")) for key in keys)
+            if value.count("\0") != len(keys) - 1:
+                raise ValueError("FLOW search column count changed")
+            text.extend(value.encode("utf8"))
+            offsets.append(len(text))
+        if byteorder != "little":
+            offsets.byteswap()
+        return b"".join((pack("<I", len(rows)), offsets.tobytes(), text))
+
+    def __getitem__(self, identity):
+        i = self.positions[identity]
+        return self.data[self.base + self.offsets[i]:self.base + self.offsets[i + 1]].decode("utf8")
+
+
+def read_search_index(store, snapshot, context, identities):
+    """Read the complete protected query surface before building display rows."""
+    keys = tuple(column.key for column in context.columns)
+    saved = store.read_flow_search(snapshot.scope, search_binding(snapshot, context))
+    if not isinstance(saved, list) or len(saved) != len(identities):
+        return None
+    index = {}
+    for identity, pair in zip(identities, saved, strict=True):
+        if (type(pair) is not list or len(pair) != 2 or pair[0] != identity
+                or type(pair[1]) is not str or pair[1].count("\0") != len(keys) - 1
+                or identity in index):
+            return None
+        index[identity] = pair[1]
+    return keys, index
+
+
+def prepare_search_rows(store, snapshot, context, rows, cancelled, *, checked_disk=False):
+    """Build a missing protected index from the established display semantics."""
+    from .flow_column_values import FlowDisplayCells
+
+    if not rows or not all(type(row.cells) is FlowDisplayCells for row in rows):
         return
+    keys = tuple(column.key for column in context.columns)
+    if not checked_disk:
+        saved = read_search_index(store, snapshot, context, [row.row_id for row in rows])
+        if saved is not None:
+            for row in rows:
+                row.cells.bind_search(keys, saved[1][row.row_id])
+            return
 
     normalize = lru_cache(maxsize=8192)(normalize_for_search)
     packed = []
@@ -43,4 +139,4 @@ def prepare_search_rows(store, snapshot, context, rows, cancelled):
         text = "\0".join(normalize(row.cells.get(key, "")) for key in keys)
         row.cells.bind_search(keys, text)
         packed.append((row.row_id, text))
-    store.write_flow_search(snapshot.scope, binding, packed)
+    store.write_flow_search(snapshot.scope, search_binding(snapshot, context), packed)

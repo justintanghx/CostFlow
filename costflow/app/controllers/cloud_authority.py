@@ -158,11 +158,12 @@ class _FlowDisplayProjection:
     flat_layout: bool
     metadata: dict
     derived_ids: set
+    selection_index: object = None
 
 
 def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derived_ids=(),
                           group_by_cost_code=False, hide_split_rows=False, language="zh",
-                          retained_children=None, cancelled=None):
+                          retained_children=None, cancelled=None, group_layout=None, record_layout=None):
     """Pure display preparation, safe on the snapshot worker before HTTP validation."""
     canonical_rows = list(rows or ())
     if mode != ViewMode.FLOW:
@@ -171,13 +172,16 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
     # Derived row metadata belongs only to the current local repaint.  It
     # must never accumulate in the canonical snapshot metadata as the user
     # sorts or filters the same rows.
-    canonical_metadata = dict(metadata)
-    for row_id in derived_ids:
-        canonical_metadata.pop(str(row_id), None)
+    if hasattr(metadata, "canonical_copy"):
+        canonical_metadata = metadata.canonical_copy()
+    else:
+        canonical_metadata = metadata.copy()
+        for row_id in derived_ids:
+            canonical_metadata.pop(str(row_id), None)
     derived_row_ids = set()
 
     display_rows = canonical_rows
-    if hide_split_rows:
+    if hide_split_rows and group_layout is None:
         display_rows = [
             # Grouping below creates the private display child once. Keep
             # references here instead of allocating a discarded first copy.
@@ -190,41 +194,43 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
     if not group_by_cost_code:
         return _FlowDisplayProjection(display_rows, True if hide_split_rows else bool(flat_layout), canonical_metadata, derived_row_ids)
 
+    from costflow.services.flow_ready_grid import ReadyGridRow
     from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
     from costflow.schema import split_multi_token
 
     buckets: dict[str, list[GridRow]] = {}
-    for row in display_rows:
-        if cancelled is not None and cancelled.is_set():
-            raise RuntimeError("FLOW display preparation cancelled")
-        row_kind = str(row.raw_cells.get("row_kind") or "").strip().casefold()
-        if row.is_group or row_kind in {"group", "header"}:
-            continue
-        raw_code = str(
-            row.raw_cells.get("recognized_cost_code_key")
-            or row.raw_cells.get("_source_recognized_cost_code")
-            or row.raw_cells.get("flow_cost_code")
-            or row.raw_cells.get("_source_sw_cost_code")
-            or row.raw_cells.get("cost_code")
-            or row.raw_cells.get("sw_cost_code")
-            or row.raw_cells.get("recognized_cost_code")
-            or ""
-        ).strip()
-        codes = list(
-            dict.fromkeys(
-                str(value).strip()
-                for value in split_multi_token(raw_code)
-                if str(value).strip()
+    if group_layout is None:
+        for row in display_rows:
+            if cancelled is not None and cancelled.is_set():
+                raise RuntimeError("FLOW display preparation cancelled")
+            row_kind = str(row.raw_cells.get("row_kind") or "").strip().casefold()
+            if row.is_group or row_kind in {"group", "header"}:
+                continue
+            raw_code = str(
+                row.raw_cells.get("recognized_cost_code_key")
+                or row.raw_cells.get("_source_recognized_cost_code")
+                or row.raw_cells.get("flow_cost_code")
+                or row.raw_cells.get("_source_sw_cost_code")
+                or row.raw_cells.get("cost_code")
+                or row.raw_cells.get("sw_cost_code")
+                or row.raw_cells.get("recognized_cost_code")
+                or ""
+            ).strip()
+            codes = list(
+                dict.fromkeys(
+                    str(value).strip()
+                    for value in split_multi_token(raw_code)
+                    if str(value).strip()
+                )
             )
-        )
-        # One projected leaf carries one business amount.  A legacy or
-        # unresolved ``A | B`` value does not carry an allocation vector,
-        # so fanning that leaf into every display bucket duplicates money.
-        # The production rollup/analysis contract assigns this anomalous
-        # single amount to the first canonical token until the source row
-        # is explicitly resolved into separate leaves.
-        code = codes[0] if codes else UNCATEGORIZED_COST_CODE_BUCKET_ID
-        buckets.setdefault(code, []).append(row)
+            # One projected leaf carries one business amount.  A legacy or
+            # unresolved ``A | B`` value does not carry an allocation vector,
+            # so fanning that leaf into every display bucket duplicates money.
+            # The production rollup/analysis contract assigns this anomalous
+            # single amount to the first canonical token until the source row
+            # is explicitly resolved into separate leaves.
+            code = codes[0] if codes else UNCATEGORIZED_COST_CODE_BUCKET_ID
+            buckets.setdefault(code, []).append(row)
 
     def amount(row: GridRow, key: str) -> Decimal:
         raw = row.raw_cells.get(key)
@@ -236,52 +242,58 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
             return Decimal(0)
         return value if value.is_finite() else Decimal(0)
 
-    ordered_codes = sorted(
-        buckets,
-        key=lambda value: (
-            value == UNCATEGORIZED_COST_CODE_BUCKET_ID,
-            value.casefold(),
-        ),
-    )
+    if group_layout is None:
+        ordered_codes = sorted(buckets, key=lambda value: (value == UNCATEGORIZED_COST_CODE_BUCKET_ID, value.casefold()))
+        groups = ((code, buckets[code], None) for code in ordered_codes)
+    else:
+        groups = ((code, [canonical_rows[index] for index in positions], stats)
+                  for code, positions, stats in group_layout)
+    source_positions = {row.row_id: i for i, row in enumerate(canonical_rows)} if record_layout is not None else {}
     grouped_rows: list[GridRow] = []
-    for code in ordered_codes:
-        bucket = buckets[code]
+    for code, bucket, stats in groups:
         group_id = "__local_flow_cost_code__:" + hashlib.sha256(
             code.encode("utf-8")
         ).hexdigest()[:20]
-        leaf_rows = list(bucket)
-        flow_by_record: dict[object, Decimal] = {}
-        for row in bucket:
-            if cancelled is not None and cancelled.is_set():
-                raise RuntimeError("FLOW display preparation cancelled")
-            identity: object = row.record_id
-            if int(row.record_id) < 0:
-                identity = (
-                    row.source_key,
-                    row.record_key,
-                    row.source_row_id,
-                    row.row_id,
-                )
-            flow_by_record.setdefault(identity, amount(row, "flow_amount"))
-        flow_total = sum(flow_by_record.values(), Decimal(0))
-        split_total = sum(
-            (amount(row, "split_amount") for row in leaf_rows),
-            Decimal(0),
-        )
-        description = next(
-            (
-                str(
-                    row.raw_cells.get("recognized_cost_code_description")
-                    or ""
-                ).strip()
-                for row in bucket
-                if str(
-                    row.raw_cells.get("recognized_cost_code_description")
-                    or ""
-                ).strip()
-            ),
-            "",
-        )
+        if stats is None:
+            flow_by_record: dict[object, Decimal] = {}
+            for row in bucket:
+                if cancelled is not None and cancelled.is_set():
+                    raise RuntimeError("FLOW display preparation cancelled")
+                identity: object = row.record_id
+                if int(row.record_id) < 0:
+                    identity = (
+                        row.source_key,
+                        row.record_key,
+                        row.source_row_id,
+                        row.row_id,
+                    )
+                flow_by_record.setdefault(identity, amount(row, "flow_amount"))
+            flow_total = sum(flow_by_record.values(), Decimal(0))
+            split_total = sum(
+                (amount(row, "split_amount") for row in bucket),
+                Decimal(0),
+            )
+            description = next(
+                (
+                    str(
+                        row.raw_cells.get("recognized_cost_code_description")
+                        or ""
+                    ).strip()
+                    for row in bucket
+                    if str(
+                        row.raw_cells.get("recognized_cost_code_description")
+                        or ""
+                    ).strip()
+                ),
+                "",
+            )
+            flow_count = len(flow_by_record)
+            if record_layout is not None:
+                record_layout.append((code, [source_positions[row.row_id] for row in bucket],
+                                      (str(flow_total), str(split_total), flow_count, description)))
+        else:
+            flow_total, split_total = Decimal(stats[0]), Decimal(stats[1])
+            flow_count, description = stats[2:]
         label = (
             t_for_language("bucket.cost_code.uncategorized", language)
             if code == UNCATEGORIZED_COST_CODE_BUCKET_ID
@@ -315,7 +327,7 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
                 "recognized_cost_code_desc": description,
                 "flow_amount": flow_total if complete else None,
                 "split_amount": split_total if complete else None,
-                "flow_count": len(flow_by_record),
+                "flow_count": flow_count,
             },
             readonly_override={
                 column.key for column in visible_columns(ViewMode.FLOW, set())
@@ -342,15 +354,22 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
             # with its parent or Qt will discard persistent selections.
             child = (retained_children or {}).get(canonical_row_id)
             if child is None or child.parent_row_key != group_id:
-                child = copy.deepcopy(row)
-                child.cost_code_level = 2
-                child.row_id = f"{canonical_row_id}::local-cost-code::leaf"
-                child.parent_row_key = group_id
-                child.raw_cells["_canonical_row_id"] = canonical_row_id
-            canonical_meta = canonical_metadata.get(canonical_row_id)
-            if canonical_meta is not None:
-                derived_metadata[child.row_id] = canonical_meta
+                if isinstance(row, ReadyGridRow) and row._private is None:
+                    child = ReadyGridRow(row.ready, row.position, group_id)
+                else:
+                    child = copy.deepcopy(row)
+                    child.cost_code_level = 2
+                    child.row_id = f"{canonical_row_id}::local-cost-code::leaf"
+                    child.parent_row_key = group_id
+                    child.raw_cells["_canonical_row_id"] = canonical_row_id
+            if hasattr(canonical_metadata, "alias"):
+                canonical_metadata.alias(child.row_id, canonical_row_id)
                 bucket_derived_ids.add(child.row_id)
+            else:
+                canonical_meta = canonical_metadata.get(canonical_row_id)
+                if canonical_meta is not None:
+                    derived_metadata[child.row_id] = canonical_meta
+                    bucket_derived_ids.add(child.row_id)
             grouped_rows.append(child)
         canonical_metadata.update(derived_metadata)
         derived_row_ids.update(bucket_derived_ids)
@@ -432,24 +451,95 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
                     rows = [replacements.get(row.row_id, row) for row in rows]
                     metadata.update(repaired_metadata)
             flat = not any(row.cost_code_level or row.parent_row_key or row.level for row in rows)
-    if base_projection is None:
+    query_index = None
+    load_search = (base_projection is None and context.mode == ViewMode.FLOW and len(snapshot.rows) > 1000
+                   and callable(getattr(search_store, "read_flow_search", None))
+                   and CloudAuthorityMixin._v2_snapshot_is_locally_complete(snapshot))
+    ordered_ids = getattr(snapshot.rows, "identity_order", None) if load_search else None
+    layout = saved_layout = record_layout = None
+    ready = None
+    if (ordered_ids is not None and context.group_by_cost_code
+            and callable(getattr(search_store, "read_flow_layout", None))):
+        from costflow.services.flow_search_projection import layout_binding, valid_group_layout
+
+        layout_key = layout_binding(snapshot, context)
+        saved_layout = search_store.read_flow_layout(snapshot.scope, layout_key)
+        if (isinstance(saved_layout, list) and len(saved_layout) == 2
+                and valid_group_layout(saved_layout[0], len(ordered_ids))):
+            layout = saved_layout[0]
+            columns = search_store.read_flow_display_columns(snapshot.scope, layout_key)
+            if columns is not None:
+                from costflow.services.flow_ready_grid import FlowReadyGrid, FlowRowMetadata, ReadyGridRow
+
+                from costflow.services.flow_search_projection import PackedFlowSearch
+
+                row_adapter = {}
+
+                def materialize(position):
+                    selected = replace(snapshot, rows=(snapshot.rows[position],))
+                    originals, _, meta = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
+                        None, selected, context.mode, prepared_context=context, query_index=query_index, row_adapter=row_adapter)
+                    if len(originals) != 1 or originals[0].row_id != ordered_ids[position]:
+                        raise ValueError("FLOW display row identity mismatch")
+                    return originals[0], meta[ordered_ids[position]]
+
+                try:
+                    read, names = columns
+                    if "search" in names:
+                        query_index = (tuple(c.key for c in context.columns),
+                                       PackedFlowSearch(read("search"), snapshot.rows.row_id_to_position))
+                    if query_index is not None:
+                        ready = FlowReadyGrid(*columns, ordered_ids, query_index, materialize)
+                except (OSError, TypeError, KeyError, ValueError):
+                    ready = None
+        else:
+            record_layout = []
+    if ordered_ids is not None and query_index is None:
+        from costflow.services.flow_search_projection import read_search_index
+
+        query_index = read_search_index(search_store, snapshot, context, ordered_ids)
+    if ready is not None:
+        rows = [ReadyGridRow(ready, i) for i in range(len(ordered_ids))]
+        flat = not any(r.cost_code_level or r.parent_row_key or r.level for r in rows)
+        metadata = FlowRowMetadata(ready, snapshot.rows.row_id_to_position)
+    elif base_projection is None:
         rows, flat, metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
-            None, snapshot, context.mode, prepared_context=context, cancelled=cancelled)
-    if (base_projection is None and context.mode == ViewMode.FLOW and len(rows) > 1000
-            and callable(getattr(search_store, "read_flow_search", None))
-            and CloudAuthorityMixin._v2_snapshot_is_locally_complete(snapshot)):
+            None, snapshot, context.mode, prepared_context=context, cancelled=cancelled,
+            **({"query_index": query_index} if query_index is not None else {}))
+    if load_search and query_index is None:
         from costflow.services.flow_search_projection import prepare_search_rows
 
-        prepare_search_rows(search_store, snapshot, context, rows, cancelled)
+        prepare_search_rows(search_store, snapshot, context, rows, cancelled, checked_disk=ordered_ids is not None)
     children = base_projection.get("private_children") if base_projection is not None else None
     if children and base_projection.get("dirty_row_ids"):
         children = {key: child for key, child in children.items() if key not in base_projection["dirty_row_ids"]}
+    if ready is None and (layout is not None or record_layout is not None):
+        from costflow.services.flow_ready_grid import columns_for_storage
+
+        search_store.write_flow_display_columns(snapshot.scope, layout_key, columns_for_storage(rows, context.columns, cancelled),
+                                                revision=snapshot.revision, content_hash=snapshot.content_hash)
     display = (_prepare_flow_display(rows, context.mode, flat,
         complete=CloudAuthorityMixin._v2_snapshot_is_locally_complete(snapshot), metadata=metadata,
         group_by_cost_code=context.group_by_cost_code, hide_split_rows=context.hide_split_rows,
         language=context.language, cancelled=cancelled,
-        retained_children=children,
+        retained_children=children, group_layout=layout, record_layout=record_layout,
         ) if context.mode == ViewMode.FLOW else None)
+    if display is not None and (layout is not None or record_layout is not None):
+        from costflow.services.flow_selection_index import FlowSelectionIndex
+
+        if layout is not None:
+            try:
+                selection_index = FlowSelectionIndex.restore(display.rows, saved_layout[1])
+            except (TypeError, ValueError):
+                selection_index = None
+        else:
+            selection_index = None
+        if selection_index is None and not (cancelled is not None and cancelled.is_set()):
+            overlaps = FlowSelectionIndex.overlaps(display.rows, _cloud_grid_row_identity_candidates)
+            selection_index = FlowSelectionIndex.restore(display.rows, overlaps)
+            search_store.write_flow_layout(snapshot.scope, layout_key,
+                                          [record_layout if record_layout is not None else layout, overlaps])
+        display = replace(display, selection_index=selection_index)
     return _PreparedCloudGrid(context, snapshot_presentation_identity(snapshot), rows, flat, metadata, display)
 
 
@@ -4974,8 +5064,15 @@ class CloudAuthorityMixin:
         private_children = (dict(previous.get("private_children") or {})
                             if previous is not None and previous["key"][:-1] == key[:-1] else {})
         if not restored_display:
-            private_children.update({str(row.raw_cells["_canonical_row_id"]): row
-                for row in model.rows() if not row.is_group and "_canonical_row_id" in row.raw_cells})
+            from costflow.services.flow_ready_grid import ReadyGridRow
+
+            for row in model.rows():
+                if row.is_group:
+                    continue
+                if isinstance(row, ReadyGridRow) and row.group_parent is not None:
+                    private_children[row.ready.ids[row.position]] = row
+                elif "_canonical_row_id" in row.raw_cells:
+                    private_children[str(row.raw_cells["_canonical_row_id"])] = row
         self._v2_flow_display_projection = {
             "key": key, "base_key": self._v2_flow_projection_reuse_key(snapshot, base_only=True)[:-1],
             "snapshot": snapshot, "base_rows": self._v2_base_grid_rows,
@@ -4983,7 +5080,7 @@ class CloudAuthorityMixin:
             "flat_layout": self._v2_cloud_flow_presentation_source_flat_layout,
             "source_rows": self._v2_cloud_flow_presentation_source_rows,
             "display_flat_layout": bool(grid._authoritative_flat_layout),
-            "metadata": dict(self._v2_cloud_row_metadata),
+            "metadata": self._v2_cloud_row_metadata.copy(),
             "derived_ids": set(self._v2_cloud_derived_row_ids),
             "display": self._v2_cloud_financial_display,
             "footer": footer_rows[0] if footer_rows else None,
@@ -4996,6 +5093,15 @@ class CloudAuthorityMixin:
         # reference the same private children; they never retain an older snapshot.
         reuse_previous = (previous is not None and previous["snapshot"] is snapshot
                           and previous["key"][:-1] == key[:-1] and not previous.get("dirty_row_ids"))
+        if reuse_previous:
+            projection["selection_index"] = previous.get("selection_index")
+        else:
+            pending = self.__dict__.get("_v2_cloud_prepared_grid")
+            prepared = pending[1] if pending is not None else None
+            if (prepared is not None and prepared.display is not None
+                    and prepared.snapshot_identity == snapshot_presentation_identity(snapshot)
+                    and prepared.context.identity == _capture_cloud_grid_context(self, ViewMode.FLOW, candidate_fallback=False).identity):
+                projection["selection_index"] = prepared.display.selection_index
         projection["selection_transitions"] = previous.get("selection_transitions", []) if reuse_previous else []
         projection["header_choices"] = previous.get("header_choices", {}) if reuse_previous else {}
         recent = dict(previous.get("filtered_projections", {})) if reuse_previous else {}
@@ -5312,7 +5418,7 @@ class CloudAuthorityMixin:
         )
         if retained is not None:
             rows, flat_layout = retained["base_rows"], retained["flat_layout"]
-            self._v2_cloud_row_metadata = dict(retained["metadata"])
+            self._v2_cloud_row_metadata = retained["metadata"].copy()
             self._v2_cloud_derived_row_ids = set(retained["derived_ids"])
         elif reuse_installation:
             rows, flat_layout = self._v2_base_grid_rows, installed["flat_layout"]
@@ -8257,7 +8363,7 @@ class CloudAuthorityMixin:
             )
             if matching_projection is not None:
                 display_rows, flat_layout = matching_projection["rows"], matching_projection["display_flat_layout"]
-                self._v2_cloud_row_metadata = dict(matching_projection["metadata"])
+                self._v2_cloud_row_metadata = matching_projection["metadata"].copy()
                 self._v2_cloud_derived_row_ids = set(matching_projection["derived_ids"])
             else:
                 if retained_projection is not None:
@@ -8275,6 +8381,7 @@ class CloudAuthorityMixin:
         captured = _capture_cloud_grid_repaint_state(
             grid, target_rows=display_rows if retained_projection is not None else None,
             transitions=transitions,
+            selection_index=retained_projection.get("selection_index") if retained_projection is not None else None,
         )
         # Capture panel conditions only when their local filtering result is
         # applied. Editing an unapplied panel or repainting the table must not
@@ -8363,6 +8470,8 @@ class CloudAuthorityMixin:
         hidden_keys=None,
         prepared_context=None,
         cancelled=None,
+        query_index=None,
+        row_adapter=None,
     ) -> tuple[list[GridRow], bool, dict[str, dict[str, Any]]]:
         from costflow.services.flow_column_values import freeze_bound_columns, pack_flow_values
         from costflow.services.flow_row_store import FlowEditBindings, FlowValueDict
@@ -8415,16 +8524,20 @@ class CloudAuthorityMixin:
         source_rows = snapshot.rows
         bound_contracts = mode in {ViewMode.FLOW, ViewMode.COST_CODE, ViewMode.OFF_PROCESS_COST} and "contract_ledger" in candidate_sources
         if bound_contracts:
-            from costflow.services.cloud_dropdown_candidates import iter_bound_contract_candidates
+            from costflow.services.cloud_dropdown_candidates import contract_candidate_binder
 
-            # Page one carries the scope-bound catalog once. New page/code
-            # combinations and assembled caches reuse the same display rule.
-            candidate_sources = dict(candidate_sources)
-            source_rows = iter_bound_contract_candidates(source_rows, candidate_sources,
-                retain_flow_values=mode == ViewMode.FLOW,
-                allocation_lines=mode in {ViewMode.FLOW, ViewMode.COST_CODE}
-                and candidate_sources.get("contract_ledger", {}).get("allocation_selection_version") == 1)
-        parsed_candidate_sources: dict[str, _SharedDropdownCandidatePayload] = {}
+            saved = row_adapter.get("contracts") if row_adapter is not None else None
+            if saved is None:
+                candidate_sources = dict(candidate_sources)
+                bind = contract_candidate_binder(candidate_sources, retain_flow_values=mode == ViewMode.FLOW,
+                    allocation_lines=mode in {ViewMode.FLOW, ViewMode.COST_CODE}
+                    and candidate_sources.get("contract_ledger", {}).get("allocation_selection_version") == 1)
+                if row_adapter is not None:
+                    row_adapter["contracts"] = candidate_sources, bind
+            else:
+                candidate_sources, bind = saved
+            source_rows = map(bind, source_rows)
+        parsed_candidate_sources = row_adapter.setdefault("dropdowns", {}) if row_adapter is not None else {}
         rows: list[GridRow] = []
         flat_layout = True
         metadata: dict[str, dict[str, Any]] = {}
@@ -8647,6 +8760,9 @@ class CloudAuthorityMixin:
                 row.discard_unused_styles()
             if cost_code_level or row.parent_row_key or row.level:
                 flat_layout = False
+            if query_index is not None and isinstance(row.cells, FlowDisplayCells):
+                query_keys, query_records = query_index
+                row.cells.bind_search(query_keys, query_records[row_key])
             rows.append(row)
             field_revisions = item.get("field_revisions") or {}
             metadata[row_key] = {
@@ -11285,7 +11401,7 @@ def _cloud_grid_row_identity_candidates(row: Any) -> set[str]:
     return candidates
 
 
-def _capture_cloud_grid_repaint_state(grid, *, target_rows=None, transitions=None) -> dict[str, Any]:
+def _capture_cloud_grid_repaint_state(grid, *, target_rows=None, transitions=None, selection_index=None) -> dict[str, Any]:
     """Capture FLOW selection before a fail-closed model reset."""
 
     model = grid.grid_model()
@@ -11318,6 +11434,10 @@ def _capture_cloud_grid_repaint_state(grid, *, target_rows=None, transitions=Non
                 selected_ids = {row.row_id for row in rows if row.row_id and row.row_id != "-1"}
                 if all(row.row_id in selected_ids for row in target_rows):
                     return {**state, "all_target_rows": True, "identity_candidates": ()}
+            if selection_index is not None and target_rows is not None:
+                restored = selection_index.selected_ranges(rows, ranges, target_rows)
+                if restored is not None:
+                    return {**state, "restored_ranges": restored}
             last = -1
             for first, end in ranges:
                 for i in range(max(first, last + 1), min(end + 1, len(rows))):

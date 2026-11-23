@@ -241,6 +241,25 @@ def bundle_root_context(metadata, payload):
             **({"row_hash_schema": row_schema} if row_schema else {})}
 
 
+class _DeferredBucketHashes:
+    def __init__(self, loader):
+        from threading import Lock
+
+        self.loader = loader
+        self.lock = Lock()
+        self.values = None
+
+    def __getitem__(self, i):
+        with self.lock:
+            if self.values is None:
+                self.values = self.loader()
+                self.loader = None
+        return self.values[i]
+
+    def __len__(self):
+        return 256
+
+
 class FlowBucketIndex:
     """Index hashes only; authoritative values stay in the caller's row store.
 
@@ -272,6 +291,18 @@ class FlowBucketIndex:
         index = cls.__new__(cls)
         index.row_hash_schema = _row_hash_schema(context)
         index._set_buckets(context, buckets)
+        return index
+
+    @classmethod
+    def from_checked_page_manifest(cls, manifest, load_hashes):
+        """Restore the immutable head; open row digests only when a delta needs them."""
+        index = cls.__new__(cls)
+        index._context_hash = manifest["context_hash"]
+        index.bucket_hashes = tuple(manifest["bucket_hashes"])
+        index.row_count = manifest["row_count"]
+        index.row_hash_schema = manifest.get("row_hash_schema", "")
+        index.root = manifest["root"]
+        index._buckets = _DeferredBucketHashes(load_hashes)
         return index
 
     def _set_buckets(self, context, buckets):

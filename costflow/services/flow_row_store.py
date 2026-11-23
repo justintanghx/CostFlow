@@ -153,6 +153,84 @@ def freeze_flow_row(row, layouts):
     return freeze_flow_value(row)
 
 
+class FlowFactPages:
+    """Hold the authenticated bytes of this read transaction through later edits."""
+    def __init__(self, open_bucket):
+        from threading import RLock
+
+        self._open_bucket = open_bucket
+        self._lock = RLock()
+        self._decoded = {}
+        self._layouts = {}
+
+    def read(self, number, identity):
+        with self._lock:
+            if number not in self._decoded:
+                self._decoded[number] = self._open_bucket(number, self._layouts)
+            return self._decoded[number][identity]
+
+
+class _FlowFactReference(FlowValueDict):
+    """Immutable row mapping with resolution from a pinned, verified cache generation."""
+
+    __slots__ = ("_pages", "_number", "_identity")
+    __ior__ = _readonly
+
+    def __init__(self, pages, number, identity):
+        super().__init__({"row_key": identity})
+        self._pages = pages
+        self._number = number
+        self._identity = identity
+
+    def _row(self):
+        return self._pages.read(self._number, self._identity)
+
+    def __getitem__(self, key):
+        return self._identity if key == "row_key" else self._row()[key]
+
+    def get(self, key, default=None):
+        return self._identity if key == "row_key" else self._row().get(key, default)
+
+    def __contains__(self, key):
+        return key == "row_key" or key in self._row()
+
+    def __iter__(self):
+        return iter(self._row())
+
+    def __reversed__(self):
+        return reversed(self._row())
+
+    def __len__(self):
+        return len(self._row())
+
+    def keys(self):
+        return self._row().keys()
+
+    def items(self):
+        return self._row().items()
+
+    def values(self):
+        return self._row().values()
+
+    def copy(self):
+        return self._row().copy()
+
+    def __eq__(self, other):
+        return self._row() == (other._row() if isinstance(other, _FlowFactReference) else other)
+
+    def __ne__(self, other):
+        return not self == other
+
+    def __or__(self, other):
+        return self._row() | other
+
+    def __ror__(self, other):
+        return other | self._row()
+
+    def __repr__(self):
+        return repr(self._row())
+
+
 class FlowRowStore(FlowValueList):
     """One base collection, identity positions and its versioned bucket index.
 
@@ -200,6 +278,18 @@ class FlowRowStore(FlowValueList):
         self.row_id_to_position = MappingProxyType({row["row_key"]: index for index, row in enumerate(self)})
         self.identity_order = FlowValueList(self.row_id_to_position)
         self.order_hash = identity_order_hash(self.identity_order)
+
+    @classmethod
+    def from_verified_pages(cls, context, index, identities, order_hash, bucket_numbers, pages):
+        result = list.__new__(cls)
+        list.__init__(result, (_FlowFactReference(pages, bucket_numbers[key], key) for key in identities))
+        result.context = freeze_flow_value(context)
+        result.value_layouts = MappingProxyType({})
+        result.bucket_index = index
+        result.row_id_to_position = MappingProxyType({key: i for i, key in enumerate(identities)})
+        result.identity_order = FlowValueList(identities)
+        result.order_hash = order_hash
+        return result
 
     def row(self, identity):
         return self[self.row_id_to_position[identity]]

@@ -12,11 +12,17 @@ _BLOCK_CHECK_SCHEMA = "costflow.flow-block-decoder.v1"
 
 
 def initialize(conn):
+    conn.execute("CREATE TABLE IF NOT EXISTS verified_flow_page_heads "
+                 "(scope_key TEXT PRIMARY KEY,payload BLOB NOT NULL)")
     conn.execute("CREATE TABLE IF NOT EXISTS flow_validated_views "
                  "(scope_key TEXT PRIMARY KEY, payload BLOB NOT NULL)")
     conn.execute("CREATE TABLE IF NOT EXISTS flow_prepared_blocks ("
                  "scope_key TEXT NOT NULL, bucket_id INTEGER NOT NULL, original_hash TEXT NOT NULL, "
                  "payload BLOB NOT NULL, PRIMARY KEY(scope_key,bucket_id))")
+    conn.execute("CREATE TABLE IF NOT EXISTS flow_display_columns (scope_key TEXT NOT NULL, field TEXT NOT NULL,"
+                 "binding TEXT NOT NULL,payload BLOB NOT NULL,PRIMARY KEY(scope_key,field))")
+    conn.execute("CREATE TABLE IF NOT EXISTS flow_display_layout "
+                 "(scope_key TEXT PRIMARY KEY, binding TEXT NOT NULL, payload BLOB NOT NULL)")
     conn.execute("CREATE TABLE IF NOT EXISTS flow_display_search "
                  "(scope_key TEXT PRIMARY KEY, binding TEXT NOT NULL, payload BLOB NOT NULL)")
     conn.execute("CREATE TABLE IF NOT EXISTS verified_flow_block_checks "
@@ -29,8 +35,11 @@ def initialize(conn):
 
 
 def clear(conn, scope_key):
+    conn.execute("DELETE FROM verified_flow_page_heads WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM flow_validated_views WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM flow_prepared_blocks WHERE scope_key=?", (scope_key,))
+    conn.execute("DELETE FROM flow_display_columns WHERE scope_key=?", (scope_key,))
+    conn.execute("DELETE FROM flow_display_layout WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM flow_display_search WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM verified_flow_block_checks WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM verified_flow_content_checks WHERE scope_key=?", (scope_key,))
@@ -107,12 +116,101 @@ class _PreparedBlockMismatch(ValueError):
 
 
 def read(conn, scope_key, stub, decode, *, parsed_floats=False, encode_proof=None, encode_prepared=None,
-         parallel_decode=False):
+         parallel_decode=False, head_digest=None):
     try:
-        return _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, encode_prepared, parallel_decode)
+        return _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, encode_prepared, parallel_decode, head_digest)
     except _PreparedBlockMismatch:
         # A damaged derived record must never evict good authoritative blocks.
         return _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, None, False)
+
+
+def _page_head(conn, scope_key, head_digest, order_blob, block_hashes, decode):
+    record = conn.execute("SELECT payload FROM verified_flow_block_checks WHERE scope_key=?", (scope_key,)).fetchone()
+    if record is None:
+        return None, None, False
+    proof = record[0]
+    binding = ["flow.checked-pages.v1", scope_key, head_digest, hashlib.sha256(order_blob).hexdigest(),
+               hashlib.sha256(proof).hexdigest(), hashlib.sha256("".join(block_hashes).encode("ascii")).hexdigest()]
+    previous = conn.execute("SELECT payload FROM verified_flow_page_heads WHERE scope_key=?", (scope_key,)).fetchone()
+    try:
+        matches = previous is not None and decode(previous[0]) == binding
+    except Exception:
+        matches = False
+    return binding, proof, matches
+
+
+def read_ready_facts(conn, scope_key, stub, decode, decode_prepared, head_digest):
+    """Use only previously verified, byte-identical original and prepared buckets."""
+    from .flow_row_store import FlowFactPages
+
+    reference = stub.get(REFERENCE)
+    if not isinstance(reference, dict) or reference.get("scope_key") != scope_key:
+        return None
+    record = conn.execute("SELECT payload FROM verified_flow_order WHERE scope_key=?", (scope_key,)).fetchone()
+    if record is None:
+        return None
+    order_blob = record[0]
+    order = decode(order_blob)
+    identities = order["identities"]
+    if order["scope_key"] != scope_key or identity_order_hash(identities) != reference["order_hash"]:
+        return None
+    payload = {k: freeze_flow_value(v) for k, v in stub["metadata"].items()}
+    context = bundle_root_context(reference["context"], payload)
+    blobs = []
+    hashes = []
+    originals = []
+    cursor = conn.execute(
+        "SELECT b.bucket_id,b.payload,p.original_hash,p.payload AS prepared FROM verified_flow_blocks b "
+        "JOIN flow_prepared_blocks p ON b.scope_key=p.scope_key AND b.bucket_id=p.bucket_id "
+        "WHERE b.scope_key=? ORDER BY b.bucket_id", (scope_key,))
+    domain = flow_prepared_block.SCHEMA.encode("ascii")
+    for record in cursor:
+        if record["bucket_id"] != len(blobs):
+            return None
+        original = hashlib.sha256(record["payload"]).digest()
+        if original.hex() != record["original_hash"]:
+            return None
+        prepared = record["prepared"]
+        hashes.append(hashlib.sha256(domain + original + hashlib.sha256(prepared).digest()).hexdigest())
+        originals.append(original.hex())
+        blobs.append(prepared)
+    if len(blobs) != 256:
+        return None
+    _binding, proof, checked = _page_head(conn, scope_key, head_digest, order_blob, hashes, decode)
+    if checked:
+        from types import MappingProxyType
+
+        def load_hashes():
+            data = decode(proof)
+            return tuple(MappingProxyType(items) for items in data["row_hashes"])
+
+        index = FlowBucketIndex.from_checked_page_manifest(reference["manifest"], load_hashes)
+        by_identity = {key: bucket_id(key) for key in identities}
+    else:
+        index = _restore_bucket_index(conn, scope_key, reference, context, hashes, decode)
+        if index is None:
+            return None
+        by_identity = {k: number for number in range(256) for k in index.row_hashes(number)}
+    if (len(by_identity) != len(identities) or index.row_count != len(identities)
+            or not checked and set(identities) != by_identity.keys()):
+        return None
+    members = [set() for _ in range(256)]
+    for key, number in by_identity.items():
+        members[number].add(key)
+
+    def open_bucket(number, layouts):
+        header, packed = decode_prepared(blobs[number])
+        if header != [flow_prepared_block.SCHEMA, scope_key, number, originals[number]]:
+            raise ValueError("FLOW prepared bucket belongs to a different authority")
+        values = {row["row_key"]: row for row in flow_prepared_block.unpack(packed, layouts)}
+        if values.keys() != members[number]:
+            raise ValueError("FLOW prepared identities changed")
+        return values
+
+    pages = FlowFactPages(open_bucket)
+    payload["rows"] = FlowRowStore.from_verified_pages(context, index, identities, reference["order_hash"],
+                                                        by_identity, pages)
+    return payload
 
 
 def _prepared_records(cursor, scope_key, decode, parallel_decode):
@@ -147,7 +245,7 @@ def _prepared_records(cursor, scope_key, decode, parallel_decode):
             yield pending.popleft().result()
 
 
-def _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, encode_prepared, parallel_decode):
+def _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, encode_prepared, parallel_decode, head_digest=None):
     reference = stub[REFERENCE]
     if reference.get("scope_key") != scope_key:
         raise ValueError("FLOW cache scope mismatch")
@@ -241,6 +339,16 @@ def _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, encode_pre
     payload["rows"] = FlowRowStore(context, (rows[identity] for identity in identities),
                                    expected_manifest=reference["manifest"], parsed_floats=parsed_floats,
                                    _cache_value_layouts=value_layouts, _cache_bucket_index=checked_index)
+    if checked_index is not None and head_digest is not None and len(prepared_numbers) == 256 and encode_proof is not None:
+        # Only a fully checked canonical index can authorize this shorter future
+        # read. Every lookup compares the actual head, order, proof and 256 pairs
+        # of original/prepared ciphertexts from the same SQLite transaction.
+        try:
+            binding, _, matches = _page_head(conn, scope_key, head_digest, order_record["payload"], block_hashes, decode)
+            if binding is not None and not matches:
+                conn.execute("INSERT OR REPLACE INTO verified_flow_page_heads VALUES (?,?)", (scope_key, encode_proof(binding)))
+        except Exception:
+            pass
     if index is None and encode_proof is not None:
         # The ordinary decoder has now recomputed every actual row hash and
         # matched the full manifest. Retain those hashes for delta operations.
