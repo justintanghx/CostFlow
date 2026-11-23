@@ -3533,12 +3533,9 @@ class Grid(_GridSelectionView):
             if collapsed_groups is not None:
                 self.set_collapsed_groups(collapsed_groups)
             self.set_footer_row(footer)
-            self.clearSpans()
-            if any(
-                row.merge_group or row.shared_columns or row.span_overrides
-                for row in rows
-            ):
-                self._apply_spans()
+            # The span pass clears the previous layout and reads per-row
+            # overrides only inside a contiguous, nonempty merge group.
+            self._apply_spans()
             mode_key = self._mode_key(mode)
             row_level, column_level = self._levels_by_mode.get(mode_key, (4, 4))
             self._cc_row_level = row_level
@@ -3607,9 +3604,7 @@ class Grid(_GridSelectionView):
         self.setUpdatesEnabled(False)
         try:
             self._model.reconcile_authoritative_rows(incoming)
-            self.clearSpans()
-            if any(row.merge_group or row.shared_columns or row.span_overrides for row in incoming):
-                self._apply_spans()
+            self._apply_spans()
             self._apply_outline_visibility()
             self.set_footer_row(footer)
             self._update_footer_geometry()

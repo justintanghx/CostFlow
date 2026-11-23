@@ -35,6 +35,7 @@ def _finish(qapp, dialog):
 
 def test_large_result_list_scrolls_and_selects_last_identity(qapp):
     from PyQt6.QtCore import Qt
+
     from costflow.views.search_result_list import SearchResultList
 
     view = SearchResultList()

@@ -201,9 +201,9 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
     if not group_by_cost_code:
         return _FlowDisplayProjection(display_rows, True if hide_split_rows else bool(flat_layout), canonical_metadata, derived_row_ids)
 
-    from costflow.services.flow_ready_grid import ReadyGridRow
     from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
     from costflow.schema import split_multi_token
+    from costflow.services.flow_ready_grid import ReadyGridRow
 
     buckets: dict[str, list[GridRow]] = {}
     if group_layout is None:
@@ -257,6 +257,8 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
                   for code, positions, stats in group_layout)
     source_positions = {row.row_id: i for i, row in enumerate(canonical_rows)} if record_layout is not None else {}
     grouped_rows: list[GridRow] = []
+    existing_children = retained_children or {}
+    add_alias = getattr(canonical_metadata, "alias", None)
     for code, bucket, stats in groups:
         group_id = "__local_flow_cost_code__:" + hashlib.sha256(
             code.encode("utf-8")
@@ -359,7 +361,7 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
             # Each canonical leaf belongs to exactly one display bucket.
             # Code edits move that same leaf; its identity must not change
             # with its parent or Qt will discard persistent selections.
-            child = (retained_children or {}).get(canonical_row_id)
+            child = existing_children.get(canonical_row_id)
             if child is None or child.parent_row_key != group_id:
                 if isinstance(row, ReadyGridRow) and row._private is None:
                     child = ReadyGridRow(row.ready, row.position, group_id)
@@ -369,8 +371,8 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
                     child.row_id = f"{canonical_row_id}::local-cost-code::leaf"
                     child.parent_row_key = group_id
                     child.raw_cells["_canonical_row_id"] = canonical_row_id
-            if hasattr(canonical_metadata, "alias"):
-                canonical_metadata.alias(child.row_id, canonical_row_id)
+            if add_alias is not None:
+                add_alias(child.row_id, canonical_row_id)
                 bucket_derived_ids.add(child.row_id)
             else:
                 canonical_meta = canonical_metadata.get(canonical_row_id)
@@ -481,7 +483,6 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
             columns = search_store.read_flow_display_columns(snapshot.scope, layout_key)
             if columns is not None:
                 from costflow.services.flow_ready_grid import FlowReadyGrid, FlowRowMetadata, ReadyGridRow
-
                 from costflow.services.flow_search_projection import PackedFlowSearch
 
                 row_adapter = {}
@@ -5089,10 +5090,11 @@ class CloudAuthorityMixin:
         # projection; model edits and context changes still invalidate it.
         private_children = (dict(previous.get("private_children") or {})
                             if previous is not None and previous["key"][:-1] == key[:-1] else {})
+        display_rows = model.rows()
         if not restored_display:
             from costflow.services.flow_ready_grid import ReadyGridRow
 
-            for row in model.rows():
+            for row in display_rows:
                 if row.is_group:
                     continue
                 if isinstance(row, ReadyGridRow) and row.group_parent is not None:
@@ -5102,7 +5104,7 @@ class CloudAuthorityMixin:
         self._v2_flow_display_projection = {
             "key": key, "base_key": self._v2_flow_projection_reuse_key(snapshot, base_only=True)[:-1],
             "snapshot": snapshot, "base_rows": self._v2_base_grid_rows,
-            "rows": list(model.rows()), "private_children": private_children,
+            "rows": display_rows, "private_children": private_children,
             "flat_layout": self._v2_cloud_flow_presentation_source_flat_layout,
             "source_rows": self._v2_cloud_flow_presentation_source_rows,
             "display_flat_layout": bool(grid._authoritative_flat_layout),
