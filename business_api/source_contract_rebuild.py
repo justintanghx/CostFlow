@@ -540,6 +540,7 @@ async def queue_source_contract_projection_jobs(
     rows_skipped,
     batch_size=256,
     historical_reset_rebuild_id=None,
+    source_schedule_import=None,
 ):
     """Use existing leased jobs, with exact bounded source transactions.
 
@@ -583,6 +584,8 @@ async def queue_source_contract_projection_jobs(
         }
         if historical_reset_rebuild_id:
             request["historical_reset_rebuild_id"] = historical_reset_rebuild_id
+        if source_schedule_import is not None:
+            request["source_schedule_import"] = dict(source_schedule_import)
         queued.extend(
             await _queue_jobs(
                 cur,
@@ -605,6 +608,8 @@ async def queue_source_contract_projection_jobs(
         "comparison_project_ids": [],
         "source_contract_rebuild": True,
     }
+    if source_schedule_import is not None:
+        request["source_schedule_import"] = dict(source_schedule_import)
     queued.extend(
         await _queue_jobs(
             cur,

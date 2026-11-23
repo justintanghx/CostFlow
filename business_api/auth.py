@@ -8,10 +8,10 @@ import os
 import re
 import stat
 import uuid
-from pathlib import Path
-from urllib.parse import urlsplit
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -32,6 +32,14 @@ class AuthError(Exception):
         super().__init__(message)
         self.code = str(code or "authentication_failed")
         self.status_code = int(status_code)
+
+
+class ScheduledSfhActorRevoked(AuthError, ValueError):
+    """Positive current revocation evidence, not a connectivity or binding error."""
+
+    def __init__(self, actor_id: str, message: str = "api_schedule_forbidden"):
+        super().__init__(message, code="account_inactive", status_code=403)
+        self.actor_id = actor_id
 
 
 class AuthBackendUnavailable(AuthError):
@@ -156,13 +164,15 @@ class SupabaseAuthBackend:
         self._client = httpx.AsyncClient(
             timeout=self._settings.request_timeout_seconds,
             verify=self._settings.verify_tls,
+            follow_redirects=False,
         )
 
     async def close(self) -> None:
         await self._client.aclose()
 
-    def _source_identity_url(self) -> str:
-        value = self._settings.source_identity_read_url
+    def _source_identity_url(self, *, sfh: bool = False) -> str:
+        value = self._settings.sfh_identity_read_url if sfh else self._settings.source_identity_read_url
+        member = "/internal/source-identities/sfh/current" if sfh else "/internal/source-identities/current"
         try:
             parsed = urlsplit(value)
             if (type(value) is not str or value != value.strip() or not value
@@ -170,18 +180,23 @@ class SupabaseAuthBackend:
                     or not parsed.hostname or parsed.username is not None or parsed.password is not None
                     or parsed.query or parsed.fragment or "?" in value or "#" in value
                     or any(character.isspace() for character in value)
-                    or parsed.path not in {"/internal/source-identities/current",
-                                           "/admin-api/internal/source-identities/current"}):
+                    or parsed.path not in {member, "/admin-api" + member}):
                 raise ValueError()
-            parsed.port  # Reject malformed or out-of-range ports without echoing the URL.
+            _ = parsed.port  # Reject malformed or out-of-range ports without echoing the URL.
+            if sfh and self._settings.sfh_identity_peer_origin != "https://" + parsed.netloc:
+                raise ValueError()
         except (ValueError,TypeError,AttributeError):
             raise AuthBackendUnavailable("source identity reader is not configured",
                 code="backend_current_identity_unwired",status_code=503) from None
         return value
 
-    def _source_identity_token(self) -> str:
+    def _source_identity_token(self, *, sfh: bool = False) -> str:
         try:
-            path = Path(self._settings.source_identity_read_token_file)
+            path = Path(self._settings.sfh_identity_read_token_file if sfh else self._settings.source_identity_read_token_file)
+            if sfh and self._settings.source_identity_read_token_file:
+                vendor_path = Path(self._settings.source_identity_read_token_file)
+                if path.resolve() == vendor_path.resolve():
+                    raise ValueError()
             if not path.is_absolute() or path.is_symlink():
                 raise ValueError()
             with path.open("rb") as stream:
@@ -201,6 +216,30 @@ class SupabaseAuthBackend:
         return token
 
     @property
+    def current_identity_source_ids(self) -> frozenset[str]:
+        """Advertise only the dedicated source-specific reader, never alias vendor."""
+        if self.sfh_identity_reader_ready:
+            return frozenset({"vendor_master", "sfh_contracts"})
+        return frozenset({"vendor_master"})
+
+    @property
+    def sfh_identity_reader_ready(self) -> bool:
+        try:
+            actor = self._settings.sfh_identity_actor_id
+            if str(uuid.UUID(actor)) != actor:
+                return False
+            self._source_identity_url(sfh=True)
+            self._source_identity_token(sfh=True)
+        except (AuthBackendUnavailable, TypeError, ValueError, AttributeError):
+            return False
+        return True
+
+    async def current_sfh_user_by_id(self, user_id: str) -> UserContext:
+        if user_id != self._settings.sfh_identity_actor_id:
+            raise AuthError("configured SFH identity does not match", code="current_identity_scope_denied")
+        return await self._current_source_user_by_id(user_id, sfh=True)
+
+    @property
     def current_identity_reader_ready(self) -> bool:
         try:
             self._source_identity_url()
@@ -210,22 +249,36 @@ class SupabaseAuthBackend:
         return True
 
     async def current_user_by_id(self, user_id: str) -> UserContext:
+        """Keep the existing vendor-master identity route and credential."""
+        return await self._current_source_user_by_id(user_id, sfh=False)
+
+    async def _current_source_user_by_id(self, user_id: str, *, sfh: bool) -> UserContext:
         """Read current authoritative identity without a human bearer or cached role."""
         try:
             if type(user_id) is not str or str(uuid.UUID(user_id)) != user_id:
                 raise ValueError()
         except (ValueError,TypeError,AttributeError):
             raise AuthError("current identity id invalid",code="current_identity_id_invalid") from None
-        url = self._source_identity_url()
-        token = self._source_identity_token()
+        url = self._source_identity_url(sfh=sfh)
+        token = self._source_identity_token(sfh=sfh)
         try:
             response = await self._client.post(url,follow_redirects=False,
                 headers={"X-CostFlow-Source-Identity-Token":token},
-                json={"source_id":"vendor_master","org_id":"local","user_id":user_id})
+                json={"source_id":"sfh_contracts" if sfh else "vendor_master","org_id":"local","user_id":user_id})
         except httpx.HTTPError:
             raise AuthBackendUnavailable("current identity provider unavailable",
                 code="backend_current_identity_unavailable",status_code=503) from None
         if response.status_code in {403,404}:
+            if sfh:
+                try:
+                    detail = response.json()
+                except ValueError:
+                    detail = None
+                if (response.status_code == 403 and len(response.content) <= 512
+                        and detail == {"detail": {"code": "sfh_current_actor_revoked"}}):
+                    raise ScheduledSfhActorRevoked(user_id)
+                raise AuthBackendUnavailable("SFH identity revocation not established",
+                    code="backend_current_identity_unavailable", status_code=503)
             raise AuthError("current identity is inactive or unavailable",code="account_inactive")
         if response.status_code == 401:
             raise AuthBackendUnavailable("current identity reader authentication rejected",
