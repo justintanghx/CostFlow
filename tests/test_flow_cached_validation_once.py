@@ -514,6 +514,43 @@ def test_late_display_writers_preserve_current_generation(tmp_path):
     assert read("cell/n") == [[], [0]]
 
 
+def test_viewport_column_reads_verify_actual_bytes_and_preserve_newer_generation(tmp_path):
+    from types import SimpleNamespace
+
+    from costflow.services.flow_ready_grid import FlowReadyGrid, ReadyGridRow, columns_for_storage
+    from costflow.views.grid_columns import FlowGridRow
+
+    _, cache, envelope = _cached_runtime(tmp_path)
+    scope = envelope.manifest.scope
+    authority = {"revision": envelope.manifest.revision, "content_hash": envelope.manifest.content_hash}
+    facts = FlowGridRow(row_id="r", record_id=1, level=0, cells={"remark": "first"})
+    fields = dict(columns_for_storage([facts], [SimpleNamespace(key="remark")], None))
+    cache.write_flow_display_columns(scope, "one", fields.items(), **authority)
+    old, names = cache.read_flow_display_columns(scope, "one", first_viewport=True)
+    loaded = []
+
+    def fact(position):
+        loaded.append(position)
+        return facts, {}
+
+    ready = FlowReadyGrid(old, names, ["r"], None, fact)
+    row = ReadyGridRow(ready, 0)
+    fields["cell/remark"] = [["second"], [2]]
+    cache.write_flow_display_columns(scope, "two", fields.items(), **authority)
+    assert row.cells["remark"] == "first" and loaded == [0]
+    row.cells["remark"] = "private"
+    assert facts.cells["remark"] == "first"
+    current, _ = cache.read_flow_display_columns(scope, "two", first_viewport=True)
+    assert current("cell/remark") == [["second"], [2]]
+    with cache._connect() as conn:
+        conn.execute("UPDATE flow_display_columns SET payload=? WHERE field='cell/remark'", (b"broken",))
+    assert current("cell/remark") is None
+    assert cache.read_flow_display_columns(scope, "two", first_viewport=True) is None
+    cache.write_flow_display_columns(scope, "two", fields.items(), **authority)
+    rebuilt, _ = cache.read_flow_display_columns(scope, "two", first_viewport=True)
+    assert rebuilt("cell/remark") == [["second"], [2]]
+
+
 def test_style_upgrade_changes_only_its_pinned_generation(tmp_path):
     _, cache, envelope = _cached_runtime(tmp_path)
     scope = envelope.manifest.scope

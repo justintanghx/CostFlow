@@ -1591,7 +1591,7 @@ class VerifiedSnapshotStore:
             identity, layout = self._decode_payload(payload)
             if identity != [1, scope_key, binding]:
                 return None
-            columns = self.read_flow_display_columns(scope, binding)
+            columns = self.read_flow_display_columns(scope, binding, first_viewport=True)
             if columns is None:
                 return None
             read, names = columns
@@ -1608,8 +1608,8 @@ class VerifiedSnapshotStore:
         except (sqlite3.Error, OSError, TypeError, ValueError, KeyError, zlib.error, ReadCacheProtectionError):
             return None
 
-    def read_flow_display_columns(self, scope, binding):
-        """Pin the authenticated column generation. Decode individual columns on demand."""
+    def read_flow_display_columns(self, scope, binding, *, first_viewport=False):
+        """Pin a scoped digest directory and verify the actual bytes used by the view."""
         scope_key = _scope_key(scope)
         try:
             with self._connect() as conn:
@@ -1623,12 +1623,18 @@ class VerifiedSnapshotStore:
                 if identity != ["flow.columns.v4", scope_key, binding] or not isinstance(digests, dict):
                     return None
                 blobs = {}
-                for name, data in conn.execute("SELECT field,payload FROM flow_display_columns "
-                                               "WHERE scope_key=? AND field<>''", (scope_key,)):
+                query = "SELECT field,payload FROM flow_display_columns WHERE scope_key=? AND field<>''"
+                if first_viewport:
+                    # Query and geometry are complete at publication. The other cell
+                    # vectors have independently verified business facts as their fallback.
+                    query += " AND field IN ('head','style','search','viewport','raw/row_kind','raw/ledger_comparison')"
+                for name, data in conn.execute(query, (scope_key,)):
                     if hashlib.sha256(data).hexdigest() != digests.get(name):
                         return None
                     blobs[name] = data
-                if blobs.keys() != digests.keys() or not {"head", "style"} <= blobs.keys():
+                if not {"head", "style"} <= blobs.keys() or (not first_viewport and blobs.keys() != digests.keys()):
+                    return None
+                if first_viewport and any(name in digests and name not in blobs for name in ("search", "viewport")):
                     return None
         except (sqlite3.Error, ValueError, TypeError, KeyError, OSError, ReadCacheProtectionError, zlib.error) as exc:
             logging.getLogger(__name__).warning("FLOW display columns rejected (%s)", type(exc).__name__)
@@ -1637,7 +1643,27 @@ class VerifiedSnapshotStore:
         def read(name):
             if name == "search":
                 return self._read_packed_flow_search(scope_key, binding, record[0], blobs[name], digests[name])
-            header, value = self._decode_payload(blobs[name])
+            data = blobs.get(name)
+            if data is None:
+                # The digest is from the authenticated directory pinned on this open.
+                # A new generation can reuse a field only if its actual bytes match.
+                try:
+                    with self._connect() as conn:
+                        conn.execute("BEGIN")
+                        field = conn.execute("SELECT payload FROM flow_display_columns WHERE scope_key=? AND field=?",
+                                             (scope_key, name)).fetchone()
+                        if field is None or hashlib.sha256(field[0]).hexdigest() != digests[name]:
+                            retired = conn.execute("DELETE FROM flow_display_columns WHERE scope_key=? AND field='' "
+                                                   "AND binding=? AND payload=?", (scope_key, binding, record[0]))
+                            if retired.rowcount:
+                                logging.getLogger(__name__).warning("FLOW display column invalidated; using verified facts")
+                            return None
+                        data = field[0]
+                except sqlite3.Error as exc:
+                    logging.getLogger(__name__).warning("FLOW display column unavailable (%s); using verified facts",
+                                                        type(exc).__name__)
+                    return None
+            header, value = self._decode_payload(data)
             if header != ["flow.column.v4", scope_key, name]:
                 raise ValueError("FLOW display column binding changed")
             if name == "style":
@@ -1649,7 +1675,7 @@ class VerifiedSnapshotStore:
                     return compact
             return value
 
-        return read, blobs.keys()
+        return read, digests.keys()
 
     def _read_packed_flow_search(self, scope_key, binding, previous_head, original, digest):
         prefix = ("flow.search.utf8.v1/" + scope_key + "\n").encode("ascii")

@@ -186,7 +186,8 @@ class FlowReadyGrid:
         if column is None:
             if field not in self.names:
                 return _FALLBACK
-            column = self.columns[field] = self._unpack_column(self.read_column(field), len(self.ids))
+            packed = self.read_column(field)
+            column = self.columns[field] = _FALLBACK if packed is None else self._unpack_column(packed, len(self.ids))
         return column
 
     def _complete_pristine_rows(self, rows, field):
