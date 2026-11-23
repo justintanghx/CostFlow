@@ -720,7 +720,7 @@ class SearchDialog(QDialog):
         controls = (self.lst_results, self.btn_prev, self.btn_next,
                     self.btn_replace, self.btn_replace_all)
         self._local_search = {
-            "grid": grid, "query": query,
+            "grid": grid, "query": query, "query_utf8": query.encode("utf-8"),
             "rows": enumerate(rows), "keys": tuple(col.key for col in cols),
             "context": self._current_result_context(), "matches": CellMatches(rows, cols), "signals": signals,
             "controls": [(control, control.isEnabled()) for control in controls],
@@ -800,10 +800,13 @@ class SearchDialog(QDialog):
                 row_idx, row = entry
                 if row.is_group:
                     continue
+                offset = row_idx * width
+                direct = getattr(row, "append_search_matches", None)
+                if direct is not None and direct(keys, state["query_utf8"], positions, offset):
+                    continue
                 cells = row.cells
                 search_text = getattr(cells, "search_text", None)
                 packed = search_text(keys) if search_text is not None else None
-                offset = row_idx * width
                 if packed is None:
                     positions.extend(offset + i for i, key in enumerate(keys)
                                      if query in normalize_for_search(cells.get(key, "")))

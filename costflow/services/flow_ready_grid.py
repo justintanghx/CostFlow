@@ -5,7 +5,6 @@ import copy
 from collections.abc import MutableMapping, Set
 
 from costflow.services.bounded_json import CanonicalJsonFloat
-from costflow.services.flow_column_values import FlowCellOverlay
 from costflow.views.grid_columns import FlowGridRow
 
 HEAD = ("record_id", "level", "is_group", "background", "cost_code_level", "default_collapsed",
@@ -155,17 +154,40 @@ class FlowReadyGrid:
             column = self.columns[field] = self._unpack_column(self.read_column(field), len(self.ids))
         return column
 
-    def header_choices(self, rows, key):
-        """Read distinct values and colours from a complete, pristine canonical column."""
+    def _complete_pristine_rows(self, rows, field):
         if len(rows) != len(self.ids):
-            return None
+            return False
         for position, row in enumerate(rows):
             if (not isinstance(row, ReadyGridRow) or row.ready is not self or row.position != position
                     or row._private is not None or row.group_parent is not None):
-                return None
+                return False
             data = vars(row)
-            if ("cell_backgrounds" in data or ("cells" in data and not isinstance(data["cells"], _Cells))):
-                return None
+            if field in data:
+                cells = data[field]
+                if not isinstance(cells, _Cells) or cells.row is not row or cells.raw != (field == "raw_cells"):
+                    return False
+        return True
+
+    def contract_row_counts(self, rows):
+        if not self._complete_pristine_rows(rows, "raw_cells"):
+            return None
+        column = self._column("raw/row_kind")
+        if column is _FALLBACK:
+            return None
+        pool, positions = column
+        if 1 in positions:
+            return None
+        counts = {"contract": 0, "line": 0}
+        for slot, value in enumerate(pool, 2):
+            kind = str(value or "").strip().casefold()
+            if kind in counts:
+                counts[kind] += positions.count(slot)
+        return counts["contract"], counts["line"]
+
+    def header_choices(self, rows, key):
+        """Read distinct values and colours from a complete, pristine canonical column."""
+        if not self._complete_pristine_rows(rows, "cells") or any("cell_backgrounds" in vars(row) for row in rows):
+            return None
         column = self._column("cell/" + key)
         if column is _FALLBACK:
             return None
@@ -210,9 +232,8 @@ class FlowReadyGrid:
         return _FALLBACK if slot == 1 else pool[slot - 2]
 
 
-class _Cells(FlowCellOverlay):
-    # Filtering and financial consumers already accept FlowCellOverlay. A private
-    # business row takes over for writes, iteration and non-indexable values.
+class _Cells(MutableMapping):
+    """Read cached fields directly and keep row writes in a private mapping."""
     def __init__(self, row, raw):
         self.row = row
         self.raw = raw
@@ -271,6 +292,11 @@ class _Cells(FlowCellOverlay):
     def items(self):
         return self._real_cells().items()
 
+    def copy(self):
+        return copy.copy(self._real_cells())
+
+    __copy__ = copy
+
     def __deepcopy__(self, memo):
         return copy.deepcopy(self._real_cells(), memo)
 
@@ -304,6 +330,19 @@ class ReadyGridRow(FlowGridRow):
             self.row_id += "::local-cost-code::leaf"
             self.parent_row_key = parent
             self.cost_code_level = 2
+
+    def append_search_matches(self, keys, query, destination, offset):
+        binding = self.ready.queries
+        if self._private is not None or binding is None or keys != binding[0]:
+            return False
+        current = vars(self).get("cells")
+        if current is not None and (not isinstance(current, _Cells) or current.row is not self or current.raw):
+            return False
+        search = getattr(binding[1], "append_matches", None)
+        if search is None:
+            return False
+        search(self.position, query, destination, offset)
+        return True
 
     def materialize(self):
         if self._private is None:

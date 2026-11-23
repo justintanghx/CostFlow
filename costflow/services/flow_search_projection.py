@@ -62,6 +62,8 @@ class PackedFlowSearch:
         from struct import unpack_from
         from sys import byteorder
 
+        if len(data) < 4:
+            raise ValueError("truncated FLOW search header")
         count = unpack_from("<I", data)[0]
         cut = 4 + 4 * (count + 1)
         if count != len(positions) or cut > len(data):
@@ -71,7 +73,7 @@ class PackedFlowSearch:
         if byteorder != "little":
             offsets.byteswap()
         if (offsets[0] != 0 or offsets[-1] != len(data) - cut
-                or any(right < left for left, right in zip(offsets, offsets[1:]))):
+                or any(right < left for left, right in zip(offsets, offsets[1:], strict=False))):
             raise ValueError("invalid FLOW search offsets")
         self.offsets, self.data, self.base, self.positions = offsets, data, cut, positions
 
@@ -95,6 +97,20 @@ class PackedFlowSearch:
         if byteorder != "little":
             offsets.byteswap()
         return b"".join((pack("<I", len(rows)), offsets.tobytes(), text))
+
+    def append_matches(self, position, query, destination, offset):
+        """Match a normalized UTF-8 query inside the indexed row and its individual cells."""
+        start = self.base + self.offsets[position]
+        limit = self.base + self.offsets[position + 1]
+        column = 0
+        while (hit := self.data.find(query, start, limit)) >= 0:
+            column += self.data.count(b"\0", start, hit)
+            destination.append(offset + column)
+            end = self.data.find(b"\0", hit, limit)
+            if end == -1:
+                break
+            start = end + 1
+            column += 1
 
     def __getitem__(self, identity):
         i = self.positions[identity]

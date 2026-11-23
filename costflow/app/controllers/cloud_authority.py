@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import uuid
+from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from functools import partial
@@ -5743,7 +5744,16 @@ class CloudAuthorityMixin:
         if mode == ViewMode.FLOW:
             self._v2_update_header_markers()
             self._v2_update_filter_status_label()
-            self._v2_retain_flow_display_projection(snapshot, previous=retained)
+            projection = self.__dict__.get("_v2_flow_display_projection")
+            # The same publication may already have retained its complete or filtered
+            # projection above. A draft/model edit invalidates it synchronously.
+            if (projection is None or projection["snapshot"] is not snapshot
+                    or projection.get("dirty_row_ids")
+                    or projection["base_rows"] is not self._v2_base_grid_rows
+                    or projection["display"] is not self._v2_cloud_financial_display
+                    or projection["key"] != self._v2_flow_projection_reuse_key(snapshot)
+                    or not self._v2_dyn_grid.grid_model().has_row_sequence(projection["rows"])):
+                self._v2_retain_flow_display_projection(snapshot, previous=retained)
             installation = self.__dict__.get("_v2_cloud_grid_installation")
             if installation is not None:
                 # Filters may have replaced the initial model rows. Bind reuse
@@ -6125,8 +6135,16 @@ class CloudAuthorityMixin:
         ):
             raise CloudFinancialDisplayError("authoritative FLOW footer is missing")
         scope = getattr(snapshot, "scope", None)
+        rows = list(rows)
+        contract_counts = None
+        if authoritative_footer is not None and mode == ViewMode.FLOW and rows:
+            from costflow.services.flow_ready_grid import ReadyGridRow
+
+            if isinstance(rows[0], ReadyGridRow):
+                contract_counts = rows[0].ready.contract_row_counts(rows)
         display = build_cloud_financial_display(
-            rows=list(rows),
+            rows=rows,
+            contract_row_counts=contract_counts,
             columns=visible_columns(mode, getattr(self, "_v2_hidden_keys", set())),
             view_key=mode.value,
             scope_key=str(getattr(scope, "project_id", "") or ""),
@@ -8884,7 +8902,7 @@ class CloudAuthorityMixin:
                 seen.add(identity)
                 raw_cells = getattr(row, "raw_cells", None)
                 cells = getattr(row, "cells", None)
-                if not isinstance(raw_cells, (dict, FlowCellOverlay)) or not isinstance(cells, (dict, FlowDisplayCells)):
+                if not isinstance(raw_cells, Mapping) or not isinstance(cells, MutableMapping):
                     continue
                 source_values = {
                     str(key): value
@@ -11423,7 +11441,7 @@ def _cloud_grid_row_identity_candidates(row: Any) -> set[str]:
         if value not in {"", "-1"}:
             candidates.add(f"{attribute}:{value}")
     raw_cells = getattr(row, "raw_cells", None)
-    if isinstance(raw_cells, (dict, FlowCellOverlay)):
+    if isinstance(raw_cells, Mapping):
         for key in ("record_key", "project_uid", "project_id", "entity_id", "id"):
             value = str(raw_cells.get(key) or "").strip()
             if value not in {"", "-1"}:
@@ -11527,7 +11545,7 @@ def _restore_cloud_grid_repaint_state(grid, captured: dict[str, Any]) -> None:
                 match = any(str(getattr(row, key, "") or "").strip() in values for key, values in attr_keys)
             if not match and raw_keys:
                 raw = getattr(row, "raw_cells", None)
-                match = isinstance(raw, (dict, FlowCellOverlay)) and any(
+                match = isinstance(raw, Mapping) and any(
                     str(raw.get(key) or "").strip() in values for key, values in raw_keys)
             if match and start is None:
                 start = index

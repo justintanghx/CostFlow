@@ -79,6 +79,7 @@ def build_cloud_financial_display(
     snapshot_revision: str,
     financial_contract: Mapping[str, Any] | None,
     authoritative_footer: Mapping[str, Any] | None = None,
+    contract_row_counts: tuple[int, int] | None = None,
     expected_query_hash: str = "",
     expected_total_count: int | None = None,
     expected_result_content_hash: str = "",
@@ -123,14 +124,17 @@ def build_cloud_financial_display(
     )
     eligible = []
     detail_count = contract_count = contract_line_count = 0
-    for row in rows:
-        kind = _row_kind(row)
-        contract_count += kind == "contract"
-        contract_line_count += kind == "line"
-        if (bound_footer is None and str(getattr(row, "row_id", "") or "") != "__totals__"
-                and not _row_is_deleted(row)):
-            eligible.append(row)
-            detail_count += not bool(getattr(row, "is_group", False))
+    if bound_footer is not None and view_key == "flow" and contract_row_counts is not None:
+        contract_count, contract_line_count = contract_row_counts
+    else:
+        for row in rows:
+            kind = _row_kind(row)
+            contract_count += kind == "contract"
+            contract_line_count += kind == "line"
+            if (bound_footer is None and str(getattr(row, "row_id", "") or "") != "__totals__"
+                    and not _row_is_deleted(row)):
+                eligible.append(row)
+                detail_count += not bool(getattr(row, "is_group", False))
     if bound_footer is None:
         totals = {
             key: _sum_authoritative_column(eligible, key=key, view_key=view_key, rows_are_eligible=True)

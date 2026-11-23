@@ -5,7 +5,12 @@ from types import SimpleNamespace
 import pytest
 
 from costflow.services.flow_column_values import flow_json_default
-from costflow.services.flow_ready_grid import FlowReadyGrid, FlowRowMetadata, ReadyGridRow, columns_for_storage
+from costflow.services.flow_ready_grid import (
+    FlowReadyGrid,
+    FlowRowMetadata,
+    ReadyGridRow,
+    columns_for_storage,
+)
 from costflow.services.flow_row_store import FlowFactPages, FlowValueDict, _FlowFactReference
 from costflow.services.flow_selection_index import FlowSelectionIndex
 from costflow.views.grid_columns import FlowGridRow
@@ -69,6 +74,31 @@ def test_ready_rows_materialize_only_requested_edits_and_keep_private_children()
     leaf.cell_fg["remark"] = "blue"
     assert copy.deepcopy(leaf).cell_fg["remark"] == "blue"
     assert base.cell_fg["remark"] == "red" and calls == [0]
+
+
+def test_packed_search_uses_display_order_and_private_edits_fall_back():
+    from costflow.services.flow_search_projection import PackedFlowSearch
+
+    keys = ("code", "remark")
+    rows = [
+        FlowGridRow("a", 1, 0, cells={"code": "AA", "remark": "末 AA aa"}),
+        FlowGridRow("b", 2, 0, cells={"code": "末", "remark": ""}),
+    ]
+    records = dict(columns_for_storage(rows, [SimpleNamespace(key=key) for key in keys], None))
+    index = PackedFlowSearch(records.pop("search"), {"a": 0, "b": 1})
+    records = json.loads(json.dumps(records))
+    ready = FlowReadyGrid(records.__getitem__, records, ["a", "b"], (keys, index), lambda i: (rows[i], {}))
+    leaf_b, leaf_a = ReadyGridRow(ready, 1, "G"), ReadyGridRow(ready, 0, "G")
+    result = []
+    assert leaf_b.append_search_matches(keys, "末".encode(), result, 0)
+    assert leaf_a.append_search_matches(keys, "末".encode(), result, 2)
+    assert result == [0, 3]
+    result.clear()
+    assert leaf_a.append_search_matches(keys, b"aa", result, 2)
+    assert result == [2, 3] and not ready.original
+    leaf_a.cells["remark"] = "private"
+    assert not leaf_a.append_search_matches(keys, b"aa", [], 2)
+    assert not leaf_b.append_search_matches(keys[::-1], b"aa", [], 0)
 
 
 def test_selection_index_matches_only_direct_identity_overlaps():
