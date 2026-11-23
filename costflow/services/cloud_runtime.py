@@ -1588,14 +1588,17 @@ class VerifiedSnapshotStore:
         """Read a single scoped display generation while verifying the facts."""
         from concurrent.futures import ThreadPoolExecutor
 
+        from .flow_search_projection import PreparedFlowLayout
+
         scope_key = _scope_key(scope)
         try:
             with self._connect() as conn:
-                record = conn.execute("SELECT binding,payload FROM flow_display_layout WHERE scope_key=?",
+                record = conn.execute("SELECT l.binding,l.payload,s.total_count FROM flow_display_layout l "
+                                      "JOIN verified_snapshots s ON s.scope_key=l.scope_key WHERE l.scope_key=?",
                                       (scope_key,)).fetchone()
             if record is None:
                 return None
-            binding, payload = record
+            binding, payload, count = record
             identity, layout = self._decode_payload(payload)
             if identity != [1, scope_key, binding]:
                 return None
@@ -1606,13 +1609,14 @@ class VerifiedSnapshotStore:
             if not {"head", "style", "search"} <= names:
                 return None
             fields = [name for name in ("search", "head", "style", "viewport") if name in names]
-            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="flow-display") as pool:
+            with ThreadPoolExecutor(max_workers=3, thread_name_prefix="flow-display") as pool:
+                grouping = pool.submit(PreparedFlowLayout, layout, count)
                 decoded = dict(zip(fields, pool.map(read, fields), strict=True))
 
             def read_field(name):
                 return decoded.pop(name) if name in decoded else read(name)
 
-            return binding, layout, (read_field, names)
+            return binding, grouping.result(), (read_field, names)
         except (sqlite3.Error, OSError, TypeError, ValueError, KeyError, zlib.error, ReadCacheProtectionError):
             return None
 

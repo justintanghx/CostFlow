@@ -55,6 +55,25 @@ def valid_group_layout(groups, count):
     return True
 
 
+class PreparedFlowLayout(list):
+    """A private layout from one authenticated read, prepared alongside its facts."""
+
+    def __init__(self, layout, count):
+        from .flow_selection_index import FlowSelectionIndex
+
+        if type(layout) is not list or len(layout) != 2 or not valid_group_layout(layout[0], count):
+            raise ValueError("invalid cached FLOW group layout")
+        super().__init__(layout)
+        self.count = count
+        self.codes = [None] * count
+        display_count = len(layout[0])
+        for code, positions, _stats in layout[0]:
+            display_count += len(positions)
+            for pos in positions:
+                self.codes[pos] = code
+        self.selection = FlowSelectionIndex.prepare_membership(display_count, layout[1])
+
+
 class PackedFlowSearch:
     """Sequential UTF-8 cell records with stable row positions and no GridRow dependency."""
     def __init__(self, data, positions):

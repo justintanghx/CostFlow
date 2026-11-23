@@ -502,14 +502,19 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
     layout = saved_layout = record_layout = None
     if (ordered_ids is not None and context.group_by_cost_code
             and callable(getattr(search_store, "read_flow_layout", None))):
-        from costflow.services.flow_search_projection import layout_binding, valid_group_layout
+        from costflow.services.flow_search_projection import (
+            PreparedFlowLayout,
+            layout_binding,
+            valid_group_layout,
+        )
 
         layout_key = layout_binding(snapshot, context)
         warm = getattr(snapshot.rows, "__dict__", {}).pop("_prepared_display_read", None)
         if warm is not None and warm[0] != layout_key:
             warm = None
         saved_layout = warm[1] if warm is not None else search_store.read_flow_layout(snapshot.scope, layout_key)
-        if (isinstance(saved_layout, list) and len(saved_layout) == 2
+        compiled = saved_layout if type(saved_layout) is PreparedFlowLayout and saved_layout.count == len(ordered_ids) else None
+        if (compiled is not None or isinstance(saved_layout, list) and len(saved_layout) == 2
                 and valid_group_layout(saved_layout[0], len(ordered_ids))):
             layout = saved_layout[0]
             columns = warm[2] if warm is not None else search_store.read_flow_display_columns(snapshot.scope, layout_key)
@@ -549,7 +554,11 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
                             heads = read("head")
                             ready = FlowReadyGrid(*columns, ordered_ids, None, materialize,
                                                   structure=(heads, styles.result()))
-                            ready.bind_group_codes(layout, context.hide_split_rows)
+                            if compiled is None:
+                                ready.bind_group_codes(layout, context.hide_split_rows)
+                            else:
+                                ready.group_codes = compiled.codes
+                                ready.hide_split_rows = context.hide_split_rows
                             rows = ReadyCanonicalRows(ready)
                             flat = ready.is_flat()
                             metadata = FlowRowMetadata(ready, snapshot.rows.row_id_to_position)
@@ -558,7 +567,8 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
                                 group_by_cost_code=True, hide_split_rows=context.hide_split_rows,
                                 language=context.language, cancelled=cancelled, group_layout=layout, indexed_groups=True,
                             )
-                            selection = FlowSelectionIndex.restore(display.rows, saved_layout[1])
+                            selection = FlowSelectionIndex.restore(display.rows, saved_layout[1],
+                                                                  prepared=compiled.selection if compiled is not None else None)
                             if isinstance(display.rows, FlowGroupedRows):
                                 from weakref import ref
 

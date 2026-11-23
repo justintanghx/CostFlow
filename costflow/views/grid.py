@@ -251,6 +251,8 @@ class GroupedHeader(QHeaderView):
         base_font = self.font()
         painter.fillRect(self.viewport().rect(), QColor("#F4F6F9"))
 
+        dirty = event.rect().adjusted(-2, -2, 2, 2)
+
         # ---- 第二行(leaf 列名): 逐列独立, 无合并 → 不存在覆盖问题。
         painter.setFont(_bold_font(base_font, self._zoomed_pt(9)))
         for idx in range(n):
@@ -260,6 +262,8 @@ class GroupedHeader(QHeaderView):
             if w <= 0:
                 continue
             leaf_rect = QRect(x, row_h, w, h - row_h)
+            if not dirty.intersects(leaf_rect):
+                continue
             marked = col.key in self._marked_keys
             painter.fillRect(leaf_rect, QColor("#FFF2CC") if marked else QColor("#F4F6F9"))
             painter.setPen(QColor("#7A4F00") if marked else QColor("#475467"))

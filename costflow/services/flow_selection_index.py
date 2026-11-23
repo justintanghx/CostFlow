@@ -26,19 +26,15 @@ class FlowSelectionIndex:
                     first[token] = index
         return list(shared.values())
 
-    @classmethod
-    def restore(cls, rows, overlaps):
-        from .flow_ready_grid import FlowGroupedRows
-
-        positions = (rows.identity_positions() if isinstance(rows, FlowGroupedRows)
-                     else {row.row_id: i for i, row in enumerate(rows)})
-        if len(positions) != len(rows) or not all(positions) or "-1" in positions or type(overlaps) is not list:
-            raise ValueError("ambiguous FLOW selection identities")
-        membership = [None] * len(rows)
+    @staticmethod
+    def prepare_membership(count, overlaps):
+        if type(overlaps) is not list:
+            raise ValueError("invalid FLOW selection overlaps")
+        membership = [None] * count
         groups = []
         for indices in overlaps:
             if (not isinstance(indices, list) or len(indices) < 2
-                    or any(type(i) is not int or not 0 <= i < len(rows) for i in indices)
+                    or any(type(i) is not int or not 0 <= i < count for i in indices)
                     or len(set(indices)) != len(indices)):
                 raise ValueError("invalid FLOW selection membership")
             number = len(groups)
@@ -49,6 +45,22 @@ class FlowSelectionIndex:
                     membership[position] = [number]
                 else:
                     members.append(number)
+        return groups, membership
+
+    @classmethod
+    def restore(cls, rows, overlaps, *, prepared=None):
+        from .flow_ready_grid import FlowGroupedRows
+
+        positions = (rows.identity_positions() if isinstance(rows, FlowGroupedRows)
+                     else {row.row_id: i for i, row in enumerate(rows)})
+        if len(positions) != len(rows) or not all(positions) or "-1" in positions:
+            raise ValueError("ambiguous FLOW selection identities")
+        if prepared is None:
+            groups, membership = cls.prepare_membership(len(rows), overlaps)
+        else:
+            groups, membership = prepared
+            if len(membership) != len(rows):
+                raise ValueError("FLOW selection layout changed")
         return cls(positions, groups, membership)
 
     def selected_ranges(self, source, ranges, target):
