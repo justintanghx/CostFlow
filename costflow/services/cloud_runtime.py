@@ -1695,20 +1695,18 @@ class VerifiedSnapshotStore:
 
         # The authenticated directory pins the source ciphertext for this scope.
         # The protected derivative binds that exact source to a verified frame.
-        source_id = b"CostFlow search frame v2\0" + scope_key.encode("ascii") + bytes.fromhex(digest)
+        source_id = b"CostFlow search frame v3\0" + scope_key.encode("ascii") + bytes.fromhex(digest)
         if zstd is not None:
             try:
+                from .flow_search_projection import open_query_frame
+
                 with self._connect() as conn:
                     row = conn.execute("SELECT payload FROM flow_display_fast_search "
                                        "WHERE scope_key=? AND source_digest=?", (scope_key, digest)).fetchone()
                 if row is not None:
-                    packet = self._protector.unprotect(row[0])
-                    if packet.startswith(source_id):
-                        offset = len(source_id)
-                        frame = memoryview(packet)[offset + 32:]
-                        if hashlib.sha256(frame).digest() == packet[offset:offset + 32]:
-                            return zstd.decompress(frame)
-            except (sqlite3.Error, ReadCacheProtectionError, zstd.ZstdError, ValueError, OSError):
+                    frame = open_query_frame(row[0], source_id, self._protector)
+                    return zstd.decompress(frame)
+            except (ImportError, sqlite3.Error, ReadCacheProtectionError, zstd.ZstdError, ValueError, OSError):
                 pass
 
         if original is None:
@@ -1730,8 +1728,9 @@ class VerifiedSnapshotStore:
                 frame = zstd.compress(query, level=8)
                 if zstd.decompress(frame) != query:
                     raise ValueError("FLOW query frame differs from verified source")
-                packet = source_id + hashlib.sha256(frame).digest() + frame
-                packed = self._protector.protect(packet)
+                from .flow_search_projection import protect_query_frame
+
+                packed = protect_query_frame(frame, source_id, self._protector)
                 with self._connect() as conn:
                     conn.execute(
                         "INSERT OR REPLACE INTO flow_display_fast_search "
@@ -1739,7 +1738,7 @@ class VerifiedSnapshotStore:
                         "WHERE scope_key=? AND field='' AND binding=? AND payload=?)",
                         (scope_key, digest, packed, scope_key, binding, previous_head),
                     )
-            except (sqlite3.Error, ReadCacheProtectionError, zstd.ZstdError, ValueError, OSError):
+            except (ImportError, sqlite3.Error, ReadCacheProtectionError, zstd.ZstdError, ValueError, OSError):
                 pass
         return query
 

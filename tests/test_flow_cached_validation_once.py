@@ -935,6 +935,25 @@ def test_compressed_query_verifies_actual_bytes_and_rejects_stale_writes(tmp_pat
         fast("search")
 
 
+def test_query_frame_binds_scope_source_and_ciphertext():
+    from costflow.services.flow_search_projection import open_query_frame, protect_query_frame
+
+    protector = _Protector()
+    value = b"compressed query column"
+    first = protect_query_frame(value, b"scope-A/source-1", protector)
+    second = protect_query_frame(value, b"scope-A/source-1", protector)
+    assert first != second
+    assert open_query_frame(first, b"scope-A/source-1", protector) == value
+    for binding in (b"scope-B/source-1", b"scope-A/source-2"):
+        with pytest.raises(ValueError, match="authentication failed"):
+            open_query_frame(first, binding, protector)
+    for position in (-1, -20):
+        altered = bytearray(first)
+        altered[position] ^= 1
+        with pytest.raises(ValueError):
+            open_query_frame(bytes(altered), b"scope-A/source-1", protector)
+
+
 def test_flow_metadata_catalog_opens_on_access_and_recovers_from_damaged_part(tmp_path):
     import hashlib
     import json

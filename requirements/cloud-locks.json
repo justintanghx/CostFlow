@@ -3,12 +3,12 @@
   "python": "3.13.7",
   "resolution": "universal",
   "sha256": {
-    "requirements.txt": "87a750bcacb5063287d25e4a03dddd19aeb4ff803df7e78c516a06d5e812d788",
+    "requirements.txt": "0c067d5fc750a7cedc177edf4a35e1cba08ab35892ca3030e22dde736090158c",
     "requirements-dev.txt": "5686df17a96d4324112bc49c2e7f79ae9c242bee61748179ea92e49d64a35c93",
     "business_api/requirements.txt": "bc800778d7fd3dbbbf7d534428e6dc4f5696a2072ed5a0e5616691c7f9e5c1b1",
     "requirements/cloud-dev.in": "edf168f639c9d9c54263e8970cebcdb9703b254435a5f49c53667718dc775905",
     "requirements/cloud-build.in": "39793f2f3170b095d5129f2596b76eb365f073fce4241682724bb1c45a2e3ae3",
-    "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477",
+    "requirements/cloud-dev.lock": "2f6971224b463bc4eafbbcf354341c80b43f96e8e63b74730a6e5d7fd28d99e0",
     "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002"
   }
 }
