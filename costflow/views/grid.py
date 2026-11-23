@@ -50,6 +50,7 @@ _FROZEN_VIEW_MIRROR_OFF = os.environ.get("COSTFLOW_DROP_FROZEN_VIEW_MIRROR", "1"
 from PyQt6.QtCore import (
     QAbstractTableModel,
     QEvent,
+    QItemSelection,
     QMimeData,
     QModelIndex,
     QPoint,
@@ -2455,7 +2456,28 @@ class _FrozenPaintTableView(QTableView):
 # ---------------------------------------------------------------------------
 
 
-class Grid(QTableView):
+class _GridSelectionView(QTableView):
+    def selectionChanged(self, selected, deselected):  # noqa: N802 - Qt virtual
+        # GridModel makes every valid index selectable and enabled. For large
+        # changes Qt's table accessibility event uses only the first selected
+        # and first deselected index. Supply those cells directly and repaint
+        # the viewport from the unchanged, complete selection model.
+        if type(self.model()) is GridModel and any(
+            area.width() * area.height() > 256 for change in (selected, deselected) for area in change
+        ):
+            def first_cell(change):
+                if not change:
+                    return QItemSelection()
+                index = QModelIndex(change[0].topLeft())
+                return QItemSelection(index, index)
+
+            super().selectionChanged(first_cell(selected), first_cell(deselected))
+            self.viewport().update()
+            return
+        super().selectionChanged(selected, deselected)
+
+
+class Grid(_GridSelectionView):
     downloadSelectionChanged = pyqtSignal()
     cellEdited = pyqtSignal(str, str, str, str)  # row_id, col_key, old, new
     cellsEdited = pyqtSignal(object)  # one complete cloud paste/replace action
@@ -2543,7 +2565,7 @@ class Grid(QTableView):
         # 冻结 overlay 「延后核对」去重标志: 切视角/换列集/列宽批量变化后, 把核对推迟到本轮 Qt
         # 布局结束再做一次, 避免读到尚未定型的列宽 → overlay 错位(owner 报「偶尔错乱」的时序根因)。
         self._frozen_reconcile_pending = False
-        self._frozen_view = QTableView(self)
+        self._frozen_view = _GridSelectionView(self)
         self._frozen_view.setModel(self._model)
         self._frozen_view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._frozen_view.setItemDelegate(GridDelegate(dropdown_provider, self._frozen_view))

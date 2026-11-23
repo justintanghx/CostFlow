@@ -30,7 +30,11 @@ from costflow.paths import state_dir
 from costflow.services.scalar_edit_delta import FinancialCandidate
 from costflow.services.scalar_flow_delta import FlowDisplayDelta
 
-from .business_api_read_cache import DpapiPayloadProtector, PayloadProtector, ReadCacheProtectionError
+from .business_api_read_cache import (
+    DpapiPayloadProtector,
+    PayloadProtector,
+    ReadCacheProtectionError,
+)
 from .off_process_cost import normalised_in_dynamic
 from .runtime_presentation import (
     DISPLAY_DERIVATION_VERSION,
@@ -2475,7 +2479,8 @@ class HttpCloudRuntime:
             if (consume_fresh is None
                     or any(getattr(getattr(self._cache, name, None), "__func__", None)
                            is not getattr(VerifiedSnapshotStore, name)
-                           for name in ("load_current", "_load_current", "_decode_payload", "_decode_stored_payload"))):
+                           for name in ("load_current", "_load_current", "_decode_payload", "_decode_stored_payload",
+                                        "_verify_restored_flow", "_validated_flow_view"))):
                 # Custom cache loaders retain their public behavior and cannot
                 # turn externally supplied envelopes into owned decode results.
                 # Decoder overrides can retain aliases even with standard readers.

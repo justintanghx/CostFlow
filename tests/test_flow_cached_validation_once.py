@@ -487,7 +487,12 @@ def test_display_search_cache_binds_scope_and_content(tmp_path):
 def test_display_search_draft_and_raw_changes_invalidate_privately():
     from copy import deepcopy
 
-    from costflow.services.flow_column_values import FlowCellOverlay, FlowDisplayCache, FlowDisplayCells, pack_flow_values
+    from costflow.services.flow_column_values import (
+        FlowCellOverlay,
+        FlowDisplayCache,
+        FlowDisplayCells,
+        pack_flow_values,
+    )
 
     values = FlowCellOverlay(pack_flow_values({"remark": "old"}, {}))
     cells = FlowDisplayCells(values, {"remark": "old"}, FlowDisplayCache(lambda k, v, s: v))
@@ -587,3 +592,28 @@ def test_restored_flow_validation_refreshes_after_grants_change(tmp_path, monkey
     expanded._authorized_project_ids = ("different",)
     with pytest.raises(SnapshotVerificationError):
         expanded.load_validated_view_snapshot(scope, last_known=True)
+
+def test_prepared_block_shares_immutable_field_layouts_and_preserves_nested_values():
+    import json
+
+    from costflow.services import flow_prepared_block
+    from costflow.services.flow_column_values import pack_flow_values
+    from costflow.services.flow_row_store import FlowEditBindings, freeze_flow_value
+
+    layouts = {}
+    rows = [freeze_flow_value({
+        "row_key": str(i),
+        "editable_fields": ["remark"],
+        "field_revisions": {"remark": 1},
+        "values": pack_flow_values({"remark": "text", "mixed": mixed}, layouts),
+        "field_mutations": FlowEditBindings(),
+    }) for i, mixed in enumerate((["nested"], {"amount": 1}, -0.0, True, None))]
+    packed = flow_prepared_block.pack(rows)
+    restored = list(flow_prepared_block.unpack(json.loads(json.dumps(packed)), {}))
+    assert restored == rows
+    assert restored[0]["editable_fields"] is restored[1]["editable_fields"]
+    assert restored[0]["field_revisions"] is restored[1]["field_revisions"]
+    with pytest.raises(TypeError):
+        restored[0]["values"]["mixed"].append("edit")
+    with pytest.raises(TypeError):
+        restored[1]["field_revisions"]["remark"] = 2

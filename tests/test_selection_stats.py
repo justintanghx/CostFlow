@@ -549,6 +549,7 @@ class SelectionAmountValuesTest(unittest.TestCase):
 
 def test_disjoint_large_column_stats_match_visible_cells(qapp):
     from PyQt6.QtCore import QItemSelection
+
     from costflow.app.main_window import MainWindow
     from costflow.views.grid import Grid, GridRow
     from costflow.views.grid_columns import GridColumn
@@ -570,3 +571,36 @@ def test_disjoint_large_column_stats_match_visible_cells(qapp):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_large_header_selection_keeps_all_cells_and_native_resize(qtbot):
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    from costflow.views.grid import Grid, GridRow
+    from costflow.views.grid_columns import GridColumn, ViewMode
+
+    grid = Grid()
+    qtbot.addWidget(grid)
+    columns = [GridColumn(key, key, "g") for key in ("one", "two")]
+    rows = [GridRow(str(i), i, 0) for i in range(512)]
+    grid.apply_authoritative_rows(rows=rows, mode=ViewMode.FLOW, columns=columns, flat_layout=True)
+    grid.resize(640, 480)
+    grid.show()
+    header = grid.horizontalHeader()
+    menu_keys = []
+    grid.headerMenuRequested.connect(lambda key, pos: menu_keys.append(key))
+    y = header.viewport().height() // 2
+    x = header.sectionViewportPosition(1) + header.sectionSize(1) // 2
+    QTest.mouseClick(header.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(x, y))
+    assert menu_keys == ["two"]
+    assert {(ix.row(), ix.column()) for ix in grid.selectionModel().selectedIndexes()} == {
+        (i, 1) for i in range(len(rows))
+    }
+    width = header.sectionSize(0)
+    edge = QPoint(header.sectionViewportPosition(0) + width - 1, y)
+    QTest.mousePress(header.viewport(), Qt.MouseButton.LeftButton, pos=edge)
+    QTest.mouseMove(header.viewport(), edge + QPoint(18, 0))
+    QTest.mouseRelease(header.viewport(), Qt.MouseButton.LeftButton, pos=edge + QPoint(18, 0))
+    assert header.sectionSize(0) > width
+    assert menu_keys == ["two"]

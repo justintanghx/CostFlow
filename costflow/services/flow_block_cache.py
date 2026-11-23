@@ -155,7 +155,7 @@ def _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, encode_pre
                     prepared_numbers.add(number)
                     # The previous row checks may only be reused for the same
                     # decoder and both actual ciphertexts, in the same position.
-                    block_commitment = hashlib.sha256(b"prepared.flow.v1" + bytes.fromhex(original_hash)
+                    block_commitment = hashlib.sha256(flow_prepared_block.SCHEMA.encode("ascii") + bytes.fromhex(original_hash)
                                                        + hashlib.sha256(prepared).digest()).hexdigest()
             except Exception:
                 block_rows = None

@@ -2807,8 +2807,8 @@ class MainWindow(
     @staticmethod
     def _grid_selection_numbers(grid, model, selection):
         """Read a single selected column without allocating one Qt index per row."""
-        from costflow.views.grid import GridModel
         from costflow.services.download_selection import DOWNLOAD_CHECK_KEY
+        from costflow.views.grid import GridModel
 
         if type(model) is not GridModel or not selection:
             return None
@@ -2825,12 +2825,18 @@ class MainWindow(
         rows, columns = model.rows(), model.columns()
         key = columns[column].key
         origins = grid.span_origin_map()
+        if not origins and key == DOWNLOAD_CHECK_KEY:
+            return []
+        has_hidden_rows = grid.verticalHeader().sectionsHidden()
+        # Common status labels recur thousands of times in a selected column.
+        # Cache only this reduction. No value survives a data, language or selection change.
+        parsed_text = {}
         seen_origins = set()
         values = []
         last = -1
         for start, end in sorted(ranges):
             for i in range(max(last + 1, start), end + 1):
-                if grid.isRowHidden(i):
+                if has_hidden_rows and grid.isRowHidden(i):
                     continue
                 if origins:
                     origin = origins.get((i, column), (i, column))
@@ -2843,7 +2849,18 @@ class MainWindow(
                     r, cell_key = i, key
                 if cell_key == DOWNLOAD_CHECK_KEY:
                     continue
-                number = parse_amount_decimal(rows[r].cells.get(cell_key, ""))
+                value = rows[r].cells.get(cell_key, "")
+                if isinstance(value, str):
+                    if value in parsed_text:
+                        number = parsed_text[value]
+                    else:
+                        # Decimal rejects an alphabetic prefix (including its
+                        # non-finite specials, which our parser also rejects).
+                        number = None if value[:1].isalpha() else parse_amount_decimal(value)
+                        if len(parsed_text) < 1024:
+                            parsed_text[value] = number
+                else:
+                    number = parse_amount_decimal(value)
                 if number is not None:
                     values.append(float(number))
             last = max(end, last)

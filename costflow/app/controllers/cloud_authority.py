@@ -4991,17 +4991,24 @@ class CloudAuthorityMixin:
         projection = self._v2_flow_display_projection
         source_rows = projection["source_rows"]
         base_rows = projection["base_rows"]
-        # Keep one complete working set, not an unbounded history of filters.
-        # It shares this generation's isolated children and preserves the
-        # already validated totals/group headers when a filter is cleared.
+        # Retain the full view and two recently used filtered results. Entries
+        # reference the same private children; they never retain an older snapshot.
+        reuse_previous = (previous is not None and previous["snapshot"] is snapshot
+                          and previous["key"][:-1] == key[:-1] and not previous.get("dirty_row_ids"))
+        recent = dict(previous.get("filtered_projections", {})) if reuse_previous else {}
+        retained_fields = ("source_rows", "rows", "display_flat_layout", "metadata", "derived_ids", "display", "footer")
+        entry = {name: projection[name] for name in retained_fields}
         if (len(source_rows) == len(base_rows)
                 and all(row.row_id == base.row_id for row, base in zip(source_rows, base_rows, strict=True))):
-            projection["complete_projection"] = {name: projection[name] for name in (
-                "source_rows", "rows", "display_flat_layout", "metadata", "derived_ids", "display", "footer",
-            )}
-        elif (previous is not None and previous["key"][:-1] == key[:-1]
-                and not previous.get("dirty_row_ids")):
-            projection["complete_projection"] = previous.get("complete_projection")
+            projection["complete_projection"] = entry
+        else:
+            if reuse_previous:
+                projection["complete_projection"] = previous.get("complete_projection")
+            recent.pop(key[-1], None)
+            recent[key[-1]] = entry
+            if len(recent) > 2:
+                del recent[next(iter(recent))]
+        projection["filtered_projections"] = recent
 
     def _v2_invalidate_flow_display_projection(self, *args):
         if self._v2_view_mode == ViewMode.FLOW:
@@ -8189,6 +8196,12 @@ class CloudAuthorityMixin:
         # for that exact working set; changed subsets still rebuild their totals.
         matching_projection = None
         if complete and retained_projection is not None:
+            cached_subset = retained_projection.get("filtered_projections", {}).get(key[-1])
+            if (cached_subset is not None and retained_projection["snapshot"] is snapshot
+                    and not retained_projection.get("dirty_row_ids")
+                    and len(rows) == len(cached_subset["source_rows"])
+                    and all(row is old for row, old in zip(rows, cached_subset["source_rows"], strict=True))):
+                matching_projection = cached_subset
             for candidate in (retained_projection, retained_projection.get("complete_projection")):
                 if (candidate is not None and len(rows) == len(candidate["source_rows"])
                         and all(row.row_id == previous.row_id for row, previous in
@@ -11278,17 +11291,34 @@ def _restore_cloud_grid_repaint_state(grid, captured: dict[str, Any]) -> None:
             chosen = QItemSelection(model.index(0, 0), model.index(model.rowCount() - 1, 0))
             grid.selectionModel().select(chosen, QItemSelectionModel.SelectionFlag.ClearAndSelect)
     elif wanted_ids:
-        wanted_ids = frozenset(wanted_ids)
         from PyQt6.QtCore import QItemSelection, QItemSelectionModel
 
+        from costflow.views.grid_columns import FlowGridRow
+
+        # A tiny selection usually carries no project_uid, id, or entity_id.
+        # Visit only identity domains actually present in the captured selection.
+        wanted = {}
+        for token in wanted_ids:
+            name, _, value = token.partition(":")
+            wanted.setdefault(name, set()).add(value)
+        attr_keys = [(key, wanted[key]) for key in ("row_id", "record_id", "record_key", "source_row_id", "id")
+                     if key in wanted]
+        raw_keys = [(key, wanted[key]) for key in ("record_key", "project_uid", "project_id", "entity_id", "id")
+                    if key in wanted]
         model = grid.grid_model()
         chosen = QItemSelection()
         start = None
         rows = model.rows()
         for index, row in enumerate(rows):
-            identity = str(getattr(row, "row_id", "") or "").strip()
-            match = (f"row_id:{identity}" in wanted_ids
-                     or not wanted_ids.isdisjoint(_cloud_grid_row_identity_candidates(row)))
+            if type(row) in (GridRow, FlowGridRow):
+                row_fields = vars(row)
+                match = any(str(row_fields.get(key) or "").strip() in values for key, values in attr_keys)
+            else:
+                match = any(str(getattr(row, key, "") or "").strip() in values for key, values in attr_keys)
+            if not match and raw_keys:
+                raw = getattr(row, "raw_cells", None)
+                match = isinstance(raw, (dict, FlowCellOverlay)) and any(
+                    str(raw.get(key) or "").strip() in values for key, values in raw_keys)
             if match and start is None:
                 start = index
             elif not match and start is not None:
