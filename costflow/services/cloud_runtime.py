@@ -541,7 +541,7 @@ class VerifiedSnapshotStore:
                     "verified_flow_block_checks",
                     "flow_display_search",
                     "flow_prepared_blocks",
-                    "flow_legacy_row_checks",
+                    "flow_validated_views",
                     "verified_flow_order",
                     "verified_flow_content_checks",
                     "verified_snapshot_deltas",
@@ -1469,42 +1469,60 @@ class VerifiedSnapshotStore:
             conn.commit()
         return envelope
 
-    def _complete_flow_checksum(self, envelope, rows, calculate):
-        """Reuse a computed legacy row checksum only for identical, verified contents."""
+    def _validated_flow_view(self, envelope, grants, validate):
+        """Restore the result of validation for an identical, freshly authenticated block set."""
+        from dataclasses import fields
+
+        from .cloud_view_authority import ValidatedViewSnapshot
         from .flow_row_store import FlowRowStore
 
-        if type(rows) is not FlowRowStore or rows is not envelope.payload.get("rows"):
-            return calculate(rows)
-        scope_key = _scope_key(envelope.manifest.scope)
+        payload = envelope.payload
+        rows = payload["rows"]
+        if type(rows) is not FlowRowStore:
+            return validate()
+        manifest = envelope.manifest
+        scope = manifest.scope
+        scope_key = _scope_key(scope)
+        # Changes to the validator semantics require a new cache schema. The
+        # current permission grant and every non-row field (including the
+        # normally independent preferences and financial footer) participate.
         binding = canonical_content_hash({
-            "schema": "costflow.local.complete-flow-checksum.v1",
+            "schema": "costflow.local.checked-flow-view.v1",
+            "contract": presentation_contract_payload("flow", manifest.presentation_contract_version),
+            "derivation": DISPLAY_DERIVATION_VERSION,
             "fields": FLOW_CANONICAL_CONTENT_FIELDS,
-            "scope": asdict(envelope.manifest.scope),
-            "manifest": asdict(envelope.manifest),
+            "manifest": asdict(manifest),
+            "grants": grants,
+            "metadata": {key: value for key, value in payload.items() if key != "rows"},
             "actual_root": rows.bucket_index.root,
             "actual_order": rows.order_hash,
         })
+        containers = {"scope", "rows", "payload", "presentation", "preferences", "source_manifest"}
+        scalar_fields = {field.name for field in fields(ValidatedViewSnapshot)} - containers
         try:
             with self._connect() as conn:
-                row = conn.execute("SELECT payload FROM flow_legacy_row_checks WHERE scope_key=?",
-                                   (scope_key,)).fetchone()
-            if row:
-                check = json.loads(self._protector.unprotect(row[0]))
-                if (isinstance(check, list) and len(check) == 2 and check[0] == binding
-                        and isinstance(check[1], str) and len(check[1]) == 64):
-                    return check[1]
-        except (sqlite3.Error, ValueError, OSError, ReadCacheProtectionError):
+                record = conn.execute("SELECT payload FROM flow_validated_views WHERE scope_key=?",
+                                      (scope_key,)).fetchone()
+            if record:
+                saved_binding, scalars = json.loads(self._protector.unprotect(record[0]))
+                if saved_binding == binding and isinstance(scalars, dict) and scalars.keys() == scalar_fields:
+                    scalars["missing_requirements"] = tuple(scalars["missing_requirements"])
+                    return ValidatedViewSnapshot(
+                        scope=scope, rows=rows, payload=dict(payload), presentation=dict(payload["presentation"]),
+                        preferences=dict(payload["preferences"]["preferences"]), source_manifest=None, **scalars,
+                    )
+        except (sqlite3.Error, ValueError, TypeError, OSError, ReadCacheProtectionError):
             pass
-        actual = calculate(rows)
-        if actual == envelope.payload["paging"].get("result_content_hash"):
+        view = validate()
+        if view.rows is rows:
+            scalars = {key: getattr(view, key) for key in scalar_fields}
             try:
-                protected = self._protector.protect(json.dumps([binding, actual]).encode("ascii"))
+                packed = self._protector.protect(json.dumps([binding, scalars]).encode("utf-8"))
                 with self._connect() as conn:
-                    conn.execute("INSERT OR REPLACE INTO flow_legacy_row_checks VALUES (?,?)",
-                                 (scope_key, protected))
+                    conn.execute("INSERT OR REPLACE INTO flow_validated_views VALUES (?,?)", (scope_key, packed))
             except (sqlite3.Error, OSError, ReadCacheProtectionError):
                 pass
-        return actual
+        return view
 
     def read_flow_search(self, scope, binding):
         """Read only the protected index for this scope and presentation version."""
@@ -2277,13 +2295,15 @@ class HttpCloudRuntime:
                 return None
             # Only the cache's fresh decode can enter this consumer. No memory,
             # root, assembled-page or caller-provided envelope inherits proof.
-            _validate_authoritative_snapshot_payload(
-                envelope, expected_scope=scope,
-                authorized_project_ids=self._authorized_project_ids,
-            )
-            return _validate_view_snapshot_structure(
-                envelope, expected_scope=scope, _complete_flow_checksum=self._cache._complete_flow_checksum,
-            )
+            grants = self._authorized_project_ids
+
+            def validate():
+                _validate_authoritative_snapshot_payload(
+                    envelope, expected_scope=scope, authorized_project_ids=grants,
+                )
+                return _validate_view_snapshot_structure(envelope, expected_scope=scope)
+
+            return self._cache._validated_flow_view(envelope, grants, validate)
 
         with self._project_fact_lock(scope) if self._uses_project_facts(scope) else nullcontext():
             preview = confirmed = None

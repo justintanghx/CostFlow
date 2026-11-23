@@ -562,7 +562,6 @@ def _validate_view_snapshot_structure(
     envelope: Any,
     *,
     expected_scope: Any,
-    _complete_flow_checksum=None,
 ) -> ValidatedViewSnapshot:
     """Validate UI structure after content verification in the same owned read.
 
@@ -800,8 +799,7 @@ def _validate_view_snapshot_structure(
             if len(validated_rows) != total_count:
                 raise SnapshotValidationError("complete cloud flow row count is invalid")
             if not root_flow:
-                checksum = (_complete_flow_checksum(envelope, validated_rows, canonical_flow_content_hash)
-                            if _complete_flow_checksum is not None else canonical_flow_content_hash(validated_rows))
+                checksum = canonical_flow_content_hash(validated_rows)
                 if checksum != result_content_hash:
                     raise SnapshotValidationError("complete cloud flow content hash is invalid")
         elif (

@@ -12,7 +12,7 @@ _BLOCK_CHECK_SCHEMA = "costflow.flow-block-decoder.v1"
 
 
 def initialize(conn):
-    conn.execute("CREATE TABLE IF NOT EXISTS flow_legacy_row_checks "
+    conn.execute("CREATE TABLE IF NOT EXISTS flow_validated_views "
                  "(scope_key TEXT PRIMARY KEY, payload BLOB NOT NULL)")
     conn.execute("CREATE TABLE IF NOT EXISTS flow_prepared_blocks ("
                  "scope_key TEXT NOT NULL, bucket_id INTEGER NOT NULL, original_hash TEXT NOT NULL, "
@@ -29,7 +29,7 @@ def initialize(conn):
 
 
 def clear(conn, scope_key):
-    conn.execute("DELETE FROM flow_legacy_row_checks WHERE scope_key=?", (scope_key,))
+    conn.execute("DELETE FROM flow_validated_views WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM flow_prepared_blocks WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM flow_display_search WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM verified_flow_block_checks WHERE scope_key=?", (scope_key,))

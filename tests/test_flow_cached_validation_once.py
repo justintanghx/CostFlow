@@ -552,9 +552,9 @@ def test_complete_checksum_requires_matching_protected_proof(tmp_path, monkeypat
     scope = envelope.manifest.scope
     initial = runtime.load_validated_view_snapshot(scope, last_known=True)
     with cache._connect() as conn:
-        assert conn.execute("SELECT COUNT(*) FROM flow_legacy_row_checks").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM flow_validated_views").fetchone()[0] == 1
         if damage:
-            conn.execute("UPDATE flow_legacy_row_checks SET payload=?", (b"damaged",))
+            conn.execute("UPDATE flow_validated_views SET payload=?", (b"damaged",))
     reopened = HttpCloudRuntime(runtime._adapter, cache=VerifiedSnapshotStore(cache.path, protector=_Protector()),
                                 authorized_project_ids=(scope.project_id,))
     calls = []
@@ -568,3 +568,22 @@ def test_complete_checksum_requires_matching_protected_proof(tmp_path, monkeypat
     restored = reopened.load_validated_view_snapshot(scope, last_known=True)
     assert restored.rows.identity_order == initial.rows.identity_order
     assert len(calls) == int(damage)
+
+def test_restored_flow_validation_refreshes_after_grants_change(tmp_path, monkeypatch):
+    runtime, cache, envelope = _cached_runtime(tmp_path)
+    scope = envelope.manifest.scope
+    first = runtime.load_validated_view_snapshot(scope, last_known=True)
+    calls = []
+    original = cloud_view_authority.canonical_flow_content_hash
+
+    def count(rows):
+        calls.append(1)
+        return original(rows)
+
+    monkeypatch.setattr(cloud_view_authority, "canonical_flow_content_hash", count)
+    expanded = HttpCloudRuntime(runtime._adapter, cache=cache, authorized_project_ids=(scope.project_id, "extra"))
+    second = expanded.load_validated_view_snapshot(scope, last_known=True)
+    assert second == first and len(calls) == 1
+    expanded._authorized_project_ids = ("different",)
+    with pytest.raises(SnapshotVerificationError):
+        expanded.load_validated_view_snapshot(scope, last_known=True)
