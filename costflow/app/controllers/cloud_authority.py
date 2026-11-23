@@ -172,7 +172,7 @@ class _FlowDisplayProjection:
 
 def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derived_ids=(),
                           group_by_cost_code=False, hide_split_rows=False, language="zh",
-                          retained_children=None, cancelled=None, group_layout=None, record_layout=None):
+                          retained_children=None, cancelled=None, group_layout=None, record_layout=None, indexed_groups=False):
     """Pure display preparation, safe on the snapshot worker before HTTP validation."""
     canonical_rows = list(rows or ())
     if mode != ViewMode.FLOW:
@@ -205,7 +205,7 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
 
     from costflow.constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
     from costflow.schema import split_multi_token
-    from costflow.services.flow_ready_grid import ReadyGridRow
+    from costflow.services.flow_ready_grid import FlowGroupedRows, ReadyGridRow
 
     buckets: dict[str, list[GridRow]] = {}
     if group_layout is None:
@@ -263,6 +263,7 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
         groups = ((code, [canonical_rows[index] for index in positions], stats)
                   for code, positions, stats in group_layout)
     source_positions = {row.row_id: i for i, row in enumerate(canonical_rows)} if record_layout is not None else {}
+    indexed = FlowGroupedRows(canonical_rows[0].ready) if indexed_groups and canonical_rows else None
     grouped_rows: list[GridRow] = []
     existing_children = retained_children or {}
     add_alias = getattr(canonical_metadata, "alias", None)
@@ -357,7 +358,10 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
             header.cell_backgrounds["recognized_cost_code"] = (
                 ui_colors.RECOGNITION_UNMATCHED
             )
-        grouped_rows.append(header)
+        if indexed is None:
+            grouped_rows.append(header)
+        else:
+            indexed.append_header(header)
         derived_metadata: dict[str, dict[str, Any]] = {}
         bucket_derived_ids: set[str] = set()
         for row in bucket:
@@ -367,7 +371,18 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
             # Each canonical leaf belongs to exactly one display bucket.
             # Code edits move that same leaf; its identity must not change
             # with its parent or Qt will discard persistent selections.
+            if indexed is not None:
+                identity = canonical_row_id + "::local-cost-code::leaf"
+                indexed.append_leaf(row.position, identity, group_id)
+                add_alias(identity, canonical_row_id)
+                derived_row_ids.add(identity)
+                continue
             child = existing_children.get(canonical_row_id)
+            if child is None and retained_children is not None and isinstance(row, ReadyGridRow) and row._private is None:
+                reference = getattr(row.ready, "grouped_display", None)
+                directory = reference() if reference is not None else None
+                if directory is not None:
+                    child = directory.retained_leaf(row.position, group_id)
             if child is None or child.parent_row_key != group_id:
                 if isinstance(row, ReadyGridRow) and row._private is None:
                     child = ReadyGridRow(row.ready, row.position, group_id)
@@ -388,7 +403,7 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
             grouped_rows.append(child)
         canonical_metadata.update(derived_metadata)
         derived_row_ids.update(bucket_derived_ids)
-    return _FlowDisplayProjection(grouped_rows, False, canonical_metadata, derived_row_ids)
+    return _FlowDisplayProjection(indexed if indexed is not None else grouped_rows, False, canonical_metadata, derived_row_ids)
 
 
 @dataclass(frozen=True)
@@ -491,6 +506,7 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
             columns = warm[2] if warm is not None else search_store.read_flow_display_columns(snapshot.scope, layout_key)
             if columns is not None:
                 from costflow.services.flow_ready_grid import (
+                    FlowGroupedRows,
                     FlowReadyGrid,
                     FlowRowMetadata,
                     ReadyGridRow,
@@ -532,9 +548,14 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
                             display = _prepare_flow_display(
                                 rows, context.mode, flat, complete=True, metadata=metadata,
                                 group_by_cost_code=True, hide_split_rows=context.hide_split_rows,
-                                language=context.language, cancelled=cancelled, group_layout=layout,
+                                language=context.language, cancelled=cancelled, group_layout=layout, indexed_groups=True,
                             )
                             selection = FlowSelectionIndex.restore(display.rows, saved_layout[1])
+                            if isinstance(display.rows, FlowGroupedRows):
+                                from weakref import ref
+
+                                display.rows.display_positions = selection.positions
+                                ready.grouped_display = ref(display.rows)
                             query_index = (tuple(c.key for c in context.columns),
                                            PackedFlowSearch(query.result(), snapshot.rows.row_id_to_position))
                             ready.queries = query_index
@@ -5119,8 +5140,13 @@ class CloudAuthorityMixin:
         # projection; model edits and context changes still invalidate it.
         private_children = (dict(previous.get("private_children") or {})
                             if previous is not None and previous["key"][:-1] == key[:-1] else {})
-        display_rows = model.rows()
-        if not restored_display:
+        display_rows = model.row_snapshot()
+        from costflow.services.flow_ready_grid import FlowGroupedRows
+
+        if isinstance(display_rows, FlowGroupedRows):
+            # The directory owns leaves created later by painting or editing too.
+            private_children = display_rows.children
+        elif not restored_display:
             from costflow.services.flow_ready_grid import ReadyGridRow
 
             for row in display_rows:
@@ -5621,7 +5647,7 @@ class CloudAuthorityMixin:
                     "generation": generation, "flow_key": flow_reuse_key,
                     "context": _capture_cloud_grid_context(self, mode, candidate_fallback=False).identity,
                     "grid": self._v2_dyn_grid, "model": model,
-                    "rows": model.rows(),
+                    "rows": model.row_snapshot(),
                     "flat_layout": flat_layout, "footer": footer,
                 }
             else:
@@ -5795,7 +5821,7 @@ class CloudAuthorityMixin:
             if installation is not None:
                 # Filters may have replaced the initial model rows. Bind reuse
                 # to the final displayed model, including its filter footer.
-                installation["rows"] = self._v2_dyn_grid.grid_model().rows()
+                installation["rows"] = self._v2_dyn_grid.grid_model().row_snapshot()
                 installation["flow_key"] = self._v2_flow_projection_reuse_key(snapshot)
                 footers = self._v2_dyn_grid._footer_model.rows()
                 installation["footer"] = footers[0] if footers else None
@@ -11500,7 +11526,7 @@ def _capture_cloud_grid_repaint_state(grid, *, target_rows=None, transitions=Non
     state = {"scroll": grid.verticalScrollBar().value()}
     identity_candidates = set()
     if selection.hasSelection():
-        rows = model.rows()
+        rows = model.row_snapshot() if type(model) is GridModel else model.rows()
         if type(model) is GridModel:
             # Every valid GridModel cell is selectable, including read-only
             # cells. Visit a selected business row once across all columns.
@@ -11512,16 +11538,18 @@ def _capture_cloud_grid_repaint_state(grid, *, target_rows=None, transitions=Non
                 signature = tuple(ranges)
                 for source, target, selected, restored in transitions:
                     if (signature == selected and len(rows) == len(source) and len(target_rows) == len(target)
-                            and all(x is y for x, y in zip(rows, source, strict=True))
-                            and all(x is y for x, y in zip(target_rows, target, strict=True))):
+                            and (rows is source or all(x is y for x, y in zip(rows, source, strict=True)))
+                            and (target_rows is target or all(x is y for x, y in zip(target_rows, target, strict=True)))):
                         return {**state, "restored_ranges": restored}
                 state["remember_ranges"] = (transitions, rows, target_rows, signature)
             if target_rows is not None and ranges and ranges[0] == (0, len(rows) - 1):
                 # A column selection covers every source row. For a pure local
                 # repaint, each target with a selected row_id is already an exact
                 # match; no secondary identity can select additional rows.
-                selected_ids = {row.row_id for row in rows if row.row_id and row.row_id != "-1"}
-                if all(row.row_id in selected_ids for row in target_rows):
+                from costflow.services.flow_selection_index import ordered_row_ids
+
+                selected_ids = {identity for identity in ordered_row_ids(rows) if identity and identity != "-1"}
+                if all(identity in selected_ids for identity in ordered_row_ids(target_rows)):
                     return {**state, "all_target_rows": True, "identity_candidates": ()}
             if selection_index is not None and target_rows is not None:
                 restored = selection_index.selected_ranges(rows, ranges, target_rows)

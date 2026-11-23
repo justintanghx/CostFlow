@@ -35,6 +35,7 @@ from costflow.services.download_selection import (
     DownloadSelection,
     visible_download_rows,
 )
+from costflow.services.flow_ready_grid import FlowGroupedRows
 from costflow.services.i18n import t as _ui_t
 from costflow.services.i18n import t_for_language as _ui_t_for_language
 
@@ -806,7 +807,7 @@ class GridModel(QAbstractTableModel):
             self._cols = (list(authoritative_columns) if authoritative_columns is not None
                           else visible_columns(mode, self._hidden_keys))
             self._matrix_mode = False
-        self._rows = list(rows)
+        self._rows = rows if isinstance(rows, FlowGroupedRows) else list(rows)
         self._reindex_flat_rows()
         self._recompute_outline(
             preserve_collapsed_row_ids=preserve_collapsed,
@@ -821,7 +822,7 @@ class GridModel(QAbstractTableModel):
         preserve_collapsed = self._saved_collapsed_row_ids()
         preserve_expanded = self._saved_expanded_row_ids()
         self.beginResetModel()
-        self._rows = list(rows)
+        self._rows = rows if isinstance(rows, FlowGroupedRows) else list(rows)
         self._reindex_flat_rows()
         self._recompute_outline(
             preserve_collapsed_row_ids=preserve_collapsed,
@@ -849,7 +850,8 @@ class GridModel(QAbstractTableModel):
 
     def _reindex_flat_rows(self) -> None:
         """Build identity lookup during structural publication, not each edit."""
-        positions = {row.row_id: index for index, row in enumerate(self._rows)}
+        positions = (self._rows.identity_positions() if isinstance(self._rows, FlowGroupedRows)
+                     else {row.row_id: index for index, row in enumerate(self._rows)})
         # Legacy views may carry repeated synthetic identities. Retain their
         # loading behavior, but never admit an ambiguous identity delta.
         self._flat_row_positions = positions if len(positions) == len(self._rows) else None
@@ -859,6 +861,8 @@ class GridModel(QAbstractTableModel):
         incoming = list(rows)
         if not incoming:
             return
+        if isinstance(self._rows, FlowGroupedRows):
+            self._rows = list(self._rows)
         first = len(self._rows)
         self.beginInsertRows(QModelIndex(), first, first + len(incoming) - 1)
         self._rows.extend(incoming)
@@ -892,6 +896,8 @@ class GridModel(QAbstractTableModel):
                 raise ValueError("authoritative grid delta identity changed outside publication")
             changed_indexes.append(index)
         # No model state or Qt signal changes until every input is admitted.
+        if isinstance(self._rows, FlowGroupedRows):
+            self._rows = list(self._rows)
         for index, row in zip(changed_indexes, incoming, strict=True):
             self._rows[index] = row
         if not self._cols:
@@ -927,6 +933,8 @@ class GridModel(QAbstractTableModel):
         def outline():
             self._recompute_outline(preserve_collapsed_row_ids=collapsed, preserve_expanded_row_ids=expanded)
 
+        if isinstance(self._rows, FlowGroupedRows):
+            self._rows = list(self._rows)
         self._flat_row_positions = None
         wanted = set(new_ids)
         for index in range(len(self._rows) - 1, -1, -1):
@@ -1034,7 +1042,8 @@ class GridModel(QAbstractTableModel):
         """据各行 ``cost_code_level`` 重算折叠层级/分组(大改造III B1b)。
         无任何层级行 → 空分组(不折叠), 纵向表头退化为纯行号, 对旧视图零影响。
         行集变化时按稳定 row_id 保留用户折叠态。"""
-        self._levels = [int(getattr(r, "cost_code_level", 0) or 0) for r in self._rows]
+        self._levels = (self._rows.outline_levels() if isinstance(self._rows, FlowGroupedRows)
+                        else [int(getattr(r, "cost_code_level", 0) or 0) for r in self._rows])
         self._groups = compute_outline_groups(self._levels) if any(self._levels) else {}
         # Step B: 标了 default_collapsed 的开关行默认收起(如预算明细子节); 其余默认展开。
         # 不设该标记的行集合 → 空集(与旧行为完全一致, 零回归)。
@@ -1072,7 +1081,13 @@ class GridModel(QAbstractTableModel):
         """{开关行: (start, end)} 当前可折叠分组(供 Grid 控件做行隐藏)。"""
         return dict(self._groups)
 
+    def row_snapshot(self):
+        """Retain this row order across model resets without opening untouched grouped leaves."""
+        return self._rows if isinstance(self._rows, FlowGroupedRows) else self.rows()
+
     def has_row_sequence(self, rows) -> bool:
+        if rows is self._rows:
+            return True
         return len(self._rows) == len(rows) and all(
             current is row for current, row in zip(self._rows, rows, strict=True)
         )
@@ -4096,7 +4111,7 @@ class Grid(_GridSelectionView):
         # 跨私有边界优化 — Grid 拥有 self._model, 这里只读不写, 不会破坏 model 封装
         cols = self._model._cols  # type: ignore[attr-defined]
         rows = self._model._rows  # type: ignore[attr-defined]
-        if not rows or not cols:
+        if not rows or not cols or (isinstance(rows, FlowGroupedRows) and not rows.has_merge_groups()):
             return
         # 竖向合并: 同 merge_group 的连续行为一"块"。
         #  * shared_columns 里的列 → 跨整块合并(原行为);

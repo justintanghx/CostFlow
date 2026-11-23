@@ -576,7 +576,10 @@ class SearchDialog(QDialog):
             model = getattr(self.parent_window, "table_model", None)
             return ("legacy", id(model), len(getattr(model, "records", ()) or ()))
         model = grid.grid_model()
-        rows = tuple(str(row.row_id or "") for row in model.rows()) if include_rows else ()
+        rows = ()
+        if include_rows:
+            visible = model.row_snapshot() if hasattr(model, "row_snapshot") else model.rows()
+            rows = visible.ordered_ids() if hasattr(visible, "ordered_ids") else tuple(str(row.row_id or "") for row in visible)
         columns = tuple(str(column.key or "") for column in model.columns())
         mode = str(
             getattr(getattr(self.parent_window, "_v2_view_mode", None), "value", "")
@@ -656,7 +659,7 @@ class SearchDialog(QDialog):
         grid = self._resolve_target_grid()
         if grid is not None:
             model = grid.grid_model()
-            rows = model.rows()
+            rows = model.row_snapshot() if hasattr(model, "row_snapshot") else model.rows()
             cols = model.columns()
             if len(rows) > 1000:
                 self._start_local_search(grid, rows, cols, query)
@@ -719,9 +722,13 @@ class SearchDialog(QDialog):
                    (model.layoutChanged, self._cancel_local_search))
         controls = (self.lst_results, self.btn_prev, self.btn_next,
                     self.btn_replace, self.btn_replace_all)
+        from costflow.services.flow_ready_grid import FlowGroupedRows
+
+        directory = rows if isinstance(rows, FlowGroupedRows) else None
         self._local_search = {
             "grid": grid, "query": query, "query_utf8": query.encode("utf-8"),
-            "rows": enumerate(rows), "keys": tuple(col.key for col in cols),
+            "rows": directory.search_entries() if directory is not None else enumerate(rows),
+            "directory": directory, "keys": tuple(col.key for col in cols),
             "context": self._current_result_context(), "matches": CellMatches(rows, cols), "signals": signals,
             "controls": [(control, control.isEnabled()) for control in controls],
         }
@@ -798,6 +805,13 @@ class SearchDialog(QDialog):
                         self.status_label.setText(_ui_t(state["completion_message"]))
                     return
                 row_idx, row = entry
+                if type(row) is int and state["directory"] is not None:
+                    directory = state["directory"]
+                    binding = directory.ready.queries
+                    if binding is not None and keys == binding[0]:
+                        binding[1].append_matches(row, state["query_utf8"], positions, row_idx * width)
+                        continue
+                    row = directory[row_idx]
                 if row.is_group:
                     continue
                 offset = row_idx * width

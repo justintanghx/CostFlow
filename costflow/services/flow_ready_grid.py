@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import MutableMapping, Set
+from collections.abc import MutableMapping, Sequence, Set
 
 from costflow.services.bounded_json import CanonicalJsonFloat
 from costflow.views.grid_columns import FlowGridRow
@@ -220,6 +220,50 @@ class FlowReadyGrid:
                 counts[kind] += positions.count(slot)
         return counts["contract"], counts["line"]
 
+    def financial_columns(self, rows, keys):
+        """Return verified raw vectors only for an unmodified, uniform set of ordinary FLOW leaves."""
+        if not keys or not set(keys) <= {"flow_amount", "split_amount"}:
+            return None
+        if self.heads[HEAD.index("is_group")] is not False or self.heads[HEAD.index("merge_group")]:
+            return None
+        if any({"footer_own", "shared_columns", "span_overrides"} & style.keys() for style in self.styles):
+            return None
+        kind = self._uniform_raw("row_kind")
+        deleted = self._uniform_raw("is_deleted")
+        if kind is _FALLBACK or deleted is _FALLBACK or deleted not in (None, False, ""):
+            return None
+        columns = {}
+        for key in keys:
+            column = self._column("raw/" + key)
+            if column is _FALLBACK or 0 in column[1] or 1 in column[1]:
+                return None
+            columns[key] = column
+        for row in rows:
+            if (type(row) is not ReadyGridRow or row.ready is not self or row.group_parent is not None
+                    or row._private is not None or row.row_id != self.ids[row.position] or row.row_id == "__totals__"):
+                return None
+            overrides = vars(row)
+            if ("is_group" in overrides or "merge_group" in overrides or "footer_own" in overrides
+                    and (type(overrides["footer_own"]) is not dict or overrides["footer_own"])
+                    or overrides.get("shared_columns") or overrides.get("span_overrides")):
+                return None
+            raw = overrides.get("raw_cells")
+            if "raw_cells" in overrides and not (type(raw) is _Cells and raw.row is row and raw.raw):
+                return None
+        return str(kind or "").strip().casefold(), columns
+
+    def _uniform_raw(self, name):
+        column = self._column("raw/" + name)
+        if column is _FALLBACK:
+            return _FALLBACK
+        pool, positions = column
+        slot = positions[0]
+        if type(slot) is not int or positions.count(slot) != len(positions):
+            return _FALLBACK
+        if slot == 0:
+            return None
+        return pool[slot - 2] if 2 <= slot < len(pool) + 2 else _FALLBACK
+
     def header_choices(self, rows, key):
         """Read distinct values and colours from a complete, pristine canonical column."""
         if not self._complete_pristine_rows(rows, "cells") or any("cell_backgrounds" in vars(row) for row in rows):
@@ -337,6 +381,91 @@ class _Cells(MutableMapping):
         return copy.deepcopy(self._real_cells(), memo)
 
 
+class FlowGroupedRows(Sequence):
+    """Ordered grid identities and headers with one private leaf per accessed business row."""
+
+    def __init__(self, ready):
+        self.ready = ready
+        self.entries = []
+        self.row_ids = []
+        self.parents = []
+        self.headers = {}
+        self.children = {}
+        self.accessed = {}
+        self.display_positions = {}
+
+    def retained_leaf(self, position, parent):
+        identity = self.ready.ids[position] + "::local-cost-code::leaf"
+        index = self.display_positions.get(identity)
+        if index is not None and self.entries[index] == position and self.parents[index] == parent:
+            return self[index]
+        return None
+
+    def append_header(self, row):
+        self.headers[len(self.entries)] = row
+        self.entries.append(row)
+        self.row_ids.append(row.row_id)
+        self.parents.append(None)
+
+    def append_leaf(self, position, identity, parent):
+        self.entries.append(position)
+        self.row_ids.append(identity)
+        self.parents.append(parent)
+
+    def __len__(self):
+        return len(self.entries)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [self[i] for i in range(*index.indices(len(self)))]
+        entry = self.entries[index]
+        if not isinstance(entry, int):
+            return entry
+        identity = self.ready.ids[entry]
+        row = self.children.get(identity)
+        if row is None:
+            row = ReadyGridRow(self.ready, entry, self.parents[index], display_id=self.row_ids[index])
+            self.children[identity] = row
+            self.accessed[index % len(self.entries)] = row
+        return row
+
+    def identity_positions(self):
+        result = dict(zip(self.row_ids, range(len(self.entries)), strict=True))
+        from itertools import chain
+
+        for index, row in chain(self.headers.items(), self.accessed.items()):
+            original = self.row_ids[index]
+            if row.row_id != original:
+                return {self[i].row_id: i for i in range(len(self))}
+        return result
+
+    def ordered_ids(self):
+        ids = self.row_ids.copy()
+        for index, row in self.headers.items():
+            ids[index] = str(row.row_id or "")
+        for index, row in self.accessed.items():
+            ids[index] = str(row.row_id or "")
+        return tuple(ids)
+
+    def search_entries(self):
+        for index, entry in enumerate(self.entries):
+            yield index, self.accessed.get(index, entry)
+
+    def outline_levels(self):
+        levels = [2] * len(self)
+        for index, row in self.headers.items():
+            levels[index] = int(row.cost_code_level or 0)
+        for index, row in self.accessed.items():
+            levels[index] = int(row.cost_code_level or 0)
+        return levels
+
+    def has_merge_groups(self):
+        column = self.ready.heads[HEAD.index("merge_group")]
+        if any(column) if isinstance(column, list) else bool(column):
+            return True
+        return any(row.merge_group for row in self.headers.values()) or any(row.merge_group for row in self.accessed.values())
+
+
 class _HeadValue:
     """Read an immutable structural column unless this private row overrides it."""
     def __init__(self, index):
@@ -356,14 +485,14 @@ class ReadyGridRow(FlowGridRow):
         locals()[_field] = _HeadValue(_index)
     del _index, _field
 
-    def __init__(self, ready, position, parent=None):
+    def __init__(self, ready, position, parent=None, *, display_id=None):
         self.ready = ready
         self.position = position
         self.group_parent = parent
         self._private = None
         self.row_id = ready.ids[position]
         if parent is not None:
-            self.row_id += "::local-cost-code::leaf"
+            self.row_id = display_id or self.row_id + "::local-cost-code::leaf"
             self.parent_row_key = parent
             self.cost_code_level = 2
 

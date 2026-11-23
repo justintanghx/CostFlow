@@ -33,6 +33,41 @@ def test_deferred_facts_preserve_mapping_and_wire_content():
     assert decoded == [7]
 
 
+def test_grouped_model_indexes_unopened_rows_and_isolates_edited_leaf(qapp):
+    from costflow.services.flow_ready_grid import FlowGroupedRows
+    from costflow.views.grid import GridModel
+    from costflow.views.grid_columns import ViewMode
+
+    facts = [FlowGridRow(row_id=str(i), record_id=i, level=0, cells={"remark": str(i)}) for i in range(4)]
+    fields = dict(columns_for_storage(facts, [SimpleNamespace(key="remark")], None))
+    ready = FlowReadyGrid(fields.__getitem__, fields, [row.row_id for row in facts], None,
+                          lambda i: (facts[i], {}))
+    directory = FlowGroupedRows(ready)
+    header = FlowGridRow(row_id="group", record_id=-1, level=0, is_group=True, cost_code_level=1)
+    directory.append_header(header)
+    for position in (2, 1, 0, 3):
+        directory.append_leaf(position, str(position) + "::local-cost-code::leaf", header.row_id)
+    model = GridModel()
+    model.set_state(rows=directory, mode=ViewMode.FLOW)
+    assert model.row_snapshot() is directory and model.rowCount() == 5
+    assert model.row_for_id("3::local-cost-code::leaf") == 4
+    assert directory.outline_levels() == [1, 2, 2, 2, 2] and not directory.has_merge_groups()
+    assert not directory.children and not ready.original
+    directory.display_positions = directory.identity_positions()
+    assert directory.retained_leaf(3, "different-group") is None
+    leaf = directory.retained_leaf(3, "group")
+    assert directory.index(leaf, 4) == 4
+    assert directory[4] is leaf and leaf.cells["remark"] == "3"
+    leaf.cells["remark"] = "private"
+    assert facts[3].cells["remark"] == "3"
+    assert list(directory.search_entries())[-1] == (4, leaf)
+    assert directory.ordered_ids()[1:3] == ("2::local-cost-code::leaf", "1::local-cost-code::leaf")
+    assert list(directory.children) == ["3"] and directory[0] is header
+    replacement = FlowGridRow(row_id=leaf.row_id, level=0, record_id=3, cells={"remark": "received"})
+    model.replace_flat_rows_by_id([replacement])
+    assert model.rows()[-1] is replacement and directory[-1].cells["remark"] == "private"
+
+
 def test_ready_rows_materialize_only_requested_edits_and_keep_private_children():
     source = [FlowGridRow(row_id="r", record_id=4, level=0,
                           cells={"remark": "before"}, raw_cells={"remark": None}, cell_fg={"remark": "red"})]
@@ -131,6 +166,42 @@ def test_selection_index_matches_only_direct_identity_overlaps():
     assert result.selected_ranges(source, [(2, 2)], [SimpleNamespace(row_id="unknown")]) is None
     with pytest.raises(ValueError):
         FlowSelectionIndex.restore(source, [[0, 4]])
+
+
+def test_packed_subset_amounts_match_original_parent_dedup_and_rounding():
+    from costflow.services.cloud_financial_display import _sum_authoritative_column
+
+    keys = ["flow_amount", "split_amount"]
+    source = []
+    for i in range(1, 302):
+        for level in (1, 2):
+            row_id = f"{i}-L1" if level == 1 else f"{i}-L2-1"
+            source.append(FlowGridRow(row_id=row_id, record_id=i, level=level,
+                                      source_key="payment", record_key=str(i),
+                                      raw_cells={"flow_amount": "5.005", "split_amount": "-2.025",
+                                                 "row_kind": "line"}))
+    source.append(FlowGridRow(row_id="301-L3-1-0", level=3, record_id=301, source_key="payment",
+                              record_key="301", raw_cells={"flow_amount": "5.005", "split_amount": "1.035",
+                                                          "row_kind": "line"}))
+    columns = dict(columns_for_storage(source, [SimpleNamespace(key=k) for k in keys], None))
+    ready = FlowReadyGrid(columns.__getitem__, columns.keys(), [r.row_id for r in source], None,
+                          lambda index: (source[index], {}))
+    rows = [ReadyGridRow(ready, i) for i in range(len(source))]
+    for subset in (rows, rows[1::2], rows[::-1]):
+        kind, vectors = ready.financial_columns(subset, keys)
+        assert kind == "line"
+        for key in keys:
+            base = _sum_authoritative_column([source[r.position] for r in subset], key=key, view_key="flow")
+            assert _sum_authoritative_column(subset, key=key, view_key="flow", rows_are_eligible=True,
+                                             packed_column=vectors[key]) == base
+    assert not ready.original
+    rows[-1].footer_own = {"split_amount": 20}
+    assert ready.financial_columns(rows, keys) is None
+    rows[-1].footer_own = None
+    assert ready.financial_columns(rows, keys) is None
+    rows[-1].footer_own = {}
+    rows[-1].raw_cells["is_deleted"] = True
+    assert ready.financial_columns(rows, keys) is None
 
 
 def test_ready_financial_values_keep_wire_type_without_reading_edit_facts():

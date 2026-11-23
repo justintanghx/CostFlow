@@ -210,10 +210,10 @@ def read_ready_facts(conn, scope_key, load_head, decode, decode_prepared, head_d
     order_blob = record[0]
     domain = flow_prepared_block.SCHEMA.encode("ascii")
 
-    def checked_blocks(records):
+    def checked_blocks(records, first=0):
         blobs, hashes, originals = [], [], []
         for number, original, blob in records:
-            if number != len(blobs):
+            if number != first + len(blobs):
                 break
             try:
                 origin = bytes.fromhex(original)
@@ -233,12 +233,21 @@ def read_ready_facts(conn, scope_key, load_head, decode, decode_prepared, head_d
     if len(order_blob) >= 65536:
         from concurrent.futures import ThreadPoolExecutor
 
-        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="flow-facts") as pool:
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="flow-facts") as pool:
             ordered = pool.submit(decode, order_blob)
-            blocks = pool.submit(checked_blocks, records.fetchall())
+            pending = []
+            first = 0
+            while batch := records.fetchmany(64):
+                pending.append(pool.submit(checked_blocks, batch, first))
+                first += len(batch)
             stub = load_head()
             order = ordered.result()
-            blobs, hashes, originals = blocks.result()
+            blobs, hashes, originals = [], [], []
+            for future in pending:
+                part, digests, sources = future.result()
+                blobs.extend(part)
+                hashes.extend(digests)
+                originals.extend(sources)
     else:
         stub = load_head()
         order = decode(order_blob)

@@ -126,7 +126,19 @@ def build_cloud_financial_display(
     )
     eligible = []
     detail_count = contract_count = contract_line_count = 0
-    if bound_footer is not None and view_key == "flow" and contract_row_counts is not None:
+    packed = None
+    if bound_footer is None and view_key == "flow" and len(rows) >= 512:
+        from .flow_ready_grid import ReadyGridRow
+
+        if type(rows[0]) is ReadyGridRow:
+            packed = rows[0].ready.financial_columns(rows, amount_keys)
+    if packed is not None:
+        kind, columns_by_key = packed
+        eligible = rows
+        detail_count = len(rows)
+        contract_count = detail_count if kind == "contract" else 0
+        contract_line_count = detail_count if kind == "line" else 0
+    elif bound_footer is not None and view_key == "flow" and contract_row_counts is not None:
         contract_count, contract_line_count = contract_row_counts
     else:
         for row in rows:
@@ -139,7 +151,8 @@ def build_cloud_financial_display(
                 detail_count += not bool(getattr(row, "is_group", False))
     if bound_footer is None:
         totals = {
-            key: _sum_authoritative_column(eligible, key=key, view_key=view_key, rows_are_eligible=True)
+            key: _sum_authoritative_column(eligible, key=key, view_key=view_key, rows_are_eligible=True,
+                                           packed_column=columns_by_key[key] if packed is not None else None)
             for key in amount_keys
             if key
         }
@@ -546,13 +559,15 @@ def _sum_authoritative_column(
     key: str,
     view_key: str,
     rows_are_eligible: bool = False,
+    packed_column=None,
 ) -> Decimal:
     eligible = rows if rows_are_eligible else [
         row
         for row in rows
         if str(getattr(row, "row_id", "") or "") != "__totals__" and not _row_is_deleted(row)
     ]
-    authoritative_own = [own[key] for row in eligible if key in (own := _footer_own(row))]
+    authoritative_own = ([] if packed_column is not None else
+                         [own[key] for row in eligible if key in (own := _footer_own(row))])
     if authoritative_own:
         return sum(
             (_decimal(value) for value in authoritative_own),
@@ -561,12 +576,27 @@ def _sum_authoritative_column(
 
     values = {}
     candidates = []
-    for row in eligible:
-        raw = _raw_value(row, key)
-        if raw is None or (isinstance(raw, str) and not raw.strip()):
-            continue
-        values[id(row)] = _decimal(raw)
-        candidates.append(row)
+    if packed_column is not None:
+        pool, positions = packed_column
+        decimals = {}
+        for row in eligible:
+            slot = positions[row.position]
+            if type(slot) is not int or not 2 <= slot < len(pool) + 2:
+                raise CloudFinancialDisplayError("invalid FLOW financial column position")
+            if slot not in decimals:
+                raw = pool[slot - 2]
+                decimals[slot] = None if raw is None or isinstance(raw, str) and not raw.strip() else _decimal(raw)
+            value = decimals[slot]
+            if value is not None:
+                values[id(row)] = value
+                candidates.append(row)
+    else:
+        for row in eligible:
+            raw = _raw_value(row, key)
+            if raw is None or (isinstance(raw, str) and not raw.strip()):
+                continue
+            values[id(row)] = _decimal(raw)
+            candidates.append(row)
     if not candidates:
         return Decimal()
 
@@ -611,7 +641,7 @@ def _sum_authoritative_column(
     total = Decimal()
     seen_visual_groups: set[tuple[str, str]] = set()
     for row in candidates:
-        merge_identity = _merge_identity(row, key)
+        merge_identity = "" if packed_column is not None else _merge_identity(row, key)
         if merge_identity:
             marker = (key, merge_identity)
             if marker in seen_visual_groups:
@@ -674,11 +704,13 @@ def _footer_own(row: Any) -> Mapping[str, Any]:
 
 
 def _flow_identity(row: Any) -> tuple[str, str]:
-    raw = _raw_cells(row)
-    return (
-        str(getattr(row, "source_key", "") or raw.get("source_key") or "").strip(),
-        str(getattr(row, "record_key", "") or raw.get("record_key") or "").strip(),
-    )
+    source = getattr(row, "source_key", "")
+    record = getattr(row, "record_key", "")
+    if not source or not record:
+        raw = _raw_cells(row)
+        source = source or raw.get("source_key")
+        record = record or raw.get("record_key")
+    return str(source or "").strip(), str(record or "").strip()
 
 
 def _row_identity(row: Any) -> str:

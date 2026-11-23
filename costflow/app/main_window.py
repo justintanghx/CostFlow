@@ -2776,7 +2776,7 @@ class MainWindow(
         grid_rows = list(getattr(source_model, "_costflow_rows", ()) or ())
         if not grid_rows and effective_cols is not None and hasattr(source_model, "rows"):
             try:
-                grid_rows = list(source_model.rows() or ())
+                grid_rows = source_model.row_snapshot() if hasattr(source_model, "row_snapshot") else list(source_model.rows() or ())
             except Exception:  # noqa: BLE001
                 grid_rows = []
         amount_cells = []
@@ -2834,7 +2834,7 @@ class MainWindow(
             return None
         if grid.isColumnHidden(column):
             return []
-        rows, columns = model.rows(), model.columns()
+        rows, columns = model.row_snapshot(), model.columns()
         key = columns[column].key
         origins = grid.span_origin_map()
         if not origins and key == DOWNLOAD_CHECK_KEY:

@@ -1,6 +1,12 @@
 """Resolve selections between pristine grouped FLOW result sets by row identity."""
 
 
+def ordered_row_ids(rows):
+    if hasattr(rows, "ordered_ids"):
+        return rows.ordered_ids()
+    return (row.row_id for row in rows)
+
+
 class FlowSelectionIndex:
     def __init__(self, positions, groups, membership):
         self.positions = positions
@@ -22,7 +28,10 @@ class FlowSelectionIndex:
 
     @classmethod
     def restore(cls, rows, overlaps):
-        positions = {row.row_id: i for i, row in enumerate(rows)}
+        from .flow_ready_grid import FlowGroupedRows
+
+        positions = (rows.identity_positions() if isinstance(rows, FlowGroupedRows)
+                     else {row.row_id: i for i, row in enumerate(rows)})
         if len(positions) != len(rows) or not all(positions) or "-1" in positions or type(overlaps) is not list:
             raise ValueError("ambiguous FLOW selection identities")
         membership = [None] * len(rows)
@@ -61,8 +70,8 @@ class FlowSelectionIndex:
             selected.update(self.groups[number])
         result = []
         start = None
-        for i, row in enumerate(target):
-            position = self.positions.get(row.row_id)
+        for i, identity in enumerate(ordered_row_ids(target)):
+            position = self.positions.get(identity)
             if position is None:
                 return None
             if position in selected:
