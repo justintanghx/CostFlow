@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QAbstractItemView, QDialog
 
+from costflow.services.flow_ready_grid import ReadyCanonicalRows, canonical_row_sequence
 from costflow.services.i18n import t as _ui_t
 from costflow.text_utils import clean_text
 from costflow.views.app_widgets import SearchDialog
@@ -236,7 +237,7 @@ class FilteringMixin:
             )
             if not callable(restore) or not restore():
                 return False
-        base_rows = list(getattr(self, "_v2_base_grid_rows", None) or ())
+        base_rows = canonical_row_sequence(getattr(self, "_v2_base_grid_rows", None) or ())
         if not callable(apply_rows) or not base_rows:
             # An initial snapshot may already be loading. A local filter click
             # must neither clear the grid nor start a second worker.
@@ -1458,9 +1459,7 @@ class FilteringMixin:
         if str(getattr(getattr(self, "_v2_view_mode", None), "value", "")) == "flow":
             complete = getattr(self, "_v2_flow_base_is_complete", None)
             if callable(complete) and complete():
-                return list(
-                    getattr(self, "_v2_cloud_flow_base_rows", None) or ()
-                )
+                return canonical_row_sequence(getattr(self, "_v2_cloud_flow_base_rows", None) or ())
         cached = getattr(self, "_v2_base_grid_rows", None)
         if cached is not None:
             return list(cached)
@@ -1528,8 +1527,8 @@ class FilteringMixin:
             snapshot = self.__dict__.get("_v2_cloud_snapshot")
             if (projection is not None and projection["snapshot"] is snapshot and not projection.get("dirty_row_ids")
                     and self._v2_flow_projection_reuse_key(snapshot) == projection["key"]
-                    and len(candidate_rows) == len(projection["base_rows"])
-                    and all(x is y for x, y in zip(candidate_rows, projection["base_rows"], strict=True))):
+                    and (candidate_rows is projection["base_rows"] or len(candidate_rows) == len(projection["base_rows"])
+                         and all(x is y for x, y in zip(candidate_rows, projection["base_rows"], strict=True)))):
                 choice_cache = projection.setdefault("header_choices", {})
         choice_key = (projection["key"][-1], col_key) if choice_cache is not None else None
         saved = choice_cache.get(choice_key) if choice_cache is not None else None
@@ -1546,9 +1545,10 @@ class FilteringMixin:
                 from costflow.services.grid_filter_sort import cascading_rows
 
                 column_keys = {c.key for c in target_grid.grid_model().columns()}
-                candidate_rows = cascading_rows(
-                    candidate_rows, existing_filters, col_key, column_keys=column_keys
-                )
+                if not isinstance(candidate_rows, ReadyCanonicalRows) or any(k != col_key for k in existing_filters):
+                    candidate_rows = cascading_rows(
+                        candidate_rows, existing_filters, col_key, column_keys=column_keys
+                    )
             except Exception as e:
                 choice_cache = None
                 print(f"_v2_show_grid_header_menu cascade warning: {e}")
@@ -1865,6 +1865,10 @@ class FilteringMixin:
         except Exception:
             current_keys = set()
         columns = self._v2_dyn_grid.grid_model().columns() if self._v2_dyn_grid else []
+        if isinstance(rows, ReadyCanonicalRows):
+            selected = rows.select_flat_column(filters, sorts, current_keys)
+            if selected is not None:
+                return finish(self._v2_keep_just_added_ledger_rows(rows, selected))
         result = apply_header_state_to_hierarchy(
             rows,
             filters,

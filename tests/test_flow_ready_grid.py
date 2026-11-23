@@ -68,6 +68,27 @@ def test_grouped_model_indexes_unopened_rows_and_isolates_edited_leaf(qapp):
     assert model.rows()[-1] is replacement and directory[-1].cells["remark"] == "private"
 
 
+def test_flat_column_selection_opens_only_matching_canonical_rows():
+    from costflow.services.flow_ready_grid import ReadyCanonicalRows
+    from costflow.services.header_filter_spec import HeaderFilterSpec
+
+    source = [FlowGridRow(row_id=str(i), record_id=i, level=0, cells={"remark": str(i % 4)}) for i in range(12)]
+    records = dict(columns_for_storage(source, [SimpleNamespace(key="remark")], None))
+    ready = FlowReadyGrid(records.__getitem__, records.keys(), [row.row_id for row in source], None,
+                          lambda i: (source[i], {}))
+    rows = ReadyCanonicalRows(ready)
+    spec = HeaderFilterSpec(selected_values={"1"})
+    matched = rows.select_flat_column({"remark": spec}, {}, {"remark"})
+    assert [row.row_id for row in matched] == ["1", "5", "9"]
+    assert set(rows.materialized) == {1, 5, 9}
+    spec.selected_colors = {"red"}
+    assert rows.select_flat_column({"remark": spec}, {}, {"remark"}) is None
+    spec.selected_colors = None
+    rows[1].cells["remark"] = "private"
+    assert rows.select_flat_column({"remark": spec}, {}, {"remark"}) is None
+    assert source[1].cells["remark"] == "1"
+
+
 def test_ready_rows_materialize_only_requested_edits_and_keep_private_children():
     source = [FlowGridRow(row_id="r", record_id=4, level=0,
                           cells={"remark": "before"}, raw_cells={"remark": None}, cell_fg={"remark": "red"})]

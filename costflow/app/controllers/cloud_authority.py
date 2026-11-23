@@ -38,6 +38,7 @@ from costflow.services.cloud_view_authority import (
     snapshot_presentation_identity,
 )
 from costflow.services.contract_override_state import contract_restore_reason
+from costflow.services.flow_ready_grid import ReadyCanonicalRows, canonical_row_sequence
 from costflow.services.error_guard import (
     log_exception,
     record_error_diagnostic,
@@ -174,7 +175,7 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
                           group_by_cost_code=False, hide_split_rows=False, language="zh",
                           retained_children=None, cancelled=None, group_layout=None, record_layout=None, indexed_groups=False):
     """Pure display preparation, safe on the snapshot worker before HTTP validation."""
-    canonical_rows = list(rows or ())
+    canonical_rows = canonical_row_sequence(rows or ())
     if mode != ViewMode.FLOW:
         return _FlowDisplayProjection(canonical_rows, bool(flat_layout), dict(metadata), set())
 
@@ -259,11 +260,14 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
     if group_layout is None:
         ordered_codes = sorted(buckets, key=lambda value: (value == UNCATEGORIZED_COST_CODE_BUCKET_ID, value.casefold()))
         groups = ((code, buckets[code], None) for code in ordered_codes)
+    elif indexed_groups and canonical_rows:
+        groups = iter(group_layout)
     else:
         groups = ((code, [canonical_rows[index] for index in positions], stats)
                   for code, positions, stats in group_layout)
     source_positions = {row.row_id: i for i, row in enumerate(canonical_rows)} if record_layout is not None else {}
-    indexed = FlowGroupedRows(canonical_rows[0].ready) if indexed_groups and canonical_rows else None
+    indexed = (FlowGroupedRows(canonical_rows[0].ready)
+               if indexed_groups and group_layout is not None and canonical_rows else None)
     grouped_rows: list[GridRow] = []
     existing_children = retained_children or {}
     add_alias = getattr(canonical_metadata, "alias", None)
@@ -362,6 +366,17 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
             grouped_rows.append(header)
         else:
             indexed.append_header(header)
+            if cancelled is not None and cancelled.is_set():
+                raise RuntimeError("FLOW display preparation cancelled")
+            source_ids = [indexed.ready.ids[position] for position in bucket]
+            leaf_ids = [identity + "::local-cost-code::leaf" for identity in source_ids]
+            indexed.entries.extend(bucket)
+            indexed.parents.extend([group_id] * len(bucket))
+            indexed.row_ids.extend(leaf_ids)
+            canonical_metadata.aliases.update(zip(leaf_ids, source_ids, strict=True))
+            canonical_metadata.deleted.difference_update(leaf_ids)
+            derived_row_ids.update(leaf_ids)
+            continue
         derived_metadata: dict[str, dict[str, Any]] = {}
         bucket_derived_ids: set[str] = set()
         for row in bucket:
@@ -371,12 +386,6 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
             # Each canonical leaf belongs to exactly one display bucket.
             # Code edits move that same leaf; its identity must not change
             # with its parent or Qt will discard persistent selections.
-            if indexed is not None:
-                identity = canonical_row_id + "::local-cost-code::leaf"
-                indexed.append_leaf(row.position, identity, group_id)
-                add_alias(identity, canonical_row_id)
-                derived_row_ids.add(identity)
-                continue
             child = existing_children.get(canonical_row_id)
             if child is None and retained_children is not None and isinstance(row, ReadyGridRow) and row._private is None:
                 reference = getattr(row.ready, "grouped_display", None)
@@ -509,7 +518,6 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
                     FlowGroupedRows,
                     FlowReadyGrid,
                     FlowRowMetadata,
-                    ReadyGridRow,
                 )
                 import zlib
 
@@ -542,7 +550,7 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
                             ready = FlowReadyGrid(*columns, ordered_ids, None, materialize,
                                                   structure=(heads, styles.result()))
                             ready.bind_group_codes(layout, context.hide_split_rows)
-                            rows = [ReadyGridRow(ready, i) for i in range(len(ordered_ids))]
+                            rows = ReadyCanonicalRows(ready)
                             flat = ready.is_flat()
                             metadata = FlowRowMetadata(ready, snapshot.rows.row_id_to_position)
                             display = _prepare_flow_display(
@@ -5192,7 +5200,7 @@ class CloudAuthorityMixin:
         entry = {name: projection[name] for name in retained_fields}
         if reuse_previous and restored_entry is not None and model.has_row_sequence(restored_entry["rows"]):
             entry["selection_stats"] = restored_entry.get("selection_stats", {})
-        if (len(source_rows) == len(base_rows)
+        if (source_rows is base_rows or len(source_rows) == len(base_rows)
                 and all(row.row_id == base.row_id for row, base in zip(source_rows, base_rows, strict=True))):
             projection["complete_projection"] = entry
         else:
@@ -5604,8 +5612,8 @@ class CloudAuthorityMixin:
                 if (prepared is not None and prepared.display is not None
                         and prepared.snapshot_identity == snapshot_presentation_identity(snapshot)
                         and prepared.context.identity == _capture_cloud_grid_context(self, mode, candidate_fallback=False).identity
-                        and len(rows) == len(prepared.rows)
-                        and all(left is right for left, right in zip(rows, prepared.rows, strict=True))):
+                        and (rows is prepared.rows or len(rows) == len(prepared.rows)
+                             and all(left is right for left, right in zip(rows, prepared.rows, strict=True)))):
                     display_rows, display_flat_layout = prepared.display.rows, prepared.display.flat_layout
                     self._v2_cloud_row_metadata = prepared.display.metadata
                     self._v2_cloud_derived_row_ids = set(prepared.display.derived_ids)
@@ -5669,8 +5677,9 @@ class CloudAuthorityMixin:
         # Retain the owned base when the confirmed navigation still uses each
         # identical row. The display projection is bound to that base list.
         if (not reuse_installation or len(rows) != len(self._v2_base_grid_rows)
-                or any(a is not b for a, b in zip(rows, self._v2_base_grid_rows, strict=True))):
-            self._v2_base_grid_rows = list(rows)
+                or rows is not self._v2_base_grid_rows
+                and any(a is not b for a, b in zip(rows, self._v2_base_grid_rows, strict=True))):
+            self._v2_base_grid_rows = canonical_row_sequence(rows)
         self._v2_cloud_financial_display = display
         if mode == ViewMode.FLOW:
             self._v2_cloud_flow_next_cursor = str(
@@ -5690,7 +5699,7 @@ class CloudAuthorityMixin:
                 )
                 return
             self._v2_cloud_flow_base_snapshot = snapshot
-            self._v2_cloud_flow_base_rows = list(rows)
+            self._v2_cloud_flow_base_rows = canonical_row_sequence(rows)
             self._v2_cloud_flow_base_next_cursor = self._v2_cloud_flow_next_cursor
             self._v2_cloud_flow_base_total_count = int(
                 getattr(snapshot, "base_total_count", self._v2_cloud_flow_total_count)
@@ -6198,7 +6207,7 @@ class CloudAuthorityMixin:
         ):
             raise CloudFinancialDisplayError("authoritative FLOW footer is missing")
         scope = getattr(snapshot, "scope", None)
-        rows = list(rows)
+        rows = canonical_row_sequence(rows)
         contract_counts = None
         if authoritative_footer is not None and mode == ViewMode.FLOW and rows:
             from costflow.services.flow_ready_grid import ReadyGridRow
@@ -8189,7 +8198,7 @@ class CloudAuthorityMixin:
         # The caller owns this canonical working set; display projection copies
         # before structural edits. Retain the list instead of duplicating all
         # references every time one verified leaf changes.
-        self._v2_cloud_flow_presentation_source_rows = rows if isinstance(rows, list) else list(rows or ())
+        self._v2_cloud_flow_presentation_source_rows = rows if isinstance(rows, list) else canonical_row_sequence(rows or ())
         self._v2_cloud_flow_presentation_source_complete = bool(complete)
         self._v2_cloud_flow_presentation_source_flat_layout = bool(flat_layout)
 
@@ -8352,7 +8361,7 @@ class CloudAuthorityMixin:
         ):
             return False
 
-        base_rows = list(self.__dict__.get("_v2_base_grid_rows") or ())
+        base_rows = canonical_row_sequence(self.__dict__.get("_v2_base_grid_rows") or ())
         retained_children = None
         retained_projection = None
         if mode == ViewMode.FLOW and self._v2_flow_group_by_cost_code:

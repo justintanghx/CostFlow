@@ -193,7 +193,8 @@ class FlowReadyGrid:
     def _complete_pristine_rows(self, rows, field):
         if len(rows) != len(self.ids):
             return False
-        for position, row in enumerate(rows):
+        checked = rows.materialized.items() if isinstance(rows, ReadyCanonicalRows) and rows.ready is self else enumerate(rows)
+        for position, row in checked:
             if (not isinstance(row, ReadyGridRow) or row.ready is not self or row.position != position
                     or row._private is not None or row.group_parent is not None):
                 return False
@@ -266,7 +267,8 @@ class FlowReadyGrid:
 
     def header_choices(self, rows, key):
         """Read distinct values and colours from a complete, pristine canonical column."""
-        if not self._complete_pristine_rows(rows, "cells") or any("cell_backgrounds" in vars(row) for row in rows):
+        checked = rows.materialized.values() if isinstance(rows, ReadyCanonicalRows) and rows.ready is self else rows
+        if not self._complete_pristine_rows(rows, "cells") or any("cell_backgrounds" in vars(row) for row in checked):
             return None
         column = self._column("cell/" + key)
         if column is _FALLBACK:
@@ -381,6 +383,66 @@ class _Cells(MutableMapping):
         return copy.deepcopy(self._real_cells(), memo)
 
 
+class ReadyCanonicalRows(Sequence):
+    """Stable canonical identities with private row handles created on access."""
+
+    def __init__(self, ready):
+        self.ready = ready
+        self.materialized = {}
+
+    def __len__(self):
+        return len(self.ready.ids)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [self[i] for i in range(*index.indices(len(self)))]
+        import operator
+
+        index = operator.index(index)
+        if index < 0:
+            index += len(self)
+        if not 0 <= index < len(self):
+            raise IndexError(index)
+        row = self.materialized.get(index)
+        if row is None:
+            row = self.materialized[index] = ReadyGridRow(self.ready, index)
+        return row
+
+    def select_flat_column(self, filters, sorts, keys):
+        """Select by the same display strings without opening nonmatching business rows."""
+        from costflow.services.header_filter_spec import HeaderFilterSpec
+
+        if sorts or len(filters) != 1:
+            return None
+        key, spec = next(iter(filters.items()))
+        if (type(spec) is not HeaderFilterSpec or spec.selected_colors is not None
+                or keys and key not in keys or not self.ready._complete_pristine_rows(self, "cells")):
+            return None
+        heads = self.ready.heads
+        if heads[HEAD.index("is_group")] is not False or heads[HEAD.index("parent_row_key")]:
+            return None
+        if any("parent_row_key" in vars(row) or "is_group" in vars(row) for row in self.materialized.values()):
+            return None
+        column = self.ready._column("cell/" + key)
+        if column is _FALLBACK:
+            return None
+        pool, positions = column
+        if any(type(slot) is not int or slot == 1 or not 0 <= slot < len(pool) + 2 for slot in positions):
+            return None
+        accepted = {i for i, value in enumerate(pool, 2) if spec.matches(str(value), "")}
+        if spec.matches("", ""):
+            accepted.add(0)
+        return [self[i] for i, slot in enumerate(positions) if slot in accepted]
+
+    def __deepcopy__(self, memo):
+        return copy.deepcopy(list(self), memo)
+
+
+def canonical_row_sequence(rows):
+    """Keep the immutable order or give the caller its own mutable list."""
+    return rows if isinstance(rows, ReadyCanonicalRows) else list(rows)
+
+
 class FlowGroupedRows(Sequence):
     """Ordered grid identities and headers with one private leaf per accessed business row."""
 
@@ -430,14 +492,15 @@ class FlowGroupedRows(Sequence):
         return row
 
     def identity_positions(self):
-        result = dict(zip(self.row_ids, range(len(self.entries)), strict=True))
         from itertools import chain
 
         for index, row in chain(self.headers.items(), self.accessed.items()):
             original = self.row_ids[index]
             if row.row_id != original:
                 return {self[i].row_id: i for i in range(len(self))}
-        return result
+        if len(self.display_positions) == len(self.entries):
+            return self.display_positions.copy()
+        return dict(zip(self.row_ids, range(len(self.entries)), strict=True))
 
     def ordered_ids(self):
         ids = self.row_ids.copy()

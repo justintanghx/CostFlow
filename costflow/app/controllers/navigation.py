@@ -904,8 +904,10 @@ class NavigationMixin:
 
     def _nav_filter_cloud_authoritative_rows(self, rows, mode):
         """Return a verified server-scoped snapshot without legacy row filtering."""
+        from costflow.services.flow_ready_grid import canonical_row_sequence
+
         del mode
-        return list(rows)
+        return canonical_row_sequence(rows)
 
     def _nav_on_sidebar_collapsed(self, collapsed: bool) -> None:
         """侧边栏收/展导致数据区宽度变化 → 让 Grid 冻结列几何重新核对（防错位）。
