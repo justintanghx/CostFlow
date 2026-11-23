@@ -8,7 +8,13 @@ supported product mode whose distinct input-seal/target chain is not implemented
 by this verifier; rejection here is not a business restriction on that mode.
 """
 import re
-from contract_transition_readback import read_receipt, fixed_statement_package, TRANSACTION, validate_identity
+
+from contract_transition_readback import (
+    TRANSACTION,
+    fixed_statement_package,
+    read_receipt,
+    validate_identity,
+)
 
 LINK_SQL = """select j.job_id,j.audit_id,j.operation_id,j.diagnostics_id,j.status,j.job_type,
  j.output_revision as job_revision,j.request_scope,
@@ -53,7 +59,8 @@ def validate_eager_row(identity, receipt, row):
     """Pure structural link check; inputs must come from read_eager_publication_link."""
     validate_identity(identity)
     require(receipt['run_id']==identity['run_id'] and receipt['rebuild_id']==identity['rebuild_id'])
-    expected=receipt['receipt'];job=_job(receipt)
+    expected=receipt['receipt']
+    job=_job(receipt)
     require(row['job_id']==row['output_job_id']==job and row['status']=='succeeded'
             and row['job_type']=='recalculate_project_rollups')
     require(all(row[k]==expected[k] for k in ('audit_id','operation_id','diagnostics_id')))

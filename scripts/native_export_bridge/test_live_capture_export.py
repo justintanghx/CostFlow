@@ -1,29 +1,46 @@
-import asyncio # stdlib class definitions before process guard; no application import
-import json, hashlib, socket, subprocess, os
-# Apply guards before any fixture imports CostFlow launcher.
-def prohibited(*args,**kwargs): raise RuntimeError('Network/subprocess disabled for offline verification')
-socket.socket.connect=prohibited
-subprocess.Popen=prohibited
-# Prove both guards before application imports.
-for check in (lambda:subprocess.Popen(['pip','--version']),lambda:socket.socket().connect(('127.0.0.1',1))):
-    try: check()
-    except RuntimeError: pass
-    else: raise AssertionError('Isolation guard failed')
+"""Independent readback of the captured export with offline process guards."""
+import hashlib
+import json
+import os
 import platform
-platform.node=lambda:'isolated-offscreen-verification'
-platform.machine=lambda:'AMD64'
-import costflow.app.bootstrap
-costflow.app.bootstrap.install_requirements=lambda:None
-from decimal import Decimal
-from pathlib import Path
-import pytest
-from openpyxl import load_workbook
-from costflow.services.cloud_runtime import CloudScope,HttpCloudRuntime,VerifiedSnapshotStore
-from costflow.services.project_facts import project_facts_content_hash
-from tests.test_cloud_runtime import _Protector
+import socket
+import subprocess
 from copy import deepcopy
-from costflow.services.cloud_runtime import SessionReady, SnapshotManifest, SnapshotEnvelope
-from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+from decimal import Decimal
+from importlib import import_module
+from pathlib import Path
+
+import pytest
+
+
+def _install_offline_guards():
+    # asyncio defines its subprocess classes against the genuine Popen type.
+    import_module("asyncio")
+
+    def prohibited(*args, **kwargs):
+        raise RuntimeError("Network/subprocess disabled for offline verification")
+
+    socket.socket.connect = prohibited
+    subprocess.Popen = prohibited
+    for check in (lambda: subprocess.Popen(["pip", "--version"]),
+                  lambda: socket.socket().connect(("127.0.0.1", 1))):
+        try:
+            check()
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Isolation guard failed")
+
+    platform.node = lambda: "isolated-offscreen-verification"
+    platform.machine = lambda: "AMD64"
+    from costflow.app import bootstrap
+
+    bootstrap.install_requirements = lambda: None
+
+
+_install_offline_guards()
+
+
 class _FactsAdapter:
     supports_project_facts = True
 
@@ -37,9 +54,15 @@ class _FactsAdapter:
         self.sequence = 1
 
     def ensure_session_ready(self):
+        from costflow.services.cloud_runtime import SessionReady
+
         return SessionReady(self.user_id, "session", True)
 
     def fetch_snapshot_manifest(self, scope):
+        from costflow.services.cloud_runtime import SnapshotManifest
+        from costflow.services.project_facts import project_facts_content_hash
+        from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+
         assert scope.view_key == "project_facts", "view display must not be fetched or cached separately"
         self.manifest_calls += 1
         if self.offline:
@@ -50,20 +73,44 @@ class _FactsAdapter:
                                 presentation_contract_version=PRESENTATION_CONTRACT_VERSION, preferences=self.preferences)
 
     def fetch_snapshot(self, manifest):
+        from costflow.services.cloud_runtime import SnapshotEnvelope
+
         self.snapshot_calls += 1
         return SnapshotEnvelope(manifest, deepcopy(self.bundle))
 
 
 
 
-OUT=Path(os.environ['COSTFLOW_EXPORT_OUTPUT'])
-SOURCE=Path(os.environ['COSTFLOW_EXPORT_INPUT'])
-from export_packet import validate_packet, source_hash
-INPUT=validate_packet(SOURCE)
-ROOT=Path(os.environ['COSTFLOW_EXPORT_CHECKOUT'])
-assert source_hash(ROOT)==INPUT['binding']['client_source_hash']
+OUT = Path(os.environ["COSTFLOW_EXPORT_OUTPUT"])
+SOURCE = Path(os.environ["COSTFLOW_EXPORT_INPUT"])
+ROOT = Path(os.environ["COSTFLOW_EXPORT_CHECKOUT"])
+
+
+def _read_bound_packet():
+    from export_packet import source_hash, validate_packet
+
+    packet = validate_packet(SOURCE)
+    assert source_hash(ROOT) == packet["binding"]["client_source_hash"]
+    return packet
+
+
+INPUT = _read_bound_packet()
+
 
 def test_captured_authoritative_export_entry(tmp_path,loaded_window,qapp,monkeypatch):
+    from export_packet import source_hash
+    from openpyxl import load_workbook
+
+    from costflow.services.cloud_runtime import (
+        CloudScope,
+        HttpCloudRuntime,
+        SnapshotEnvelope,
+        SnapshotManifest,
+        VerifiedSnapshotStore,
+    )
+    from costflow.services.project_facts import project_facts_content_hash
+    from tests.test_cloud_runtime import _Protector
+
     def no_network(*args,**kwargs): raise AssertionError('Network prohibited in captured export test')
     monkeypatch.setattr(socket.socket,'connect',no_network)
     packet=INPUT['facts']
@@ -74,7 +121,8 @@ def test_captured_authoritative_export_entry(tmp_path,loaded_window,qapp,monkeyp
     def manifest(scope):
         key=scope.view_key
         assert key in INPUT['manifests']
-        raw=dict(INPUT['manifests'][key]); bound=raw.pop('scope')
+        raw=dict(INPUT['manifests'][key])
+        bound=raw.pop('scope')
         assert bound['account_id']==scope.account_id and bound['project_id']==scope.project_id
         raw['missing_requirements']=tuple(raw.get('missing_requirements',()))
         return SnapshotManifest(scope=scope,**raw)
@@ -101,7 +149,8 @@ def test_captured_authoritative_export_entry(tmp_path,loaded_window,qapp,monkeyp
     messages=[]
     monkeypatch.setattr(mw.QMessageBox,'information',lambda *args:messages.append(('information',str(args[-1]))))
     monkeypatch.setattr(mw.QMessageBox,'warning',lambda *args:messages.append(('warning',str(args[-1]))))
-    snapshots=[]; membership=[]
+    snapshots=[]
+    membership=[]
     grid=win._v2_dyn_grid
     actual_snapshot=grid.export_snapshot
     def capture(*args,**kwargs):
@@ -130,20 +179,23 @@ def test_captured_authoritative_export_entry(tmp_path,loaded_window,qapp,monkeyp
         assert len(snapshots)==3, messages
         assert not any(k=='warning' for k,v in messages),messages
         assert win._v2_export_capture_state()==before
-        files=list(OUT.glob('*.xlsx')); assert len(files)==1,messages
+        files=list(OUT.glob('*.xlsx'))
+        assert len(files)==1,messages
         from dataclasses import asdict
         expectation={'schema':'costflow.native_render_expectation.v1','binding':INPUT['binding'],
             'input_file_sha256':hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
             'sheets':[asdict(snap) for key,snap in snapshots]}
         (OUT/'rendered-expectation.json').write_text(json.dumps(expectation,ensure_ascii=False,indent=2),encoding='utf8')
         wb=load_workbook(files[0],data_only=False)
-        checks=0;details=[]
+        checks=0
+        details=[]
         for key,snap in snapshots:
             ws=wb[snap.name]
             merged={(r,c) for region in ws.merged_cells.ranges for r in range(region.min_row,region.max_row+1) for c in range(region.min_col,region.max_col+1) if (r,c)!=(region.min_row,region.min_col)}
             for ri,row in enumerate(snap.rows,2):
                 for ci,cell in enumerate(row,1):
-                    if (ri,ci) in merged:continue
+                    if (ri,ci) in merged:
+                        continue
                     expected=cell.value if cell.value!='' else None
                     assert ws.cell(ri,ci).value==expected,(key,ri,ci,ws.cell(ri,ci).value,expected)
                     checks+=1
@@ -169,7 +221,8 @@ def test_captured_authoritative_export_entry(tmp_path,loaded_window,qapp,monkeyp
         (OUT/'verification.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf8')
     finally:
         for worker in list(win.__dict__.get('_v2_cloud_workers',[])):
-            worker.cancel();worker.wait(5000)
+            worker.cancel()
+            worker.wait(5000)
 
 
 @pytest.fixture(scope='session')

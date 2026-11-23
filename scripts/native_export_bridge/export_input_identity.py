@@ -4,8 +4,11 @@ formatting/layout field and presentation preference is retained. Hidden-value
 revision changes may conservatively reject equality; there is no broad recursive
 'revision stripping' or fallback from mismatch to eight-value equality.
 """
-import hashlib,json
+import hashlib
+import json
+
 from export_packet import require
+
 
 def export_project_names(packet):
     """Navigation labels are authority-bearing input, never historical fixtures."""
@@ -22,10 +25,11 @@ def export_project_names(packet):
 
 
 def normalized_export_input(packet):
+    from costflow.services.cloud_runtime import canonical_snapshot_content_hash
     from costflow.services.project_fact_snapshot import materialize_project_view
     from costflow.services.project_facts import project_facts_content_hash
-    from costflow.services.cloud_runtime import canonical_snapshot_content_hash
-    f=packet['facts'];s=packet['summary']
+    f=packet['facts']
+    s=packet['summary']
     require(project_facts_content_hash(f)==packet['facts_hash'])
     require(canonical_snapshot_content_hash(s)==packet['summary_hash'])
     require(f['org_id']=='local' and f['project_id']=='S0047')
@@ -40,7 +44,8 @@ def normalized_export_input(packet):
         # guessing that a field cannot influence formatter or visible context.
         inputs[key]={k:v[k] for k in ('view_key','presentation_contract_version','state',
             'missing_requirements','total_count','complete','rows','presentation') if k in v}
-        if 'preferences' in v:inputs[key]['preferences']=v['preferences']
+        if 'preferences' in v:
+            inputs[key]['preferences']=v['preferences']
     return {'schema':'costflow.native_export_input.v1','org_id':'local','project_id':'S0047','project_names':export_project_names(packet),'views':inputs}
 
 def export_input_hash(packet):

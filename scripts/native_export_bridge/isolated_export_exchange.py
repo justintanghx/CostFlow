@@ -6,8 +6,9 @@ qualification must be independently closed before a production facade exists.
 import copy
 import hashlib
 import json
-from export_packet import require, read_return, source_hash, ISOLATED_PROTOCOL
+
 from export_capture_protocol import packet_from_capture, write_capture
+from export_packet import ISOLATED_PROTOCOL, read_return, require, source_hash
 from preflight_protocol import preflight_exchange
 from verify_rendered_bytes import verify_qualified_render_bytes
 
@@ -42,19 +43,22 @@ class IsolatedExportExchange:
         require(object_hash(self.reference) == self.reference_hash)
 
     def preflight(self):
-        self._guard();require(self.phase=='new')
+        self._guard()
+        require(self.phase=='new')
         require(self.io.contract_input_phase=='preflight')
         proof=preflight_exchange(self.writer,self.io.input_stream,self.binding)
         self.phase='probed'
         return proof
 
     def revalidate(self, saved_binding):
-        self._guard();require(self.phase=='probed' and saved_binding==self.binding)
+        self._guard()
+        require(self.phase=='probed' and saved_binding==self.binding)
         # Deliberately no stream read or second probe.
         return {'scope':'isolated_probe_revalidated_not_qualification','binding':copy.deepcopy(self.binding)}
 
     def send_capture(self, captured):
-        self._guard();require(self.phase=='probed')
+        self._guard()
+        require(self.phase=='probed')
         require(self.io.contract_input_phase=='export')
         self.packet=packet_from_capture(captured,self.binding,scope='isolated_rehearsal')
         self.packet_hash=write_capture(self.writer,self.packet,self.binding)
@@ -62,7 +66,8 @@ class IsolatedExportExchange:
         return self.packet_hash
 
     def verify_bytes_and_eof(self):
-        self._guard();require(self.phase=='capture_sent')
+        self._guard()
+        require(self.phase=='capture_sent')
         raw=read_return(self.io.input_stream,self.binding)
         result=verify_qualified_render_bytes(raw,self.packet,self.reference,
             expected_binding=self.binding,expected_input_hash=self.packet_hash)

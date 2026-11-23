@@ -2,8 +2,9 @@
 Facts bytes are independently checked. Summary revision is bound, but independent
 summary content derivation/preferences remain separate obligations.
 """
-from dataclasses import asdict
 import json
+from dataclasses import asdict
+
 from export_packet import require
 from facts_wire_link import verify_facts_wire_from_stored
 
@@ -14,8 +15,10 @@ def bind_capture_to_publication(*, before, after, captured, stored_gzip, stored_
     require(before['run_id']==identity['run_id'] and before['rebuild_id']==identity['rebuild_id']
         and identity['org_id']=='local' and before['project_id']=='S0047')
     require(set(captured)=={'project_facts','cost_summary'})
-    facts_manifest,facts=captured['project_facts'];summary_manifest,summary=captured['cost_summary']
-    facts_manifest=json.loads(json.dumps(asdict(facts_manifest)));summary_manifest=json.loads(json.dumps(asdict(summary_manifest)))
+    facts_manifest,facts=captured['project_facts']
+    summary_manifest,summary=captured['cost_summary']
+    facts_manifest=json.loads(json.dumps(asdict(facts_manifest)))
+    summary_manifest=json.loads(json.dumps(asdict(summary_manifest)))
     revision=before.get('facts_revision',before['output_revision'])
     facts_proof=verify_facts_wire_from_stored(stored_gzip=stored_gzip,
         stored_hash=before['stored_facts_hash'],stored_revision=revision,payload=facts,

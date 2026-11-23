@@ -3,6 +3,7 @@ Not proof of preferences, summary, publication receipt, or XLSX by itself.
 """
 import gzip
 import io
+
 from export_packet import require
 
 MAX_STORED=16*1024*1024
@@ -19,8 +20,12 @@ def bounded_json_bytes(raw):
 
 def verify_facts_wire_from_stored(*, stored_gzip, stored_hash, stored_revision,
                                   payload, manifest, account_id, stored_row_count):
-    from costflow.services.project_facts import decode_project_facts, project_facts_v2, project_facts_content_hash
     from business_api.runtime_snapshot_transfer import encode_project_facts
+    from costflow.services.project_facts import (
+        decode_project_facts,
+        project_facts_content_hash,
+        project_facts_v2,
+    )
     require(type(stored_revision) is int and stored_revision>0)
     require(type(account_id) is str and bool(account_id))
     require(type(stored_row_count) is int and stored_row_count>0)

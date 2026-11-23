@@ -3,6 +3,7 @@ Prototype: no invocation from production controller; real HTTP integration pendi
 """
 import json
 from urllib.parse import urlencode
+
 from export_packet import MAX_PACKET, require
 
 HTTP_CAPTURE = r'''
@@ -27,8 +28,13 @@ def capture_current(api):
     This fixed 975 export scope does not qualify all-project XLSX exports.
     No credential appears in argv, stdout, file, or the returned packet.
     """
-    from costflow.services.cloud_runtime import (CloudScope, SnapshotEnvelope,
-        _manifest_from_payload, _validate_snapshot_response_scope, _verify_snapshot)
+    from costflow.services.cloud_runtime import (
+        CloudScope,
+        SnapshotEnvelope,
+        _manifest_from_payload,
+        _validate_snapshot_response_scope,
+        _verify_snapshot,
+    )
     from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
     who=api.identity
     api.authenticate()
@@ -64,7 +70,7 @@ def capture_current(api):
         require(manifest.state=='ready' and not manifest.next_cursor and not manifest.missing_requirements)
         _verify_snapshot(SnapshotEnvelope(manifest,raw['payload']),expected=manifest)
         result[view]=(manifest,raw['payload'])
-    for view,(original,payload) in result.items():
+    for view,(original,_payload) in result.items():
         raw=get(view,True)
         require(raw.get('scope_key')=='S0047')
         selected=next((x for x in raw.get('projections',[]) if x.get('view_key')==view),raw)

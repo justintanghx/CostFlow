@@ -2,7 +2,8 @@
 import hashlib
 import json
 from dataclasses import asdict
-from export_packet import MAX_PACKET, MAX_META, decode, read_exact, require, protocol_scope
+
+from export_packet import MAX_META, MAX_PACKET, decode, protocol_scope, read_exact, require
 
 MAGIC = b'CFCAPTURE1\n'
 FIELDS = {'schema','capture_scope','binding','facts','facts_hash','summary','summary_hash','manifests'}

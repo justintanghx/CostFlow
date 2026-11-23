@@ -2,8 +2,9 @@
 import io
 import zipfile
 from decimal import Decimal, InvalidOperation
+
+from export_packet import MAX_XLSX, digest, require
 from openpyxl import load_workbook
-from export_packet import MAX_XLSX, require, digest
 
 HEADERS = {
  'summary_budget_amount':'Budget Amount','summary_dynamic_cost':'Dynamic Cost',
@@ -21,8 +22,10 @@ def financial_cell_value(key, cell_value, authoritative):
         require(key=='summary_pending_cost' and type(authoritative) in (int,float,Decimal) and wanted==0)
         return wanted
     require(type(cell_value) in (int,float,str))
-    try:value=Decimal(str(cell_value).replace(',',''))
-    except InvalidOperation:raise ValueError('Invalid financial cell') from None
+    try:
+        value=Decimal(str(cell_value).replace(',',''))
+    except InvalidOperation:
+        raise ValueError('Invalid financial cell') from None
     require(value.is_finite() and value==wanted)
     return value
 

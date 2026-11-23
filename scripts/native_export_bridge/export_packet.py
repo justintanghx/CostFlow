@@ -57,13 +57,20 @@ def validate_packet(path):
     require(b['org_id'] == 'local' and b['project_id'] == 'S0047')
     require(all(isinstance(b[k],str) and re.fullmatch('[0-9a-f]{64}',b[k]) for k in ('rebuild_id','nonce','client_source_hash')))
     require(re.fullmatch('sha256:[0-9a-f]{64}',b['candidate_image']))
-    from costflow.services.project_facts import project_facts_content_hash
     from costflow.services.cloud_runtime import canonical_snapshot_content_hash
+    from costflow.services.project_facts import project_facts_content_hash
     f, s = p['facts'], p['summary']
     require(set(p['manifests'])=={'project_facts','cost_summary'})
-    from costflow.services.cloud_runtime import CloudScope,SnapshotManifest,SnapshotEnvelope,_verify_snapshot
+    from costflow.services.cloud_runtime import (
+        CloudScope,
+        SnapshotEnvelope,
+        SnapshotManifest,
+        _verify_snapshot,
+    )
     for key,payload in (('project_facts',f),('cost_summary',s)):
-        m=dict(p['manifests'][key]);scope=dict(m.pop('scope'));scope['project_ids']=tuple(scope.get('project_ids',()))
+        m=dict(p['manifests'][key])
+        scope=dict(m.pop('scope'))
+        scope['project_ids']=tuple(scope.get('project_ids',()))
         require(scope['org_id']=='local' and scope['project_id']=='S0047' and scope['view_key']==key)
         m['missing_requirements']=tuple(m.get('missing_requirements',()))
         manifest=SnapshotManifest(scope=CloudScope(**scope),**m)
@@ -98,7 +105,8 @@ def read_exact(stream, n):
     while n:
         block=stream.read(min(n,65536))
         require(isinstance(block,bytes) and 0<len(block)<=n)
-        blocks.append(block); n-=len(block)
+        blocks.append(block)
+        n-=len(block)
     return b''.join(blocks)
 
 def encode_return(binding, workbook):

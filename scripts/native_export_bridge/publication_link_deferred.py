@@ -5,8 +5,10 @@ readers are from the frozen candidate; no ordinary provider/HTTP GET is called.
 """
 import gzip
 import io
+
 from contract_transition_readback import TRANSACTION, read_receipt, validate_identity
-from publication_link import LINK_SQL, digest, _job
+from publication_link import LINK_SQL, _job, digest
+
 from business_api.deferred_project_publication import read_project_input_status, target_for_status
 from business_api.project_runtime_outputs import read_project_runtime
 from business_api.runtime_snapshot_transfer import PAYLOAD_GZIP_KEY
@@ -16,7 +18,8 @@ MAX_COMPRESSED=16*1024*1024
 MAX_JSON=64*1024*1024
 
 def require(ok):
-    if not ok:raise ValueError('Deferred publication database link rejected')
+    if not ok:
+        raise ValueError('Deferred publication database link rejected')
 
 def validate_deferred_row(identity, receipt, row, status):
     """Pure link validation. status must be computed by the frozen DB reader."""
