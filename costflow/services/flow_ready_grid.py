@@ -43,7 +43,7 @@ def _pack_column(rows, name, raw):
     return pool, positions
 
 
-def columns_for_storage(rows, columns, cancelled):
+def columns_for_storage(rows, columns, cancelled, *, first_positions=()):
     """Generate one column at a time. Large edit-route dictionaries stay in the facts."""
     keys = tuple(dict.fromkeys(column.key for column in columns))
     heads = []
@@ -86,7 +86,13 @@ def columns_for_storage(rows, columns, cancelled):
             style_pool.append(entries)
         positions.append(index)
     yield "style", [style_pool, positions]
-    for raw, names in ((False, keys), (True, tuple(dict.fromkeys((*keys, *RAW_KEYS))))):
+    fields = ((False, keys), (True, tuple(dict.fromkeys((*keys, *RAW_KEYS)))))
+    if first_positions:
+        first_rows = [rows[i] for i in first_positions]
+        first = {("raw/" if raw else "cell/") + name: _pack_column(first_rows, name, raw)
+                 for raw, names in fields for name in names}
+        yield "viewport", [first_positions, first]
+    for raw, names in fields:
         for name in names:
             if cancelled is not None and cancelled.is_set():
                 raise InterruptedError("FLOW display preparation cancelled")
@@ -110,6 +116,15 @@ class FlowReadyGrid:
                 or any(type(i) is not int or not 0 <= i < len(self.styles) for i in self.style_positions)):
             raise ValueError("invalid FLOW display heads")
         self.columns = {}
+        self.viewport_positions = {}
+        self.viewport_columns = {}
+        if "viewport" in self.names:
+            positions, columns = read_column("viewport")
+            if (len(positions) > 128 or len(set(positions)) != len(positions)
+                    or any(type(i) is not int or not 0 <= i < len(identities) for i in positions)):
+                raise ValueError("invalid FLOW viewport positions")
+            self.viewport_positions = {position: i for i, position in enumerate(positions)}
+            self.viewport_columns = {field: self._unpack_column(value, len(positions)) for field, value in columns.items()}
         self.original = {}
 
     def is_flat(self):
@@ -124,17 +139,20 @@ class FlowReadyGrid:
             self.original[position] = self.row_factory(position)
         return self.original[position]
 
+    @staticmethod
+    def _unpack_column(value, count):
+        pool, positions = value
+        if not isinstance(pool, list) or not isinstance(positions, list) or len(positions) != count:
+            raise ValueError("invalid FLOW display column")
+        return ([CanonicalJsonFloat(v[1]) if isinstance(v, list) and len(v) == 2
+                 and v[0] == "canonical-float" else v for v in pool], positions)
+
     def _column(self, field):
         column = self.columns.get(field)
         if column is None:
             if field not in self.names:
                 return _FALLBACK
-            pool, positions = self.read_column(field)
-            if not isinstance(pool, list) or not isinstance(positions, list) or len(positions) != len(self.ids):
-                raise ValueError("invalid FLOW display column")
-            pool = [CanonicalJsonFloat(value[1]) if isinstance(value, list) and len(value) == 2
-                    and value[0] == "canonical-float" else value for value in pool]
-            column = self.columns[field] = (pool, positions)
+            column = self.columns[field] = self._unpack_column(self.read_column(field), len(self.ids))
         return column
 
     def header_choices(self, rows, key):
@@ -172,7 +190,15 @@ class FlowReadyGrid:
         return tuple(values), tuple(colors)
 
     def get(self, raw, position, name, default):
-        column = self._column(("raw/" if raw else "cell/") + name)
+        field = ("raw/" if raw else "cell/") + name
+        column = self.columns.get(field)
+        if column is None:
+            offset = self.viewport_positions.get(position)
+            if offset is not None and field in self.viewport_columns:
+                position = offset
+                column = self.viewport_columns[field]
+            else:
+                column = self._column(field)
         if column is _FALLBACK:
             return _FALLBACK
         pool, positions = column

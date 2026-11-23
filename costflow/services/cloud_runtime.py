@@ -653,7 +653,7 @@ class VerifiedSnapshotStore:
                 protected = bytes(row["payload"])
                 payload = None
                 if (consume_fresh is not None and scope.view_key == "flow"
-                        and manifest.content_hash_schema == "snapshot_canonical.v1"
+                        and manifest.content_hash_schema in {"snapshot_canonical.v1", "flow_bucket_root.v1"}
                         and type(self) is VerifiedSnapshotStore
                         and not {"_decode_stored_payload", "_decode_payload", "_connect"}.intersection(vars(self))
                         and conn.execute("SELECT 1 FROM flow_display_layout WHERE scope_key=?", (scope_key,)).fetchone()):

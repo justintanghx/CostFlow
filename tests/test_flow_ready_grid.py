@@ -89,11 +89,14 @@ def test_ready_financial_values_keep_wire_type_without_reading_edit_facts():
     amounts = [CanonicalJsonFloat(13.25), 13.25, None]
     rows = [FlowGridRow(row_id=str(i), record_id=i, level=0, cells={},
                         raw_cells={"flow_amount": value}) for i, value in enumerate(amounts)]
-    records = dict(columns_for_storage(rows, [SimpleNamespace(key="flow_amount")], None))
+    records = dict(columns_for_storage(rows, [SimpleNamespace(key="flow_amount")], None, first_positions=[0]))
     records.pop("search")
     records = json.loads(json.dumps(records))
     ready = FlowReadyGrid(records.__getitem__, records.keys(), [r.row_id for r in rows], None,
                           lambda i: pytest.fail(f"financial read loaded edit facts at {i}"))
+    assert not ready.columns
+    assert ReadyGridRow(ready, 0).raw_cells["flow_amount"] == amounts[0]
+    assert not ready.columns
     for i, original in enumerate(amounts):
         actual = ReadyGridRow(ready, i, "group").raw_cells["flow_amount"]
         assert type(actual) is type(original) and actual == original

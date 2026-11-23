@@ -25,7 +25,7 @@ def search_binding(snapshot, context):
 def layout_binding(snapshot, context):
     """Bind cached group membership to the verified base order and display settings."""
     return hashlib.sha256(json.dumps([
-        "flow.grouped-layout.v1", search_binding(snapshot, context), snapshot.rows.order_hash,
+        "flow.grouped-layout.v2", search_binding(snapshot, context), snapshot.rows.order_hash,
         context.group_by_cost_code, context.hide_split_rows,
     ], separators=(",", ":")).encode()).hexdigest()
 

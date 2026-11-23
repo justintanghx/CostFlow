@@ -143,7 +143,9 @@ a = Analysis(
     hooksconfig={},
     # NumPy 2.x stores native dependencies beside the frozen app in numpy.libs.
     # Register that directory before CostFlow.py imports pandas/numpy.
-    runtime_hooks=["runtime_hooks/pyi_rth_numpy_dll.py"],
+    runtime_hooks=(["runtime_hooks/pyi_rth_validation_profile.py"]
+                   if _os.environ.get("COSTFLOW_BUILD_PROFILE") == "validation" else [])
+                  + ["runtime_hooks/pyi_rth_numpy_dll.py"],
     excludes=excludes,
     noarchive=False,
 )

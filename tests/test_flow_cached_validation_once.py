@@ -514,6 +514,41 @@ def test_late_display_writers_preserve_current_generation(tmp_path):
     assert read("cell/n") == [[], [0]]
 
 
+@pytest.mark.parametrize("root", [False, True])
+def test_ready_facts_support_verified_delta_and_reject_altered_bytes(tmp_path, root):
+    from costflow.services.flow_row_store import _FlowFactReference
+
+    runtime, cache, envelope = _cached_runtime(tmp_path, root=root)
+    scope = envelope.manifest.scope
+    original = envelope.payload["rows"]
+    # Populate the optional physical representations using normal verified reads.
+    assert cache.load_current(scope) is not None
+    assert cache.load_current(scope) is not None
+    cache.write_flow_layout(scope, "prepared-layout", [[], []],
+                            revision=envelope.manifest.revision, content_hash=envelope.manifest.content_hash)
+    first = runtime.load_validated_view_snapshot(scope, last_known=True)
+    reopened = HttpCloudRuntime(runtime._adapter, cache=VerifiedSnapshotStore(cache.path, protector=_Protector()),
+                                authorized_project_ids=(scope.project_id,))
+    rows = reopened.load_validated_view_snapshot(scope, last_known=True).rows
+    assert isinstance(rows[0], _FlowFactReference) and rows.identity_order == first.rows.identity_order
+    updates = dict(original[0], row_revision="row-r2")
+    target = original.bucket_index.changed(context=original.context, upserts=[updates])
+    changed = {i: digest for i, digest in enumerate(target.bucket_hashes)
+               if digest != original.bucket_index.bucket_hashes[i]}
+    assert len(changed) == 1
+    next_rows = rows.prepare_delta(base_root=rows.bucket_index.root, target_root=target.root,
+                                   target_context=rows.context, changed_bucket_hashes=changed, upserts=[updates])
+    assert next_rows[0]["row_revision"] == updates["row_revision"]
+    assert next_rows[1] is rows[1] and rows[0]["row_revision"] == original[0]["row_revision"]
+    with cache._connect() as db:
+        from costflow.services.flow_bucket_hash import bucket_id
+
+        db.execute("UPDATE flow_prepared_blocks SET payload=? WHERE bucket_id=?",
+                   (b"damaged", bucket_id(original.identity_order[0])))
+    recovered = reopened.load_validated_view_snapshot(scope, last_known=True)
+    assert recovered.rows == original
+
+
 def test_display_search_draft_and_raw_changes_invalidate_privately():
     from copy import deepcopy
 

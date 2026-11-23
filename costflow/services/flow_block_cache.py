@@ -159,19 +159,24 @@ def read_ready_facts(conn, scope_key, stub, decode, decode_prepared, head_digest
     blobs = []
     hashes = []
     originals = []
+    unprepared = []
     cursor = conn.execute(
         "SELECT b.bucket_id,b.payload,p.original_hash,p.payload AS prepared FROM verified_flow_blocks b "
-        "JOIN flow_prepared_blocks p ON b.scope_key=p.scope_key AND b.bucket_id=p.bucket_id "
+        "LEFT JOIN flow_prepared_blocks p ON b.scope_key=p.scope_key AND b.bucket_id=p.bucket_id "
         "WHERE b.scope_key=? ORDER BY b.bucket_id", (scope_key,))
     domain = flow_prepared_block.SCHEMA.encode("ascii")
     for record in cursor:
         if record["bucket_id"] != len(blobs):
             return None
         original = hashlib.sha256(record["payload"]).digest()
-        if original.hex() != record["original_hash"]:
-            return None
         prepared = record["prepared"]
-        hashes.append(hashlib.sha256(domain + original + hashlib.sha256(prepared).digest()).hexdigest())
+        if prepared is None:
+            unprepared.append(record["bucket_id"])
+            hashes.append(original.hex())
+        else:
+            if original.hex() != record["original_hash"]:
+                return None
+            hashes.append(hashlib.sha256(domain + original + hashlib.sha256(prepared).digest()).hexdigest())
         originals.append(original.hex())
         blobs.append(prepared)
     if len(blobs) != 256:
@@ -191,7 +196,7 @@ def read_ready_facts(conn, scope_key, stub, decode, decode_prepared, head_digest
         by_identity = None
     else:
         index = _restore_bucket_index(conn, scope_key, reference, context, hashes, decode)
-        if index is None:
+        if index is None or any(index.row_hashes(n) for n in unprepared):
             return None
         by_identity = {k: number for number in range(256) for k in index.row_hashes(number)}
     if index.row_count != len(identities) or (not checked and set(identities) != by_identity.keys()):
@@ -338,7 +343,8 @@ def _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, encode_pre
     payload["rows"] = FlowRowStore(context, (rows[identity] for identity in identities),
                                    expected_manifest=reference["manifest"], parsed_floats=parsed_floats,
                                    _cache_value_layouts=value_layouts, _cache_bucket_index=checked_index)
-    if checked_index is not None and head_digest is not None and len(prepared_numbers) == 256 and encode_proof is not None:
+    if (index is not None and head_digest is not None and encode_proof is not None
+            and all(n in prepared_numbers or not checked_index.row_hashes(n) for n in range(256))):
         # Only a fully checked canonical index can authorize this shorter future
         # read. Every lookup compares the actual head, order, proof and 256 pairs
         # of original/prepared ciphertexts from the same SQLite transaction.

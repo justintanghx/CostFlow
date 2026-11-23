@@ -141,8 +141,14 @@ def _rebind_flow_candidate_directories(snapshot, bases):
                     updated[field] = previous if equal[comparison] else candidate
                     differs |= not equal[comparison]
                 differs |= set(old) != set(updated)
-                replacements[id(row)] = (replace(row, raw_cells={**row.raw_cells,
-                    "__cloud_dropdown_sources": updated}) if differs else row)
+                if differs:
+                    from costflow.services.flow_ready_grid import ReadyGridRow
+
+                    original = row.materialize() if isinstance(row, ReadyGridRow) else row
+                    replacements[id(row)] = replace(original, raw_cells={**original.raw_cells,
+                        "__cloud_dropdown_sources": updated})
+                else:
+                    replacements[id(row)] = row
             rebound.append(replacements[id(row)])
         result[name] = rebound
     return result
@@ -525,11 +531,6 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
     children = base_projection.get("private_children") if base_projection is not None else None
     if children and base_projection.get("dirty_row_ids"):
         children = {key: child for key, child in children.items() if key not in base_projection["dirty_row_ids"]}
-    if ready is None and (layout is not None or record_layout is not None):
-        from costflow.services.flow_ready_grid import columns_for_storage
-
-        search_store.write_flow_display_columns(snapshot.scope, layout_key, columns_for_storage(rows, context.columns, cancelled),
-                                                revision=snapshot.revision, content_hash=snapshot.content_hash)
     display = (_prepare_flow_display(rows, context.mode, flat,
         complete=CloudAuthorityMixin._v2_snapshot_is_locally_complete(snapshot), metadata=metadata,
         group_by_cost_code=context.group_by_cost_code, hide_split_rows=context.hide_split_rows,
@@ -538,6 +539,17 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
         ) if context.mode == ViewMode.FLOW else None)
     if display is not None and (layout is not None or record_layout is not None):
         from costflow.services.flow_selection_index import FlowSelectionIndex
+
+        if ready is None:
+            from itertools import islice
+
+            from costflow.services.flow_ready_grid import columns_for_storage
+
+            groups = layout if layout is not None else record_layout
+            first_positions = list(islice((i for _, members, _ in groups for i in members), 128))
+            fields = columns_for_storage(rows, context.columns, cancelled, first_positions=first_positions)
+            search_store.write_flow_display_columns(snapshot.scope, layout_key, fields,
+                                                    revision=snapshot.revision, content_hash=snapshot.content_hash)
 
         if layout is not None:
             try:
@@ -6744,7 +6756,12 @@ class CloudAuthorityMixin:
                             raise ValueError("source FLOW display base has duplicate identities")
                         by_id.update(changed_by_id)
                         source_bases[name] = [by_id[identity] for identity in snapshot.rows.identity_order]
-                    source_bases = _rebind_flow_candidate_directories(snapshot, source_bases)
+                    old_sources = current.payload.get("candidate_sources") if current is not None else None
+                    new_sources = snapshot.payload.get("candidate_sources")
+                    # Upserts above already carry the new edit routes. Existing rows
+                    # keep their directories when the verified catalogs are equal.
+                    if not new_sources or old_sources != new_sources:
+                        source_bases = _rebind_flow_candidate_directories(snapshot, source_bases)
                     base_updates = None
                 else:
                     base_updates = self._v2_prepare_indexed_flow_grid_updates(snapshot, changed_grid_rows)
