@@ -139,6 +139,16 @@ class MainWindow(
 
     def __init__(self):
         super().__init__()
+        if QApplication.platformName() == "windows":
+            # This unowned, nonmodal raster window uses normal desktop controls.
+            # Qt's Windows backend otherwise enumerates graphics adapters for a
+            # first top-level OpenGL window even when all content is QWidget.
+            flag = Qt.WindowType
+            self.setWindowFlags(
+                flag.Dialog | flag.WindowTitleHint | flag.WindowSystemMenuHint
+                | flag.WindowMinimizeButtonHint | flag.WindowMaximizeButtonHint
+                | flag.WindowCloseButtonHint
+            )
         self._v2_session_loss_signal.connect(
             self._v2_flush_presence_warning,
             Qt.ConnectionType.QueuedConnection,

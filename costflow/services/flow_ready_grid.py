@@ -341,7 +341,7 @@ class _HeadValue:
 
 
 class ReadyGridRow(FlowGridRow):
-    __slots__ = ("ready", "position", "group_parent", "_private")
+    __slots__ = ("ready", "position", "group_parent", "_private", "row_id")
 
     for _index, _field in enumerate(HEAD):
         locals()[_field] = _HeadValue(_index)
@@ -403,7 +403,8 @@ class ReadyGridRow(FlowGridRow):
 
     def __deepcopy__(self, memo):
         result = copy.deepcopy(self.materialize(), memo)
-        for name in (*HEAD, "row_id", *STYLES):
+        result.row_id = self.row_id
+        for name in (*HEAD, *STYLES):
             if name in vars(self):
                 setattr(result, name, copy.deepcopy(vars(self)[name], memo))
         return result

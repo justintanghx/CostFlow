@@ -336,3 +336,18 @@ The one-time user-authorized ledger rebuild does not convert into a repeated
 clear/rebuild schedule: future updates are upserts. New source contracts use the
 shared new rules; flow manual amounts/projects/codes and future manual contract
 choices retain their ordinary protections.
+
+## Frozen reader packaged with the desktop
+
+The desktop includes the original read modules under `components/contract_reader`.
+Using the project's Python environment, run
+`python components/contract_reader/unpack.py <new-directory>` from a source
+checkout. In the Windows one-folder installation the same files are under
+`_internal/components/contract_reader`. The destination must be new. The
+command verifies the archive and the extracted files, then starts an isolated
+Python process to verify the original source-tree and export-client hashes and
+compile the reviewed query catalog. It requires no network or database login.
+
+Use that extracted root for original-reader processes. The current desktop
+continues to use its own modules. Production read sessions still require the
+existing qualified owner, read-only transaction and bound receipt.

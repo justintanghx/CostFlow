@@ -621,6 +621,10 @@ class VerifiedSnapshotStore:
         """Consume this read's owned payload before exposing its mutable envelope."""
         scope_key = _scope_key(scope)
         with self._lock, self._connect() as conn:
+            if consume_fresh is not None and scope.view_key == "flow":
+                # Map existing pages read-only through SQLite's pager. The
+                # transaction and per-record content checks remain identical.
+                conn.execute("PRAGMA mmap_size=268435456")
             conn.execute("BEGIN")
             row = conn.execute(
                 "SELECT cache_key, payload, revision, content_hash, content_hash_schema, event_sequence, "
@@ -1572,6 +1576,7 @@ class VerifiedSnapshotStore:
         scope_key = _scope_key(scope)
         try:
             with self._connect() as conn:
+                conn.execute("PRAGMA mmap_size=268435456")
                 conn.execute("BEGIN")
                 record = conn.execute("SELECT payload FROM flow_display_columns WHERE scope_key=? AND field='' "
                                       "AND binding=?", (scope_key, binding)).fetchone()

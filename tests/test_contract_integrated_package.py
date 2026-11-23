@@ -23,6 +23,9 @@ def test_live_exercised_core_and_readback_ast_preserved():
 
 
 def test_packaged_bridge_and_query_import_without_external_path(tmp_path):
+    from components.contract_reader.unpack import materialize
+
+    reader = materialize(tmp_path / "original-reader")
     code = """import sys,json,hashlib
 from pathlib import Path
 root=Path(sys.argv[1]);sys.path[:0]=[str(root/'scripts'),str(root)]
@@ -41,7 +44,7 @@ else:raise AssertionError('production gate opened')
 print('packaged_only_verified')
 """
     env = {k:v for k,v in os.environ.items() if k.lower() not in {'http_proxy','https_proxy','all_proxy','pythonpath'}}
-    result = subprocess.run([sys.executable, '-B', '-c', code, str(ROOT)], cwd=tmp_path,
+    result = subprocess.run([sys.executable, '-I', '-B', '-c', code, str(reader)], cwd=tmp_path,
         capture_output=True, text=True, timeout=90, env=env)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == 'packaged_only_verified'
@@ -59,3 +62,13 @@ def test_replaced_packaged_module_is_rejected_without_import():
     proof = {'bridge_root':str(bridge),'bridge_modules':{name:'0'*64 for name in facade.BRIDGE_FILES}}
     with pytest.raises(ValueError, match='Reviewed protocol module changed'):
         facade._load_bridge(proof)
+
+
+def test_original_component_rejects_changed_extracted_script(tmp_path):
+    from components.contract_reader.unpack import materialize, verify
+
+    root = materialize(tmp_path / "reader")
+    script = root / "scripts/contract_publication_queries.py"
+    script.write_bytes(script.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="file changed"):
+        verify(root)

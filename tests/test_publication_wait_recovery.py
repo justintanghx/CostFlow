@@ -6,7 +6,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PyQt6 import QtCore
 
 
 class ViewMode(StrEnum):
@@ -23,7 +22,7 @@ def _identity(scope):
             scope.view_key, tuple(scope.project_ids))
 
 
-def _schedule_method():
+def _schedule_method(timer_type):
     path = Path(__file__).parents[1] / "costflow/app/controllers/cloud_authority.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
     controller = next(node for node in tree.body if isinstance(node, ast.ClassDef)
@@ -31,7 +30,7 @@ def _schedule_method():
     method = next(node for node in controller.body if isinstance(node, ast.FunctionDef)
                   and node.name == "_v2_schedule_cloud_read_recovery")
     future = ast.parse("from __future__ import annotations").body[0]
-    namespace = {"ViewMode": ViewMode, "_cloud_scope_identity": _identity,
+    namespace = {"QTimer": timer_type, "ViewMode": ViewMode, "_cloud_scope_identity": _identity,
                  "t": lambda key, *args, **kwargs: key}
     exec(compile(ast.Module(body=[future, method], type_ignores=[]), str(path), "exec"), namespace)
     return namespace[method.name]
@@ -58,7 +57,7 @@ class State:
 
 
 @pytest.fixture
-def harness(monkeypatch):
+def harness():
     timers = []
 
     class Timer:
@@ -91,8 +90,6 @@ def harness(monkeypatch):
                 self.active = False
             self.timeout.emit()
 
-    monkeypatch.setattr(QtCore, "QTimer", Timer)
-
     class Owner:
         def __init__(self):
             self.scope = _scope()
@@ -121,7 +118,7 @@ def harness(monkeypatch):
         def _v2_request_authoritative_view(self, mode, *, preserve_verified_surface=False):
             self.reads.append((mode, preserve_verified_surface))
 
-    Owner._v2_schedule_cloud_read_recovery = _schedule_method()
+    Owner._v2_schedule_cloud_read_recovery = _schedule_method(Timer)
     return SimpleNamespace(owner=Owner(), timers=timers)
 
 

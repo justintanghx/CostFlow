@@ -29,6 +29,12 @@ def initialize(conn):
                  "(scope_key TEXT PRIMARY KEY, payload BLOB NOT NULL)")
     conn.execute("CREATE TABLE IF NOT EXISTS verified_flow_blocks (scope_key TEXT NOT NULL, "
                  "bucket_id INTEGER NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(scope_key,bucket_id))")
+    # A rewritten business bucket invalidates its prepared representation in
+    # the very same transaction, including writes made by older clients.
+    for event, scope in (("INSERT", "NEW"), ("DELETE", "OLD"), ("UPDATE", "OLD")):
+        conn.execute(f"CREATE TRIGGER IF NOT EXISTS flow_drop_prepared_{event.lower()} "
+                     f"AFTER {event} ON verified_flow_blocks BEGIN DELETE FROM flow_prepared_blocks "
+                     f"WHERE scope_key={scope}.scope_key AND bucket_id={scope}.bucket_id; END")
     conn.execute("CREATE TABLE IF NOT EXISTS verified_flow_order (scope_key TEXT PRIMARY KEY, payload BLOB NOT NULL)")
     conn.execute("CREATE TABLE IF NOT EXISTS verified_flow_content_checks "
                  "(scope_key TEXT PRIMARY KEY, protected_digest BLOB NOT NULL)")
@@ -140,7 +146,7 @@ def _page_head(conn, scope_key, head_digest, order_blob, block_hashes, decode):
     if record is None:
         return None, None, False
     proof = record[0]
-    binding = ["flow.checked-pages.v1", scope_key, head_digest, hashlib.sha256(order_blob).hexdigest(),
+    binding = ["flow.checked-pages.v2", scope_key, head_digest, hashlib.sha256(order_blob).hexdigest(),
                hashlib.sha256(proof).hexdigest(), hashlib.sha256("".join(block_hashes).encode("ascii")).hexdigest()]
     previous = conn.execute("SELECT payload FROM verified_flow_page_heads WHERE scope_key=?", (scope_key,)).fetchone()
     try:
@@ -209,32 +215,59 @@ def read_ready_facts(conn, scope_key, stub, decode, decode_prepared, head_digest
     hashes = []
     originals = []
     raw_pages = set()
-    cursor = conn.execute(
-        "SELECT b.bucket_id,b.payload,p.original_hash,p.payload AS prepared FROM verified_flow_blocks b "
-        "LEFT JOIN flow_prepared_blocks p ON b.scope_key=p.scope_key AND b.bucket_id=p.bucket_id "
-        "WHERE b.scope_key=? ORDER BY b.bucket_id", (scope_key,))
     domain = flow_prepared_block.SCHEMA.encode("ascii")
-    def verify(record):
-        original = hashlib.sha256(record["payload"]).digest()
-        original_hex = original.hex()
-        prepared = record["prepared"]
-        if prepared is None or original_hex != record["original_hash"]:
-            return record["bucket_id"], original_hex, original_hex, True, record["payload"]
-        pair = hashlib.sha256(domain + original + hashlib.sha256(prepared).digest()).hexdigest()
-        return record["bucket_id"], original_hex, pair, False, prepared
 
-    for number, original, digest, raw, blob in _map_cache_records(
-            cursor, verify, workers=2 if len(identities) > 1000 else 0):
+    # The prior protected head binds each prepared payload to the actual
+    # original bytes used to derive it. First try the representation we will
+    # actually serve. Unchecked or changed generations take the paired read.
+    prepared = conn.execute(
+        "SELECT bucket_id,original_hash,payload FROM flow_prepared_blocks "
+        "WHERE scope_key=? ORDER BY bucket_id", (scope_key,))
+    for number, original, blob in prepared:
         if number != len(blobs):
-            return None
+            break
+        try:
+            origin = bytes.fromhex(original)
+        except (TypeError, ValueError):
+            break
+        if len(origin) != 32:
+            break
+        hashes.append(hashlib.sha256(domain + origin + hashlib.sha256(blob).digest()).hexdigest())
         originals.append(original)
-        hashes.append(digest)
         blobs.append(blob)
-        if raw:
-            raw_pages.add(number)
-    if len(blobs) != 256:
-        return None
-    _binding, proof, checked = _page_head(conn, scope_key, head_digest, order_blob, hashes, decode)
+    checked = False
+    if len(blobs) == 256:
+        _binding, proof, checked = _page_head(conn, scope_key, head_digest, order_blob, hashes, decode)
+    if not checked:
+        blobs.clear()
+        hashes.clear()
+        originals.clear()
+        cursor = conn.execute(
+            "SELECT b.bucket_id,b.payload,p.original_hash,p.payload AS prepared FROM verified_flow_blocks b "
+            "LEFT JOIN flow_prepared_blocks p ON b.scope_key=p.scope_key AND b.bucket_id=p.bucket_id "
+            "WHERE b.scope_key=? ORDER BY b.bucket_id", (scope_key,))
+
+        def verify(record):
+            original = hashlib.sha256(record["payload"]).digest()
+            original_hex = original.hex()
+            prepared = record["prepared"]
+            if prepared is None or original_hex != record["original_hash"]:
+                return record["bucket_id"], original_hex, original_hex, True, record["payload"]
+            pair = hashlib.sha256(domain + original + hashlib.sha256(prepared).digest()).hexdigest()
+            return record["bucket_id"], original_hex, pair, False, prepared
+
+        for number, original, digest, raw, blob in _map_cache_records(
+                cursor, verify, workers=2 if len(identities) > 1000 else 0):
+            if number != len(blobs):
+                return None
+            originals.append(original)
+            hashes.append(digest)
+            blobs.append(blob)
+            if raw:
+                raw_pages.add(number)
+        if len(blobs) != 256:
+            return None
+        _binding, proof, checked = _page_head(conn, scope_key, head_digest, order_blob, hashes, decode)
     if checked:
         from types import MappingProxyType
 

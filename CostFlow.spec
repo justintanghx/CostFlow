@@ -64,6 +64,8 @@ with open(_version_path, "w", encoding="utf-8") as _fh:
     )
 
 datas = [
+    ("components/contract_reader/original-reader.zip", "components/contract_reader"),
+    ("components/contract_reader/unpack.py", "components/contract_reader"),
     ("costflow/integrations/original_form_whitelist.json", "costflow/integrations"),
     ("costflow/assets", "costflow/assets"),  # 徽标等资源
     (_stamp_path, "."),  # 版本指纹 → _internal/_baked_version.txt(供 make_update_package 读)

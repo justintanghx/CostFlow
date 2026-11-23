@@ -14,6 +14,8 @@ from decimal import Decimal, InvalidOperation
 from functools import partial
 from typing import Any
 
+from PyQt6.QtCore import QTimer
+
 from costflow import ui_colors
 from costflow.field_catalog import maybe_field, standard_field_key_for_grid_key
 from costflow.services.cloud_dropdown_candidates import parse_candidate_source
@@ -259,6 +261,7 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
     grouped_rows: list[GridRow] = []
     existing_children = retained_children or {}
     add_alias = getattr(canonical_metadata, "alias", None)
+    header_readonly = frozenset(c.key for c in visible_columns(ViewMode.FLOW, set()))
     for code, bucket, stats in groups:
         group_id = "__local_flow_cost_code__:" + hashlib.sha256(
             code.encode("utf-8")
@@ -338,9 +341,7 @@ def _prepare_flow_display(rows, mode, flat_layout, *, complete, metadata, derive
                 "split_amount": split_total if complete else None,
                 "flow_count": flow_count,
             },
-            readonly_override={
-                column.key for column in visible_columns(ViewMode.FLOW, set())
-            },
+            readonly_override=set(header_readonly),
             cell_bold={
                 "recognized_cost_code",
                 "flow_amount",
@@ -470,7 +471,6 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
                    and CloudAuthorityMixin._v2_snapshot_is_locally_complete(snapshot))
     ordered_ids = getattr(snapshot.rows, "identity_order", None) if load_search else None
     layout = saved_layout = record_layout = None
-    ready = None
     if (ordered_ids is not None and context.group_by_cost_code
             and callable(getattr(search_store, "read_flow_layout", None))):
         from costflow.services.flow_search_projection import layout_binding, valid_group_layout
@@ -487,6 +487,9 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
                     FlowRowMetadata,
                     ReadyGridRow,
                 )
+                import zlib
+
+                from costflow.services.business_api_read_cache import ReadCacheProtectionError
                 from costflow.services.flow_search_projection import PackedFlowSearch
 
                 row_adapter = {}
@@ -509,24 +512,36 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
                         with ThreadPoolExecutor(max_workers=2) as pool:
                             query = pool.submit(read, "search")
                             styles = pool.submit(read, "style")
+                            from costflow.services.flow_selection_index import FlowSelectionIndex
+
                             heads = read("head")
+                            ready = FlowReadyGrid(*columns, ordered_ids, None, materialize,
+                                                  structure=(heads, styles.result()))
+                            rows = [ReadyGridRow(ready, i) for i in range(len(ordered_ids))]
+                            flat = ready.is_flat()
+                            metadata = FlowRowMetadata(ready, snapshot.rows.row_id_to_position)
+                            display = _prepare_flow_display(
+                                rows, context.mode, flat, complete=True, metadata=metadata,
+                                group_by_cost_code=True, hide_split_rows=context.hide_split_rows,
+                                language=context.language, cancelled=cancelled, group_layout=layout,
+                            )
+                            selection = FlowSelectionIndex.restore(display.rows, saved_layout[1])
                             query_index = (tuple(c.key for c in context.columns),
                                            PackedFlowSearch(query.result(), snapshot.rows.row_id_to_position))
-                            ready = FlowReadyGrid(*columns, ordered_ids, query_index, materialize,
-                                                  structure=(heads, styles.result()))
-                except (OSError, TypeError, KeyError, ValueError):
-                    ready = None
+                            ready.queries = query_index
+                            return _PreparedCloudGrid(
+                                context, snapshot_presentation_identity(snapshot), rows, flat, metadata,
+                                replace(display, selection_index=selection),
+                            )
+                except (OSError, TypeError, KeyError, ValueError, ReadCacheProtectionError, zlib.error):
+                    pass  # Rebuild the invalid derived surface from the verified facts.
         else:
             record_layout = []
     if ordered_ids is not None and query_index is None:
         from costflow.services.flow_search_projection import read_search_index
 
         query_index = read_search_index(search_store, snapshot, context, ordered_ids)
-    if ready is not None:
-        rows = [ReadyGridRow(ready, i) for i in range(len(ordered_ids))]
-        flat = ready.is_flat()
-        metadata = FlowRowMetadata(ready, snapshot.rows.row_id_to_position)
-    elif base_projection is None:
+    if base_projection is None:
         rows, flat, metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
             None, snapshot, context.mode, prepared_context=context, cancelled=cancelled,
             **({"query_index": query_index} if query_index is not None else {}))
@@ -546,16 +561,15 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
     if display is not None and (layout is not None or record_layout is not None):
         from costflow.services.flow_selection_index import FlowSelectionIndex
 
-        if ready is None:
-            from itertools import islice
+        from itertools import islice
 
-            from costflow.services.flow_ready_grid import columns_for_storage
+        from costflow.services.flow_ready_grid import columns_for_storage
 
-            groups = layout if layout is not None else record_layout
-            first_positions = list(islice((i for _, members, _ in groups for i in members), 128))
-            fields = columns_for_storage(rows, context.columns, cancelled, first_positions=first_positions)
-            search_store.write_flow_display_columns(snapshot.scope, layout_key, fields,
-                                                    revision=snapshot.revision, content_hash=snapshot.content_hash)
+        groups = layout if layout is not None else record_layout
+        first_positions = list(islice((i for _, members, _ in groups for i in members), 128))
+        fields = columns_for_storage(rows, context.columns, cancelled, first_positions=first_positions)
+        search_store.write_flow_display_columns(snapshot.scope, layout_key, fields,
+                                                revision=snapshot.revision, content_hash=snapshot.content_hash)
 
         if layout is not None:
             try:
@@ -7731,7 +7745,6 @@ class CloudAuthorityMixin:
 
     def _v2_schedule_cloud_read_recovery(self, scope, generation: int, cached_surface: bool = True, *, delay_ms=None) -> None:
         """Recover transient reads with backoff, never replaying a business operation."""
-        from PyQt6.QtCore import QTimer
 
         prior = self.__dict__.get("_v2_cloud_read_recovery_timer")
         if prior is not None:
