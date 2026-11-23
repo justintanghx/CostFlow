@@ -130,6 +130,15 @@ The identity contract is read-only and returns only user ID, role,
 organization, project IDs, and force-password-change status for the one named
 actor. The actor must then configure the schedule through the authenticated
 product route with an active session and current contract-import permission.
+The ordinary identity reader treats an absent organization attribute on a
+legacy native account as `local`. The scheduled reader requires an explicit
+organization from the identity provider. Before activation, compare the same
+account across both readers. An unavailable scheduled reader is a configuration
+failure and leaves the ordinary import permission in effect.
+
+The Admin companion preserves the incumbent seven-day session lifetime check
+when adding the SFH current-identity route. The first contract replacement
+can proceed through the ordinary entry with the SFH schedule disabled.
 Before release, verify the real configured actor, a complete provider capture,
 the same durable publication/run receipt, the queued financial terminal and
 client readback. Synthetic PostgreSQL or HTTP tests are not that proof.
