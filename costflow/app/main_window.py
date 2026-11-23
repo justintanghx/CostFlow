@@ -2804,6 +2804,46 @@ class MainWindow(
             )
         return vals
 
+    @staticmethod
+    def _grid_selection_numbers(grid, model, selection):
+        """Read a single selected column without allocating one Qt index per row."""
+        from costflow.views.grid import GridModel
+        from costflow.services.download_selection import DOWNLOAD_CHECK_KEY
+
+        if type(model) is not GridModel or len(selection) != 1:
+            return None
+        area = selection[0]
+        column = area.left()
+        if column != area.right() or area.height() < 1000:
+            return None
+        if grid.isColumnHidden(column):
+            return []
+        rows, columns = model.rows(), model.columns()
+        key = columns[column].key
+        origins = grid.span_origin_map()
+        seen_origins = set()
+        values = []
+        for i in range(area.top(), area.bottom() + 1):
+            if grid.isRowHidden(i):
+                continue
+            if origins:
+                origin = origins.get((i, column), (i, column))
+                if origin in seen_origins:
+                    continue
+                seen_origins.add(origin)
+                r, c = origin
+                cell_key = columns[c].key
+            else:
+                r, cell_key = i, key
+            if cell_key == DOWNLOAD_CHECK_KEY:
+                continue
+            # DisplayRole adds only leading whitespace to hierarchical codes.
+            # Decimal parsing already trims that whitespace.
+            number = parse_amount_decimal(rows[r].cells.get(cell_key, ""))
+            if number is not None:
+                values.append(float(number))
+        return values
+
     def _v2_update_selection_stats(self, grid=None) -> None:
         """Recompute and display selection-amount statistics for ``grid`` (默认主网格)。
 
@@ -2822,7 +2862,9 @@ class MainWindow(
             if model is None:
                 return
             cols = model.columns() if hasattr(model, "columns") else None
-            values = self._selection_amount_values(model, sm.selectedIndexes(), cols, grid)
+            values = self._grid_selection_numbers(grid, model, sm.selection())
+            if values is None:
+                values = self._selection_amount_values(model, sm.selectedIndexes(), cols, grid)
             count = len(values)
             if count == 0:
                 self.lbl_selection_stats.setText(

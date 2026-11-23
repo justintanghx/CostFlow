@@ -463,7 +463,7 @@ def test_checkbox_and_label_toggle_once(qapp, x):
         qapp.processEvents()
         widget = dlg.list_widget
         item = widget.item(0)
-        rect = widget.visualItemRect(item)
+        rect = widget.visualRect(widget.model().index(0, 0))
         QTest.mouseClick(
             widget.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(x, rect.center().y())
         )

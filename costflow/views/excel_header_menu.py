@@ -57,6 +57,7 @@ from costflow.services.header_filter_spec import (
 )
 from costflow.services.i18n import t as _ui_t
 from costflow.views.app_widgets import CheckListWidget
+from costflow.views.header_value_list import HeaderValueList
 
 __all__ = [
     "SORT_ASC",
@@ -212,19 +213,10 @@ class ExcelHeaderMenu(QDialog):
         cv.addLayout(actions)
         # ④ 列筛选：点行或点 checkbox 都切换勾选(单次)，勾选是唯一口径（Excel/WPS 式）。
         # show_only_btn=True: 鼠标悬停时右侧出现「仅选此项」悬浮按钮（WPS 式，不需右键）。
-        self.list_widget = CheckListWidget(check_tab, show_only_btn=True, only_callback=self._select_only_value)
-        cv.addWidget(self.list_widget, 1)
         initial = self._initial_spec
-        selected_values = initial.selected_values if initial is not None and not initial.cleared else None
-        for v in sorted(set(candidate_values)):
-            # Set every role before attaching the item. Otherwise each option
-            # emits repeated data changes into the model before the popup opens.
-            it = QListWidgetItem(_ui_t("filter.empty_value") if v == "" else v)
-            it.setData(Qt.ItemDataRole.UserRole, v)
-            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            checked = selected_values is None or v in selected_values
-            it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
-            self.list_widget.addItem(it)
+        selected = initial.selected_values if initial is not None and not initial.cleared else None
+        self.list_widget = HeaderValueList(candidate_values, selected, check_tab, self._select_only_value)
+        cv.addWidget(self.list_widget, 1)
         tabs.addTab(check_tab, _ui_t("column_filter.tab.checklist"))
 
         # Tab 2: text condition —— 条件1 +（与/或）+ 条件2(自定义筛选)。
@@ -315,36 +307,28 @@ class ExcelHeaderMenu(QDialog):
         self._cleared = False
 
     def _on_search(self, q: str) -> None:
-        q_low = (q or "").lower()
-        for i in range(self.list_widget.count()):
-            it = self.list_widget.item(i)
-            it.setHidden(bool(q_low) and q_low not in it.text().lower())
+        self.list_widget.choices.search(q or "")
 
     def _set_all(self, checked: bool) -> None:
         self._explicit_checklist_action = True
-        state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
-        for i in range(self.list_widget.count()):
-            it = self.list_widget.item(i)
-            if not it.isHidden():
-                it.setCheckState(state)
+        model = self.list_widget.choices
+        if checked:
+            model.checked.update(model.visible)
+        else:
+            model.checked.difference_update(model.visible)
+        model.refresh_checks()
 
     def _invert(self) -> None:
         self._explicit_checklist_action = True
-        for i in range(self.list_widget.count()):
-            it = self.list_widget.item(i)
-            if it.isHidden():
-                continue
-            it.setCheckState(
-                Qt.CheckState.Unchecked
-                if it.checkState() == Qt.CheckState.Checked
-                else Qt.CheckState.Checked
-            )
+        model = self.list_widget.choices
+        model.checked.symmetric_difference_update(model.visible)
+        model.refresh_checks()
 
     def _select_only_value(self, selected_item) -> None:
         self._explicit_checklist_action = True
-        for i in range(self.list_widget.count()):
-            item = self.list_widget.item(i)
-            item.setCheckState(Qt.CheckState.Checked if item is selected_item else Qt.CheckState.Unchecked)
+        model = self.list_widget.choices
+        model.checked = {selected_item.value}
+        model.refresh_checks()
 
     def _on_clear(self) -> None:
         self._cleared = True
@@ -360,14 +344,11 @@ class ExcelHeaderMenu(QDialog):
             spec.sort = SORT_DESC
         # Confirming an unchanged cascaded checklist must keep its original
         # explicit scope, including choices temporarily hidden by other columns.
-        total = self.list_widget.count()
-        checked: list[str] = []
-        candidates: set[str] = set()
-        for i in range(total):
-            it = self.list_widget.item(i)
-            candidates.add(str(it.data(Qt.ItemDataRole.UserRole)))
-            if not it.isHidden() and it.checkState() == Qt.CheckState.Checked:
-                checked.append(str(it.data(Qt.ItemDataRole.UserRole)))
+        model = self.list_widget.choices
+        candidates = model.candidates
+        total = len(candidates)
+        checked = (model.checked.intersection(model.visible)
+                   if model.query else model.checked)
         initial = getattr(self._initial_spec, "selected_values", None)
         if (initial is not None and not self._explicit_checklist_action and not self.search_box.text().strip()
                 and set(checked) == initial.intersection(candidates)):

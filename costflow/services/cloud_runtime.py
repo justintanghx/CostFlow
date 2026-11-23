@@ -538,6 +538,9 @@ class VerifiedSnapshotStore:
                     "verified_project_blocks",
                     "verified_project_layout",
                     "verified_flow_blocks",
+                    "verified_flow_block_checks",
+                    "flow_display_search",
+                    "flow_prepared_blocks",
                     "verified_flow_order",
                     "verified_flow_content_checks",
                     "verified_snapshot_deltas",
@@ -667,8 +670,8 @@ class VerifiedSnapshotStore:
             _verify_snapshot(envelope, expected=manifest)
             return
 
-        # The normal block reader just hashed every actual business row, checked
-        # the bucket manifest, and reconstructed the order from actual identities.
+        # The block reader checked the actual encrypted bytes against the verified
+        # bucket commitments, and reconstructed the order from actual identities.
         # Include every other payload field (even preferences), and the complete
         # manifest including account, project grants, footer, revision and cursor.
         scope_key = _scope_key(manifest.scope)
@@ -1465,6 +1468,45 @@ class VerifiedSnapshotStore:
             conn.commit()
         return envelope
 
+    def read_flow_search(self, scope, binding):
+        """Read only the protected index for this scope and presentation version."""
+        import gzip
+        import io
+        import logging
+
+        try:
+            with self._connect() as conn:
+                record = conn.execute("SELECT payload FROM flow_display_search WHERE scope_key=? AND binding=?",
+                                      (_scope_key(scope), binding)).fetchone()
+            if record:
+                protected = self._protector.unprotect(record[0])
+                with gzip.GzipFile(fileobj=io.BytesIO(protected)) as stream:
+                    if stream.readline() != binding.encode("ascii") + b"\n":
+                        return None
+                    return [pair for line in stream for pair in json.loads(line)]
+        except (sqlite3.Error, ValueError, TypeError, OSError, EOFError, ReadCacheProtectionError, zlib.error) as exc:
+            logging.getLogger(__name__).warning("FLOW search cache read failed (%s)", type(exc).__name__)
+        return None
+
+    def write_flow_search(self, scope, binding, rows):
+        import gzip
+        import io
+        import logging
+
+        try:
+            output = io.BytesIO()
+            with gzip.GzipFile(fileobj=output, mode="wb", compresslevel=1) as stream:
+                stream.write(binding.encode("ascii") + b"\n")
+                for start in range(0, len(rows), 256):
+                    chunk = json.dumps(rows[start:start + 256], ensure_ascii=False, separators=(",", ":"))
+                    stream.write(chunk.encode("utf8") + b"\n")
+            protected = self._protector.protect(output.getvalue())
+            with self._connect() as conn:
+                conn.execute("INSERT OR REPLACE INTO flow_display_search VALUES (?,?,?)",
+                             (_scope_key(scope), binding, protected))
+        except (sqlite3.Error, ReadCacheProtectionError) as exc:
+            logging.getLogger(__name__).warning("FLOW search cache write failed (%s)", type(exc).__name__)
+
     def _decode_payload(self, protected: bytes, *, parsed_floats=False) -> Any:
         encoded = self._protector.unprotect(protected)
         if encoded.startswith(_SNAPSHOT_CACHE_ZLIB_PREFIX):
@@ -1500,8 +1542,18 @@ class VerifiedSnapshotStore:
             # As in the strict wire bundle parser, mark floats at JSON decode
             # time so the native row encoder can preserve Python's exact bytes.
             # No storage format, manifest or verification requirement changes.
+            trusted_reader = (type(self) is VerifiedSnapshotStore and
+                              not {"_decode_stored_payload", "_decode_payload", "_connect"}.intersection(vars(self)))
+            def protect_proof(proof):
+                return self._protector.protect(_compressed_snapshot_payload(proof))
+            def protect_prepared(record):
+                data = json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf8")
+                return self._protector.protect(_SNAPSHOT_CACHE_ZLIB_PREFIX + zlib.compress(data, level=1))
+
             return read(conn, scope_key, payload,
-                        lambda block: self._decode_payload(block, parsed_floats=True), parsed_floats=True)
+                        lambda block: self._decode_payload(block, parsed_floats=True), parsed_floats=True,
+                        encode_proof=protect_proof if trusted_reader else None,
+                        encode_prepared=protect_prepared if trusted_reader else None)
         return payload
 
     def clear_scope(self, scope: CloudScope) -> None:

@@ -395,7 +395,7 @@ def _capture_cloud_grid_context(window, mode, *, hidden_keys=None, candidate_fal
                              mode == ViewMode.FLOW and bool(getattr(window, "_v2_hide_split_rows", False)))
 
 
-def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=None):
+def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=None, search_store=None):
     if snapshot.source_manifest is None and context.mode != ViewMode.FLOW:
         return None  # Legacy views retain their existing presentation entry.
     if base_projection is not None:
@@ -435,6 +435,12 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
     if base_projection is None:
         rows, flat, metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
             None, snapshot, context.mode, prepared_context=context, cancelled=cancelled)
+    if (base_projection is None and context.mode == ViewMode.FLOW and len(rows) > 1000
+            and callable(getattr(search_store, "read_flow_search", None))
+            and CloudAuthorityMixin._v2_snapshot_is_locally_complete(snapshot)):
+        from costflow.services.flow_search_projection import prepare_search_rows
+
+        prepare_search_rows(search_store, snapshot, context, rows, cancelled)
     children = base_projection.get("private_children") if base_projection is not None else None
     if children and base_projection.get("dirty_row_ids"):
         children = {key: child for key, child in children.items() if key not in base_projection["dirty_row_ids"]}
@@ -3742,7 +3748,7 @@ class CloudAuthorityMixin:
         super().show_search_dialog()
 
     def _v2_flow_base_is_complete(self) -> bool:
-        rows = list(self.__dict__.get("_v2_cloud_flow_base_rows") or ())
+        rows = self.__dict__.get("_v2_cloud_flow_base_rows") or ()
         total = int(self.__dict__.get("_v2_cloud_flow_base_total_count") or 0)
         return (
             getattr(self, "_v2_view_mode", None) == ViewMode.FLOW
@@ -4512,7 +4518,7 @@ class CloudAuthorityMixin:
             context = _capture_cloud_grid_context(
                 self, mode, hidden_keys=self._v2_hidden_keys_for_mode(mode), candidate_fallback=False,
             )
-            prepare = partial(_prepare_cloud_grid, context)
+            prepare = partial(_prepare_cloud_grid, context, search_store=getattr(runtime, "_cache", None))
         self._v2_cloud_prepared_grid = None
         # Only a recovery timer can supply the exact already-displayed preview.
         # It skips the optional display read, not the authoritative load below.
@@ -4757,7 +4763,7 @@ class CloudAuthorityMixin:
             prepare = None if reuse_projection else partial(
                 _prepare_cloud_grid,
                 _capture_cloud_grid_context(self, target_mode, candidate_fallback=False),
-                base_projection=base if reuse_base else None,
+                base_projection=base if reuse_base else None, search_store=getattr(runtime, "_cache", None),
             )
             self._v2_publish_cloud_empty_state(
                 target_mode, t("status.cloud.loading_snapshot"), tone="loading")
@@ -8318,13 +8324,25 @@ class CloudAuthorityMixin:
         display_keys = ({column.key for column in visible_columns(mode, set())}
                         if mode == ViewMode.FLOW else all_keys)
         column_by_key = {column.key: column for column in columns}
+        from costflow.views.grid_columns import FlowGridRow
+
+        row_type = FlowGridRow if mode == ViewMode.FLOW else GridRow
+
         def format_flow_cell(key, value, source):
             column = column_by_key.get(key)
             return _display_value(value, field_key=key, source_values=source,
                 language=context.language, is_amount=bool(getattr(column, "is_amount", False)),
                 is_percent=bool(getattr(column, "is_percent", False)))
 
-        display_cache = FlowDisplayCache(format_flow_cell)
+        # These FLOW columns display the raw scalar verbatim. Context-sensitive
+        # fields (amounts, contract aliases, attachment, translated detail) use
+        # the same formatter as the grid delegate.
+        plain_fields = {"request_no", "flow_type", "flow_status", "recognized_project_name",
+                        "recognized_vendor_name", "recognized_cost_code", "payee", "payer", "remark",
+                        "request_date", "project_name", "flow_url", "flow_date"}
+        display_cache = FlowDisplayCache(format_flow_cell, plain_keys={
+            c.key for c in columns if c.key in plain_fields and not c.is_amount and not c.is_percent
+        })
         field_profiles = {}
         alias_profiles = {}
         value_layouts = {}
@@ -8496,7 +8514,7 @@ class CloudAuthorityMixin:
                     raw_cells["flow_url"] = flow_url
                     cells["flow_url"] = flow_url
             cost_code_level = _safe_int(item.get("cost_code_level"), default=0)
-            row = GridRow(
+            row = row_type(
                 row_id=row_key,
                 record_id=_safe_int(item.get("record_id"), default=-1),
                 level=_safe_int(item.get("level"), default=0),
@@ -8567,6 +8585,8 @@ class CloudAuthorityMixin:
             pending_contract_restore = contract_restore_reason(source_values.get("warning_flags")) is not None
             if isinstance(contract_ids, list) and len(contract_ids) > 1 and not pending_contract_restore:
                 row.tooltips["attributed_contract"] = t_for_language("contract.attribution.multiple", context.language).format(count=len(contract_ids))
+            if mode == ViewMode.FLOW:
+                row.discard_unused_styles()
             if cost_code_level or row.parent_row_key or row.level:
                 flat_layout = False
             rows.append(row)
@@ -11211,12 +11231,25 @@ def _capture_cloud_grid_repaint_state(grid) -> dict[str, Any]:
     """Capture FLOW selection before a fail-closed model reset."""
 
     model = grid.grid_model()
-    rows = model.rows()
+    from costflow.views.grid import GridModel
+
+    selection = grid.selectionModel()
     identity_candidates = set()
-    for index in grid.selectionModel().selectedIndexes():
-        row_index = index.row()
-        if 0 <= row_index < len(rows):
-            identity_candidates.update(_cloud_grid_row_identity_candidates(rows[row_index]))
+    if selection.hasSelection():
+        rows = model.rows()
+        if type(model) is GridModel:
+            # Every valid GridModel cell is selectable, including read-only
+            # cells. Visit a selected business row once across all columns.
+            ranges = sorted((area.top(), area.bottom()) for area in selection.selection())
+            last = -1
+            for first, end in ranges:
+                for i in range(max(first, last + 1), min(end + 1, len(rows))):
+                    identity_candidates.update(_cloud_grid_row_identity_candidates(rows[i]))
+                last = max(last, end)
+        else:
+            for index in selection.selectedIndexes():
+                if 0 <= index.row() < len(rows):
+                    identity_candidates.update(_cloud_grid_row_identity_candidates(rows[index.row()]))
     return {
         "identity_candidates": tuple(sorted(identity_candidates)),
         "scroll": grid.verticalScrollBar().value(),
@@ -11228,20 +11261,23 @@ def _restore_cloud_grid_repaint_state(grid, captured: dict[str, Any]) -> None:
 
     wanted_ids = set(captured.get("identity_candidates") or ())
     if wanted_ids:
-        from PyQt6.QtCore import QItemSelectionModel
+        from PyQt6.QtCore import QItemSelection, QItemSelectionModel
 
-        selection = grid.selectionModel()
-        first = True
-        for row_index, row in enumerate(grid.grid_model().rows()):
-            if not (_cloud_grid_row_identity_candidates(row) & wanted_ids):
-                continue
-            flag = (
-                QItemSelectionModel.SelectionFlag.ClearAndSelect
-                if first
-                else QItemSelectionModel.SelectionFlag.Select
-            )
-            selection.select(grid.grid_model().index(row_index, 0), flag)
-            first = False
+        model = grid.grid_model()
+        chosen = QItemSelection()
+        start = None
+        rows = model.rows()
+        for index, row in enumerate(rows):
+            match = bool(_cloud_grid_row_identity_candidates(row) & wanted_ids)
+            if match and start is None:
+                start = index
+            elif not match and start is not None:
+                chosen.select(model.index(start, 0), model.index(index - 1, 0))
+                start = None
+        if start is not None:
+            chosen.select(model.index(start, 0), model.index(len(rows) - 1, 0))
+        if chosen:
+            grid.selectionModel().select(chosen, QItemSelectionModel.SelectionFlag.ClearAndSelect)
     grid.verticalScrollBar().setValue(int(captured.get("scroll") or 0))
 
 

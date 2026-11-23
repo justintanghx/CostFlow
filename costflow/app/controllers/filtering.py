@@ -1552,10 +1552,13 @@ class FilteringMixin:
             candidate_colors=colors,
             parent=self,
         )
-        dlg.position_at(global_pos)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        spec = dlg.result_spec()
+        try:
+            dlg.position_at(global_pos)
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            spec = dlg.result_spec()
+        finally:
+            dlg.deleteLater()
         header_filters = self._v2_owner_header_filters(owner)
         if spec.cleared or spec.is_empty():
             header_filters.pop(col_key, None)

@@ -115,3 +115,25 @@ def test_restore_keeps_focused_uncommitted_editor(qapp, selected):
     finally:
         grid.close()
         grid.deleteLater()
+
+def test_restore_large_contiguous_selection_emits_once(qapp):
+    from PyQt6.QtCore import QItemSelection, QItemSelectionModel
+
+    grid = Grid()
+    try:
+        rows = [GridRow(row_id=f"row-{i}", record_id=i + 1, level=0) for i in range(1250)]
+        grid.apply_authoritative_rows(rows=rows, mode=ViewMode.FLOW, flat_layout=True)
+        model = grid.grid_model()
+        selected = grid.selectionModel()
+        selected.select(QItemSelection(model.index(20, 0), model.index(1220, 1)),
+                        QItemSelectionModel.SelectionFlag.ClearAndSelect)
+        captured = cloud_authority._capture_cloud_grid_repaint_state(grid)
+        selected.clearSelection()
+        signals = []
+        selected.selectionChanged.connect(lambda *args: signals.append(True))
+        cloud_authority._restore_cloud_grid_repaint_state(grid, captured)
+        assert len(signals) == 1
+        assert [(r.top(), r.bottom(), r.left(), r.right()) for r in selected.selection()] == [(20, 1220, 0, 0)]
+    finally:
+        grid.close()
+        grid.deleteLater()

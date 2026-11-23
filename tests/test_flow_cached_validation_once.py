@@ -462,3 +462,86 @@ def test_preview_authorization_precedes_disk_decode(tmp_path, monkeypatch, fault
     monkeypatch.setattr(cache._protector, "unprotect", reject)
     with pytest.raises(SnapshotVerificationError):
         runtime.load_validated_view_snapshot(scope, last_known=True)
+
+def test_display_search_cache_binds_scope_and_content(tmp_path):
+    cache = VerifiedSnapshotStore(tmp_path / "flow.sqlite", protector=_Protector())
+    scope = _scope(project_id="one")
+    other = _scope(project_id="two")
+    binding = "a" * 64
+    rows = [["one", "first\0末行"]]
+    cache.write_flow_search(scope, binding, rows)
+    assert cache.read_flow_search(scope, binding) == rows
+    assert cache.read_flow_search(other, binding) is None
+    assert cache.read_flow_search(scope, "b" * 64) is None
+    with cache._connect() as conn:
+        conn.execute("UPDATE flow_display_search SET binding=?", ("b" * 64,))
+    assert cache.read_flow_search(scope, "b" * 64) is None
+    with cache._connect() as conn:
+        conn.execute("UPDATE flow_display_search SET payload=?", (b"broken",))
+    assert cache.read_flow_search(scope, "b" * 64) is None
+    cache.clear_scope(scope)
+    with cache._connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM flow_display_search").fetchone()[0] == 0
+
+
+def test_display_search_draft_and_raw_changes_invalidate_privately():
+    from copy import deepcopy
+
+    from costflow.services.flow_column_values import FlowCellOverlay, FlowDisplayCache, FlowDisplayCells, pack_flow_values
+
+    values = FlowCellOverlay(pack_flow_values({"remark": "old"}, {}))
+    cells = FlowDisplayCells(values, {"remark": "old"}, FlowDisplayCache(lambda k, v, s: v))
+    keys = ("remark",)
+    cells.bind_search(keys, "old")
+    assert cells.get("remark") == "old"
+    draft = deepcopy(cells)
+    draft["remark"] = "new"
+    assert draft.search_text(keys) is None and draft.get("remark") == "new"
+    assert cells.search_text(keys) == "old"
+    values["remark"] = "confirmed"
+    assert cells.search_text(keys) is None and cells.get("remark") == "confirmed"
+    assert cells.search_text(("hidden",)) is None
+
+
+@pytest.mark.parametrize("change", ["unchanged", "broken_proof", "changed_fact"])
+def test_block_proof_requires_actual_protected_bytes_and_matches_delta_index(tmp_path, monkeypatch, change):
+    from costflow.services.flow_bucket_hash import FlowBucketIndex
+
+    _, store, original = _cached_runtime(tmp_path)
+    scope = original.manifest.scope
+    first = store.load_current(scope).payload["rows"]
+    # The first prepared read authenticates the new physical encoding.
+    assert store.load_current(scope) is not None
+    reopened = VerifiedSnapshotStore(store.path, protector=_Protector())
+    with reopened._connect() as conn:
+        if change == "broken_proof":
+            conn.execute("UPDATE verified_flow_block_checks SET payload=?", (b"invalid",))
+        elif change == "changed_fact":
+            for number, protected in conn.execute("SELECT bucket_id,payload FROM verified_flow_blocks"):
+                block = reopened._decode_payload(protected)
+                if block["rows"]:
+                    block["rows"][0]["values"]["flow_amount"] = "different"
+                    conn.execute("UPDATE verified_flow_blocks SET payload=? WHERE bucket_id=?",
+                                 (reopened._protector.protect(cloud_runtime._compressed_snapshot_payload(block)), number))
+                    break
+            else:
+                pytest.fail("expected a nonempty FLOW block")
+    original_init = FlowBucketIndex.__init__
+    calls = []
+    def counted(self, *args, **kwargs):
+        calls.append(1)
+        original_init(self, *args, **kwargs)
+    monkeypatch.setattr(FlowBucketIndex, "__init__", counted)
+    result = reopened.load_current(scope)
+    assert len(calls) == int(change != "unchanged")
+    if change == "changed_fact":
+        assert result is None
+        return
+    restored = result.payload["rows"]
+    assert restored.identity_order == first.identity_order
+    assert all(restored.bucket_index.row_hashes(i) == first.bucket_index.row_hashes(i) for i in range(256))
+    dropped = [first.identity_order[0]]
+    assert (restored.bucket_index.changed(context=restored.context, deletes=dropped).manifest()
+            == first.bucket_index.changed(context=first.context, deletes=dropped).manifest())
+
+

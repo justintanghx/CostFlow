@@ -96,6 +96,32 @@ class GridRow:
         return result
 
 
+class FlowGridRow(GridRow):
+    """Materialize empty, row-private styling containers on first access."""
+
+    _private_defaults = {
+        "cell_backgrounds": dict, "cell_fg": dict, "cell_bold": set, "tooltips": dict,
+        "shared_columns": set, "span_overrides": dict, "semantic_edit_values": dict,
+    }
+
+    def discard_unused_styles(self):
+        # Called only for freshly constructed, internally owned cloud rows.
+        # Subsequent assignments preserve the caller's exact container.
+        data = vars(self)
+        for name, factory in self._private_defaults.items():
+            value = data.get(name)
+            if type(value) is factory and not value:
+                del data[name]
+
+    def __getattr__(self, name):
+        factory = self._private_defaults.get(name)
+        if factory is None:
+            raise AttributeError(name)
+        value = factory()
+        setattr(self, name, value)
+        return value
+
+
 # Group ids
 G_COST_CODE = "cost_code_band"  # 科目代码栏  (cost_code view only)
 G_BUDGET = "budget_band"  # 预算栏       (cost_code view only)

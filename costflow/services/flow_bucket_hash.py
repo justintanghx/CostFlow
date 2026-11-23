@@ -264,6 +264,17 @@ class FlowBucketIndex:
             if identity in bucket:
                 raise ValueError("duplicate FLOW row identity")
             bucket[identity] = hasher.hash(row) if hasher is not None else hashlib.sha256(encoder.encode(row)).hexdigest()
+        self._set_buckets(context, buckets)
+
+    @classmethod
+    def from_verified_block_hashes(cls, context, buckets):
+        """Restore per-row commitments authenticated against the actual cache blocks."""
+        index = cls.__new__(cls)
+        index.row_hash_schema = _row_hash_schema(context)
+        index._set_buckets(context, buckets)
+        return index
+
+    def _set_buckets(self, context, buckets):
         self._context_hash = _hash(context)
         self._buckets = tuple(MappingProxyType(bucket) for bucket in buckets)
         self.bucket_hashes = tuple(_bucket_hash(bucket) for bucket in buckets)

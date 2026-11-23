@@ -53,7 +53,7 @@ class FlowColumnValues(Mapping):
 class FlowCellOverlay(MutableMapping):
     """Private Grid changes over verified column values, without copying facts."""
 
-    __slots__ = ("base", "changes", "deleted")
+    __slots__ = ("base", "changes", "deleted", "version")
 
     def __init__(self, base, changes=None):
         if isinstance(base, FlowCellOverlay):
@@ -66,6 +66,7 @@ class FlowCellOverlay(MutableMapping):
             self.deleted = _EMPTY_DELETED_FIELDS
         else:
             raise TypeError("Grid overlay requires immutable FLOW columns")
+        self.version = 0
         self.update(changes or {})
 
     def __getitem__(self, key):
@@ -89,9 +90,11 @@ class FlowCellOverlay(MutableMapping):
         if self.deleted:
             self.deleted.discard(key)
         self.changes[key] = value
+        self.version += 1
 
     def __delitem__(self, key):
         self[key]  # Missing keys must still raise.
+        self.version += 1
         self.changes.pop(key, None)
         if key in self.base:
             if not self.deleted:
@@ -129,14 +132,15 @@ class FlowCellOverlay(MutableMapping):
 class FlowDisplayCache:
     """One bounded formatting cache for a prepared Grid, independent of facts."""
 
-    def __init__(self, formatter, limit=4096):
+    def __init__(self, formatter, limit=4096, *, plain_keys=()):
         self.formatter = formatter
+        self.plain_keys = frozenset(plain_keys)
         self.limit = limit
         self.entries = OrderedDict()
         self.layouts = {}
 
     def display(self, cells, key):
-        identity = (id(cells), key)
+        identity = (id(cells), getattr(cells.source, "version", 0), key)
         cached = self.entries.get(identity)
         if cached is not None:
             self.entries.move_to_end(identity)
@@ -152,7 +156,7 @@ class FlowDisplayCache:
 class FlowDisplayCells(MutableMapping):
     """On-demand strings over the existing verified values, with private edits."""
 
-    __slots__ = ("source", "fields", "aliases", "overrides", "deleted", "cache")
+    __slots__ = ("source", "fields", "aliases", "overrides", "deleted", "cache", "search_record")
 
     def __init__(self, source, display_values, cache, *, aliases=None):
         self.source = source
@@ -169,6 +173,16 @@ class FlowDisplayCells(MutableMapping):
         self.overrides = {}
         self.deleted = _EMPTY_DELETED_FIELDS
         self.cache = cache
+        self.search_record = None
+
+    def bind_search(self, keys, text):
+        self.search_record = (keys, text, getattr(self.source, "version", 0))
+
+    def search_text(self, keys):
+        record = self.search_record
+        if record and record[0] == keys and record[2] == getattr(self.source, "version", 0):
+            return record[1]
+        return None
 
     def __getitem__(self, key):
         if key in self.deleted:
@@ -177,6 +191,18 @@ class FlowDisplayCells(MutableMapping):
             return self.overrides[key]
         if key not in self.fields:
             raise KeyError(key)
+        return self.cache.display(self, key)
+
+    def get(self, key, default=None):
+        if key in self.deleted:
+            return default
+        if key in self.overrides:
+            return self.overrides[key]
+        if key not in self.fields:
+            return default
+        if key in self.cache.plain_keys:
+            value = self.aliases[key] if key in self.aliases else self.source.get(key)
+            return "" if value is None else str(value)
         return self.cache.display(self, key)
 
     def __contains__(self, key):
@@ -192,11 +218,13 @@ class FlowDisplayCells(MutableMapping):
     def __setitem__(self, key, value):
         if self.deleted:
             self.deleted.discard(key)
+        self.search_record = None
         self.overrides[key] = value
 
     def __delitem__(self, key):
         if key not in self:
             raise KeyError(key)
+        self.search_record = None
         self.overrides.pop(key, None)
         if key in self.fields:
             if not self.deleted:
@@ -215,6 +243,9 @@ class FlowDisplayCells(MutableMapping):
         result.overrides = deepcopy(self.overrides, memo)
         result.deleted = self.deleted.copy()
         result.cache = self.cache
+        result.search_record = None
+        if self.search_record and self.search_text(self.search_record[0]) is not None:
+            result.bind_search(*self.search_record[:2])
         return result
 
     def __copy__(self):

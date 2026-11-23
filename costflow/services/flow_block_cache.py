@@ -1,13 +1,24 @@
 """FLOW bucket persistence inside the existing verified-cache transaction."""
 
-from .flow_bucket_hash import bucket_id, bundle_root_context
+import hashlib
+
+from . import flow_prepared_block
+from .flow_bucket_hash import FlowBucketIndex, bucket_id, bundle_root_context
 from .flow_edit_routes import compact_flow_edit_routes
 from .flow_row_store import FlowRowStore, freeze_flow_row, freeze_flow_value, identity_order_hash
 
 REFERENCE = "_verified_flow_blocks_v1"
+_BLOCK_CHECK_SCHEMA = "costflow.flow-block-decoder.v1"
 
 
 def initialize(conn):
+    conn.execute("CREATE TABLE IF NOT EXISTS flow_prepared_blocks ("
+                 "scope_key TEXT NOT NULL, bucket_id INTEGER NOT NULL, original_hash TEXT NOT NULL, "
+                 "payload BLOB NOT NULL, PRIMARY KEY(scope_key,bucket_id))")
+    conn.execute("CREATE TABLE IF NOT EXISTS flow_display_search "
+                 "(scope_key TEXT PRIMARY KEY, binding TEXT NOT NULL, payload BLOB NOT NULL)")
+    conn.execute("CREATE TABLE IF NOT EXISTS verified_flow_block_checks "
+                 "(scope_key TEXT PRIMARY KEY, payload BLOB NOT NULL)")
     conn.execute("CREATE TABLE IF NOT EXISTS verified_flow_blocks (scope_key TEXT NOT NULL, "
                  "bucket_id INTEGER NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(scope_key,bucket_id))")
     conn.execute("CREATE TABLE IF NOT EXISTS verified_flow_order (scope_key TEXT PRIMARY KEY, payload BLOB NOT NULL)")
@@ -16,6 +27,9 @@ def initialize(conn):
 
 
 def clear(conn, scope_key):
+    conn.execute("DELETE FROM flow_prepared_blocks WHERE scope_key=?", (scope_key,))
+    conn.execute("DELETE FROM flow_display_search WHERE scope_key=?", (scope_key,))
+    conn.execute("DELETE FROM verified_flow_block_checks WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM verified_flow_content_checks WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM verified_flow_blocks WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM verified_flow_order WHERE scope_key=?", (scope_key,))
@@ -45,7 +59,59 @@ def write(conn, scope_key, payload, encode, *, previous=None):
             "metadata": {key: value for key, value in payload.items() if key != "rows"}}
 
 
-def read(conn, scope_key, stub, decode, *, parsed_floats=False):
+def _restore_bucket_index(conn, scope_key, reference, context, block_hashes, decode):
+    # Older caches and damaged optional proofs take the full verification path.
+    # The actual encrypted bytes and every bucket position are checked on each read.
+    try:
+        record = conn.execute("SELECT payload FROM verified_flow_block_checks WHERE scope_key=?",
+                              (scope_key,)).fetchone()
+        if record is None:
+            return None
+        proof = decode(bytes(record[0]))
+        if (proof["schema"] != _BLOCK_CHECK_SCHEMA or proof["scope_key"] != scope_key
+                or proof["blocks"] != block_hashes or proof["reference"] != reference):
+            return None
+        buckets = proof["row_hashes"]
+        if type(buckets) is not list or len(buckets) != 256 or not all(type(b) is dict for b in buckets):
+            return None
+        index = FlowBucketIndex.from_verified_block_hashes(context, buckets)
+        if index.manifest() == reference["manifest"]:
+            return index
+    except Exception:
+        # A malformed auxiliary record is not evidence of corrupted business data.
+        return None
+    return None
+
+
+def _share_block_text(value, strings):
+    """Share equal JSON strings within the owned block, including edit identities."""
+    if type(value) is dict:
+        for key, item in value.items():
+            if type(item) is str:
+                value[key] = strings.setdefault(item, item)
+            elif type(item) in (list, dict):
+                _share_block_text(item, strings)
+    elif type(value) is list:
+        for index, item in enumerate(value):
+            if type(item) is str:
+                value[index] = strings.setdefault(item, item)
+            elif type(item) in (list, dict):
+                _share_block_text(item, strings)
+
+
+class _PreparedBlockMismatch(ValueError):
+    pass
+
+
+def read(conn, scope_key, stub, decode, *, parsed_floats=False, encode_proof=None, encode_prepared=None):
+    try:
+        return _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, encode_prepared)
+    except _PreparedBlockMismatch:
+        # A damaged derived record must never evict good authoritative blocks.
+        return _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, None)
+
+
+def _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, encode_prepared):
     reference = stub[REFERENCE]
     if reference.get("scope_key") != scope_key:
         raise ValueError("FLOW cache scope mismatch")
@@ -61,29 +127,94 @@ def read(conn, scope_key, stub, decode, *, parsed_floats=False):
     rows = {}
     value_layouts, edit_templates = {}, {}
     seen_buckets = set()
-    for record in conn.execute("SELECT bucket_id,payload FROM verified_flow_blocks WHERE scope_key=?", (scope_key,)):
+    prepared_numbers = set()
+    block_hashes = [""] * 256 if encode_proof is not None else None
+    query = ("SELECT b.bucket_id,b.payload,p.original_hash,p.payload AS prepared FROM verified_flow_blocks b "
+             "LEFT JOIN flow_prepared_blocks p ON p.scope_key=b.scope_key AND p.bucket_id=b.bucket_id "
+             "WHERE b.scope_key=?" if encode_prepared else
+             "SELECT bucket_id,payload FROM verified_flow_blocks WHERE scope_key=?")
+    for record in conn.execute(query, (scope_key,)):
         number = record["bucket_id"]
         if type(number) is not int or not 0 <= number < 256 or number in seen_buckets:
             raise ValueError("FLOW cache bucket coverage is incomplete")
         seen_buckets.add(number)
-        block = decode(bytes(record["payload"]))
-        if block.get("scope_key") != scope_key or block.get("bucket_id") != number:
-            raise ValueError("FLOW cache bucket binding mismatch")
-        for row in block["rows"]:
+        protected = bytes(record["payload"])
+        original_hash = hashlib.sha256(protected).hexdigest() if block_hashes is not None else None
+        binding = [flow_prepared_block.SCHEMA, scope_key, number, original_hash]
+        block_rows = None
+        prepared = record["prepared"] if encode_prepared else None
+        block_commitment = original_hash
+        if prepared is not None and original_hash == record["original_hash"]:
+            try:
+                header, packed = decode(bytes(prepared))
+                if header == binding:
+                    block_rows = list(flow_prepared_block.unpack(packed, value_layouts))
+                    prepared_numbers.add(number)
+                    # The previous row checks may only be reused for the same
+                    # decoder and both actual ciphertexts, in the same position.
+                    block_commitment = hashlib.sha256(b"prepared.flow.v1" + bytes.fromhex(original_hash)
+                                                       + hashlib.sha256(prepared).digest()).hexdigest()
+            except Exception:
+                block_rows = None
+        if block_rows is None:
+            block = decode(protected)
+            if block.get("scope_key") != scope_key or block.get("bucket_id") != number:
+                raise ValueError("FLOW cache bucket binding mismatch")
+            _share_block_text(block["rows"], {})
+            block_rows = []
+            for row in block["rows"]:
+                if "field_mutations" in row:
+                    row["field_mutations"] = compact_flow_edit_routes(row["field_mutations"], edit_templates)
+                block_rows.append(freeze_flow_row(row, value_layouts))
+            del block
+            if encode_prepared is not None:
+                packed = flow_prepared_block.pack(block_rows)
+                if packed is not None:
+                    try:
+                        conn.execute("INSERT OR REPLACE INTO flow_prepared_blocks VALUES (?,?,?,?)",
+                                     (scope_key, number, original_hash, encode_prepared((binding, packed))))
+                    except Exception:
+                        pass  # The independently verified original remains usable.
+        if block_hashes is not None:
+            block_hashes[number] = block_commitment
+        for row in block_rows:
             identity = row["row_key"]
             if identity in rows or bucket_id(identity) != number:
-                raise ValueError("FLOW cache row identity mismatch")
-            if "field_mutations" in row:
-                row["field_mutations"] = compact_flow_edit_routes(row["field_mutations"], edit_templates)
-            rows[identity] = freeze_flow_row(row, value_layouts)
-        del block, record
+                error = _PreparedBlockMismatch if prepared_numbers else ValueError
+                raise error("FLOW cache row identity mismatch")
+            rows[identity] = row
     if len(seen_buckets) != 256:
         raise ValueError("FLOW cache bucket coverage is incomplete")
     if len(identities) != len(rows) or len(set(identities)) != len(identities) or set(identities) != rows.keys():
-        raise ValueError("FLOW cache row order coverage mismatch")
+        error = _PreparedBlockMismatch if prepared_numbers else ValueError
+        raise error("FLOW cache row order coverage mismatch")
     payload = {key: freeze_flow_value(value) for key, value in stub["metadata"].items()}
     context = bundle_root_context(reference["context"], payload)
+    index = (_restore_bucket_index(conn, scope_key, reference, context, block_hashes, decode)
+             if block_hashes is not None else None)
+    checked_index = index
+    if checked_index is None:
+        checked_index = FlowBucketIndex(context, rows.values(), parsed_floats=parsed_floats)
+        actual = checked_index.manifest()
+        expected = reference["manifest"]
+        if actual != expected:
+            differences = {i for i, digest in enumerate(actual["bucket_hashes"])
+                           if digest != expected["bucket_hashes"][i]}
+            if differences and differences <= prepared_numbers:
+                raise _PreparedBlockMismatch("prepared FLOW rows failed content verification")
+            raise ValueError("FLOW row store bucket manifest mismatch")
     payload["rows"] = FlowRowStore(context, (rows[identity] for identity in identities),
                                    expected_manifest=reference["manifest"], parsed_floats=parsed_floats,
-                                   _cache_value_layouts=value_layouts)
+                                   _cache_value_layouts=value_layouts, _cache_bucket_index=checked_index)
+    if index is None and encode_proof is not None:
+        # The ordinary decoder has now recomputed every actual row hash and
+        # matched the full manifest. Retain those hashes for delta operations.
+        verified = payload["rows"].bucket_index
+        proof = {"schema": _BLOCK_CHECK_SCHEMA, "scope_key": scope_key, "reference": reference,
+                 "blocks": block_hashes, "row_hashes": [dict(verified.row_hashes(n)) for n in range(256)]}
+        try:
+            conn.execute("INSERT OR REPLACE INTO verified_flow_block_checks(scope_key,payload) VALUES (?,?)",
+                         (scope_key, encode_proof(proof)))
+        except Exception:
+            pass  # The verified business result remains available on a read-only cache.
     return payload

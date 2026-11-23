@@ -161,7 +161,7 @@ class FlowRowStore(FlowValueList):
     """
 
     def __init__(self, context, rows, *, expected_manifest=None, parsed_floats=False,
-                 _cache_value_layouts=None):
+                 _cache_value_layouts=None, _cache_bucket_index=None):
         layouts = {}
         if _cache_value_layouts is None:
             list.__init__(self, (freeze_flow_row(row, layouts) for row in rows))
@@ -193,7 +193,8 @@ class FlowRowStore(FlowValueList):
             list.__init__(self, map(prepare, rows))
         self.value_layouts = MappingProxyType(layouts)
         self.context = freeze_flow_value(context)
-        self.bucket_index = FlowBucketIndex(self.context, self, parsed_floats=parsed_floats)
+        self.bucket_index = (_cache_bucket_index if _cache_bucket_index is not None else
+                             FlowBucketIndex(self.context, self, parsed_floats=parsed_floats))
         if expected_manifest is not None and self.bucket_index.manifest() != expected_manifest:
             raise ValueError("FLOW row store bucket manifest mismatch")
         self.row_id_to_position = MappingProxyType({row["row_key"]: index for index, row in enumerate(self)})

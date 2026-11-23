@@ -60,6 +60,7 @@ from costflow.text_utils import (
     split_filter_terms,
 )
 from costflow.views.grid_columns import column_title
+from costflow.views.search_result_list import CellMatches, SearchResultList
 
 
 def _attachment_display(record: dict) -> str:
@@ -528,7 +529,7 @@ class SearchDialog(QDialog):
         self.status_label = QLabel()
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
-        self.lst_results = QListWidget()
+        self.lst_results = SearchResultList()
         layout.addWidget(self.lst_results)
 
         self.btn_search.clicked.connect(self.search_all)
@@ -536,7 +537,7 @@ class SearchDialog(QDialog):
         self.btn_next.clicked.connect(lambda: self.jump(1))
         self.btn_replace.clicked.connect(self.replace_current)
         self.btn_replace_all.clicked.connect(self.replace_all)
-        self.lst_results.itemClicked.connect(self.jump_to_item)
+        self.lst_results.clicked.connect(self.jump_to_item)
         self.txt_query.returnPressed.connect(self.search_all)
         self.txt_query.textChanged.connect(self._cancel_local_search)
 
@@ -720,9 +721,8 @@ class SearchDialog(QDialog):
                     self.btn_replace, self.btn_replace_all)
         self._local_search = {
             "grid": grid, "query": query,
-            "cells": ((index, row, col) for index, row in enumerate(rows)
-                      if not getattr(row, "is_group", False) for col in cols),
-            "context": self._current_result_context(), "matches": [], "signals": signals,
+            "rows": enumerate(rows), "keys": tuple(col.key for col in cols),
+            "context": self._current_result_context(), "matches": CellMatches(rows, cols), "signals": signals,
             "controls": [(control, control.isEnabled()) for control in controls],
         }
         self._matches_context = None
@@ -775,9 +775,12 @@ class SearchDialog(QDialog):
             self._cancel_local_search()
             return
         deadline = time.perf_counter() + 0.012
+        query, keys = state["query"], state["keys"]
+        width = len(keys)
+        positions = state["matches"].positions
         try:
             while time.perf_counter() < deadline:
-                entry = next(state["cells"], None)
+                entry = next(state["rows"], None)
                 if entry is None:
                     if state["context"] != self._current_result_context():
                         self._cancel_local_search()
@@ -787,23 +790,37 @@ class SearchDialog(QDialog):
                     self._matches_context = state["context"]
                     self.status_label.clear()
                     if self.matches:
+                        self.lst_results.set_matches(self.matches, self.matches.label)
                         self.jump(1)
                     else:
                         self.lst_results.addItem(_ui_t("search.no_matches"))
                     if state.get("completion_message"):
                         self.status_label.setText(_ui_t(state["completion_message"]))
                     return
-                row_idx, row, col = entry
-                display = row.cells.get(col.key, "")
-                if state["query"] not in normalize_for_search(display):
+                row_idx, row = entry
+                if row.is_group:
                     continue
-                pos = ("v2", row.row_id, col.key)
-                state["matches"].append(pos)
-                item = QListWidgetItem(_ui_t("search.result.row").format(
-                    row_number=row_idx + 1, column=column_title(col.key, col.label),
-                    value=clean_text(display)[:120]))
-                item.setData(Qt.ItemDataRole.UserRole, pos)
-                self.lst_results.addItem(item)
+                cells = row.cells
+                search_text = getattr(cells, "search_text", None)
+                packed = search_text(keys) if search_text is not None else None
+                offset = row_idx * width
+                if packed is None:
+                    positions.extend(offset + i for i, key in enumerate(keys)
+                                     if query in normalize_for_search(cells.get(key, "")))
+                    continue
+                # A normalized query never contains the NUL separating cells.
+                # Jump from one matching field to the next and emit each once.
+                hit = packed.find(query)
+                start = column = 0
+                while hit >= 0:
+                    column += packed.count("\0", start, hit)
+                    positions.append(offset + column)
+                    end = packed.find("\0", hit)
+                    if end < 0:
+                        break
+                    column += 1
+                    start = end + 1
+                    hit = packed.find(query, start)
         except Exception as error:
             self._cancel_local_search()
             self.status_label.setText(_ui_error_message(
