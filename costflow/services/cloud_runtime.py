@@ -1628,14 +1628,14 @@ class VerifiedSnapshotStore:
                 if first_viewport:
                     # Query and geometry are complete at publication. The other cell
                     # vectors have independently verified business facts as their fallback.
-                    query += " AND field IN ('head','style','search','viewport','raw/row_kind','raw/ledger_comparison')"
+                    query += " AND field IN ('head','style','viewport','raw/row_kind','raw/ledger_comparison')"
                 for name, data in conn.execute(query, (scope_key,)):
                     if hashlib.sha256(data).hexdigest() != digests.get(name):
                         return None
                     blobs[name] = data
                 if not {"head", "style"} <= blobs.keys() or (not first_viewport and blobs.keys() != digests.keys()):
                     return None
-                if first_viewport and any(name in digests and name not in blobs for name in ("search", "viewport")):
+                if first_viewport and "viewport" in digests and "viewport" not in blobs:
                     return None
         except (sqlite3.Error, ValueError, TypeError, KeyError, OSError, ReadCacheProtectionError, zlib.error) as exc:
             logging.getLogger(__name__).warning("FLOW display columns rejected (%s)", type(exc).__name__)
@@ -1643,7 +1643,7 @@ class VerifiedSnapshotStore:
 
         def read(name):
             if name == "search":
-                return self._read_packed_flow_search(scope_key, binding, record[0], blobs[name], digests[name])
+                return self._read_packed_flow_search(scope_key, binding, record[0], blobs.get(name), digests[name])
             data = blobs.get(name)
             if data is None:
                 # The digest is from the authenticated directory pinned on this open.
@@ -1693,7 +1693,9 @@ class VerifiedSnapshotStore:
         except ImportError:  # Older Python runtimes still use the original protected column.
             zstd = None
 
-        source_id = b"CostFlow compressed search v1\0" + bytes.fromhex(digest)
+        # The authenticated directory pins the source ciphertext for this scope.
+        # The protected derivative binds that exact source to a verified frame.
+        source_id = b"CostFlow search frame v2\0" + scope_key.encode("ascii") + bytes.fromhex(digest)
         if zstd is not None:
             try:
                 with self._connect() as conn:
@@ -1703,21 +1705,32 @@ class VerifiedSnapshotStore:
                     packet = self._protector.unprotect(row[0])
                     if packet.startswith(source_id):
                         offset = len(source_id)
-                        data = zstd.decompress(packet[offset + 32:])
-                        if hashlib.sha256(data).digest() == packet[offset:offset + 32] and data.startswith(prefix):
-                            return data[len(prefix):]
+                        frame = memoryview(packet)[offset + 32:]
+                        if hashlib.sha256(frame).digest() == packet[offset:offset + 32]:
+                            return zstd.decompress(frame)
             except (sqlite3.Error, ReadCacheProtectionError, zstd.ZstdError, ValueError, OSError):
-                pass  # The original authenticated column is the recovery source.
+                pass
 
+        if original is None:
+            with self._connect() as conn:
+                row = conn.execute("SELECT payload FROM flow_display_columns WHERE scope_key=? AND field='search'",
+                                   (scope_key,)).fetchone()
+            if row is None or hashlib.sha256(row[0]).hexdigest() != digest:
+                raise ValueError("FLOW query recovery column changed")
+            original = row[0]
         encoded = self._protector.unprotect(original)
         if not encoded.startswith(_SNAPSHOT_CACHE_ZLIB_PREFIX):
             raise ValueError("FLOW query encoding changed")
         data = zlib.decompress(encoded[len(_SNAPSHOT_CACHE_ZLIB_PREFIX):])
         if not data.startswith(prefix):
             raise ValueError("FLOW query column binding changed")
+        query = data[len(prefix):]
         if zstd is not None and len(original) >= 262144:
             try:
-                packet = source_id + hashlib.sha256(data).digest() + zstd.compress(data, level=8)
+                frame = zstd.compress(query, level=8)
+                if zstd.decompress(frame) != query:
+                    raise ValueError("FLOW query frame differs from verified source")
+                packet = source_id + hashlib.sha256(frame).digest() + frame
                 packed = self._protector.protect(packet)
                 with self._connect() as conn:
                     conn.execute(
@@ -1728,7 +1741,7 @@ class VerifiedSnapshotStore:
                     )
             except (sqlite3.Error, ReadCacheProtectionError, zstd.ZstdError, ValueError, OSError):
                 pass
-        return data[len(prefix):]
+        return query
 
     def _compact_flow_style(self, scope_key, binding, previous_head, digests, previous_style, style):
         """Replace just the verified style column within its original display generation."""

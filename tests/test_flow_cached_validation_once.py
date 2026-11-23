@@ -908,6 +908,17 @@ def test_compressed_query_verifies_actual_bytes_and_rejects_stale_writes(tmp_pat
         assert tuple(db.execute("SELECT source_digest,payload FROM flow_display_fast_search").fetchone()) == head
 
 
+    # A normal open can use its separately authenticated complete query frame.
+    fast = cache.read_flow_display_columns(scope, "after", first_viewport=True)[0]
+    with cache._connect() as db:
+        db.execute("UPDATE flow_display_columns SET payload=X'00' WHERE field='search'")
+    assert fast("search") == text[::-1]
+    with cache._connect() as db:
+        db.execute("UPDATE flow_display_fast_search SET payload=X'00'")
+    with pytest.raises(ValueError, match="recovery column changed"):
+        fast("search")
+
+
 def test_flow_metadata_catalog_opens_on_access_and_recovers_from_damaged_part(tmp_path):
     import hashlib
     import json
