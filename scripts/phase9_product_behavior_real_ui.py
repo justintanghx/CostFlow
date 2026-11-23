@@ -823,8 +823,8 @@ def execute_direct_create_ui_entry(
     """Invoke the representative contract UUID create through its shipping Qt entry."""
     from unittest.mock import Mock, patch
 
-    from PyQt6.QtCore import QTimer
-    from PyQt6.QtWidgets import QApplication, QDialog, QInputDialog
+    from PyQt6.QtCore import QEvent, QObject, QTimer
+    from PyQt6.QtWidgets import QApplication, QDialog, QInputDialog, QWidget
 
     toolbar = getattr(window, "_v2_top_toolbar", None)
     button = getattr(toolbar, "btn_master_add_row", None)
@@ -839,27 +839,33 @@ def execute_direct_create_ui_entry(
     application = QApplication.instance()
     if application is None:
         raise HarnessError("performance create requires an active QApplication")
-    dialog_state = {"answered": False, "attempts": 0, "cancelled": False}
+    parent_widget = window if isinstance(window, QWidget) else None
 
-    def answer_input_dialog() -> None:
-        if dialog_state["cancelled"]:
-            return
-        dialog_state["attempts"] += 1
-        modal = application.activeModalWidget()
-        if isinstance(modal, QInputDialog):
-            modal.setTextValue(answers[0])
-            modal.done(QDialog.DialogCode.Accepted)
-            dialog_state["answered"] = True
-            return
-        if dialog_state["attempts"] < 100:
-            QTimer.singleShot(1, answer_input_dialog)
+    class ContractNameDialogResponder(QObject):
+        answered = False
+        observed = False
 
-    QTimer.singleShot(0, answer_input_dialog)
-    with patch.object(uuid, "uuid4", return_value=Mock(hex=clean_entity_id)):
-        button.click()
-    dialog_answered = bool(dialog_state["answered"])
-    if not dialog_answered:
-        dialog_state["cancelled"] = True
+        def eventFilter(self, watched, event):
+            if (event.type() == QEvent.Type.Show and isinstance(watched, QInputDialog)
+                    and watched.parentWidget() is parent_widget and not self.observed):
+                self.observed = True
+
+                def accept_name():
+                    watched.setTextValue(answers[0])
+                    self.answered = True
+                    watched.done(QDialog.DialogCode.Accepted)
+
+                QTimer.singleShot(0, accept_name)
+            return False
+
+    responder = ContractNameDialogResponder()
+    application.installEventFilter(responder)
+    try:
+        with patch.object(uuid, "uuid4", return_value=Mock(hex=clean_entity_id)):
+            button.click()
+    finally:
+        application.removeEventFilter(responder)
+    dialog_answered = responder.answered
     completion = await_complete()
     failure = str(getattr(window, "_v2_cloud_last_mutation_error", "") or "")
     if failure:
