@@ -373,6 +373,27 @@ def test_cached_worker_release_after_owner_destruction(qapp):
     assert all(reference() is None for reference in probes)
 
 
+def test_alternate_filter_reuses_only_the_same_ordered_rows(loaded_window, qapp, monkeypatch):
+    from costflow.services.grid_filter_sort import HeaderFilterSpec
+
+    window = loaded_window
+    flow, _supplier, _runtime = _cached_views(window, qapp, monkeypatch)
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None
+                       and window._v2_cloud_snapshot.scope == flow and window._v2_cloud_loading_scope is None)
+    first, second = window._v2_base_grid_rows[:2]
+    apply = window._v2_apply_current_cloud_rows_locally
+    assert apply(row_ids={first.row_id})
+    initial = window._v2_cloud_financial_display
+    assert apply()
+    window._v2_grid_header_filters = {"flow_detail": HeaderFilterSpec(
+        column_key="flow_detail", selected_values={str(first.cells["flow_detail"])})}
+    assert apply(row_ids={first.row_id})
+    assert window._v2_cloud_financial_display is initial
+    assert apply(row_ids={second.row_id})
+    assert window._v2_cloud_financial_display is not initial
+
+
 @pytest.mark.parametrize("protocol", ["shipping", "root"])
 def test_filter_only_revisit_retains_private_children_from_the_complete_generation(
     loaded_window, qapp, monkeypatch, protocol,

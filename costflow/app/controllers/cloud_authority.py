@@ -482,7 +482,11 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
             layout = saved_layout[0]
             columns = search_store.read_flow_display_columns(snapshot.scope, layout_key)
             if columns is not None:
-                from costflow.services.flow_ready_grid import FlowReadyGrid, FlowRowMetadata, ReadyGridRow
+                from costflow.services.flow_ready_grid import (
+                    FlowReadyGrid,
+                    FlowRowMetadata,
+                    ReadyGridRow,
+                )
                 from costflow.services.flow_search_projection import PackedFlowSearch
 
                 row_adapter = {}
@@ -5143,6 +5147,8 @@ class CloudAuthorityMixin:
         else:
             if reuse_previous:
                 projection["complete_projection"] = previous.get("complete_projection")
+            if restored_entry is not None:
+                recent = {filter_key: value for filter_key, value in recent.items() if value is not restored_entry}
             recent.pop(key[-1], None)
             recent[key[-1]] = entry
             if len(recent) > 2:
@@ -8366,12 +8372,17 @@ class CloudAuthorityMixin:
         # for that exact working set; changed subsets still rebuild their totals.
         matching_projection = None
         if complete and retained_projection is not None:
-            cached_subset = retained_projection.get("filtered_projections", {}).get(key[-1])
-            if (cached_subset is not None and retained_projection["snapshot"] is snapshot
-                    and not retained_projection.get("dirty_row_ids")
-                    and len(rows) == len(cached_subset["source_rows"])
-                    and all(row is old for row, old in zip(rows, cached_subset["source_rows"], strict=True))):
-                matching_projection = cached_subset
+            if retained_projection["snapshot"] is snapshot and not retained_projection.get("dirty_row_ids"):
+                # A column checkbox and a panel condition can select exactly
+                # the same ordered canonical objects. Compare the two bounded
+                # results before rebuilding their group headers and money totals.
+                for entry in reversed(retained_projection.get("filtered_projections", {}).values()):
+                    prior_rows = entry["source_rows"]
+                    if len(rows) == len(prior_rows) and all(
+                        row is old for row, old in zip(rows, prior_rows, strict=True)
+                    ):
+                        matching_projection = entry
+                        break
             for candidate in (retained_projection, retained_projection.get("complete_projection")):
                 if (candidate is not None and len(rows) == len(candidate["source_rows"])
                         and all(row.row_id == previous.row_id for row, previous in
