@@ -4953,7 +4953,7 @@ class CloudAuthorityMixin:
                 False if base_only else bool(self._v2_flow_group_by_cost_code),
                 False if base_only else bool(self._v2_hide_split_rows), filters)
 
-    def _v2_retain_flow_display_projection(self, snapshot, *, previous=None):
+    def _v2_retain_flow_display_projection(self, snapshot, *, previous=None, restored_display=False):
         key = self._v2_flow_projection_reuse_key(snapshot)
         if previous is None:
             previous = self.__dict__.get("_v2_flow_display_projection")
@@ -4973,8 +4973,9 @@ class CloudAuthorityMixin:
         # projection; model edits and context changes still invalidate it.
         private_children = (dict(previous.get("private_children") or {})
                             if previous is not None and previous["key"][:-1] == key[:-1] else {})
-        private_children.update({str(row.raw_cells["_canonical_row_id"]): row
-            for row in model.rows() if not row.is_group and "_canonical_row_id" in row.raw_cells})
+        if not restored_display:
+            private_children.update({str(row.raw_cells["_canonical_row_id"]): row
+                for row in model.rows() if not row.is_group and "_canonical_row_id" in row.raw_cells})
         self._v2_flow_display_projection = {
             "key": key, "base_key": self._v2_flow_projection_reuse_key(snapshot, base_only=True)[:-1],
             "snapshot": snapshot, "base_rows": self._v2_base_grid_rows,
@@ -4995,6 +4996,7 @@ class CloudAuthorityMixin:
         # reference the same private children; they never retain an older snapshot.
         reuse_previous = (previous is not None and previous["snapshot"] is snapshot
                           and previous["key"][:-1] == key[:-1] and not previous.get("dirty_row_ids"))
+        projection["selection_transitions"] = previous.get("selection_transitions", []) if reuse_previous else []
         recent = dict(previous.get("filtered_projections", {})) if reuse_previous else {}
         retained_fields = ("source_rows", "rows", "display_flat_layout", "metadata", "derived_ids", "display", "footer")
         entry = {name: projection[name] for name in retained_fields}
@@ -8253,8 +8255,14 @@ class CloudAuthorityMixin:
                 )
             if grouping and not same_projection:
                 self._v2_apply_import_flash(display_rows)
+        transitions = None
+        if (retained_projection is not None and retained_projection["snapshot"] is snapshot
+                and not retained_projection.get("dirty_row_ids") and matching_projection is not None
+                and not same_projection and not incremental):
+            transitions = retained_projection.setdefault("selection_transitions", [])
         captured = _capture_cloud_grid_repaint_state(
             grid, target_rows=display_rows if retained_projection is not None else None,
+            transitions=transitions,
         )
         # Capture panel conditions only when their local filtering result is
         # applied. Editing an unapplied panel or repainting the table must not
@@ -8315,7 +8323,9 @@ class CloudAuthorityMixin:
         if mode == ViewMode.FLOW:
             # The model reset above clears the window field. Carry only the
             # already validated generation captured before that local repaint.
-            self._v2_retain_flow_display_projection(snapshot, previous=retained_projection)
+            self._v2_retain_flow_display_projection(
+                snapshot, previous=retained_projection, restored_display=transitions is not None,
+            )
         return True
 
     def _v2_cloud_grid_rows_with_metadata(
@@ -8327,7 +8337,7 @@ class CloudAuthorityMixin:
         prepared_context=None,
         cancelled=None,
     ) -> tuple[list[GridRow], bool, dict[str, dict[str, Any]]]:
-        from costflow.services.flow_column_values import pack_flow_values
+        from costflow.services.flow_column_values import freeze_bound_columns, pack_flow_values
         from costflow.services.flow_row_store import FlowEditBindings, FlowValueDict
 
         context = prepared_context or _capture_cloud_grid_context(self, mode, hidden_keys=hidden_keys)
@@ -8361,6 +8371,7 @@ class CloudAuthorityMixin:
         field_profiles = {}
         alias_profiles = {}
         value_layouts = {}
+        bound_column_layouts = {}
         url_values = {}
         presentation = getattr(snapshot, "presentation", {}) or {}
         contract = presentation.get("contract") if isinstance(presentation, dict) else {}
@@ -8375,7 +8386,8 @@ class CloudAuthorityMixin:
         if not isinstance(candidate_sources, dict) or not candidate_sources:
             candidate_sources = context.candidate_sources
         source_rows = snapshot.rows
-        if mode in {ViewMode.FLOW, ViewMode.COST_CODE, ViewMode.OFF_PROCESS_COST} and "contract_ledger" in candidate_sources:
+        bound_contracts = mode in {ViewMode.FLOW, ViewMode.COST_CODE, ViewMode.OFF_PROCESS_COST} and "contract_ledger" in candidate_sources
+        if bound_contracts:
             from costflow.services.cloud_dropdown_candidates import iter_bound_contract_candidates
 
             # Page one carries the scope-bound catalog once. New page/code
@@ -8417,6 +8429,10 @@ class CloudAuthorityMixin:
                     # rows. Private display copies can share immutable facts.
                     source_values = pack_flow_values(source_values, value_layouts)
             if mode == ViewMode.FLOW:
+                if bound_contracts and type(source_values) is FlowCellOverlay:
+                    # The adapter has finished binding this owned fact. Canonical
+                    # and grouped display rows each keep their own mutable overlays.
+                    source_values = freeze_bound_columns(source_values, bound_column_layouts)
                 plan = _flow_display_alias_plan(source_values, display_keys, contract_aliases, alias_profiles)
                 display_values, display_aliases = _resolve_cloud_display_values(
                     source_values, visible_keys=display_keys, contract_aliases=contract_aliases,
@@ -11242,13 +11258,14 @@ def _cloud_grid_row_identity_candidates(row: Any) -> set[str]:
     return candidates
 
 
-def _capture_cloud_grid_repaint_state(grid, *, target_rows=None) -> dict[str, Any]:
+def _capture_cloud_grid_repaint_state(grid, *, target_rows=None, transitions=None) -> dict[str, Any]:
     """Capture FLOW selection before a fail-closed model reset."""
 
     model = grid.grid_model()
     from costflow.views.grid import GridModel
 
     selection = grid.selectionModel()
+    state = {"scroll": grid.verticalScrollBar().value()}
     identity_candidates = set()
     if selection.hasSelection():
         rows = model.rows()
@@ -11256,14 +11273,24 @@ def _capture_cloud_grid_repaint_state(grid, *, target_rows=None) -> dict[str, An
             # Every valid GridModel cell is selectable, including read-only
             # cells. Visit a selected business row once across all columns.
             ranges = sorted((area.top(), area.bottom()) for area in selection.selection())
+            if transitions is not None and target_rows is not None and ranges:
+                # The caller retains this small cache for one pristine snapshot
+                # and presentation context. Compare actual row objects and ranges
+                # so a different ordering or a user's new selection is never reused.
+                signature = tuple(ranges)
+                for source, target, selected, restored in transitions:
+                    if (signature == selected and len(rows) == len(source) and len(target_rows) == len(target)
+                            and all(x is y for x, y in zip(rows, source, strict=True))
+                            and all(x is y for x, y in zip(target_rows, target, strict=True))):
+                        return {**state, "restored_ranges": restored}
+                state["remember_ranges"] = (transitions, rows, target_rows, signature)
             if target_rows is not None and ranges and ranges[0] == (0, len(rows) - 1):
                 # A column selection covers every source row. For a pure local
                 # repaint, each target with a selected row_id is already an exact
                 # match; no secondary identity can select additional rows.
                 selected_ids = {row.row_id for row in rows if row.row_id and row.row_id != "-1"}
                 if all(row.row_id in selected_ids for row in target_rows):
-                    return {"all_target_rows": True, "scroll": grid.verticalScrollBar().value(),
-                            "identity_candidates": ()}
+                    return {**state, "all_target_rows": True, "identity_candidates": ()}
             last = -1
             for first, end in ranges:
                 for i in range(max(first, last + 1), min(end + 1, len(rows))):
@@ -11273,17 +11300,23 @@ def _capture_cloud_grid_repaint_state(grid, *, target_rows=None) -> dict[str, An
             for index in selection.selectedIndexes():
                 if 0 <= index.row() < len(rows):
                     identity_candidates.update(_cloud_grid_row_identity_candidates(rows[index.row()]))
-    return {
-        "identity_candidates": frozenset(identity_candidates),
-        "scroll": grid.verticalScrollBar().value(),
-    }
+    return {**state, "identity_candidates": frozenset(identity_candidates)}
 
 
 def _restore_cloud_grid_repaint_state(grid, captured: dict[str, Any]) -> None:
     """Restore selection and scroll after a device-local model reset."""
 
     wanted_ids = captured.get("identity_candidates") or frozenset()
-    if captured.get("all_target_rows"):
+    if "restored_ranges" in captured:
+        from PyQt6.QtCore import QItemSelection, QItemSelectionModel
+
+        model = grid.grid_model()
+        selection = QItemSelection()
+        for first, last in captured["restored_ranges"]:
+            selection.select(model.index(first, 0), model.index(last, 0))
+        if selection:
+            grid.selectionModel().select(selection, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+    elif captured.get("all_target_rows"):
         from PyQt6.QtCore import QItemSelection, QItemSelectionModel
 
         model = grid.grid_model()
@@ -11328,6 +11361,13 @@ def _restore_cloud_grid_repaint_state(grid, captured: dict[str, Any]) -> None:
             chosen.select(model.index(start, 0), model.index(len(rows) - 1, 0))
         if chosen:
             grid.selectionModel().select(chosen, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+    remember = captured.get("remember_ranges")
+    if remember:
+        transitions, source, target, signature = remember
+        restored = tuple((area.top(), area.bottom()) for area in grid.selectionModel().selection())
+        transitions.append((source, target, signature, restored))
+        if len(transitions) > 4:
+            transitions.pop(0)
     grid.verticalScrollBar().setValue(int(captured.get("scroll") or 0))
 
 

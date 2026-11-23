@@ -1613,7 +1613,8 @@ class VerifiedSnapshotStore:
             return read(conn, scope_key, payload,
                         lambda block: self._decode_payload(block, parsed_floats=True), parsed_floats=True,
                         encode_proof=protect_proof if trusted_reader else None,
-                        encode_prepared=protect_prepared if trusted_reader else None)
+                        encode_prepared=protect_prepared if trusted_reader else None,
+                        parallel_decode=trusted_reader and type(self._protector) is DpapiPayloadProtector)
         return payload
 
     def clear_scope(self, scope: CloudScope) -> None:

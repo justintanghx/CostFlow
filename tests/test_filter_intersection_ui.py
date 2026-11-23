@@ -471,3 +471,36 @@ def test_checkbox_and_label_toggle_once(qapp, x):
         assert dlg.result_spec().selected_values == {"Under Review"}
     finally:
         dlg.deleteLater()
+
+
+def test_combo_single_field_keeps_unrelated_display_cells_unread(monkeypatch):
+    from collections.abc import Mapping
+
+    from costflow.app.controllers.filtering import FilteringMixin
+    from costflow.services import filter_synonyms
+
+    class Cells(Mapping):
+        def __getitem__(self, key):
+            assert key == "request_no"
+            return "Tail-42"
+
+        def __iter__(self):
+            raise AssertionError("A named field must not format the whole row")
+
+        def __len__(self):
+            return 2
+
+    expanded = []
+    original = filter_synonyms.expand_query
+
+    def expand(term):
+        expanded.append(term)
+        return original(term)
+
+    monkeypatch.setattr(filter_synonyms, "expand_query", expand)
+    rows = [SimpleNamespace(row_id=str(i), is_group=False, raw_cells={"request_no": value}, cells=Cells())
+            for i, value in enumerate((None, "Other", "TAIL-42"))]
+    condition = ComboCondition(keys=["request_no"], terms=["tail"])
+    state = (None, set(), set(), [condition], "all")
+    assert FilteringMixin()._v2_cloud_panel_matching_row_ids(rows, "flow", state) == {"0", "2"}
+    assert expanded == ["tail"]

@@ -137,3 +137,34 @@ def test_restore_large_contiguous_selection_emits_once(qapp):
     finally:
         grid.close()
         grid.deleteLater()
+
+
+def test_local_selection_transition_binds_source_target_order_and_selection(qtbot):
+    grid = Grid()
+    qtbot.addWidget(grid)
+    rows = [GridRow(f"r{i}", i + 1, 0) for i in range(10)]
+    target = rows[1::2]
+    transitions = []
+    model = grid.grid_model()
+    selection = grid.selectionModel()
+
+    def install(source):
+        grid.apply_authoritative_rows(rows=source, mode=ViewMode.FLOW, flat_layout=True)
+
+    def capture(index, destination):
+        selection.select(model.index(index, 0), QItemSelectionModel.SelectionFlag.ClearAndSelect)
+        return cloud_authority._capture_cloud_grid_repaint_state(grid, target_rows=destination, transitions=transitions)
+
+    install(rows)
+    original = capture(3, target)
+    install(target)
+    cloud_authority._restore_cloud_grid_repaint_state(grid, original)
+    assert [item.row() for item in selection.selectedIndexes()] == [1]
+    install(rows)
+    hit = capture(3, target)
+    assert hit["restored_ranges"] == ((1, 1),)
+    assert "restored_ranges" not in capture(5, target)
+    assert "restored_ranges" not in capture(3, list(reversed(target)))
+    install(target)
+    cloud_authority._restore_cloud_grid_repaint_state(grid, hit)
+    assert [item.row() for item in selection.selectedIndexes()] == [1]

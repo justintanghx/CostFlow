@@ -106,15 +106,48 @@ class _PreparedBlockMismatch(ValueError):
     pass
 
 
-def read(conn, scope_key, stub, decode, *, parsed_floats=False, encode_proof=None, encode_prepared=None):
+def read(conn, scope_key, stub, decode, *, parsed_floats=False, encode_proof=None, encode_prepared=None,
+         parallel_decode=False):
     try:
-        return _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, encode_prepared)
+        return _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, encode_prepared, parallel_decode)
     except _PreparedBlockMismatch:
         # A damaged derived record must never evict good authoritative blocks.
-        return _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, None)
+        return _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, None, False)
 
 
-def _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, encode_prepared):
+def _prepared_records(cursor, scope_key, decode, parallel_decode):
+    """Overlap DPAPI reads for a bounded window of independent immutable buckets."""
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+
+    def decode_bound(record):
+        original_hash = hashlib.sha256(record["payload"]).hexdigest()
+        prepared = record["prepared"]
+        binding = [flow_prepared_block.SCHEMA, scope_key, record["bucket_id"], original_hash]
+        if prepared is not None and original_hash == record["original_hash"]:
+            try:
+                header, packed = decode(prepared)
+                if header == binding:
+                    return record, original_hash, packed
+            except Exception:
+                pass  # Use the authoritative block on the owning SQLite thread.
+        return record, original_hash, None
+
+    if not parallel_decode:
+        yield from map(decode_bound, cursor)
+        return
+
+    pending = deque()
+    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="flow-cache") as pool:
+        for record in cursor:
+            pending.append(pool.submit(decode_bound, record))
+            if len(pending) == 4:
+                yield pending.popleft().result()
+        while pending:
+            yield pending.popleft().result()
+
+
+def _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, encode_prepared, parallel_decode):
     reference = stub[REFERENCE]
     if reference.get("scope_key") != scope_key:
         raise ValueError("FLOW cache scope mismatch")
@@ -136,27 +169,26 @@ def _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, encode_pre
              "LEFT JOIN flow_prepared_blocks p ON p.scope_key=b.scope_key AND p.bucket_id=b.bucket_id "
              "WHERE b.scope_key=?" if encode_prepared else
              "SELECT bucket_id,payload FROM verified_flow_blocks WHERE scope_key=?")
-    for record in conn.execute(query, (scope_key,)):
+    cursor = conn.execute(query, (scope_key,))
+    records = (_prepared_records(cursor, scope_key, decode, parallel_decode) if encode_prepared else
+               ((record, None, None) for record in cursor))
+    for record, prepared_hash, packed_record in records:
         number = record["bucket_id"]
         if type(number) is not int or not 0 <= number < 256 or number in seen_buckets:
             raise ValueError("FLOW cache bucket coverage is incomplete")
         seen_buckets.add(number)
         protected = bytes(record["payload"])
-        original_hash = hashlib.sha256(protected).hexdigest() if block_hashes is not None else None
+        original_hash = prepared_hash or (hashlib.sha256(protected).hexdigest() if block_hashes is not None else None)
         binding = [flow_prepared_block.SCHEMA, scope_key, number, original_hash]
         block_rows = None
         prepared = record["prepared"] if encode_prepared else None
         block_commitment = original_hash
-        if prepared is not None and original_hash == record["original_hash"]:
+        if packed_record is not None:
             try:
-                header, packed = decode(bytes(prepared))
-                if header == binding:
-                    block_rows = list(flow_prepared_block.unpack(packed, value_layouts))
-                    prepared_numbers.add(number)
-                    # The previous row checks may only be reused for the same
-                    # decoder and both actual ciphertexts, in the same position.
-                    block_commitment = hashlib.sha256(flow_prepared_block.SCHEMA.encode("ascii") + bytes.fromhex(original_hash)
-                                                       + hashlib.sha256(prepared).digest()).hexdigest()
+                block_rows = list(flow_prepared_block.unpack(packed_record, value_layouts))
+                prepared_numbers.add(number)
+                block_commitment = hashlib.sha256(flow_prepared_block.SCHEMA.encode("ascii") + bytes.fromhex(original_hash)
+                                                   + hashlib.sha256(prepared).digest()).hexdigest()
             except Exception:
                 block_rows = None
         if block_rows is None:

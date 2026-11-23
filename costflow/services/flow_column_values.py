@@ -129,6 +129,30 @@ class FlowCellOverlay(MutableMapping):
         return result
 
 
+def freeze_bound_columns(overlay, layouts):
+    """Rebind a generated contract overlay to immutable facts before publication."""
+    from .flow_row_store import freeze_flow_value
+
+    base = overlay.base
+    if overlay.deleted:
+        return pack_flow_values(overlay, layouts={})
+    key = (id(base.layout), tuple(overlay.changes))
+    plan = layouts.get(key)
+    if plan is None or plan[0] is not base.layout:
+        positions = dict(base.layout)
+        slots = tuple(positions.setdefault(field, len(positions)) for field in overlay.changes)
+        layout = base.layout if len(positions) == len(base.layout) else MappingProxyType(positions)
+        plan = (base.layout, layout, slots)
+        if len(layouts) < 256:
+            layouts[key] = plan
+    _, layout, slots = plan
+    cells = list(base.cells)
+    cells.extend([None] * (len(layout) - len(cells)))
+    for slot, value in zip(slots, overlay.changes.values(), strict=True):
+        cells[slot] = freeze_flow_value(value)
+    return FlowColumnValues(layout, tuple(cells))
+
+
 class FlowDisplayCache:
     """One bounded formatting cache for a prepared Grid, independent of facts."""
 

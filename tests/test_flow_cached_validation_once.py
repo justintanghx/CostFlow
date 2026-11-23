@@ -617,3 +617,28 @@ def test_prepared_block_shares_immutable_field_layouts_and_preserves_nested_valu
         restored[0]["values"]["mixed"].append("edit")
     with pytest.raises(TypeError):
         restored[1]["field_revisions"]["remark"] = 2
+
+
+def test_bound_contract_columns_keep_field_order_and_isolate_mutable_values():
+    from costflow.services.flow_column_values import (
+        FlowCellOverlay,
+        freeze_bound_columns,
+        pack_flow_values,
+    )
+
+    source = pack_flow_values({"unchanged": 7, "override": "old"}, {})
+    extra = [{"id": "one"}]
+    overlay = FlowCellOverlay(source, {"override": "new", "contracts": extra})
+    plans = {}
+    fact = freeze_bound_columns(overlay, plans)
+    second = freeze_bound_columns(FlowCellOverlay(source, {"override": "other", "contracts": []}), plans)
+    assert second.layout is fact.layout
+    assert list(fact) == ["unchanged", "override", "contracts"]
+    assert fact["override"] == "new" and second["override"] == "other"
+    assert source["override"] == "old"
+    extra[0]["id"] = "changed"
+    assert fact["contracts"] == [{"id": "one"}]
+    with pytest.raises(TypeError):
+        fact["contracts"][0]["id"] = "write"
+    del overlay["unchanged"]
+    assert list(freeze_bound_columns(overlay, plans)) == ["override", "contracts"]

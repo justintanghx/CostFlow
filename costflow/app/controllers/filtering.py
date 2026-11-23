@@ -12,6 +12,7 @@ View widgets / engines (``ProjectFilterWidget``, ``ComboFilterPanel``,
 from __future__ import annotations
 
 import time
+from collections import ChainMap
 from collections.abc import Mapping
 
 from PyQt6.QtCore import Qt, QTimer
@@ -392,36 +393,28 @@ class FilteringMixin:
         if selected_sources or selected_statuses:
             from costflow.schema import display_flow_type_of, status_text_of
 
+        matches_combo = self._v2_compile_cloud_combo(conditions, logic) if conditions else None
+        needs_contract_values = bool(selected_sources or selected_statuses or project_matcher is not None)
         for row in base_rows:
             if bool(getattr(row, "is_group", False)):
                 continue
-            raw = dict(getattr(row, "raw_cells", {}) or {})
-            cells = dict(getattr(row, "cells", {}) or {})
-            filter_values = presentation_filter_values(
-                view_key,
-                {**cells, **raw},
-            )
-            flow_type = str(filter_values["flow_source"] or "")
-            flow_status = str(filter_values["flow_status"] or "")
-            if selected_sources or selected_statuses:
-                display_type = display_flow_type_of(flow_type)
-                status_text = status_text_of(flow_type, flow_status)
-                if selected_sources and display_type not in selected_sources:
+            if needs_contract_values:
+                raw = getattr(row, "raw_cells", {}) or {}
+                cells = getattr(row, "cells", {}) or {}
+                # Preserve the original raw-over-display precedence, including
+                # a present null, without formatting every unrelated column.
+                filter_values = presentation_filter_values(view_key, ChainMap(raw, cells))
+                if selected_sources or selected_statuses:
+                    flow_type = str(filter_values["flow_source"] or "")
+                    flow_status = str(filter_values["flow_status"] or "")
+                    if selected_sources and display_flow_type_of(flow_type) not in selected_sources:
+                        continue
+                    if selected_statuses and status_text_of(flow_type, flow_status) not in selected_statuses:
+                        continue
+                if project_matcher is not None and not project_matcher(" | ".join(filter_values["project_names"])):
                     continue
-                if selected_statuses and status_text not in selected_statuses:
-                    continue
-            if project_matcher is not None:
-                names = list(filter_values["project_names"])
-                if not project_matcher(" | ".join(names)):
-                    continue
-            if conditions and not self._v2_cloud_row_matches_combo(
-                row,
-                conditions,
-                logic,
-            ):
-                continue
-            matching_row_ids.add(str(getattr(row, "row_id", "") or ""))
-
+            if matches_combo is None or matches_combo(row):
+                matching_row_ids.add(str(getattr(row, "row_id", "") or ""))
         return matching_row_ids
 
     def _v2_flow_server_query_filters(self):
@@ -825,51 +818,39 @@ class FilteringMixin:
             )
 
     @staticmethod
-    def _v2_cloud_row_matches_combo(row, conditions, logic="all") -> bool:
-        """Evaluate ComboFilterPanel terms against one verified GridRow."""
-
+    def _v2_compile_cloud_combo(conditions, logic):
+        """Bind synonyms and column choices once for this local filter action."""
         from costflow.services.filter_synonyms import expand_query
 
-        raw = dict(getattr(row, "raw_cells", {}) or {})
-        cells = dict(getattr(row, "cells", {}) or {})
+        plans = [(tuple(getattr(condition, "keys", ()) or ()),
+                  tuple(tuple(expand_query(term)) for term in (getattr(condition, "terms", ()) or ())),
+                  bool(getattr(condition, "all_fields", False)), bool(getattr(condition, "exclude", False)),
+                  getattr(condition, "date_from", None), getattr(condition, "date_to", None))
+                 for condition in conditions]
 
-        def _matches(condition) -> bool:
-            keys = list(getattr(condition, "keys", ()) or ())
-            values = [
-                str(raw.get(key) if raw.get(key) is not None else cells.get(key) or "")
-                for key in keys
-            ]
-            if not keys:
-                values = [str(value or "") for value in (*raw.values(), *cells.values())]
-            terms = list(getattr(condition, "terms", ()) or ())
-            if terms:
-                def _hit(term: str) -> bool:
-                    expanded = expand_query(term)
-                    return any(
-                        token in value.casefold()
-                        for value in values
-                        for token in expanded
-                    )
-
-                matched = (
-                    all(_hit(term) for term in terms)
-                    if bool(getattr(condition, "all_fields", False))
-                    else any(_hit(term) for term in terms)
-                )
-                if bool(getattr(condition, "exclude", False)):
-                    matched = not matched
-                if not matched:
+        def matches(raw, cells, plan):
+            keys, expansions, all_fields, exclude, date_from, date_to = plan
+            if expansions:
+                if keys:
+                    values = []
+                    for key in keys:
+                        value = raw.get(key)
+                        if value is None:
+                            value = cells.get(key) or ""
+                        values.append(str(value).casefold())
+                else:
+                    values = [str(value or "").casefold() for mapping in (raw, cells) for value in mapping.values()]
+                hits = (any(token in value for value in values for token in expansion) for expansion in expansions)
+                if (all(hits) if all_fields else any(hits)) == exclude:
                     return False
-            # Date comparisons remain a local presentation operation. Unknown
-            # or malformed dates do not match an explicit date range.
-            date_from = getattr(condition, "date_from", None)
-            date_to = getattr(condition, "date_to", None)
             if date_from or date_to:
                 from datetime import date, datetime
 
                 candidate = None
                 for key in (*keys, "payment_date", "submitted_at", "completed_at"):
-                    value = raw.get(key) if raw.get(key) is not None else cells.get(key)
+                    value = raw.get(key)
+                    if value is None:
+                        value = cells.get(key)
                     if isinstance(value, datetime):
                         candidate = value.date()
                         break
@@ -891,8 +872,17 @@ class FilteringMixin:
                     return False
             return True
 
-        results = [_matches(condition) for condition in conditions]
-        return any(results) if logic == "any" else all(results)
+        def accepts(row):
+            raw = getattr(row, "raw_cells", {}) or {}
+            cells = getattr(row, "cells", {}) or {}
+            results = (matches(raw, cells, plan) for plan in plans)
+            return any(results) if logic == "any" else all(results)
+
+        return accepts
+
+    @staticmethod
+    def _v2_cloud_row_matches_combo(row, conditions, logic="all") -> bool:
+        return FilteringMixin._v2_compile_cloud_combo(conditions, logic)(row)
 
     def _v2_project_filter_signature(self, state):
         if state is None or state.is_empty():

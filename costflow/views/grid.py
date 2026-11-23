@@ -2462,9 +2462,9 @@ class _GridSelectionView(QTableView):
         # changes Qt's table accessibility event uses only the first selected
         # and first deselected index. Supply those cells directly and repaint
         # the viewport from the unchanged, complete selection model.
-        if type(self.model()) is GridModel and any(
-            area.width() * area.height() > 256 for change in (selected, deselected) for area in change
-        ):
+        if type(self.model()) is GridModel and sum(
+            area.width() * area.height() for change in (selected, deselected) for area in change
+        ) > 256:
             def first_cell(change):
                 if not change:
                     return QItemSelection()

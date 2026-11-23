@@ -404,7 +404,8 @@ class ComboFilterPanel(QWidget):
     def remove_row(self, row: _ConditionRow) -> None:
         if row in self._rows:
             self._rows.remove(row)
-            row.setParent(None)
+            self._content_layout.removeWidget(row)
+            row.hide()
             row.deleteLater()
 
     def clear(self) -> None:
@@ -456,9 +457,7 @@ class ComboFilterPanel(QWidget):
             return
         # Clear all rows first.
         for r in list(self._rows):
-            self._rows.remove(r)
-            r.setParent(None)
-            r.deleteLater()
+            self.remove_row(r)
         # Build a new row per default condition.
         for cond in defaults:
             row = _ConditionRow(self._fields, self._date_key, set(), self)
