@@ -504,3 +504,20 @@ def test_combo_single_field_keeps_unrelated_display_cells_unread(monkeypatch):
     state = (None, set(), set(), [condition], "all")
     assert FilteringMixin()._v2_cloud_panel_matching_row_ids(rows, "flow", state) == {"0", "2"}
     assert expanded == ["tail"]
+
+
+def test_confirmed_combo_click_finishes_one_local_filter_action(loaded_window, qtbot, monkeypatch):
+    calls = []
+    monkeypatch.setattr(loaded_window, "_v2_apply_filters_impl", lambda: calls.append("apply"))
+    # The ordinary initiated action is debounced. Confirming the panel during
+    # that interval must publish once, even after the timer would have fired.
+    timer = getattr(loaded_window, "_v2_apply_filters_timer", None)
+    if timer is not None:
+        timer.stop()
+        timer.timeout.disconnect()
+        timer.timeout.connect(loaded_window._v2_apply_filters_impl)
+    loaded_window._v2_apply_filters()
+    loaded_window._v2_combo_panel.btn_apply.click()
+    assert calls == ["apply"]
+    qtbot.wait(250)
+    assert calls == ["apply"]

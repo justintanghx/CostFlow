@@ -1072,6 +1072,11 @@ class GridModel(QAbstractTableModel):
         """{开关行: (start, end)} 当前可折叠分组(供 Grid 控件做行隐藏)。"""
         return dict(self._groups)
 
+    def has_row_sequence(self, rows) -> bool:
+        return len(self._rows) == len(rows) and all(
+            current is row for current, row in zip(self._rows, rows, strict=True)
+        )
+
     def rows(self) -> List[GridRow]:
         return list(self._rows)
 

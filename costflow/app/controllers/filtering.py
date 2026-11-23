@@ -80,6 +80,13 @@ class FilteringMixin:
             self._v2_apply_filters_timer = timer
         timer.start()
 
+    def _v2_finish_confirmed_combo_filter(self):
+        """An explicit Apply/Clear click finishes any pending debounced action once."""
+        timer = getattr(self, "_v2_apply_filters_timer", None)
+        if timer is not None and timer.isActive():
+            timer.stop()
+            self._v2_apply_filters_impl()
+
     def _v2_apply_filters_impl(self):
         """Apply v2 filter chain on top of the legacy ``filtered_records``
         and rebuild the grid (Batch A4 + B3).
@@ -828,6 +835,19 @@ class FilteringMixin:
                   getattr(condition, "date_from", None), getattr(condition, "date_to", None))
                  for condition in conditions]
 
+        if len(plans) == 1:
+            keys, expansions, _, exclude, date_from, date_to = plans[0]
+            if len(keys) == len(expansions) == 1 and len(expansions[0]) == 1 and not (date_from or date_to):
+                field, token = keys[0], expansions[0][0]
+
+                def single_field(row):
+                    value = row.raw_cells.get(field)
+                    if value is None:
+                        value = row.cells.get(field) or ""
+                    return (token in str(value).casefold()) != exclude
+
+                return single_field
+
         def matches(raw, cells, plan):
             keys, expansions, all_fields, exclude, date_from, date_to = plan
             if expansions:
@@ -1501,36 +1521,55 @@ class FilteringMixin:
         # Bug①：列筛选要递进 (Excel/WPS)。候选值/颜色取自"已通过其它列筛选"的行，
         # 否则用户会勾到当前视图里不存在的值，两个筛选一 AND 就全空了。
         candidate_rows = self._v2_owner_base_rows(owner, target_grid)
-        if owner is self and self._v2_cloud_authority_active():
-            view_key = self._v2_view_mode.value
-            state = self._v2_cloud_panel_filter_state(view_key)
-            if state[0] is not None or any(state[1:4]):
-                matching = self._v2_cloud_panel_matching_row_ids(candidate_rows, view_key, state)
-                candidate_rows = [row for row in candidate_rows if str(row.row_id) in matching]
         existing_filters = self._v2_owner_header_filters(owner)
-        try:
-            from costflow.services.grid_filter_sort import cascading_rows
+        choice_cache = None
+        if owner is self and target_grid is self._v2_dyn_grid and getattr(self._v2_view_mode, "value", "") == "flow":
+            projection = self.__dict__.get("_v2_flow_display_projection")
+            snapshot = self.__dict__.get("_v2_cloud_snapshot")
+            if (projection is not None and projection["snapshot"] is snapshot and not projection.get("dirty_row_ids")
+                    and self._v2_flow_projection_reuse_key(snapshot) == projection["key"]
+                    and len(candidate_rows) == len(projection["base_rows"])
+                    and all(x is y for x, y in zip(candidate_rows, projection["base_rows"], strict=True))):
+                choice_cache = projection.setdefault("header_choices", {})
+        choice_key = (projection["key"][-1], col_key) if choice_cache is not None else None
+        saved = choice_cache.get(choice_key) if choice_cache is not None else None
+        if saved is not None:
+            values, colors = saved
+        else:
+            if owner is self and self._v2_cloud_authority_active():
+                view_key = self._v2_view_mode.value
+                state = self._v2_cloud_panel_filter_state(view_key)
+                if state[0] is not None or any(state[1:4]):
+                    matching = self._v2_cloud_panel_matching_row_ids(candidate_rows, view_key, state)
+                    candidate_rows = [row for row in candidate_rows if str(row.row_id) in matching]
+            try:
+                from costflow.services.grid_filter_sort import cascading_rows
 
-            column_keys = {c.key for c in target_grid.grid_model().columns()}
-            candidate_rows = cascading_rows(
-                candidate_rows, existing_filters, col_key, column_keys=column_keys
-            )
-        except Exception as e:
-            print(f"_v2_show_grid_header_menu cascade warning: {e}")
-        for row in candidate_rows:
-            cell_values = getattr(row, "cells", row if isinstance(row, Mapping) else {})
-            v = cell_values.get(col_key, "") if isinstance(cell_values, Mapping) else ""
-            if v is not None:
-                sv = str(v)
-                if sv not in seen:
-                    seen.add(sv)
-                    values.append(sv)
-            # 收集该列出现过的背景色，供"颜色筛选"标签页 (Excel 式)。
-            bg = getattr(row, "cell_backgrounds", None)
-            cv = str((bg or {}).get(col_key, "") or "") if isinstance(bg, dict) else ""
-            if cv not in seen_color:
-                seen_color.add(cv)
-                colors.append(cv)
+                column_keys = {c.key for c in target_grid.grid_model().columns()}
+                candidate_rows = cascading_rows(
+                    candidate_rows, existing_filters, col_key, column_keys=column_keys
+                )
+            except Exception as e:
+                choice_cache = None
+                print(f"_v2_show_grid_header_menu cascade warning: {e}")
+            for row in candidate_rows:
+                cell_values = getattr(row, "cells", row if isinstance(row, Mapping) else {})
+                v = cell_values.get(col_key, "") if isinstance(cell_values, Mapping) else ""
+                if v is not None:
+                    sv = str(v)
+                    if sv not in seen:
+                        seen.add(sv)
+                        values.append(sv)
+                # 收集该列出现过的背景色，供"颜色筛选"标签页 (Excel 式)。
+                bg = getattr(row, "cell_backgrounds", None)
+                cv = str((bg or {}).get(col_key, "") or "") if isinstance(bg, dict) else ""
+                if cv not in seen_color:
+                    seen_color.add(cv)
+                    colors.append(cv)
+            if choice_cache is not None:
+                if len(choice_cache) >= 6:
+                    del choice_cache[next(iter(choice_cache))]
+                choice_cache[choice_key] = (tuple(values), tuple(colors))
         header_sorts = self._v2_owner_header_sorts(owner)
         current_sort = header_sorts.get(col_key, SORT_NONE)
         dlg = ExcelHeaderMenu(

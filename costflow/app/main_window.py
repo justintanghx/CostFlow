@@ -1839,6 +1839,8 @@ class MainWindow(
                 parent=self,
             )
             self._v2_combo_panel.filterChanged.connect(self._v2_apply_filters)
+            self._v2_combo_panel.btn_apply.clicked.connect(self._v2_finish_confirmed_combo_filter)
+            self._v2_combo_panel.btn_clear.clicked.connect(self._v2_finish_confirmed_combo_filter)
             self._v2_combo_filter_tab_label = QLabel(
                 _ui_t("ribbon.tab.combined_filter")
             )
@@ -2856,7 +2858,10 @@ class MainWindow(
                     else:
                         # Decimal rejects an alphabetic prefix (including its
                         # non-finite specials, which our parser also rejects).
-                        number = None if value[:1].isalpha() else parse_amount_decimal(value)
+                        if value.isascii() and value.isdigit():
+                            number = float(value)
+                        else:
+                            number = None if value[:1].isalpha() else parse_amount_decimal(value)
                         if len(parsed_text) < 1024:
                             parsed_text[value] = number
                 else:
@@ -2884,22 +2889,47 @@ class MainWindow(
             if model is None:
                 return
             cols = model.columns() if hasattr(model, "columns") else None
-            values = self._grid_selection_numbers(grid, model, sm.selection())
+            selection = sm.selection()
+            saved_stats = None
+            scope_key = None
+            projection = self.__dict__.get("_v2_flow_display_projection")
+            entry = None
+            restoring = self.__dict__.get("_v2_flow_restoring_selection")
+            if restoring is not None:
+                candidate, snapshot, key = restoring
+                if self._v2_flow_projection_reuse_key(snapshot) == key:
+                    entry = candidate
+            elif (projection is not None and not projection.get("dirty_row_ids")
+                    and self._v2_flow_projection_reuse_key(projection["snapshot"]) == projection["key"]):
+                entry = projection.get("complete_projection")
+                if entry is None or entry["rows"] is not projection["rows"]:
+                    entry = projection["filtered_projections"].get(projection["key"][-1])
+            if (entry is not None and grid is self.__dict__.get("_v2_dyn_grid") and selection
+                    and model.rowCount() >= 1000 and not grid.verticalHeader().sectionsHidden()
+                    and not grid.span_origin_map() and model.has_row_sequence(entry["rows"])):
+                column = selection[0].left()
+                if (not grid.isColumnHidden(column)
+                        and all(area.left() == column == area.right() for area in selection)):
+                    saved_stats = entry.setdefault("selection_stats", {})
+                    scope_key = (cols[column].key, tuple((area.top(), area.bottom()) for area in selection))
+                    if scope_key in saved_stats:
+                        self.lbl_selection_stats.setText(saved_stats[scope_key])
+                        return
+            values = self._grid_selection_numbers(grid, model, selection)
             if values is None:
                 values = self._selection_amount_values(model, sm.selectedIndexes(), cols, grid)
             count = len(values)
-            if count == 0:
-                self.lbl_selection_stats.setText(
-                    _ui_t("grid.selection.amount_stats_empty")
-                )
-                return
-            total = sum(values)
-            avg = total / count
-            mn = min(values)
-            mx = max(values)
-            self.lbl_selection_stats.setText(
-                _ui_t("grid.selection.amount_stats").format(count=count, total=total, average=avg, minimum=mn, maximum=mx)
-            )
+            if count:
+                total = sum(values)
+                label = _ui_t("grid.selection.amount_stats").format(
+                    count=count, total=total, average=total / count, minimum=min(values), maximum=max(values))
+            else:
+                label = _ui_t("grid.selection.amount_stats_empty")
+            self.lbl_selection_stats.setText(label)
+            if saved_stats is not None:
+                if len(saved_stats) >= 6 and scope_key not in saved_stats:
+                    del saved_stats[next(iter(saved_stats))]
+                saved_stats[scope_key] = label
         except Exception as e:
             # Never let stats updates crash the grid signal flow.
             print(f"_v2_update_selection_stats warning: {e}")

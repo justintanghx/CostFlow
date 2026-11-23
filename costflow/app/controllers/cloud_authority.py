@@ -4953,7 +4953,7 @@ class CloudAuthorityMixin:
                 False if base_only else bool(self._v2_flow_group_by_cost_code),
                 False if base_only else bool(self._v2_hide_split_rows), filters)
 
-    def _v2_retain_flow_display_projection(self, snapshot, *, previous=None, restored_display=False):
+    def _v2_retain_flow_display_projection(self, snapshot, *, previous=None, restored_display=False, restored_entry=None):
         key = self._v2_flow_projection_reuse_key(snapshot)
         if previous is None:
             previous = self.__dict__.get("_v2_flow_display_projection")
@@ -4997,9 +4997,12 @@ class CloudAuthorityMixin:
         reuse_previous = (previous is not None and previous["snapshot"] is snapshot
                           and previous["key"][:-1] == key[:-1] and not previous.get("dirty_row_ids"))
         projection["selection_transitions"] = previous.get("selection_transitions", []) if reuse_previous else []
+        projection["header_choices"] = previous.get("header_choices", {}) if reuse_previous else {}
         recent = dict(previous.get("filtered_projections", {})) if reuse_previous else {}
         retained_fields = ("source_rows", "rows", "display_flat_layout", "metadata", "derived_ids", "display", "footer")
         entry = {name: projection[name] for name in retained_fields}
+        if reuse_previous and restored_entry is not None and model.has_row_sequence(restored_entry["rows"]):
+            entry["selection_stats"] = restored_entry.get("selection_stats", {})
         if (len(source_rows) == len(base_rows)
                 and all(row.row_id == base.row_id for row, base in zip(source_rows, base_rows, strict=True))):
             projection["complete_projection"] = entry
@@ -8144,7 +8147,7 @@ class CloudAuthorityMixin:
             # authority, permissions/display context and grouping settings.
             if key is not None and retained is not None and retained["key"][:-1] == key[:-1]:
                 retained_projection = retained
-        rows = list(base_rows)
+        rows = base_rows
         if row_ids is not None:
             keep_row_ids = {str(value) for value in row_ids if str(value)}
         elif record_ids is not None:
@@ -8179,7 +8182,16 @@ class CloudAuthorityMixin:
             # Grouping creates private children below. Selection must remain
             # read-only here so those children need only one isolation copy.
             grouping = bool(self._v2_flow_group_by_cost_code)
-            rows = self._v2_apply_header_filters_to_rows(
+            cached_header = None
+            full_input = record_ids is None and row_ids is None
+            if (full_input and retained_projection is not None
+                    and retained_projection["snapshot"] is snapshot and not retained_projection.get("dirty_row_ids")
+                    and retained_projection["base_rows"] is self._v2_base_grid_rows):
+                recent = retained_projection.get("filtered_projections", {})
+                entry = recent.get(key[-1])
+                if entry is not None and entry.get("full_input_key") == key:
+                    cached_header = entry["source_rows"]
+            rows = cached_header if cached_header is not None else self._v2_apply_header_filters_to_rows(
                 rows, isolate_result=not grouping, apply_flash=not grouping,
             )
             footer_scope = None
@@ -8307,7 +8319,16 @@ class CloudAuthorityMixin:
                 collapsed_groups=self._v2_collapsed_groups_for_mode(mode),
             )
         grid.grid_model()._costflow_filter_scope = footer_scope
-        _restore_cloud_grid_repaint_state(grid, captured)
+        if matching_projection is None or retained_projection is None or retained_projection.get("dirty_row_ids"):
+            _restore_cloud_grid_repaint_state(grid, captured)
+        else:
+            # A reset invalidates the old selection signal's context. The target
+            # rows have already been published and validated for this generation.
+            self._v2_flow_restoring_selection = (matching_projection, snapshot, key)
+            try:
+                _restore_cloud_grid_repaint_state(grid, captured)
+            finally:
+                self.__dict__.pop("_v2_flow_restoring_selection", None)
         self._v2_clear_local_presentation_error(snapshot, mode, rows)
         self._v2_cloud_financial_display = display
         self._v2_publish_cloud_financial_surfaces(display)
@@ -8325,7 +8346,13 @@ class CloudAuthorityMixin:
             # already validated generation captured before that local repaint.
             self._v2_retain_flow_display_projection(
                 snapshot, previous=retained_projection, restored_display=transitions is not None,
+                restored_entry=matching_projection,
             )
+            projection = self._v2_flow_display_projection
+            if projection is not None and full_input:
+                entry = projection["filtered_projections"].get(projection["key"][-1])
+                if entry is not None and entry["rows"] is projection["rows"]:
+                    entry["full_input_key"] = projection["key"]
         return True
 
     def _v2_cloud_grid_rows_with_metadata(
