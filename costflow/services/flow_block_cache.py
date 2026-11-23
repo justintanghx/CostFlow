@@ -11,9 +11,12 @@ def initialize(conn):
     conn.execute("CREATE TABLE IF NOT EXISTS verified_flow_blocks (scope_key TEXT NOT NULL, "
                  "bucket_id INTEGER NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(scope_key,bucket_id))")
     conn.execute("CREATE TABLE IF NOT EXISTS verified_flow_order (scope_key TEXT PRIMARY KEY, payload BLOB NOT NULL)")
+    conn.execute("CREATE TABLE IF NOT EXISTS verified_flow_content_checks "
+                 "(scope_key TEXT PRIMARY KEY, protected_digest BLOB NOT NULL)")
 
 
 def clear(conn, scope_key):
+    conn.execute("DELETE FROM verified_flow_content_checks WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM verified_flow_blocks WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM verified_flow_order WHERE scope_key=?", (scope_key,))
 

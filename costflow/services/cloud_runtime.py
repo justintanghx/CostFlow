@@ -30,7 +30,7 @@ from costflow.paths import state_dir
 from costflow.services.scalar_edit_delta import FinancialCandidate
 from costflow.services.scalar_flow_delta import FlowDisplayDelta
 
-from .business_api_read_cache import DpapiPayloadProtector, PayloadProtector
+from .business_api_read_cache import DpapiPayloadProtector, PayloadProtector, ReadCacheProtectionError
 from .off_process_cost import normalised_in_dynamic
 from .runtime_presentation import (
     DISPLAY_DERIVATION_VERSION,
@@ -539,6 +539,7 @@ class VerifiedSnapshotStore:
                     "verified_project_layout",
                     "verified_flow_blocks",
                     "verified_flow_order",
+                    "verified_flow_content_checks",
                     "verified_snapshot_deltas",
                     "verified_snapshot_row_owners",
                     "verified_snapshot_pages",
@@ -639,7 +640,7 @@ class VerifiedSnapshotStore:
             try:
                 payload = self._decode_stored_payload(conn, bytes(row["payload"]), scope_key)
                 envelope = SnapshotEnvelope(manifest=manifest, payload=payload)
-                _verify_snapshot(envelope, expected=manifest)
+                self._verify_restored_flow(conn, envelope)
             except Exception:
                 conn.execute(
                     "DELETE FROM verified_snapshots WHERE cache_key=?",
@@ -651,6 +652,51 @@ class VerifiedSnapshotStore:
         if consume_fresh is not None:
             consume_fresh(envelope)
         return envelope
+
+    def _verify_restored_flow(self, conn, envelope):
+        """Bind the legacy canonical verification to facts recomputed on this read."""
+        from .flow_row_store import FlowRowStore
+
+        manifest = envelope.manifest
+        payload = envelope.payload
+        rows = payload.get("rows") if isinstance(payload, dict) else None
+        if (type(self) is not VerifiedSnapshotStore or type(rows) is not FlowRowStore
+                or manifest.scope.view_key != "flow" or manifest.content_hash_schema != "snapshot_canonical.v1"
+                or rows.bucket_index.row_hash_schema
+                or any(name in vars(self) for name in ("_decode_stored_payload", "_decode_payload", "_connect"))):
+            _verify_snapshot(envelope, expected=manifest)
+            return
+
+        # The normal block reader just hashed every actual business row, checked
+        # the bucket manifest, and reconstructed the order from actual identities.
+        # Include every other payload field (even preferences), and the complete
+        # manifest including account, project grants, footer, revision and cursor.
+        scope_key = _scope_key(manifest.scope)
+        digest = b"CostFlow verified FLOW canonical v1:" + canonical_content_hash({
+            "domain": "costflow.local.verified-flow-canonical.v1",
+            "manifest": asdict(manifest),
+            "metadata": {k: v for k, v in payload.items() if k != "rows"},
+            "actual_bucket_root": rows.bucket_index.root,
+            "actual_order_hash": rows.order_hash,
+        }).encode("ascii")
+        try:
+            record = conn.execute(
+                "SELECT protected_digest FROM verified_flow_content_checks WHERE scope_key=?",
+                (scope_key,),
+            ).fetchone()
+            previous = self._protector.unprotect(record[0]) if record and isinstance(record[0], bytes) else None
+        except (sqlite3.DatabaseError, OSError, ValueError, ReadCacheProtectionError):
+            previous = None
+        if previous == digest:
+            return
+        _verify_snapshot(envelope, expected=manifest)
+        # A failed optional cache fill must never evict the verified snapshot.
+        try:
+            protected = self._protector.protect(digest)
+            conn.execute("INSERT OR REPLACE INTO verified_flow_content_checks(scope_key,protected_digest) "
+                         "VALUES (?,?)", (scope_key, protected))
+        except (sqlite3.DatabaseError, OSError, ValueError, ReadCacheProtectionError):
+            return
 
     def activate(self, envelope: SnapshotEnvelope) -> SnapshotEnvelope:
         _verify_snapshot(envelope, expected=envelope.manifest)

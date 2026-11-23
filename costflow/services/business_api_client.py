@@ -17,12 +17,13 @@ from threading import Lock
 from typing import Any
 
 from costflow.constants import COMPUTE_JOB_RUN_TIMEOUT_SECONDS
+from costflow.deployment import BUSINESS_API_URL
 
 from .cloud import CloudClient, is_temporary_session_failure
 from .request_deadline import RequestDeadlineExceeded, run_with_deadline
 
 SETTING_BUSINESS_API_URL = "cloud.business_api_url"
-DEFAULT_BUSINESS_API_URL = "https://api.costflowx.com/business-api"
+DEFAULT_BUSINESS_API_URL = BUSINESS_API_URL
 WRITE_CONTRACT_PATHS = {
     "/mutations",
     "/financial-ledgers/commit",

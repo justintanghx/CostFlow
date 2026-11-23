@@ -235,6 +235,46 @@ def test_memory_and_root_previews_still_enter_public_validation(tmp_path, monkey
     assert result.rows is calls[0].payload["rows"]
 
 
+@pytest.mark.parametrize("change", ["none", "damaged_check", "missing_table", "manifest", "metadata", "blocks", "order"])
+def test_restored_flow_rechecks_actual_content_after_restart(tmp_path, monkeypatch, change):
+    runtime, store, original = _cached_runtime(tmp_path)
+    scope = original.manifest.scope
+    assert store.load_current(scope) is not None
+    # The second reader has no Python objects or verification state from the first.
+    reopened = VerifiedSnapshotStore(store.path, protector=_Protector())
+    with reopened._connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM verified_flow_content_checks").fetchone()[0] == 1
+        if change == "damaged_check":
+            db.execute("UPDATE verified_flow_content_checks SET protected_digest=?", (b"damaged",))
+        elif change == "missing_table":
+            db.execute("DROP TABLE verified_flow_content_checks")
+        elif change == "manifest":
+            db.execute("UPDATE verified_snapshots SET content_hash=?", ("1"*64,))
+        elif change == "metadata":
+            head = reopened._decode_payload(db.execute("SELECT payload FROM verified_snapshots").fetchone()[0])
+            head["metadata"]["projection_revision"] = "different"
+            db.execute("UPDATE verified_snapshots SET payload=?", (
+                reopened._protector.protect(cloud_runtime._compressed_snapshot_payload(head)),))
+        elif change == "blocks":
+            db.execute("UPDATE verified_flow_blocks SET payload=?", (b"damaged",))
+        elif change == "order":
+            db.execute("UPDATE verified_flow_order SET payload=?", (b"damaged",))
+    calls = []
+    hash_content = cloud_runtime.canonical_snapshot_content_hash
+    def counted(payload):
+        calls.append(True)
+        return hash_content(payload)
+    monkeypatch.setattr(cloud_runtime, "canonical_snapshot_content_hash", counted)
+    loaded = reopened.load_current(scope)
+    if change in {"none", "damaged_check", "missing_table"}:
+        assert loaded is not None and list(loaded.payload["rows"]) == list(original.payload["rows"])
+        assert len(calls) == int(change != "none")
+    else:
+        assert loaded is None
+        if change == "manifest":
+            assert calls == [True]
+
+
 def test_confirmed_view_uses_private_verified_preview(tmp_path, monkeypatch):
     runtime, _, original = _cached_runtime(tmp_path)
     scope = original.manifest.scope

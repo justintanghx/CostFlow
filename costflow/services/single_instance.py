@@ -65,6 +65,10 @@ def _pid_path(app_id: str) -> str:
 def instance_app_id(app_id: str = "CostFlow") -> str:
     """Keep a portable Velopack extraction independent from installed CostFlow."""
 
+    from costflow.deployment import IS_VALIDATION
+
+    if IS_VALIDATION:
+        app_id += ".Validation"
     if not getattr(sys, "frozen", False):
         return app_id
     executable = Path(sys.executable).resolve()

@@ -18,6 +18,8 @@ import os
 import sys
 from pathlib import Path
 
+from .deployment import IS_VALIDATION
+
 # Directory of the ``costflow`` package itself (holds ``assets/``).
 _PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
 # Repo/app root in source checkouts == parent of the ``costflow`` package dir,
@@ -135,8 +137,8 @@ def appdata_base():
     Windows = ``%APPDATA%\\CostFlow``; 其它系统 = ``~/.costflow``(开发兜底)。"""
     appdata = os.environ.get("APPDATA")
     if appdata:
-        return os.path.join(appdata, "CostFlow")
-    return os.path.join(os.path.expanduser("~"), ".costflow")
+        return os.path.join(appdata, "CostFlow-Validation" if IS_VALIDATION else "CostFlow")
+    return os.path.join(os.path.expanduser("~"), ".costflow-validation" if IS_VALIDATION else ".costflow")
 
 
 def retired_translation_roots():
@@ -178,7 +180,7 @@ def data_dir(root=None):
     if getattr(sys, "frozen", False):
         base = appdata_base()
     else:
-        base = os.path.join(project_root(root), DATA_DIRNAME)
+        base = os.path.join(project_root(root), "data-validation" if IS_VALIDATION else DATA_DIRNAME)
     os.makedirs(base, exist_ok=True)
     return base
 

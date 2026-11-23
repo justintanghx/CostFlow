@@ -2468,6 +2468,7 @@ class Grid(QTableView):
 
     def __init__(self, dropdown_provider: Optional[DropdownProvider] = None, parent=None):
         super().__init__(parent)
+        self._may_have_spans = False
         self._model = GridModel(self)
         self._model.dataChanged.connect(self._on_download_check_changed)
         self.setModel(self._model)
@@ -3069,11 +3070,22 @@ class Grid(QTableView):
             self.apply_column_level(self._cc_col_level)
             self._persist_cc_levels()
 
+    def setSpan(self, row, column, rowSpanCount, columnSpanCount):
+        super().setSpan(row, column, rowSpanCount, columnSpanCount)
+        if rowSpanCount > 1 or columnSpanCount > 1:
+            self._may_have_spans = True
+
+    def clearSpans(self):
+        super().clearSpans()
+        self._may_have_spans = False
+
     def span_origin_map(self) -> dict:
         """{(r,c): (r0,c0)} —— 把被合并覆盖的格映到其合并块左上角(值所在处)。
 
         条10: 无合并概念的导出(CSV)逐格读 model 时, 被覆盖格底层为空 → 导出空白; 用本图把覆盖格
         取成左上角(界面靠合并显示的那个值), 实现所见即所得。Excel 导出走真合并(export_snapshot)不需此。"""
+        if not self._may_have_spans:
+            return {}
         origin: dict = {}
         covered: set = set()
         nrows = self._model.rowCount()

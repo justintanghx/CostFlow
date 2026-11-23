@@ -123,10 +123,6 @@ class ExcelHeaderMenu(QDialog):
             self._restore_spec(current_spec)
 
     def _restore_spec(self, spec: HeaderFilterSpec) -> None:
-        for i in range(self.list_widget.count()):
-            item = self.list_widget.item(i)
-            selected = spec.selected_values is None or item.data(Qt.ItemDataRole.UserRole) in spec.selected_values
-            item.setCheckState(Qt.CheckState.Checked if selected else Qt.CheckState.Unchecked)
         for box, mode in ((self.text_mode, spec.text_mode), (self.text_mode2, spec.text_mode2)):
             index = box.findData(mode)
             if index >= 0:
@@ -218,14 +214,17 @@ class ExcelHeaderMenu(QDialog):
         # show_only_btn=True: 鼠标悬停时右侧出现「仅选此项」悬浮按钮（WPS 式，不需右键）。
         self.list_widget = CheckListWidget(check_tab, show_only_btn=True, only_callback=self._select_only_value)
         cv.addWidget(self.list_widget, 1)
+        initial = self._initial_spec
+        selected_values = initial.selected_values if initial is not None and not initial.cleared else None
         for v in sorted(set(candidate_values)):
-            it = QListWidgetItem(
-                _ui_t("filter.empty_value") if v == "" else v,
-                self.list_widget,
-            )
+            # Set every role before attaching the item. Otherwise each option
+            # emits repeated data changes into the model before the popup opens.
+            it = QListWidgetItem(_ui_t("filter.empty_value") if v == "" else v)
             it.setData(Qt.ItemDataRole.UserRole, v)
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            it.setCheckState(Qt.CheckState.Checked)
+            checked = selected_values is None or v in selected_values
+            it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+            self.list_widget.addItem(it)
         tabs.addTab(check_tab, _ui_t("column_filter.tab.checklist"))
 
         # Tab 2: text condition —— 条件1 +（与/或）+ 条件2(自定义筛选)。

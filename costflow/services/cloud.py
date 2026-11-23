@@ -34,6 +34,8 @@ import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Any
+
+from costflow.deployment import SERVICE_BASE
 from urllib.parse import quote
 
 from ..db import Database
@@ -189,7 +191,7 @@ def validate_password_policy(username: str, password: str) -> str | None:
 # Filed public production endpoint.  Desktop production traffic uses the
 # platform CA store and mandatory hostname verification; there is no IP or
 # self-signed-certificate fallback.
-DEFAULT_SUPABASE_URL = "https://api.costflowx.com"
+DEFAULT_SUPABASE_URL = SERVICE_BASE
 DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzgxNDI1MDQzLCJleHAiOjIwOTY3ODUwNDN9.EjeVZ8LENNhu1zkxpRx7W4WAyBnRlT9UyNKXhs56KPI"
 VERIFY_TLS = True
 
@@ -197,7 +199,7 @@ VERIFY_TLS = True
 # user-management (create / reset password / role / disable). Shares Kong's TLS port
 # via the /admin-api route. The master key never reaches the client; we only send the
 # caller's own login token.
-DEFAULT_ADMIN_API_URL = "https://api.costflowx.com/admin-api"
+DEFAULT_ADMIN_API_URL = SERVICE_BASE + "/admin-api"
 
 
 def _cloud_tls_ca_pem() -> str | None:

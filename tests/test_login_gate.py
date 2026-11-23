@@ -1531,6 +1531,42 @@ def test_ensure_default_config_upgrades_changed_endpoint(tmp_path, monkeypatch):
     db.close()
 
 
+def test_validation_profile_keeps_normal_login_and_device_data_separate(tmp_path):
+    import json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    probe = """
+import json, sys
+from costflow.db import open_db
+from costflow.paths import db_path
+from costflow.services.business_api_client import load_business_api_url
+from costflow.services.cloud import CloudClient, DEFAULT_ADMIN_API_URL, DEFAULT_SUPABASE_URL
+from costflow.services.cloud_ai import DEFAULT_GATEWAY_URL
+
+path = db_path(sys.argv[1])
+db = open_db(path, device_settings_only=True)
+assert CloudClient(db).ensure_default_config()
+print(json.dumps([path, load_business_api_url(db), DEFAULT_SUPABASE_URL, DEFAULT_ADMIN_API_URL, DEFAULT_GATEWAY_URL]))
+db.close()
+"""
+    paths = []
+    for profile, prefix in (("validation", "/costflow-validation"), ("production", "")):
+        output = subprocess.check_output(
+            [sys.executable, "-B", "-c", probe, str(tmp_path)],
+            cwd=Path(__file__).resolve().parents[1],
+            env={**os.environ, "COSTFLOW_DESKTOP_PROFILE": profile}, text=True,
+        )
+        path, business, services, admin, ai = json.loads(output.strip().splitlines()[-1])
+        base = "https://api.costflowx.com" + prefix
+        assert business == (base if prefix else base + "/business-api")
+        assert (services, admin, ai) == (base, base + "/admin-api", base + "/ai")
+        paths.append(Path(path))
+    assert paths[0].is_file() and paths[1].is_file() and paths[0] != paths[1]
+
+
 def test_ensure_default_config_enforces_business_api_cloud_authority(tmp_path, monkeypatch):
     from costflow.db import SettingsDAO, open_db
     from costflow.services import cloud as cloud_mod

@@ -160,6 +160,18 @@ class GridExportSnapshotTest(unittest.TestCase):
         snap2 = g.export_snapshot("x")
         self.assertTrue(snap2.collapsed_rows[1])
 
+    def test_unmerged_grid_skips_per_cell_span_lookup(self):
+        from unittest.mock import patch
+
+        grid = Grid()
+        self.addCleanup(grid.deleteLater)
+        grid.set_rows([GridRow(row_id=str(i), record_id=i, level=0, cells={}) for i in range(3)])
+        grid.setSpan(0, 0, 2, 1)
+        self.assertEqual(grid.span_origin_map()[(1, 0)], (0, 0))
+        grid.clearSpans()
+        with patch.object(grid, "rowSpan", side_effect=AssertionError("unexpected scan")):
+            self.assertEqual(grid.span_origin_map(), {})
+
     def test_span_origin_map_fills_covered_cells(self):
         # 条10: 合并块覆盖格底层为空 → CSV(无合并)导出会空白; span_origin_map 把覆盖格映到
         # 左上角(值所在), 取值即"所见即所得"。

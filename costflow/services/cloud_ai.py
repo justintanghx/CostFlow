@@ -28,6 +28,8 @@ import urllib.error
 import urllib.request
 from typing import Callable, Optional
 
+from costflow.deployment import SERVICE_BASE
+
 from .doc_intelligence.schema import ExtractedDocument, LineItem
 
 # SettingsDAO 配置键(本窗口自管, 不碰 cloud.py 的 supabase 配置键)。
@@ -298,7 +300,7 @@ def gateway_vision_to_document(resp: dict, *, source_path: str = "") -> Extracte
 
 # ---- 配置存取(SettingsDAO; 本窗口自管的网关地址键) ----
 # Filed public TLS endpoint.  Production uses system trust and hostname checks.
-DEFAULT_GATEWAY_URL = "https://api.costflowx.com/ai"
+DEFAULT_GATEWAY_URL = SERVICE_BASE + "/ai"
 
 
 def _default_version() -> str:
