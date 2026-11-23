@@ -5668,16 +5668,18 @@ def test_supplier_cloud_number_display_preserves_raw_uid_and_mutation_binding(
     from costflow.views import excel_header_menu
 
     choices = []
+    released = []
 
     def menu(_key, _label, values, **_kwargs):
         choices.extend(values)
-        return SimpleNamespace(position_at=lambda _point: None, exec=lambda: 0)
+        return SimpleNamespace(position_at=lambda _point: None, exec=lambda: 0,
+                               deleteLater=lambda: released.append(True))
 
     monkeypatch.setattr(excel_header_menu, "ExcelHeaderMenu", menu)
     monkeypatch.setattr(loaded_window, "_v2_owner_base_rows", lambda _owner, _grid: rows)
     monkeypatch.setattr(loaded_window, "_v2_require_complete_flow", lambda _callback: False)
     loaded_window._v2_show_grid_header_menu("vendor_id", QPoint(0, 0))
-    assert choices == [number]
+    assert choices == [number] and released == [True]
 
 
 @pytest.mark.parametrize("pending_kind", ["forward", "history"])
@@ -10350,15 +10352,20 @@ def test_complete_flow_grid_retains_compact_edit_bindings(loaded_window, monkeyp
             "vendor_master": {"state": "ready", "revision": "v1", "message_key": "",
                 "options": [{"label": "Supplier", "value": "supplier-id"}]}}})
     context = _CloudGridContext(ViewMode.FLOW, frozenset(), tuple(visible_columns(ViewMode.FLOW, set())), "en", False, {})
-    original = cloud_dropdown_candidates.iter_bound_contract_candidates
+    original = cloud_dropdown_candidates.contract_candidate_binder
     consumed = []
 
     def streamed(*args, **kwargs):
-        for row in original(*args, **kwargs):
-            consumed.append(row["row_key"])
-            yield row
-            # Candidate rows remain streamed, without formatting unseen cells.
+        bind = original(*args, **kwargs)
+
+        def observe(row):
+            # Exercise the same candidate catalog and immutable edit bindings
+            # used by the real presenter, before formatting any unseen cell.
             assert not formatted
+            consumed.append(row["row_key"])
+            return bind(row)
+
+        return observe
 
     from costflow.app.controllers import cloud_authority
 
@@ -10370,7 +10377,7 @@ def test_complete_flow_grid_retains_compact_edit_bindings(loaded_window, monkeyp
             formatted.append(str(len(formatted)))
         return display(value, **kwargs)
 
-    monkeypatch.setattr(cloud_dropdown_candidates, "iter_bound_contract_candidates", streamed)
+    monkeypatch.setattr(cloud_dropdown_candidates, "contract_candidate_binder", streamed)
     monkeypatch.setattr(cloud_authority, "_display_value", measured)
     expanded = []
     expand_binding = FlowEditBindings.__getitem__
