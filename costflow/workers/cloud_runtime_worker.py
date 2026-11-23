@@ -34,6 +34,7 @@ class CloudSnapshotWorker(QThread):
         prepare_snapshot=None,
         cached_snapshot=None,
         preview_snapshot=None,
+        skip_last_known_preview: bool = False,
         expected_project_root: str = "",
         parent=None,
     ) -> None:
@@ -52,6 +53,7 @@ class CloudSnapshotWorker(QThread):
         self._cached_snapshot = cached_snapshot
         self._cached_only = cached_snapshot is not None
         self._preview_snapshot = preview_snapshot
+        self._skip_last_known_preview = bool(skip_last_known_preview)
         self._expected_project_root = expected_project_root
         self._prepared_identity = None
         self._prepared_rows = None
@@ -129,7 +131,8 @@ class CloudSnapshotWorker(QThread):
     def _load(self) -> None:
         if self._cancelled.is_set():
             return
-        if not self._cursor and not self._query_first_page and not self._expected_project_root:
+        if (not self._skip_last_known_preview and not self._cursor
+                and not self._query_first_page and not self._expected_project_root):
             load_cached = getattr(self._runtime, "load_last_known_snapshot", None)
             if callable(load_cached) or self._preview_snapshot is not None:
                 try:

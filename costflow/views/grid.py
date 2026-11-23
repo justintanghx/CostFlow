@@ -665,6 +665,7 @@ class GridModel(QAbstractTableModel):
         self._pending_editable_cells: set[tuple[str, str]] = set()
         self._pending_leaf_edit_busy = False
         self._pending_retry_cells: set[tuple[str, str]] = set()
+        self._pending_blocked_cells: set[tuple[str, str]] = set()
         # 大改造III B1b: Excel 式行折叠(按科目层级)。_levels/_groups 由 _recompute_outline 据
         # 各行 cost_code_level 维护; OutlineHeader 经 getattr 读 _groups/_collapsed/_summary_row。
         # 无任何层级行时 _groups 为空 → 不折叠, 纵向表头退化为纯行号(对旧视图零影响)。

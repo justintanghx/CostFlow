@@ -314,7 +314,13 @@ class AuthorityAccessMixin:
         # A normal 15-second lease renewal changes only its expiry. Rebuilding
         # the unchanged grid here resets Qt selection and can close an active
         # dropdown before commitData, so the user's edit never reaches HTTP.
-        if not same_authority:
+        retain_reconnect_surface = getattr(self, "_v2_retain_reconnect_permission_surface", None)
+        retained_reconnect_surface = (
+            callable(retain_reconnect_surface) and retain_reconnect_surface(presentation_signature)
+        )
+        if retained_reconnect_surface:
+            self._v2_permission_presentation_signature = presentation_signature
+        if not (same_authority or retained_reconnect_surface):
             self.__dict__.pop("_v2_permission_presentation_signature", None)
             self._v2_repaint_permission_view_preserving_selection()
             # Repainting can discover a new scope and start another read. Do
@@ -420,6 +426,7 @@ class AuthorityAccessMixin:
         self._v2_set_permission_snapshot_unavailable(str(error))
 
     def _v2_set_permission_snapshot_unavailable(self, error: str) -> None:
+        self.__dict__.pop("_v2_permission_reconnect_surface", None)
         self.__dict__.pop("_v2_permission_presentation_signature", None)
         # Fence a late success after timeout/failure. A cancelled worker may
         # finish its HTTP read, but cannot restore permissions for this request.
@@ -488,6 +495,7 @@ class AuthorityAccessMixin:
             )
 
     def _v2_clear_permission_snapshot(self) -> None:
+        self.__dict__.pop("_v2_permission_reconnect_surface", None)
         self.__dict__.pop("_v2_permission_presentation_signature", None)
         worker = self.__dict__.get("_v2_permission_snapshot_worker")
         if worker is not None:

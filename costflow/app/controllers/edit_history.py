@@ -186,13 +186,23 @@ class PersonalEditHistory(QObject):
         runtime = self.window.__dict__["_v2_cloud_runtime"]
         if not callable(getattr(runtime, "get_edit_history", None)):
             return
-        try:
-            active = next((request for request in self.store.read_all(scope[:2]) if self._owns_active_forward_edit(request)), None)
-        except Exception:
-            self.identity = None
-            self._hint(t("undo_history.load_failed"))
-            self._notify()
-            return
+        active = None
+        window_state = self.window.__dict__
+        in_flight = (window_state.get("_v2_cloud_mutation_worker") is not None
+                     and (window_state.get("_v2_cloud_active_mutation") or {}).get("command") is not None)
+        if self.identity != scope or not self.pending or in_flight:
+            # Preserve initial/active preflight. A settled idle receipt wait
+            # has no owned submission to exempt; its journal is still read
+            # by the worker before any exact receipt can retire an entry.
+            try:
+                active = next(
+                    (request for request in self.store.read_all(scope[:2])
+                     if self._owns_active_forward_edit(request)), None)
+            except Exception:
+                self.identity = None
+                self._hint(t("undo_history.load_failed"))
+                self._notify()
+                return
 
         def load():
             from costflow.services.pending_edit import reconcile_pending_edits

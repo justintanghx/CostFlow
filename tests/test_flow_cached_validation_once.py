@@ -235,6 +235,28 @@ def test_memory_and_root_previews_still_enter_public_validation(tmp_path, monkey
     assert result.rows is calls[0].payload["rows"]
 
 
+def test_confirmed_view_uses_private_verified_preview(tmp_path, monkeypatch):
+    runtime, _, original = _cached_runtime(tmp_path)
+    scope = original.manifest.scope
+    runtime._adapter.manifests.append(original.manifest)
+    with runtime.snapshot_load_cycle():
+        preview = runtime.load_validated_view_snapshot(scope, last_known=True)
+        expected_revision = preview.payload["projection_revision"]
+        preview.payload["projection_revision"] = "local-change"
+        preview.preferences["test-only"] = True
+
+        def unexpected_hash(*args):
+            pytest.fail("the unchanged owned cache was hashed again")
+
+        for module in (cloud_runtime, cloud_view_authority):
+            monkeypatch.setattr(module, "canonical_snapshot_content_hash", unexpected_hash)
+        current = runtime.load_validated_view_snapshot(scope, revalidate=True)
+    assert current.rows is preview.rows
+    assert current.payload["projection_revision"] == expected_revision
+    assert "test-only" not in current.preferences
+    assert runtime._adapter.manifest_calls == 1 and runtime._adapter.snapshot_calls == 0
+
+
 def test_owned_ui_preview_preserves_one_decode_online_confirmation(tmp_path, monkeypatch):
     runtime, cache, envelope = _cached_runtime(tmp_path)
     runtime._adapter.manifests.append(envelope.manifest)

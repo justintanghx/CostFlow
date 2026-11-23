@@ -405,7 +405,10 @@ class CloudAuthorityState:
             and current.revision == str(getattr(manifest, "revision", "") or "")
             and current.content_hash == str(getattr(manifest, "content_hash", "") or "")
             and current.event_sequence == int(getattr(manifest, "event_sequence", 0) or 0)
-            and (prepared is None or current.payload.get("preferences") == prepared.payload.get("preferences"))
+            and (prepared is None or (
+                current.source_manifest == prepared.source_manifest
+                and current.payload.get("preferences") == prepared.payload.get("preferences")
+            ))
         ):
             with self._lock:
                 if (

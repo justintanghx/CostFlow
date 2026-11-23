@@ -2261,6 +2261,7 @@ class CloudAuthorityMixin:
 
     def _v2_on_cloud_session_boundary(self, ready) -> None:
         """Keep verified rows read-only while revalidating a renewed session."""
+        self.__dict__.pop("_v2_permission_reconnect_surface", None)
         self._v2_download_session_generation = self.__dict__.get("_v2_download_session_generation", 0) + 1
         fanout = getattr(self, "_v2_fanout_session_boundary", None)
         if callable(fanout):
@@ -2292,6 +2293,24 @@ class CloudAuthorityMixin:
             return
         scope = self._v2_cloud_scope_for_mode(mode)
         state = self.__dict__.get("_v2_cloud_authority_state")
+        displayed = self.__dict__.get("_v2_cloud_snapshot")
+        projection = self.__dict__.get("_v2_flow_display_projection")
+        signature = self.__dict__.get("_v2_permission_presentation_signature")
+        ready_session_id = (ready.get("session_id") if isinstance(ready, dict)
+                            else getattr(ready, "session_id", None))
+        epoch = int(self.__dict__.get("_v2_cloud_transport_epoch") or 0)
+        retain_permission_surface = (
+            ready_active is True and bool(ready_session_id)
+            and mode == ViewMode.FLOW and state is not None and displayed is not None
+            and state.current(scope) is displayed and projection is not None
+            and projection.get("snapshot") is displayed
+            and signature is not None and signature[0][0] == account_id
+            and signature[0][2] == epoch
+            and not any(self.__dict__.get(key) for key in (
+                "_v2_cloud_loading_scope", "_v2_cloud_showing_last_known",
+                "_v2_cloud_publication_error", "_v2_presence_unavailable_reason",
+            ))
+        )
         if state is not None:
             state.cancel()
         worker = self.__dict__.get("_v2_cloud_snapshot_worker")
@@ -2302,6 +2321,8 @@ class CloudAuthorityMixin:
         self._v2_cloud_snapshot_worker = None
         self._v2_cloud_loading_scope = None
         self._v2_cancel_cloud_change_listener()
+        if retain_permission_surface:
+            self._v2_permission_reconnect_surface = (epoch + 1, ready_session_id, signature, displayed, projection["key"])
         self._v2_on_cloud_transport_disconnected(scope)
         prefetch_permissions = getattr(
             self,
@@ -2311,6 +2332,38 @@ class CloudAuthorityMixin:
         if callable(prefetch_permissions):
             prefetch_permissions(force=True)
         self._v2_request_authoritative_view(mode)
+
+    def _v2_retain_reconnect_permission_surface(self, signature) -> bool:
+        """Skip a repaint only after the renewed session installed the same FLOW surface."""
+        retained = self.__dict__.pop("_v2_permission_reconnect_surface", None)
+        if retained is None or self.__dict__.get("_v2_view_mode") != ViewMode.FLOW:
+            return False
+        epoch, session_id, previous_signature, snapshot, projection_key = retained
+        request, revision, decisions = signature
+        previous_request, previous_revision, previous_decisions = previous_signature
+        if (request[2:] != (epoch, session_id) or request[:2] != previous_request[:2]
+                or revision != previous_revision or decisions != previous_decisions
+                or self.__dict__.get("_v2_permission_presentation_signature") != previous_signature):
+            return False
+        scope = self._v2_cloud_scope_for_mode(ViewMode.FLOW)
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        current_projection = self.__dict__.get("_v2_flow_display_projection")
+        read_proof = self.__dict__.get("_v2_manual_remark_verified_read")
+        generation = state.current_generation(scope) if state is not None else None
+        return bool(
+            generation is not None and state.current(scope) is snapshot
+            and self.__dict__.get("_v2_cloud_snapshot") is snapshot
+            and _cloud_scope_identity(scope) == _cloud_scope_identity(snapshot.scope)
+            and read_proof is not None and read_proof[1:] == (
+                generation, _cloud_scope_identity(scope), epoch)
+            and self.__dict__.get("_v2_manual_remark_verified_snapshot") == snapshot_presentation_identity(snapshot)
+            and current_projection is not None and current_projection.get("snapshot") is snapshot
+            and current_projection["key"] == projection_key == self._v2_flow_projection_reuse_key(snapshot)
+            and not any(self.__dict__.get(key) for key in (
+                "_v2_cloud_loading_scope", "_v2_cloud_showing_last_known", "_v2_cloud_page_unavailable_reason",
+                "_v2_cloud_publication_error", "_v2_cloud_session_loss_applied", "_v2_cloud_fail_closed_reason",
+            ))
+        )
 
     def _v2_start_presence(self) -> None:
         """Begin server heartbeats for the active online session, once."""
@@ -4270,6 +4323,7 @@ class CloudAuthorityMixin:
         preserve_verified_surface: bool = False,
         expected_project_root: str = "",
         restore_cached_surface: bool = True,
+        _retained_recovery_preview=None,
     ) -> bool:
         mode = mode or getattr(self, "_v2_view_mode", None)
         runtime = self._v2_cloud_runtime_instance()
@@ -4460,6 +4514,14 @@ class CloudAuthorityMixin:
             )
             prepare = partial(_prepare_cloud_grid, context)
         self._v2_cloud_prepared_grid = None
+        # Only a recovery timer can supply the exact already-displayed preview.
+        # It skips the optional display read, not the authoritative load below.
+        skip_last_known_preview = (
+            _retained_recovery_preview is not None
+            and not expected_project_root
+            and preserve_verified_surface
+            and self._v2_has_retained_flow_recovery_preview(scope, _retained_recovery_preview)
+        )
         worker = CloudSnapshotWorker(
             state=state,
             runtime=runtime,
@@ -4467,6 +4529,7 @@ class CloudAuthorityMixin:
             generation=generation,
             prepare_snapshot=prepare,
             preview_snapshot=preview_snapshot,
+            **({"skip_last_known_preview": True} if skip_last_known_preview else {}),
             **({"expected_project_root": expected_project_root} if expected_project_root else {}),
             parent=self,
         )
@@ -7463,6 +7526,29 @@ class CloudAuthorityMixin:
                 )
             self._v2_schedule_cloud_read_recovery(scope, recovery_generation, False)
 
+    def _v2_has_retained_flow_recovery_preview(self, scope, witness) -> bool:
+        snapshot_ref, grid_ref, model_ref, epoch = witness
+        snapshot, grid, model = snapshot_ref(), grid_ref(), model_ref()
+        return (
+            snapshot is not None and grid is not None and model is not None
+            and self.__dict__.get("_v2_view_mode") == ViewMode.FLOW
+            and getattr(scope, "view_key", None) == ViewMode.FLOW.value
+            and self.__dict__.get("_v2_cloud_showing_last_known") is True
+            and self.__dict__.get("_v2_cloud_snapshot") is snapshot
+            and self.__dict__.get("_v2_cloud_flow_base_snapshot") is snapshot
+            and self.__dict__.get("_v2_cloud_transport_epoch") == epoch
+            and _cloud_scope_identity(getattr(snapshot, "scope", None)) == _cloud_scope_identity(scope)
+            and _snapshot_has_complete_last_known_view(snapshot)
+            and self.__dict__.get("_v2_cloud_flow_base_verified_complete") is True
+            and not self.__dict__.get("_v2_cloud_flow_base_next_cursor")
+            and not self.__dict__.get("_v2_cloud_flow_query_hash")
+            and not self.__dict__.get("_v2_cloud_flow_pending_cursor")
+            and not self.__dict__.get("_v2_cloud_flow_pending_query_cursor")
+            and getattr(self, "_v2_dyn_grid", None) is grid
+            and grid.isVisible() and grid.grid_model() is model
+            and model._mode == ViewMode.FLOW
+        )
+
     def _v2_schedule_cloud_read_recovery(self, scope, generation: int, cached_surface: bool = True, *, delay_ms=None) -> None:
         """Recover transient reads with backoff, never replaying a business operation."""
         from PyQt6.QtCore import QTimer
@@ -7475,6 +7561,24 @@ class CloudAuthorityMixin:
         state = self.__dict__.get("_v2_cloud_authority_state")
         runtime = self._v2_cloud_runtime_instance()
         mode = ViewMode(str(scope.view_key))
+        retained_preview = None
+        if cached_surface and mode == ViewMode.FLOW:
+            grid = getattr(self, "_v2_dyn_grid", None)
+            snapshot = self.__dict__.get("_v2_cloud_snapshot")
+            if snapshot is not None and grid is not None:
+                from weakref import ref
+
+                # A stopped timer may remain owned by the window after an
+                # authoritative replacement. Do not pin its old rows/model.
+                model = grid.grid_model()
+                try:
+                    witness = (ref(snapshot), ref(grid), ref(model),
+                               self.__dict__.get("_v2_cloud_transport_epoch"))
+                except TypeError:
+                    pass  # unsupported wrappers retain the current read path
+                else:
+                    if self._v2_has_retained_flow_recovery_preview(scope, witness):
+                        retained_preview = witness
         binding = (_cloud_scope_identity(scope), runtime, state)
         previous_binding = self.__dict__.get("_v2_cloud_read_recovery_binding")
         if previous_binding is not None and previous_binding != binding:
@@ -7512,7 +7616,13 @@ class CloudAuthorityMixin:
                 self._v2_set_data_state_banner(t("status.cloud.results_unavailable"), tone="error")
                 self._v2_update_transient_read_only_state()
                 return
-            self._v2_request_authoritative_view(mode, preserve_verified_surface=cached_surface)
+            preview_options = (
+                {"_retained_recovery_preview": retained_preview}
+                if retained_preview is not None
+                and self._v2_has_retained_flow_recovery_preview(scope, retained_preview)
+                else {}
+            )
+            self._v2_request_authoritative_view(mode, preserve_verified_surface=cached_surface, **preview_options)
 
         timer.timeout.connect(resume)
         self._v2_cloud_read_recovery_timer = timer

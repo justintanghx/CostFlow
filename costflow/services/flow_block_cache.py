@@ -53,26 +53,34 @@ def read(conn, scope_key, stub, decode, *, parsed_floats=False):
     identities = order["identities"]
     if order.get("scope_key") != scope_key or identity_order_hash(identities) != reference["order_hash"]:
         raise ValueError("FLOW cache order binding mismatch")
-    blocks = conn.execute("SELECT bucket_id,payload FROM verified_flow_blocks WHERE scope_key=?", (scope_key,)).fetchall()
-    if len(blocks) != 256:
-        raise ValueError("FLOW cache bucket coverage is incomplete")
+    # Keep ciphertext residency bounded while the verified rows accumulate in
+    # the caller's existing SQLite read transaction.
     rows = {}
     value_layouts, edit_templates = {}, {}
-    for record in blocks:
+    seen_buckets = set()
+    for record in conn.execute("SELECT bucket_id,payload FROM verified_flow_blocks WHERE scope_key=?", (scope_key,)):
+        number = record["bucket_id"]
+        if type(number) is not int or not 0 <= number < 256 or number in seen_buckets:
+            raise ValueError("FLOW cache bucket coverage is incomplete")
+        seen_buckets.add(number)
         block = decode(bytes(record["payload"]))
-        if block.get("scope_key") != scope_key or block.get("bucket_id") != record["bucket_id"]:
+        if block.get("scope_key") != scope_key or block.get("bucket_id") != number:
             raise ValueError("FLOW cache bucket binding mismatch")
         for row in block["rows"]:
             identity = row["row_key"]
-            if identity in rows or bucket_id(identity) != record["bucket_id"]:
+            if identity in rows or bucket_id(identity) != number:
                 raise ValueError("FLOW cache row identity mismatch")
             if "field_mutations" in row:
                 row["field_mutations"] = compact_flow_edit_routes(row["field_mutations"], edit_templates)
             rows[identity] = freeze_flow_row(row, value_layouts)
+        del block, record
+    if len(seen_buckets) != 256:
+        raise ValueError("FLOW cache bucket coverage is incomplete")
     if len(identities) != len(rows) or len(set(identities)) != len(identities) or set(identities) != rows.keys():
         raise ValueError("FLOW cache row order coverage mismatch")
     payload = {key: freeze_flow_value(value) for key, value in stub["metadata"].items()}
     context = bundle_root_context(reference["context"], payload)
     payload["rows"] = FlowRowStore(context, (rows[identity] for identity in identities),
-                                   expected_manifest=reference["manifest"], parsed_floats=parsed_floats)
+                                   expected_manifest=reference["manifest"], parsed_floats=parsed_floats,
+                                   _cache_value_layouts=value_layouts)
     return payload

@@ -8413,210 +8413,210 @@ _Excel-like grid for the dynamic-cost workbench (item 8).._
 | function | `_cloud_dropdown_contract `(private)`` | 607 |  |
 | class | `GridModel` | 632 |  |
 | method | `GridModel.__init__ `(private)`` | 648 |  |
-| method | `GridModel._sync_download_column `(private)`` | 688 |  |
-| method | `GridModel.set_admin_edit_all` | 696 |  |
-| method | `GridModel.set_business_read_only` | 699 | Fence business edits without changing row metadata or local selection. |
-| method | `GridModel.set_pending_editable_cells` | 708 | Apply the controller's exact ACK-bound exceptions to the busy fence. |
-| method | `GridModel._cell_editable `(private)`` | 724 |  |
-| method | `GridModel.set_view_mode` | 756 |  |
-| method | `GridModel.set_hidden` | 765 |  |
-| method | `GridModel.set_runtime_columns` | 772 | 注入运行时列(矩阵模式)。Grid.set_matrix_columns() 会调用。 |
-| method | `GridModel.matrix_mode` | 780 |  |
-| method | `GridModel.set_state` | 783 | Apply columns and rows in one reset to avoid Qt relayout storms. |
-| method | `GridModel.set_rows` | 817 |  |
-| method | `GridModel.replace_flat_rows` | 832 | Replace an equal-shape flat snapshot without invalidating model indexes. |
-| method | `GridModel._reindex_flat_rows `(private)`` | 848 | Build identity lookup during structural publication, not each edit. |
-| method | `GridModel.append_flat_rows` | 855 | Append verified flat rows without resetting already published indexes. |
-| method | `GridModel.replace_flat_rows_by_id` | 872 | Replace verified flat rows by stable identity and repaint only those rows. |
-| method | `GridModel.reconcile_authoritative_rows` | 905 | Reconcile a verified ordered row set without resetting stable indexes. |
-| method | `GridModel._collapsed_row_ids `(private)`` | 977 |  |
-| method | `GridModel._outline_mode_key `(private)`` | 985 |  |
-| method | `GridModel._saved_collapsed_row_ids `(private)`` | 988 |  |
-| method | `GridModel._saved_expanded_row_ids `(private)`` | 992 |  |
-| method | `GridModel._remember_collapsed_row_ids `(private)`` | 996 |  |
-| method | `GridModel._recompute_outline `(private)`` | 1026 | 据各行 ``cost_code_level`` 重算折叠层级/分组(大改造III B1b)。 |
-| method | `GridModel.toggle_group` | 1055 | 切换某折叠开关行的折叠态; 返回切换后是否折叠。非开关行返回 False 不动。 |
-| method | `GridModel.outline_groups` | 1069 | {开关行: (start, end)} 当前可折叠分组(供 Grid 控件做行隐藏)。 |
-| method | `GridModel.rows` | 1073 |  |
-| method | `GridModel.columns` | 1076 |  |
-| method | `GridModel.patch_cells` | 1079 | Patch cells by stable row id and emit the smallest repaint signal. |
-| method | `GridModel.mark_retry` | 1106 |  |
-| method | `GridModel.set_highlight_cell` | 1113 | WPS 式撤销/重做定位: 高亮被改的那一格(亮琥珀, 瞬时)。重画该行即可。 |
-| method | `GridModel.clear_highlight_cell` | 1118 | 清掉定位高亮。给了 (row_id,col_key) 只在仍是该格时清(防清掉后续新的高亮); |
-| method | `GridModel._emit_row_changed `(private)`` | 1129 |  |
-| method | `GridModel.rowCount` | 1135 |  |
-| method | `GridModel.columnCount` | 1138 |  |
-| method | `GridModel.flags` | 1141 |  |
-| method | `GridModel.headerData` | 1152 |  |
-| method | `GridModel.data` | 1184 |  |
-| method | `GridModel.setData` | 1273 |  |
-| method | `GridModel.row_for_id` | 1327 |  |
-| function | `_readable `(private)`` | 1355 | 把控件字号撑到至少 ``pt`` 磅(bug4: 默认 ~9pt 太小看不清打字)。返回该控件便于链式。 |
-| function | `_selected_first `(private)`` | 1364 | 把已选/已勾选项排到列表最前(bug3: 一眼看到当前值, 不用翻半天找), 其余保持原序。 |
-| class | `FilterDropdownEditor` | 1376 | WPS 式下拉编辑器: 顶部搜索行 + 下方宽列表 + 横向滚动条。 |
-| method | `FilterDropdownEditor.__init__ `(private)`` | 1381 |  |
-| method | `FilterDropdownEditor.set_value` | 1449 |  |
-| method | `FilterDropdownEditor.currentText` | 1454 |  |
-| method | `FilterDropdownEditor._update_summary `(private)`` | 1467 |  |
-| method | `FilterDropdownEditor._clear `(private)`` | 1472 |  |
-| method | `FilterDropdownEditor._select_value `(private)`` | 1480 |  |
-| method | `FilterDropdownEditor._filter `(private)`` | 1487 |  |
-| method | `FilterDropdownEditor._on_item_click `(private)`` | 1503 |  |
-| method | `FilterDropdownEditor._accept_first_visible `(private)`` | 1508 |  |
-| class | `_DropdownHeader `(private)`` | 1526 | 下拉编辑器顶栏(bug3): 「已选」摘要 QLabel + 「清空选项」按钮。两种编辑器共用。 |
-| method | `_DropdownHeader.__init__ `(private)`` | 1529 |  |
-| function | `_build_dropdown_header `(private)`` | 1535 |  |
-| class | `MultiFilterDropdownEditor` | 1557 | WPS 式多选下拉编辑器(适用于 multi_select=True 的列, 例如 sw_cost_code)。 |
-| method | `MultiFilterDropdownEditor.__init__ `(private)`` | 1564 |  |
-| method | `MultiFilterDropdownEditor.set_value` | 1623 |  |
-| method | `MultiFilterDropdownEditor.currentText` | 1632 |  |
-| method | `MultiFilterDropdownEditor._checked_texts `(private)`` | 1636 |  |
-| method | `MultiFilterDropdownEditor._update_summary `(private)`` | 1643 |  |
-| method | `MultiFilterDropdownEditor._clear `(private)`` | 1649 |  |
-| method | `MultiFilterDropdownEditor._filter `(private)`` | 1655 |  |
-| method | `MultiFilterDropdownEditor._on_item_pressed `(private)`` | 1664 |  |
-| class | `MultiSelectComboBox` | 1673 | Editable checkable combo used for Cost Code multi-selection. |
-| method | `MultiSelectComboBox.__init__ `(private)`` | 1676 |  |
-| method | `MultiSelectComboBox.hidePopup` | 1697 |  |
-| method | `MultiSelectComboBox.set_value` | 1704 |  |
-| method | `MultiSelectComboBox.selected_text` | 1720 |  |
-| method | `MultiSelectComboBox._toggle_index `(private)`` | 1731 |  |
-| method | `MultiSelectComboBox._sync_text `(private)`` | 1743 |  |
-| function | `_apply_dropdown_candidate_state `(private)`` | 1747 |  |
-| class | `GridDelegate` | 1762 |  |
-| method | `GridDelegate.__init__ `(private)`` | 1763 |  |
-| method | `GridDelegate.initStyleOption` | 1771 |  |
-| method | `GridDelegate.paint` | 1783 | 大改造 Part1 Phase6: 指定只读列把文本渲染成 状态徽章 / 进度条(premium)。 |
-| method | `GridDelegate._paint_premium `(private)`` | 1817 | 画徽章/进度条; 返回是否已画(False=走默认)。先用 style 画底(去文字), 再画图元。 |
-| method | `GridDelegate.createEditor` | 1843 |  |
-| method | `GridDelegate.setEditorData` | 1930 |  |
-| method | `GridDelegate.setModelData` | 1958 |  |
-| method | `GridDelegate.updateEditorGeometry` | 1989 |  |
-| method | `GridDelegate._place_editor `(private)`` | 2019 | 放置编辑器: 默认从单元格顶向下展开; 若底部超出可视区(最下面几行/下拉很高)→ **翻转向上** |
-| function | `_frozen_scroll_plan `(private)`` | 2049 | Return the exact pixel range beside the fixed frozen strip. |
-| function | `_table_span_origin `(private)`` | 2070 | Resolve a covered index to its merged cell without scanning every row. |
-| function | `_fixed_frozen_cell_rect `(private)`` | 2096 |  |
-| function | `paint_frozen_columns` | 2106 | 在 ``view`` 的 viewport 上把 ``frozen_cols``(可见逻辑列索引)**原地**(固定 x, 不随横滚)重画。 |
-| class | `FreezeAwareHeaderView` | 2209 | 普通(非合并)表头的单控件冻结: 横滚后把最左 N 个冻结 section 在固定 x 用默认绘制重画。 |
-| method | `FreezeAwareHeaderView.__init__ `(private)`` | 2214 |  |
-| method | `FreezeAwareHeaderView.set_frozen_cols` | 2219 |  |
-| method | `FreezeAwareHeaderView.paintEvent` | 2225 |  |
-| method | `FreezeAwareHeaderView.logicalIndexAt` | 2241 |  |
-| class | `_FrozenPaintTableView `(private)`` | 2256 | 单控件「原地绘制」冻结列的可复用 QTableView(owner 2026-06-20, 替代 FrozenColumns 叠加)。 |
-| method | `_FrozenPaintTableView.__init__ `(private)`` | 2266 |  |
-| method | `_FrozenPaintTableView.set_frozen_provider` | 2277 |  |
-| method | `_FrozenPaintTableView._visible_cols `(private)`` | 2280 |  |
-| method | `_FrozenPaintTableView._frozen_cols `(private)`` | 2285 |  |
-| method | `_FrozenPaintTableView.frozen_count` | 2295 |  |
-| method | `_FrozenPaintTableView.set_frozen_count` | 2298 |  |
-| method | `_FrozenPaintTableView.freeze_at_current` | 2308 |  |
-| method | `_FrozenPaintTableView.refresh` | 2317 |  |
-| method | `_FrozenPaintTableView._set_hscroll_value `(private)`` | 2322 |  |
-| method | `_FrozenPaintTableView._rebuild_frozen_scroll_plan `(private)`` | 2329 | Keep count-mode frozen scrolling continuous within the exact pixel range. |
-| method | `_FrozenPaintTableView._on_frozen_hscroll `(private)`` | 2365 |  |
-| method | `_FrozenPaintTableView.updateGeometries` | 2375 |  |
-| method | `_FrozenPaintTableView.resizeEvent` | 2380 |  |
-| method | `_FrozenPaintTableView._sync_header_frozen `(private)`` | 2385 |  |
-| method | `_FrozenPaintTableView.paintEvent` | 2395 |  |
-| method | `_FrozenPaintTableView.scrollContentsBy` | 2402 |  |
-| method | `_FrozenPaintTableView.indexAt` | 2411 |  |
-| method | `_FrozenPaintTableView.scrollTo` | 2426 |  |
-| method | `_FrozenPaintTableView.frozen_cell_rect` | 2440 |  |
-| class | `Grid` | 2457 |  |
-| method | `Grid.__init__ `(private)`` | 2468 |  |
-| method | `Grid.set_download_scope` | 2667 |  |
-| method | `Grid._on_download_check_changed `(private)`` | 2674 |  |
-| method | `Grid.set_download_mode` | 2678 |  |
-| method | `Grid._queue_download_rebind `(private)`` | 2701 |  |
-| method | `Grid._rebind_download_rows `(private)`` | 2707 |  |
-| method | `Grid.invert_download_selection` | 2729 |  |
-| method | `Grid.select_all_download_rows` | 2735 |  |
-| method | `Grid.checked_download_rows` | 2741 |  |
-| method | `Grid.setRowHidden` | 2747 |  |
-| method | `Grid.set_view_mode` | 2753 |  |
-| method | `Grid.set_matrix_columns` | 2777 | 切换到多项目矩阵列结构。 |
-| method | `Grid.clear_matrix_columns` | 2808 | 退出矩阵模式。``refresh=False`` 仅清理 overrides,不重建模型, |
-| method | `Grid.set_rows` | 2821 |  |
-| method | `Grid._apply_outline_visibility `(private)`` | 2838 | 据模型 _collapsed/_groups 算每行是否被折叠隐藏, 同步主视图+冻结列视图, 并给行号列定宽。 |
-| method | `Grid._on_outline_toggle `(private)`` | 2868 | 点纵向表头某行: 若是折叠开关行则切换折叠态并重算可见性; 非开关行忽略。 |
-| method | `Grid._corner_has_rows `(private)`` | 2883 | 该视图是否有可折叠行层级(任一行 cost_code_level>0) → 显示横排「行」按钮。 |
-| method | `Grid._corner_has_cols `(private)`` | 2887 | 该视图是否启用列级别(COLUMN_LEVELS_BY_MODE) → 显示竖排「列」按钮。 |
-| method | `Grid._corner_active `(private)`` | 2893 | 左上角格子是否出现: 该视图有 行层级 或 列级别 之一即显示(否则隐藏, 别视图零变化)。 |
-| method | `Grid._cc_corner_width `(private)`` | 2897 | 行号列(=左上角格子)宽度: 普通 = 大纲带+行号+留白; 科目视角下至少 ``MIN_W`` 容纳角落控件。 |
-| method | `Grid._update_corner_geometry `(private)`` | 2908 | 科目视角(含层级行)显示左上角 Excel 式格子控件并钉在表头左上角; 其余视图隐藏。 |
-| method | `Grid.collapse_to_level` | 2933 | 折叠到第 n 级(类 Excel 顶部 1/2/3 级别按钮): 显示 ≤n 级行、隐藏 >n 级行; n≤0=全展开。 |
-| method | `Grid._mode_key `(private)`` | 2975 | ViewMode → 稳定字符串键(供按视图记级别/列集 + JSON 持久化)。 |
-| method | `Grid.apply_column_level` | 2979 | 横向 outline(左上角格子竖排「列」): 按第 n 级列集显示列。 |
-| method | `Grid._on_corner_row_level `(private)`` | 3012 |  |
-| method | `Grid._on_corner_col_level `(private)`` | 3016 |  |
-| method | `Grid.set_levels_state` | 3020 | 控制器恢复上次各视图的 行/列 级别 + 自定义列集(刷新前注入, 由 apply_state 套用)。 |
-| method | `Grid.set_level_persist_callback` | 3038 | 控制器注入持久化钩子 cb(levels_by_mode, col_sets_by_mode) → 存 user_pref。 |
-| method | `Grid._persist_cc_levels `(private)`` | 3042 |  |
-| method | `Grid._on_corner_config `(private)`` | 3057 | 右键左上角格子 → 配置当前视图每个「列」级别(1/2/3)显示哪些列; 改完即生效 + 持久化。 |
-| method | `Grid.span_origin_map` | 3071 | {(r,c): (r0,c0)} —— 把被合并覆盖的格映到其合并块左上角(值所在处)。 |
-| method | `Grid.export_snapshot` | 3096 | 把当前视图渲染态整理成 ExportSheet(所见即所得): 可见列/行 + 文字/背景/前景/粗体 + |
-| method | `Grid.set_footer_row` | 3215 |  |
-| method | `Grid._reserve_footer_band `(private)`` | 3232 | 重设数据区底部边距: 启用合计行时保留一条 footer_total_height 的专属带, |
-| method | `Grid.updateGeometries` | 3242 |  |
-| method | `Grid._compensate_vertical_range `(private)`` | 3277 | 补足纵向滚动条范围, 抵消底部预留带导致的 viewport 变矮。 |
-| method | `Grid.apply_state` | 3292 | Batch a full grid refresh into the minimum number of model resets. |
-| method | `Grid.apply_authoritative_rows` | 3361 | Atomically publish a cloud snapshot without legacy layout storms. |
-| method | `Grid.append_authoritative_rows` | 3526 | Append one verified flat authority page without a full-grid recompute. |
-| method | `Grid.patch_authoritative_rows` | 3547 | Apply a verified same-shape authority delta without a full repaint. |
-| method | `Grid.reconcile_authoritative_rows` | 3562 | Apply verified ordering/roles while retaining the current column schema. |
-| method | `Grid.set_marked_header_keys` | 3581 |  |
-| method | `Grid.set_collapsed_groups` | 3585 | 同步两个表头的折叠状态，仅影响 +/- 图标显示； |
-| method | `Grid.mark_retry` | 3591 |  |
-| method | `Grid.grid_model` | 3594 |  |
-| method | `Grid.commit_active_editor` | 3597 | Submit an open editor before navigation discards its model/index. |
-| method | `Grid.retranslate_headers` | 3612 | Redraw stable key-based grid headers after a language change. |
-| method | `Grid.set_admin_edit_all` | 3645 | ② 管理员放开数据列编辑（转发给内部 model）。 |
-| method | `Grid.set_frozen_count` | 3650 | Freeze the first ``n`` visible leaf columns on the left. Pass 0 to unfreeze. |
-| method | `Grid._refresh_frozen `(private)`` | 3668 | 按当前冻结数 + 可见列, 更新表头冻结列并触发主体/合计行重绘。退役的旧 overlay 永久隐藏。 |
-| method | `Grid.paintEvent` | 3692 |  |
-| method | `Grid.keyPressEvent` | 3700 |  |
-| method | `Grid.scrollContentsBy` | 3712 |  |
-| method | `Grid.indexAt` | 3723 | 命中测试: 落在固定冻结带内的点映射回对应冻结单元格(否则会命中被滚到该位置的别列)。 |
-| method | `Grid.frozen_cell_rect` | 3740 | 冻结列单元格的**固定**(viewport 坐标, 不随横滚)矩形; 非冻结列返回 ``None``。供编辑器定位。 |
-| method | `Grid.frozen_count` | 3750 |  |
-| method | `Grid.freeze_at_current` | 3753 | 冻结到当前列(Excel「冻结到所选列」): 冻结当前列及其左侧所有「可见」列。返回冻结列数。 |
-| method | `Grid._set_hscroll_value `(private)`` | 3766 |  |
-| method | `Grid._capture_frozen_scroll_anchor `(private)`` | 3773 | Capture the frozen pane by column identity before a local repaint. |
-| method | `Grid._restore_frozen_scroll_anchor `(private)`` | 3810 | Restore a same-view frozen scroll anchor after rows/layout repaint. |
-| method | `Grid._sync_footer_hscroll `(private)`` | 3861 |  |
-| method | `Grid._rebuild_frozen_scroll_plan `(private)`` | 3878 |  |
-| method | `Grid._on_hscroll `(private)`` | 3914 | Preserve continuous pixel scrolling beside the fixed frozen strip. |
-| method | `Grid._schedule_frozen_reconcile `(private)`` | 3928 | 把冻结 overlay 的完整核对推迟到本轮 Qt 布局结束后再做一次(去重避免重复排队)。 |
-| method | `Grid._reconcile_frozen_overlays `(private)`` | 3939 | 延后核对的落地: 用主视图当前**真实**列宽/行高重新对齐冻结 overlay 与合计带。 |
-| method | `Grid.copy_selection` | 3952 |  |
-| method | `Grid.paste_clipboard` | 3975 |  |
-| method | `Grid._paste_cost_codes `(private)`` | 3996 | Keep Excel's row order within the visible surface and commit once. |
-| method | `Grid.apply_cell_edits` | 4012 | Collect a user action before any cloud write or optimistic repaint. |
-| method | `Grid._apply_column_widths `(private)`` | 4037 |  |
-| method | `Grid._footer_total_height `(private)`` | 4051 |  |
-| method | `Grid._apply_spans `(private)`` | 4054 |  |
-| method | `Grid._apply_sub_spans `(private)`` | 4095 | 块 [lo,hi) 内按各行 ``span_overrides[key]`` 的子组 id 把"连续同 id"行各自合并(M6/D9)。 |
-| method | `Grid._visible_logical_columns `(private)`` | 4113 | 主视图当前「看得见」(未被 setColumnHidden)的列逻辑索引, 按显示顺序。 |
-| method | `Grid._frozen_logical_columns `(private)`` | 4120 | 要冻结的列 = 前 ``frozen_count`` 个「可见」列(Excel 语义: 冻结左侧 N 列 = 前 N 个看得见的列)。 |
-| method | `Grid._sync_frozen_view `(private)`` | 4127 | 单控件冻结(owner 2026-06-20): 旧「同步第二个 overlay」改为更新表头冻结列 + 触发原地重绘。 |
-| method | `Grid._update_frozen_geometry `(private)`` | 4133 |  |
-| method | `Grid._on_section_resized `(private)`` | 4144 |  |
-| method | `Grid._on_frozen_section_resized `(private)`` | 4153 | 用户在冻结区(overlay)拖动列分隔线时, 把列宽同步回主视图(及 footer), 保持三视图一致。 |
-| method | `Grid._on_row_resized `(private)`` | 4168 |  |
-| method | `Grid.resizeEvent` | 4171 |  |
-| method | `Grid.wheelEvent` | 4178 |  |
-| method | `Grid.zoom_level` | 4187 |  |
-| method | `Grid.reset_zoom` | 4190 |  |
-| method | `Grid.set_zoom` | 4193 | 设本视角缩放倍率(Excel 式), 钳到 [0.6, 2.5]; 1.0=原始。放缩字号/行高/列宽/表头, 冻结区随动。 |
-| method | `Grid._apply_zoom `(private)`` | 4203 |  |
-| method | `Grid.showEvent` | 4227 |  |
-| method | `Grid._update_footer_geometry `(private)`` | 4239 |  |
-| method | `Grid.scrollTo` | 4272 |  |
-| method | `Grid._on_double_click `(private)`` | 4286 |  |
-| method | `Grid._on_click `(private)`` | 4293 |  |
-| method | `Grid._on_context `(private)`` | 4300 |  |
-| method | `Grid._on_frozen_context `(private)`` | 4308 |  |
-| method | `Grid._on_header_clicked `(private)`` | 4320 | Phase 8.2 — bubble up so the main window can build the menu with |
+| method | `GridModel._sync_download_column `(private)`` | 689 |  |
+| method | `GridModel.set_admin_edit_all` | 697 |  |
+| method | `GridModel.set_business_read_only` | 700 | Fence business edits without changing row metadata or local selection. |
+| method | `GridModel.set_pending_editable_cells` | 709 | Apply the controller's exact ACK-bound exceptions to the busy fence. |
+| method | `GridModel._cell_editable `(private)`` | 725 |  |
+| method | `GridModel.set_view_mode` | 757 |  |
+| method | `GridModel.set_hidden` | 766 |  |
+| method | `GridModel.set_runtime_columns` | 773 | 注入运行时列(矩阵模式)。Grid.set_matrix_columns() 会调用。 |
+| method | `GridModel.matrix_mode` | 781 |  |
+| method | `GridModel.set_state` | 784 | Apply columns and rows in one reset to avoid Qt relayout storms. |
+| method | `GridModel.set_rows` | 818 |  |
+| method | `GridModel.replace_flat_rows` | 833 | Replace an equal-shape flat snapshot without invalidating model indexes. |
+| method | `GridModel._reindex_flat_rows `(private)`` | 849 | Build identity lookup during structural publication, not each edit. |
+| method | `GridModel.append_flat_rows` | 856 | Append verified flat rows without resetting already published indexes. |
+| method | `GridModel.replace_flat_rows_by_id` | 873 | Replace verified flat rows by stable identity and repaint only those rows. |
+| method | `GridModel.reconcile_authoritative_rows` | 906 | Reconcile a verified ordered row set without resetting stable indexes. |
+| method | `GridModel._collapsed_row_ids `(private)`` | 978 |  |
+| method | `GridModel._outline_mode_key `(private)`` | 986 |  |
+| method | `GridModel._saved_collapsed_row_ids `(private)`` | 989 |  |
+| method | `GridModel._saved_expanded_row_ids `(private)`` | 993 |  |
+| method | `GridModel._remember_collapsed_row_ids `(private)`` | 997 |  |
+| method | `GridModel._recompute_outline `(private)`` | 1027 | 据各行 ``cost_code_level`` 重算折叠层级/分组(大改造III B1b)。 |
+| method | `GridModel.toggle_group` | 1056 | 切换某折叠开关行的折叠态; 返回切换后是否折叠。非开关行返回 False 不动。 |
+| method | `GridModel.outline_groups` | 1070 | {开关行: (start, end)} 当前可折叠分组(供 Grid 控件做行隐藏)。 |
+| method | `GridModel.rows` | 1074 |  |
+| method | `GridModel.columns` | 1077 |  |
+| method | `GridModel.patch_cells` | 1080 | Patch cells by stable row id and emit the smallest repaint signal. |
+| method | `GridModel.mark_retry` | 1107 |  |
+| method | `GridModel.set_highlight_cell` | 1114 | WPS 式撤销/重做定位: 高亮被改的那一格(亮琥珀, 瞬时)。重画该行即可。 |
+| method | `GridModel.clear_highlight_cell` | 1119 | 清掉定位高亮。给了 (row_id,col_key) 只在仍是该格时清(防清掉后续新的高亮); |
+| method | `GridModel._emit_row_changed `(private)`` | 1130 |  |
+| method | `GridModel.rowCount` | 1136 |  |
+| method | `GridModel.columnCount` | 1139 |  |
+| method | `GridModel.flags` | 1142 |  |
+| method | `GridModel.headerData` | 1153 |  |
+| method | `GridModel.data` | 1185 |  |
+| method | `GridModel.setData` | 1274 |  |
+| method | `GridModel.row_for_id` | 1328 |  |
+| function | `_readable `(private)`` | 1356 | 把控件字号撑到至少 ``pt`` 磅(bug4: 默认 ~9pt 太小看不清打字)。返回该控件便于链式。 |
+| function | `_selected_first `(private)`` | 1365 | 把已选/已勾选项排到列表最前(bug3: 一眼看到当前值, 不用翻半天找), 其余保持原序。 |
+| class | `FilterDropdownEditor` | 1377 | WPS 式下拉编辑器: 顶部搜索行 + 下方宽列表 + 横向滚动条。 |
+| method | `FilterDropdownEditor.__init__ `(private)`` | 1382 |  |
+| method | `FilterDropdownEditor.set_value` | 1450 |  |
+| method | `FilterDropdownEditor.currentText` | 1455 |  |
+| method | `FilterDropdownEditor._update_summary `(private)`` | 1468 |  |
+| method | `FilterDropdownEditor._clear `(private)`` | 1473 |  |
+| method | `FilterDropdownEditor._select_value `(private)`` | 1481 |  |
+| method | `FilterDropdownEditor._filter `(private)`` | 1488 |  |
+| method | `FilterDropdownEditor._on_item_click `(private)`` | 1504 |  |
+| method | `FilterDropdownEditor._accept_first_visible `(private)`` | 1509 |  |
+| class | `_DropdownHeader `(private)`` | 1527 | 下拉编辑器顶栏(bug3): 「已选」摘要 QLabel + 「清空选项」按钮。两种编辑器共用。 |
+| method | `_DropdownHeader.__init__ `(private)`` | 1530 |  |
+| function | `_build_dropdown_header `(private)`` | 1536 |  |
+| class | `MultiFilterDropdownEditor` | 1558 | WPS 式多选下拉编辑器(适用于 multi_select=True 的列, 例如 sw_cost_code)。 |
+| method | `MultiFilterDropdownEditor.__init__ `(private)`` | 1565 |  |
+| method | `MultiFilterDropdownEditor.set_value` | 1624 |  |
+| method | `MultiFilterDropdownEditor.currentText` | 1633 |  |
+| method | `MultiFilterDropdownEditor._checked_texts `(private)`` | 1637 |  |
+| method | `MultiFilterDropdownEditor._update_summary `(private)`` | 1644 |  |
+| method | `MultiFilterDropdownEditor._clear `(private)`` | 1650 |  |
+| method | `MultiFilterDropdownEditor._filter `(private)`` | 1656 |  |
+| method | `MultiFilterDropdownEditor._on_item_pressed `(private)`` | 1665 |  |
+| class | `MultiSelectComboBox` | 1674 | Editable checkable combo used for Cost Code multi-selection. |
+| method | `MultiSelectComboBox.__init__ `(private)`` | 1677 |  |
+| method | `MultiSelectComboBox.hidePopup` | 1698 |  |
+| method | `MultiSelectComboBox.set_value` | 1705 |  |
+| method | `MultiSelectComboBox.selected_text` | 1721 |  |
+| method | `MultiSelectComboBox._toggle_index `(private)`` | 1732 |  |
+| method | `MultiSelectComboBox._sync_text `(private)`` | 1744 |  |
+| function | `_apply_dropdown_candidate_state `(private)`` | 1748 |  |
+| class | `GridDelegate` | 1763 |  |
+| method | `GridDelegate.__init__ `(private)`` | 1764 |  |
+| method | `GridDelegate.initStyleOption` | 1772 |  |
+| method | `GridDelegate.paint` | 1784 | 大改造 Part1 Phase6: 指定只读列把文本渲染成 状态徽章 / 进度条(premium)。 |
+| method | `GridDelegate._paint_premium `(private)`` | 1818 | 画徽章/进度条; 返回是否已画(False=走默认)。先用 style 画底(去文字), 再画图元。 |
+| method | `GridDelegate.createEditor` | 1844 |  |
+| method | `GridDelegate.setEditorData` | 1931 |  |
+| method | `GridDelegate.setModelData` | 1959 |  |
+| method | `GridDelegate.updateEditorGeometry` | 1990 |  |
+| method | `GridDelegate._place_editor `(private)`` | 2020 | 放置编辑器: 默认从单元格顶向下展开; 若底部超出可视区(最下面几行/下拉很高)→ **翻转向上** |
+| function | `_frozen_scroll_plan `(private)`` | 2050 | Return the exact pixel range beside the fixed frozen strip. |
+| function | `_table_span_origin `(private)`` | 2071 | Resolve a covered index to its merged cell without scanning every row. |
+| function | `_fixed_frozen_cell_rect `(private)`` | 2097 |  |
+| function | `paint_frozen_columns` | 2107 | 在 ``view`` 的 viewport 上把 ``frozen_cols``(可见逻辑列索引)**原地**(固定 x, 不随横滚)重画。 |
+| class | `FreezeAwareHeaderView` | 2210 | 普通(非合并)表头的单控件冻结: 横滚后把最左 N 个冻结 section 在固定 x 用默认绘制重画。 |
+| method | `FreezeAwareHeaderView.__init__ `(private)`` | 2215 |  |
+| method | `FreezeAwareHeaderView.set_frozen_cols` | 2220 |  |
+| method | `FreezeAwareHeaderView.paintEvent` | 2226 |  |
+| method | `FreezeAwareHeaderView.logicalIndexAt` | 2242 |  |
+| class | `_FrozenPaintTableView `(private)`` | 2257 | 单控件「原地绘制」冻结列的可复用 QTableView(owner 2026-06-20, 替代 FrozenColumns 叠加)。 |
+| method | `_FrozenPaintTableView.__init__ `(private)`` | 2267 |  |
+| method | `_FrozenPaintTableView.set_frozen_provider` | 2278 |  |
+| method | `_FrozenPaintTableView._visible_cols `(private)`` | 2281 |  |
+| method | `_FrozenPaintTableView._frozen_cols `(private)`` | 2286 |  |
+| method | `_FrozenPaintTableView.frozen_count` | 2296 |  |
+| method | `_FrozenPaintTableView.set_frozen_count` | 2299 |  |
+| method | `_FrozenPaintTableView.freeze_at_current` | 2309 |  |
+| method | `_FrozenPaintTableView.refresh` | 2318 |  |
+| method | `_FrozenPaintTableView._set_hscroll_value `(private)`` | 2323 |  |
+| method | `_FrozenPaintTableView._rebuild_frozen_scroll_plan `(private)`` | 2330 | Keep count-mode frozen scrolling continuous within the exact pixel range. |
+| method | `_FrozenPaintTableView._on_frozen_hscroll `(private)`` | 2366 |  |
+| method | `_FrozenPaintTableView.updateGeometries` | 2376 |  |
+| method | `_FrozenPaintTableView.resizeEvent` | 2381 |  |
+| method | `_FrozenPaintTableView._sync_header_frozen `(private)`` | 2386 |  |
+| method | `_FrozenPaintTableView.paintEvent` | 2396 |  |
+| method | `_FrozenPaintTableView.scrollContentsBy` | 2403 |  |
+| method | `_FrozenPaintTableView.indexAt` | 2412 |  |
+| method | `_FrozenPaintTableView.scrollTo` | 2427 |  |
+| method | `_FrozenPaintTableView.frozen_cell_rect` | 2441 |  |
+| class | `Grid` | 2458 |  |
+| method | `Grid.__init__ `(private)`` | 2469 |  |
+| method | `Grid.set_download_scope` | 2668 |  |
+| method | `Grid._on_download_check_changed `(private)`` | 2675 |  |
+| method | `Grid.set_download_mode` | 2679 |  |
+| method | `Grid._queue_download_rebind `(private)`` | 2702 |  |
+| method | `Grid._rebind_download_rows `(private)`` | 2708 |  |
+| method | `Grid.invert_download_selection` | 2730 |  |
+| method | `Grid.select_all_download_rows` | 2736 |  |
+| method | `Grid.checked_download_rows` | 2742 |  |
+| method | `Grid.setRowHidden` | 2748 |  |
+| method | `Grid.set_view_mode` | 2754 |  |
+| method | `Grid.set_matrix_columns` | 2778 | 切换到多项目矩阵列结构。 |
+| method | `Grid.clear_matrix_columns` | 2809 | 退出矩阵模式。``refresh=False`` 仅清理 overrides,不重建模型, |
+| method | `Grid.set_rows` | 2822 |  |
+| method | `Grid._apply_outline_visibility `(private)`` | 2839 | 据模型 _collapsed/_groups 算每行是否被折叠隐藏, 同步主视图+冻结列视图, 并给行号列定宽。 |
+| method | `Grid._on_outline_toggle `(private)`` | 2869 | 点纵向表头某行: 若是折叠开关行则切换折叠态并重算可见性; 非开关行忽略。 |
+| method | `Grid._corner_has_rows `(private)`` | 2884 | 该视图是否有可折叠行层级(任一行 cost_code_level>0) → 显示横排「行」按钮。 |
+| method | `Grid._corner_has_cols `(private)`` | 2888 | 该视图是否启用列级别(COLUMN_LEVELS_BY_MODE) → 显示竖排「列」按钮。 |
+| method | `Grid._corner_active `(private)`` | 2894 | 左上角格子是否出现: 该视图有 行层级 或 列级别 之一即显示(否则隐藏, 别视图零变化)。 |
+| method | `Grid._cc_corner_width `(private)`` | 2898 | 行号列(=左上角格子)宽度: 普通 = 大纲带+行号+留白; 科目视角下至少 ``MIN_W`` 容纳角落控件。 |
+| method | `Grid._update_corner_geometry `(private)`` | 2909 | 科目视角(含层级行)显示左上角 Excel 式格子控件并钉在表头左上角; 其余视图隐藏。 |
+| method | `Grid.collapse_to_level` | 2934 | 折叠到第 n 级(类 Excel 顶部 1/2/3 级别按钮): 显示 ≤n 级行、隐藏 >n 级行; n≤0=全展开。 |
+| method | `Grid._mode_key `(private)`` | 2976 | ViewMode → 稳定字符串键(供按视图记级别/列集 + JSON 持久化)。 |
+| method | `Grid.apply_column_level` | 2980 | 横向 outline(左上角格子竖排「列」): 按第 n 级列集显示列。 |
+| method | `Grid._on_corner_row_level `(private)`` | 3013 |  |
+| method | `Grid._on_corner_col_level `(private)`` | 3017 |  |
+| method | `Grid.set_levels_state` | 3021 | 控制器恢复上次各视图的 行/列 级别 + 自定义列集(刷新前注入, 由 apply_state 套用)。 |
+| method | `Grid.set_level_persist_callback` | 3039 | 控制器注入持久化钩子 cb(levels_by_mode, col_sets_by_mode) → 存 user_pref。 |
+| method | `Grid._persist_cc_levels `(private)`` | 3043 |  |
+| method | `Grid._on_corner_config `(private)`` | 3058 | 右键左上角格子 → 配置当前视图每个「列」级别(1/2/3)显示哪些列; 改完即生效 + 持久化。 |
+| method | `Grid.span_origin_map` | 3072 | {(r,c): (r0,c0)} —— 把被合并覆盖的格映到其合并块左上角(值所在处)。 |
+| method | `Grid.export_snapshot` | 3097 | 把当前视图渲染态整理成 ExportSheet(所见即所得): 可见列/行 + 文字/背景/前景/粗体 + |
+| method | `Grid.set_footer_row` | 3216 |  |
+| method | `Grid._reserve_footer_band `(private)`` | 3233 | 重设数据区底部边距: 启用合计行时保留一条 footer_total_height 的专属带, |
+| method | `Grid.updateGeometries` | 3243 |  |
+| method | `Grid._compensate_vertical_range `(private)`` | 3278 | 补足纵向滚动条范围, 抵消底部预留带导致的 viewport 变矮。 |
+| method | `Grid.apply_state` | 3293 | Batch a full grid refresh into the minimum number of model resets. |
+| method | `Grid.apply_authoritative_rows` | 3362 | Atomically publish a cloud snapshot without legacy layout storms. |
+| method | `Grid.append_authoritative_rows` | 3527 | Append one verified flat authority page without a full-grid recompute. |
+| method | `Grid.patch_authoritative_rows` | 3548 | Apply a verified same-shape authority delta without a full repaint. |
+| method | `Grid.reconcile_authoritative_rows` | 3563 | Apply verified ordering/roles while retaining the current column schema. |
+| method | `Grid.set_marked_header_keys` | 3582 |  |
+| method | `Grid.set_collapsed_groups` | 3586 | 同步两个表头的折叠状态，仅影响 +/- 图标显示； |
+| method | `Grid.mark_retry` | 3592 |  |
+| method | `Grid.grid_model` | 3595 |  |
+| method | `Grid.commit_active_editor` | 3598 | Submit an open editor before navigation discards its model/index. |
+| method | `Grid.retranslate_headers` | 3613 | Redraw stable key-based grid headers after a language change. |
+| method | `Grid.set_admin_edit_all` | 3646 | ② 管理员放开数据列编辑（转发给内部 model）。 |
+| method | `Grid.set_frozen_count` | 3651 | Freeze the first ``n`` visible leaf columns on the left. Pass 0 to unfreeze. |
+| method | `Grid._refresh_frozen `(private)`` | 3669 | 按当前冻结数 + 可见列, 更新表头冻结列并触发主体/合计行重绘。退役的旧 overlay 永久隐藏。 |
+| method | `Grid.paintEvent` | 3693 |  |
+| method | `Grid.keyPressEvent` | 3701 |  |
+| method | `Grid.scrollContentsBy` | 3713 |  |
+| method | `Grid.indexAt` | 3724 | 命中测试: 落在固定冻结带内的点映射回对应冻结单元格(否则会命中被滚到该位置的别列)。 |
+| method | `Grid.frozen_cell_rect` | 3741 | 冻结列单元格的**固定**(viewport 坐标, 不随横滚)矩形; 非冻结列返回 ``None``。供编辑器定位。 |
+| method | `Grid.frozen_count` | 3751 |  |
+| method | `Grid.freeze_at_current` | 3754 | 冻结到当前列(Excel「冻结到所选列」): 冻结当前列及其左侧所有「可见」列。返回冻结列数。 |
+| method | `Grid._set_hscroll_value `(private)`` | 3767 |  |
+| method | `Grid._capture_frozen_scroll_anchor `(private)`` | 3774 | Capture the frozen pane by column identity before a local repaint. |
+| method | `Grid._restore_frozen_scroll_anchor `(private)`` | 3811 | Restore a same-view frozen scroll anchor after rows/layout repaint. |
+| method | `Grid._sync_footer_hscroll `(private)`` | 3862 |  |
+| method | `Grid._rebuild_frozen_scroll_plan `(private)`` | 3879 |  |
+| method | `Grid._on_hscroll `(private)`` | 3915 | Preserve continuous pixel scrolling beside the fixed frozen strip. |
+| method | `Grid._schedule_frozen_reconcile `(private)`` | 3929 | 把冻结 overlay 的完整核对推迟到本轮 Qt 布局结束后再做一次(去重避免重复排队)。 |
+| method | `Grid._reconcile_frozen_overlays `(private)`` | 3940 | 延后核对的落地: 用主视图当前**真实**列宽/行高重新对齐冻结 overlay 与合计带。 |
+| method | `Grid.copy_selection` | 3953 |  |
+| method | `Grid.paste_clipboard` | 3976 |  |
+| method | `Grid._paste_cost_codes `(private)`` | 3997 | Keep Excel's row order within the visible surface and commit once. |
+| method | `Grid.apply_cell_edits` | 4013 | Collect a user action before any cloud write or optimistic repaint. |
+| method | `Grid._apply_column_widths `(private)`` | 4038 |  |
+| method | `Grid._footer_total_height `(private)`` | 4052 |  |
+| method | `Grid._apply_spans `(private)`` | 4055 |  |
+| method | `Grid._apply_sub_spans `(private)`` | 4096 | 块 [lo,hi) 内按各行 ``span_overrides[key]`` 的子组 id 把"连续同 id"行各自合并(M6/D9)。 |
+| method | `Grid._visible_logical_columns `(private)`` | 4114 | 主视图当前「看得见」(未被 setColumnHidden)的列逻辑索引, 按显示顺序。 |
+| method | `Grid._frozen_logical_columns `(private)`` | 4121 | 要冻结的列 = 前 ``frozen_count`` 个「可见」列(Excel 语义: 冻结左侧 N 列 = 前 N 个看得见的列)。 |
+| method | `Grid._sync_frozen_view `(private)`` | 4128 | 单控件冻结(owner 2026-06-20): 旧「同步第二个 overlay」改为更新表头冻结列 + 触发原地重绘。 |
+| method | `Grid._update_frozen_geometry `(private)`` | 4134 |  |
+| method | `Grid._on_section_resized `(private)`` | 4145 |  |
+| method | `Grid._on_frozen_section_resized `(private)`` | 4154 | 用户在冻结区(overlay)拖动列分隔线时, 把列宽同步回主视图(及 footer), 保持三视图一致。 |
+| method | `Grid._on_row_resized `(private)`` | 4169 |  |
+| method | `Grid.resizeEvent` | 4172 |  |
+| method | `Grid.wheelEvent` | 4179 |  |
+| method | `Grid.zoom_level` | 4188 |  |
+| method | `Grid.reset_zoom` | 4191 |  |
+| method | `Grid.set_zoom` | 4194 | 设本视角缩放倍率(Excel 式), 钳到 [0.6, 2.5]; 1.0=原始。放缩字号/行高/列宽/表头, 冻结区随动。 |
+| method | `Grid._apply_zoom `(private)`` | 4204 |  |
+| method | `Grid.showEvent` | 4228 |  |
+| method | `Grid._update_footer_geometry `(private)`` | 4240 |  |
+| method | `Grid.scrollTo` | 4273 |  |
+| method | `Grid._on_double_click `(private)`` | 4287 |  |
+| method | `Grid._on_click `(private)`` | 4294 |  |
+| method | `Grid._on_context `(private)`` | 4301 |  |
+| method | `Grid._on_frozen_context `(private)`` | 4309 |  |
+| method | `Grid._on_header_clicked `(private)`` | 4321 | Phase 8.2 — bubble up so the main window can build the menu with |
 
 ### `costflow/views/grid_columns.py`
 

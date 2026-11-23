@@ -160,9 +160,37 @@ class FlowRowStore(FlowValueList):
     this collection always visits every authoritative row, including hidden rows.
     """
 
-    def __init__(self, context, rows, *, expected_manifest=None, parsed_floats=False):
+    def __init__(self, context, rows, *, expected_manifest=None, parsed_floats=False,
+                 _cache_value_layouts=None):
         layouts = {}
-        list.__init__(self, (freeze_flow_row(row, layouts) for row in rows))
+        if _cache_value_layouts is None:
+            list.__init__(self, (freeze_flow_row(row, layouts) for row in rows))
+        else:
+            # The private SQLite reader already froze these rows with its
+            # bounded table of freshly made layouts. Retain the original
+            # first-seen layout order by walking the verified row order here,
+            # but do not enumerate the same compact column names for every row.
+            from .flow_column_values import FlowColumnValues
+
+            known = {id(layout): (fields, layout)
+                     for fields, layout in _cache_value_layouts.items()
+                     if type(layout) is MappingProxyType and tuple(layout) == fields}
+            seen = set()
+
+            def prepare(row):
+                if (type(row) is FlowValueDict
+                        and type(values := row.get("values")) is FlowColumnValues
+                        and type(values.cells) is tuple):
+                    identity = id(values.layout)
+                    cached = known.get(identity)
+                    if cached is not None and cached[1] is values.layout:
+                        if len(layouts) < 256 and identity not in seen:
+                            layouts.setdefault(*cached)
+                            seen.add(identity)
+                        return row
+                return freeze_flow_row(row, layouts)
+
+            list.__init__(self, map(prepare, rows))
         self.value_layouts = MappingProxyType(layouts)
         self.context = freeze_flow_value(context)
         self.bucket_index = FlowBucketIndex(self.context, self, parsed_floats=parsed_floats)

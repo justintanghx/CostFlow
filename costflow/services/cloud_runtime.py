@@ -1823,6 +1823,22 @@ class HttpCloudRuntime:
                 # Full manifest equality includes scope, revision, cursor, footer
                 # and presentation contract. Root verification also binds all
                 # payload metadata; row equality alone is never sufficient.
+                owned = cycle.pop("owned_flow_view", None)
+                if owned is not None and owned.envelope is envelope and "confirm_view" in cycle:
+                    # The worker owns this decode. The UI received separate metadata
+                    # dictionaries and shares only the immutable verified row store.
+                    # The remote manifest comparison above includes preferences.
+                    if self.ensure_session_ready() != session:
+                        raise SnapshotVerificationError("cloud session changed while the snapshot was loading")
+                    with self._authority_lock:
+                        self._require_authority_epoch(epoch, scope)
+                        if permissions != self._authorized_project_ids:
+                            raise SnapshotVerificationError("cloud project access changed while the snapshot was loading")
+                        self._memory_snapshots[scope_key] = envelope
+                        self._known_hashes[scope_key] = manifest.content_hash
+                        self._mark_scope_validated(scope, epoch)
+                        cycle["confirm_view"] = replace(owned, authority_epoch=epoch)
+                    return envelope
                 _verify_snapshot(envelope, expected=manifest)
                 self._require_authority_epoch(epoch, scope)
                 if self.ensure_session_ready() != session:
@@ -2132,14 +2148,20 @@ class HttpCloudRuntime:
             return _validate_view_snapshot_structure(envelope, expected_scope=scope)
 
         with self._project_fact_lock(scope) if self._uses_project_facts(scope) else nullcontext():
-            preview = None
+            preview = confirmed = None
+            cycle = getattr(self._snapshot_load_local, "cycle", None)
             if last_known:
                 preview = self._load_last_known_snapshot(scope, consume_fresh=consume_fresh)
                 envelope = None if preview is None else preview.envelope
-            elif revalidate:
-                envelope = self.revalidate_authoritative_snapshot(scope)
             else:
-                envelope = self.load_authoritative_snapshot(scope)
+                load = self.revalidate_authoritative_snapshot if revalidate else self.load_authoritative_snapshot
+                if cycle is not None:
+                    cycle["confirm_view"] = None
+                try:
+                    envelope = load(scope)
+                finally:
+                    if cycle is not None:
+                        confirmed = cycle.pop("confirm_view", None)
             if envelope is None:
                 return None
             version, validated = self._scope_versions(scope)
@@ -2152,6 +2174,9 @@ class HttpCloudRuntime:
                 cached = self._project_view_cache.get(key) if self._uses_project_facts(scope) else None
             if preview is not None and preview.validated_view is not None:
                 result = preview.validated_view
+            elif confirmed is not None and confirmed.envelope is envelope:
+                self._require_authority_epoch(confirmed.authority_epoch, scope)
+                result = confirmed.validated_view
             elif (cached is not None and cached.validated_template is not None
                     and envelope.source_manifest is not None
                     and cached.manifest.content_hash == envelope.manifest.content_hash
@@ -2330,6 +2355,14 @@ class HttpCloudRuntime:
             if isinstance(envelope.payload.get("rows"), FlowRowStore):
                 self._require_authority_epoch(preview_epoch, scope)
                 cycle["preview"] = (preview_epoch, ready, self._authorized_project_ids, envelope)
+                if prepared is not None and prepared.envelope is envelope:
+                    view = prepared.validated_view
+                    footer = view.presentation["metadata"].get("authoritative_footer")
+                    if (view.result_content_hash == envelope.manifest.full_content_hash
+                            and footer == envelope.manifest.authoritative_footer):
+                        # The standard block reader freezes all nested metadata and
+                        # rows. Keep private copies of the view's mutable containers.
+                        cycle["owned_flow_view"] = replace(prepared, validated_view=deepcopy(view))
         if prepared is not None and prepared.envelope is envelope:
             return prepared
         return _LastKnownSnapshotLoad(envelope, preview_epoch)

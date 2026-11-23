@@ -72,15 +72,19 @@ def machine_id() -> str:
 
 
 def base_context(extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    # platform.platform() can also look up the hostname through platform.uname().
+    allow_host_metadata = os.environ.get("COSTFLOW_DIAGNOSTICS_NO_HOST_METADATA") != "1"
     context: dict[str, Any] = {
         "machine_id": machine_id(),
-        "hostname": _safe_hostname(),
-        "platform": platform.platform(),
+        "hostname": _safe_hostname() if allow_host_metadata else "unavailable",
+        "platform": platform.platform() if allow_host_metadata else "unavailable",
         "python": platform.python_version(),
         "app_version": _app_version(),
     }
     if extra:
         context.update(dict(extra))
+    if not allow_host_metadata:
+        context["hostname"] = context["platform"] = "unavailable"
     return sanitize_context(context)
 
 

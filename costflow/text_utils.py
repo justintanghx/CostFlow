@@ -74,8 +74,19 @@ def attachment_present(has_attachment, attachment_count=0) -> bool:
     return has in {"yes", "y", "是", "有", "true", "1"}
 
 
+_SEARCH_NONMATCHING = re.compile(r"[^a-z0-9\u4e00-\u9fff]+")
+
+
 def normalize_for_search(value):
-    return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", clean_text(value).lower())
+    # An exact str is never pandas-missing. Preserve clean_text for other
+    # inputs (including str subclasses), and preserve the missing-text tokens.
+    if type(value) is str:
+        lowered = value.strip().lower()
+        if lowered in {"nan", "none", "nat"}:
+            return ""
+    else:
+        lowered = clean_text(value).lower()
+    return _SEARCH_NONMATCHING.sub("", lowered)
 
 
 def safe_folder_name(value, fallback="Unknown"):
