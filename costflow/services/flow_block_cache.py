@@ -200,51 +200,65 @@ def _verified_delta_pages(conn, scope_key, previous, reference, context, hashes,
     return (index, buckets) if index.manifest() == target else None
 
 
-def read_ready_facts(conn, scope_key, stub, decode, decode_prepared, head_digest, *, encode_proof=None):
+def read_ready_facts(conn, scope_key, load_head, decode, decode_prepared, head_digest, *, encode_proof=None):
     """Use only previously verified, byte-identical original and prepared buckets."""
     from .flow_row_store import FlowFactPages
 
-    reference = stub.get(REFERENCE)
-    if not isinstance(reference, dict) or reference.get("scope_key") != scope_key:
-        return None
     record = conn.execute("SELECT payload FROM verified_flow_order WHERE scope_key=?", (scope_key,)).fetchone()
     if record is None:
         return None
     order_blob = record[0]
-    order = decode(order_blob)
-    identities = order["identities"]
-    if order["scope_key"] != scope_key or identity_order_hash(identities) != reference["order_hash"]:
-        return None
-    payload = {k: freeze_flow_value(v) for k, v in stub["metadata"].items()}
-    context = bundle_root_context(reference["context"], payload)
-    blobs = []
-    hashes = []
-    originals = []
-    raw_pages = set()
     domain = flow_prepared_block.SCHEMA.encode("ascii")
 
-    # The prior protected head binds each prepared payload to the actual
-    # original bytes used to derive it. First try the representation we will
-    # actually serve. Unchecked or changed generations take the paired read.
-    prepared = conn.execute(
-        "SELECT bucket_id,original_hash,payload FROM flow_prepared_blocks "
-        "WHERE scope_key=? ORDER BY bucket_id", (scope_key,))
-    for number, original, blob in prepared:
-        if number != len(blobs):
-            break
-        try:
-            origin = bytes.fromhex(original)
-        except (TypeError, ValueError):
-            break
-        if len(origin) != 32:
-            break
-        hashes.append(hashlib.sha256(domain + origin + hashlib.sha256(blob).digest()).hexdigest())
-        originals.append(original)
-        blobs.append(blob)
+    def checked_blocks(records):
+        blobs, hashes, originals = [], [], []
+        for number, original, blob in records:
+            if number != len(blobs):
+                break
+            try:
+                origin = bytes.fromhex(original)
+            except (TypeError, ValueError):
+                break
+            if len(origin) != 32:
+                break
+            hashes.append(hashlib.sha256(domain + origin + hashlib.sha256(blob).digest()).hexdigest())
+            originals.append(original)
+            blobs.append(blob)
+        return blobs, hashes, originals
+
+    # SQLite reads remain on the transaction owner. Decrypting the independent
+    # order and hashing the pinned block bytes can overlap decoding the head.
+    records = conn.execute("SELECT bucket_id,original_hash,payload FROM flow_prepared_blocks "
+                           "WHERE scope_key=? ORDER BY bucket_id", (scope_key,))
+    if len(order_blob) >= 65536:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="flow-facts") as pool:
+            ordered = pool.submit(decode, order_blob)
+            blocks = pool.submit(checked_blocks, records.fetchall())
+            stub = load_head()
+            order = ordered.result()
+            blobs, hashes, originals = blocks.result()
+    else:
+        stub = load_head()
+        order = decode(order_blob)
+        blobs, hashes, originals = checked_blocks(records)
+    reference = stub.get(REFERENCE)
+    if not isinstance(reference, dict) or reference.get("scope_key") != scope_key or order["scope_key"] != scope_key:
+        return None
+    identities = order["identities"]
+    payload = {k: freeze_flow_value(v) for k, v in stub["metadata"].items()}
+    context = bundle_root_context(reference["context"], payload)
+    raw_pages = set()
     checked = False
     if len(blobs) == 256:
         _binding, proof, checked = _page_head(conn, scope_key, head_digest, order_blob, hashes, decode)
     if not checked:
+        # The authenticated page head already checks the actual order ciphertext
+        # against the previously verified canonical order. Recompute its JSON
+        # hash on every new, missing or mismatching generation.
+        if identity_order_hash(identities) != reference["order_hash"]:
+            return None
         blobs.clear()
         hashes.clear()
         originals.clear()

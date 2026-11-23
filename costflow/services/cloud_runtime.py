@@ -669,8 +669,9 @@ class VerifiedSnapshotStore:
 
                     try:
                         payload = read_ready_facts(
-                            conn, scope_key, read_head(conn, scope_key, protected, head_digest,
-                                                       self._decode_payload, self._protector), self._decode_payload,
+                            conn, scope_key,
+                            lambda: read_head(conn, scope_key, protected, head_digest, self._decode_payload, self._protector),
+                            self._decode_payload,
                             lambda data: self._decode_payload(data, parsed_floats=True),
                             head_digest,
                             encode_proof=lambda value: self._protector.protect(_compressed_snapshot_payload(value)),
