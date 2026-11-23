@@ -14,6 +14,7 @@ import os
 import sys
 import time
 from datetime import datetime
+from functools import cached_property
 
 import pandas as pd
 from PyQt6.QtCore import QPoint, Qt, QTimer, pyqtSignal
@@ -1532,6 +1533,85 @@ class MainWindow(
     def script_dir(self):
         return resolve_script_dir()
 
+    def _v2_attach_center_page(self, name, page):
+        stack = self._v2_center_stack
+        slot = self._v2_center_page_slots[name]
+        selected = stack.currentWidget() is slot
+        stack.insertWidget(stack.indexOf(slot), page)
+        stack.removeWidget(slot)
+        slot.deleteLater()
+        del self._v2_center_page_slots[name]
+        if selected:
+            stack.setCurrentWidget(page)
+
+    @cached_property
+    def _v2_payment_widget(self):
+        try:
+            from costflow.views.payment_widget import PaymentViewWidget
+
+            page = PaymentViewWidget(self)
+            # 时间粒度切换 → 按新粒度重新聚合付款时间轴。
+            page.granularity_changed.connect(
+                self._v2_on_payment_granularity_changed
+            )
+            self._v2_attach_center_page("payment_widget", page)
+            return page
+        except Exception as e:
+            print(f"payment view init warning: {e}")
+            return None
+
+    @cached_property
+    def _v2_metrics_widget(self):
+        try:
+            from costflow.views.metrics_widget import MetricsViewWidget
+
+            page = MetricsViewWidget(self)
+            page.edited.connect(self._v2_on_metrics_edited)
+            # 条 5: 指标合同单方右键「打开该合同涉及流程」→ 复用 _v2_show_contract_processes。
+            page.contractProcessesRequested.connect(
+                self._v2_show_contract_processes
+            )
+            # #16: 指标分析冻结状态变化(切子标签/冻结/取消)→ 刷新工具条「冻结」按钮文案。
+            page.freezeStateChanged.connect(
+                lambda: self._v2_update_freeze_status(0)
+            )
+            page.contractFilterChanged.connect(
+                lambda: self._v2_load_metrics_view()
+            )
+            self._v2_attach_center_page("metrics_widget", page)
+            return page
+        except Exception as e:
+            print(f"metrics view init warning: {e}")
+            return None
+
+    @cached_property
+    def _v2_cost_report_widget(self):
+        try:
+            from costflow.views.cost_report_widget import CostReportWidget
+
+            page = CostReportWidget(self)
+            page.snapshot_requested.connect(
+                self._v2_on_cost_report_capture
+            )
+            page.snapshot_selected.connect(
+                self._v2_on_cost_report_snapshot_selected
+            )
+            page.snapshot_delete_requested.connect(
+                self._v2_on_cost_report_delete_snapshot
+            )
+            page.report_requested.connect(
+                self._v2_on_cost_report_generate
+            )
+            page.export_requested.connect(self._v2_on_cost_report_export)
+            page.history_requested.connect(
+                self._v2_on_cost_report_history
+            )
+            self._v2_attach_center_page("cost_report_widget", page)
+            return page
+        except Exception as e:
+            print(f"cost report view init warning: {e}")
+            return None
+
     def initUI(self):
         # 大改造 Part1 Phase1: 全局样式集中到 costflow.views.shell.theme（绿+黑+白令牌）。
         # 单元格语义色仍由 ui_colors 独家定义（铁律），theme 只管 chrome。
@@ -2222,9 +2302,6 @@ class MainWindow(
         # Batch A2: the new costflow Grid widget.
         self._v2_center_stack = None
         self._v2_budget_workbook = None
-        self._v2_payment_widget = None  # 付款视角复合控件(大改造III C, 栈页)
-        self._v2_metrics_widget = None  # 指标分析复合控件(大改造III C2, 栈页)
-        self._v2_cost_report_widget = None  # 成本报告复合控件(大改造III D, 栈页)
         # 指标分析基准指标的逐码/逐合同用户选择(大改造III C2h, 默认建筑面积)。
         self._v2_metrics_benchmark_by_code = {}
         self._v2_metrics_benchmark_by_contract = {}
@@ -2275,62 +2352,11 @@ class MainWindow(
             except Exception as e:
                 print(f"budget workbook init warning: {e}")
                 self._v2_budget_workbook = None
-            try:
-                from costflow.views.payment_widget import PaymentViewWidget
-
-                self._v2_payment_widget = PaymentViewWidget(self)
-                # 时间粒度切换 → 按新粒度重新聚合付款时间轴。
-                self._v2_payment_widget.granularity_changed.connect(
-                    self._v2_on_payment_granularity_changed
-                )
-                self._v2_center_stack.addWidget(self._v2_payment_widget)
-            except Exception as e:
-                print(f"payment view init warning: {e}")
-                self._v2_payment_widget = None
-            try:
-                from costflow.views.metrics_widget import MetricsViewWidget
-
-                self._v2_metrics_widget = MetricsViewWidget(self)
-                self._v2_metrics_widget.edited.connect(self._v2_on_metrics_edited)
-                # 条 5: 指标合同单方右键「打开该合同涉及流程」→ 复用 _v2_show_contract_processes。
-                self._v2_metrics_widget.contractProcessesRequested.connect(
-                    self._v2_show_contract_processes
-                )
-                # #16: 指标分析冻结状态变化(切子标签/冻结/取消)→ 刷新工具条「冻结」按钮文案。
-                self._v2_metrics_widget.freezeStateChanged.connect(
-                    lambda: self._v2_update_freeze_status(0)
-                )
-                self._v2_metrics_widget.contractFilterChanged.connect(
-                    lambda: self._v2_load_metrics_view()
-                )
-                self._v2_center_stack.addWidget(self._v2_metrics_widget)
-            except Exception as e:
-                print(f"metrics view init warning: {e}")
-                self._v2_metrics_widget = None
-            try:
-                from costflow.views.cost_report_widget import CostReportWidget
-
-                self._v2_cost_report_widget = CostReportWidget(self)
-                self._v2_cost_report_widget.snapshot_requested.connect(
-                    self._v2_on_cost_report_capture
-                )
-                self._v2_cost_report_widget.snapshot_selected.connect(
-                    self._v2_on_cost_report_snapshot_selected
-                )
-                self._v2_cost_report_widget.snapshot_delete_requested.connect(
-                    self._v2_on_cost_report_delete_snapshot
-                )
-                self._v2_cost_report_widget.report_requested.connect(
-                    self._v2_on_cost_report_generate
-                )
-                self._v2_cost_report_widget.export_requested.connect(self._v2_on_cost_report_export)
-                self._v2_cost_report_widget.history_requested.connect(
-                    self._v2_on_cost_report_history
-                )
-                self._v2_center_stack.addWidget(self._v2_cost_report_widget)
-            except Exception as e:
-                print(f"cost report view init warning: {e}")
-                self._v2_cost_report_widget = None
+            self._v2_center_page_slots = {}
+            for name in ("payment_widget", "metrics_widget", "cost_report_widget"):
+                slot = QWidget(self._v2_center_stack)
+                self._v2_center_stack.addWidget(slot)
+                self._v2_center_page_slots[name] = slot
             data_layout.addWidget(self._v2_center_stack, 1)
             if self._v2_top_toolbar is not None:
                 self._v2_top_toolbar.set_view_mode(ViewMode.COST_SUMMARY.value)

@@ -3120,8 +3120,8 @@ class GridMixin:
                 is_payment = self._v2_view_mode == _VMPay.PAYMENT
             except Exception:
                 is_payment = False
-            pv = getattr(self, "_v2_payment_widget", None)
-            if is_payment and pv is not None:
+            pv = getattr(self, "_v2_payment_widget", None) if is_payment else None
+            if pv is not None:
                 stack.setCurrentWidget(pv)
                 try:
                     self._v2_load_payment_view(records)
@@ -3140,8 +3140,8 @@ class GridMixin:
                 is_metrics = self._v2_view_mode == _VMMetrics.METRICS
             except Exception:
                 is_metrics = False
-            mw = getattr(self, "_v2_metrics_widget", None)
-            if is_metrics and mw is not None:
+            mw = getattr(self, "_v2_metrics_widget", None) if is_metrics else None
+            if mw is not None:
                 stack.setCurrentWidget(mw)
                 try:
                     self._v2_load_metrics_view(records)
@@ -3160,8 +3160,8 @@ class GridMixin:
                 is_report = self._v2_view_mode == _VMReport.COST_REPORT
             except Exception:
                 is_report = False
-            rw = getattr(self, "_v2_cost_report_widget", None)
-            if is_report and rw is not None:
+            rw = getattr(self, "_v2_cost_report_widget", None) if is_report else None
+            if rw is not None:
                 stack.setCurrentWidget(rw)
                 try:
                     self._v2_load_cost_report_view()

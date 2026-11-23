@@ -69,8 +69,8 @@ class IndependentViewsMixin:
             child._v2_update_split_page_button()
             child._v2_update_flow_group_cost_button()
             child._v2_update_metric_mode_button()
-            source_payment = getattr(self, "_v2_payment_widget", None)
-            child_payment = getattr(child, "_v2_payment_widget", None)
+            source_payment = self.__dict__.get("_v2_payment_widget")
+            child_payment = getattr(child, "_v2_payment_widget", None) if source_payment is not None else None
             if source_payment is not None and child_payment is not None:
                 combo = child_payment._granularity_combo
                 combo.blockSignals(True)
@@ -98,8 +98,8 @@ class IndependentViewsMixin:
                 child._v2_request_authoritative_view()
             elif snapshot is None and needs_validation:
                 child._v2_request_authoritative_view()
-            source_report = getattr(self, "_v2_cost_report_widget", None)
-            child_report = getattr(child, "_v2_cost_report_widget", None)
+            source_report = self.__dict__.get("_v2_cost_report_widget")
+            child_report = getattr(child, "_v2_cost_report_widget", None) if source_report is not None else None
             if source_report is not None and child_report is not None:
                 child_report._tabs.setCurrentIndex(source_report._tabs.currentIndex())
             child.setWindowTitle(f"{t('view.' + child._v2_view_mode.value)} — {self.windowTitle()}")

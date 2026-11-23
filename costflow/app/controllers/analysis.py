@@ -410,7 +410,7 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             "_v2_cost_report_widget",
             "_v2_budget_workbook",
         ):
-            w = getattr(self, attr, None)
+            w = self.__dict__.get(attr)
             if w is not None and hasattr(w, "retranslate"):
                 try:
                     w.retranslate()
