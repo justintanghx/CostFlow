@@ -514,6 +514,34 @@ def test_late_display_writers_preserve_current_generation(tmp_path):
     assert read("cell/n") == [[], [0]]
 
 
+def test_style_upgrade_changes_only_its_pinned_generation(tmp_path):
+    _, cache, envelope = _cached_runtime(tmp_path)
+    scope = envelope.manifest.scope
+    authority = {"revision": envelope.manifest.revision, "content_hash": envelope.manifest.content_hash}
+    old_styles = [[[["semantic_edit_values", "dict", [["note", "str", s]]]] for s in ("a", "b")], [0, 1]]
+    compact = [[[["semantic_edit_values", "source", []]]], [0, 0]]
+    fields = [("head", []), ("style", old_styles), ("cell/note", [["visible"], [2, 2]])]
+    cache.write_flow_display_columns(scope, "one", fields, **authority)
+    stale, _ = cache.read_flow_display_columns(scope, "one")
+    cache.write_flow_display_columns(scope, "two", fields, **authority)
+    assert stale("style") == compact
+    key = cloud_runtime._scope_key(scope)
+
+    def blobs():
+        with cache._connect() as conn:
+            return dict(conn.execute("SELECT field,payload FROM flow_display_columns WHERE scope_key=?", (key,)))
+
+    old = blobs()
+    assert cache._decode_payload(old["style"])[1] == old_styles
+    current, _ = cache.read_flow_display_columns(scope, "two")
+    assert current("style") == compact
+    updated = blobs()
+    assert {name for name in old if old[name] != updated[name]} == {"", "style"}
+    again, _ = cache.read_flow_display_columns(scope, "two")
+    assert again("style") == compact and again("cell/note") == [["visible"], [2, 2]]
+    assert blobs() == updated
+
+
 @pytest.mark.parametrize("root", [False, True])
 def test_ready_facts_support_verified_delta_and_reject_altered_bytes(tmp_path, root):
     from costflow.services.flow_row_store import _FlowFactReference
@@ -547,6 +575,64 @@ def test_ready_facts_support_verified_delta_and_reject_altered_bytes(tmp_path, r
                    (b"damaged", bucket_id(original.identity_order[0])))
     recovered = reopened.load_validated_view_snapshot(scope, last_known=True)
     assert recovered.rows == original
+
+
+@pytest.mark.parametrize("alter", [None, "changed", "unchanged"])
+def test_disk_delta_reopens_only_the_changed_fact_bucket(tmp_path, monkeypatch, alter):
+    from costflow.services import flow_block_cache
+    from costflow.services.flow_bucket_hash import FlowBucketIndex
+    from costflow.services.flow_row_store import _FlowFactReference
+
+    runtime, cache, base = _cached_runtime(tmp_path, root=True)
+    scope = base.manifest.scope
+    for _ in range(2):
+        assert cache.load_current(scope) is not None
+    cache.write_flow_layout(scope, "previous-layout", [[], []],
+                            revision=base.manifest.revision, content_hash=base.manifest.content_hash)
+    before = runtime.load_validated_view_snapshot(scope, last_known=True).rows
+    upsert = dict(base.payload["rows"][0], row_revision="updated-row")
+    expected = before.bucket_index.changed(context=before.context, upserts=[upsert])
+    changed = {n: value for n, value in enumerate(expected.bucket_hashes)
+               if before.bucket_index.bucket_hashes[n] != value}
+    after = before.prepare_delta(base_root=before.bucket_index.root, target_context=before.context,
+                                 target_root=expected.root, changed_bucket_hashes=changed, upserts=[upsert])
+    target = SnapshotEnvelope(replace(base.manifest, content_hash=expected.root,
+                                      event_sequence=base.manifest.event_sequence + 1), dict(base.payload, rows=after))
+    cache.commit_flow_candidate(target, base=base)
+    if alter is not None:
+        from costflow.services.flow_bucket_hash import bucket_id
+
+        number = next(iter(changed)) if alter == "changed" else next(
+            bucket_id(key) for key in before.identity_order if bucket_id(key) not in changed)
+        with cache._connect() as conn:
+            key = cloud_runtime._scope_key(scope)
+            blob = conn.execute("SELECT payload FROM verified_flow_blocks WHERE scope_key=? AND bucket_id=?",
+                                (key, number)).fetchone()[0]
+            block = cache._decode_payload(blob)
+            block["rows"][0]["row_revision"] = "unexpected"
+            bad = cache._protector.protect(cloud_runtime._compressed_snapshot_payload(block))
+            conn.execute("UPDATE verified_flow_blocks SET payload=? WHERE scope_key=? AND bucket_id=?",
+                         (bad, key, number))
+        assert cache._load_current(scope, consume_fresh=lambda *_: None) is None
+        return
+    hashed = []
+    original = FlowBucketIndex.__init__
+
+    def record(index, context, rows, **kwargs):
+        rows = list(rows)
+        hashed.extend(row["row_key"] for row in rows)
+        return original(index, context, rows, **kwargs)
+
+    monkeypatch.setattr(FlowBucketIndex, "__init__", record)
+    monkeypatch.setattr(flow_block_cache, "_read", lambda *a, **kw: pytest.fail("decoded unchanged fact buckets"))
+    for attempt in range(2):
+        fresh = VerifiedSnapshotStore(cache.path, protector=_Protector())
+        restored = fresh._load_current(scope, consume_fresh=lambda *_: None).payload["rows"]
+        assert isinstance(restored[0], _FlowFactReference)
+        assert restored.bucket_index.root == expected.root and restored.row(upsert["row_key"]) == upsert
+        assert restored[1] == before[1]
+        assert set(hashed) == (set(expected.row_hashes(next(iter(changed)))) if attempt == 0 else set())
+        hashed.clear()
 
 
 def test_display_search_draft_and_raw_changes_invalidate_privately():

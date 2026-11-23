@@ -101,6 +101,26 @@ def test_packed_search_uses_display_order_and_private_edits_fall_back():
     assert not leaf_b.append_search_matches(keys[::-1], b"aa", [], 0)
 
 
+def test_editor_values_use_the_accessed_rows_fact_page_and_do_not_split_shared_paint_styles():
+    rows = [FlowGridRow(row_id=str(i), record_id=i, level=0, cells={"remark": "visible"},
+                        semantic_edit_values={"remark": str(i)}, cell_fg={"remark": "blue"}) for i in range(3)]
+    fields = dict(columns_for_storage(rows, [SimpleNamespace(key="remark")], None))
+    fields.pop("search")
+    assert len(fields["style"][0]) == 1
+    loaded = []
+
+    def load(position):
+        loaded.append(position)
+        return rows[position], {}
+
+    ready = FlowReadyGrid(fields.__getitem__, fields, [r.row_id for r in rows], None, load)
+    leaf = ReadyGridRow(ready, 2, "group")
+    assert leaf.cells["remark"] == "visible" and leaf.cell_fg == {"remark": "blue"} and not loaded
+    assert leaf.semantic_edit_values == {"remark": "2"} and loaded == [2]
+    leaf.semantic_edit_values["remark"] = "private"
+    assert ready.concrete(2)[0].semantic_edit_values["remark"] == "2"
+
+
 def test_selection_index_matches_only_direct_identity_overlaps():
     source = [SimpleNamespace(row_id=key) for key in ("A", "B", "C", "D")]
     tokens = {"A": {"p1"}, "B": {"p1", "p2"}, "C": {"p2"}, "D": {"p3"}}

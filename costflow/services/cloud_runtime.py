@@ -660,10 +660,14 @@ class VerifiedSnapshotStore:
                     from .flow_block_cache import read_ready_facts
 
                     try:
-                        payload = read_ready_facts(conn, scope_key, self._decode_payload(protected), self._decode_payload,
-                                                   lambda data: self._decode_payload(data, parsed_floats=True),
-                                                   hashlib.sha256(protected).hexdigest())
-                    except (ValueError, TypeError, KeyError, OSError, ReadCacheProtectionError, zlib.error):
+                        payload = read_ready_facts(
+                            conn, scope_key, self._decode_payload(protected), self._decode_payload,
+                            lambda data: self._decode_payload(data, parsed_floats=True),
+                            hashlib.sha256(protected).hexdigest(),
+                            encode_proof=lambda value: self._protector.protect(_compressed_snapshot_payload(value)),
+                        )
+                    except (ValueError, TypeError, KeyError, IndexError, AttributeError, OSError,
+                            ReadCacheProtectionError, zlib.error):
                         payload = None
                 if payload is None:
                     payload = self._decode_stored_payload(conn, protected, scope_key)
@@ -1599,9 +1603,39 @@ class VerifiedSnapshotStore:
             header, value = self._decode_payload(blobs[name])
             if header != ["flow.column.v4", scope_key, name]:
                 raise ValueError("FLOW display column binding changed")
+            if name == "style":
+                from .flow_ready_grid import compact_legacy_editor_styles
+
+                compact = compact_legacy_editor_styles(value)
+                if compact is not None:
+                    self._compact_flow_style(scope_key, binding, record[0], digests, blobs[name], compact)
+                    return compact
             return value
 
         return read, blobs.keys()
+
+    def _compact_flow_style(self, scope_key, binding, previous_head, digests, previous_style, style):
+        """Replace just the verified style column within its original display generation."""
+        try:
+            raw = json.dumps([["flow.column.v4", scope_key, "style"], style], ensure_ascii=False,
+                             allow_nan=False, separators=(",", ":")).encode()
+            blob = self._protector.protect(_SNAPSHOT_CACHE_ZLIB_PREFIX + zlib.compress(raw, 1))
+            updated = dict(digests, style=hashlib.sha256(blob).hexdigest())
+            head = self._protector.protect(_compressed_snapshot_payload([["flow.columns.v4", scope_key, binding], updated]))
+            with self._lock, self._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                current = conn.execute("SELECT payload FROM flow_display_columns WHERE scope_key=? AND field='' "
+                                       "AND binding=?", (scope_key, binding)).fetchone()
+                if current is None or current[0] != previous_head:
+                    return
+                written = conn.execute("UPDATE flow_display_columns SET binding=?,payload=? WHERE scope_key=? "
+                                       "AND field='style' AND payload=?",
+                                       (hashlib.sha256(raw).hexdigest(), blob, scope_key, previous_style))
+                if written.rowcount:
+                    conn.execute("UPDATE flow_display_columns SET payload=? WHERE scope_key=? AND field=''",
+                                 (head, scope_key))
+        except (sqlite3.Error, OSError, ReadCacheProtectionError):
+            pass  # The pinned, verified representation can still serve this open.
 
     def write_flow_display_columns(self, scope, binding, columns, *, revision, content_hash):
         scope_key = _scope_key(scope)

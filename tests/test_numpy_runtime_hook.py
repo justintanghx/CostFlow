@@ -48,10 +48,20 @@ def test_numpy_runtime_hook_skips_missing_numpy_libs(monkeypatch, tmp_path: Path
     assert calls == []
 
 
-def test_costflow_spec_registers_numpy_runtime_hook() -> None:
-    assert 'runtime_hooks=["runtime_hooks/pyi_rth_numpy_dll.py"]' in (
-        ROOT / "CostFlow.spec"
-    ).read_text(encoding="utf-8")
+@pytest.mark.parametrize("profile", ["production", "validation"])
+def test_costflow_spec_registers_numpy_runtime_hook(monkeypatch, profile) -> None:
+    monkeypatch.setenv("COSTFLOW_BUILD_PROFILE", profile)
+    tree = ast.parse((ROOT / "CostFlow.spec").read_text(encoding="utf-8"))
+    analysis, = (node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                 and isinstance(node.func, ast.Name) and node.func.id == "Analysis")
+    hooks, = (kw.value for kw in analysis.keywords if kw.arg == "runtime_hooks")
+    registered = eval(compile(ast.Expression(hooks), "CostFlow.spec", "eval"),
+                      {"__builtins__": {}, "_os": os})
+    expected = ["runtime_hooks/pyi_rth_numpy_dll.py"]
+    if profile == "validation":
+        expected.insert(0, "runtime_hooks/pyi_rth_validation_profile.py")
+    assert registered == expected
+    assert all((ROOT / path).is_file() for path in registered)
 
 
 def test_costflow_spec_excludes_environment_poppler_icu_collision() -> None:

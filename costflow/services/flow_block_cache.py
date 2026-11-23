@@ -71,15 +71,16 @@ def write(conn, scope_key, payload, encode, *, previous=None):
             "metadata": {key: value for key, value in payload.items() if key != "rows"}}
 
 
-def _restore_bucket_index(conn, scope_key, reference, context, block_hashes, decode):
+def _restore_bucket_index(conn, scope_key, reference, context, block_hashes, decode, *, proof=None):
     # Older caches and damaged optional proofs take the full verification path.
     # The actual encrypted bytes and every bucket position are checked on each read.
     try:
-        record = conn.execute("SELECT payload FROM verified_flow_block_checks WHERE scope_key=?",
-                              (scope_key,)).fetchone()
-        if record is None:
-            return None
-        proof = decode(bytes(record[0]))
+        if proof is None:
+            record = conn.execute("SELECT payload FROM verified_flow_block_checks WHERE scope_key=?",
+                                  (scope_key,)).fetchone()
+            if record is None:
+                return None
+            proof = decode(bytes(record[0]))
         if (proof["schema"] != _BLOCK_CHECK_SCHEMA or proof["scope_key"] != scope_key
                 or proof["blocks"] != block_hashes or proof["reference"] != reference):
             return None
@@ -93,6 +94,16 @@ def _restore_bucket_index(conn, scope_key, reference, context, block_hashes, dec
         # A malformed auxiliary record is not evidence of corrupted business data.
         return None
     return None
+
+
+def _freeze_block_rows(block, layouts, templates):
+    _share_block_text(block["rows"], {})
+    rows = []
+    for row in block["rows"]:
+        if "field_mutations" in row:
+            row["field_mutations"] = compact_flow_edit_routes(row["field_mutations"], templates)
+        rows.append(freeze_flow_row(row, layouts))
+    return rows
 
 
 def _share_block_text(value, strings):
@@ -139,7 +150,45 @@ def _page_head(conn, scope_key, head_digest, order_blob, block_hashes, decode):
     return binding, proof, matches
 
 
-def read_ready_facts(conn, scope_key, stub, decode, decode_prepared, head_digest):
+def _verified_delta_pages(conn, scope_key, previous, reference, context, hashes, raw_pages, decode_block):
+    """Recheck changed canonical bytes and retain proofs for byte-identical sibling buckets."""
+    if (not isinstance(previous, dict) or previous.get("schema") != _BLOCK_CHECK_SCHEMA
+            or previous.get("scope_key") != scope_key):
+        return None
+    old = previous["reference"]
+    old_manifest, target = old["manifest"], reference["manifest"]
+    hashes_before = previous.get("blocks")
+    old_buckets = previous.get("row_hashes")
+    if (old.get("scope_key") != scope_key or old == reference
+            or old_manifest.get("row_hash_schema") != target.get("row_hash_schema")
+            or len(old_manifest["bucket_hashes"]) != 256 or len(target["bucket_hashes"]) != 256
+            or not isinstance(hashes_before, list) or len(hashes_before) != 256
+            or not isinstance(old_buckets, list) or len(old_buckets) != 256
+            or any(not isinstance(bucket, dict) for bucket in old_buckets)):
+        return None
+    changed = {i for i, (before, after) in enumerate(zip(
+        old_manifest["bucket_hashes"], target["bucket_hashes"], strict=True)) if before != after}
+    # Only the original bytes of changed buckets are checked below. A
+    # separately prepared copy must earn its own proof via the regular reader.
+    if not changed <= raw_pages or any(hashes_before[i] != hashes[i] for i in range(256) if i not in changed):
+        return None
+    buckets = list(old_buckets)
+    for number in changed:
+        record = conn.execute("SELECT payload FROM verified_flow_blocks WHERE scope_key=? AND bucket_id=?",
+                              (scope_key, number)).fetchone()
+        block = decode_block(record[0])
+        if block.get("scope_key") != scope_key or block.get("bucket_id") != number:
+            return None
+        actual = FlowBucketIndex(context, block["rows"], parsed_floats=True)
+        entries = actual.row_hashes(number)
+        if len(entries) != len(block["rows"]) or actual.bucket_hashes[number] != target["bucket_hashes"][number]:
+            return None
+        buckets[number] = dict(entries)
+    index = FlowBucketIndex.from_verified_block_hashes(context, buckets)
+    return (index, buckets) if index.manifest() == target else None
+
+
+def read_ready_facts(conn, scope_key, stub, decode, decode_prepared, head_digest, *, encode_proof=None):
     """Use only previously verified, byte-identical original and prepared buckets."""
     from .flow_row_store import FlowFactPages
 
@@ -159,26 +208,30 @@ def read_ready_facts(conn, scope_key, stub, decode, decode_prepared, head_digest
     blobs = []
     hashes = []
     originals = []
-    unprepared = []
+    raw_pages = set()
     cursor = conn.execute(
         "SELECT b.bucket_id,b.payload,p.original_hash,p.payload AS prepared FROM verified_flow_blocks b "
         "LEFT JOIN flow_prepared_blocks p ON b.scope_key=p.scope_key AND b.bucket_id=p.bucket_id "
         "WHERE b.scope_key=? ORDER BY b.bucket_id", (scope_key,))
     domain = flow_prepared_block.SCHEMA.encode("ascii")
-    for record in cursor:
-        if record["bucket_id"] != len(blobs):
-            return None
+    def verify(record):
         original = hashlib.sha256(record["payload"]).digest()
+        original_hex = original.hex()
         prepared = record["prepared"]
-        if prepared is None:
-            unprepared.append(record["bucket_id"])
-            hashes.append(original.hex())
-        else:
-            if original.hex() != record["original_hash"]:
-                return None
-            hashes.append(hashlib.sha256(domain + original + hashlib.sha256(prepared).digest()).hexdigest())
-        originals.append(original.hex())
-        blobs.append(prepared)
+        if prepared is None or original_hex != record["original_hash"]:
+            return record["bucket_id"], original_hex, original_hex, True, record["payload"]
+        pair = hashlib.sha256(domain + original + hashlib.sha256(prepared).digest()).hexdigest()
+        return record["bucket_id"], original_hex, pair, False, prepared
+
+    for number, original, digest, raw, blob in _map_cache_records(
+            cursor, verify, workers=2 if len(identities) > 1000 else 0):
+        if number != len(blobs):
+            return None
+        originals.append(original)
+        hashes.append(digest)
+        blobs.append(blob)
+        if raw:
+            raw_pages.add(number)
     if len(blobs) != 256:
         return None
     _binding, proof, checked = _page_head(conn, scope_key, head_digest, order_blob, hashes, decode)
@@ -195,14 +248,41 @@ def read_ready_facts(conn, scope_key, stub, decode, decode_prepared, head_digest
         # when a caller actually needs its business facts.
         by_identity = None
     else:
-        index = _restore_bucket_index(conn, scope_key, reference, context, hashes, decode)
-        if index is None or any(index.row_hashes(n) for n in unprepared):
+        if proof is None:
             return None
+        previous = decode(proof)
+        index = _restore_bucket_index(conn, scope_key, reference, context, hashes, decode, proof=previous)
+        refreshed = None
+        if index is None:
+            refreshed = _verified_delta_pages(conn, scope_key, previous, reference, context,
+                                              hashes, raw_pages, decode_prepared)
+            if refreshed is None:
+                return None
+            index, buckets = refreshed
         by_identity = {k: number for number in range(256) for k in index.row_hashes(number)}
     if index.row_count != len(identities) or (not checked and set(identities) != by_identity.keys()):
         return None
 
+    if not checked and encode_proof is not None:
+        try:
+            if refreshed is not None:
+                updated = dict(previous, reference=reference, blocks=hashes, row_hashes=buckets)
+                conn.execute("INSERT OR REPLACE INTO verified_flow_block_checks VALUES (?,?)",
+                             (scope_key, encode_proof(updated)))
+            binding, _, matches = _page_head(conn, scope_key, head_digest, order_blob, hashes, decode)
+            if binding is not None and not matches:
+                conn.execute("INSERT OR REPLACE INTO verified_flow_page_heads VALUES (?,?)",
+                             (scope_key, encode_proof(binding)))
+        except Exception:
+            pass  # A read-only cache still serves the verified transaction.
+
     def open_bucket(number, layouts):
+        if number in raw_pages:
+            block = decode_prepared(blobs[number])
+            if block.get("scope_key") != scope_key or block.get("bucket_id") != number:
+                raise ValueError("FLOW original bucket belongs to a different authority")
+            rows = _freeze_block_rows(block, layouts, {})
+            return {row["row_key"]: row for row in rows}
         header, packed = decode_prepared(blobs[number])
         if header != [flow_prepared_block.SCHEMA, scope_key, number, originals[number]]:
             raise ValueError("FLOW prepared bucket belongs to a different authority")
@@ -219,9 +299,6 @@ def read_ready_facts(conn, scope_key, stub, decode, decode_prepared, head_digest
 
 def _prepared_records(cursor, scope_key, decode, parallel_decode):
     """Overlap DPAPI reads for a bounded window of independent immutable buckets."""
-    from collections import deque
-    from concurrent.futures import ThreadPoolExecutor
-
     def decode_bound(record):
         original_hash = hashlib.sha256(record["payload"]).hexdigest()
         prepared = record["prepared"]
@@ -235,14 +312,21 @@ def _prepared_records(cursor, scope_key, decode, parallel_decode):
                 pass  # Use the authoritative block on the owning SQLite thread.
         return record, original_hash, None
 
-    if not parallel_decode:
-        yield from map(decode_bound, cursor)
-        return
+    yield from _map_cache_records(cursor, decode_bound, workers=4 if parallel_decode else 0)
 
+
+def _map_cache_records(cursor, transform, *, workers):
+    """Keep SQLite on its owning thread and pin at most four independent blocks in flight."""
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+
+    if not workers:
+        yield from map(transform, cursor)
+        return
     pending = deque()
-    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="flow-cache") as pool:
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="flow-cache") as pool:
         for record in cursor:
-            pending.append(pool.submit(decode_bound, record))
+            pending.append(pool.submit(transform, record))
             if len(pending) == 4:
                 yield pending.popleft().result()
         while pending:
@@ -297,12 +381,7 @@ def _read(conn, scope_key, stub, decode, parsed_floats, encode_proof, encode_pre
             block = decode(protected)
             if block.get("scope_key") != scope_key or block.get("bucket_id") != number:
                 raise ValueError("FLOW cache bucket binding mismatch")
-            _share_block_text(block["rows"], {})
-            block_rows = []
-            for row in block["rows"]:
-                if "field_mutations" in row:
-                    row["field_mutations"] = compact_flow_edit_routes(row["field_mutations"], edit_templates)
-                block_rows.append(freeze_flow_row(row, value_layouts))
+            block_rows = _freeze_block_rows(block, value_layouts, edit_templates)
             del block
             if encode_prepared is not None:
                 packed = flow_prepared_block.pack(block_rows)

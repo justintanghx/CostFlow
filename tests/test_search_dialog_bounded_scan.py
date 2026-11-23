@@ -33,6 +33,35 @@ def _finish(qapp, dialog):
     assert dialog._local_search is None
 
 
+def test_large_result_list_scrolls_and_selects_last_identity(qapp):
+    from PyQt6.QtCore import Qt
+    from costflow.views.search_result_list import SearchResultList
+
+    view = SearchResultList()
+    view.resize(360, 200)
+    view.show()
+    try:
+        labels = []
+        selected = []
+        view.clicked.connect(lambda i: selected.append(i.data(Qt.ItemDataRole.UserRole)))
+
+        def format_label(i):
+            labels.append(i)
+            return str(i)
+
+        view.set_matches(range(30_000), format_label)
+        last = view.results.index(29_999)
+        view.scrollTo(last)
+        qapp.processEvents()
+        rect = view.visualRect(last)
+        assert view.viewport().rect().intersects(rect)
+        QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+        assert selected == [29_999] and view.item(29_999).text() == "29999"
+        assert len(set(labels)) < 100
+    finally:
+        view.close()
+
+
 def test_large_search_yields_and_reaches_last_row(qapp, search_surface):
     dialog, grid, rows = search_surface
     dialog.txt_query.setText("needle")

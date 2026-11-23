@@ -3,7 +3,7 @@ from array import array
 from collections.abc import Sequence
 
 from PyQt6.QtCore import QAbstractListModel, QModelIndex, Qt
-from PyQt6.QtWidgets import QListView, QListWidgetItem
+from PyQt6.QtWidgets import QHeaderView, QListWidgetItem, QTableView
 
 
 class CellMatches(Sequence):
@@ -60,18 +60,30 @@ class _ResultModel(QAbstractListModel):
         return None
 
 
-class SearchResultList(QListView):
+class SearchResultList(QTableView):
     def __init__(self):
         super().__init__()
         self.results = _ResultModel(self)
         self.setModel(self.results)
-        self.setUniformItemSizes(True)
+        # One fixed-height column keeps publication proportional to the visible
+        # rows even when a full-range search returns tens of thousands of hits.
+        self.setShowGrid(False)
+        self.setWordWrap(False)
+        self.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QTableView.SelectionMode.SingleSelection)
+        self.horizontalHeader().hide()
+        self.horizontalHeader().setStretchLastSection(True)
+        header = self.verticalHeader()
+        header.hide()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        header.setDefaultSectionSize(max(header.minimumSectionSize(), self.fontMetrics().height() + 6))
 
     def set_matches(self, matches, format_match):
         self.results.beginResetModel()
         self.results.entries = matches
         self.results.format_match = format_match
         self.results.endResetModel()
+        self.executeDelayedItemsLayout()
 
     def clear(self):
         self.set_matches([], None)

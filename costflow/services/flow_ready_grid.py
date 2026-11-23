@@ -70,7 +70,11 @@ def columns_for_storage(rows, columns, cancelled, *, first_positions=()):
             value = data.get(field)
             if not value:
                 continue
-            if field in SET_FIELDS and isinstance(value, Set) and all(isinstance(k, str) for k in value):
+            if field == "semantic_edit_values":
+                # These are per-row editor values. Reading them through the
+                # authenticated fact page keeps the paint/style dictionary small.
+                entries.append((field, "source", ()))
+            elif field in SET_FIELDS and isinstance(value, Set) and all(isinstance(k, str) for k in value):
                 entries.append((field, "set", tuple(sorted(value))))
             elif isinstance(value, dict) and all(type(k) is str and (x is None or type(x) in (str, bool, int, float))
                                                   for k, x in value.items()):
@@ -96,6 +100,29 @@ def columns_for_storage(rows, columns, cancelled, *, first_positions=()):
             if cancelled is not None and cancelled.is_set():
                 raise InterruptedError("FLOW display preparation cancelled")
             yield ("raw/" if raw else "cell/") + name, _pack_column(rows, name, raw)
+
+
+def compact_legacy_editor_styles(value):
+    """Fold the old per-editor style pools without rebuilding any business row."""
+    import json
+
+    pool, positions = value
+    if not any(field == "semantic_edit_values" and kind == "dict"
+               for record in pool for field, kind, _ in record):
+        return None
+    compact, lookup, slots = [], {}, []
+    for record in pool:
+        entry = [[field, "source", []] if field == "semantic_edit_values" and kind == "dict"
+                 else [field, kind, items] for field, kind, items in record]
+        signature = json.dumps(entry, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        index = lookup.get(signature)
+        if index is None:
+            index = lookup[signature] = len(compact)
+            compact.append(entry)
+        slots.append(index)
+    if any(type(i) is not int or not 0 <= i < len(slots) for i in positions):
+        raise ValueError("invalid FLOW style positions")
+    return [compact, [slots[i] for i in positions]]
 
 
 class FlowReadyGrid:
