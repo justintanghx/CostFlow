@@ -19,6 +19,12 @@ def initialize(conn):
     conn.execute("CREATE TABLE IF NOT EXISTS flow_prepared_blocks ("
                  "scope_key TEXT NOT NULL, bucket_id INTEGER NOT NULL, original_hash TEXT NOT NULL, "
                  "payload BLOB NOT NULL, PRIMARY KEY(scope_key,bucket_id))")
+    conn.execute("CREATE TABLE IF NOT EXISTS flow_checked_page_directory "
+                 "(scope_key TEXT PRIMARY KEY,payload BLOB NOT NULL)")
+    for event, owner in (("INSERT", "NEW"), ("UPDATE", "OLD"), ("DELETE", "OLD")):
+        conn.execute(f"CREATE TRIGGER IF NOT EXISTS flow_invalidate_directory_{event.lower()} "
+                     f"AFTER {event} ON flow_prepared_blocks BEGIN DELETE FROM flow_checked_page_directory "
+                     f"WHERE scope_key={owner}.scope_key; END")
     conn.execute("CREATE TABLE IF NOT EXISTS flow_display_columns (scope_key TEXT NOT NULL, field TEXT NOT NULL,"
                  "binding TEXT NOT NULL,payload BLOB NOT NULL,PRIMARY KEY(scope_key,field))")
     conn.execute("CREATE TABLE IF NOT EXISTS flow_prepared_metadata "
@@ -51,6 +57,7 @@ def initialize(conn):
 
 
 def clear(conn, scope_key):
+    conn.execute("DELETE FROM flow_checked_page_directory WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM verified_flow_page_heads WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM flow_validated_views WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM flow_prepared_blocks WHERE scope_key=?", (scope_key,))
@@ -208,8 +215,37 @@ def _verified_delta_pages(conn, scope_key, previous, reference, context, hashes,
     return (index, buckets) if index.manifest() == target else None
 
 
-def read_ready_facts(conn, scope_key, load_head, decode, decode_prepared, head_digest, *, encode_proof=None):
-    """Use only previously verified, byte-identical original and prepared buckets."""
+def _pinned_page_directory(conn, scope, head_digest, order_blob, decode):
+    directory = conn.execute("SELECT payload FROM flow_checked_page_directory WHERE scope_key=?", (scope,)).fetchone()
+    if directory is None:
+        return None
+    try:
+        binding, entries = decode(directory[0])
+        if (not isinstance(entries, list) or len(entries) != 256 or len(binding) != 5
+                or binding[:4] != ["flow.fact-pages.v1", scope, head_digest, hashlib.sha256(order_blob).hexdigest()]):
+            return None
+        proof = conn.execute("SELECT payload FROM verified_flow_block_checks WHERE scope_key=?", (scope,)).fetchone()
+        if proof is None or hashlib.sha256(proof[0]).hexdigest() != binding[4]:
+            return None
+        originals, hashes = zip(*entries, strict=True)
+        if any(len(bytes.fromhex(value)) != 32 for pair in entries for value in pair):
+            return None
+        blobs = []
+        for number, origin, blob in conn.execute(
+                "SELECT bucket_id,original_hash,payload FROM flow_prepared_blocks WHERE scope_key=? ORDER BY bucket_id",
+                (scope,)):
+            if number != len(blobs) or number >= len(originals) or origin != originals[number]:
+                return None
+            blobs.append(blob)
+        if len(blobs) == len(entries):
+            return proof[0], originals, hashes, blobs
+    except (ValueError, KeyError, TypeError, IndexError, OSError):
+        pass
+    return None
+
+
+def read_ready_facts(conn, scope_key, load_head, decode, decode_prepared, head_digest, *, encode_proof=None, recover_original=None):
+    """Pin the scope, verified order and encrypted pages of a single read transaction."""
     from .flow_row_store import FlowFactPages
 
     record = conn.execute("SELECT payload FROM verified_flow_order WHERE scope_key=?", (scope_key,)).fetchone()
@@ -236,30 +272,37 @@ def read_ready_facts(conn, scope_key, load_head, decode, decode_prepared, head_d
 
     # SQLite reads remain on the transaction owner. Decrypting the independent
     # order and hashing the pinned block bytes can overlap decoding the head.
-    records = conn.execute("SELECT bucket_id,original_hash,payload FROM flow_prepared_blocks "
-                           "WHERE scope_key=? ORDER BY bucket_id", (scope_key,))
-    if len(order_blob) >= 65536:
-        from concurrent.futures import ThreadPoolExecutor
-
-        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="flow-facts") as pool:
-            ordered = pool.submit(decode, order_blob)
-            pending = []
-            first = 0
-            while batch := records.fetchmany(64):
-                pending.append(pool.submit(checked_blocks, batch, first))
-                first += len(batch)
-            stub = load_head()
-            order = ordered.result()
-            blobs, hashes, originals = [], [], []
-            for future in pending:
-                part, digests, sources = future.result()
-                blobs.extend(part)
-                hashes.extend(digests)
-                originals.extend(sources)
-    else:
-        stub = load_head()
+    directory = (_pinned_page_directory(conn, scope_key, head_digest, order_blob, decode)
+                 if recover_original is not None else None)
+    if directory is not None:
+        proof, originals, hashes, blobs = directory
         order = decode(order_blob)
-        blobs, hashes, originals = checked_blocks(records)
+        stub = load_head()
+    else:
+        records = conn.execute("SELECT bucket_id,original_hash,payload FROM flow_prepared_blocks "
+                               "WHERE scope_key=? ORDER BY bucket_id", (scope_key,))
+        if len(order_blob) >= 65536:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=4, thread_name_prefix="flow-facts") as pool:
+                ordered = pool.submit(decode, order_blob)
+                pending = []
+                first = 0
+                while batch := records.fetchmany(64):
+                    pending.append(pool.submit(checked_blocks, batch, first))
+                    first += len(batch)
+                stub = load_head()
+                order = ordered.result()
+                blobs, hashes, originals = [], [], []
+                for future in pending:
+                    part, digests, sources = future.result()
+                    blobs.extend(part)
+                    hashes.extend(digests)
+                    originals.extend(sources)
+        else:
+            stub = load_head()
+            order = decode(order_blob)
+            blobs, hashes, originals = checked_blocks(records)
     reference = stub.get(REFERENCE)
     if not isinstance(reference, dict) or reference.get("scope_key") != scope_key or order["scope_key"] != scope_key:
         return None
@@ -267,8 +310,8 @@ def read_ready_facts(conn, scope_key, load_head, decode, decode_prepared, head_d
     payload = {k: freeze_flow_value(v) for k, v in stub["metadata"].items()}
     context = bundle_root_context(reference["context"], payload)
     raw_pages = set()
-    checked = False
-    if len(blobs) == 256:
+    checked = directory is not None
+    if not checked and len(blobs) == 256:
         _binding, proof, checked = _page_head(conn, scope_key, head_digest, order_blob, hashes, decode)
     if not checked:
         # The authenticated page head already checks the actual order ciphertext
@@ -346,14 +389,37 @@ def read_ready_facts(conn, scope_key, load_head, decode, decode_prepared, head_d
         except Exception:
             pass  # A read-only cache still serves the verified transaction.
 
+    if directory is None and checked and encode_proof is not None and not raw_pages and recover_original is not None:
+        # Write only after all real page bytes, the original order and the
+        # canonical proof have matched in this transaction.
+        binding = ["flow.fact-pages.v1", scope_key, head_digest, hashlib.sha256(order_blob).hexdigest(),
+                   hashlib.sha256(proof).hexdigest()]
+        import sqlite3
+
+        try:
+            conn.execute("INSERT OR REPLACE INTO flow_checked_page_directory VALUES (?,?)",
+                         (scope_key, encode_proof([binding, list(zip(originals, hashes, strict=True))])))
+        except (sqlite3.Error, OSError):
+            pass
+
     def open_bucket(number, layouts):
-        if number in raw_pages:
-            block = decode_prepared(blobs[number])
+        data = blobs[number]
+        raw = number in raw_pages
+        if directory is not None:
+            origin = bytes.fromhex(originals[number])
+            pair = hashlib.sha256(domain + origin + hashlib.sha256(data).digest()).hexdigest()
+            if pair != hashes[number]:
+                data = recover_original(number)
+                if data is None or hashlib.sha256(data).hexdigest() != originals[number]:
+                    raise ValueError("FLOW fact page and its recovery source failed verification")
+                raw = True
+        if raw:
+            block = decode_prepared(data)
             if block.get("scope_key") != scope_key or block.get("bucket_id") != number:
                 raise ValueError("FLOW original bucket belongs to a different authority")
             rows = _freeze_block_rows(block, layouts, {})
             return {row["row_key"]: row for row in rows}
-        header, packed = decode_prepared(blobs[number])
+        header, packed = decode_prepared(data)
         if header != [flow_prepared_block.SCHEMA, scope_key, number, originals[number]]:
             raise ValueError("FLOW prepared bucket belongs to a different authority")
         values = {row["row_key"]: row for row in flow_prepared_block.unpack(packed, layouts)}

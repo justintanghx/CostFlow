@@ -672,13 +672,19 @@ class VerifiedSnapshotStore:
                     from .flow_block_cache import read_ready_facts
                     from .flow_prepared_metadata import read_head
 
+                    def recover_original(number):
+                        with self._connect() as recovery:
+                            row = recovery.execute("SELECT payload FROM verified_flow_blocks "
+                                                   "WHERE scope_key=? AND bucket_id=?", (scope_key, number)).fetchone()
+                            return None if row is None else row[0]
+
                     try:
                         payload = read_ready_facts(
                             conn, scope_key,
                             lambda: read_head(conn, scope_key, protected, head_digest, self._decode_payload, self._protector),
                             self._decode_payload,
                             lambda data: self._decode_payload(data, parsed_floats=True),
-                            head_digest,
+                            head_digest, recover_original=recover_original,
                             encode_proof=lambda value: self._protector.protect(_compressed_snapshot_payload(value)),
                         )
                     except (ValueError, TypeError, KeyError, IndexError, AttributeError, OSError,

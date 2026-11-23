@@ -21,9 +21,9 @@ from tests.test_cloud_runtime import _Adapter, _manifest, _Protector, _scope
 from tests.test_cloud_view_authority import _envelope
 
 
-def _cached_runtime(tmp_path, *, mutate=None, root=False, compact=True):
+def _cached_runtime(tmp_path, *, mutate=None, root=False, compact=True, row_count=8):
     scope = _scope(project_id="project")
-    payload = _envelope(scope, flow_row_count=8).payload
+    payload = _envelope(scope, flow_row_count=row_count).payload
     payload["projection_revision"] = "r1"
     payload["presentation"]["authority_evidence"]["project_row_counts"] = {
         scope.project_id: len(payload["rows"])
@@ -628,6 +628,37 @@ def test_ready_facts_support_verified_delta_and_reject_altered_bytes(tmp_path, r
                    (b"damaged", bucket_id(original.identity_order[0])))
     recovered = reopened.load_validated_view_snapshot(scope, last_known=True)
     assert recovered.rows == original
+
+
+def test_checked_fact_directory_recovers_actual_page_and_keeps_older_generation(tmp_path):
+    from costflow.services.flow_bucket_hash import bucket_id
+
+    runtime, cache, envelope = _cached_runtime(tmp_path, row_count=1792)
+    scope = envelope.manifest.scope
+    key = cloud_runtime._scope_key(scope)
+    assert cache.load_current(scope) and cache.load_current(scope)
+    cache.write_flow_layout(scope, "prepared", [[], []],
+                            revision=envelope.manifest.revision, content_hash=envelope.manifest.content_hash)
+    assert runtime.load_validated_view_snapshot(scope, last_known=True) is not None
+    def reopen():
+        return HttpCloudRuntime(runtime._adapter, cache=VerifiedSnapshotStore(cache.path, protector=_Protector()),
+                                authorized_project_ids=(scope.project_id,))
+
+    pinned = reopen().load_validated_view_snapshot(scope, last_known=True).rows
+    expected = envelope.payload["rows"][0]
+    number = bucket_id(expected["row_key"])
+    with cache._connect() as db:
+        receipt, = db.execute("SELECT payload FROM flow_checked_page_directory WHERE scope_key=?", (key,)).fetchone()
+        db.execute("UPDATE flow_prepared_blocks SET payload=X'00' WHERE scope_key=? AND bucket_id=?", (key, number))
+        assert db.execute("SELECT payload FROM flow_checked_page_directory WHERE scope_key=?", (key,)).fetchone() is None
+        # Inject a stale but authentic directory to exercise content verification on access.
+        db.execute("INSERT INTO flow_checked_page_directory VALUES(?,?)", (key, receipt))
+    rows = reopen().load_validated_view_snapshot(scope, last_known=True).rows
+    assert rows.row(expected["row_key"]) == expected
+    assert pinned.row(expected["row_key"]) == expected
+    with cache._connect() as db:
+        db.execute("UPDATE verified_flow_blocks SET payload=X'00' WHERE scope_key=? AND bucket_id=?", (key, number))
+        assert db.execute("SELECT payload FROM flow_checked_page_directory WHERE scope_key=?", (key,)).fetchone() is None
 
 
 @pytest.mark.parametrize("alter", [None, "changed", "unchanged"])

@@ -42,7 +42,9 @@ class FlowSelectionIndex:
             for position in indices:
                 members = membership[position]
                 if members is None:
-                    membership[position] = [number]
+                    membership[position] = number
+                elif type(members) is int:
+                    membership[position] = [members, number]
                 else:
                     members.append(number)
         return groups, membership
@@ -74,7 +76,11 @@ class FlowSelectionIndex:
                 if position is None:
                     return None
                 selected.add(position)
-                memberships.update(self.membership[position] or ())
+                member = self.membership[position]
+                if type(member) is int:
+                    memberships.add(member)
+                elif member is not None:
+                    memberships.update(member)
             last = max(last, end)
         # Expand exactly one hop, as in the original intersection of identity
         # tokens. A row matched via one token must not contribute its other tokens.
