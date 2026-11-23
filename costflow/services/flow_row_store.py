@@ -177,7 +177,7 @@ class _FlowFactReference(FlowValueDict):
     __ior__ = _readonly
 
     def __init__(self, pages, number, identity):
-        super().__init__({"row_key": identity})
+        dict.__setitem__(self, "row_key", identity)
         self._pages = pages
         self._number = number
         self._identity = identity

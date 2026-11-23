@@ -548,6 +548,7 @@ class VerifiedSnapshotStore:
                     "flow_display_search",
                     "flow_display_layout",
                     "flow_display_fast_search",
+                    "flow_prepared_metadata",
                     "flow_display_columns",
                     "flow_prepared_blocks",
                     "flow_validated_views",
@@ -656,6 +657,7 @@ class VerifiedSnapshotStore:
             )
             try:
                 protected = bytes(row["payload"])
+                head_digest = hashlib.sha256(protected).hexdigest()
                 payload = None
                 if (consume_fresh is not None and scope.view_key == "flow"
                         and manifest.content_hash_schema in {"snapshot_canonical.v1", "flow_bucket_root.v1"}
@@ -663,12 +665,14 @@ class VerifiedSnapshotStore:
                         and not {"_decode_stored_payload", "_decode_payload", "_connect"}.intersection(vars(self))
                         and conn.execute("SELECT 1 FROM flow_display_layout WHERE scope_key=?", (scope_key,)).fetchone()):
                     from .flow_block_cache import read_ready_facts
+                    from .flow_prepared_metadata import read_head
 
                     try:
                         payload = read_ready_facts(
-                            conn, scope_key, self._decode_payload(protected), self._decode_payload,
+                            conn, scope_key, read_head(conn, scope_key, protected, head_digest,
+                                                       self._decode_payload, self._protector), self._decode_payload,
                             lambda data: self._decode_payload(data, parsed_floats=True),
-                            hashlib.sha256(protected).hexdigest(),
+                            head_digest,
                             encode_proof=lambda value: self._protector.protect(_compressed_snapshot_payload(value)),
                         )
                     except (ValueError, TypeError, KeyError, IndexError, AttributeError, OSError,
@@ -680,7 +684,6 @@ class VerifiedSnapshotStore:
                 # A digest of the head bytes actually decoded in this transaction
                 # binds every non-row field. The block reader separately proves
                 # the contents and order of the facts to their canonical root.
-                head_digest = hashlib.sha256(protected).hexdigest()
                 self._verify_restored_flow(conn, envelope, head_digest=head_digest)
             except Exception:
                 conn.execute(

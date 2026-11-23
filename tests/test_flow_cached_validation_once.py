@@ -824,3 +824,44 @@ def test_compressed_query_verifies_actual_bytes_and_rejects_stale_writes(tmp_pat
     assert older("search") == text
     with cache._connect() as db:
         assert tuple(db.execute("SELECT source_digest,payload FROM flow_display_fast_search").fetchone()) == head
+
+
+def test_prepared_metadata_checks_source_bytes_and_restores_typed_immutable_values(tmp_path):
+    import hashlib
+    import json
+
+    pytest.importorskip("compression.zstd")
+    from costflow.services.flow_prepared_metadata import read_head
+
+    _, cache, _ = _cached_runtime(tmp_path)
+    shared = {"amount": -0.0, "limit": 2**82, "stages": [True, 1, 1.0, None, "中文"]}
+    source = {"metadata": {"a": shared, "b": shared, "text": "x" * 270000}, "order": [1, 2]}
+    original = json.dumps(source, ensure_ascii=False).encode()
+    new = original.replace(b'"limit"', b'"limit2"')
+    reads = []
+
+    def decode(blob):
+        reads.append(1)
+        return json.loads(blob)
+
+    with cache._connect() as db:
+        def read(blob, scope):
+            return read_head(db, scope, blob, hashlib.sha256(blob).hexdigest(), decode, cache._protector)
+
+        assert read(original, "test") == source
+        restored = read(original, "test")
+        assert len(reads) == 1
+        assert json.dumps(restored["metadata"]) == json.dumps(source["metadata"])
+        assert restored["metadata"]["a"] is restored["metadata"]["b"]
+        with pytest.raises(TypeError):
+            restored["metadata"]["a"]["stages"].append(0)
+        assert read(new, "test")["metadata"]["a"]["limit2"] == 2**82
+        assert len(reads) == 2
+        record = db.execute("SELECT payload FROM flow_prepared_metadata WHERE scope_key='test'").fetchone()[0]
+        db.execute("UPDATE flow_prepared_metadata SET payload=?", (record[:5],))
+        assert read(new, "test") == json.loads(new)
+        assert len(reads) == 3
+        digest = hashlib.sha256(new).hexdigest()
+        db.execute("INSERT INTO flow_prepared_metadata VALUES(?,?,?)", ("different", digest, record))
+        assert read(new, "different") == json.loads(new)
+        assert len(reads) == 4

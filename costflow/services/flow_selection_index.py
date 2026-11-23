@@ -2,10 +2,10 @@
 
 
 class FlowSelectionIndex:
-    def __init__(self, known, groups, by_id):
-        self.known = known
+    def __init__(self, positions, groups, membership):
+        self.positions = positions
         self.groups = groups
-        self.by_id = by_id
+        self.membership = membership
 
     @staticmethod
     def overlaps(rows, identities):
@@ -22,21 +22,25 @@ class FlowSelectionIndex:
 
     @classmethod
     def restore(cls, rows, overlaps):
-        known = {row.row_id for row in rows}
-        if len(known) != len(rows) or not all(known) or "-1" in known or type(overlaps) is not list:
+        positions = {row.row_id: i for i, row in enumerate(rows)}
+        if len(positions) != len(rows) or not all(positions) or "-1" in positions or type(overlaps) is not list:
             raise ValueError("ambiguous FLOW selection identities")
-        groups, by_id = [], {}
+        membership = [None] * len(rows)
+        groups = []
         for indices in overlaps:
             if (not isinstance(indices, list) or len(indices) < 2
                     or any(type(i) is not int or not 0 <= i < len(rows) for i in indices)
                     or len(set(indices)) != len(indices)):
                 raise ValueError("invalid FLOW selection membership")
-            members = frozenset(rows[i].row_id for i in indices)
             number = len(groups)
-            groups.append(members)
-            for identity in members:
-                by_id.setdefault(identity, []).append(number)
-        return cls(known, groups, by_id)
+            groups.append(tuple(indices))
+            for position in indices:
+                members = membership[position]
+                if members is None:
+                    membership[position] = [number]
+                else:
+                    members.append(number)
+        return cls(positions, groups, membership)
 
     def selected_ranges(self, source, ranges, target):
         selected = set()
@@ -45,10 +49,11 @@ class FlowSelectionIndex:
         for first, end in ranges:
             for i in range(max(first, last + 1), min(end + 1, len(source))):
                 identity = source[i].row_id
-                if identity not in self.known:
+                position = self.positions.get(identity)
+                if position is None:
                     return None
-                selected.add(identity)
-                memberships.update(self.by_id.get(identity, ()))
+                selected.add(position)
+                memberships.update(self.membership[position] or ())
             last = max(last, end)
         # Expand exactly one hop, as in the original intersection of identity
         # tokens. A row matched via one token must not contribute its other tokens.
@@ -57,9 +62,10 @@ class FlowSelectionIndex:
         result = []
         start = None
         for i, row in enumerate(target):
-            if row.row_id not in self.known:
+            position = self.positions.get(row.row_id)
+            if position is None:
                 return None
-            if row.row_id in selected:
+            if position in selected:
                 if start is None:
                     start = i
             elif start is not None:

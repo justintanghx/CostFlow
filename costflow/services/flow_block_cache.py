@@ -21,6 +21,8 @@ def initialize(conn):
                  "payload BLOB NOT NULL, PRIMARY KEY(scope_key,bucket_id))")
     conn.execute("CREATE TABLE IF NOT EXISTS flow_display_columns (scope_key TEXT NOT NULL, field TEXT NOT NULL,"
                  "binding TEXT NOT NULL,payload BLOB NOT NULL,PRIMARY KEY(scope_key,field))")
+    conn.execute("CREATE TABLE IF NOT EXISTS flow_prepared_metadata "
+                 "(scope_key TEXT PRIMARY KEY, source_digest TEXT NOT NULL, payload BLOB NOT NULL)")
     conn.execute("CREATE TABLE IF NOT EXISTS flow_display_fast_search "
                  "(scope_key TEXT PRIMARY KEY, source_digest TEXT NOT NULL, payload BLOB NOT NULL)")
     conn.execute("CREATE TABLE IF NOT EXISTS flow_display_layout "
@@ -48,6 +50,7 @@ def clear(conn, scope_key):
     conn.execute("DELETE FROM flow_prepared_blocks WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM flow_display_columns WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM flow_display_fast_search WHERE scope_key=?", (scope_key,))
+    conn.execute("DELETE FROM flow_prepared_metadata WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM flow_display_layout WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM flow_display_search WHERE scope_key=?", (scope_key,))
     conn.execute("DELETE FROM verified_flow_block_checks WHERE scope_key=?", (scope_key,))

@@ -5473,7 +5473,7 @@ class CloudAuthorityMixin:
             and installed["context"] == _capture_cloud_grid_context(self, mode, candidate_fallback=False).identity
             and installed["grid"] is self._v2_dyn_grid
             and installed["model"] is self._v2_dyn_grid.grid_model()
-            and installed["rows"] == tuple(id(row) for row in self._v2_dyn_grid.grid_model().rows())
+            and installed["model"].has_row_sequence(installed["rows"])
         )
         if retained is not None:
             rows, flat_layout = retained["base_rows"], retained["flat_layout"]
@@ -5621,7 +5621,7 @@ class CloudAuthorityMixin:
                     "generation": generation, "flow_key": flow_reuse_key,
                     "context": _capture_cloud_grid_context(self, mode, candidate_fallback=False).identity,
                     "grid": self._v2_dyn_grid, "model": model,
-                    "rows": tuple(id(row) for row in model.rows()),
+                    "rows": model.rows(),
                     "flat_layout": flat_layout, "footer": footer,
                 }
             else:
@@ -5640,7 +5640,11 @@ class CloudAuthorityMixin:
         if not local_repaint:
             self._v2_cloud_page_unavailable_reason = ""
             self._v2_cloud_sse_unavailable_reason = ""
-        self._v2_base_grid_rows = list(rows)
+        # Retain the owned base when the confirmed navigation still uses each
+        # identical row. The display projection is bound to that base list.
+        if (not reuse_installation or len(rows) != len(self._v2_base_grid_rows)
+                or any(a is not b for a, b in zip(rows, self._v2_base_grid_rows, strict=True))):
+            self._v2_base_grid_rows = list(rows)
         self._v2_cloud_financial_display = display
         if mode == ViewMode.FLOW:
             self._v2_cloud_flow_next_cursor = str(
@@ -5791,7 +5795,7 @@ class CloudAuthorityMixin:
             if installation is not None:
                 # Filters may have replaced the initial model rows. Bind reuse
                 # to the final displayed model, including its filter footer.
-                installation["rows"] = tuple(id(row) for row in self._v2_dyn_grid.grid_model().rows())
+                installation["rows"] = self._v2_dyn_grid.grid_model().rows()
                 installation["flow_key"] = self._v2_flow_projection_reuse_key(snapshot)
                 footers = self._v2_dyn_grid._footer_model.rows()
                 installation["footer"] = footers[0] if footers else None
