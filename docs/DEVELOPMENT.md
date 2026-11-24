@@ -67,7 +67,7 @@ repeat transfer, not initial loading or every Qt repaint; publication remains a
 background task. The local synthetic PostgreSQL checks do not establish production
 RLS/owner equivalence, installed-client acceptance or a released update.
 
-### 2.4.28 desktop integration
+### 2.4.28 candidate desktop integration
 
 The production profile uses the existing 2.4.26 receipt lookup, FLOW bundle
 and project facts v2 endpoints. The validation profile requests compact

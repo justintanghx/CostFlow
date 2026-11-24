@@ -1,6 +1,6 @@
 # CostFlow_X 版本演进
 
-## 2.4.28 — Unified desktop candidate
+## 2.4.28
 
 - Reuse checked FLOW presentation and search data across opens and filters.
 - Reconcile pending edits through the receipt endpoint supported by each deployment.
