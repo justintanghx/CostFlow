@@ -882,10 +882,11 @@ def test_corrupt_bundle_never_returns_candidate(fault):
 def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferences(profiles, factory, expired_access, monkeypatch, tmp_path):
     import httpx
 
-    metadata, payload, encoded = _fixture()
+    metadata, payload, encoded = _bucket_row_fixture() if factory else _fixture()
     encoding = "normalized-row-arrays.v6" if factory else "normalized-row-arrays.v4"
     if profiles:
         encoded = encode_flow_bundle(metadata, payload, row_encoding=encoding)
+    scope = CloudScope("u1", "local", metadata["scope_key"], "flow")
     calls = []
     tokens = ["token"]
 
@@ -911,6 +912,9 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
         if request.url.path == "/runtime/snapshots":
             assert request.headers["X-CostFlow-Flow-Bundle"] == "flow_bundle.v1"
             assert request.headers.get("X-CostFlow-Flow-Row-Encoding") == (encoding if profiles else None)
+            if factory:
+                assert request.headers["X-CostFlow-Flow-Root"] == "flow_bucket_root.v1"
+                assert request.headers["X-CostFlow-Flow-Row-Hash"] == "flow_row_buckets.v1"
             assert request.headers["X-CostFlow-Expected-User-Id"] == "u1"
             if expired_access and len(calls) == 1:
                 return httpx.Response(401, json={"code": "invalid_token"})
@@ -918,7 +922,9 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
             return Response(200, headers={"Content-Encoding": "gzip", "X-CostFlow-Flow-Bundle": "flow_bundle.v1",
                 "Content-Type": "application/x-costflow-flow-bundle+ndjson"}, stream=Stream())
         assert request.url.path == "/runtime/flow/preferences"
-        return httpx.Response(200, json={"scope_key": "p1", "view_key": "flow", "preferences": {"hidden": ["remark"]}})
+        assert request.url.path == "/runtime/flow/preferences"
+        assert request.url.params["scope_key"] == scope.project_id
+        return httpx.Response(200, json={"scope_key": scope.project_id, "view_key": "flow", "preferences": {"hidden": ["remark"]}})
 
     if factory:
         from types import SimpleNamespace
@@ -943,7 +949,7 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
             session_id_provider=lambda: "s1", session_registrar=lambda: SessionReady("u1", "s1", True),
             client=client, flow_bundle_enabled=True, flow_row_profiles_enabled=profiles)
     try:
-        result = adapter.fetch_authoritative_snapshot(CloudScope("u1", "local", "p1", "flow"))
+        result = adapter.fetch_authoritative_snapshot(scope)
         assert result.payload == {**payload, "preferences": {"hidden": ["remark"]}}
         assert isinstance(result.payload["rows"], FlowRowStore)
         assert result.payload["rows"].bucket_index.row_count == len(payload["rows"])
@@ -953,8 +959,8 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
             assert calls[0].url == calls[1].url
         encoded = encoded[:-3]
         with pytest.raises(SnapshotVerificationError):
-            adapter._request_published_snapshot(CloudScope("u1", "local", "p1", "flow"),
-                "/runtime/snapshots", params={"scope_key": "p1", "view_key": "flow", "complete_flow": "true"})
+            adapter._request_published_snapshot(scope,
+                "/runtime/snapshots", params={"scope_key": scope.project_id, "view_key": "flow", "complete_flow": "true"})
         assert len(calls) == 3 + int(expired_access)  # No retry or preference read after corrupt transport.
     finally:
         adapter.close()

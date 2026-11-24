@@ -67,7 +67,7 @@ repeat transfer, not initial loading or every Qt repaint; publication remains a
 background task. The local synthetic PostgreSQL checks do not establish production
 RLS/owner equivalence, installed-client acceptance or a released update.
 
-### 2.4.29 desktop and server integration
+### 2.4.29 candidate desktop and server integration
 
 The normal client requests FLOW bundles with a bucket root and row checksums,
 project facts v3 and compact receipts through the trusted business endpoint.
