@@ -4476,9 +4476,10 @@ def test_runtime_factory_negotiates_flow_delta_for_matching_deployment(tmp_path,
     store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
     adapter = build_cloud_runtime(None, None, cache=store)._adapter
     try:
-        assert adapter._flow_root_enabled is validation
-        assert adapter._flow_bucket_rows_enabled is validation
-        assert adapter._project_facts_schema == ("project_facts.v3" if validation else "project_facts.v2")
+        assert adapter._flow_bundle_enabled and adapter._flow_root_enabled
+        assert adapter._flow_bucket_rows_enabled and adapter._flow_row_hash_schema == "flow_row_buckets.v1"
+        assert adapter._compact_receipts_enabled
+        assert adapter._project_facts_schema == "project_facts.v3"
     finally:
         adapter.close()
 

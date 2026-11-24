@@ -4621,44 +4621,44 @@ _Single cloud-authority runtime used by every desktop business view.._
 | method | `MemoryCloudRuntime.subscribe_scope_changes` | 4944 |  |
 | method | `MemoryCloudRuntime.append_event` | 4956 |  |
 | function | `build_cloud_runtime` | 4960 | Build production runtime; endpoint/CA overrides are explicit test/dev inputs. |
-| function | `canonical_content_hash` | 5041 |  |
-| function | `_canonical_json_bytes `(private)`` | 5048 | Keep the existing JSON contract while bounding temporary encoded buffers. |
-| function | `_compressed_snapshot_payload `(private)`` | 5065 |  |
-| function | `canonical_flow_content_hash` | 5074 | Hash the ordered 33-field FLOW business surface, including stable identity. |
-| function | `_canonical_flow_row_bytes `(private)`` | 5084 |  |
-| function | `canonical_snapshot_content_hash` | 5247 | Hash only shared business snapshot content, never user preferences. |
-| function | `_bind_authoritative_footer `(private)`` | 5265 |  |
-| function | `canonical_preferences_hash` | 5289 | Hash one account's preference envelope independently of business data. |
-| function | `_canonical_json `(private)`` | 5298 |  |
-| function | `_stored_missing_requirements `(private)`` | 5302 |  |
-| function | `_stored_authoritative_footer `(private)`` | 5312 |  |
-| function | `_scope_key `(private)`` | 5320 |  |
-| function | `_cache_key `(private)`` | 5324 |  |
-| function | `_page_cache_key `(private)`` | 5330 |  |
-| function | `_validate_flow_page_identity `(private)`` | 5346 |  |
-| function | `_validate_manifest `(private)`` | 5368 |  |
-| function | `_verify_snapshot `(private)`` | 5412 |  |
-| function | `_validate_project_view_source `(private)`` | 5482 | Bind a locally assembled view to its separately verified server facts. |
-| function | `_validate_requested_scope `(private)`` | 5513 |  |
-| function | `_validate_project_fact_preferences `(private)`` | 5561 |  |
-| function | `_validate_authoritative_snapshot_payload `(private)`` | 5572 | Reject incomplete normalized UI snapshots before cache/UI publication. |
-| function | `_validate_cloud_ui_row `(private)`` | 5756 |  |
-| function | `_validate_presentation_project_identity `(private)`` | 5801 |  |
-| function | `_require_edit_user `(private)`` | 5838 |  |
-| function | `_validate_mutation `(private)`` | 5843 |  |
-| function | `_validate_mutation_result `(private)`` | 5856 |  |
-| function | `_recoverable_mutation_from_payload `(private)`` | 5884 |  |
-| function | `_validate_recoverable_mutation `(private)`` | 5901 |  |
-| function | `_validate_change_event `(private)`` | 5913 |  |
-| function | `_scope_params `(private)`` | 5929 |  |
-| function | `_page_scope_params `(private)`` | 5944 |  |
-| function | `_snapshot_scope_params `(private)`` | 5954 |  |
-| function | `_validate_snapshot_response_scope `(private)`` | 5963 |  |
-| function | `_manifest_from_payload `(private)`` | 5973 |  |
-| function | `_job_from_payload `(private)`` | 5998 |  |
-| function | `_validate_job_status `(private)`` | 6034 |  |
-| function | `_response_payload `(private)`` | 6068 |  |
-| function | `_iter_sse_events `(private)`` | 6092 |  |
+| function | `canonical_content_hash` | 5039 |  |
+| function | `_canonical_json_bytes `(private)`` | 5046 | Keep the existing JSON contract while bounding temporary encoded buffers. |
+| function | `_compressed_snapshot_payload `(private)`` | 5063 |  |
+| function | `canonical_flow_content_hash` | 5072 | Hash the ordered 33-field FLOW business surface, including stable identity. |
+| function | `_canonical_flow_row_bytes `(private)`` | 5082 |  |
+| function | `canonical_snapshot_content_hash` | 5245 | Hash only shared business snapshot content, never user preferences. |
+| function | `_bind_authoritative_footer `(private)`` | 5263 |  |
+| function | `canonical_preferences_hash` | 5287 | Hash one account's preference envelope independently of business data. |
+| function | `_canonical_json `(private)`` | 5296 |  |
+| function | `_stored_missing_requirements `(private)`` | 5300 |  |
+| function | `_stored_authoritative_footer `(private)`` | 5310 |  |
+| function | `_scope_key `(private)`` | 5318 |  |
+| function | `_cache_key `(private)`` | 5322 |  |
+| function | `_page_cache_key `(private)`` | 5328 |  |
+| function | `_validate_flow_page_identity `(private)`` | 5344 |  |
+| function | `_validate_manifest `(private)`` | 5366 |  |
+| function | `_verify_snapshot `(private)`` | 5410 |  |
+| function | `_validate_project_view_source `(private)`` | 5480 | Bind a locally assembled view to its separately verified server facts. |
+| function | `_validate_requested_scope `(private)`` | 5511 |  |
+| function | `_validate_project_fact_preferences `(private)`` | 5559 |  |
+| function | `_validate_authoritative_snapshot_payload `(private)`` | 5570 | Reject incomplete normalized UI snapshots before cache/UI publication. |
+| function | `_validate_cloud_ui_row `(private)`` | 5754 |  |
+| function | `_validate_presentation_project_identity `(private)`` | 5799 |  |
+| function | `_require_edit_user `(private)`` | 5836 |  |
+| function | `_validate_mutation `(private)`` | 5841 |  |
+| function | `_validate_mutation_result `(private)`` | 5854 |  |
+| function | `_recoverable_mutation_from_payload `(private)`` | 5882 |  |
+| function | `_validate_recoverable_mutation `(private)`` | 5899 |  |
+| function | `_validate_change_event `(private)`` | 5911 |  |
+| function | `_scope_params `(private)`` | 5927 |  |
+| function | `_page_scope_params `(private)`` | 5942 |  |
+| function | `_snapshot_scope_params `(private)`` | 5952 |  |
+| function | `_validate_snapshot_response_scope `(private)`` | 5961 |  |
+| function | `_manifest_from_payload `(private)`` | 5971 |  |
+| function | `_job_from_payload `(private)`` | 5996 |  |
+| function | `_validate_job_status `(private)`` | 6032 |  |
+| function | `_response_payload `(private)`` | 6066 |  |
+| function | `_iter_sse_events `(private)`` | 6090 |  |
 
 ### `costflow/services/cloud_view_authority.py`
 

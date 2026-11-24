@@ -1,5 +1,9 @@
 # CostFlow_X 版本演进
 
+## 2.4.29
+
+- Request verified FLOW row deltas, project facts v3 and compact mutation receipts in the normal desktop profile. Deploy the matching API and projection worker before distributing this client.
+
 ## 2.4.28
 
 - Reuse checked FLOW presentation and search data across opens and filters.

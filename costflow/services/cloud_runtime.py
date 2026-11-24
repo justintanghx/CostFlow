@@ -5007,8 +5007,6 @@ def build_cloud_runtime(
     bound_base_url = str(
         getattr(cloud, "_costflow_verified_business_api_url", "") or ""
     ).strip()
-    from costflow.deployment import IS_VALIDATION
-
     adapter = HttpxCloudRuntimeAdapter(
         base_url=base_url or bound_base_url or load_business_api_url(db),
         token_provider=lambda: str(cloud._access_token() if cloud is not None else ""),
@@ -5020,10 +5018,10 @@ def build_cloud_runtime(
         # The matching server must be deployed before this client. Keep the
         # complete-response integrity contract; never fall back to paging.
         flow_bundle_enabled=True,
-        flow_root_enabled=IS_VALIDATION,
-        compact_receipts_enabled=IS_VALIDATION,
-        flow_bucket_rows_enabled=IS_VALIDATION,
-        project_facts_schema="project_facts.v3" if IS_VALIDATION else "project_facts.v2",
+        flow_root_enabled=True,
+        compact_receipts_enabled=True,
+        flow_bucket_rows_enabled=True,
+        project_facts_schema="project_facts.v3",
         flow_row_profiles_enabled=True,
         flow_edit_groups_enabled=True,
         flow_structure_aliases_enabled=True,

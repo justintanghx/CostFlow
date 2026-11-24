@@ -1284,7 +1284,8 @@ def _business_environment_block(block: str) -> str:
 
 
 def _publication_environment_block(block: str) -> str:
-    for key, default in (("BUSINESS_PROJECT_PUBLICATION_MODE", "eager"), ("BUSINESS_SCALAR_EDIT_MODE", "")):
+    for key, default in (("BUSINESS_PROJECT_PUBLICATION_MODE", "eager"), ("BUSINESS_SCALAR_EDIT_MODE", ""),
+                         ("BUSINESS_SOURCE_FLOW_DELTAS", "0")):
         expected = f'      {key}: "${{{key}:-{default}}}"'
         matches = list(re.finditer(rf"(?m)^      {key}:\s*.*$", block))
         if len(matches) > 1:
@@ -1401,6 +1402,7 @@ def _deploy_env_updates(values: dict[str, str], *, target: str) -> dict[str, str
     updates.update(BUSINESS_API_ENV_DEFAULTS)
     updates["BUSINESS_PROJECT_PUBLICATION_MODE"] = _requested_publication_mode(values)
     updates["BUSINESS_SCALAR_EDIT_MODE"] = _requested_scalar_edit_mode(values)
+    updates["BUSINESS_SOURCE_FLOW_DELTAS"] = _requested_source_flow_deltas(values)
     return updates
 
 
@@ -1420,6 +1422,15 @@ def _requested_scalar_edit_mode(values: Mapping[str, str]) -> str:
     return mode
 
 
+def _requested_source_flow_deltas(values: Mapping[str, str]) -> str:
+    value = values.get("BUSINESS_SOURCE_FLOW_DELTAS", "").strip().lower()
+    if value in ("1", "true", "yes"):
+        return "1"
+    if value in ("", "0", "false", "no"):
+        return "0"
+    raise ValueError("invalid BUSINESS_SOURCE_FLOW_DELTAS")
+
+
 def _validate_candidate_profile(profile: str | None, release_version: str) -> None:
     if profile is not None and (
         profile != CANDIDATE_059_PROFILE or release_version != release_226_tail.RELEASE_VERSION
@@ -1435,8 +1446,12 @@ def _validate_publication_mode_migrations(
     _validate_candidate_profile(candidate_migration_profile, release_version)
     versions = {item["version"] for item in _migration_contracts(
         release_version, candidate_migration_profile=candidate_migration_profile)}
+    if _requested_source_flow_deltas(values) == "1" and "084" not in versions:
+        raise RuntimeError("source FLOW deltas require qualified migration 084")
     if _requested_scalar_edit_mode(values) == "atomic_v1" and "086" not in versions:
         raise RuntimeError("atomic_v1 requires qualified migrations through 086")
+    if _requested_source_flow_deltas(values) == "1" and "084" not in versions:
+        raise RuntimeError("source FLOW deltas require qualified migration 084")
     if release_version == release_226_tail.RELEASE_VERSION and "086" not in versions:
         raise RuntimeError("current release requires migration 086; omit the legacy 059-only profile")
     if _requested_publication_mode(values) == "deferred_v1" and "059" not in versions:
@@ -1683,6 +1698,7 @@ def _candidate_compose_override(
     modes = {
         "BUSINESS_PROJECT_PUBLICATION_MODE": _requested_publication_mode(values),
         "BUSINESS_SCALAR_EDIT_MODE": _requested_scalar_edit_mode(values),
+        "BUSINESS_SOURCE_FLOW_DELTAS": _requested_source_flow_deltas(values),
     }
     identity = {
         "COSTFLOW_IMAGE_SOURCE_COMMIT": _clean_git_oid(binding.get("commit"), field="candidate commit"),
@@ -2391,6 +2407,7 @@ def _parse_deployed_services(
     stdout: str, *, expected_image_id: str, require_log_rotation: bool = True,
     expected_publication_mode: str | None = None,
     expected_scalar_edit_mode: str | None = None,
+    expected_source_flow_deltas: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     if expected_publication_mode is not None:
         _requested_publication_mode({"BUSINESS_PROJECT_PUBLICATION_MODE": expected_publication_mode})
@@ -2440,6 +2457,11 @@ def _parse_deployed_services(
         ):
             raise RuntimeError(f"deployed service log rotation is not 10m x 3: {service}")
         trusted_proxy_verified = False
+        if expected_source_flow_deltas is not None and service in {"business_api", "projection_job_executor"}:
+            entries = [row for row in (config.get("Env") or []) if isinstance(row, str)
+                       and row.startswith("BUSINESS_SOURCE_FLOW_DELTAS=")]
+            if entries != [f"BUSINESS_SOURCE_FLOW_DELTAS={expected_source_flow_deltas}"]:
+                raise RuntimeError(f"{service} source FLOW delta environment readback is not exact")
         if expected_publication_mode is not None and service in {"business_api", "projection_job_executor"}:
             environment = config.get("Env") if isinstance(config, dict) else None
             modes = [row for row in (environment if isinstance(environment, list) else [])
@@ -2474,6 +2496,8 @@ def _parse_deployed_services(
                 "max-file": str(log_options.get("max-file") or "") if isinstance(log_options, dict) else "",
             },
             "trusted_proxy_verified": trusted_proxy_verified,
+            **({"source_flow_deltas": expected_source_flow_deltas}
+               if expected_source_flow_deltas is not None and service in {"business_api", "projection_job_executor"} else {}),
             **({"scalar_edit_mode": expected_scalar_edit_mode}
                if expected_scalar_edit_mode is not None and service in {"business_api", "projection_job_executor"} else {}),
             **({"publication_mode": expected_publication_mode}
@@ -4161,6 +4185,7 @@ def _deploy_restart_readback(
         inspect_stdout, expected_image_id=expected_business_image_id,
         expected_publication_mode=_requested_publication_mode(values),
         expected_scalar_edit_mode=_requested_scalar_edit_mode(values),
+        expected_source_flow_deltas=_requested_source_flow_deltas(values),
     )
     # A second `compose run` inherits the service's static IP and conflicts
     # with the running API. Verify the new containers first, then execute the

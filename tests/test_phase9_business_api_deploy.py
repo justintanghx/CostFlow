@@ -2766,7 +2766,7 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
                                 "Labels": {
                                     "com.docker.compose.service": "business_api",
                                 },
-                                "Env": ["BUSINESS_API_TRUSTED_PROXY_IPS=172.18.0.3", "BUSINESS_PROJECT_PUBLICATION_MODE=eager", "BUSINESS_SCALAR_EDIT_MODE="],
+                                "Env": ["BUSINESS_API_TRUSTED_PROXY_IPS=172.18.0.3", "BUSINESS_PROJECT_PUBLICATION_MODE=eager", "BUSINESS_SCALAR_EDIT_MODE=", "BUSINESS_SOURCE_FLOW_DELTAS=0"],
                             },
                             "State": {"Running": True},
                             "HostConfig": {
@@ -2785,7 +2785,7 @@ def test_deploy_prebuilt_restart_and_readback_are_all_required(
                                 "Labels": {
                                     "com.docker.compose.service": "projection_job_executor",
                                 },
-                                "Env": ["BUSINESS_PROJECT_PUBLICATION_MODE=eager", "BUSINESS_SCALAR_EDIT_MODE="],
+                                "Env": ["BUSINESS_PROJECT_PUBLICATION_MODE=eager", "BUSINESS_SCALAR_EDIT_MODE=", "BUSINESS_SOURCE_FLOW_DELTAS=0"],
                             },
                             "State": {"Running": True},
                             "HostConfig": {
@@ -4245,7 +4245,7 @@ def test_candidate_override_passes_requested_modes_through_legacy_compose(public
     binding = {"commit": "a" * 40, "tree": "b" * 40,
                "source_archive_sha256": "c" * 64}
     values = {"BUSINESS_PROJECT_PUBLICATION_MODE": publication,
-              "BUSINESS_SCALAR_EDIT_MODE": scalar}
+              "BUSINESS_SCALAR_EDIT_MODE": scalar, "BUSINESS_SOURCE_FLOW_DELTAS": "1"}
     rendered = deploy._candidate_compose_override(CURRENT_IMAGE, binding, values=values)
     for service in ("business_api", "projection_job_executor"):
         section = rendered.split(f"  {service}:\n", 1)[1]
@@ -4257,9 +4257,20 @@ def test_candidate_override_passes_requested_modes_through_legacy_compose(public
         section = "\n".join(lines)
         assert f'BUSINESS_PROJECT_PUBLICATION_MODE: "{publication}"' in section
         assert f'BUSINESS_SCALAR_EDIT_MODE: "{scalar}"' in section
+        assert 'BUSINESS_SOURCE_FLOW_DELTAS: "1"' in section
     with pytest.raises(ValueError):
         deploy._candidate_compose_override(CURRENT_IMAGE, binding,
             values={"BUSINESS_SCALAR_EDIT_MODE": "atomic_v1"})
+
+
+def test_source_flow_delta_release_requires_preparation_table():
+    key = "BUSINESS_SOURCE_FLOW_DELTAS"
+    assert _deploy_env_updates({}, target="prod")[key] == "0"
+    assert _deploy_env_updates({key: "yes"}, target="prod")[key] == "1"
+    with pytest.raises(ValueError, match=key):
+        _deploy_env_updates({key: "unknown"}, target="prod")
+    with pytest.raises(RuntimeError, match="migration 084"):
+        deploy._validate_publication_mode_migrations({key: "1"}, "2.3.4")
 
 
 def test_scalar_release_configuration_preserves_opt_in_and_requires_v2_dependencies():

@@ -1,0 +1,28 @@
+{
+  "version": "2.4.29",
+  "highlights": {
+    "en": [
+      "Request verified FLOW row updates and project facts v3 from the matching business server.",
+      "Confirm pending edits with compact receipts bound to the original request."
+    ],
+    "zh-CN": [
+      "正常客户端向配套后台请求经过校验的流程行增量和第三版项目数据。",
+      "待确认编辑通过紧凑回执核对原请求。"
+    ]
+  },
+  "source_paths": [
+    "costflow/services/cloud_runtime.py",
+    "business_api/mutation_receipts.py",
+    "business_api/docker-compose.snippet.yml",
+    "scripts/phase9_business_api_deploy.py"
+  ],
+  "review_sha256": {
+    "README.md": "512a65287691a00e555115838ec35b0e2e7e6f1b12fcd3277e80161c08d4a06c",
+    "README.zh-CN.md": "ed7922c8ed20123161d9e4ee78805a15aca646c023a3f33aa4dc0393ed728467",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
+    "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
+    "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
+    "docs/assets/costflow-architecture-en.svg": "e3f32a306143579e3f0aef804bc22a1fa56c3a81106ae860f0a2dee4713eb857",
+    "docs/assets/costflow-architecture-zh.svg": "9ab738593b74235b40f376fc0daa0fc3a53326e23b9739fb094798e69c54f233"
+  }
+}

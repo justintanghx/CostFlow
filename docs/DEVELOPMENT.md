@@ -67,6 +67,16 @@ repeat transfer, not initial loading or every Qt repaint; publication remains a
 background task. The local synthetic PostgreSQL checks do not establish production
 RLS/owner equivalence, installed-client acceptance or a released update.
 
+### 2.4.29 desktop and server integration
+
+The normal client requests FLOW bundles with a bucket root and row checksums,
+project facts v3 and compact receipts through the trusted business endpoint.
+The login profile is independent of these protocols. Deploy a matching API
+and projection worker first. Both services need the selected publication and
+scalar edit modes and the source delta flag. Migrations 059, 084 and 086 cover
+deferred project publication, source preparation and atomic edits respectively.
+Retain the original receipt endpoint and its request checks for older clients.
+
 ### 2.4.28 candidate desktop integration
 
 The production profile uses the existing 2.4.26 receipt lookup, FLOW bundle
