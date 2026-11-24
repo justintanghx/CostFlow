@@ -489,17 +489,24 @@ async def _publish_project_financial_inputs(cur, job, guard, plan):
     retained_bytes = plan.retained_bytes + _serialized_preparation_bytes(comparisons)
     if retained_bytes > MAX_PREPARED_BYTES:
         raise ReadModelUnavailable("financial input proofs exceed the bounded publication capacity")
+    coverage_bytes = _serialized_preparation_bytes(plan.source_coverage)
+    largest_proof = 0
     for project in projects:
         proof = {**proofs[project]["proof"], "schema_version": 2, "publication": publication[project]}
         encoded = json.dumps(proof, ensure_ascii=False, sort_keys=True,
                              separators=(",", ":"), allow_nan=False).encode("utf-8")
-        retained_bytes += len(encoded)
-        if retained_bytes > MAX_PREPARED_BYTES:
+        # The decoded proofs point to the same coverage object as the plan.
+        # Only the writer's current page retains independent complete encodings.
+        largest_proof = max(largest_proof, len(encoded))
+        retained_bytes += len(encoded) - coverage_bytes + 64
+        if retained_bytes + largest_proof > MAX_PREPARED_BYTES:
             raise ReadModelUnavailable("financial input proofs exceed the bounded publication capacity")
-        proofs[project] = {"proof": proof, "hash": hashlib.sha256(encoded).hexdigest()}
+        proofs[project] = {"proof": proof, "hash": hashlib.sha256(encoded).hexdigest(), "encoded_bytes": len(encoded)}
+        del encoded
     # The publisher validates the full vector before its first database work
     # and independently checks each final proof/hash. Keep the post-write check.
     result = await publish_prepared_project_rollup(cur, job, prepared, input_proofs_by_project=proofs,
+        seal_page_bytes=MAX_PREPARED_BYTES - retained_bytes,
         previous_values_by_project={project: entry["values"] for project, entry in plan.snapshot.financial_baseline.items()})
     await validate_projection_scope(cur, guard)
     return result
