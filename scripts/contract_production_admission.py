@@ -72,6 +72,15 @@ class ContractProductionAdmission:
             and qualification.get("result") == "passed",
             "Real qualification missing",
         )
+        mode = plan.get("contract_release_only", False)
+        require(type(mode) is bool and qualification.get("contract_release_only", False) is mode,
+                "Explicit contract release mode does not match qualification")
+        self.release_only = mode
+        from single_lock_release import verified_incumbent_binding
+
+        incumbent = verified_incumbent_binding(plan)
+        require(qualification.get("verified_incumbent_rollback") == incumbent,
+                "Independent qualification does not bind the exact incumbent archive")
         self.plan = copy.deepcopy(plan)
         self.qualification = copy.deepcopy(qualification)
         self.root = Path(root)
@@ -99,7 +108,7 @@ class ContractProductionAdmission:
         )
         require(
             qualification.get("runtime_ready_verified") is True
-            and qualification.get("business_inputs_verified") is True,
+            and (self.release_only or qualification.get("business_inputs_verified") is True),
             "Candidate runtime/business qualification missing",
         )
         for name in MODULES:
@@ -131,6 +140,7 @@ class ContractProductionAdmission:
         self.owner = self.io = None
         self.fence_observed = None
         self.business_transition_started = False
+        self.candidate_write_exposure_started = False
         fence = qualification.get("business_fence", {})
         orgs = fence.get("org_ids", [])
         require(
@@ -147,17 +157,19 @@ class ContractProductionAdmission:
         require(self.owner is None, "Admission cannot be rebound")
         self.owner, self.io = owner, io
 
-    def bind_transports(self, sessions, business_transition):
+    def bind_transports(self, sessions, business_transition=None):
         """The explicit adapters must be source-bound in the independent review."""
         expected = self.qualification.get("transport_sources", {})
+        callbacks = {"sessions": sessions}
+        if self.release_only:
+            require(business_transition is None, "Release-only must not bind a business write callback")
+        else:
+            callbacks["business_transition"] = business_transition
         require(
-            set(expected) == {"sessions", "business_transition"},
+            set(expected) == set(callbacks),
             "Concrete transport source qualification missing",
         )
-        for name, callback in (
-            ("sessions", sessions),
-            ("business_transition", business_transition),
-        ):
+        for name, callback in callbacks.items():
             require(
                 inspect.isfunction(callback), "An explicit reviewed transport function is required"
             )
@@ -252,10 +264,12 @@ class ContractProductionAdmission:
         self.guard(self.io, self.owner)
 
     def target(self, io, owner):
+        from release_io import docker_daemon_id
+
         self.guard(io, owner)
         approved = self.qualification["database_target"]
         require(
-            io.docker("info", "--format", "{{.ID}}").strip() == approved["daemon_id"],
+            docker_daemon_id(io.docker("info", "--format", "{{.ID}}")) == approved["daemon_id"],
             "Production database daemon changed",
         )
         require(
@@ -338,7 +352,7 @@ class ContractProductionAdmission:
     def recovery(self, io, owner):
         self.guard(io, owner)
         require(
-            not self.business_transition_started,
+            not self.business_transition_started and not self.candidate_write_exposure_started,
             "Schema compatibility alone cannot restore old rules after business replacement",
         )
         require(

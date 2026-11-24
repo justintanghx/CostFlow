@@ -18,7 +18,7 @@ from pathlib import Path
 
 from production_deploy_gate import load_production_deploy_gate
 from release_io import LocalReleaseIO
-from single_lock_release import LOCK_PATH, locked_release, validate_inventory
+from single_lock_release import LOCK_PATH, locked_release, validate_inventory, verified_incumbent_binding
 
 UTC = timezone.utc  # noqa: UP017 -- production Python 3.10 has no datetime.UTC.
 
@@ -139,6 +139,10 @@ def publication_environment(plan):
 
 def validate_bindings(plan):
     publication_environment(plan)
+    verified_incumbent_binding(plan)
+    if "contract_release_only" in plan:
+        require(type(plan["contract_release_only"]) is bool and plan.get("operation") == "contract-091092",
+                "Contract release-only flag requires the explicit 091/092 profile")
     if plan.get('operation') == 'contract-091092':
         contract_admission(plan)
         return
@@ -191,6 +195,14 @@ def transaction(backend):
     """Single switch, bounded recovery. All exceptions after mutation recover once."""
     backend.preflight()
     contract_phase = getattr(backend, "contract_schema_phase", None)
+    release_only = getattr(backend, "plan", {}).get("contract_release_only", False)
+    if release_only:
+        require(
+            getattr(backend, "plan", {}).get("operation") == "contract-091092"
+            and contract_phase is not None,
+            "Release-only requires the admitted fixed schema phase",
+        )
+    write_exposure_started = False
     if contract_phase is not None:
         if backend.plan["io"].get("scope") != "isolated-rehearsal":
             from contract_production_admission import ContractProductionAdmission
@@ -198,12 +210,20 @@ def transaction(backend):
             require(type(admission) is ContractProductionAdmission,
                     "Fixed contract schema phase is not admitted on production")
             admission.guard(backend.release_io, backend.lock_owner)
+            if release_only:
+                require(admission.release_only, "Production contract release-only admission missing")
+        elif release_only:
+            require(contract_phase.admission is None
+                    and backend.plan.get("target_kind") == "isolated-local-rehearsal",
+                    "Release-only rehearsal must stay explicitly isolated")
     backend.prepare()
     backend.replacement_started = False
+    contract_apply_entered = False
     try:
         backend.drain()
         backend.drained_readback()
         if contract_phase is not None:
+            contract_apply_entered = True
             try:
                 contract_phase.apply(backend.lock_owner)
             except BaseException as exc:
@@ -216,6 +236,20 @@ def transaction(backend):
                 # A lost database response cannot safely enter image recovery.
                 raise UncertainCommandOutcome("Fixed schema phase requires readback") from exc
             contract_phase.candidate_started(backend.lock_owner)
+        if release_only:
+            # Candidate startup (not just public ingress) may resume durable work.
+            # Persist the boundary under the release lock before the first start.
+            backend.record("candidate_write_exposure_pending_manual_recovery_only")
+            write_exposure_started = True
+            if contract_phase.admission is not None:
+                contract_phase.admission.candidate_write_exposure_started = True
+            if verified_incumbent_binding(backend.plan) is not None:
+                io = backend.release_io
+                contract_phase.progress.mark_ordinary_window_may_write(
+                    receipt_directory=backend.root,
+                    approval_sha256=backend.plan["io"]["evidence"]["contract_qualification"]["sha256"],
+                    deadline=io.deadline, clock=io.clock,
+                )
         backend.replace(False)
         backend.verify(False)
         backend.restore_gateway()
@@ -224,7 +258,7 @@ def transaction(backend):
         backend.final_readback(False)
         if contract_phase is not None:
             contract_phase.candidate_readback(backend.lock_owner, "exact_candidate_ready")
-        backend.record("deployed")
+        backend.record("deployed_schema_image_only" if release_only else "deployed")
     except UncertainCommandOutcome:
         if contract_phase is not None and contract_phase.progress.state == "candidate_outcome_pending":
             contract_phase.candidate_readback(backend.lock_owner, "unknown")
@@ -232,18 +266,69 @@ def transaction(backend):
         backend.record("uncertain_operation_manual_readback_required")
         # Do not race an unfinished forward operation with rollback or start.
         raise
-    except BaseException:
+    except BaseException as error:
+        if write_exposure_started:
+            if contract_phase.progress.state == "candidate_outcome_pending":
+                contract_phase.candidate_readback(backend.lock_owner, "unknown")
+            backend.uncertain_readback()
+            backend.record("candidate_write_exposure_manual_recovery_required")
+            raise
+        pristine_contract_abort = (
+            release_only and contract_phase is not None
+            and isinstance(error, Exception)
+            and not contract_apply_entered and not backend.replacement_started
+        )
         if contract_phase is not None:
             if contract_phase.progress.state == "candidate_outcome_pending":
                 contract_phase.candidate_readback(backend.lock_owner, "confirmed_failed")
             try:
-                contract_phase.require_retained_schema_recovery(backend.lock_owner)
+                if pristine_contract_abort:
+                    # This is restarting the same containers on their unchanged
+                    # schema, never admitting post-DDL recovery or image rollback.
+                    from single_lock_release import ORDINARY_WINDOW_MAY_WRITE
+
+                    owner = backend.lock_owner
+                    owner.assert_owned()
+                    progress = contract_phase.progress
+                    require(
+                        contract_phase.attempted is False
+                        and progress.state == "preparation" and progress.owner is None
+                        and not getattr(progress, "ordinary_window_may_have_written", False),
+                        "Original schema/action state is not pristine",
+                    )
+                    if contract_phase.admission is not None:
+                        admission = contract_phase.admission
+                        admission.guard(backend.release_io, owner)
+                        require(
+                            not admission.business_transition_started
+                            and not admission.candidate_write_exposure_started,
+                            "Contract transition may have written",
+                        )
+                    marker = backend.root / ORDINARY_WINDOW_MAY_WRITE
+                    try:
+                        marker.lstat()
+                    except FileNotFoundError:
+                        pass
+                    else:
+                        raise RuntimeError("Ordinary ingress may have written; no automatic recovery")
+                    # Both existing read-only calls revalidate the DB/container,
+                    # lock owner and session, then prove baseline schema only.
+                    from contract_schema_executor import bind_existing_baseline
+
+                    bind_existing_baseline(contract_phase.database.read_ledger(), contract_phase.root)
+                    require(contract_phase.database.read_baseline_schema_absent() is True,
+                            "Original schema could not be proven")
+                else:
+                    contract_phase.require_retained_schema_recovery(backend.lock_owner)
             except BaseException:
                 backend.record("contract_recovery_not_qualified_manual_readback_required")
                 raise
         if not backend.replacement_started:
             try:
-                backend.resume_original()
+                if pristine_contract_abort:
+                    backend.resume_original(exact_original=True)
+                else:
+                    backend.resume_original()
                 backend.record("aborted_original_restored")
             except BaseException:
                 backend.record("original_restore_incomplete")
@@ -272,7 +357,13 @@ def transaction(backend):
 class DockerBackend:
     def __init__(self, plan, gate_path, gate_sha, *, release_io=None):
         validate_bindings(plan)
-        self.inventory = validate_inventory(plan.get("protected_inventory"), plan["candidate_image"], plan["recovery_image"])
+        incumbent = verified_incumbent_binding(plan)
+        require(incumbent is None or release_io is not None,
+                "Verified incumbent requires the live release owner and archive verifier")
+        self.inventory = validate_inventory(
+            plan.get("protected_inventory"), plan["candidate_image"], plan["recovery_image"],
+            verified_incumbent=None if incumbent is None else incumbent["config_id"],
+        )
         self.release_io, self.lock_owner = release_io, None
         self.names, self.services, self.gateway_name = NAMES, SERVICES, GATEWAY
         self.current = plan["current_image"] if plan.get("operation") == "contract-091092" else CURRENT
@@ -554,21 +645,62 @@ class DockerBackend:
         require(self.release_io is not None, "Missing drained-state collector")
         self.release_io.drained_readback(self.lock_owner)
 
-    def resume_original(self):
+    @staticmethod
+    def verify_original_bindings(actual, original):
+        # Docker may clear live IP/MAC/endpoint fields when a container stops.
+        # Network membership, network ID, static IPAM and aliases must not drift.
+        network_fields = ("NetworkID", "Aliases", "Links", "IPAMConfig", "DriverOpts", "GwPriority")
+        def networks(row):
+            return {
+                name: {field: endpoint.get(field) for field in network_fields}
+                for name, endpoint in row["NetworkSettings"]["Networks"].items()
+            }
+
+        require(
+            isinstance(actual["Mounts"], list) and isinstance(original["Mounts"], list)
+            and actual["Id"] == original["Id"] and actual["Image"] == original["Image"]
+            and actual["Config"] == original["Config"]
+            and actual["HostConfig"] == original["HostConfig"]
+            and sorted(map(fingerprint, actual["Mounts"])) == sorted(map(fingerprint, original["Mounts"]))
+            and networks(actual) == networks(original),
+            "Original container changed during drain",
+        )
+
+    def resume_original(self, *, exact_original=False):
         # No image replacement has started. Do not recreate or select the bridge.
         self.assert_locked()
-        for name in reversed(self.names):
+        if not exact_original:
+            for name in reversed(self.names):
+                actual = self.inspect(name)
+                require(
+                    actual["Id"] == self.old[name]["Id"]
+                    and actual["Image"] == self.current
+                    and runtime(actual) == runtime(self.old[name]),
+                    "Original container changed during drain",
+                )
+                if not actual["State"]["Running"]:
+                    self.run(["docker", "start", name])
+                require(self.inspect(name)["State"]["Running"], "Original service failed to resume")
+            self.restore_gateway()
+            self.hook("internal")
+            self.hook("external")
+            return
+        originals = {**self.old, self.gateway_name: self.gateway}
+        snapshots = {}
+        for name in (*self.names, self.gateway_name):
             actual = self.inspect(name)
-            require(
-                actual["Id"] == self.old[name]["Id"]
-                and actual["Image"] == self.current
-                and runtime(actual) == runtime(self.old[name]),
-                "Original container changed during drain",
-            )
-            if not actual["State"]["Running"]:
-                self.run(["docker", "start", name])
-            require(self.inspect(name)["State"]["Running"], "Original service failed to resume")
-        self.restore_gateway()
+            self.verify_original_bindings(actual, originals[name])
+            snapshots[name] = actual
+        # Verify all originals before the first start; pin each command to its
+        # exact container ID rather than a name that could have been replaced.
+        for name in reversed(self.names):
+            original = snapshots[name]
+            if not original["State"]["Running"]:
+                self.run(["docker", "start", original["Id"]])
+            actual = self.inspect(name)
+            require(actual["Id"] == original["Id"] and actual["State"]["Running"],
+                    "Original service failed to resume")
+        self.restore_gateway(exact_original=True)
         self.hook("internal")
         self.hook("external")
 
@@ -682,6 +814,8 @@ class DockerBackend:
         self.stop(self.names[1], 120)
 
     def replace(self, reverse):
+        if reverse and verified_incumbent_binding(self.plan) is not None:
+            self.contract_schema_phase.progress.assert_automatic_recovery_safe(receipt_directory=self.root)
         self.drift()
         override = str(self.root / ("rollback.json" if reverse else "candidate.json"))
         contract_forward = self.plan.get("operation") == "contract-091092" and not reverse
@@ -691,13 +825,22 @@ class DockerBackend:
                 # Only the new API is running here; gateway and old worker stay
                 # drained until current-edit-safe business transition completes.
                 self.hook("contract_api_ready")
-                try:
-                    self.release_io.finish_contract_business_transition(self.lock_owner)
-                except BaseException as exc:
-                    # Business replacement may have committed. Do not retry it
-                    # or restore old workers after a lost business response.
-                    raise UncertainCommandOutcome("Business transition requires readback") from exc
-                self.contract_schema_phase.admission.guard(self.release_io, self.lock_owner)
+                if not self.plan.get("contract_release_only", False):
+                    try:
+                        self.release_io.finish_contract_business_transition(self.lock_owner)
+                    except BaseException as exc:
+                        # Business replacement may have committed. Do not retry it
+                        # or restore old workers after a lost business response.
+                        raise UncertainCommandOutcome("Business transition requires readback") from exc
+                admission = self.contract_schema_phase.admission
+                if admission is not None:
+                    admission.guard(self.release_io, self.lock_owner)
+                else:
+                    require(self.plan.get("contract_release_only") is True
+                            and self.plan["io"]["scope"] == "isolated-rehearsal"
+                            and self.plan.get("target_kind") == "isolated-local-rehearsal",
+                            "Only explicitly isolated release-only may lack production admission")
+                    self.release_io.guard(self.lock_owner)
             self.drift()
             self.run(
                 self.commands[name]
@@ -741,23 +884,28 @@ class DockerBackend:
                 )
         self.hook("internal")
 
-    def restore_gateway(self):
+    def restore_gateway(self, *, exact_original=False):
         desired = self.gateway["NetworkSettings"]["Networks"]
         current = self.inspect(self.gateway_name)
         require(current["Id"] == self.gateway["Id"], "Gateway replaced unexpectedly")
+        if exact_original:
+            self.verify_original_bindings(current, self.gateway)
         api = self.inspect(self.names[0])
+        if exact_original:
+            self.verify_original_bindings(api, self.old[self.names[0]])
         overlap = any(
             v.get("IPAddress") and v["IPAddress"] == desired.get(k, {}).get("IPAddress")
             for k, v in api["NetworkSettings"]["Networks"].items()
         )
         if overlap:
-            self.stop(self.names[0], 60)
+            self.stop((api["Id"] if exact_original else self.names[0]), 60)
         if not current["State"]["Running"]:
-            self.run(["docker", "start", self.gateway_name])
+            self.run(["docker", "start", (current["Id"] if exact_original else self.gateway_name)])
         if overlap:
-            self.run(["docker", "start", self.names[0]])
+            self.run(["docker", "start", (api["Id"] if exact_original else self.names[0])])
         actual = self.inspect(self.gateway_name)
-        require(actual["State"]["Running"], "Gateway restoration failed")
+        require(actual["State"]["Running"] and (not exact_original or actual["Id"] == current["Id"]),
+                "Gateway restoration failed")
         require(
             {k: v["IPAddress"] for k, v in actual["NetworkSettings"]["Networks"].items()}
             == {k: v["IPAddress"] for k, v in desired.items()},
@@ -792,7 +940,11 @@ def validate_production_plan(plan):
         and all(not item.get("source_path") for item in cfg["artifacts"].values()),
         "Production requires the bounded two-archive input pipe, not target source copies",
     )
-    inventory = validate_inventory(plan.get("protected_inventory"), plan["candidate_image"], plan["recovery_image"])
+    incumbent = verified_incumbent_binding(plan)
+    inventory = validate_inventory(
+        plan.get("protected_inventory"), plan["candidate_image"], plan["recovery_image"],
+        verified_incumbent=None if incumbent is None else incumbent["config_id"],
+    )
     current = plan["current_image"] if plan.get("operation") == "contract-091092" else CURRENT
     require(
         all(
@@ -802,6 +954,12 @@ def validate_production_plan(plan):
         ),
         "Managed production current/rollback roles mismatch",
     )
+    if incumbent is not None:
+        require(
+            {name for name, image in inventory["rollback_service_images"].items()
+             if image == incumbent["config_id"]} == set(NAMES),
+            "Only the two managed services may recreate the verified incumbent",
+        )
     return inventory
 
 
@@ -893,14 +1051,15 @@ def build_production_backend(plan, *, contract_sessions=None, contract_business_
             from contract_production_sessions import open_contract_sessions
             contract_sessions = open_contract_sessions
         require(callable(contract_sessions), "Exact existing maintenance/runtime session provider missing")
-        if contract_business_transition is None:
-            from contract_transition_callback import make_owner_bound_transition
-            contract_business_transition = make_owner_bound_transition(io)
-        require(callable(contract_business_transition), "Current-edit-safe business transition adapter missing")
         io.contract_admission = contract_admission(plan)
+        if not io.contract_admission.release_only:
+            if contract_business_transition is None:
+                from contract_transition_callback import make_owner_bound_transition
+                contract_business_transition = make_owner_bound_transition(io)
+            require(callable(contract_business_transition), "Current-edit-safe business transition adapter missing")
+            io.contract_business_transition = contract_business_transition
         io.contract_admission.bind_transports(contract_sessions, contract_business_transition)
         io.contract_sessions = contract_sessions
-        io.contract_business_transition = contract_business_transition
     # No cached gate file is accepted by this entry. current_gate validates the
     # fresh observation made by this exact adapter under locked_release's owner.
     return DockerBackend(plan, None, None, release_io=io)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import stat
 import uuid
 from datetime import datetime, timezone
@@ -28,6 +29,7 @@ from production_deploy_gate import (
 UTC = timezone.utc  # noqa: UP017 -- production Python 3.10 has no datetime.UTC.
 
 LOCK_PATH = "/home/ubuntu/.costflow-production-write.lock"
+ORDINARY_WINDOW_MAY_WRITE = "ordinary-window-may-have-written.json"
 PHASES = ("before_stage", "before_recovery_load", "before_candidate_load", "before_switch")
 
 
@@ -113,6 +115,59 @@ class ContractMigrationProgress:
         self.state = ("recovery_observed" if old_image_ready is True
                       and exact_091_092_retained is True else "recovery_incomplete")
 
+    def mark_ordinary_window_may_write(self, *, receipt_directory, approval_sha256,
+                                       deadline, clock=lambda: datetime.now(UTC)):
+        """Retain a durable no-automatic-recovery boundary before possible ingress.
+
+        Does not open anything. The selected transport must still prove the
+        reviewed actor, deadline and closed writer topology. Never overwrite a
+        predecessor marker, including an incomplete one from an interrupted write.
+        """
+        from pathlib import Path
+
+        self._expect("candidate_outcome_pending")
+        self._owned()
+        owner_hash = getattr(self.owner, "owner_sha256", "")
+        now = clock()
+        if (not isinstance(deadline, datetime) or deadline.utcoffset() is None
+                or now.utcoffset() is None or not now < deadline
+                or any(type(v) is not str or len(v) != 64 or
+                       any(c not in "0123456789abcdef" for c in v)
+                       for v in (approval_sha256, owner_hash))):
+            raise RuntimeError("Exact live ordinary window approval required")
+        directory = Path(receipt_directory)
+        if not directory.is_absolute() or directory.resolve(strict=True) != directory or not directory.is_dir():
+            raise RuntimeError("Ordinary window receipt directory is not an exact existing directory")
+        marker = directory / ORDINARY_WINDOW_MAY_WRITE
+        # Be conservative even if persistence fails halfway through this attempt.
+        self.ordinary_window_may_have_written = True
+        payload = json.dumps({"schema": "costflow.ordinary_contract_window_may_write.v1",
+                              "owner_sha256": owner_hash, "approval_sha256": approval_sha256,
+                              "deadline_utc": deadline.astimezone(UTC).isoformat()},
+                             sort_keys=True, separators=(",", ":")).encode("ascii")
+        with marker.open("xb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if os.name == "posix":
+            directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        self._owned()
+
+    def assert_automatic_recovery_safe(self, *, receipt_directory):
+        """An armed or ambiguous ordinary window always requires manual readback."""
+        from pathlib import Path
+
+        self._owned()
+        marker = Path(receipt_directory) / ORDINARY_WINDOW_MAY_WRITE
+        # A partial record or symlink is uncertainty, not permission to recover.
+        if (getattr(self, "ordinary_window_may_have_written", False)
+                or marker.exists() or marker.is_symlink()):
+            raise RuntimeError("Ordinary ingress may have written; no automatic recovery")
+
     def _owned(self):
         if self.owner is None:
             raise RuntimeError("Contract phase requires the original lock owner")
@@ -179,7 +234,38 @@ class ProductionWriteLock:
         os.close(self.fd)
 
 
-def validate_inventory(binding, candidate, recovery):
+def verified_incumbent_binding(plan):
+    """A byte-bound recovery artifact, not an extra image inventory role."""
+    if "verified_incumbent_rollback" not in plan:
+        return None
+    value = plan["verified_incumbent_rollback"]
+    require(
+        plan.get("operation") == "contract-091092"
+        and plan.get("contract_release_only") is True
+        and plan.get("migration_free") is False
+        and plan.get("io", {}).get("scope") == "production",
+        "Verified incumbent is only available for the explicit production release-only profile",
+    )
+    require(isinstance(value, dict)
+            and set(value) == {"config_id", "oci_index", "archive_sha256", "archive_bytes"},
+            "Exact verified incumbent binding required")
+    asset = plan["io"]["artifacts"]["recovery"]
+    require(
+        all(type(value[k]) is str and re.fullmatch(r"sha256:[0-9a-f]{64}", value[k])
+            for k in ("config_id", "oci_index"))
+        and type(value["archive_sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}", value["archive_sha256"])
+        and type(value["archive_bytes"]) is int and value["archive_bytes"] > 0
+        and value["config_id"] == plan.get("current_image") == plan.get("recovery_image") == asset["config_id"]
+        and value["config_id"] != plan.get("candidate_image")
+        and value["oci_index"] == asset["oci_index"]
+        and value["archive_bytes"] == asset["bytes"]
+        and value["archive_sha256"] == plan["artifact_sha256"]["recovery"],
+        "Incumbent and exact verified archive identities must match",
+    )
+    return value
+
+
+def validate_inventory(binding, candidate, recovery, *, verified_incumbent=None):
     """No inferred roles, filtered installed set, or four-image fallback."""
     require(
         isinstance(binding, dict)
@@ -201,7 +287,11 @@ def validate_inventory(binding, candidate, recovery):
         not current & rollback and candidate not in current | rollback, "Protected roles overlap"
     )
     require(not retained & (current | rollback | {candidate}), "Retained roles overlap")
-    require(recovery in rollback, "Compatible bridge must remain a rollback role")
+    if verified_incumbent is None:
+        require(recovery in rollback, "Compatible bridge must remain a rollback role")
+    else:
+        require(verified_incumbent == recovery and recovery in current,
+                "Verified incumbent must be the already protected current image")
     services = binding["service_images"]
     require(
         isinstance(services, dict) and set(services.values()) == current,
@@ -213,12 +303,16 @@ def validate_inventory(binding, candidate, recovery):
         "Every rollback image requires existing reviewed eligibility evidence",
     )
     require(
-        set(binding["rollback_service_images"].values()) <= rollback,
+        set(binding["rollback_service_images"].values()) <= (
+            rollback if verified_incumbent is None else rollback | {verified_incumbent}
+        ),
         "Rollback service maps are outside protected rollback roles",
     )
     installed = clean_image_ids(binding["installed_before"], field="full installed")
     require(
-        installed == (current | rollback | retained) - {recovery},
+        installed == (current | rollback | retained) - (
+            {recovery} if verified_incumbent is None else set()
+        ),
         "Unreconciled installed images: no omission, cleanup or relabeling allowed",
     )
     return binding
@@ -253,7 +347,10 @@ def validate_refresh(
         budget.get("new_backup_bytes") == 0,
         "New backup requires separate completion and recomputation",
     )
-    capacity = validate_remaining_capacity(snapshot, now=now)
+    incumbent = verified_incumbent_binding(plan)
+    capacity = validate_remaining_capacity(
+        snapshot, now=now, expected_incumbent_recovery=None if incumbent is None else incumbent["config_id"],
+    )
     window = snapshot["capacity"]["independent_backup_window"]
     require(
         window["transaction_deadline"] == plan["transaction_deadline"]
@@ -317,7 +414,9 @@ def locked_release(backend, *, lock_factory=ProductionWriteLock, clock=lambda: d
     exact artifact hashes, bounded outcomes and no nested lock or cleanup.
     """
     plan = backend.plan
-    validate_inventory(plan.get("protected_inventory"), backend.candidate, backend.recovery)
+    incumbent = verified_incumbent_binding(plan)
+    validate_inventory(plan.get("protected_inventory"), backend.candidate, backend.recovery,
+                       verified_incumbent=None if incumbent is None else incumbent["config_id"])
     require(
         getattr(backend, "release_io", None) is not None,
         "Missing reviewed under-lock collector, staging and serial-load adapter",

@@ -154,3 +154,16 @@ operational source/artifact mapping with controlled release evidence. Applicatio
 documentation generation and unrelated full-Gate/A-B reruns are unnecessary for
 this tooling-only integration; changed operational layers still require their
 own review and affected verification.
+
+## Contract 091/092 and FLOW publication
+
+The reviewed contract plan can switch the API and projection worker together using
+`publication_environment`. Both processes receive `BUSINESS_PROJECT_PUBLICATION_MODE=deferred_v1`,
+`BUSINESS_SCALAR_EDIT_MODE=atomic_v1` and `BUSINESS_SOURCE_FLOW_DELTAS=1`.
+The controller verifies the resulting runtime against the original service configuration
+plus those three values. Recovery verifies each original value, including absent keys.
+
+For a release-only 091/092 operation, the plan must bind the incumbent, its recovery
+artifact and retained inventory. A verified failure before DDL and before write exposure
+resumes the original containers. Once ordinary traffic may have written, preserve
+the operation receipt and follow the guarded recovery decision for that operation.

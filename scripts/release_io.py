@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from artifact_identity import chains, file_sha, inspect_archive, verify_engine_image
 from backup_collector import BackupCollector, StreamRunner
 from production_deploy_gate import validate_production_deploy_gate
-from single_lock_release import fingerprint, require
+from single_lock_release import fingerprint, require, verified_incumbent_binding
 
 UTC = timezone.utc  # noqa: UP017 -- production Python 3.10 has no datetime.UTC.
 
@@ -26,6 +26,21 @@ def canonical(value):
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
     ).hexdigest()
+
+
+def docker_daemon_id(response):
+    """Normalize only the daemon ID stream, preserving exact identity comparison."""
+    if isinstance(response, bytes):
+        try:
+            response = response.decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            raise RuntimeError("Docker daemon identity output is not valid UTF-8") from None
+    require(isinstance(response, str), "Docker daemon identity output is not text")
+    value = response.strip()
+    require(bool(value), "Docker daemon identity output is empty")
+    require(value.isascii() and value.isprintable() and not any(c.isspace() for c in value),
+            "Docker daemon identity output is malformed")
+    return value
 
 
 def bound_document(reference):
@@ -292,6 +307,10 @@ class LocalReleaseIO:
                     and descriptor["archive_bytes"] == item["bytes"],
                     "Reviewed descriptor archive mismatch",
                 )
+                incumbent = verified_incumbent_binding(self.plan)
+                if role == "recovery" and incumbent is not None:
+                    require(all(descriptor[k] == v for k, v in incumbent.items()),
+                            "Verified incumbent archive descriptor drift")
                 self.descriptors[role] = descriptor
         return self.descriptors
 
@@ -570,6 +589,9 @@ class LocalReleaseIO:
             service_images=inventory["service_images"],
             rollback_service_images=inventory["rollback_service_images"],
         )
+        incumbent = verified_incumbent_binding(self.plan)
+        if incumbent is not None:
+            result["verified_incumbent_recovery_config_id"] = incumbent["config_id"]
         self.latest = result
         return result
 
@@ -580,8 +602,10 @@ class LocalReleaseIO:
             "No fresh switch gate",
         )
         inventory = self.plan["protected_inventory"]
+        incumbent = verified_incumbent_binding(self.plan)
         return validate_production_deploy_gate(
             self.latest,
+            expected_incumbent_recovery=None if incumbent is None else incumbent["config_id"],
             expected_current_image_ids=inventory["current"],
             expected_rollback_image_ids=inventory["rollback"],
             expected_candidate_image_ids=[self.plan["candidate_image"]],
@@ -597,6 +621,10 @@ class LocalReleaseIO:
     def stage_and_verify(self, owner):
         self.guard(owner)
         contract = self.plan.get("operation") == "contract-091092"
+        release_only = contract and self.plan.get("contract_release_only") is True
+        if release_only and self.cfg.get("scope") != "isolated-rehearsal":
+            require(self.contract_admission.release_only,
+                    "Production contract release-only staging is not admitted")
         if contract:
             require(getattr(self, "contract_input_phase", None) == "archives",
                     "Contract protocol preflight must precede staging")
@@ -660,24 +688,36 @@ class LocalReleaseIO:
                 == descriptor,
                 "Received archive disagrees with reviewed descriptor",
             )
-            if role == "candidate" and not source and not contract:
+            if role == "candidate" and not source and (not contract or release_only):
                 require(incoming.read(1) == b"", "Extra bytes beyond the fixed two-archive stream")
             target.rename(directory / (role + ".tar"))
             self.archives[role] = directory / (role + ".tar")
         if contract:
-            self.contract_input_phase = "export"
+            self.contract_input_phase = "complete" if release_only else "export"
 
     def preflight_contract_transition(self, owner):
         """Under the original lock, before staging, loads or database sessions."""
-        from contract_transition_callback import preflight_before_changes
-        from contract_transition_identity import read_contract_identity_frame
-
         self.guard(owner)
         require(self.plan.get("operation") == "contract-091092",
                 "Contract preflight requires its explicit profile")
         require(getattr(self, "contract_input_phase", None) is None,
                 "Contract input cannot be replayed")
+        if self.cfg.get("scope") == "isolated-rehearsal":
+            require(self.plan.get("contract_release_only") is True
+                    and self.plan.get("target_kind") == "isolated-local-rehearsal"
+                    and self.backend is not None and self.backend.lock_owner is owner
+                    and self.backend.contract_schema_phase.admission is None,
+                    "Not an owned release-only rehearsal")
+            self.contract_input_phase = "archives"
+            return
         self.contract_admission.bind(self, owner)
+        if self.contract_admission.release_only:
+            # Same lock and two approved archives, without any identity/export frame.
+            self.contract_input_phase = "archives"
+            return
+        from contract_transition_callback import preflight_before_changes
+        from contract_transition_identity import read_contract_identity_frame
+
         self.contract_input_phase = "preflight"
         self.contract_transition_identity = read_contract_identity_frame(self.input_stream)
         preflight_before_changes(self, owner, self.contract_transition_identity)
@@ -715,6 +755,8 @@ class LocalReleaseIO:
             "Inventory changed after the fresh phase sample",
         )
         existing = expected_image in {i["id"] for i in installed["images"]}
+        if role == "recovery" and verified_incumbent_binding(self.plan) is not None:
+            require(existing, "Protected incumbent disappeared; do not continue or reload it")
         if existing:
             value = json.loads(self.docker("image", "inspect", expected_image))[0]
             verify_engine_image(value, descriptor, self.cfg["engine_mode"])
@@ -876,8 +918,9 @@ class LocalReleaseIO:
         require(not self.inspect(self.cfg["managed_names"][1])["State"]["Running"]
                 and not self.inspect(self.cfg["gateway_name"])["State"]["Running"],
                 "Business transition requires worker and ingress to stay drained")
-        require(not self.contract_admission.business_transition_started,
-                "Business transition cannot be replayed")
+        require(not self.contract_admission.release_only
+                and not self.contract_admission.business_transition_started,
+                "Business transition is not admitted or cannot be replayed")
         self.contract_admission.business_transition_started = True
         result = self.contract_business_transition(owner)
         require(getattr(self, "contract_input_phase", None) == "complete",
@@ -922,7 +965,7 @@ class LocalReleaseIO:
                 and self.cfg.get("scope") == "isolated-rehearsal", "Not an isolated DB target")
         name = self.cfg["database"]["container"]
         require(name.startswith("costflow-2426-rehearsal-"), "Unowned contract database name")
-        require(self.docker("info", "--format", "{{.ID}}").strip() == self.cfg["daemon_id"],
+        require(docker_daemon_id(self.docker("info", "--format", "{{.ID}}")) == self.cfg["daemon_id"],
                 "Isolated database Docker daemon changed")
         approved = [c for c in self.target_binding["target"]["containers"] if c["name"] == name]
         require(len(approved) == 1, "Database container absent from reviewed target")
@@ -1060,7 +1103,10 @@ class FixedContractSchemaPhase:
         owner.assert_owned()
         require(owner is self.progress.owner, "Different contract phase lock owner")
         if self.admission is not None:
-            self.admission.recovery(self.database.release_io, owner)
+            release_io = self.database.release_io
+            self.progress.assert_automatic_recovery_safe(
+                receipt_directory=release_io.backend.root)
+            self.admission.recovery(release_io, owner)
             from business_api import source_contract_schema as schema
             schema.validate_ledger(self.database.read_ledger(), self.baseline, applied=True)
             runtime = self.database.read_runtime_schema()

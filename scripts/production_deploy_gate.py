@@ -65,7 +65,8 @@ def _fingerprint(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def validate_remaining_capacity(payload: Mapping[str, Any], *, now: datetime) -> dict[str, Any]:
+def validate_remaining_capacity(payload: Mapping[str, Any], *, now: datetime,
+                                expected_incumbent_recovery: str | None = None) -> dict[str, Any]:
     """Validate one real same-mount sample and its remaining serial-operation peak.
 
     This never collects evidence or accepts its own output. The enclosing gate
@@ -117,6 +118,16 @@ def validate_remaining_capacity(payload: Mapping[str, Any], *, now: datetime) ->
     if not isinstance(images, Mapping):
         raise ValueError("capacity installed image snapshot is missing")
     installed = _image_ids(images.get("installed"), field="capacity installed")
+    observed_incumbent = payload.get("verified_incumbent_recovery_config_id")
+    if observed_incumbent != expected_incumbent_recovery:
+        raise ValueError("capacity incumbent recovery binding is not approved")
+    if expected_incumbent_recovery is not None and (
+        expected_incumbent_recovery not in installed
+        or expected_incumbent_recovery not in _image_ids(images.get("current"), field="capacity current")
+        or not isinstance(artifacts["recovery"], Mapping)
+        or artifacts["recovery"].get("image_id") != expected_incumbent_recovery
+    ):
+        raise ValueError("capacity proof does not retain the exact current incumbent")
     archives = layers = temporary = 0
     for role, item in artifacts.items():
         if (not isinstance(item, Mapping)
@@ -129,7 +140,9 @@ def validate_remaining_capacity(payload: Mapping[str, Any], *, now: datetime) ->
         if not archive or not temp:
             raise ValueError("capacity artifact sizes are incomplete")
         archive_present = stage != "before_stage"
-        image_present = stage == "before_switch" or (role == "recovery" and stage == "before_candidate_load")
+        image_present = stage == "before_switch" or (
+            role == "recovery" and (stage == "before_candidate_load" or expected_incumbent_recovery is not None)
+        )
         if item.get("archive_present") is not archive_present or item.get("image_present") is not image_present:
             raise ValueError("capacity artifact presence conflicts with sampled stage")
         if (item["image_id"] in installed) is not image_present:
@@ -329,6 +342,7 @@ def validate_production_deploy_gate(
     expected_retained_image_ids: Iterable[str] = (),
     retained_approval: object = None,
     expected_retained_approval_sha256: str = "",
+    expected_incumbent_recovery: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Fail closed unless live evidence satisfies every deployment gate."""
@@ -342,6 +356,13 @@ def validate_production_deploy_gate(
     if payload.get("operation", "deployment") != expected_operation:
         raise ValueError("production gate operation does not match the caller")
     floor_only = expected_operation == "version_floor"
+    observed_incumbent = payload.get("verified_incumbent_recovery_config_id")
+    if (observed_incumbent != expected_incumbent_recovery
+        or "verified_incumbent_recovery_config_id" in payload and expected_incumbent_recovery is None
+        or expected_incumbent_recovery is not None and (
+            floor_only or type(expected_incumbent_recovery) is not str
+            or not _IMAGE_ID.fullmatch(expected_incumbent_recovery))):
+        raise ValueError("verified incumbent recovery binding is not approved")
     checked_at = (now or datetime.now(UTC)).astimezone(UTC)
     approved_backup_target = str(expected_backup_target_sha256 or "").strip().lower()
     if not _SHA256.fullmatch(approved_backup_target):
@@ -405,7 +426,8 @@ def validate_production_deploy_gate(
     }
 
     if not floor_only:
-        capacity = validate_remaining_capacity(payload, now=checked_at)
+        capacity = validate_remaining_capacity(payload, now=checked_at,
+                                              expected_incumbent_recovery=expected_incumbent_recovery)
 
     images = payload.get("images")
     if (not isinstance(images, Mapping)
@@ -439,13 +461,16 @@ def validate_production_deploy_gate(
         raise ValueError("candidate image identity does not match approval")
     if current != expected_current or rollback != expected_rollback:
         raise ValueError("current or rollback image identity does not match approval")
+    if expected_incumbent_recovery is not None and expected_incumbent_recovery not in current:
+        raise ValueError("verified incumbent recovery is not observed as current")
     if capacity is not None:
         artifacts = payload["capacity"]["artifacts"]
         # A successor has its separately approved candidate role. The retained
         # legacy deployment shape instead names its approved current target.
         # Neither form can borrow an unrelated retained image's space budget.
+        allowed_recovery = rollback if expected_incumbent_recovery is None else {expected_incumbent_recovery}
         if (artifacts["candidate"]["image_id"] not in (candidate or current)
-            or artifacts["recovery"]["image_id"] not in rollback):
+            or artifacts["recovery"]["image_id"] not in allowed_recovery):
             raise ValueError("capacity artifacts do not match approved deployment and rollback roles")
     if (
         current & rollback
@@ -481,8 +506,17 @@ def validate_production_deploy_gate(
     }
     for service, expected in required_rollback.items():
         actual = str(raw_rollback_bindings.get(service) or "").strip().lower()
-        if actual != expected or actual not in rollback:
+        if actual != expected or (
+            actual not in rollback and (
+                actual != expected_incumbent_recovery or required.get(service) != actual
+                or raw_bindings.get(service) != actual
+            )
+        ):
             raise ValueError(f"rollback service image binding mismatch: {service}")
+    if expected_incumbent_recovery is not None and {
+        key for key, value in raw_rollback_bindings.items() if value == expected_incumbent_recovery
+    } != {key for key, value in required_rollback.items() if value == expected_incumbent_recovery}:
+        raise ValueError("unreviewed service aliases the verified incumbent")
 
     return {
         "schema": SCHEMA,
