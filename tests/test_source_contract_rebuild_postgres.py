@@ -327,6 +327,7 @@ async def scenario(dsn, new_manual_edit):
                 metadata = {
                     **parsed.source_metadata,
                     "mode": "replace_all_recoverable",
+                    "operation_scope": "organization",
                     "expected_ledger_hash": ledger_snapshot_hash(before),
                 }
                 await lock_global_scope(cur)
@@ -436,6 +437,7 @@ async def empty_restore(dsn):
                     source_metadata={
                         **parsed.source_metadata,
                         "mode": "replace_all_recoverable",
+                        "operation_scope": "organization",
                         "expected_ledger_hash": ledger_snapshot_hash(before),
                     },
                 )
