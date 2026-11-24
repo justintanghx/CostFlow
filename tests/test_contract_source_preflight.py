@@ -28,7 +28,7 @@ from business_api.source_contract_rebuild import replacement_id  # noqa: E402
 @pytest.fixture
 def preview(tmp_path):
     payload = manifest()
-    payload.update(mode='replace_all_recoverable', expected_ledger_hash='a'*64)
+    payload.update(mode='replace_all_recoverable', operation_scope='organization', expected_ledger_hash='a'*64)
     raw = json.dumps(payload).encode()
     rows, metadata = parse_capture_manifest(payload)
     parsed = ParsedImportFile(import_type='contract_ledger', entity_type='contract_ledger',
@@ -187,7 +187,7 @@ def test_fixed_chunks_full_utf8_then_original_fingerprint(monkeypatch, tmp_path,
     import contract_publication_queries as queries
     monkeypatch.setattr(queries, 'verify_original_sources', lambda: None)
     payload = manifest()
-    payload.update(mode='replace_all_recoverable', expected_ledger_hash='a'*64)
+    payload.update(mode='replace_all_recoverable', operation_scope='organization', expected_ledger_hash='a'*64)
     payload['capture']['records'][0]['fields']['extra'] = ('x'*(17*1024*1024) if case == 'large' else '') + '中😀汉字'
     raw = json.dumps(payload, ensure_ascii=False).encode()
     path = tmp_path/'chunk-source.json'

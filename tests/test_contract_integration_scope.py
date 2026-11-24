@@ -21,7 +21,7 @@ def test_default_off_sfh_and_excluded_original_form_routes(monkeypatch):
 
 
 def test_unbound_scheduled_contract_argument_is_rejected_before_work():
-    parsed = SimpleNamespace(import_type="contract_ledger", source_kind="verified_lark_contract_capture")
+    parsed = SimpleNamespace(import_type="contract_ledger", source_kind="verified_lark_contract_capture", source_metadata={"mode": "upsert"})
     with pytest.raises(ValueError, match="scheduled_authorization_denied"):
         asyncio.run(apply_business_file_import(
             None, parsed, user=None, impact=None, operation_id="test", diagnostics_id="test",

@@ -274,6 +274,7 @@ def test_split_only_manual_line_is_not_dropped():
 def test_explicit_replacement_requires_fresh_ledger_preview():
     data = manifest()
     data["mode"] = "replace_all_recoverable"
+    data["operation_scope"] = "organization"
     with pytest.raises(ValueError, match="preview_required"):
         parse_capture_manifest(data)
     data["expected_ledger_hash"] = "0" * 64

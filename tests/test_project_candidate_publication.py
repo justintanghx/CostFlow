@@ -498,25 +498,40 @@ def test_active_rebuild_retains_shared_directory_once_and_enforces_capacity(monk
     packet_size = len(compact_prepared_facts(deepcopy(packet), directory=directory))
     shared_size = (outputs._serialized_preparation_bytes(directory) + len(directory_gzip)
                    + sum(len(part) for _, parts in shared.values() for part in parts))
+    directory_rows = [json.dumps({"org_id": "local", **project}) for project in projects[:10]]
+    captured_size = len(("[" + ",".join(directory_rows) + "]").encode("utf-8"))
     prestate_size = outputs._serialized_preparation_bytes(metadata) * 10 + outputs._serialized_preparation_bytes(values)
-    limit = shared_size + prestate_size + packet_size * 2
+    limit = shared_size + captured_size + prestate_size + packet_size * 2
     assert shared_size + packet_size * 10 > limit
     if capacity == "shared_too_large":
         limit = shared_size - 1
     elif capacity == "packet_too_large":
-        limit = shared_size + prestate_size + 1
+        limit = shared_size + captured_size + prestate_size + 1
     elif capacity == "prestate_too_large":
-        limit = shared_size + prestate_size - 1
+        limit = shared_size + captured_size + prestate_size - 1
     elif capacity == "scoped":
         limit = shared_size + packet_size * 11
     events, published = [], []
     state = {"published": False, "fallback": deepcopy(values)}
     class Cursor:
-        async def execute(self, *args):
-            pass
+        directory_result = None
+
+        async def execute(self, statement, *args):
+            if "pg_typeof(project.org_id)" in statement:
+                self.directory_result = iter([dict(org_id="text", project_id="text",
+                    project_number="text", project_name="text", raw_json="jsonb",
+                    revision="bigint", is_deleted="integer")])
+            elif "to_jsonb(project)::text as row_json" in statement:
+                self.directory_result = iter({"row_json": row} for row in directory_rows)
+            else:
+                self.directory_result = None
+
         async def fetchall(self):
             return []
+
         async def fetchone(self):
+            if self.directory_result is not None:
+                return next(self.directory_result, None)
             events.append(("fallback", "9"))
             assert not state["published"]
             return {"values": deepcopy(state["fallback"])}

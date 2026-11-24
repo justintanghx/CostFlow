@@ -253,7 +253,7 @@ def test_real_combined_parent_can_remain_one_project():
     assert len(result["details"]) == 1
 
 
-def test_suggested_supplier_even_with_id_cannot_qualify_source_contract():
+def test_suggested_supplier_id_is_not_used_for_contract_with_named_source_supplier():
     from types import SimpleNamespace
     class SuggestedVendor:
         def resolve(self, _):
@@ -261,9 +261,10 @@ def test_suggested_supplier_even_with_id_cannot_qualify_source_contract():
     instance = mapper()
     instance.vendor_resolver = SuggestedVendor()
     result = instance.map_record(record())
-    assert not result['eligible']
+    assert result['eligible']
     assert not result['vendor_id']
-    assert 'vendor:unresolved' in result['issues']
+    assert result['source_supplier'] == {'name': 'Vendor alias', 'field': 'vendor', 'match_review': True}
+    assert 'vendor:unresolved' in result['vendor_review_issues']
 
 
 def test_signed_contract_evidence_is_separate_and_source_bound():

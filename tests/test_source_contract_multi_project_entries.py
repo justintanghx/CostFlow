@@ -1,4 +1,3 @@
-from dataclasses import asdict
 
 import pytest
 
@@ -8,6 +7,7 @@ from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.services.contract_matching import LeafKey, match_contracts
 from costflow.services.contract_source_allocation import ContractDetail, SourceContract
 from costflow.services.contract_source_records import source_contract_id
+from tests.source_contract_financial_fixtures import persisted_source
 
 
 def rows():
@@ -18,7 +18,7 @@ def rows():
         (ContractDetail('line-1', 'P1', '06-11-0030', 3000, 'source'),
          ContractDetail('line-2', 'P2', '06-11-0030', 7000, 'source')), True)
     packet = {'schema': 'costflow.source-contract.v1', 'source_identity': identity,
-              'source_contract': asdict(source), 'pending_reasons': []}
+              'source_contract': persisted_source(source), 'pending_reasons': []}
     physical = [dict(contract_id=cid, project_id='', contract_project_id='',
         contract_amount=100, vendor_id='V1', vendor_name='Supplier', contract_name='Shared contract',
         contract_raw_json={'_source_contract': packet}, line_id=d.line_id,

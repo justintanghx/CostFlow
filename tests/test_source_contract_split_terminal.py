@@ -12,6 +12,7 @@ from costflow.services.contract_source_allocation import (
 )
 from costflow.services.source_flow_details import SourceFlowResult
 from costflow.split_engine import SplitEngine
+from tests.source_contract_financial_fixtures import persisted_source
 from tests.test_contract_source_allocation import SCOPE_CONFLICT_CASES
 
 
@@ -26,7 +27,6 @@ def mixed_co_case(index):
 
 def kirk_source_case():
     """Minimized five original item texts from request 202609180071 readback."""
-    from dataclasses import asdict
 
     from costflow.services.contract_source_records import source_contract_id
 
@@ -56,7 +56,7 @@ def kirk_source_case():
         (ContractDetail("kirk-line", "raw:125 Kirk Ave.", "32-00-0000", 26415000, "source_single_project_single_code"),),
         True, scope="Off Site Improvements | On Site Improvements")
     packet = {"schema": "costflow.source-contract.v1", "source_identity": identity,
-        "source_contract": asdict(contract), "pending_reasons": []}
+        "source_contract": persisted_source(contract), "pending_reasons": []}
     return source, contract, packet
 
 
@@ -336,7 +336,7 @@ def test_conflict_remains_uncontracted_in_facts_and_explicit_manual_choice_is_pr
         ("P1",), ("07-40-0000",), (ContractDetail("line", "P1", "07-40-0000", 4600000, "source"),),
         True, scope="Roofing")
     packet = {"schema": "costflow.source-contract.v1", "source_identity": identity,
-        "source_contract": asdict(source), "pending_reasons": []}
+        "source_contract": persisted_source(source), "pending_reasons": []}
     contract = LedgerContract(cid, source_packet=packet, **_physical(source))
     work = "Roofing Works\nChange Order: Downspout Damage Repair\nCO Contract Amount: $807.75"
     detail = FlowDetail("original", "P1", "V1", 80775, "07-40-0000", work)
@@ -367,7 +367,7 @@ def test_persisted_base_allocation_is_not_vetoed_by_invoice_text(amount, total, 
     source = SourceContract(cid, "|".join(identity[:-1]), identity[-1], "V1", total, True,
         ("P1",), (code,), (ContractDetail("line", "P1", code, total, "source"),), True, scope=scope)
     contract = LedgerContract(cid, source_packet={"schema": "costflow.source-contract.v1",
-        "source_identity": identity, "source_contract": asdict(source), "pending_reasons": []}, **_physical(source))
+        "source_identity": identity, "source_contract": persisted_source(source), "pending_reasons": []}, **_physical(source))
     allocation = asdict(FlowAllocation("speed_lark:1:0", "P1", code, amount, cid, ("line",), "original_work_description"))
     if item_bound:
         allocation["source_work"] = {"source_item_id": "speed_lark:1:0", "description": work}
@@ -393,7 +393,7 @@ def test_item_bound_work_does_not_borrow_sibling_change_order_or_stale_warning()
     source = SourceContract(cid, "|".join(identity[:-1]), identity[-1], "V1", 4600000, True,
         ("P1",), (code,), (ContractDetail("line", "P1", code, 4600000, "source"),), True, scope="Roofing")
     contract = LedgerContract(cid, source_packet={"schema": "costflow.source-contract.v1",
-        "source_identity": identity, "source_contract": asdict(source), "pending_reasons": []}, **_physical(source))
+        "source_identity": identity, "source_contract": persisted_source(source), "pending_reasons": []}, **_physical(source))
     allocation = asdict(FlowAllocation("source:one", "P1", code, 460000, cid, ("line",), "original_work_description"))
     allocation["source_work"] = {"source_item_id": "source:one",
         "description": "Roofing Works\nContract Amount: $46,000.00"}
@@ -420,7 +420,6 @@ def _physical(source):
 
 
 def included_change_contract(*, same_code=False):
-    from dataclasses import asdict
 
     from costflow.services.contract_matching import LedgerContract
     from costflow.services.contract_source_records import source_contract_id
@@ -433,7 +432,7 @@ def included_change_contract(*, same_code=False):
         (ContractDetail("base", "P1", "06-11-0030", 10000, "source.base", "Base frame installation"),
          ContractDetail("change", "P1", change_code, 1000, "source.change", "Extra window")), True, scope="Framing")
     packet = {"schema": "costflow.source-contract.v1", "source_identity": identity,
-              "source_contract": asdict(source), "pending_reasons": []}
+              "source_contract": persisted_source(source), "pending_reasons": []}
     return source, LedgerContract(cid, source_packet=packet, **_physical(source))
 
 
@@ -527,7 +526,7 @@ def test_source_match_does_not_redistribute_existing_allocation():
         source = SourceContract(cid, '|'.join(identity[:-1]), identity[-1], 'V1', 10000, True,
             ('P1',), ('06-11-0030',), (ContractDetail(f'l{index}', 'P1', '06-11-0030', 10000, 'source'),), True)
         packet = {'schema': 'costflow.source-contract.v1', 'source_identity': identity,
-                  'source_contract': asdict(source), 'pending_reasons': []}
+                  'source_contract': persisted_source(source), 'pending_reasons': []}
         contracts.append(LedgerContract(cid, source_packet=packet, **_physical(source)))
     leaf = LeafKey('row', '06-11-0030', amount=10, project_id='P1', vendor_id='V1')
     result = match_contracts([leaf], contracts, cost_code_dictionary={'06-11-0030'})
@@ -544,7 +543,6 @@ def test_source_match_does_not_redistribute_existing_allocation():
 
 
 def test_source_index_keeps_same_signature_different_signed_contracts():
-    from dataclasses import asdict
 
     from costflow.cost_code import CostCodeEntry
     from costflow.services.contract_index import _dedup_ledger_contracts
@@ -559,7 +557,7 @@ def test_source_index_keeps_same_signature_different_signed_contracts():
             (ContractDetail(f'l{i}', 'P1', '06-11-0030', 10000, 'source'),),
             True, 'Framing', f'2026-01-0{i+1}')
         packet = {'schema': 'costflow.source-contract.v1', 'source_identity': identity,
-                  'source_contract': asdict(source), 'pending_reasons': []}
+                  'source_contract': persisted_source(source), 'pending_reasons': []}
         contracts.append(LedgerContract(cid, name='Same', project='Display Project',
             vendor='Supplier', source_packet=packet, **_physical(source)))
     kept = _dedup_ledger_contracts(contracts + [contracts[0]])
@@ -609,7 +607,7 @@ def test_source_manual_selection_clear_and_unmapped_multiselect():
         source = SourceContract(cid, '|'.join(identity[:-1]), identity[-1], 'V1', 10000, True,
             ('P1',), ('06-11-0030',), (ContractDetail(f'ml{i}', 'P1', '06-11-0030', 10000, 'source'),), True)
         packet = {'schema': 'costflow.source-contract.v1', 'source_identity': identity,
-                  'source_contract': asdict(source), 'pending_reasons': []}
+                  'source_contract': persisted_source(source), 'pending_reasons': []}
         contracts.append(LedgerContract(cid, source_packet=packet, **_physical(source)))
     leaf = LeafKey('manual-row', '06-11-0030', amount=12.34, project_id='P1')
     def match(ids):
@@ -635,7 +633,6 @@ def test_source_manual_selection_clear_and_unmapped_multiselect():
 
 
 def test_physical_ledger_drift_disqualifies_without_legacy_fallback():
-    from dataclasses import asdict
 
     from costflow.cost_code import CostCodeEntry
     from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
@@ -645,7 +642,7 @@ def test_physical_ledger_drift_disqualifies_without_legacy_fallback():
     source = SourceContract(cid, '|'.join(identity[:-1]), identity[-1], 'V1', 10000, True,
         ('P1',), ('06-11-0030',), (ContractDetail('line', 'P1', '06-11-0030', 10000, 'source'),), True)
     packet = {'schema': 'costflow.source-contract.v1', 'source_identity': identity,
-              'source_contract': asdict(source), 'pending_reasons': []}
+              'source_contract': persisted_source(source), 'pending_reasons': []}
     contract = LedgerContract(cid, source_packet=packet, **_physical(source))
     dictionary = CostCodeIndex([CostCodeEntry('06-11-0030')])
     leaf = LeafKey('row', '06-11-0030', amount=10, project_id='P1', vendor_id='V1')
@@ -764,7 +761,7 @@ def test_local_change_candidates_agree_before_persisting_allocations(all_covered
             replace(first.details[1], line_id="change-second", amount_minor=change_amount)))
     second_ledger = LedgerContract(second.contract_id, source_packet={
         "schema": "costflow.source-contract.v1", "source_identity": identity,
-        "source_contract": asdict(second), "pending_reasons": []}, **_physical(second))
+        "source_contract": persisted_source(second), "pending_reasons": []}, **_physical(second))
     work = "Framing\nExtra window\nCO Contract Amount: $10.00"
     item = FlowDetail("change-item", "P1", "V1", 1500, first.codes[1], work)
     allocations = allocate_source_detail(item, tuple(assess_contract(c, frozenset(first.codes))

@@ -14,6 +14,7 @@ from business_api.flow_leaf_projection import (
     _pack_manual_projection_rows,
 )
 from costflow.schema import record_id_for_key
+from tests.source_contract_financial_fixtures import persisted_source
 from tests.test_contract_projection_protection import leaf
 
 
@@ -358,7 +359,6 @@ def retained_unsplit_speed_tree():
 
 def retained_exact_code_inputs(other_code="07-24-0000"):
     """One original code and two eligible same-division contracts; flat detail is empty."""
-    from dataclasses import asdict
 
     from costflow.services.contract_source_allocation import ContractDetail, SourceContract
     from costflow.services.contract_source_records import source_contract_id
@@ -383,7 +383,7 @@ def retained_exact_code_inputs(other_code="07-24-0000"):
         contract = SourceContract(cid, "|".join(identity[:-1]), identity[-1], "V1", 2000000,
             True, ("S0176",), (code,), (detail,), True)
         packet = {"schema": "costflow.source-contract.v1", "source_identity": identity,
-                  "source_contract": asdict(contract), "pending_reasons": []}
+                  "source_contract": persisted_source(contract), "pending_reasons": []}
         physical = {"contract_id": cid, "contract_project_id": "S0176", "contract_amount": 20000,
             "vendor_id": "V1", "vendor_name": "Supplier", "contract_name": f"Scope {index}",
             "contract_raw_json": {"_source_contract": packet}, "line_id": detail.line_id,

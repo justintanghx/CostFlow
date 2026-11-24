@@ -843,7 +843,7 @@ def test_concurrent_live_confirm_invokes_domain_apply_only_once() -> None:
                 "parsed_fingerprint": _parsed_fingerprint(ParsedImportFile(
                     import_type="project_master", entity_type="project_master",
                     rows=[{"project_id": "project-1"}],
-                )),
+                ), legacy_state=True),
                 "request": {
                     "import_type": "project_master",
                     "filename": "projects.xlsx",

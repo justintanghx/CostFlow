@@ -95,6 +95,7 @@ def test_explicit_parser_and_original_begin_transaction_bind_reset():
     payload = manifest()
     payload.update(
         mode="replace_all_recoverable",
+        operation_scope="organization",
         expected_ledger_hash=ledger_snapshot_hash(before),
         historical_contract_reset=plan,
     )
@@ -258,7 +259,7 @@ def test_repeated_reset_plan_with_new_manual_input_rejects_before_journal_write(
     assert not cur.inserted
 
 
-def test_real_http_import_preview_preserves_explicit_once_plan(monkeypatch):
+def test_real_http_import_preview_separates_ordinary_replacement_from_historical_reset(monkeypatch):
     import asyncio
     import json
 
@@ -272,6 +273,7 @@ def test_real_http_import_preview_preserves_explicit_once_plan(monkeypatch):
     payload = manifest()
     payload.update(
         mode="replace_all_recoverable",
+        operation_scope="organization",
         expected_ledger_hash=ledger_snapshot_hash(before),
         historical_contract_reset=plan,
     )
@@ -280,7 +282,7 @@ def test_real_http_import_preview_preserves_explicit_once_plan(monkeypatch):
 
     def parse(**kwargs):
         parsed = original(**kwargs)
-        seen.append(parsed.source_metadata["historical_contract_reset"])
+        seen.append(parsed.source_metadata.get("historical_contract_reset"))
         return parsed
 
     monkeypatch.setattr(secure_file_imports, "parse_import_path", parse)
@@ -290,8 +292,17 @@ def test_real_http_import_preview_preserves_explicit_once_plan(monkeypatch):
     status, response, reads = asyncio.run(
         _request(_app(), headers=headers, body=json.dumps(payload).encode())
     )
+    assert reads == 1 and seen == [plan]
+    assert status == 400 and response["code"] == "invalid_import_file"
+    assert response["message"] == "source_contract_replacement_ack_does_not_authorize_historical_reset"
+    assert "preview_token" not in response
+
+    del payload["historical_contract_reset"]
+    status, response, reads = asyncio.run(
+        _request(_app(), headers=headers, body=json.dumps(payload).encode())
+    )
     assert status == 200 and response["status"] == "awaiting_confirmation" and reads == 1
-    assert seen == [plan]
+    assert seen == [plan, None]
 
 
 def test_reset_sql_compare_and_swap_preserves_three_values_and_retains_old_ids(monkeypatch):

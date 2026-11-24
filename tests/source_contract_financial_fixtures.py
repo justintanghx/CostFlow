@@ -6,7 +6,7 @@ from costflow.services.contract_source_allocation import ContractDetail, SourceC
 from costflow.services.contract_source_records import source_contract_id
 
 
-def _persisted_source(source):
+def persisted_source(source):
     # The production packet builder keeps supplier observations at packet level.
     evidence = asdict(source)
     for field in ("source_supplier_name", "source_supplier_match_review", "source_supplier_display_name"):
@@ -22,7 +22,7 @@ def cross_project_contract_rows():
         (ContractDetail('line-1', 'P1', '06-11-0030', 3000, 'source'),
          ContractDetail('line-2', 'P2', '06-11-0030', 7000, 'source')), True)
     packet = {'schema': 'costflow.source-contract.v1', 'source_identity': identity,
-              'source_contract': _persisted_source(source), 'pending_reasons': []}
+              'source_contract': persisted_source(source), 'pending_reasons': []}
     physical = [dict(contract_id=cid, project_id='', contract_project_id='',
         contract_amount=100, vendor_id='V1', vendor_name='Supplier', contract_name='Shared contract',
         contract_raw_json={'_source_contract': packet}, line_id=d.line_id,
@@ -51,5 +51,5 @@ def included_change_contract(*, same_code=False):
         (ContractDetail("base", "P1", "06-11-0030", 10000, "source.base", "Base frame installation"),
          ContractDetail("change", "P1", change_code, 1000, "source.change", "Extra window")), True, scope="Framing")
     packet = {"schema": "costflow.source-contract.v1", "source_identity": identity,
-              "source_contract": _persisted_source(source), "pending_reasons": []}
+              "source_contract": persisted_source(source), "pending_reasons": []}
     return source, LedgerContract(cid, source_packet=packet, **_physical(source))
