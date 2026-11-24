@@ -59,6 +59,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 _QUALITY_GATE_MARKERS = ("gate_a", "gate_b", "gate_c")
 _QUALITY_GATE_B_MODULES = {
+    # Exercise hover entry, global cursor position and collapse timers in a
+    # fresh Qt process, independent of windows created by other test modules.
+    "test_nav_hover_cascade.py",
     "test_phase9_staging_client_transport_timeout.py",
     # This module owns a QApplication and repeatedly crosses real subprocess
     # boundaries (Git/Python probes).  Running it in the xdist lane can exhaust
