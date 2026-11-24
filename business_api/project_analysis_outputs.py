@@ -37,6 +37,7 @@ class PreparedFinancialPublication:
     snapshot: object
     financial: object
     publication: dict
+    source_coverage: dict
     candidate_inputs_hash: str
     retained_bytes: int = 0
 
@@ -396,7 +397,7 @@ async def prepare_financial_publication_from_values(cur, snapshot, prepared):
             _serialized_preparation_bytes(snapshot.retained_inputs()))
         if retained_bytes > MAX_PREPARED_BYTES:
             raise ReadModelUnavailable("financial preparation exceeds the bounded publication capacity")
-        return PreparedFinancialPublication(snapshot, prepared, {}, "", retained_bytes)
+        return PreparedFinancialPublication(snapshot, prepared, {}, {}, "", retained_bytes)
     projects = tuple(sorted(prepared.values_by_project))
     candidate_inputs_hash = await candidate_directory_hash(cur)
 
@@ -410,23 +411,26 @@ async def prepare_financial_publication_from_values(cur, snapshot, prepared):
             raise ReadModelUnavailable("project financial inputs require complete source coverage: " + detail)
         identities = provider.publication_flow_identities(project_ids=projects)
         metadata = _financial_publication_metadata(fetchall, org_id="local", project_ids=projects)
-        return {project: {
-            "source_coverage": coverage,
+        return coverage, {project: {
             "flow_identity": identities[project],
             "metadata": metadata[project],
             "candidate_inputs_hash": candidate_inputs_hash,
         } for project in projects}
 
-    publication = await _build_with_transaction_reader(cur, read_publication_inputs) if projects else {}
+    coverage, publication = (await _build_with_transaction_reader(cur, read_publication_inputs)
+                             if projects else ({}, {}))
 
     def prepared_size(_fetchall):
-        return _serialized_preparation_bytes({"values": prepared.values_by_project, "publication": publication,
+        # One coverage record describes the entire scope. Each final proof
+        # includes and accounts for its own complete copy at publication.
+        return _serialized_preparation_bytes({"values": prepared.values_by_project, "source_coverage": coverage,
+                                              "publication": publication,
                                               "snapshot": snapshot.retained_inputs()})
 
     retained_bytes = await _build_with_transaction_reader(cur, prepared_size)
     if retained_bytes > MAX_PREPARED_BYTES:
         raise ReadModelUnavailable("financial preparation exceeds the bounded publication capacity")
-    return PreparedFinancialPublication(snapshot, prepared, publication, candidate_inputs_hash, retained_bytes)
+    return PreparedFinancialPublication(snapshot, prepared, publication, coverage, candidate_inputs_hash, retained_bytes)
 
 
 async def _publish_project_financial_inputs(cur, job, guard, plan):
@@ -473,6 +477,7 @@ async def _publish_project_financial_inputs(cur, job, guard, plan):
         if ids not in coverage_refs:
             coverage_refs[ids] = await persist_terminal_coverage(cur, org_id="local", job_ids=ids)
     publication = {project: {**plan.publication[project],
+        "source_coverage": plan.source_coverage,
         "ledger_comparison_hash": comparison_content_hash(comparisons[project]),
         "ledger_comparison_input_hash": job.get("_ledger_comparison_input_hashes", {}).get(project, ""),
         "terminal_coverage_hash": coverage_refs[tuple(publication_terminal_coverage(terminal_jobs, project))],

@@ -1935,6 +1935,10 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
         return await original_execute(cur, query, *args, **kwargs)
 
     def observed_dumps(value, *args, **kwargs):
+        if isinstance(value, dict) and {"values", "snapshot", "publication"} <= value.keys():
+            assert value["source_coverage"]["complete"] is True
+            assert value["source_coverage"]["project_ids"] == sorted(value["publication"])
+            assert all("source_coverage" not in entry for entry in value["publication"].values())
         if (measure_encodings[0] and isinstance(value, dict) and value.get("schema_version") in (1, 2)
                 and "inputs" in value and "project_id" in value):
             (proof_encodings if "publication" in value else base_encodings).append(value["project_id"])
@@ -1969,6 +1973,10 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
                 "business_project_financial_snapshot_read where output_revision=%s order by project_id",
                 (output["output_revision"],))
             assert len(rows) == output["row_count"] == 438
+            projects = sorted(row["project_id"] for row in rows)
+            for row in rows:
+                coverage = row["input_proof"]["publication"]["source_coverage"]
+                assert coverage["complete"] is True and coverage["project_ids"] == projects
             refs = {row["input_proof"]["publication"]["terminal_coverage_hash"] for row in rows}
             assert len(refs) == 1
             shared = await _rows(repository, "select job_ids,octet_length(job_ids::text) as bytes from "
