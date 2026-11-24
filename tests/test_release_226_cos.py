@@ -47,20 +47,20 @@ def _crc64(value: bytes) -> str:
 
 
 def _signed_build(tmp_path: Path) -> tuple[Path, dict[str, str], str, bytes, str]:
-    source_archive = tmp_path / "CostFlow-2.4.6-source.zip"
+    source_archive = tmp_path / "CostFlow-2.4.29-source.zip"
     source_archive.write_bytes(b"source archive")
     gate = tmp_path / "quality-gate.json"
     gate.write_bytes(b'{"terminal_status":"passed"}\n')
     baseline_bytes = b"baseline_full_nupkg bytes"
     full_bytes = b"full_nupkg bytes"
     delta_bytes = b"delta_nupkg bytes"
-    previous_full_name = f"CostFlow-2.4.5-{_sha256(baseline_bytes)[:12]}-full.nupkg"
-    full_name = f"CostFlow-2.4.6-{_sha256(full_bytes)[:12]}-full.nupkg"
-    delta_name = f"CostFlow-2.4.6-{_sha256(delta_bytes)[:12]}-delta.nupkg"
+    previous_full_name = f"CostFlow-2.4.26-{_sha256(baseline_bytes)[:12]}-full.nupkg"
+    full_name = f"CostFlow-2.4.29-{_sha256(full_bytes)[:12]}-full.nupkg"
+    delta_name = f"CostFlow-2.4.29-{_sha256(delta_bytes)[:12]}-delta.nupkg"
     previous_rows = [
         {
             "PackageId": "CostFlow",
-            "Version": "2.4.5",
+            "Version": "2.4.26",
             "Type": "Full",
             "FileName": previous_full_name,
             "Size": len(baseline_bytes),
@@ -76,7 +76,7 @@ def _signed_build(tmp_path: Path) -> tuple[Path, dict[str, str], str, bytes, str
     current_rows = [
         {
             "PackageId": "CostFlow",
-            "Version": "2.4.6",
+            "Version": "2.4.29",
             "Type": "Full",
             "FileName": full_name,
             "Size": len(full_bytes),
@@ -85,7 +85,7 @@ def _signed_build(tmp_path: Path) -> tuple[Path, dict[str, str], str, bytes, str
         },
         {
             "PackageId": "CostFlow",
-            "Version": "2.4.6",
+            "Version": "2.4.29",
             "Type": "Delta",
             "FileName": delta_name,
             "Size": len(delta_bytes),
@@ -100,10 +100,10 @@ def _signed_build(tmp_path: Path) -> tuple[Path, dict[str, str], str, bytes, str
         encoding="utf-8",
     )
     asset_specs = (
-        ("setup", "CostFlow-win-Setup-2.4.6.exe", b"setup bytes"),
-        ("portable", "CostFlow-win-Portable-2.4.6.zip", b"portable bytes"),
-        ("full_setup", "CostFlow-Full-Setup-2.4.6.exe", b"full_setup bytes"),
-        ("baseline_full_nupkg", "CostFlow-2.4.5-full.nupkg", baseline_bytes),
+        ("setup", "CostFlow-win-Setup-2.4.29.exe", b"setup bytes"),
+        ("portable", "CostFlow-win-Portable-2.4.29.zip", b"portable bytes"),
+        ("full_setup", "CostFlow-Full-Setup-2.4.29.exe", b"full_setup bytes"),
+        ("baseline_full_nupkg", "CostFlow-2.4.26-full.nupkg", baseline_bytes),
         ("full_nupkg", full_name, full_bytes),
         ("delta_nupkg", delta_name, delta_bytes),
         ("feed", "releases.win.json", release_feed.read_bytes()),
@@ -144,13 +144,13 @@ def _signed_build(tmp_path: Path) -> tuple[Path, dict[str, str], str, bytes, str
             separators=(",", ":"),
         ).encode()
     )
-    manifest = tmp_path / "signed-build-2.4.6.json"
+    manifest = tmp_path / "signed-build-2.4.29.json"
     manifest.write_text(
         json.dumps(
             {
                 "schema": "costflow.product_recovery_signed_build.v1",
                 "ready": True,
-                "release_version": "2.4.6",
+                "release_version": "2.4.29",
                 "binding": binding,
                 "signer_thumbprint": "c" * 40,
                 "full_gate": {
@@ -767,7 +767,7 @@ def test_control_readback_rejects_a_short_response_stream() -> None:
     [
         ("costflow/velopack/releases.win.json", "no-cache, no-store, max-age=0"),
         (
-            "costflow/velopack/CostFlow 2.4.6 发布.exe",
+            "costflow/velopack/CostFlow 2.4.29 发布.exe",
             "public, max-age=31536000, immutable",
         ),
     ],
@@ -790,7 +790,7 @@ def test_explicit_readback_uses_public_https_with_cache_bypass_and_quoted_key(
     )
 
     observed = store._public_readback(key, cache_bypass=True, full_payload=True,
-        expected_identity=store._object_identity(key, response.headers, "2.4.6"))
+        expected_identity=store._object_identity(key, response.headers, "2.4.29"))
 
     assert observed["bytes"] == len(body)
     assert observed["sha256"] == _sha256(body)
@@ -841,7 +841,7 @@ def test_explicit_public_readback_refuses_redirects(response: FakePublicResponse
 
     with pytest.raises(module.CosObjectStoreError, match="status 302|redirect"):
         store._public_readback("stable/asset.exe", cache_bypass=True, full_payload=True,
-            expected_identity=store._object_identity("stable/asset.exe", response.headers, "2.4.6"))
+            expected_identity=store._object_identity("stable/asset.exe", response.headers, "2.4.29"))
 
     assert response._body.closed is True
 
@@ -859,7 +859,7 @@ def test_explicit_public_readback_rejects_wrong_cache_policy() -> None:
 
     with pytest.raises(module.CosObjectStoreError, match="cache policy"):
         store._public_readback("stable/asset.exe", cache_bypass=True, full_payload=True,
-            expected_identity=store._object_identity("stable/asset.exe", response.headers, "2.4.6"))
+            expected_identity=store._object_identity("stable/asset.exe", response.headers, "2.4.29"))
 
 
 def test_explicit_public_readback_rejects_short_content() -> None:
@@ -879,7 +879,7 @@ def test_explicit_public_readback_rejects_short_content() -> None:
 
     with pytest.raises(module.CosObjectStoreError, match="short read"):
         store._public_readback("stable/asset.exe", cache_bypass=True, full_payload=True,
-            expected_identity=store._object_identity("stable/asset.exe", response.headers, "2.4.6"))
+            expected_identity=store._object_identity("stable/asset.exe", response.headers, "2.4.29"))
 
 
 def test_explicit_public_readback_uses_a_unique_query_for_each_request() -> None:
@@ -898,9 +898,9 @@ def test_explicit_public_readback_uses_a_unique_query_for_each_request() -> None
     )
 
     store._public_readback("stable/asset.exe", cache_bypass=True, full_payload=True,
-            expected_identity=store._object_identity("stable/asset.exe", opener.responses[0].headers, "2.4.6"))
+            expected_identity=store._object_identity("stable/asset.exe", opener.responses[0].headers, "2.4.29"))
     store._public_readback("stable/asset.exe", cache_bypass=True, full_payload=True,
-            expected_identity=store._object_identity("stable/asset.exe", opener.responses[0].headers, "2.4.6"))
+            expected_identity=store._object_identity("stable/asset.exe", opener.responses[0].headers, "2.4.29"))
 
     queries = [urllib.parse.urlsplit(request.full_url).query for request in opener.requests]
     assert len(queries) == 2
@@ -929,7 +929,7 @@ def test_explicit_public_readback_accepts_urllib_http_message_headers() -> None:
     )
 
     observed = store._public_readback("stable/asset.exe", cache_bypass=True, full_payload=True,
-            expected_identity=store._object_identity("stable/asset.exe", response.headers, "2.4.6"))
+            expected_identity=store._object_identity("stable/asset.exe", response.headers, "2.4.29"))
 
     assert observed["sha256"] == _sha256(b"bytes")
 
@@ -1101,7 +1101,7 @@ def test_feed_baseline_binds_signed_build_to_no_cache_225_feed(
         environment="production",
         public_opener=client.public_head,
     )
-    output = tmp_path / "feed-baseline-2.4.6.json"
+    output = tmp_path / "feed-baseline-2.4.29.json"
 
     receipt = module.create_feed_baseline(
         signed_build_path=signed_build,
@@ -1113,8 +1113,8 @@ def test_feed_baseline_binds_signed_build_to_no_cache_225_feed(
     assert receipt["schema"] == "costflow.product_recovery_feed_baseline.v1"
     assert receipt["ready"] is True
     assert receipt["terminal_status"] == "passed"
-    assert receipt["release_version"] == "2.4.6"
-    assert receipt["previous_release_version"] == "2.4.5"
+    assert receipt["release_version"] == "2.4.29"
+    assert receipt["previous_release_version"] == "2.4.26"
     assert receipt["binding"] == binding
     assert receipt["asset_set_sha256"] == asset_set_sha256
     assert receipt["destination"] == {
@@ -1157,8 +1157,8 @@ def test_feed_baseline_binds_signed_build_to_no_cache_225_feed(
 @pytest.mark.parametrize(
     "assets",
     [
-        [{"PackageId": "CostFlow", "Version": "2.4.6", "Type": "Full"}],
-        [{"PackageId": "CostFlow", "Version": "2.4.5", "Type": "Delta"}],
+        [{"PackageId": "CostFlow", "Version": "2.4.29", "Type": "Full"}],
+        [{"PackageId": "CostFlow", "Version": "2.4.26", "Type": "Delta"}],
     ],
 )
 def test_feed_baseline_rejects_a_feed_that_is_not_current_full_225(
@@ -1174,7 +1174,7 @@ def test_feed_baseline_rejects_a_feed_that_is_not_current_full_225(
         region="ap-guangzhou",
         environment="production",
     )
-    output = tmp_path / "feed-baseline-2.4.6.json"
+    output = tmp_path / "feed-baseline-2.4.29.json"
 
     with pytest.raises(module.CosObjectStoreError, match="current release"):
         module.create_feed_baseline(
@@ -1221,9 +1221,9 @@ def test_feed_baseline_rejects_an_unsafe_full_package_filename(tmp_path: Path) -
             "Assets": [
                 {
                     "PackageId": "CostFlow",
-                    "Version": "2.4.5",
+                    "Version": "2.4.26",
                     "Type": "Full",
-                    "FileName": "../CostFlow-2.4.5-evil-full.nupkg",
+                    "FileName": "../CostFlow-2.4.26-evil-full.nupkg",
                     "Size": len(baseline_bytes),
                     "SHA256": _sha256(baseline_bytes),
                 },
@@ -1482,7 +1482,7 @@ def test_cli_forwards_production_apply_and_confirmation_to_the_tail(
             str(manifest_path),
             "--apply",
             "--confirm",
-            "PROMOTE COSTFLOW 2.4.6 FEED LAST",
+            "PROMOTE COSTFLOW 2.4.29 FEED LAST",
             "--json-out",
             str(output_path),
         ]
@@ -1496,7 +1496,7 @@ def test_cli_forwards_production_apply_and_confirmation_to_the_tail(
         "object_store": object_store,
         "prefix": "",
         "apply": True,
-        "confirmation": "PROMOTE COSTFLOW 2.4.6 FEED LAST",
+        "confirmation": "PROMOTE COSTFLOW 2.4.29 FEED LAST",
         "output_path": output_path,
     }
     written = json.loads(output_path.read_text(encoding="utf-8"))
