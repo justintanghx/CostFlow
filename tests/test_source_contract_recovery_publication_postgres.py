@@ -122,7 +122,8 @@ def test_authenticated_restore_reprojects_financials_without_overwriting_later_e
             changed["capture"]["records"][0]["fields"]["final"] = 200
             parsed = parse(changed)
             await import_and_publish(replace(parsed, source_metadata={**parsed.source_metadata,
-                "mode": "replace_all_recoverable", "expected_ledger_hash": ledger_snapshot_hash(original)}),
+                "mode": "replace_all_recoverable", "operation_scope": "organization",
+                "expected_ledger_hash": ledger_snapshot_hash(original)}),
                 "recovery:replacement")
             replacement = await financial()
             assert replacement["incurred_cost"] == 200 and replacement["paid_amount"] == 70
