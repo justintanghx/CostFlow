@@ -124,7 +124,21 @@ def contract_admission(plan):
                                        root=Path(__file__).resolve().parents[1])
 
 
+def publication_environment(plan):
+    if "publication_environment" not in plan:
+        return {}
+    expected = {
+        "BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1",
+        "BUSINESS_SCALAR_EDIT_MODE": "atomic_v1",
+        "BUSINESS_SOURCE_FLOW_DELTAS": "1",
+    }
+    require(plan.get("operation") == "contract-091092" and
+            plan["publication_environment"] == expected, "Invalid publication environment")
+    return expected
+
+
 def validate_bindings(plan):
+    publication_environment(plan)
     if plan.get('operation') == 'contract-091092':
         contract_admission(plan)
         return
@@ -523,11 +537,14 @@ class DockerBackend:
 
     def overrides(self, reverse):
         source = self.recovery_source if reverse else self.source
+        env = dict(zip(ENV_KEYS, source, strict=True))
+        if not reverse:
+            env.update(publication_environment(self.plan))
         return {
             s: {
                 "image": self.recovery if reverse else self.candidate,
                 "pull_policy": "never",
-                "environment": dict(zip(ENV_KEYS, source, strict=False)),
+                "environment": env.copy(),
             }
             for s in self.services
         }
@@ -705,8 +722,11 @@ class DockerBackend:
             require(
                 d["Image"] == expected and d["State"]["Running"], "Service image/state mismatch"
             )
+            expected_runtime = runtime(self.old[name], True)
+            if not reverse:
+                expected_runtime["config"]["Env"].update(publication_environment(self.plan))
             require(
-                target_runtime(d, reverse, self.plan) == runtime(self.old[name], True),
+                target_runtime(d, reverse, self.plan) == expected_runtime,
                 "Runtime configuration changed",
             )
             require(

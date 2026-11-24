@@ -11,6 +11,49 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from image_only_controller import UncertainCommandOutcome, bound_json, runtime, transaction
 
 
+def test_publication_modes_bind_candidate_and_restore_original_runtime():
+    from image_only_controller import DockerBackend, ENV_KEYS, LABEL_KEYS, publication_environment
+
+    modes = {"BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1",
+             "BUSINESS_SCALAR_EDIT_MODE": "atomic_v1", "BUSINESS_SOURCE_FLOW_DELTAS": "1"}
+    plan = {"operation": "contract-091092", "publication_environment": modes,
+            "source": ["commit", "tree", "archive"], "recovery_source": ["old", "old-tree", "old-archive"]}
+    assert publication_environment({"operation": "contract-091092"}) == {}
+    with pytest.raises(RuntimeError, match="Invalid publication environment"):
+        publication_environment({**plan, "operation": "deployment"})
+    with pytest.raises(RuntimeError, match="Invalid publication environment"):
+        publication_environment({**plan, "publication_environment": {**modes, "EXTRA": "1"}})
+
+    backend = object.__new__(DockerBackend)
+    backend.plan = plan
+    backend.names = backend.services = ("business_api", "projection_job_executor")
+    backend.candidate, backend.recovery = "new", "old"
+    backend.source, backend.recovery_source = tuple(plan["source"]), tuple(plan["recovery_source"])
+    backend.hook = lambda name: None
+    backend.old = {name: {"Image": "old", "State": {"Running": True}, "HostConfig": {},
+                          "Config": {"Env": ["BUSINESS_PROJECT_PUBLICATION_MODE=eager", "BUSINESS_SCALAR_EDIT_MODE="]}}
+                   for name in backend.names}
+    for reverse in (False, True):
+        live = copy.deepcopy(backend.old)
+        for name, override in backend.overrides(reverse).items():
+            env = dict(row.split("=", 1) for row in live[name]["Config"]["Env"])
+            env.update(override["environment"])
+            live[name]["Image"] = override["image"]
+            live[name]["Config"] = {"Env": [f"{k}={v}" for k, v in env.items()],
+                                    "Labels": dict(zip(LABEL_KEYS, (env[k] for k in ENV_KEYS), strict=True))}
+        backend.inspect = live.__getitem__
+        backend.verify(reverse)
+        for name in backend.names:
+            env = live[name]["Config"]["Env"]
+            saved = list(env)
+            env[:] = [row for row in env if not row.startswith("BUSINESS_SOURCE_FLOW_DELTAS=")]
+            if reverse:
+                env.append("BUSINESS_SOURCE_FLOW_DELTAS=1")
+            with pytest.raises(RuntimeError, match="Runtime configuration changed"):
+                backend.verify(reverse)
+            env[:] = saved
+
+
 class Fake:
     def __init__(self, fail=None, recovery_fail=False):
         self.fail, self.recovery_fail, self.calls = fail, recovery_fail, []
