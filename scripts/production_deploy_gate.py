@@ -66,7 +66,8 @@ def _fingerprint(value: object) -> str:
 
 
 def validate_remaining_capacity(payload: Mapping[str, Any], *, now: datetime,
-                                expected_incumbent_recovery: str | None = None) -> dict[str, Any]:
+                                expected_incumbent_recovery: str | None = None,
+                                restored_candidate: str | None = None) -> dict[str, Any]:
     """Validate one real same-mount sample and its remaining serial-operation peak.
 
     This never collects evidence or accepts its own output. The enclosing gate
@@ -128,6 +129,13 @@ def validate_remaining_capacity(payload: Mapping[str, Any], *, now: datetime,
         or artifacts["recovery"].get("image_id") != expected_incumbent_recovery
     ):
         raise ValueError("capacity proof does not retain the exact current incumbent")
+    if restored_candidate is not None and (
+        expected_incumbent_recovery is None or restored_candidate == expected_incumbent_recovery
+        or not isinstance(artifacts["candidate"], Mapping)
+        or restored_candidate != artifacts["candidate"].get("image_id")
+        or restored_candidate not in installed
+    ):
+        raise ValueError("Restored attempt does not bind the installed candidate")
     archives = layers = temporary = 0
     for role, item in artifacts.items():
         if (not isinstance(item, Mapping)
@@ -139,8 +147,8 @@ def validate_remaining_capacity(payload: Mapping[str, Any], *, now: datetime,
         temp = _capacity_bytes(item.get("load_temporary_bytes"), "serial import temporary")
         if not archive or not temp:
             raise ValueError("capacity artifact sizes are incomplete")
-        archive_present = stage != "before_stage"
-        image_present = stage == "before_switch" or (
+        archive_present = restored_candidate is not None or stage != "before_stage"
+        image_present = restored_candidate is not None or stage == "before_switch" or (
             role == "recovery" and (stage == "before_candidate_load" or expected_incumbent_recovery is not None)
         )
         if item.get("archive_present") is not archive_present or item.get("image_present") is not image_present:

@@ -167,3 +167,15 @@ For a release-only 091/092 operation, the plan must bind the incumbent, its reco
 artifact and retained inventory. A verified failure before DDL and before write exposure
 resumes the original containers. Once ordinary traffic may have written, preserve
 the operation receipt and follow the guarded recovery decision for that operation.
+
+A release-only plan may reference one previous `aborted_original_restored` attempt
+through `pristine_resume`. The new independent review binds the previous plan,
+review and state file as well as the original three container identities. The
+controller runs with empty standard input. Under its normal release lock it
+verifies both original staged archives, checks their full image descriptors, and
+requires the original protected image inventory plus the single unreferenced
+candidate. The four capacity checks use the observed archive and image presence.
+Each check still requires 12 GiB after its remaining peak. The controller reads
+the original migration ledger and checks for absent 091/092 structures before
+draining. The new receipt directory is the original path with `-resume` appended.
+An existing continuation receipt or an ordinary-write exposure marker blocks reuse.

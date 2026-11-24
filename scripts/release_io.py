@@ -66,6 +66,13 @@ def stable_file(path):
     return result, after
 
 
+def require_private_release_directory(path):
+    info = path.lstat()
+    require(path.is_absolute() and path.resolve() == path and stat.S_ISDIR(info.st_mode)
+            and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700,
+            "Previous release directory is not private and root-owned")
+
+
 def ordered_target_mounts(observed, approved):
     """Docker's mount array order is not identity; preserve the approved encoding."""
     maps = []
@@ -151,6 +158,62 @@ class LocalReleaseIO:
 
     def bind(self, backend):
         self.backend = backend
+
+    def verify_restored_attempt(self, owner):
+        """Verify the previous terminal under the same owner that will switch services."""
+        self.guard(owner)
+        proof = bound_document(self.plan["pristine_resume"])
+        old = bound_document(proof["old_plan"])
+        review = bound_document(proof["old_review"])
+        state = bound_document(proof["state"])
+        previous = Path(old["receipt_directory"])
+        require_private_release_directory(previous)
+        require(
+            verified_incumbent_binding(old) is not None and "pristine_resume" not in old
+            and review["kind"] == "independently-reviewed-real-rehearsal"
+            and review["result"] == "passed" and review["plan_sha256"] == proof["old_plan"]["sha256"]
+            and Path(proof["state"]["path"]) == previous / "state.json"
+            and {f.name for f in previous.iterdir()} == {"candidate.json", "rollback.json", "state.json"}
+            and stat.S_ISREG((previous / "state.json").lstat().st_mode)
+            and state["status"] == "aborted_original_restored"
+            and self.plan["receipt_directory"] == str(previous) + "-resume"
+            and not os.path.lexists(self.plan["receipt_directory"]),
+            "Previous receipt does not permit a pristine release-only continuation",
+        )
+        for key in ("operation", "source", "recovery_source", "current_image", "candidate_image",
+                    "recovery_image", "artifact_sha256", "verified_incumbent_rollback",
+                    "publication_environment", "backup_target_sha256", "configuration_sha256",
+                    "protected_inventory"):
+            require(old[key] == self.plan[key], "Restored release identities differ")
+        for key in ("stage_directory", "daemon_id", "paths", "database", "managed_names", "gateway_name"):
+            require(old["io"][key] == self.cfg[key], "Restored release target differs")
+        for key, value in (("candidate", "candidate_image"), ("current", "current_image"),
+                           ("recovery", "recovery_image"), ("source", "source"),
+                           ("recovery_source", "recovery_source")):
+            require(state[key] == self.plan[value], "Restored terminal image/source mismatch")
+        require(proof["stage_directory"] == self.cfg["stage_directory"], "Restored staging root differs")
+        originals = proof["original_containers"]
+        require(set(originals) == {*self.cfg["managed_names"], self.cfg["gateway_name"]},
+                "Restored original container set differs")
+        config_path = str(Path(old["probes"]["drained"]["path"]).with_name("config.json"))
+        configs = [ref for ref in review["evidence_files"] if ref["path"] == config_path]
+        require(len(configs) == 1, "Previous review did not bind the original container IDs")
+        pinned = bound_document(configs[0])["original_container_ids"]
+        require({name: row["id"] for name, row in originals.items()} == pinned
+                and all(row["image"] == old["protected_inventory"]["service_images"][name]
+                        for name, row in originals.items()), "Original containers differ from previous review")
+        self.restored_containers = originals
+
+    def verify_restored_containers(self, containers):
+        originals = self.restored_containers
+        observed = {}
+        for item in containers:
+            require(item["Image"] != self.plan["candidate_image"], "Staged candidate has a container reference")
+            name = item["Name"].removeprefix("/")
+            if name in originals:
+                require(item["State"]["Running"], "An original container is not running")
+                observed[name] = {"id": item["Id"], "image": item["Image"]}
+        require(observed == originals, "Restored original container identity changed")
 
     def guard(self, owner, seconds=0):
         owner.assert_owned()
@@ -458,6 +521,8 @@ class LocalReleaseIO:
         require(phase in self.plan["phase_budget"], "Unexpected collection phase")
         self.ensure_descriptors()
         inv = self.inventory()
+        if "pristine_resume" in self.plan:
+            self.verify_restored_containers(inv["containers"])
         configuration = self.configuration()
         backups, live, target = self.backup_evidence()
         captured = self.clock().isoformat()
@@ -639,6 +704,23 @@ class LocalReleaseIO:
             and not directory.is_symlink(),
             "Unsafe staging path or unmeasured staging parent",
         )
+        if "pristine_resume" in self.plan:
+            require_private_release_directory(directory)
+            require(release_only and self.restored_containers
+                    and {f.name for f in directory.iterdir()} == {"recovery.tar", "candidate.tar"},
+                    "Restored staging directory is not the complete original pair")
+            self.assert_reserve()
+            for role, descriptor in self.descriptors.items():
+                archive = directory / (role + ".tar")
+                digest, metadata = stable_file(archive)
+                require(metadata.st_uid == directory.stat().st_uid and metadata.st_nlink == 1
+                        and metadata.st_size == descriptor["archive_bytes"] and digest == descriptor["archive_sha256"]
+                        and inspect_archive(archive, digest, metadata.st_size) == descriptor,
+                        "Restored archive differs from its reviewed descriptor")
+                self.archives[role] = archive
+            require(self.input_stream.read(1) == b"", "Restored attempt accepts no incoming archives")
+            self.contract_input_phase = "complete"
+            return
         require(not directory.exists(), "Existing staging attempt requires readback")
         directory.mkdir(mode=0o700)
         for role in ("recovery", "candidate"):
@@ -895,6 +977,11 @@ class LocalReleaseIO:
             reviewed_metadata=metadata, owner=owner, release_io=self, admission=admission)
         self.backend.contract_schema_phase = FixedContractSchemaPhase(
             _source_contract_preparation(), database, root=root, scope="production", admission=admission)
+        if "pristine_resume" in self.plan:
+            from contract_schema_executor import bind_existing_baseline
+
+            bind_existing_baseline(database.read_ledger(), root)
+            require(database.read_baseline_schema_absent(), "Restored attempt requires the original schema")
 
     def close_contract_sessions(self, owner):
         """Close both owned sessions even if one close fails; never reconnect."""

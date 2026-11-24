@@ -18,7 +18,12 @@ from pathlib import Path
 
 from production_deploy_gate import load_production_deploy_gate
 from release_io import LocalReleaseIO
-from single_lock_release import LOCK_PATH, locked_release, validate_inventory, verified_incumbent_binding
+from single_lock_release import (
+    LOCK_PATH,
+    locked_release,
+    validate_inventory,
+    verified_incumbent_binding,
+)
 
 UTC = timezone.utc  # noqa: UP017 -- production Python 3.10 has no datetime.UTC.
 
@@ -1019,6 +1024,12 @@ def validate_entry_inputs(plan, evidence, plan_sha256):
         "secondary_backup",
     )
     refs = [cfg["evidence"][key] for key in required]
+    if "pristine_resume" in plan:
+        require(verified_incumbent_binding(plan) is not None,
+                "Restored attempt requires the production release-only profile")
+        ref = plan["pristine_resume"]
+        previous = bound_json(ref["path"], ref["sha256"])
+        refs.extend([ref, previous["old_plan"], previous["old_review"], previous["state"]])
     if plan.get("operation") == "contract-091092":
         refs.append(cfg["evidence"]["contract_qualification"])
         refs.extend(contract_admission(plan).qualification["transport_sources"].values())

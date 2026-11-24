@@ -440,7 +440,7 @@ def test_integrated_gate_matches_reviewed_python310_compatibility_content(emulat
     reviewed_content = gate_bytes.replace(b"\r\n", b"\n")
     assert (
         hashlib.sha256(reviewed_content).hexdigest()
-        == "4731aea141cf5aa15bbb5e1f96abdfe5f1d0ca9be9b5e50f81d13bfab6ae33ab"
+        == "680ef45d948215771d1ce41966be798acd637244033bc6b9ce8c98c6a5978c12"
     )
     assert "validate_remaining_capacity" in (root / "scripts/production_deploy_gate.py").read_text(
         encoding="utf-8"

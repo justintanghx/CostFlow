@@ -364,6 +364,29 @@ def test_remaining_peak_exact_12gib_passes_and_one_byte_short_fails():
         validate_remaining_capacity(payload, now=NOW)
 
 
+@pytest.mark.parametrize("stage", ["before_stage", "before_recovery_load", "before_candidate_load", "before_switch"])
+def test_restored_archive_and_image_presence_requires_bound_candidate_and_full_reserve(stage):
+    payload = _resample(_payload(), stage=stage)
+    candidate = "sha256:" + "7" * 64
+    payload["verified_incumbent_recovery_config_id"] = CURRENT
+    payload["images"]["installed"] = [CURRENT, candidate]
+    for role, image in (("recovery", CURRENT), ("candidate", candidate)):
+        payload["capacity"]["artifacts"][role].update(image_id=image, archive_present=True, image_present=True)
+    projected = sum(payload["capacity"]["allowances"].values())
+    floor = 12 * 1024**3
+    _resample(payload, available=floor + projected)
+    bound = dict(now=NOW, expected_incumbent_recovery=CURRENT, restored_candidate=candidate)
+    assert validate_remaining_capacity(payload, **bound)["remaining_peak_bytes"] == projected
+    if stage != "before_switch":
+        with pytest.raises(ValueError, match="presence conflicts"):
+            validate_remaining_capacity(payload, now=NOW, expected_incumbent_recovery=CURRENT)
+    with pytest.raises(ValueError, match="installed candidate"):
+        validate_remaining_capacity(payload, **{**bound, "restored_candidate": CURRENT})
+    _resample(payload, available=floor + projected - 1)
+    with pytest.raises(ValueError, match="less than 12 GiB"):
+        validate_remaining_capacity(payload, **bound)
+
+
 def test_percent_is_warning_not_capacity_approval_or_required_paid_expansion():
     payload = _resample(_payload(), available=14 * 1024**3, used=28 * 1024**3)
     assert payload["root_usage_percent"] == 67

@@ -350,6 +350,7 @@ def validate_refresh(
     incumbent = verified_incumbent_binding(plan)
     capacity = validate_remaining_capacity(
         snapshot, now=now, expected_incumbent_recovery=None if incumbent is None else incumbent["config_id"],
+        restored_candidate=plan["candidate_image"] if "pristine_resume" in plan else None,
     )
     window = snapshot["capacity"]["independent_backup_window"]
     require(
@@ -453,6 +454,10 @@ def locked_release(backend, *, lock_factory=ProductionWriteLock, clock=lambda: d
                 )
                 return result
 
+            if "pristine_resume" in plan:
+                require(incumbent is not None, "A restored attempt requires its verified incumbent")
+                backend.release_io.verify_restored_attempt(owner)
+                installed.add(backend.candidate)
             refresh("before_stage")
             owner.assert_owned()
             if plan.get("operation") == "contract-091092":

@@ -142,6 +142,57 @@ def actual_image(descriptor):
     }
 
 
+@pytest.mark.parametrize("fault", ["none", "partial", "archive", "incoming"])
+def test_restored_archive_pair_is_verified_without_rewriting(tmp_path, monkeypatch, fault):
+    obj, owner = bare_io(tmp_path)
+    obj.plan.update(operation="contract-091092", contract_release_only=True, pristine_resume={})
+    obj.contract_admission = SimpleNamespace(release_only=True)
+    obj.contract_input_phase = "archives"
+    obj.restored_containers = {"original": {"id": "original-id"}}
+    obj.input_stream = io.BytesIO(b"x" if fault == "incoming" else b"")
+    directory = Path(obj.cfg["stage_directory"])
+    directory.mkdir(mode=0o700)
+    # This test uses caller-owned temporary files on Windows and POSIX.
+    monkeypatch.setattr(r, "require_private_release_directory", lambda path: None)
+    for role in ("candidate", "recovery"):
+        obj.descriptors[role] = make_archive(directory / (role + ".tar"), role.encode())
+    if fault == "partial":
+        (directory / "candidate.tar.partial").touch()
+    if fault == "archive":
+        (directory / "candidate.tar").write_bytes(b"changed")
+    def contents():
+        return {f.name: (file_sha(f), f.stat().st_mtime_ns) for f in directory.iterdir()}
+    before = contents()
+    if fault == "none":
+        obj.stage_and_verify(owner)
+        assert obj.contract_input_phase == "complete"
+        assert set(obj.archives) == {"recovery", "candidate"}
+    else:
+        with pytest.raises(RuntimeError):
+            obj.stage_and_verify(owner)
+        assert obj.contract_input_phase == "archives"
+    assert contents() == before
+
+
+@pytest.mark.parametrize("fault", ["none", "stopped-candidate", "new-container", "stopped-original"])
+def test_restored_container_set_includes_stopped_references(tmp_path, fault):
+    obj, _owner = bare_io(tmp_path)
+    obj.plan["candidate_image"] = "new"
+    obj.restored_containers = {"api": {"id": "original", "image": "old"}}
+    rows = [{"Name": "/api", "Id": "original", "Image": "old", "State": {"Running": True}}]
+    if fault == "stopped-candidate":
+        rows.append({"Name": "/other", "Id": "other", "Image": "new", "State": {"Running": False}})
+    elif fault == "new-container":
+        rows[0]["Id"] = "other"
+    elif fault == "stopped-original":
+        rows[0]["State"]["Running"] = False
+    if fault == "none":
+        obj.verify_restored_containers(rows)
+    else:
+        with pytest.raises(RuntimeError):
+            obj.verify_restored_containers(rows)
+
+
 def test_archive_proves_dual_identity_not_string_substitution(tmp_path):
     d = make_archive(tmp_path / "a.tar")
     a = actual_image(d)
