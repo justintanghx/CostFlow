@@ -112,9 +112,10 @@ def test_mixed_net_zero_split_batch_preserves_existing_history(postgres_dsn, fie
             client_mutation_id=uuid.uuid4().hex,
             payload={"field_key": "split_amount", "new_value": value} if value is not None else {})
             for operation, value in changes])
-        from business_api import mutation_batches
+        from business_api import edit_history_effects, mutation_batches
 
         reads = []
+        update_reads = []
         original_read = mutation_batches.read_effects
 
         async def count_reads(*args, **kwargs):
@@ -122,32 +123,39 @@ def test_mixed_net_zero_split_batch_preserves_existing_history(postgres_dsn, fie
             reads.append((args[1].entity_id, args[1].operation, current))
             return current
 
+        async def observe_child(*args, **kwargs):
+            current = await original_read(*args, **kwargs)
+            if args[1].operation == "update" and kwargs.get("before_forward"):
+                update_reads.append(current)
+            return current
+
         monkeypatch.setattr(mutation_batches, "read_effects", count_reads)
+        monkeypatch.setattr(edit_history_effects, "read_effects", observe_child)
         result = await repository.commit_mutation_batch(batch, user=user, operation_id="mixed-net-zero", diagnostics_id="test")
-        # Structural deletion and allocation-input guards have distinct schemas;
-        # each is read once, including the update companion's raw provenance.
-        assert [(row_id, operation) for row_id, operation, _ in reads] == [
-            ("history-split-0", "delete"), ("history-split-0", "update"),
-        ]
-        structural, field = (current for _, _, current in reads)
-        for current in (structural, field):
+        # Net-zero rebasing shares a single structural read. Both field edits
+        # lock and check their own allocation inputs before they are applied.
+        assert [(row_id, operation) for row_id, operation, _ in reads] == [("history-split-0", "delete")]
+        structural = reads[0][2]
+        assert len(update_reads) == 2
+        for current in (structural, *update_reads):
             assert [(row["target"]["table"], row["target"]["keys"]) for row in current] == [
                 ("split_rows", {"row_id": "history-split-0"}),
                 ("cloud_contract_row_overrides", {"row_id": "history-split-0"}),
             ]
             assert current[1]["state"] is None and current[1]["revision"] == 0
         assert structural[0]["target"]["split_structure"] is True
-        assert field[0]["target"]["value_field"] == "split_amount"
         assignment_guard = {
             "table": "cloud_contract_row_overrides", "keys": {"row_id": "history-split-0"},
             "fields": ["contract_ids_json", "is_deleted"], "value_field": "contract_ids_json",
             "split_assignment_guard": True,
         }
         assert structural[1]["target"] == assignment_guard
-        assert field[1]["target"] == {
-            **assignment_guard, "fields": ["contract_ids_json", "raw_json", "is_deleted"],
-            "allocation_input_guard": True,
-        }
+        for field in update_reads:
+            assert field[0]["target"]["value_field"] == "split_amount"
+            assert field[1]["target"] == {
+                **assignment_guard, "fields": ["contract_ids_json", "raw_json", "is_deleted"],
+                "allocation_input_guard": True,
+            }
         assert result["history"] == history
         undone = await _move(repository, user, direction="undo", target=history["undo"][-1]["action_id"], revision=history["revision"])
         assert (await state())[0]["split_amount"] == 100
