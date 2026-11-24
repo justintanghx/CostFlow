@@ -63,7 +63,7 @@ async def setup(dsn):
     async def current_actor(user_id):
         return identity["user"] if user_id == USER.user_id else None
 
-    schedule = ApiSourceNightlySchedule(repo._pool, repository=repo, current_actor_resolver=current_actor)
+    schedule = ApiSourceNightlySchedule(repo._pool, repository=repo, sfh_actor_resolver=current_actor)
     await schedule.configure(SOURCE_ID, user=USER, enabled=True, time_zone="UTC", local_time=time(2),
         expected_config_revision=0, bind_import_actor=True, actor_session_id="isolated-config-session")
     store = PostgresImportLifecycleStore(dsn, connection_pool=repo._pool)
@@ -309,6 +309,17 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(
                     receipt_owners = {job["job_id"]: {key: result[key] for key in
                                       ("audit_id", "operation_id", "diagnostics_id")}
                                       for result in imported for job in result["queued_jobs"]}
+                    from business_api.models import SplitCompensationRequest
+                    from business_api.repository import MutationRejected
+                    from business_api.split_compensation import prepare_split_compensation
+
+                    split_job = next(job for job in jobs
+                                     if receipt_jobs[job["job_id"]]["job_type"] == "rebuild_split_rows")
+                    request = SplitCompensationRequest(compensates_job_id=split_job["job_id"],
+                        expected_output_revision=split_job["output_revision"],
+                        source_records=split_job["request_scope"]["source_records"][:1])
+                    with pytest.raises(MutationRejected, match="original authorized run"):
+                        await prepare_split_compensation(cur, request, user=USER)
                     output_tables = {"rebuild_split_rows": "business_flow_projection_outputs",
                                      "rebuild_vendor_resolution": "business_vendor_resolution_outputs",
                                      "recalculate_contract_rollups": "business_contract_rollup_outputs",
@@ -535,11 +546,16 @@ def test_scheduled_compute_revocation_rolls_back_original_outputs(
             assert saved["status"] == "succeeded" and saved["result"] == original["result"]
             async with repo._pool.connection() as conn:
                 async with conn.cursor() as cur:
-                    await cur.execute("select status,attempts,lease_token from business_compute_jobs where job_id=%s", (target,))
+                    await cur.execute("select status,attempts,lease_token,lease_owner,lease_expires_at,"
+                                      "last_error,output_revision,finished_at from business_compute_jobs where job_id=%s", (target,))
                     job = await cur.fetchone()
-                    assert job["status"] == ("queued" if revoked_at == "claimed" else "failed")
+                    assert job["status"] == ("queued" if revoked_at == "claimed" else "dead")
                     assert job["attempts"] == (0 if revoked_at == "claimed" else 1)
-                    assert job["lease_token"] is None
+                    assert all(job[k] is None for k in ("lease_token","lease_owner","lease_expires_at","output_revision"))
+                    if revoked_at != "claimed":
+                        assert job["last_error"] == "source_actor_revoked" and job["finished_at"] is not None
+                        persisted = await schedule.lookup_run(SOURCE_ID, request_id, user=USER)
+                        assert persisted["publication_receipt"] == slot["publication_receipt"]
         finally:
             await repo._pool.close()
     _run_async(scenario())

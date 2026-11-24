@@ -202,6 +202,29 @@ def adapt_source_transaction(
                         for value, match in zip(projects, matches, strict=True)]
                 if all(keys) and len(set(keys)) == 1:
                     projects = [projects[0]]
+        elif len(projects) > 1 and len(projects) != count:
+            # Explicit money slots already exist. Duplicated project tokens
+            # may share a scope, not change those slots or their code/work.
+            # A blank or explicit lot/unit/dwelling label is not safe to
+            # broadcast on a count mismatch, even if an alias maps to a parent.
+            probes = [project_label_address(str(value or ""), project_resolver) for value in projects]
+            address_sets = [expanded_address_cores(probe) for probe in probes]
+            if len({core for cores in address_sets for core in cores}) <= 1 and all(
+                str(raw or "").strip()
+                and not re.search(r"\b(?:lots?|units?|suites?|ste|apartments?|apart|apts?|adt|adus?|sb9|buildings?|bldg|phases?)(?=\b|\d)|#\s*[a-z0-9]", str(raw), re.I)
+                and len(cores) <= 1
+                for raw, cores in zip(projects, address_sets, strict=True)
+            ):
+                matches = [project_resolver.resolve_token(probe) for probe in probes]
+                keys = [
+                    match.project_id
+                    if match.project_id and match.state == "confirmed"
+                    and match.method in {"exact_name", "norm_core", "alias"}
+                    else _original_project_key(raw, match) if match.state == "unmatched" else ""
+                    for raw, match in zip(projects, matches, strict=True)
+                ]
+                if all(keys) and len(set(keys)) == 1:
+                    projects = [projects[0]]
         for name, values in (("codes", codes), ("projects", projects)):
             if len(values) not in (0, 1, count):
                 reasons.append(name + "_amount_position_conflict")
@@ -270,7 +293,8 @@ def adapt_source_transaction(
             reasons.append(f"item:{pos}:multiple_projects_without_item_amounts")
         if not project_id:
             reasons.append(f"item:{pos}:project_unresolved")
-        vendor = vendor_resolver.resolve(str(entry.get("supplier") or vendor_raw))
+        raw_supplier = entry.get("supplier") or vendor_raw
+        vendor = vendor_resolver.resolve(str(raw_supplier))
         vendor_id = vendor.vendor_id if vendor.state == "confirmed" else ""
         if not vendor_id:
             diagnostics.append(f"item:{pos}:supplier_unresolved")
@@ -297,6 +321,7 @@ def adapt_source_transaction(
                 amount,
                 code,
                 work,
+                source_supplier_name=raw_supplier if isinstance(raw_supplier, str) and vendor.state == "unmatched" else "",
             )
         )
     if total is not None and sum(item.amount_minor for item in details) != total:
@@ -306,7 +331,7 @@ def adapt_source_transaction(
         # Generated leaves and manual amounts cannot supply missing siblings.
         groups = {}
         for item in details:
-            key = (item.project_id, item.supplier_key, item.work_description)
+            key = (item.project_id, item.supplier_key or item.source_supplier_name, item.work_description)
             groups.setdefault(key, []).append(item)
         relations = {}
         relation_states = {}

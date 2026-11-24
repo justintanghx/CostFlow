@@ -320,9 +320,9 @@ def test_scalar_replacement_preserves_explicit_allocations_and_manual_precedence
 
 
 def test_financial_contract_requires_complete_cross_project_physical_rows():
-    from tests.test_source_contract_multi_project_entries import rows
+    from tests.source_contract_financial_fixtures import cross_project_contract_rows
 
-    contracts = [{**row, "award_status": "已中标"} for row in rows()]
+    contracts = [{**row, "award_status": "已中标"} for row in cross_project_contract_rows()]
     inputs = asyncio.run(load_project_financial_inputs(
         _FinancialCursor(contracts=contracts), ("P1",)))
     inputs = replace(inputs, cost_code_rows=[{"code": "06-11-0030", "level": 3}])
@@ -334,9 +334,9 @@ def test_financial_contract_requires_complete_cross_project_physical_rows():
 @pytest.mark.parametrize("damage", ["missing", "extra", "duplicate", "amount", "header", "slice", "slice_duplicate"])
 def test_complete_source_contract_validation_does_not_excuse_incomplete_or_drifted_slice(damage):
     from costflow.services.contract_source_records import cost_eligible_contract_rows
-    from tests.test_source_contract_multi_project_entries import rows
+    from tests.source_contract_financial_fixtures import cross_project_contract_rows
 
-    physical = rows()
+    physical = cross_project_contract_rows()
     selected = deepcopy(physical[:1])
     assert cost_eligible_contract_rows(selected, {"06-11-0030"}, complete_contract_rows=physical) == selected
     if damage == "missing":
@@ -563,7 +563,7 @@ def test_resolved_financial_baseline_follows_saved_contract_attribution(monkeypa
 def test_normal_sync_recognizes_change_in_real_contract_detail(monkeypatch, manual, same_code):
     from business_api.authority_jobs import _synchronize_automatic_leaf_allocations
     from costflow.services.contract_matching import LeafKey, match_contracts
-    from tests.test_source_contract_split_terminal import included_change_contract
+    from tests.source_contract_financial_fixtures import included_change_contract
 
     source, ledger = included_change_contract(same_code=same_code)
     leaf = LeafKey("included-change", source.codes[1], amount=10, project_id="P1", vendor_id="V1",

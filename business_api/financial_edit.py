@@ -749,6 +749,7 @@ def _contribution(row):
             _allocation_leaf(row) if len(json.loads(key[2])) > 1 else None)
 
 
+
 def _allocation_leaf(row):
     from .project_rollup_jobs import _allocation_array
 

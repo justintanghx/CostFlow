@@ -65,6 +65,7 @@ class LeafKey:
     contract_allocation: dict | None = None
     vendor_is_manual: bool = False
     warning_flags: tuple[str, ...] = ()
+    source_supplier_name: str = ""
 
 
 @dataclass
@@ -340,6 +341,82 @@ def assess_ledger_source_contract(contract, dictionary):
     return assessment
 
 
+PHYSICAL_SINGLETON_BASIS = "verified_physical_singleton_contract"
+
+
+def verified_physical_singleton_candidates(contracts, dictionary, *, project_ids):
+    """Resolve physical-only candidates without changing the source packet model."""
+    from .contract_source_records import (
+        strict_complete_physical_contract_lines,
+        strict_physical_singleton_line,
+    )
+
+    result = defaultdict(dict)
+    complex_scopes = set()
+    for contract in contracts:
+        if contract.source_packet is not None or contract.project_id not in project_ids:
+            continue
+        lines = strict_complete_physical_contract_lines(contract.physical_lines or (), dictionary)
+        if not lines or any(row.get("active_vendor_id") != contract.vendor_id
+                            or row.get("vendor_override_id") not in (None, "", contract.vendor_id)
+                            or row.get("vendor_id") != contract.vendor_id for row in lines):
+            continue
+        scope = (contract.project_id, contract.vendor_id)
+        row = strict_physical_singleton_line(lines, dictionary)
+        if row is None or contract.project_id != row.get("project_id"):
+            complex_scopes.add(scope)
+            continue
+        result[scope][contract.contract_id] = (contract, row)
+    return result, complex_scopes
+
+
+def physical_singleton_flow_choice(leaf, candidates, source_candidates, *, authoritative_vendor_id, competing_names=()):
+    """A correction is allowed only with one current eligible contract across origins."""
+    from .contract_source_allocation import (
+        FlowAllocation,
+        _source_contract_conflict,
+        money_minor,
+        source_supplier_name_key,
+    )
+
+    scope = (leaf.project_id, authoritative_vendor_id)
+    metadata = leaf.contract_allocation or {}
+    if leaf.vendor_is_manual or (metadata.get("contract_id") and metadata.get("basis") != PHYSICAL_SINGLETON_BASIS):
+        return None
+    pool = candidates.get(scope, {})
+    if (not authoritative_vendor_id or len(pool) != 1 or scope in source_candidates
+            or (leaf.project_id, source_supplier_name_key(leaf.vendor)) in competing_names):
+        return None
+    contract, row = next(iter(pool.values()))
+    item = metadata.get("source_item_id") or leaf.row_id
+    work = metadata.get("source_work")
+    if isinstance(work, dict) and work.get("source_item_id") == item and isinstance(work.get("description"), str):
+        if _source_contract_conflict(work["description"], (), source_item_id=item,
+                invoice_components=work.get("invoice_components", ()),
+                invoice_relation_state=work.get("invoice_relation_state", "")):
+            return None
+    elif _source_contract_conflict(leaf.detail, ()):
+        return None
+    try:
+        cents = money_minor(leaf.amount)
+    except ValueError:
+        return None
+    allocation = FlowAllocation(item, leaf.project_id,
+        row["scope_cost_code"], cents, contract.contract_id,
+        (row["line_id"],), PHYSICAL_SINGLETON_BASIS)
+    return contract, allocation
+
+
+def apply_physical_singleton_matches(matching, selected):
+    for row_id, (contract, allocation) in selected.items():
+        matching.allocations_by_row[row_id] = (allocation,)
+        if contract is not None:
+            matching.contracts_by_row[row_id] = _contract_dict(contract, allocation.code)
+        else:
+            matching.uncontracted_by_code[allocation.code] = (
+                matching.uncontracted_by_code.get(allocation.code, 0) + allocation.amount_minor / 100)
+
+
 def _match_source_contracts(leaves, contracts, overrides, dictionary):
     from .contract_source_allocation import (
         FlowAllocation,
@@ -353,7 +430,7 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
             raise ValueError("allocation_invalid")
         allocation = FlowAllocation(**{key: item for key, item in value.items() if key not in {
             "supplier_key", "amount_origin", "observed_source_total_minor",
-            "effective_source_total_minor", "manual_source_delta_minor", "source_work"}})
+            "effective_source_total_minor", "manual_source_delta_minor", "source_work", "pre_physical_code"}})
         if (type(allocation.amount_minor) is not int
                 or not isinstance(allocation.contract_id, str)
                 or not isinstance(allocation.source_item_id, str) or not allocation.source_item_id
@@ -447,14 +524,37 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
             assessment = assessed.get(allocation.contract_id)
             valid_line_ids = {line.line_id for line in assessment.contract.details
                               if line.project_id == leaf.project_id and line.code == leaf.code} if assessment else set()
+            source_name_valid = False
+            if allocation.contract_id and allocation.basis == "exact_source_supplier_name":
+                # Old saved matches do not waive current source-name uniqueness,
+                # source confirmation or any manual supplier edit.
+                replay = allocate_source_detail(FlowDetail(
+                    allocation.source_item_id, leaf.project_id, leaf.vendor_id,
+                    money_minor(leaf.amount), leaf.code,
+                    source_supplier_name="" if leaf.vendor_is_manual else leaf.source_supplier_name,
+                ), tuple(assessed.values()))
+                source_name_valid = (
+                    len(replay) == 1 and replay[0].basis == "exact_source_supplier_name"
+                    and replay[0].contract_id == allocation.contract_id
+                    and set(replay[0].contract_line_ids) == set(allocation.contract_line_ids)
+                )
+            supplier_valid = (source_name_valid if allocation.basis == "exact_source_supplier_name"
+                              else bool(assessment and assessment.contract.supplier_key
+                                        and assessment.contract.supplier_key == effective_supplier))
             if (allocation.amount_minor != money_minor(leaf.amount)
                     or allocation.project_id != leaf.project_id
                     or allocation.code != leaf.code
                     or (allocation.contract_id and (assessment is None or not assessment.eligible
-                        or assessment.contract.supplier_key != effective_supplier
+                        or not supplier_valid
                         or not allocation.contract_line_ids
                         or not set(allocation.contract_line_ids) <= valid_line_ids))):
                 result.ambiguous_row_ids.add(leaf.row_id)
+                if allocation.contract_id and allocation.basis == "exact_source_supplier_name":
+                    independent = FlowAllocation(leaf.row_id, leaf.project_id, leaf.code,
+                        money_minor(leaf.amount), basis="source_supplier_name_ambiguous")
+                    result.allocations_by_row[leaf.row_id] = (independent,)
+                    result.uncontracted_by_code[leaf.code] = (
+                        result.uncontracted_by_code.get(leaf.code, 0) + independent.amount_minor / 100)
                 continue
             reason = ""
             if allocation.contract_id:
@@ -481,7 +581,9 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
                 allocations = (allocation,)
         else:
             allocations = allocate_source_detail(FlowDetail(leaf.row_id, leaf.project_id,
-                leaf.vendor_id, money_minor(leaf.amount), leaf.code, leaf.detail), tuple(assessed.values()))
+                leaf.vendor_id, money_minor(leaf.amount), leaf.code, leaf.detail,
+                source_supplier_name="" if leaf.vendor_is_manual else leaf.source_supplier_name,
+            ), tuple(assessed.values()))
             if any(row.project_id != leaf.project_id or row.code != leaf.code for row in allocations):
                 # Original-form allocation may legitimately infer/split codes.
                 # This matcher receives an already-persisted leaf, including
@@ -490,6 +592,8 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
                 result.ambiguous_row_ids.add(leaf.row_id)
                 allocations = (FlowAllocation(leaf.row_id, leaf.project_id, leaf.code,
                     money_minor(leaf.amount), basis="persisted_leaf_scope_conflict"),)
+        if any(item.basis == "source_supplier_name_ambiguous" for item in allocations):
+            result.ambiguous_row_ids.add(leaf.row_id)
         result.allocations_by_row[leaf.row_id] = allocations
         matched = []
         for row in allocations:

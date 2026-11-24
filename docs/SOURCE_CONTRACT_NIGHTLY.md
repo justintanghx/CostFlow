@@ -12,14 +12,17 @@ The entry reuses `ApiSourceNightlySchedule`, `ApiSourceNightlyWorker`,
 compute queue. It creates no account, token, role alias, synthetic session,
 operating-system task, or independent scheduling framework.
 
-Migration 093 supplies the three persistence tables already referenced by the
-source scheduler: configurations, source heads, and run/claim slots. Earlier
-source code contained the queries but no corresponding migration in this
-checkout. This migration creates no rows. Configuration defaults are disabled,
-and runtime access has local-organization RLS and no DELETE privilege. An
-unknown pre-existing table causes migration failure for review rather than
-being replaced or silently treated as compatible. Deployment must separately
-verify any existing server schema before applying it.
+Migration 093 creates missing scheduler storage on a fresh database. On the reviewed
+legacy installation it locks the three shared tables and verifies the complete
+set against the PostgreSQL 15 catalog fingerprint before upgrading them in place.
+A partial or changed set, unfinished slots, or incompatible stored values abort
+the transaction. The existing project and vendor configuration revisions, run
+identities, source receipts, and nullable historical actor/session fields survive.
+PostgreSQL enforces presence of those two fields on subsequent writes. The
+migration grants the business role SELECT, INSERT and UPDATE under local-organization
+RLS and revokes the three platform roles' previous table grants. Check readiness
+as the real runtime role. Enabling SFH requires its own current administrator
+configuration after migration.
 
 The app is off unless `BUSINESS_API_SOURCE_CONTRACT_RUNTIME_ENABLED=1` and the
 existing API-sync, source-nightly, and atomic-publication gates are all enabled.
@@ -107,22 +110,35 @@ Neither migration nor test success is permission to enable a production clock.
 
 ## Deployment prerequisites are not test substitutes
 
-The retained production Compose snippet does not inject these runtime flags. A
-reviewed deployment overlay must explicitly supply them, the existing Lark
-reader identity, and the current-identity reader URL/token-file wiring. This
-candidate does not create credentials or change their persistent scope. The
-retained `current_user_by_id` transport and Admin reader are vendor-only. The
-app now fails startup with `source_contract_identity_scope_unwired` if SFH is
-requested without an auth backend whose explicit current-identity source
-contract includes `sfh_contracts`. The retained Supabase backend advertises only
-`vendor_master`; toggling environment flags cannot widen it. Default-off ordinary
-imports remain available. Test-owned identity resolvers are not production proof.
+The production configuration remains unchanged. In a separately approved
+rollout, enable `BUSINESS_API_SOURCE_CONTRACT_RUNTIME_ENABLED` and the three
+existing Lark gates listed above only after checking migration 093 readiness.
+The existing Lark source reader keeps its own authorization.
 
-Before formal activation, verify the existing reader's originally approved
-purpose, local-organization scope, configured-user set, and five returned identity
-fields. If that authorization already covers SFH, implement and verify an explicit
-SFH-capable adapter for that approved existing reader. If it does not, obtain
-separate approval for the exact persistent read purpose and scope before changing
-an endpoint allowlist, credential, or mount. Specify the service, fields/users,
-storage and revocation method; never pass the Admin service-role credential into
-the Business API. This candidate performs none of those access changes.
+Bind one existing `local` administrator to the dedicated current-identity route
+`/internal/source-identities/sfh/current` on Admin. Set
+`SOURCE_IDENTITY_SFH_ACTOR_ID` and `SOURCE_IDENTITY_SFH_TOKEN_SHA256` on the
+Admin service and the same actor ID through `BUSINESS_API_SFH_IDENTITY_ACTOR_ID`
+on the Business API. The Business API also needs the dedicated HTTPS
+`BUSINESS_API_SFH_IDENTITY_READ_URL`, exact `BUSINESS_API_SFH_IDENTITY_PEER_ORIGIN`
+and `BUSINESS_API_SFH_IDENTITY_READ_TOKEN_FILE` (a distinct read-only credential
+file). The existing vendor identity endpoint, credential and permissions stay
+unchanged. The Admin service-role credential must never be passed to Business
+API. None of these settings is provisioned by this change.
+
+The identity contract is read-only and returns only user ID, role,
+organization, project IDs, and force-password-change status for the one named
+actor. The actor must then configure the schedule through the authenticated
+product route with an active session and current contract-import permission.
+The ordinary identity reader treats an absent organization attribute on a
+legacy native account as `local`. The scheduled reader requires an explicit
+organization from the identity provider. Before activation, compare the same
+account across both readers. An unavailable scheduled reader is a configuration
+failure and leaves the ordinary import permission in effect.
+
+The Admin companion preserves the incumbent seven-day session lifetime check
+when adding the SFH current-identity route. The first contract replacement
+can proceed through the ordinary entry with the SFH schedule disabled.
+Before release, verify the real configured actor, a complete provider capture,
+the same durable publication/run receipt, the queued financial terminal and
+client readback. Synthetic PostgreSQL or HTTP tests are not that proof.

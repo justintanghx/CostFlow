@@ -106,6 +106,10 @@ class Settings:
     reviewed_lot_registry_sha256: str = ""
     reviewed_lot_document_path: str = ""
     reviewed_lot_document_sha256: str = ""
+    sfh_identity_read_url: str = ""
+    sfh_identity_peer_origin: str = ""
+    sfh_identity_read_token_file: str = ""
+    sfh_identity_actor_id: str = ""
     business_db_dsn: str = ""
     business_read_db_path: str = ""
     internal_email_domain: str = "costflow.local"
@@ -160,6 +164,10 @@ class Settings:
             reviewed_lot_registry_sha256=_env("BUSINESS_API_REVIEWED_LOT_REGISTRY_SHA256"),
             reviewed_lot_document_path=_env("BUSINESS_API_REVIEWED_LOT_DOCUMENT_PATH"),
             reviewed_lot_document_sha256=_env("BUSINESS_API_REVIEWED_LOT_DOCUMENT_SHA256"),
+            sfh_identity_read_url=_env("BUSINESS_API_SFH_IDENTITY_READ_URL"),
+            sfh_identity_peer_origin=_env("BUSINESS_API_SFH_IDENTITY_PEER_ORIGIN"),
+            sfh_identity_read_token_file=_env("BUSINESS_API_SFH_IDENTITY_READ_TOKEN_FILE"),
+            sfh_identity_actor_id=_env("BUSINESS_API_SFH_IDENTITY_ACTOR_ID"),
             business_db_dsn=_env("BUSINESS_DB_DSN", cls.business_db_dsn),
             business_read_db_path=_env("BUSINESS_READ_DB_PATH", cls.business_read_db_path),
             internal_email_domain=_env("INTERNAL_EMAIL_DOMAIN", cls.internal_email_domain),

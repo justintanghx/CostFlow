@@ -63,6 +63,8 @@ async def _target(cur, *, target, revision, records, owner):
             or old["output_source_batch_id"] != old["source_batch_id"]):
         raise _conflict("completed split job, owner or output evidence differs")
     scope = old.get("request_scope") or {}
+    if "source_schedule_import" in scope:
+        raise _conflict("scheduled split work requires its original authorized run")
     # Empty/deleted siblings need not be republished to repair an active record.
     if (scope.get("scope_version") != 2
             or scope.get("scope_kind") != "records" and not _native_global_repair(old)

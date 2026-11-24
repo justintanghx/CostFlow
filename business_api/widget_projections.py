@@ -67,10 +67,12 @@ def payment_fact_payload(
     project_ids: tuple[str, ...],
     prepared_financial_rows: Sequence[Mapping[str, Any]] | None = None,
     flow_events_from_project_leaves: bool = False,
+    transaction_directory=None,
 ) -> dict[str, Any]:
     projects = tuple(sorted({_text(value) for value in project_ids if _text(value)}))
     dictionaries = _cost_code_dictionary(fetchall, org_id=org_id)
-    names = _project_names(fetchall, org_id=org_id, project_ids=projects)
+    names = _project_names(fetchall, org_id=org_id, project_ids=projects,
+                           transaction_directory=transaction_directory)
     amounts, budget_totals, incurred = _p1_financial_amounts(
         fetchall,
         org_id=org_id,
@@ -349,15 +351,18 @@ def _cost_code_dictionary(fetchall: QueryRunner, *, org_id: str) -> dict[str, di
 
 
 def _project_names(
-    fetchall: QueryRunner, *, org_id: str, project_ids: tuple[str, ...]
+    fetchall: QueryRunner, *, org_id: str, project_ids: tuple[str, ...], transaction_directory=None
 ) -> dict[str, str]:
+    directory_prefix, directory_source, directory_params = (
+        transaction_directory.query_parts() if transaction_directory is not None
+        else ("", project_directory_sql(), ()))
     return {
         _text(row.get("project_id")): _text(row.get("project_name")) or _text(row.get("project_id"))
         for row in fetchall(
-            f"""select project.project_id,project.project_name from {project_directory_sql()} project
+            f"""{directory_prefix}select project.project_id,project.project_name from {directory_source} project
             where project.org_id=%s and project.project_id=any(%s::text[])
               and coalesce(project.is_deleted,0)=0""",
-            (org_id, list(project_ids)),
+            directory_params + (org_id, list(project_ids)),
         )
     }
 

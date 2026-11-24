@@ -3250,6 +3250,10 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             )
             return
 
+        native_json_allowed = (import_type == "contract_ledger" and self._v2_business_api_mode()
+                               and self._v2_is_admin_user())
+        if native_json_allowed:
+            file_filter += ";;Feishu JSON (*.json)"
         if allow_multiple:
             paths, _ = QFileDialog.getOpenFileNames(self, title, self.script_dir(), file_filter)
         else:
@@ -3257,6 +3261,10 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             paths = [path] if path else []
         paths = [str(path or "").strip() for path in paths if str(path or "").strip()]
         if not paths:
+            return
+        if (any(os.path.splitext(path)[1].casefold() == ".json" for path in paths)
+                and (not native_json_allowed or not self._v2_is_admin_user())):
+            QMessageBox.warning(self, title, t("import.preview.contract_json.admin_only"))
             return
         from costflow.app.controllers.refresh import format_source_import_failure
         try:

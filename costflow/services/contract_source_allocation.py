@@ -7,9 +7,25 @@ The result is a replacement allocation set, never an additional cost source.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+
+def source_supplier_name_key(value: object) -> str:
+    """Exact source label; punctuation and company suffixes are significant."""
+    if not isinstance(value, str) or any(ord(ch) < 32 for ch in value.strip()):
+        return ""
+    key = " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+    if not any(ch.isalpha() for ch in key) or key in {
+        "unknown", "n/a", "na", "none", "tbd", "pending", "unassigned",
+        "not applicable", "not available", "not assigned", "unknown vendor",
+        "unknown supplier", "select", "select vendor", "select supplier",
+        "待定", "未知", "未指定",
+    }:
+        return ""
+    return key
 
 
 def money_minor(value: object) -> int:
@@ -50,6 +66,9 @@ class SourceContract:
     scope: str = ""
     signed_date: str = ""
     change_order: bool = False
+    source_supplier_name: str = ""
+    source_supplier_match_review: bool = False
+    source_supplier_display_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -67,7 +86,7 @@ def assess_contract(contract: SourceContract, dictionary: frozenset[str]) -> Con
     reasons = []
     if not contract.contract_id or not contract.source_table or not contract.source_record_id:
         reasons.append("source_identity_missing")
-    if not contract.supplier_key:
+    if not contract.supplier_key and not source_supplier_name_key(contract.source_supplier_name):
         reasons.append("supplier_unresolved")
     if contract.awarded is not True:
         reasons.append("not_awarded")
@@ -113,6 +132,7 @@ class FlowDetail:
     # Complete original monetary siblings sharing one invoice, not current leaves.
     invoice_components: tuple[tuple[str, int], ...] = ()
     invoice_relation_state: str = ""
+    source_supplier_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -154,6 +174,7 @@ SOURCE_CONTRACT_REVIEW_BASES = frozenset({
     "source_contract_change_order_conflict",
     "source_contract_amount_conflict",
     "source_contract_source_item_review",
+    "source_supplier_name_ambiguous",
 })
 
 
@@ -266,8 +287,8 @@ def allocate_source_detail(
 ) -> tuple[FlowAllocation, ...]:
     """Exact code, division, source evidence, then contract-first equal allocation.
 
-    Exact standardized supplier identity is required. No balance cap, substring
-    supplier comparison or preferred database row order participates in matching.
+    Prefer the existing standardized identity. Without one, require a unique
+    exact source name and contract. Never approximate supplier names.
     """
     if type(detail.amount_minor) is not int or not detail.source_item_id:
         raise ValueError("flow_source_amount_or_identity_invalid")
@@ -297,6 +318,24 @@ def allocate_source_detail(
             raise ValueError("duplicate_candidate_contract_identity")
         contracts_by_id[c.contract_id] = c
         candidates.extend((c, line) for line in project_lines)
+    source_name_match = False
+    if not candidates and detail.project_id and not detail.supplier_key:
+        source_name = source_supplier_name_key(detail.source_supplier_name)
+        if source_name:
+            same_name = [
+                item.contract for item in eligible_contracts
+                if item.eligible
+                and source_name in {source_supplier_name_key(item.contract.source_supplier_name),
+                                    source_supplier_name_key(item.contract.source_supplier_display_name)}
+                and any(line.project_id == detail.project_id for line in item.contract.details)
+            ]
+            if len(same_name) > 1 or any(item.source_supplier_match_review for item in same_name):
+                return (FlowAllocation(detail.source_item_id, detail.project_id, detail.code,
+                                       detail.amount_minor, basis="source_supplier_name_ambiguous"),)
+            if same_name and not same_name[0].supplier_key:
+                c = same_name[0]
+                candidates = [(c, line) for line in c.details if line.project_id == detail.project_id]
+                source_name_match = True
     if not candidates:
         basis = ("source_project_unresolved" if not detail.project_id else
                  "source_supplier_unresolved" if not detail.supplier_key else
@@ -360,6 +399,11 @@ def allocate_source_detail(
     for c, line in candidates:
         by_contract[c.contract_id][line.code].append(line.line_id)
     contract_ids = sorted(by_contract)
+    if source_name_match and (len(contract_ids) != 1 or len(by_contract[contract_ids[0]]) != 1):
+        return (FlowAllocation(detail.source_item_id, detail.project_id, detail.code,
+                               detail.amount_minor, basis="source_supplier_name_ambiguous"),)
+    if source_name_match:
+        basis = "exact_source_supplier_name"
     output = []
     for contract_id, contract_amount in zip(contract_ids, _shares(detail.amount_minor, len(contract_ids)), strict=True):
         codes = sorted(by_contract[contract_id])

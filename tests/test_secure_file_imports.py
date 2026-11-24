@@ -573,6 +573,10 @@ def test_durable_preview_parsing_does_not_block_server_event_loop(
             lambda claimed: claimed["parsed_state"]["rows"][0].update({"amount": "999.00"}),
             "durable_import_parsed_fingerprint_mismatch",
         ),
+        (
+            lambda claimed: claimed["parsed_state"].pop("source_metadata"),
+            "durable_import_parsed_fingerprint_mismatch",
+        ),
     ],
 )
 def test_durable_ramp_confirm_revalidates_payload_and_parsed_binding(

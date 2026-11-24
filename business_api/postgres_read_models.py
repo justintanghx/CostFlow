@@ -184,7 +184,8 @@ class PostgresReadModelProvider:
 
     def project_input_coverage(self, *, project_ids: tuple[str, ...],
                                source_records: tuple[tuple[str, str], ...] | None = None,
-                               ledger_project_ids: tuple[str, ...] | None = None) -> dict[str, Any]:
+                               ledger_project_ids: tuple[str, ...] | None = None,
+                               global_source_job_scan: bool = False) -> dict[str, Any]:
         """Prove project inputs, or an explicit accounting candidate record set."""
         from .authority_jobs import SOURCE_FINGERPRINT_BINDING_CAPABILITY_SQL, _hash
         from .empty_flow_coverage import SOURCE_FINGERPRINT_FIELDS, proven_empty_sources
@@ -372,6 +373,14 @@ class PostgresReadModelProvider:
                               for project in proof["project_ids"] or projects]
             records_sql += " union select * from unnest(%s::text[],%s::text[],%s::text[])"
             pending_params += tuple([item[index] for item in empty_projects] for index in range(3))
+        # A global writer already scans the complete project directory. Huge
+        # overlap arrays make the GIN prefilter slower than the exact pair join.
+        # Keep the indexed lookup for ordinary scoped reads; this only changes
+        # intermediate candidates, never final source identity or job authority.
+        record_job_prefilter = "" if global_source_job_scan else """                and business_source_job_record_tokens(request_scope) && array(
+                  select jsonb_build_array(selected.source_key,selected.record_key)::text
+                  from (select distinct source_key,record_key from records) selected
+                )"""
         pending = ([{"pending_count": sum(state["pending_count"] for state in candidate_states.values())}]
                    if candidate_states is not None else self._fetchall(
             f"""with records as materialized (
@@ -381,10 +390,7 @@ class PostgresReadModelProvider:
               where job_type in ('fingerprint_source_rows','rebuild_split_rows',
                 'rebuild_project_resolution','rebuild_vendor_resolution')
                 and request_scope ? 'source_records'
-                and business_source_job_record_tokens(request_scope) && array(
-                  select jsonb_build_array(selected.source_key,selected.record_key)::text
-                  from (select distinct source_key,record_key from records) selected
-                )
+                {record_job_prefilter}
               union all
               select job_id from business_compute_jobs
               where job_type in ('fingerprint_source_rows','rebuild_split_rows',
@@ -405,10 +411,17 @@ class PostgresReadModelProvider:
             ), unscoped_jobs as materialized (
               -- Never copy a bulk job's JSON record array once per source just
               -- to reject it from the legacy project-scoped branch.
-              select job_id,project_ids,source_key from business_compute_jobs
+              -- Identical legacy matching domains: an older job can never win
+              -- the final per-record latest ordering. Keep the winner's ID and
+              -- original type for the unchanged cancellation/coalescing checks.
+              select distinct on (
+                case when job_type='rebuild_project_resolution' then 'rebuild_split_rows' else job_type end,
+                project_ids,source_key) job_id,project_ids,source_key from business_compute_jobs
               where job_type in ('fingerprint_source_rows','rebuild_split_rows',
                 'rebuild_project_resolution','rebuild_vendor_resolution')
                 and not (request_scope ? 'source_records')
+              order by case when job_type='rebuild_project_resolution' then 'rebuild_split_rows' else job_type end,
+                project_ids,source_key,created_at desc,job_id desc
             ), matches as (
               select record.source_key,record.record_key,expanded.job_id
               from records record join expanded using(source_key,record_key)

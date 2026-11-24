@@ -16,6 +16,7 @@ from costflow.services.contract_source_allocation import (
     SourceContract,
     assess_contract,
     money_minor,
+    source_supplier_name_key,
 )
 from costflow.services.contract_source_dedup import classify_source_duplicates
 
@@ -46,6 +47,21 @@ def source_contract_id(identity, *, line=False, source_item_id=None):
     ).hexdigest()
     kind = "contract_ledger_line" if line else "contract_ledger"
     return str(uuid5(NAMESPACE_URL, f"costflow:local:{kind}:{digest}"))
+
+
+def _observed_supplier(evidence, raw_record):
+    if evidence is None:
+        return "", False
+    if (type(evidence) is not dict or set(evidence) != {"name", "field", "match_review"}
+            or type(evidence["field"]) is not str or not evidence["field"]
+            or type(evidence["match_review"]) is not bool
+            or not source_supplier_name_key(evidence["name"])):
+        raise ValueError("contract_source_supplier_invalid")
+    raw_fields = raw_record.get("fields") if isinstance(raw_record, dict) else None
+    source_cell = raw_fields.get(evidence["field"]) if isinstance(raw_fields, dict) else None
+    if not isinstance(source_cell, str) or source_cell.strip() != evidence["name"]:
+        raise ValueError("contract_source_supplier_not_observed")
+    return evidence["name"], evidence["match_review"]
 
 
 def source_contract_packet(mapped, duplicate, dictionary):
@@ -91,6 +107,8 @@ def source_contract_packet(mapped, duplicate, dictionary):
                 str(detail.get("description") or ""),
             )
         )
+    supplier_evidence = mapped.get("source_supplier")
+    observed_name, match_review = _observed_supplier(supplier_evidence, mapped["raw_record"])
     contract = SourceContract(
         cid,
         "|".join(identity[:-1]),
@@ -105,15 +123,23 @@ def source_contract_packet(mapped, duplicate, dictionary):
         " | ".join(mapped.get("scope", ())),
         str(mapped.get("date_utc") or ""),
         mapped.get("change_order"),
+        observed_name,
+        match_review,
     )
     assessment = assess_contract(contract, frozenset(dictionary))
     reasons.extend(assessment.reasons)
     if duplicate.state in {"duplicate", "conflict"}:
         reasons.append("source_duplicate:" + duplicate.reason)
+    packet_contract = asdict(contract)
+    # Do not invalidate the bytes and reviewed hashes of existing ID-bound packets.
+    packet_contract.pop("source_supplier_name")
+    packet_contract.pop("source_supplier_match_review")
+    packet_contract.pop("source_supplier_display_name")
     return {
         "schema": SOURCE_CONTRACT_SCHEMA,
         "source_identity": list(identity),
-        "source_contract": asdict(contract),
+        "source_contract": packet_contract,
+        **({"source_supplier": deepcopy(supplier_evidence)} if supplier_evidence is not None else {}),
         "pending_reasons": list(dict.fromkeys(reasons)),
         "duplicate": asdict(duplicate),
         "raw_record": deepcopy(mapped["raw_record"]),
@@ -125,6 +151,7 @@ def source_contract_packet(mapped, duplicate, dictionary):
             },
             "contracting_method": mapped.get("method", ""),
             "scope": deepcopy(mapped.get("scope", [])),
+            **({"source_project_lot": mapped["source_project_lot"]} if mapped.get("source_project_lot") else {}),
             "proposals": deepcopy(mapped.get("proposals", [])),
             "contract_attachments": deepcopy(mapped.get("contract_attachments", [])),
         },
@@ -203,7 +230,17 @@ def assess_source_contract_packet(packet, *, contract_id, dictionary):
         data["details"] = tuple(ContractDetail(**line) for line in data["details"])
         data["projects"] = tuple(data["projects"])
         data["codes"] = tuple(data["codes"])
-        contract = SourceContract(**data)
+        if {"source_supplier_name", "source_supplier_match_review", "source_supplier_display_name"} & data.keys():
+            raise ValueError("contract_source_supplier_duplicate_evidence")
+        supplier_name, match_review = _observed_supplier(packet.get("source_supplier"), packet.get("raw_record"))
+        if data.get("supplier_key") and match_review:
+            raise ValueError("contract_source_supplier_conflicting_evidence")
+        display = packet.get("display") or {}
+        display_name = display.get("vendor_name") if data.get("supplier_key") and isinstance(display, dict) else ""
+        # An ID-bound row competes for name uniqueness, but is never assigned by name.
+        contract = SourceContract(**data, source_supplier_name=supplier_name,
+            source_supplier_match_review=match_review,
+            source_supplier_display_name=display_name if isinstance(display_name, str) else "")
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError("contract_source_packet_contract_invalid") from exc
     if (
@@ -244,11 +281,70 @@ def cost_eligible_contract_rows(rows, dictionary, *, complete_contract_rows=None
             continue
         # Both passes validated each row against its packet. Require the same
         # packet as well, so an alternative valid slice is not current evidence.
-        if source_contract_packet_from_raw(row.get("contract_raw_json")) != source_contract_packet_from_raw(
-                physical.get("contract_raw_json")):
+        packet = source_contract_packet_from_raw(row.get("contract_raw_json"))
+        if packet != source_contract_packet_from_raw(physical.get("contract_raw_json")):
             continue
+        if packet is None and strict_physical_singleton_line([row], dictionary) is not None:
+            keys = ("contract_id", "line_id", "contract_project_id", "project_id", "line_project_id",
+                    "vendor_id", "award_status", "scope_cost_code", "contract_amount", "split_amount")
+            if any(row.get(key) != physical.get(key) for key in keys):
+                continue
         result.append(row)
     return result
+
+
+def strict_complete_physical_contract_lines(rows, dictionary):
+    """Validate the whole physical obligation without fabricating a provider packet."""
+    # The persisted importer writes exactly "awarded" in Chinese; older
+    # ordinary drafts also use the affirmative form. A losing bid contains
+    # the same substring, and must not be considered a contract.
+    awarded = {"\u4e2d\u6807", "\u5df2\u4e2d\u6807"}
+    if not rows:
+        return ()
+    def exact(value):
+        return isinstance(value, str) and bool(value) and value == value.strip()
+
+    first = rows[0]
+    cid = first.get("contract_id") or first.get("id")
+    header = first.get("contract_project_id", first.get("project_id"))
+    vendor = first.get("vendor_id")
+    if not exact(cid) or not exact(vendor) or (header and (not exact(header) or header.startswith("raw:"))):
+        return ()
+    lines = set()
+    projects = set()
+    allocated = 0
+    try:
+        total = money_minor(first.get("contract_amount"))
+        if total <= 0:
+            return ()
+        for row in rows:
+            line, project, code = (row.get(k) for k in ("line_id", "line_project_id", "scope_cost_code"))
+            if ((row.get("contract_id") or row.get("id")) != cid or row.get("vendor_id") != vendor
+                    or row.get("contract_project_id", row.get("project_id")) != header
+                    or row.get("award_status") not in awarded
+                    or any(not exact(k) for k in (line, project, code))
+                    or project.startswith("raw:") or line in lines or code not in dictionary
+                    or source_contract_packet_from_raw(row.get("contract_raw_json")) is not None
+                    or money_minor(row.get("contract_amount")) != total):
+                return ()
+            amount = money_minor(row.get("split_amount"))
+            if amount <= 0:
+                return ()
+            allocated += amount
+            lines.add(line)
+            projects.add(project)
+    except ValueError:
+        return ()
+    if allocated != total or (header and header not in projects):
+        return ()
+    return rows
+
+
+def strict_physical_singleton_line(rows, dictionary):
+    if len(rows) != 1 or not strict_complete_physical_contract_lines(rows, dictionary):
+        return None
+    row = rows[0]
+    return row if row.get("contract_project_id", row.get("project_id")) == row.get("line_project_id") else None
 
 
 def _cost_eligible_contract_rows(rows, dictionary, *, require_complete=False):
@@ -278,7 +374,11 @@ def _cost_eligible_contract_rows(rows, dictionary, *, require_complete=False):
     accepted = set()
     for cid, items in grouped.items():
         packet = items[0][1]
-        if packet is None or any(other != packet for _, other in items):
+        if packet is None:
+            if strict_physical_singleton_line([row for row, _ in items], dictionary) is not None:
+                accepted.add(cid)
+            continue
+        if any(other != packet for _, other in items):
             continue
         try:
             assessment = assess_source_contract_packet(packet, contract_id=cid, dictionary=dictionary)

@@ -141,9 +141,11 @@ def test_real_project_facts_http_runtime_cache_and_qt_views(postgres_dsn, tmp_pa
                         grid.itemDelegate().setModelData(editor, model, index)
                         assert edited[-1][-1] == "line-child"
                         assert model.data(index, Qt.ItemDataRole.DisplayRole) == labels[0]
-                        host = SimpleNamespace(_v2_cloud_runtime_instance=lambda: runtime, _v2_dyn_grid=grid)
-                        assert CloudAuthorityMixin._v2_submit_authoritative_cell_edit(
-                            host, unassigned.row_id, "attributed_contract", "", edited[-1][-1],
+                        host = CloudAuthorityMixin()
+                        host._v2_cloud_runtime = runtime
+                        host._v2_dyn_grid = grid
+                        assert host._v2_submit_authoritative_cell_edit(
+                            unassigned.row_id, "attributed_contract", "", edited[-1][-1],
                             authority_snapshot=snapshots[view], authority_meta=row_metadata[unassigned.row_id],
                             authority_mode=ViewMode.COST_CODE, commands_out=allocation_commands)
                         assert len(allocation_commands) == 1

@@ -17,6 +17,7 @@ from .ai_analysis_jobs import (
     ApplyAiCostAnalysisResult,
     apply_ai_cost_analysis,
 )
+from .auth import ScheduledSfhActorRevoked
 from .authority_jobs import (
     CONTRACT_ROLLUP_JOB_TYPE,
     REPORT_SNAPSHOT_JOB_TYPE,
@@ -1733,6 +1734,19 @@ async def complete_compute_job(
 
     from .source_flow_preparation import source_flow_dependency_step
 
+    attribution_child = job.get("_source_contract_attribution_job_id")
+    if job_type == VENDOR_RESOLUTION_JOB_TYPE and attribution_child:
+        from psycopg.types.json import Jsonb
+
+        output_detail_sql += " || %s::jsonb"
+        output_params = (*output_params, Jsonb({"source_contract_attribution_job_id": attribution_child}))
+    if (job_type == CONTRACT_ROLLUP_JOB_TYPE
+            and (job.get("request_scope") or {}).get("source_contract_attribution_stage") is True):
+        from psycopg.types.json import Jsonb
+
+        output_detail_sql += " || %s::jsonb"
+        output_params = (*output_params, Jsonb({"source_contract_attribution": {
+            "flow_successor_revision": job.get("_automatic_allocation_flow_revision")}}))
     dependency_step = await source_flow_dependency_step(cur, job)
     if (job_type == VENDOR_RESOLUTION_JOB_TYPE and job.get("_resolved_financial_leaf_difference") is not None
             and (job.get("request_scope") or {}).get("work_counts_version") == 1):
@@ -1804,6 +1818,7 @@ async def run_compute_projection_jobs(
     target_job_ids: Sequence[str] = (),
     bypass_terminal_gate: bool = False,
     authorize_job: Callable[[Any, Mapping[str, Any] | None], Awaitable[None]] | None = None,
+    close_revoked_sfh_claim: Callable[[Any, Mapping[str, Any], ScheduledSfhActorRevoked], Awaitable[None]] | None = None,
 ) -> ComputeJobRunResponse:
     """Run persisted handlers; an exact-run caller may add, never replace, authority checks."""
     bounded_limit = max(0, min(int(max_jobs), 200))
@@ -1815,6 +1830,12 @@ async def run_compute_projection_jobs(
     )
     if authorize_job is not None and (not callable(authorize_job) or not clean_targets):
         raise ValueError("compute authorization requires a callable and exact target_job_ids")
+
+    if close_revoked_sfh_claim is not None and (
+            not callable(close_revoked_sfh_claim) or authorize_job is None or len(clean_targets) != 1
+            or handlers is not None
+            or clean_worker_id != "original-file-sfh_contracts"):
+        raise PermissionError("revoked SFH cleanup requires dedicated exact native ownership")
 
     async def require_authorized(cur, job):
         if (job is not None and "source_schedule_import" in (job.get("request_scope") or {})
@@ -1868,7 +1889,7 @@ async def run_compute_projection_jobs(
                         lease_seconds=lease_seconds,
                         target_job_id=target_job_id,
                         bypass_terminal_gate=bypass_terminal_gate,
-                        allow_scheduled_source=authorize_job is not None,
+                        allow_scheduled_source=close_revoked_sfh_claim is not None,
                     )
                 else:
                     await _dead_letter_expired_compute_jobs(cur)
@@ -2070,7 +2091,24 @@ async def run_compute_projection_jobs(
                 raise RuntimeError(
                     "compute cancellation cleanup failed closed"
                 ) from exc
-            if authorize_job is not None:
+            async def close_revoked(revocation, *, owned_job=job, monitor=cancel_monitor,
+                                    stop_requested=cancel_monitor_stop):
+                # The output transaction has already rolled back. The dedicated
+                # owner can only retire its current claim, not publish any work.
+                await _stop_cancellation_monitor(monitor, stop_requested=stop_requested)
+                try:
+                    async with connection.cursor() as cleanup_cur:
+                        await cleanup_cur.execute("set local lock_timeout='250ms'")
+                        await close_revoked_sfh_claim(cleanup_cur, owned_job, revocation)
+                    await connection.commit()
+                except BaseException:
+                    await connection.rollback()
+                    raise
+                return "dead"
+
+            if type(exc) is ScheduledSfhActorRevoked and close_revoked_sfh_claim is not None:
+                status = await close_revoked(exc)
+            elif authorize_job is not None:
                 # Serialize identity validation and failure publication. A separate
                 # progress connection while this row is locked would deadlock;
                 # this exact-authority path needs only failed/last_error output.
@@ -2088,6 +2126,11 @@ async def run_compute_projection_jobs(
                         )
                         await require_authorized(failure_cur, job)
                     await connection.commit()
+                except ScheduledSfhActorRevoked as revocation:
+                    await connection.rollback()
+                    if close_revoked_sfh_claim is None:
+                        raise
+                    status = await close_revoked(revocation)
                 except BaseException:
                     await connection.rollback()
                     raise

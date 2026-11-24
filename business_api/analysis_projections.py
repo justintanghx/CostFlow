@@ -677,6 +677,7 @@ def _metadata(
     view_key: str,
     project_ids: tuple[str, ...],
     prepared_project_revision: int | None = None,
+    transaction_directory=None,
 ) -> dict[str, Any]:
     if view_key == "supplier":
         rows = fetchall(
@@ -781,8 +782,11 @@ def _metadata(
         }
     if view_key not in {"cost_code", "fee_category"}:
         raise ReadModelUnavailable(f"analysis projection {view_key!r} is unavailable")
+    directory_prefix, directory_source, directory_params = (
+        transaction_directory.query_parts() if transaction_directory is not None
+        else ("", project_directory_sql(), ()))
     rows = fetchall(
-        f"""
+        f"""{directory_prefix}
         select output.output_revision, output.created_at as flow_generated_at,
           coalesce(project_rollup.output_revision,0) as project_rollup_revision,
           coalesce(project_rollup.created_at::text,'') as project_generated_at,
@@ -822,11 +826,11 @@ def _metadata(
           (select coalesce(sum(coalesce(dict.revision,0)),0)
            from cloud_cost_code_dict dict
            where dict.org_id=%s and coalesce(dict.is_deleted,0)=0) as cost_code_revision_sum,
-          (select count(*) from {project_directory_sql()} project
+          (select count(*) from {directory_source} project
            where project.org_id=%s and project.project_id=any(%s)
              and coalesce(project.is_deleted,0)=0) as project_count,
           (select coalesce(sum(coalesce(project.revision,0)),0)
-           from {project_directory_sql()} project
+           from {directory_source} project
            where project.org_id=%s and project.project_id=any(%s)
              and coalesce(project.is_deleted,0)=0) as project_revision_sum,
           (select coalesce(sum(ledger.revision),0) from business_financial_ledgers ledger
@@ -849,7 +853,7 @@ def _metadata(
         order by output.output_revision desc
         limit 1
         """,
-        (
+        directory_params + (
             org_id,
             list(project_ids),
             list(project_ids),

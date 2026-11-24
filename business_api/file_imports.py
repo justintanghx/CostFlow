@@ -604,6 +604,9 @@ async def apply_business_file_import(
     native_contract = (parsed.import_type == "contract_ledger"
                        and parsed.source_kind == "verified_lark_contract_capture")
     source_contract_preparation = None
+    if native_contract:
+        from .source_contract_import import validate_replacement_operation
+        validate_replacement_operation(parsed.source_metadata)
     if scheduled_contract_import is not None:
         from .source_contract_authorization import ScheduledSourceContractImport
         if (not native_contract or type(scheduled_contract_import) is not ScheduledSourceContractImport

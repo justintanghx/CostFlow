@@ -112,7 +112,7 @@ def setup_boundary():
     async def resolver(_uid):
         return USER
 
-    schedule = ApiSourceNightlySchedule(repo._pool, repository=repo, current_actor_resolver=resolver)
+    schedule = ApiSourceNightlySchedule(repo._pool, repository=repo, sfh_actor_resolver=resolver)
     cur = Cursor(claim, request, payload)
     capability = ScheduledSourceContractImport(schedule, request, claim,
         cur.run["run_id"], cur.run["apply_claim_id"])
@@ -158,7 +158,9 @@ def test_durable_structural_guard_cannot_reuse_master_or_foreign_identity(change
                                            org_id="local", idempotency_key=request.idempotency_key)
 
 
-@pytest.mark.parametrize("change", ["missing_capability", "replacement", "target", "config_revision", "registration"])
+@pytest.mark.parametrize("change", [
+    "missing_capability", "replacement", "target", "config_revision", "registration", "server_operator",
+])
 def test_existing_or_changed_configuration_never_grants_contract_authority(enabled, change):
     _repo, schedule, cur, _cap = setup_boundary()
     payload = cur.audit["payload"]
@@ -170,6 +172,11 @@ def test_existing_or_changed_configuration_never_grants_contract_authority(enabl
         payload["source_contract_import"]["target"]["table_id"] = "other"
     elif change == "config_revision":
         cur.config["config_revision"] += 1
+    elif change == "server_operator":
+        operator = {"protocol": "server-local-source-configuration-v1", "transport": "ssh_sudo",
+                    "host": "isolated", "unix_user": "owner", "unix_uid": 1000, "executor_uid": 0}
+        cur.audit.update(actor_session_id="", user_id="server-operator:isolated:1000:owner",
+            payload=_backend_configuration(SOURCE_ID, USER, 2, True, True, operator=operator))
     else:
         payload["registration_hash"] = "f" * 64
     with pytest.raises(ValueError, match="authorization_denied"):
@@ -207,7 +214,7 @@ def test_scheduled_writer_rejects_drift_and_revocation(enabled, monkeypatch, cha
     else:
         async def revoked(_uid):
             return USER.model_copy(update={"role": "guest"})
-        schedule.current_actor_resolver = revoked
+        schedule.sfh_actor_resolver = revoked
     with pytest.raises((ValueError, RuntimeError)):
         asyncio.run(cap.require_authorized(repo, user=USER, parsed=parsed, cursor=cur))
 
@@ -565,7 +572,9 @@ def test_actual_app_installs_only_bound_sfh_routes_with_all_gates(enabled):
         # This test-owned identity adapter is not production credential evidence.
         current_identity_source_ids = frozenset({"sfh_contracts"})
 
-        async def current_user_by_id(self, user_id):
+        sfh_identity_reader_ready = True
+
+        async def current_sfh_user_by_id(self, user_id):
             return self.user if user_id == self.user.user_id else None
 
     repo = PostgresBusinessRepository("postgresql://unused-offline-test")

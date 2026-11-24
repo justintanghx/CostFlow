@@ -107,6 +107,17 @@ def digest(value):
     return result.hexdigest()
 
 
+def validate_replacement_operation(metadata):
+    """Operation boundary only; no change to contract/flow eligibility."""
+    if metadata.get("mode", "upsert") != "replace_all_recoverable":
+        return
+    scope = metadata.get("operation_scope")
+    if scope == "source":
+        raise ValueError("source_contract_source_scoped_replacement_not_supported")
+    if scope != "organization":
+        raise ValueError("source_contract_explicit_replacement_scope_required")
+
+
 def parse_capture_manifest(payload):
     if not isinstance(payload, dict) or payload.get("schema") != PROTOCOL:
         raise ValueError("source_contract_import_protocol_invalid")
@@ -166,11 +177,16 @@ def parse_capture_manifest(payload):
         "mode": mode,
         "expected_ledger_hash": payload.get("expected_ledger_hash", ""),
     }
+    if "operation_scope" in payload:
+        if type(payload["operation_scope"]) is not str or payload["operation_scope"] not in {"source", "organization"}:
+            raise ValueError("source_contract_operation_scope_invalid")
+        metadata["operation_scope"] = payload["operation_scope"]
     reset = payload.get("historical_contract_reset")
     if reset is not None:
         if mode != "replace_all_recoverable" or not isinstance(reset, dict):
             raise ValueError("historical_contract_reset_requires_explicit_replacement")
         metadata["historical_contract_reset"] = reset
+    validate_replacement_operation(metadata)
     return rows, metadata
 
 
@@ -247,7 +263,7 @@ def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=Non
     mapper = SFHContractMapper(
         TARGET,
         schema,
-        project_resolver=SimpleNamespace(resolve_token=resolve_project),
+        project_resolver=SimpleNamespace(resolve_token=resolve_project, index=index, authority_identities=identities),
         vendor_resolver=SimpleNamespace(resolve=resolve_vendor),
         code_index=dictionary,
     )
@@ -320,6 +336,7 @@ async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepare
         or user.force_password_change
     ):
         raise ValueError("source_contract_global_import_actor_required")
+    validate_replacement_operation(parsed.source_metadata)
     # This complete replacement is already a global input mutation. Acquire
     # the same guard here for direct callers too; avoid per-contract scope
     # discovery while retaining the shared writer fence and current masters.

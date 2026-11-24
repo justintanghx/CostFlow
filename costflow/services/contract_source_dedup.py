@@ -34,6 +34,8 @@ def _business_key(row: Mapping) -> tuple | None:
     project, vendor, date = (row.get(field) for field in ("project_id", "vendor_id", "date_utc"))
     if not project or not vendor or not date or any(type(row.get(field)) is not bool for field in ("awarded", "change_order")):
         return None
+    if isinstance(project, str) and project.startswith("raw:") and row.get("source_project_lot"):
+        project = (project, "explicit_source_lot", row["source_project_lot"])
     return (project, vendor, tuple(sorted({_text(item) for item in scope})), date,
             row["awarded"], row["change_order"])
 

@@ -24,6 +24,7 @@ from .api_source_nightly_schedule import (
     source_import_type,
 )
 from .api_source_staging import digest
+from .auth import ScheduledSfhActorRevoked
 
 LOGGER = logging.getLogger(__name__)
 FEATURE = "BUSINESS_API_LARK_SOURCE_NIGHTLY_ENABLED"
@@ -468,9 +469,12 @@ class OriginalMasterImportAdapter:
             raise SourceQualificationError("api_original_file_commit_unbound")
         async def authorize(cursor=None, job_types=()):
             await self._active(claim=claim,request=request,cursor=cursor,job_types=job_types)
-        return await self._consume_committed_import_jobs(row=row,user=self.user,authorize=authorize)
+        # This context can be supplied only by the already verified scheduled receipt path.
+        sfh_publication = (claim, receipt) if self.source_id == "sfh_contracts" else None
+        return await self._consume_committed_import_jobs(
+            row=row, user=self.user, authorize=authorize, sfh_publication=sfh_publication)
 
-    async def _consume_committed_import_jobs(self, *, row, user, authorize):
+    async def _consume_committed_import_jobs(self, *, row, user, authorize, sfh_publication=None):
         """Shared exact-run consumer for original scheduled and human-review commits."""
         from .compute_projection_jobs import (
             compute_job_dependency_rank,
@@ -478,22 +482,24 @@ class OriginalMasterImportAdapter:
         )
         from .job_control import PostgresJobRuntimeControl
 
-        if (row.get("status")!="succeeded" or user.org_id!="local"
-                or row.get("org_id")!=user.org_id or row.get("user_id")!=user.user_id):
+        if (row.get("status") != "succeeded" or row.get("org_id") != user.org_id
+                or row.get("user_id") != user.user_id
+                or (self.source_id == "sfh_contracts" and user.org_id != "local")):
             raise SourceQualificationError("api_original_file_commit_unbound")
         result = dict(row.get("result") or {})
         self.last_import_result = result
         impact = self._impact(result.get("entity_type"))
         ids = self._job_ids(result, impact.compute_jobs)
         await authorize(job_types=impact.compute_jobs)
-        receipt_types = {job["job_id"]: job["job_type"] for job in result["queued_jobs"]}
+        receipt_types = ({job["job_id"]: job["job_type"] for job in result["queued_jobs"]}
+                         if self.source_id == "sfh_contracts" else None)
 
         async def bound_job(job_id):
             job = await self.repository.get_compute_job(job_id, user=user)
-            if (job.job_id != job_id or job.job_type != receipt_types[job_id]
-                    or job.audit_id != result.get("audit_id")
+            if (job.audit_id != result.get("audit_id")
                     or job.operation_id != result.get("operation_id")
-                    or job.diagnostics_id != result.get("diagnostics_id")):
+                    or job.diagnostics_id != result.get("diagnostics_id")
+                    or receipt_types is not None and (job.job_id != job_id or job.job_type != receipt_types[job_id])):
                 raise SourceQualificationError("api_original_file_job_owner_changed")
             return job
 
@@ -501,9 +507,10 @@ class OriginalMasterImportAdapter:
         # vendor batches. Validate every original ID before ordering by persisted
         # type; never let unverified receipt metadata reorder authorized work.
         ranks = {}
-        for job_id in ids:
-            job = await bound_job(job_id)
-            ranks[job_id] = compute_job_dependency_rank(job.job_type)
+        if receipt_types is not None:
+            for job_id in ids:
+                job = await bound_job(job_id)
+                ranks[job_id] = compute_job_dependency_rank(job.job_type)
         scheduled_marker = None
         if self.source_id == "sfh_contracts":
             from .secure_file_imports import _request_from_durable
@@ -514,7 +521,8 @@ class OriginalMasterImportAdapter:
         async def authorize_job(cur, job):
             if job is not None and (str(job.get("job_id")) not in ids
                     or job.get("job_type") not in impact.compute_jobs
-                    or job.get("job_type") != receipt_types.get(str(job.get("job_id")))
+                    or (receipt_types is not None
+                        and job.get("job_type") != receipt_types.get(str(job.get("job_id"))))
                     or job.get("audit_id") != result.get("audit_id")
                     or job.get("operation_id") != result.get("operation_id")
                     or job.get("diagnostics_id") != result.get("diagnostics_id")):
@@ -524,26 +532,82 @@ class OriginalMasterImportAdapter:
                 raise SourceQualificationError("api_original_file_job_owner_changed")
             await authorize(cursor=cur,job_types=(job["job_type"],) if job is not None else impact.compute_jobs)
 
+        async def close_revoked_owned_sfh_claim(cur, job, revocation):
+            """Terminal metadata for the exact previously authorized lease, never business output."""
+            from psycopg.types.json import Jsonb
+            if (type(revocation) is not ScheduledSfhActorRevoked or revocation.actor_id != user.user_id
+                    or sfh_publication is None or scheduled_marker is None or receipt_types is None
+                    or self.source_id != "sfh_contracts"
+                    or user.org_id != "local" or row.get("org_id") != "local"
+                    or row.get("user_id") != user.user_id or job.get("lease_owner") != "original-file-sfh_contracts"
+                    or not job.get("lease_token") or type(job.get("attempts")) is not int or job["attempts"] < 1
+                    or receipt_types.get(job.get("job_id")) != job.get("job_type")
+                    or any(job.get(k) != result.get(k) for k in ("audit_id", "operation_id", "diagnostics_id"))
+                    or (job.get("request_scope") or {}).get("source_schedule_import") != scheduled_marker):
+                raise PermissionError("revoked SFH lease ownership not established")
+            claim, receipt = sfh_publication
+            if (claim.source_id != "sfh_contracts" or claim.run_id != scheduled_marker["run_id"]
+                    or receipt.get("batch_id") != scheduled_marker["import_run_id"]):
+                raise PermissionError("revoked SFH slot ownership not established")
+
+            # A single write touches only job state and the existing audit-linked error.
+            # Lock read-only owner records in this transaction; row predicates are the CAS.
+            await cur.execute("""
+                with slot as materialized (
+                  select 1 from business_api_source_schedule_slots
+                  where org_id='local' and source_id='sfh_contracts' and run_id=%s
+                    and slot_date=%s and config_revision=%s and generation=%s and claim_id=%s
+                    and state='published' and publication_receipt=%s
+                  for share
+                ), imported as materialized (
+                  select 1 from file_import_runs
+                  where run_id=%s and org_id='local' and user_id=%s and import_type=%s
+                    and status='succeeded' and result=%s
+                  for share
+                )
+                update business_compute_jobs j
+                set status='dead',finished_at=clock_timestamp(),heartbeat_at=clock_timestamp(),
+                    last_error='source_actor_revoked',
+                    progress_stage='source_actor_revoked',progress_current=1,progress_total=1,
+                    progress_updated_at=clock_timestamp(),lease_owner=null,lease_token=null,lease_expires_at=null
+                where j.job_id=%s and j.job_type=%s and j.audit_id=%s and j.operation_id=%s and j.diagnostics_id=%s
+                  and j.request_scope->'source_schedule_import'=%s
+                  and not (coalesce(j.request_scope,'{}'::jsonb) ? 'isolated_native_rule_watermark')
+                  and j.status in ('leased','running') and j.lease_owner='original-file-sfh_contracts'
+                  and j.lease_token=%s and j.attempts=%s and j.lease_expires_at>clock_timestamp()
+                  and j.cancel_requested_at is null and j.output_revision is null
+                  and exists (select 1 from slot) and exists (select 1 from imported)
+                  and exists (select 1 from business_mutations m where m.audit_id=j.audit_id
+                    and m.operation_id=j.operation_id and m.diagnostics_id=j.diagnostics_id
+                    and m.user_id=%s and m.operation='import')
+                """, (claim.run_id, claim.slot_date, claim.config_revision, claim.generation, claim.claim_id,
+                      Jsonb(receipt), row["run_id"], user.user_id, self.import_type, Jsonb(result),
+                      job["job_id"], job["job_type"], job["audit_id"], job["operation_id"], job["diagnostics_id"],
+                      Jsonb(scheduled_marker), job["lease_token"], job["attempts"], user.user_id))
+            if cur.rowcount != 1:
+                raise PermissionError("revoked SFH lease no longer owned")
+
         self.last_compute = {"status": "running", "jobs": []}
         if not ids:
             self.last_compute["status"] = "succeeded"
             return self.last_compute
         async with self.repository._pool.connection() as conn:
-            # Same-type global batches share transaction timestamps. Their UUID
-            # tie-break, and retry not_before changes, must match claim fairness.
-            ordered = await (await conn.execute(
-                "select job.job_id,job.job_type from business_compute_jobs job "
-                "join business_mutations mutation on mutation.audit_id=job.audit_id "
-                "where job.job_id=any(%s::text[]) and job.audit_id=%s "
-                "and job.operation_id=%s and job.diagnostics_id=%s and mutation.user_id=%s "
-                "order by job.not_before,job.created_at,job.job_id",
-                (list(ids), result.get("audit_id"), result.get("operation_id"),
-                 result.get("diagnostics_id"), user.user_id))).fetchall()
-            ordered_ids = tuple(job["job_id"] for job in ordered)
-            if (len(ordered_ids) != len(ids) or set(ordered_ids) != set(ids)
-                    or any(job["job_type"] != receipt_types[job["job_id"]] for job in ordered)):
-                raise SourceQualificationError("api_original_file_job_owner_changed")
-            ids = tuple(sorted(ordered_ids, key=ranks.__getitem__))
+            if receipt_types is not None:
+                # Same-type global batches share transaction timestamps. Their UUID
+                # tie-break, and retry not_before changes, must match claim fairness.
+                ordered = await (await conn.execute(
+                    "select job.job_id,job.job_type from business_compute_jobs job "
+                    "join business_mutations mutation on mutation.audit_id=job.audit_id "
+                    "where job.job_id=any(%s::text[]) and job.audit_id=%s "
+                    "and job.operation_id=%s and job.diagnostics_id=%s and mutation.user_id=%s "
+                    "order by job.not_before,job.created_at,job.job_id",
+                    (list(ids), result.get("audit_id"), result.get("operation_id"),
+                     result.get("diagnostics_id"), user.user_id))).fetchall()
+                ordered_ids = tuple(job["job_id"] for job in ordered)
+                if (len(ordered_ids) != len(ids) or set(ordered_ids) != set(ids)
+                        or any(job["job_type"] != receipt_types[job["job_id"]] for job in ordered)):
+                    raise SourceQualificationError("api_original_file_job_owner_changed")
+                ids = tuple(sorted(ordered_ids, key=ranks.__getitem__))
             for job_id in ids:
                 job = await bound_job(job_id)
                 if job.status in {"succeeded", "done"}:
@@ -555,7 +619,8 @@ class OriginalMasterImportAdapter:
                 response = await run_compute_projection_jobs(
                     conn,max_jobs=1,worker_id=f"original-file-{self.source_id}",
                     target_job_ids=(job_id,),control=PostgresJobRuntimeControl(self.repository._pool),
-                    authorize_job=authorize_job)
+                    authorize_job=authorize_job,
+                    close_revoked_sfh_claim=close_revoked_owned_sfh_claim if sfh_publication is not None else None)
                 self.last_compute["jobs"].append(response.model_dump())
                 if response.attempted != 1 or response.completed != 1 or response.failed:
                     self.last_compute["status"] = "pending"

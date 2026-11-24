@@ -36,7 +36,7 @@ _TARGET_ENV = "COSTFLOW_TEST_POSTGRES_TARGET"
 _TARGET_DATABASES = {"shadow": "costflow_shadow", "staging": "costflow_staging"}
 _SOURCE_SCHEDULE_PROFILE = "093_source_schedule"
 _SOURCE_SCHEDULE_FILENAME = "093_source_schedule_persistence.sql"
-_SOURCE_SCHEDULE_SHA256 = "d1f3a3b39d693c41f34ef4ae7f109a5a153349529c532584959fa1d6c60ca549"
+_SOURCE_SCHEDULE_SHA256 = "2ff4760407dd71f849b53b45ae609fb35e035a3794a103e1b6941082ed5c3113"
 _SOURCE_SCHEDULE_TABLES = tuple(
     f"business_api_source_schedule_{suffix}" for suffix in ("configs", "heads", "slots")
 )

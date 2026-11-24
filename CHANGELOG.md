@@ -1,5 +1,11 @@
 # CostFlow_X 版本演进
 
+## 2.4.28 — Unified desktop candidate
+
+- Reuse checked FLOW presentation and search data across opens and filters.
+- Reconcile pending edits through the receipt endpoint supported by each deployment.
+- Include the frozen contract client and retain its separate backend rollout requirements.
+
 ## 2.4.27
 
 Status: source candidate, not yet published. The homepage and published metadata
@@ -48,6 +54,14 @@ database migrations must be verified before distributing the client.
 合同重建及上述归属、显示修正已在隔离保留输入中验证，尚未应用生产，
 也不代表全部来源合同恢复与保真完成。Payment 来源恢复及附件 HTTP 403 修复仍未完成，
 也未证明首屏显著加速。分发客户端前仍须核验配套紧凑回执 API 及数据库迁移。
+
+## 2.4.27
+
+候选版本，待正式发布。
+
+- 普通管理员可预览飞书 SFH 合同，核对本次来源和当前台账后，确认可恢复的全组织替换。
+- 合同导入后的历史流程重识别按项目、供应商和科目更新合同归属，保留有效的人工修改和人工清空。科目明细支持显示来源报价链接。
+- 旧版本已保存的普通导入预览可以沿用原任务确认。
 
 ## 2.4.26
 

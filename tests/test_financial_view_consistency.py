@@ -541,7 +541,7 @@ def test_cost_code_projection_publishes_revision_bound_postgres_contract_links(m
     links = snapshot["presentation"]["metadata"]["contract_links"]
     assert len(calls) == 1, "links travel inside the same verified project fact generation"
     assert links["projection_revision"] == snapshot["projection_revision"]
-    assert links["items"] == [expected]
+    assert links["items"] == [{**expected, "source_record_url": "", "has_source_proposals": False}]
     assert links["revision"] == published_links["revision"] and len(links["revision"]) == 24
     assert len(payload["canonical_hash"]) == 64
 

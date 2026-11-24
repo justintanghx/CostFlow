@@ -4062,6 +4062,7 @@ class HttpxCloudRuntimeAdapter:
         flow_bundle_enabled: bool = False,
         flow_root_enabled: bool = False,
         flow_bucket_rows_enabled: bool = False,
+        compact_receipts_enabled: bool = True,
         flow_row_hash_schema: str = "flow_row_buckets.v1",
         flow_row_profiles_enabled: bool = False,
         flow_edit_groups_enabled: bool = False,
@@ -4073,6 +4074,7 @@ class HttpxCloudRuntimeAdapter:
         self._flow_bundle_enabled = bool(flow_bundle_enabled)
         self._flow_root_enabled = bool(flow_root_enabled)
         self._flow_bucket_rows_enabled = bool(flow_bucket_rows_enabled)
+        self._compact_receipts_enabled = compact_receipts_enabled
         if flow_row_hash_schema not in {"flow_row_buckets.v1", "flow_template_row_buckets.v1"}:
             raise ValueError("unsupported FLOW row checksum schema")
         if flow_row_hash_schema != "flow_row_buckets.v1" and not self._flow_bucket_rows_enabled:
@@ -4332,7 +4334,13 @@ class HttpxCloudRuntimeAdapter:
         from .pending_edit import edit_commands
 
         commands = edit_commands(request)
-        payload = self._request("POST", "/mutations/receipt/compact", json_body=compact_receipt_query(request), expected_user_id=expected_user_id)
+        if self._compact_receipts_enabled:
+            path = "/mutations/receipt/compact"
+            body = compact_receipt_query(request)
+        else:
+            path = "/mutations/receipt"
+            body = dict(request)
+        payload = self._request("POST", path, json_body=body, expected_user_id=expected_user_id)
         if payload.get("idempotency_key") != request["idempotency_key"]:
             raise SnapshotVerificationError("mutation receipt identity mismatch")
         confirmations = payload.get("confirmations")
@@ -5013,6 +5021,7 @@ def build_cloud_runtime(
         # complete-response integrity contract; never fall back to paging.
         flow_bundle_enabled=True,
         flow_root_enabled=IS_VALIDATION,
+        compact_receipts_enabled=IS_VALIDATION,
         flow_bucket_rows_enabled=IS_VALIDATION,
         project_facts_schema="project_facts.v3" if IS_VALIDATION else "project_facts.v2",
         flow_row_profiles_enabled=True,

@@ -18,7 +18,8 @@ from costflow.services.pending_edit import pending_edit_request, reconcile_pendi
 
 
 @pytest.mark.parametrize("reply", ["committed", "unknown", "wrong_identity", "zero_revision"])
-def test_receipt_http_is_read_only_and_rejects_unbound_confirmations(tmp_path, reply):
+@pytest.mark.parametrize("compact", [True, False], ids=["compact", "deployed"])
+def test_receipt_http_is_read_only_and_rejects_unbound_confirmations(tmp_path, reply, compact):
     command = MutationCommand(operation="upsert", entity_type="project_profile", entity_id="synthetic-project",
         field_key="summary_cost_owner", expected_revision="1", payload={"new_value": "Synthetic"},
         idempotency_key="original", client_mutation_id="original-client")
@@ -27,10 +28,14 @@ def test_receipt_http_is_read_only_and_rejects_unbound_confirmations(tmp_path, r
 
     def handle(message):
         messages.append(message)
-        assert message.url.path == "/mutations/receipt/compact"
-        from costflow.services.mutation_receipt_query import compact_receipt_query
-        assert json.loads(message.content) == compact_receipt_query(pending)
-        assert b"Synthetic" not in message.content
+        if compact:
+            from costflow.services.mutation_receipt_query import compact_receipt_query
+            assert message.url.path == "/mutations/receipt/compact"
+            assert json.loads(message.content) == compact_receipt_query(pending)
+            assert b"Synthetic" not in message.content
+        else:
+            assert message.url.path == "/mutations/receipt"
+            assert json.loads(message.content) == pending
         assert message.headers["X-CostFlow-Expected-User-Id"] == "alice"
         if reply == "unknown":
             return httpx.Response(200, json={"state": "unknown", "idempotency_key": "original", "confirmations": []})
@@ -40,7 +45,8 @@ def test_receipt_http_is_read_only_and_rejects_unbound_confirmations(tmp_path, r
 
     client = httpx.Client(transport=httpx.MockTransport(handle))
     adapter = HttpxCloudRuntimeAdapter(base_url="https://synthetic.invalid", token_provider=lambda: "synthetic",
-        session_id_provider=lambda: "new-session", session_registrar=lambda: SessionReady("alice", "new-session", True), client=client)
+        session_id_provider=lambda: "new-session", session_registrar=lambda: SessionReady("alice", "new-session", True),
+        compact_receipts_enabled=compact, client=client)
     try:
         if reply in {"wrong_identity", "zero_revision"}:
             with pytest.raises(SnapshotVerificationError):

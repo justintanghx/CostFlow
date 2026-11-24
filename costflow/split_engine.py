@@ -1429,10 +1429,29 @@ class SplitEngine:
             vendor_resolver = getattr(self.contract_index, "vendor_resolver", None)
             if vendor_resolver is None:
                 vendor_resolver = VendorResolver(VendorIndex([]))
-            source = source_form_flow_result(raw_source,
-                project_resolver=self._source_project_resolver or self._ensure_project_resolver(),
-                vendor_resolver=vendor_resolver,
-                code_index=self.cost_code_index)
+            from .integrations.original_form_input_status import bind_original_form_input
+            observed_legacy = (
+                raw_source.get("source_key") in {"speed_lark", "payment_lark"}
+                and not has_original_form_input(raw_source)
+                and bind_original_form_input(raw_source).reasons == ("original_form_evidence_missing",)
+            )
+            if not observed_legacy:
+                # Present/restrictive original-form inputs retain strict binding.
+                source = source_form_flow_result(raw_source,
+                    project_resolver=self._source_project_resolver or self._ensure_project_resolver(),
+                    vendor_resolver=vendor_resolver,
+                    code_index=self.cost_code_index)
+            else:
+                # Source-backed contracts do not invalidate persisted observed
+                # project/amount positions on an existing source transaction.
+                # Never use prior generated split rows as source evidence.
+                from .services.source_flow_details import adapt_source_transaction
+
+                source = adapt_source_transaction(raw_source,
+                    project_resolver=self._source_project_resolver or self._ensure_project_resolver(),
+                    vendor_resolver=vendor_resolver,
+                    code_index=self.cost_code_index,
+                    contract_supplier="" if raw_source.get("source_key") == "payment_lark" else None)
             record.derived["source_flow_result"] = source
         if source is not None:
             from .integrations.source_flow_evidence import source_currency_blocking_reason

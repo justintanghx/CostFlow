@@ -53,7 +53,7 @@ def require_schedule_binding(schedule, repository):
     if (type(schedule) is not ApiSourceNightlySchedule
             or not isinstance(repository, PostgresBusinessRepository)
             or schedule.repository is not repository or schedule.pool is not repository._pool
-            or not callable(schedule.current_actor_resolver)):
+            or not callable(schedule.sfh_actor_resolver)):
         raise ValueError(DENIED)
 
 

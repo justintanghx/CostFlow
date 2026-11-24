@@ -50,7 +50,7 @@ async def prepare(repo, user):
             await lock_global_scope(cur)
             before = await read_rebuild_snapshot(cur, org_id="local")
             parsed = parse()
-            metadata = {**parsed.source_metadata, "mode": "replace_all_recoverable",
+            metadata = {**parsed.source_metadata, "mode": "replace_all_recoverable", "operation_scope": "organization",
                         "expected_ledger_hash": ledger_snapshot_hash(before)}
             await _apply_rows(cur, replace(parsed, source_metadata=metadata), user=user, changed_master_rows=[])
             await cur.execute("select rebuild_id from business_source_contract_rebuilds")
@@ -302,7 +302,8 @@ def test_normal_replacement_receipt_job_entry(import_dsn, monkeypatch, revoked_b
                 protected_before = await protected(conn)
             payload = manifest()
             payload["capture"]["records"][0]["fields"]["vendor"] = "Contract Supplier"
-            payload.update(mode="replace_all_recoverable", expected_ledger_hash=ledger_snapshot_hash(before))
+            payload.update(mode="replace_all_recoverable", operation_scope="organization",
+                           expected_ledger_hash=ledger_snapshot_hash(before))
             store = PostgresImportLifecycleStore(postgres_dsn, connection_pool=repo._pool)
             app = create_app(Settings(supabase_anon_key="test"), repository=repo,
                              auth_backend=auth, session_checker=sessions, import_lifecycle_store=store)
@@ -313,8 +314,18 @@ def test_normal_replacement_receipt_job_entry(import_dsn, monkeypatch, revoked_b
                 preview = await client.post("/imports/files", headers=headers, content=json.dumps(payload).encode())
                 assert preview.status_code == 200, preview.text
                 preview = preview.json()
-                confirmed = await client.post("/imports/files/" + preview["run_id"] + "/confirm", headers=headers,
-                    json={"base_revision": 0, "preview_token": preview["preview_token"]})
+                report = preview["report"]
+                assert report["import_mode"] == "replace_all_recoverable"
+                binding = report["source_contract_replacement"]
+                assert binding["operation_scope"] == "organization"
+                assert binding["expected_ledger_hash"] == payload["expected_ledger_hash"]
+                confirm_path = "/imports/files/" + preview["run_id"] + "/confirm"
+                confirm_body = {"base_revision": 0, "preview_token": preview["preview_token"]}
+                missing_scope = await client.post(confirm_path, headers=headers, json=confirm_body)
+                assert missing_scope.status_code == 409
+                assert missing_scope.json()["message"] == "source_contract_organization_replacement_ack_required"
+                confirmed = await client.post(confirm_path, headers=headers,
+                    json={**confirm_body, "source_contract_replacement": binding})
                 assert confirmed.status_code == 200, confirmed.text
                 saved = await store.load(preview["run_id"], org_id="local", user_id=user.user_id)
                 result = saved["result"]

@@ -3611,7 +3611,7 @@ class PostgresBusinessRepository:
             "comparison_project_ids", "global_reason", "financial_scope_pending", "vendor_input_repair",
             "financial_changed_leaf_rows", "work_counts_version", "recognition_policy_upgrade",
             "recognition_compensates_job_id", "recognition_runtime_policy", "source_records",
-            "split_compensation"} & body.scope.keys():
+            "split_compensation", "source_schedule_import"} & body.scope.keys():
             raise MutationRejected(400, "invalid_compute_scope", "dependency classification is server-owned")
         project_ids = _trusted_compute_job_project_ids(body, user)
         if clean_job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE:

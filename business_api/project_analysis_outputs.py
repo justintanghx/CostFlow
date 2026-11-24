@@ -14,7 +14,7 @@ from costflow.services.project_fact_views import (
 )
 
 from .change_events import canonical_content_hash
-from .project_grouping import project_directory_sql
+from .project_grouping import capture_transaction_project_directory, project_directory_sql
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
 # v9 publishes one canonical fact bundle; desktop views are built locally.
@@ -246,6 +246,14 @@ async def rebuild_project_analysis(cur, job):
     if prepared_bytes > MAX_PREPARED_BYTES:
         raise ReadModelUnavailable("project publication exceeds the bounded prepared-data capacity")
 
+    # Only this locked global transaction owns and consumes the snapshot.
+    # Scoped/default readers retain their original query path.
+    transaction_directory = None
+    if guard.scope.global_write and active:
+        transaction_directory = await capture_transaction_project_directory(
+            cur, max_bytes=MAX_PREPARED_BYTES - prepared_bytes)
+        prepared_bytes += transaction_directory.retained_bytes
+
     async def retain(project_id, packet):
         nonlocal prepared_bytes
         compressed = await _build_with_transaction_reader(cur, lambda _fetchall: compact_prepared_facts(
@@ -264,7 +272,8 @@ async def rebuild_project_analysis(cur, job):
     def provider_for(fetchall):
         return PostgresReadModelProvider("", org_id="local", query_runner=fetchall, query_runner_trust_jsonb=True)
     coverage = await _build_with_transaction_reader(cur, lambda fetchall:
-        provider_for(fetchall).project_input_coverage(project_ids=tuple(active))) if active else None
+        provider_for(fetchall).project_input_coverage(
+            project_ids=tuple(active), global_source_job_scan=guard.scope.global_write)) if active else None
     flow_identities = await _build_with_transaction_reader(cur, lambda fetchall:
         provider_for(fetchall).publication_flow_identities(project_ids=tuple(active))) if len(active) > 1 else None
     # Global work already owns the exclusive organization input gate. Freeze
@@ -294,7 +303,7 @@ async def rebuild_project_analysis(cur, job):
         # fallback values can also change during a legacy version migration.
         metadata = await _build_with_transaction_reader(cur, lambda fetchall, project_id=project_id:
             _metadata(fetchall, org_id="local", view_key="cost_code", project_ids=(project_id,),
-                      prepared_project_revision=1))
+                      prepared_project_revision=1, transaction_directory=transaction_directory))
         retained = _serialized_preparation_bytes(metadata) + (_serialized_preparation_bytes(fallback) if fallback is not None else 0)
         prepared_bytes += retained
         if prepared_bytes > MAX_PREPARED_BYTES:
@@ -317,6 +326,7 @@ async def rebuild_project_analysis(cur, job):
                                                              financial_changed=prepared_rollup.financial_changed,
                                                              candidate_inputs=candidate_inputs,
                                                               prepared_metadata=metadata,
+                                                             transaction_directory=transaction_directory,
                                                              flow_identity=flow_identities[project_id] if flow_identities is not None else None))
         packet_bytes = len(prepared[project_id])
         await publish_project_analysis(cur, org_id="local", project_id=project_id, revision=result.output_revision,

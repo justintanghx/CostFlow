@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -251,7 +252,14 @@ class RawFileImportClient:
             )
         if status == "succeeded":
             return response
-        if str(response.get("status") or "") == "succeeded":
+        if status == "recovery_confirmation_required" and _native_contract_file(request):
+            if (not response.get("run_id") or not response.get("preview_token")
+                    or response.get("recovery") != {
+                        "kind": "expired_contract_apply", "persisted_status": "applying",
+                        "requires_confirmation": True,
+                    }):
+                raise RawImportFailed("invalid contract recovery preview",
+                                      code="invalid_preview", retryable=True)
             return response
         return _validate_preview(
             response,
@@ -280,6 +288,7 @@ class RawFileImportClient:
         run_id: str,
         preview_token: str,
         ramp_resolutions: list[dict[str, Any]] | None = None,
+        source_contract_replacement: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         self._validate_request(request)
         clean_run_id = _required_value(run_id, "run_id")
@@ -288,6 +297,8 @@ class RawFileImportClient:
             {
                 "preview_token": clean_token,
                 "base_revision": request.base_revision,
+                **({"source_contract_replacement": source_contract_replacement}
+                   if source_contract_replacement is not None else {}),
                 **(
                     {"ramp_resolutions": list(ramp_resolutions)}
                     if ramp_resolutions
@@ -302,6 +313,7 @@ class RawFileImportClient:
             ),
             body=body,
             timeout_seconds=self._confirm_timeout_seconds,
+            **({"retry_limit": 0} if _native_contract_file(request) else {}),
         )
 
     def cancel(self, request: RawImportRequest, *, run_id: str) -> dict[str, Any]:
@@ -335,6 +347,7 @@ class RawFileImportClient:
         path: str,
         body: bytes,
         timeout_seconds: float | None = None,
+        retry_limit: int | None = None,
     ) -> dict[str, Any]:
         operation_id, diagnostics_id = _request_ids()
         headers = self._headers(
@@ -349,6 +362,7 @@ class RawFileImportClient:
             headers=headers,
             body_chunks=lambda: (body,),
             timeout_seconds=timeout_seconds,
+            retry_limit=retry_limit,
         )
 
     def _send(
@@ -709,6 +723,9 @@ class RawFileImportWorker:
                 if budget:
                     raise _BudgetPreviewWaitCancelled(
                         "Budget preview lookup cancelled; the original request is retained") from exc
+                if _native_contract_file(self._request):
+                    raise RawImportFailed("Contract result lookup cancelled; original request retained",
+                                          code="contract_import_result_pending", retryable=True) from exc
                 try:
                     self._client.cancel_identity(self._request)
                 except RawImportFailed:
@@ -756,6 +773,11 @@ class RawFileImportWorker:
                         return dict(self._preview)
                     self._preview_outcome_unknown = exc.code not in {"preview_failed", "preview_cancelled"}
                     raise
+                if _native_contract_file(self._request):
+                    if exc.code in {"preview_failed", "preview_cancelled"}:
+                        raise
+                    raise RawImportFailed("Original contract import outcome is not verified; no new upload was sent",
+                                          code="contract_import_result_pending", retryable=True) from exc
                 if exc.status != 404 or exc.code != "import_not_found":
                     raise
                 if self._resume_only:
@@ -790,6 +812,9 @@ class RawFileImportWorker:
                     pass
                 raise
             except RawImportFailed as exc:
+                if _native_contract_file(self._request) and (exc.retryable or exc.status == 200):
+                    raise RawImportFailed("Contract preview outcome is not verified; original request retained",
+                                          code="contract_import_result_pending", retryable=True) from exc
                 if budget:
                     # Only the first upload can establish rejection of a new
                     # identity. The same error on resume proves nothing about
@@ -815,6 +840,11 @@ class RawFileImportWorker:
             raise _BudgetPreviewWaitCancelled(
                 "Budget preview wait cancelled; the original request is retained")
         self._preview_outcome_unknown = False
+        if _native_contract_file(self._request) and self._preview.get("status") != "succeeded":
+            binding = _native_contract_preview_binding(self._request, self._preview)
+            if binding is None:
+                report = {**self._preview["report"], "import_mode": "contract_capture_upsert"}
+                return {**self._preview, "report": report}
         return dict(self._preview)
 
     def _wait_budget_preview(self, last_error: RawImportFailed) -> dict[str, Any]:
@@ -863,9 +893,19 @@ class RawFileImportWorker:
             "run_id": str(preview["run_id"]),
             "preview_token": str(preview["preview_token"]),
         }
+        if _native_contract_file(self._request):
+            if ramp_resolutions:
+                raise ValueError("native contract imports do not accept Ramp resolutions")
+            binding = _native_contract_preview_binding(self._request, preview)
+            if binding is not None:
+                kwargs["source_contract_replacement"] = binding
         if ramp_resolutions:
             kwargs["ramp_resolutions"] = ramp_resolutions
         response = self._client.confirm(self._request, **kwargs)
+        if (_native_contract_file(self._request) and response.get("status") != "succeeded"
+                and not (response.get("ok") is True and response.get("preview_token") is None)):
+            raise RawImportFailed("Contract confirmation result is not verified; original request retained",
+                                  code="contract_import_result_pending", retryable=True)
         if (
             response.get("status") == "awaiting_confirmation"
             and response.get("preview_token")
@@ -875,6 +915,12 @@ class RawFileImportWorker:
 
     def cancel_preview(self) -> dict[str, Any]:
         preview = self._require_preview()
+        if (_native_contract_file(self._request)
+                and preview.get("status") == "recovery_confirmation_required"):
+            # Closing a recovery prompt leaves the original uncertain operation
+            # intact and its idempotency identity available for another lookup.
+            raise RawImportFailed("Interrupted contract import was not reconfirmed; original request retained",
+                                  code="contract_import_result_pending", retryable=True)
         if preview.get("status") == "recovery_confirmation_required":
             return {"run_id": preview["run_id"], "status": "recovery_deferred",
                     "persisted_status": "applying"}
@@ -887,6 +933,54 @@ class RawFileImportWorker:
                 code="preview_required",
             )
         return self._preview
+
+
+def _native_contract_file(request: RawImportRequest) -> bool:
+    return (request.import_type == "contract_ledger"
+            and os.path.splitext(request.file_path)[1].casefold() == ".json")
+
+
+def _native_contract_preview_binding(request, preview):
+    """Require authoritative mode and exact uploaded bytes before showing Yes."""
+    def fail():
+        return RawImportFailed("Contract snapshot did not match the verified import preview; nothing confirmed",
+                               code="contract_import_preview_mismatch", retryable=True)
+
+    report = preview.get("report")
+    if not isinstance(report, dict):
+        raise fail()
+    try:
+        with open(request.file_path, "rb") as source:
+            payload = source.read(50 * 1024 * 1024 + 1)
+        if len(payload) > 50 * 1024 * 1024 or hashlib.sha256(payload).hexdigest() != report.get("sha256"):
+            raise fail()
+        manifest = json.loads(payload)
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise fail() from exc
+    if (not isinstance(manifest, dict) or manifest.get("schema") != "costflow.source-contract-import.v1"
+            or "historical_contract_reset" in manifest):
+        raise fail()
+    mode = manifest.get("mode", "upsert")
+    ack = report.get("source_contract_replacement")
+    if mode == "upsert" and ack is None and report.get("import_mode") == "incremental":
+        return None
+    if mode != "replace_all_recoverable" or report.get("import_mode") != mode:
+        raise fail()
+    if type(ack) is not dict or type(ack.get("base_revision")) is not int:
+        raise fail()
+    expected_hash = manifest.get("expected_ledger_hash")
+    source_hash = ack.get("source_hash")
+    if (manifest.get("operation_scope") != "organization" or
+            not all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+                    for value in (source_hash, expected_hash))):
+        raise fail()
+    expected = {"mode": mode, "operation_scope": "organization",
+                "source_kind": "verified_lark_contract_capture", "source_key": "sfh_contracts",
+                "source_hash": source_hash, "expected_ledger_hash": expected_hash,
+                "base_revision": request.base_revision}
+    if ack != expected:
+        raise fail()
+    return expected
 
 
 def _decode_response(body: bytes) -> dict[str, Any]:

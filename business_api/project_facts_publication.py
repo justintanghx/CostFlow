@@ -334,7 +334,8 @@ def _refresh_contract_candidate_scopes(scope, candidates):
 
 
 async def prepare_project_facts(cur, *, org_id, project_id, financial_values, source_coverage, financial_changed=True,
-                                candidate_inputs=None, flow_identity=None, prepared_metadata=None):
+                                candidate_inputs=None, flow_identity=None, prepared_metadata=None,
+                                transaction_directory=None):
     """Read one protected scope and prepare its bytes without a global counter lock."""
     import os
 
@@ -361,7 +362,7 @@ async def prepare_project_facts(cur, *, org_id, project_id, financial_values, so
     def build(fetchall):
         metadata = (deepcopy(prepared_metadata) if prepared_metadata is not None else
                     _metadata(fetchall, org_id=org_id, view_key="cost_code", project_ids=(project_id,),
-                              prepared_project_revision=1))
+                              prepared_project_revision=1, transaction_directory=transaction_directory))
         if (not isinstance(metadata, dict) or not metadata.get("generated_at")
                 or not isinstance(metadata.get("component_revisions"), dict)
                 or metadata["component_revisions"].get("project_rollup") != 1):
@@ -389,6 +390,7 @@ async def prepare_project_facts(cur, *, org_id, project_id, financial_values, so
                                    component_revisions=metadata["component_revisions"],
                                    profile=dict(profiles[0]) if profiles else {}, supplier_masters=masters,
                                    payment_facts=payment_fact_payload(fetchall, org_id=org_id, project_ids=(project_id,),
+                                     transaction_directory=transaction_directory,
                                        prepared_financial_rows=financial_rows,
                                        flow_events_from_project_leaves=os.environ.get("BUSINESS_SCALAR_EDIT_MODE") == "atomic_v1"),
                                    contract_links=links, authority=authority,

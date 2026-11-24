@@ -995,7 +995,68 @@ async def prepare_recognition_compensation(cur, *, target, expected_revision):
             "recognition_runtime_policy": manifest["before_policy"]}
 
 
-async def _publish_resolved_leaf_difference(cur, job, guard, *, source_key, source_records, repairing):
+async def _queue_scoped_source_contract_attribution(cur, job, guard, *, source_key, source_records):
+    """One existing contract job, for exactly this ordinary import's changed records."""
+    from .dependency_scopes import validate_projection_scope
+    from .file_imports import _queue_jobs
+    from .impact import ImpactGraph
+
+    request = job.get("request_scope") or {}
+    if (request.get("scope_version") != 2 or request.get("scope_kind") != "records"
+            or request.get("financial_scope_pending") is not True
+            or request.get("source_contract_followup_v1") is not True or not job.get("source_batch_id")
+            or not source_records or not source_key or request.get("vendor_input_repair")
+            or request.get("source_contract_rebuild") or "source_schedule_import" in request):
+        return None
+    if (guard.scope.global_write or not set(source_records) <= set(guard.scope.source_records)
+            or any(pair[0] != source_key for pair in source_records)):
+        raise ValueError("ordinary contract attribution outside its source guard")
+    await validate_projection_scope(cur, guard)
+    keys, records = [x[0] for x in source_records], [x[1] for x in source_records]
+    await cur.execute("""with scoped(source_key,record_key) as (
+      select * from unnest(%s::text[],%s::text[])), affected as (
+      select baseline.project_id from business_flow_leaf_financial_fingerprints baseline
+        join scoped using(source_key,record_key) where baseline.org_id=%s and baseline.input_active
+      union
+      select baseline.published_project_id from business_flow_leaf_financial_fingerprints baseline
+        join scoped using(source_key,record_key) where baseline.org_id=%s and baseline.output_hash is not null)
+      select project_id from affected where nullif(btrim(project_id),'') is not null order by project_id""",
+      (keys, records, guard.scope.org_id, guard.scope.org_id))
+    projects = [r["project_id"] for r in await cur.fetchall()]
+    if not projects:
+        return None
+    comparison = sorted(set(guard.scope.project_ids) | set(projects))
+    attribution_request = {
+        "scope_version": 2, "scope_kind": "records", "source_records": request["source_records"],
+        "write_project_ids": projects, "comparison_project_ids": comparison,
+        "financial_scope_pending": False, "source_contract_attribution_stage": True,
+    }
+    # Vendor job replay normally exits before scheduling. Reuse only its exact
+    # prior child if an idempotent recovery nevertheless reaches this point.
+    await cur.execute("""select job_id,request_scope,project_ids
+        from business_compute_jobs where operation_id=%s and audit_id=%s
+        and job_type='recalculate_contract_rollups' order by job_id""",
+        (job["operation_id"], job["audit_id"]))
+    prior = await cur.fetchall()
+    if prior:
+        if (len(prior) != 1 or prior[0]["request_scope"] != attribution_request
+                or prior[0]["project_ids"] != projects):
+            raise ValueError("ordinary contract attribution operation has a competing job")
+        return str(prior[0]["job_id"])
+    impact = ImpactGraph().resolve("import", "source_rows").model_copy(
+        update={"compute_jobs": ["recalculate_contract_rollups"]})
+    queued = await _queue_jobs(cur, impact, audit_id=job["audit_id"], operation_id=job["operation_id"],
+        diagnostics_id=job["diagnostics_id"], source_detail=job.get("source_detail") or source_key,
+        rows_imported=int(job.get("rows_imported") or 0), rows_skipped=int(job.get("rows_skipped") or 0),
+        project_ids=projects, request_scope=attribution_request, source_key=source_key,
+        source_batch_id=job["source_batch_id"])
+    if len(queued) != 1:
+        raise RuntimeError("ordinary contract attribution requires one scoped job")
+    return queued[0].job_id
+
+
+async def _publish_resolved_leaf_difference(cur, job, guard, *, source_key, source_records, repairing,
+                                            source_contract_stage=False):
     from .dependency_scopes import ScopeGuard
     from .flow_financial_changes import (
         publish_financial_leaf_baseline,
@@ -1014,10 +1075,18 @@ async def _publish_resolved_leaf_difference(cur, job, guard, *, source_key, sour
     if baseline.missing_leaf_count:
         await publish_financial_leaf_baseline(cur, org_id=guard.scope.org_id,
             source_key=source_key, source_records=source_records, before=baseline)
+    if not repairing and not source_contract_stage:
+        attribution_job_id = await _queue_scoped_source_contract_attribution(
+            cur, job, guard, source_key=source_key, source_records=source_records)
+        if attribution_job_id:
+            # Keep the old resolved fingerprint/tombstone until attribution and
+            # leaf code are both current, then finalize the changed projects once.
+            job["_source_contract_attribution_job_id"] = attribution_job_id
+            return
     job["_resolved_financial_leaf_difference"] = await publish_resolved_financial_leaf_outputs(
         cur, org_id=guard.scope.org_id, source_key=source_key, source_records=source_records)
     request = job.get("request_scope") or {}
-    if request.get("scope_version") == 2 and request.get("financial_scope_pending"):
+    if request.get("scope_version") == 2 and (request.get("financial_scope_pending") or source_contract_stage):
         from psycopg.types.json import Jsonb
 
         difference = job["_resolved_financial_leaf_difference"]
@@ -1031,8 +1100,9 @@ async def _publish_resolved_leaf_difference(cur, job, guard, *, source_key, sour
             where operation_id=%s and job_type in ('recalculate_supplier_rollups','recalculate_project_rollups')
               and status not in ('succeeded','cancelled','dead')""",
             (Jsonb(projects), Jsonb(publication_scope), job["operation_id"]))
-        job["project_ids"] = projects
-        job["request_scope"] = {**request, **publication_scope}
+        if not source_contract_stage:
+            job["project_ids"] = projects
+            job["request_scope"] = {**request, **publication_scope}
 
 
 async def recalculate_supplier_rollups(

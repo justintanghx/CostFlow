@@ -432,6 +432,7 @@ async def supports_resolved_source_scope(cur, *, org_id, source_key, record_keys
     """Old heads/baselines must be resealed before precise source producers start."""
     from .canonical_cost_facts import canonical_flow_cost_facts_cte
     from .deferred_project_publication import deferred_publication_enabled
+    from .project_publication_inputs import _FINANCIAL_SCOPE_RULES
 
     if not deferred_publication_enabled():
         return False
@@ -441,13 +442,13 @@ async def supports_resolved_source_scope(cur, *, org_id, source_key, record_keys
       select (select revision is not null from latest)
         and not exists(select 1 from business_project_financial_snapshot_read snapshot,latest
           where snapshot.org_id=%s and snapshot.output_revision=latest.revision
-            and snapshot.input_proof#>>'{{inputs,rules}}' is distinct from 'costflow.project-financial-inputs.v3')
+            and snapshot.input_proof#>>'{{inputs,rules}}' is distinct from %s)
         and not exists(select 1 from canonical_flow_cost_facts fact
           left join business_flow_leaf_financial_fingerprints baseline
             on baseline.org_id=fact.org_id and baseline.row_id=fact.row_id
           where fact.source_key=%s and fact.record_key=any(%s::text[])
             and fact.include_in_dynamic='yes' and baseline.output_hash is null) as supported""",
-        (org_id, org_id, source_key, list(record_keys)))
+        (org_id, org_id, _FINANCIAL_SCOPE_RULES, source_key, list(record_keys)))
     return bool((await cur.fetchone())["supported"])
 
 

@@ -18,6 +18,7 @@ from costflow.integrations.lark_api_registry import _identifier, registered_sour
 
 from .api_nightly_schedule import LEASE_SECONDS, _authorize, _claim_overlap_mutex
 from .api_source_staging import digest, require_enabled
+from .auth import ScheduledSfhActorRevoked
 from .impact import ImpactGraph
 from .permissions import (
     ACTION_IMPORT_PROJECT_MASTER,
@@ -177,20 +178,26 @@ def _source(source_id: str) -> str:
 
 
 class ApiSourceNightlySchedule:
-    def __init__(self, pool, *, authorization_deadline=None, impact_graph=None, repository=None, registered_master_resolver=None, current_actor_resolver=None):
+    def __init__(self, pool, *, authorization_deadline=None, impact_graph=None, repository=None, registered_master_resolver=None, current_actor_resolver=None, sfh_actor_resolver=None):
         self.pool = pool
         self.repository = repository
         self.registered_master_resolver = registered_master_resolver
         self.current_actor_resolver = current_actor_resolver
+        self.sfh_actor_resolver = sfh_actor_resolver
         self.authorization_deadline = authorization_deadline
         self.impact_graph = impact_graph or ImpactGraph()
+
+    def _actor_reader(self, source_id):
+        if source_id == "sfh_contracts":
+            return self.sfh_actor_resolver
+        return self.current_actor_resolver
 
     async def configure_from_server_operator(self, source_id, *, configured_user_id, operator,
                                              enabled, time_zone, local_time,
                                              expected_config_revision):
         """Delegate a source using a real root-only maintenance operation, not a session."""
         from .models import UserContext
-        if (not hasattr(os, "geteuid") or os.geteuid() != 0
+        if (source_id == "sfh_contracts" or not hasattr(os, "geteuid") or os.geteuid() != 0
                 or not callable(self.current_actor_resolver)
                 or str(uuid.UUID(configured_user_id)) != configured_user_id):
             raise ValueError("api_source_server_operator_invalid")
@@ -236,7 +243,7 @@ class ApiSourceNightlySchedule:
             from .source_contract_authorization import RUNTIME_FEATURE
             if (not bind_import_actor or original_import_authorization is not None
                     or expected_config_revision is None
-                    or operator is None and (not isinstance(actor_session_id, str) or not actor_session_id.strip())
+                    or operator is not None or not isinstance(actor_session_id, str) or not actor_session_id.strip()
                     or enabled and os.environ.get(RUNTIME_FEATURE, "0") != "1"):
                 raise ValueError(ORIGINAL_IMPORT_DENIED)
         if bind_import_actor:
@@ -244,9 +251,9 @@ class ApiSourceNightlySchedule:
                 raise ValueError(ORIGINAL_IMPORT_DENIED)
             if source_id == "sfh_contracts":
                 from .models import UserContext
-                if not callable(self.current_actor_resolver):
+                if not callable(self._actor_reader(source_id)):
                     raise ValueError(ORIGINAL_IMPORT_DENIED)
-                current = await self.current_actor_resolver(user.user_id)
+                current = await self._actor_reader(source_id)(user.user_id)
                 if (type(user) is not UserContext or type(current) is not UserContext
                         or current.force_password_change or user.user_id == "local"
                         or _actor_snapshot(current) != _actor_snapshot(user)):
@@ -309,7 +316,7 @@ class ApiSourceNightlySchedule:
                 bind_changed = False
                 if bind_import_actor:
                     if operator is not None:
-                        current = await self.current_actor_resolver(user.user_id)
+                        current = await self._actor_reader(source_id)(user.user_id)
                         if (current is None or current.force_password_change
                                 or _actor_snapshot(current) != _actor_snapshot(user)):
                             raise ValueError(ORIGINAL_IMPORT_DENIED)
@@ -401,6 +408,9 @@ class ApiSourceNightlySchedule:
         payload=rows[0]["payload"]
         snapshot=payload.get("configured_actor")
         operator = payload.get("configuration_operator")
+        if source_id == "sfh_contracts" and (operator is not None
+                or not str(rows[0].get("actor_session_id") or "").strip()):
+            raise ValueError(ORIGINAL_IMPORT_DENIED)
         if operator is not None:
             operator = _server_configuration_operator(operator)
             if rows[0].get("actor_session_id") != "":
@@ -419,17 +429,26 @@ class ApiSourceNightlySchedule:
         # The audit proves who configured this source, never their current role.
         # Only the app-owned identity backend may resolve that principal again;
         # no bearer/session or old role snapshot is used as a substitute.
-        if not callable(self.current_actor_resolver):
+        if not callable(self._actor_reader(source_id)):
             raise ValueError("api_source_backend_identity_unwired")
-        user=await self.current_actor_resolver(snapshot["user_id"])
+        user=await self._actor_reader(source_id)(snapshot["user_id"])
         if (not isinstance(user,UserContext) or user.user_id!=snapshot["user_id"]
-                or user.org_id!=snapshot["org_id"] or user.force_password_change):
+                or user.org_id!=snapshot["org_id"]):
+            raise ValueError(ORIGINAL_IMPORT_DENIED)
+        if source_id == "sfh_contracts":
+            if type(user) is not UserContext or user.user_id == "local":
+                raise ValueError(ORIGINAL_IMPORT_DENIED)
+            if user.force_password_change or user.role not in {"admin", "super_admin"}:
+                raise ScheduledSfhActorRevoked(user.user_id)
+        if user.force_password_change:
             raise ValueError(ORIGINAL_IMPORT_DENIED)
         _actor_snapshot(user)
         if source_id == "sfh_contracts" and (type(user) is not UserContext or user.user_id == "local"):
             raise ValueError(ORIGINAL_IMPORT_DENIED)
         decision=await check_business_permission(self.repository,user,action=_IMPORT_ACTIONS[source_id])
         if not decision.allowed:
+            if source_id == "sfh_contracts" and decision.allowed is False:
+                raise ScheduledSfhActorRevoked(user.user_id, ORIGINAL_IMPORT_DENIED)
             raise ValueError(ORIGINAL_IMPORT_DENIED)
         return user
 
