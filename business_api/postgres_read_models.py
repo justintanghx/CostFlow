@@ -5981,6 +5981,10 @@ def _decode_a8_cursor(
 
 
 def _a8_canonical_hash(payload: Mapping[str, Any]) -> str:
+    if isinstance(payload.get("rows"), list) and len(payload["rows"]) > 1000:
+        from .analysis_projections import _large_projection_hash
+
+        return _large_projection_hash(payload)
     canonical = json.dumps(
         dict(payload),
         ensure_ascii=False,

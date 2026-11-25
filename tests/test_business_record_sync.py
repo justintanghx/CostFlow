@@ -26,7 +26,7 @@ def test_changed_record_requires_verified_commit_and_survives_restart(tmp_path):
     table = "cloud_project_profile"
     scope = CloudScope("reader", "local", "P", "project_info")
     identity = '["local", "P"]'
-    old, new = '{"title":"old"}', '{"title":"new"}'
+    old, new = '{"project_id":"P","title":"old"}', '{"project_id":"P","title":"new"}'
     number = bucket_for(identity)
     empty = directory_hash({})
     roots = [empty] * 256
@@ -99,6 +99,7 @@ def test_changed_record_requires_verified_commit_and_survives_restart(tmp_path):
             )
 
     sync = BusinessRecordSync(fetch, Keys(), tmp_path)
+    sync.refresh_view = lambda target: pytest.fail('display read before atomic commit')
     with pytest.raises(ConnectionError):
         sync.sync(path, scope)
     assert sync.read_row(path, scope, table, identity) == old.encode()
@@ -109,9 +110,29 @@ def test_changed_record_requires_verified_commit_and_survives_restart(tmp_path):
     assert requests == ["state"]
     sync.close()
     offline = BusinessRecordSync(None, Keys(), tmp_path)
-    assert json.loads(offline.read_row(path, scope, table, identity)) == {"title": "new"}
+    assert json.loads(offline.read_row(path, scope, table, identity)) == {"project_id": "P", "title": "new"}
     assert offline.read_row(path, replace(scope, account_id="different"), table, identity) is None
     assert offline.read_row(path, replace(scope, org_id="other"), table, identity) is None
+
+    checked = []
+    def refresh(target):
+        assert target.account_id == scope.account_id and target.org_id == scope.org_id
+        if target.view_key == "metrics":
+            raise ConnectionError("offline before the metrics publication")
+        checked.append((target.project_id, target.view_key))
+
+    offline.refresh_view = refresh
+    with pytest.raises(ConnectionError):
+        offline._refresh_pending_views(path, scope)
+    assert set(checked) == {(project, view) for project in ("P", "__org__") for view in ("project_info", "cost_summary")}
+    resumed = BusinessRecordSync(fetch, Keys(), tmp_path)
+    remaining = []
+    resumed.refresh_view = lambda target: remaining.append((target.project_id, target.view_key))
+    resumed._refresh_pending_views(path, scope)
+    assert set(remaining) == {("P", "metrics"), ("__org__", "metrics")}
+    remaining.clear()
+    resumed._refresh_pending_views(path, scope)
+    assert remaining == []
 
     from costflow.services.packaged_business_database import read_packaged_report
 

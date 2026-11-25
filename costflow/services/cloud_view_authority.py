@@ -643,23 +643,6 @@ def _validate_view_snapshot_structure(
     }.get(expected_view_key, "")
     if wire_shape and wire_shape != expected_wire_shape:
         raise SnapshotValidationError("cloud snapshot wire shape is unsupported for this view")
-    if wire_shape == "cost_code_sparse_display.v1":
-        expanded_rows = []
-        for raw_row in rows:
-            row = dict(raw_row)
-            values = dict(row.get("values") or {})
-            for field in PRESENTATION_STRUCTURE_FIELDS:
-                if field not in row:
-                    raise SnapshotValidationError(
-                        "cloud snapshot sparse presentation is incomplete"
-                    )
-                values[field] = row[field]
-            if expected_view_key == "cost_code":
-                for field in COST_CODE_DISPLAY_FIELDS:
-                    values.setdefault(field, "")
-            row["values"] = values
-            expanded_rows.append(row)
-        rows = expanded_rows
     # Storage representation is independent of the wire hash schema. Keep
     # legacy canonical snapshots compact too, after the same hash verification.
     retain_flow = expected_view_key == "flow" and isinstance(rows, FlowRowStore)
@@ -667,6 +650,8 @@ def _validate_view_snapshot_structure(
         for row in rows:
             _validate_row(row, preserve_verified=True)
         validated_rows = rows
+    elif wire_shape == "cost_code_sparse_display.v1":
+        validated_rows = tuple(_validate_sparse_cost_code_row(row) for row in rows)
     else:
         validated_rows = tuple(_validate_row(row) for row in rows)
     if wire_shape == "payment_identity_widget.v1":
@@ -680,6 +665,8 @@ def _validate_view_snapshot_structure(
                 expected_view_key,
                 validated_rows,
                 preserve_verified=root_flow or retain_flow,
+                # _validate_row already returned a private copy for mutable UI rows.
+                copy_rows=False,
                 allow_external_parents=(
                     expected_view_key == ViewMode.FLOW.value
                     and bool((payload.get("paging") or {}).get("cursor"))
@@ -850,6 +837,18 @@ def _validate_view_snapshot_structure(
         result_content_hash=result_content_hash,
         source_manifest=getattr(envelope, "source_manifest", None),
     )
+
+
+def _validate_sparse_cost_code_row(raw):
+    # Expand just this row before making its validated private copy.
+    values = dict(raw.get("values") or {})
+    for field in PRESENTATION_STRUCTURE_FIELDS:
+        if field not in raw:
+            raise SnapshotValidationError("cloud snapshot sparse presentation is incomplete")
+        values[field] = raw[field]
+    for field in COST_CODE_DISPLAY_FIELDS:
+        values.setdefault(field, "")
+    return _validate_row({**raw, "values": values})
 
 
 def _validate_row(row: dict[str, Any], *, preserve_verified: bool = False) -> dict[str, Any]:

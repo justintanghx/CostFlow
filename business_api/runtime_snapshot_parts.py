@@ -1,7 +1,11 @@
 """Authenticated reads of missing bytes from the existing cloud projection."""
+import asyncio
 import base64
 import gzip
 import json
+import sqlite3
+import weakref
+import zlib
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -20,8 +24,43 @@ Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
 class PartRequest(BaseModel):
+    wait_seconds: int | None = Field(default=None, ge=1, le=20)
     root: Digest | None = None
     parts: list[Digest] = Field(default_factory=list, max_length=BATCH)
+
+
+class _DiskParts:
+    """A private temporary database whose lifetime matches the retained publication."""
+
+    def __init__(self):
+        self.db = sqlite3.connect("", check_same_thread=False)
+        self._close = weakref.finalize(self, self.db.close)
+        self.db.execute("PRAGMA journal_mode=OFF")
+        self.db.execute("PRAGMA cache_size=-2048")
+        self.db.execute("CREATE TABLE parts(digest BLOB PRIMARY KEY, content BLOB NOT NULL) WITHOUT ROWID")
+        self.size = 0
+
+    def setdefault(self, digest, content):
+        self.db.execute("INSERT OR IGNORE INTO parts VALUES (?,?)", (digest, zlib.compress(content, 1)))
+
+    def finish(self):
+        self.db.commit()
+        self.size = self.db.execute("PRAGMA page_size").fetchone()[0] * self.db.execute("PRAGMA page_count").fetchone()[0]
+
+    def __sizeof__(self):
+        # Charge the actual temporary disk allocation to the existing bounded
+        # cache so large transfers cannot accumulate unlimited temporary files.
+        return object.__sizeof__(self) + self.size
+
+    def __getitem__(self, digest):
+        row = self.db.execute("SELECT content FROM parts WHERE digest=?", (digest,)).fetchone()
+        if row is None:
+            raise KeyError(digest)
+        return zlib.decompress(row[0])
+
+
+def _encoded_parts(nodes, keys):
+    return {key: base64.b64encode(nodes[bytes.fromhex(key)]).decode("ascii") for key in keys}
 
 
 def _index(snapshot, view, scope, sequence):
@@ -42,7 +81,10 @@ def _index(snapshot, view, scope, sequence):
                     full_content_hash=paging.get("full_content_hash", ""), logical_hash=paging.get("logical_hash", ""),
                     next_cursor=paging.get("next_cursor", ""), preferences=payload.get("preferences", {}),
                     authoritative_footer=((payload.get("presentation") or {}).get("metadata") or {}).get("authoritative_footer", {}))
-    root, nodes = index_payload(payload)
+    storage = _DiskParts() if len(payload.get("rows") or ()) > 1000 else None
+    root, nodes = index_payload(payload, nodes=storage)
+    if storage is not None:
+        storage.finish()
     return dict(root=root, nodes=nodes, manifest=manifest), content_hash, revision, ""
 
 
@@ -93,11 +135,18 @@ def create_snapshot_parts_router(require_user):
                         desktop_group_snapshot, provider, user, view=view_key, scope=scope,
                         sequence=sequence, event_scopes=keys, projects=tuple(project_ids),
                         source_keys=tuple(source_keys), limit=limit, contract=contract,
-                        expected_revision=source_revision,
+                        expected_revision=source_revision, row_schema=row_schema,
                     )
                     return await run_in_threadpool(_index, snapshot, view_key, scope, sequence)
 
-                cached = await cache.get_or_load((*identity, "group", source_revision), load_group)
+                requested = cache.get_or_load((*identity, "group", source_revision), load_group)
+                try:
+                    # The cache shields its shared build if this particular reader
+                    # needs to return to a locally available view.
+                    cached = await asyncio.wait_for(requested, body.wait_seconds)
+                except TimeoutError as exc:
+                    raise HTTPException(503, detail={"code": "runtime_transfer_pending"},
+                                        headers={"Retry-After": "3"}) from exc
             else:
                 cached = cache.peek((*identity, body.root)) if body.root else None
                 if cached is None:
@@ -120,7 +169,11 @@ def create_snapshot_parts_router(require_user):
             raise HTTPException(400, detail={"code": "invalid_runtime_parts_request"}) from exc
         index = cached[0]
         try:
-            parts = {key: base64.b64encode(index["nodes"][bytes.fromhex(key)]).decode("ascii") for key in body.parts}
+            nodes = index["nodes"]
+            if body.parts and isinstance(nodes, _DiskParts):
+                parts = await run_in_threadpool(_encoded_parts, nodes, body.parts)
+            else:
+                parts = _encoded_parts(nodes, body.parts)
         except KeyError as exc:
             raise HTTPException(404, detail={"code": "runtime_part_missing"}) from exc
         response = {"root": index["root"], "parts": parts} if body.root else {"root": index["root"], "manifest": index["manifest"]}

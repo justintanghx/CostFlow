@@ -186,15 +186,9 @@ def catalog_selections(db):
                      "AND view_key='project_info' AND project_ids='[]'").fetchone()
     if row is None:
         raise ValueError("business edition has no organization project directory")
-    groups = {}
-    for item in json.loads(gzip.decompress(row[0]))["rows"]:
-        values = item["values"]
-        project = str(values.get("project_uid") or values.get("project_id") or values.get("entity_id") or "").strip()
-        for dimension in ("project_info_project_type", "project_info_cost_owner"):
-            member = str(values.get(dimension) or "").strip()
-            if project and member:
-                groups.setdefault((dimension, member), set()).add(project)
-    return sorted({tuple(sorted(projects)) for projects in groups.values() if len(projects) > 1})
+    from costflow.services.business_collections import catalog_membership
+
+    return catalog_membership(json.loads(gzip.decompress(row[0]))["rows"])[1]
 
 
 async def write_scope_views(source, db, org, provider, projects, native_projects, *, completed=(),

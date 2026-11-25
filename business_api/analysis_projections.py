@@ -2258,7 +2258,35 @@ def _decode_cursor(
     return _text(value[4])
 
 
+def _large_projection_hash(payload: Mapping[str, Any]) -> str:
+    encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256()
+    digest.update(b"{")
+    for position, (name, value) in enumerate(sorted(payload.items())):
+        if position:
+            digest.update(b",")
+        digest.update(encoder.encode(name).encode("utf-8"))
+        digest.update(b":")
+        if isinstance(value, list):
+            digest.update(b"[")
+            for index, item in enumerate(value):
+                if index:
+                    digest.update(b",")
+                digest.update(encoder.encode(item).encode("utf-8"))
+            digest.update(b"]")
+        else:
+            for chunk in encoder.iterencode(value):
+                digest.update(chunk.encode("utf-8"))
+    digest.update(b"}")
+    return digest.hexdigest()
+
+
 def _canonical_hash(payload: Mapping[str, Any]) -> str:
+    if isinstance(payload.get("rows"), list) and len(payload["rows"]) > 1000:
+        # Full multi-project reads can cover tens of thousands of detailed rows.
+        # Hash the identical sorted UTF-8 JSON a row at a time, without retaining
+        # both a database-sized Unicode string and its UTF-8 encoding.
+        return _large_projection_hash(payload)
     canonical = json.dumps(
         dict(payload),
         ensure_ascii=False,

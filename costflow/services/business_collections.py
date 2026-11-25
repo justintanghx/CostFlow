@@ -54,3 +54,23 @@ def directory_hash(entries):
 
 def directory_bytes(entries):
     return json.dumps(entries, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def catalog_membership(rows):
+    """Project identities and exact selections available in the project picker."""
+    directory = set()
+    groups = {}
+    for item in rows:
+        values = item["values"]
+        project = str(
+            values.get("project_uid") or values.get("project_id") or values.get("entity_id") or ""
+        ).strip()
+        if project:
+            directory.add(project)
+        for dimension in ("project_info_project_type", "project_info_cost_owner"):
+            member = str(values.get(dimension) or "").strip()
+            if project and member:
+                groups.setdefault((dimension, member), set()).add(project)
+    return sorted(directory), sorted(
+        {tuple(sorted(projects)) for projects in groups.values() if len(projects) > 1}
+    )

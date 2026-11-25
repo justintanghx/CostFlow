@@ -106,9 +106,10 @@ def _decode_wire(raw):
     return payload
 
 
-def index_payload(payload):
+def index_payload(payload, *, nodes=None):
     """Index canonical bytes. Local and cloud storage formats can differ."""
-    nodes = {}
+    if nodes is None:
+        nodes = {}
     level = [_node(nodes, b"L" + leaf) for leaf in _leaves(_wire_parts(payload))]
     while len(level) > 1:
         parents = []

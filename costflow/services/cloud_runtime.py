@@ -2042,6 +2042,8 @@ class HttpCloudRuntime:
         self._packaged_org_provider = packaged_org_provider
         self._edition_keys = edition_keys
         self._record_sync = record_sync
+        if record_sync is not None and offline_read_identity is None:
+            record_sync.refresh_view = self._refresh_local_business_view
         self.offline_read_identity = offline_read_identity
         self._cache = cache or VerifiedSnapshotStore()
         self._authorized_project_ids = (
@@ -2291,6 +2293,15 @@ class HttpCloudRuntime:
             from .packaged_business_database import activated_database_path
 
             self._record_sync.schedule(activated_database_path(), scope, changed=changed)
+
+    def _refresh_local_business_view(self, scope):
+        """Persist a changed scope even if the user never opened its tab."""
+        ready = self.ensure_session_ready()
+        _validate_requested_scope(scope, ready_user_id=ready.user_id,
+                                  authorized_project_ids=self._authorized_project_ids)
+        if self._closed or not self._packaged_org_provider or self._packaged_org_provider() != scope.org_id:
+            raise CloudRuntimeAuthError("local display session changed", code="session_not_active")
+        return self._read_cloud_changes(scope, None, self._scope_epoch(scope), background=True)
 
     def read_business_record(self, scope, table, identity):
         """Read the most recently committed row under this window's identity."""
@@ -2629,7 +2640,7 @@ class HttpCloudRuntime:
         self._mark_scope_validated(scope, invalidation_version)
         return activated
 
-    def _read_cloud_changes(self, scope, base, epoch):
+    def _read_cloud_changes(self, scope, base, epoch, *, background=False):
         read = getattr(self._adapter, "fetch_changed_snapshot", None)
         if not callable(read):
             pending = CloudRuntimeError("verified cloud changes are unavailable")
@@ -2640,7 +2651,7 @@ class HttpCloudRuntime:
         if current is not None and current.manifest.state in {"ready", "verified_empty"} and (
                 base is None or current.manifest.event_sequence >= base.manifest.event_sequence):
             base = current
-        elif base is None and uses_original_group_rows(scope.project_id, scope.view_key):
+        elif base is None and (background or uses_original_group_rows(scope.project_id, scope.view_key)):
             base = self._read_packaged_edition(scope)
         try:
             downloaded = read(scope, base)
@@ -2659,13 +2670,32 @@ class HttpCloudRuntime:
             raise failure from exc
         if disk_before is not None and downloaded.manifest.event_sequence < disk_before.event_sequence:
             raise SnapshotVerificationError("incremental cloud read predates the current local publication")
+        verified_base = base is not None and downloaded.payload is base.payload
         downloaded = _bind_authoritative_footer(downloaded, downloaded.manifest)
         _validate_authoritative_snapshot_payload(downloaded, expected_scope=scope,
                                                 authorized_project_ids=self._authorized_project_ids)
         self._require_authority_epoch(epoch, scope)
+        if (verified_base and base.manifest == downloaded.manifest
+                and base.payload.get("preferences") == downloaded.payload.get("preferences")
+                and self._cache.current_manifest(scope) == disk_before):
+            # The actual local content and the online binding were both verified.
+            # A successful revisit can authorize the in-memory view without a
+            # second write of the installed or already-current table.
+            with self._authority_lock:
+                self._require_authority_epoch(epoch, scope)
+                if not background:
+                    self._memory_snapshots[_scope_key(scope)] = base
+                    self._known_hashes[_scope_key(scope)] = base.manifest.content_hash
+                    self._mark_scope_validated(scope, epoch)
+            return base
         activated = self._cache._activate_verified_envelope(downloaded, if_current=disk_before)
         with self._authority_lock:
             self._require_authority_epoch(epoch, scope)
+            if background:
+                # An unopened view stays on disk without granting edit freshness.
+                self._memory_snapshots.pop(_scope_key(scope), None)
+                self._scope_validation_versions.pop(_scope_key(scope), None)
+                return activated
             self._memory_snapshots[_scope_key(scope)] = activated
             self._known_hashes[_scope_key(scope)] = activated.manifest.content_hash
             self._mark_scope_validated(scope, epoch)
@@ -4539,7 +4569,8 @@ class HttpxCloudRuntimeAdapter:
             return self._request("POST", "/runtime/snapshots/parts", params=params, json_body=body,
                 expected_user_id=scope.account_id)
 
-        first = request({})
+        first = request({"wait_seconds": 5} if base is not None
+                        and uses_original_group_rows(scope.project_id, scope.view_key) else {})
         _validate_snapshot_response_scope(first.get("manifest") or {}, scope)
         manifest = _manifest_from_payload(scope, first["manifest"])
         _validate_manifest(manifest)
@@ -4548,6 +4579,12 @@ class HttpxCloudRuntimeAdapter:
                 or manifest.authoritative_footer.get("schema_version") != "flow_footer.bucket.v1"
                 or manifest.authoritative_footer.get("row_content_hash_schema") != self._flow_row_hash_schema):
             raise SnapshotVerificationError("incremental FLOW response lacks the negotiated row checksum")
+        if (base is not None and base.manifest == manifest
+                and manifest.preferences == base.payload.get("preferences", {})):
+            # This base was just read from the protected local store or the
+            # installed edition. Verify its actual content against the cloud hash.
+            _verify_snapshot(base, expected=manifest)
+            return SnapshotEnvelope(manifest, base.payload)
         root = first.get("root")
 
         def fetch(keys):

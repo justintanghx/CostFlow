@@ -90,3 +90,34 @@ def test_flow_revision_column_preserves_absence_null_and_types():
         return response
     assert read_changed_payload(before, root, fetch) == after
     assert sum(traffic) < len(json.dumps(after)) // 5
+
+
+def test_complete_analysis_hash_matches_standard_json_for_large_scopes():
+    import hashlib
+
+    from business_api.analysis_projections import _canonical_hash
+    from business_api.postgres_read_models import _a8_canonical_hash
+
+    payload = {
+        "rows": [{"name": "项目", "value": 1.3e-7, "sequence": i} for i in range(1001)],
+        "data": {"language": "中文", "optional": None, "flags": [True, False]},
+    }
+    expected = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                                         separators=(",", ":")).encode()).hexdigest()
+    assert _canonical_hash(payload) == _a8_canonical_hash(payload) == expected
+
+
+def test_large_scoped_index_uses_bounded_storage_and_keeps_identical_wire_bytes():
+    from business_api.runtime_snapshot_parts import _DiskParts, _encoded_parts, _index
+
+    payload = {"rows": [{"values": {"sequence": i, "name": "明细"}} for i in range(1201)],
+               "state": "ready", "total_count": 1201, "presentation_contract_version": "v4"}
+    expected_root, expected = index_payload(payload)
+    indexed = _index((payload, "hash", "revision", ""), "cost_code", "__org__", 1)[0]
+    assert indexed["root"] == expected_root
+    stored = indexed["nodes"]
+    assert isinstance(stored, _DiskParts) and stored.size > 0
+    assert _encoded_parts(stored, [expected_root]) == _encoded_parts(expected, [expected_root])
+    assert read_changed_payload(None, expected_root, lambda keys: _encoded_parts(stored, keys)) == payload
+    with pytest.raises(KeyError):
+        stored[bytes(32)]

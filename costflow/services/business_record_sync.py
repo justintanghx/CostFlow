@@ -12,7 +12,13 @@ from cryptography.hazmat.primitives.ciphers.aead import AESSIV
 
 from costflow.paths import state_dir
 
-from .business_collections import BUSINESS_TABLES, bucket_for, directory_bytes, directory_hash
+from .business_collections import (
+    BUSINESS_TABLES,
+    bucket_for,
+    catalog_membership,
+    directory_bytes,
+    directory_hash,
+)
 from .business_edition_crypto import frame, read_entry, unframe, write_entry
 from .snapshot_parts import read_changed_payload
 
@@ -22,6 +28,105 @@ _SCHEMA = "CREATE TABLE IF NOT EXISTS entries(name BLOB PRIMARY KEY, body BLOB N
 def _data(db, seed, key, *parts):
     raw = read_entry(db, key, *parts)
     return read_entry(seed, key, *parts) if raw is None else raw
+
+
+# Inputs whose presentations are not already delivered as native facts or reports.
+_VIEW_INPUTS = {
+    "cloud_project_master": ("project_info", "cost_summary"),
+    "cloud_project_profile": ("project_info", "cost_summary", "metrics"),
+    "cloud_project_budget_tabs": ("project_budget",),
+    "cloud_project_budget_versions": ("project_budget", "cost_summary", "cost_code"),
+    "cloud_budget_rows": ("project_budget", "cost_summary", "cost_code"),
+    "cloud_contract_ledger": ("contract_ledger", "cost_code", "supplier", "payment", "flow"),
+    "cloud_contract_ledger_lines": ("contract_ledger", "cost_code", "supplier", "payment", "flow"),
+    "business_flow_projection_leaf_rows": (
+        "flow",
+        "cost_code",
+        "supplier",
+        "payment",
+        "fee_category",
+        "cost_summary",
+        "cost_summary_detail",
+        "metrics",
+    ),
+    "cloud_off_process_cost": ("off_process_cost", "cost_code", "cost_summary", "payment"),
+    "cloud_off_process_payments": ("off_process_cost", "payment", "cost_summary"),
+    "cloud_cost_code_dict": ("cost_code_dict",),
+    "cloud_vendor_master": ("supplier", "flow"),
+    "business_event_scope_heads": (),
+    "cloud_labor_entries": ("off_process_cost", "cost_summary", "payment"),
+    "source_transactions": ("flow", "source_metadata"),
+    "split_rows": (
+        "flow",
+        "cost_summary",
+        "cost_code",
+        "supplier",
+        "payment",
+        "fee_category",
+        "metrics",
+    ),
+    "cloud_contract_row_overrides": ("contract_ledger", "flow"),
+    "business_contract_attribution_rows": ("contract_ledger", "flow"),
+    "cloud_cost_code_overrides": ("cost_code", "cost_summary", "fee_category"),
+    "cloud_project_cost_overrides": ("cost_code", "cost_summary"),
+    "ai_cost_analysis": ("ai_cost_analysis",),
+}
+
+
+def _record_display_changes(targets, table, old, new):
+    """Track both sides of a move, using the same original-name identity as PostgreSQL."""
+    from .cloud_runtime import CLOUD_UI_VIEW_KEYS, PROJECT_FACT_VIEW_KEYS
+
+    rows = [json.loads(value) for value in (old, new) if value]
+    projects = set()
+    for row in rows:
+        if table in {"business_flow_projection_leaf_rows", "split_rows"}:
+            row.pop("output_revision", None)
+            project = str(row.get("recognized_project_id") or "").strip()
+            if (
+                not project
+                and row.get("is_leaf", table == "split_rows")
+                and row.get("recognized_project_state") != "ignored"
+            ):
+                original = str(row.get("project_name") or "").strip()
+                project = "raw:" + original if original else ""
+        else:
+            project = (
+                row.get("scope_key")
+                if table == "business_event_scope_heads"
+                else row.get("project_id")
+            )
+        if project:
+            projects.add(project)
+    if len(rows) == 2 and rows[0] == rows[1]:
+        return
+    if table == "business_event_scope_heads":
+        # The financial publisher also advances an organization cursor. Concrete
+        # project heads cover their own dependencies; the input rows cover global edits.
+        projects.discard("__org__")
+        if not projects:
+            return
+        views = CLOUD_UI_VIEW_KEYS
+    else:
+        views = _VIEW_INPUTS[table]
+    if table in {"cloud_cost_code_dict", "cloud_vendor_master"}:
+        for view in views:
+            targets.add(("*", view))
+    targets.update(("__org__", view) for view in views if view != "cost_summary_detail")
+    for project in projects:
+        modes = views
+        if (
+            table == "cloud_project_master"
+            and new
+            and not rows[-1].get("is_deleted")
+            and (not old or rows[0].get("is_deleted"))
+        ):
+            modes = CLOUD_UI_VIEW_KEYS
+        for view in modes:
+            if project.startswith("raw:") or view not in PROJECT_FACT_VIEW_KEYS:
+                targets.add((project, view))
+    if any(project.startswith("raw:") for project in projects):
+        targets.add(("__org__", "project_info"))
 
 
 class BusinessRecordSync:
@@ -34,6 +139,7 @@ class BusinessRecordSync:
         self.wakeup = threading.Event()
         self.status = "pending"
         self.closed = threading.Event()
+        self.refresh_view = None
 
     def close(self):
         self.closed.set()
@@ -62,7 +168,9 @@ class BusinessRecordSync:
             self.wakeup.clear()
             try:
                 result = self.sync(seed, scope)
-                self.status = "idle"
+                if self.refresh_view is not None:
+                    self._refresh_pending_views(seed, scope)
+                self.status = "pending" if self.wakeup.is_set() else "idle"
                 if result:
                     perf_log.mark("BUSINESS-RECORDS-VERIFIED", **result)
             except Exception as exc:
@@ -87,6 +195,151 @@ class BusinessRecordSync:
             directory_bytes([scope.org_id, scope.account_id, root])
         ).hexdigest()
         return key, self.directory / (identity + ".sqlite")
+
+    def _refresh_pending_views(self, seed_path, scope):
+        """Resume committed display work after a no-change poll or restart."""
+        from dataclasses import replace
+
+        with closing(sqlite3.connect(seed_path.resolve().as_uri() + "?mode=ro", uri=True)) as seed:
+            binding = self._identity(seed, scope)
+        if binding is None:
+            return
+        key, path = binding
+        cipher = AESSIV(key)
+        name = ("pending_views", scope.org_id)
+
+        def load_catalog(db):
+            data = read_entry(db, key, "view_catalog", scope.org_id)
+            if data:
+                projects, groups = json.loads(data)
+                return set(projects), {tuple(group) for group in groups}
+            from .packaged_business_database import read_packaged_snapshot
+
+            catalog_scope = replace(
+                scope, project_id="__org__", view_key="project_info", project_ids=()
+            )
+            catalog = read_packaged_snapshot(seed_path, catalog_scope, keys=self.keys)
+            if catalog is None:
+                raise ValueError("installed project directory unavailable")
+            projects, groups = catalog_membership(catalog.payload["rows"])
+            return set(projects), set(groups)
+
+        from .cloud_runtime import CLOUD_UI_VIEW_KEYS, PROJECT_FACT_VIEW_KEYS
+
+        with closing(sqlite3.connect(path, timeout=10)) as db:
+            failure = None
+            attempted = set()
+            catalog = None
+            while not self.closed.is_set() and not self.wakeup.is_set():
+                current = json.loads(read_entry(db, key, *name) or b"{}")
+                fresh = [
+                    (json.loads(target), target, version)
+                    for target, version in current.items()
+                    if (target, version) not in attempted
+                ]
+                if not fresh:
+                    break
+
+                def priority(item):
+                    project, view = item[0][:2]
+                    return (
+                        view != "project_info",
+                        project != "__org__" if view == "project_info" else project == "__org__",
+                        item[0],
+                    )
+
+                for (project, view, *selection), target, version in sorted(fresh, key=priority):
+                    if self.closed.is_set() or self.wakeup.is_set():
+                        return
+                    attempted.add((target, version))
+                    members = tuple(selection[0]) if selection else ()
+                    additions = set()
+                    next_catalog = None
+                    try:
+                        if project == "*":
+                            if catalog is None:
+                                catalog = load_catalog(db)
+                            projects, groups = catalog
+                            additions.update(
+                                (p, view, ())
+                                for p in projects
+                                if p.startswith("raw:") or view not in PROJECT_FACT_VIEW_KEYS
+                            )
+                            additions.update(("__org__", view, g) for g in groups)
+                        else:
+                            result = self.refresh_view(
+                                replace(
+                                    scope, project_id=project, project_ids=members, view_key=view
+                                )
+                            )
+                            if (
+                                result is not None
+                                and project == "__org__"
+                                and view == "project_info"
+                                and not members
+                            ):
+                                if catalog is None:
+                                    catalog = load_catalog(db)
+                                projects, groups = catalog_membership(result.payload["rows"])
+                                next_catalog = set(projects), set(groups)
+                                additions.update(
+                                    (p, v, ())
+                                    for p in next_catalog[0] - catalog[0]
+                                    for v in CLOUD_UI_VIEW_KEYS
+                                    if p.startswith("raw:") or v not in PROJECT_FACT_VIEW_KEYS
+                                )
+                                additions.update(
+                                    ("__org__", v, g)
+                                    for g in next_catalog[1] - catalog[1]
+                                    for v in CLOUD_UI_VIEW_KEYS
+                                    if v != "cost_summary_detail"
+                                )
+                            elif result is not None and project != "__org__":
+                                if catalog is None:
+                                    catalog = load_catalog(db)
+                                additions.update(
+                                    ("__org__", view, g)
+                                    for g in catalog[1]
+                                    if project in g and view != "cost_summary_detail"
+                                )
+                    except Exception as exc:
+                        # Another scope may already have a complete new publication.
+                        failure = exc
+                        continue
+                    with db:
+                        db.execute("BEGIN IMMEDIATE")
+                        pending = json.loads(read_entry(db, key, *name) or b"{}")
+                        if pending.get(target) != version:
+                            continue
+                        del pending[target]
+                        if next_catalog is not None:
+                            # The committed directory is authoritative for removed
+                            # projects and for owner/type selections that disappeared.
+                            for queued, queued_version in list(pending.items()):
+                                if queued_version != version:
+                                    continue
+                                location, _, *group = json.loads(queued)
+                                if (
+                                    location not in {"*", "__org__"}
+                                    and location not in next_catalog[0]
+                                ) or (group and tuple(group[0]) not in next_catalog[1]):
+                                    del pending[queued]
+                            catalog = next_catalog
+                            write_entry(
+                                db,
+                                cipher,
+                                key,
+                                directory_bytes([sorted(catalog[0]), sorted(catalog[1])]),
+                                "view_catalog",
+                                scope.org_id,
+                            )
+                        for p, v, g in additions:
+                            entry = json.dumps((p, v, g) if g else (p, v), ensure_ascii=False)
+                            if (entry, version) not in attempted:
+                                pending.setdefault(entry, version)
+                        write_entry(db, cipher, key, directory_bytes(pending), *name)
+            if failure is not None:
+                raise failure
 
     def project_publication(self, seed, scope, *, cursor_only=False):
         """Resolve the current native project publication in one committed generation."""
@@ -206,6 +459,7 @@ class BusinessRecordSync:
                     return None
                 verify = {}
                 projects = set()
+                display_changes = set()
                 writes = removals = 0
                 for table in changed:
                     args = {"table": table, "state": tables[table]}
@@ -247,6 +501,13 @@ class BusinessRecordSync:
                                         raise ValueError("native publication organization changed")
                                     projects.add(primary[1])
                         for i in before.keys() - after.keys():
+                            if self.refresh_view is not None and table in _VIEW_INPUTS:
+                                _record_display_changes(
+                                    display_changes,
+                                    table,
+                                    _data(db, seed, key, "row", table, i),
+                                    None,
+                                )
                             put(b"", "row", table, i)
                             removals += 1
                         updates = [i for i, h in after.items() if before.get(i) != h]
@@ -264,6 +525,8 @@ class BusinessRecordSync:
                                 raw = value.encode()
                                 if hashlib.sha256(raw).hexdigest() != after[i]:
                                     raise ValueError("business row content mismatch")
+                                if self.refresh_view is not None and table in _VIEW_INPUTS:
+                                    _record_display_changes(display_changes, table, old.get(i), raw)
                                 put(raw, "row", table, i)
                                 writes += 1
                         put(directory_bytes(after), *parts)
@@ -357,6 +620,13 @@ class BusinessRecordSync:
                         or read_entry(db, key, "verified_state", scope.org_id) != previous
                     ):
                         raise ValueError("business data state changed before local commit")
+                    if display_changes:
+                        name = ("pending_views", scope.org_id)
+                        pending = json.loads(read_entry(db, key, *name) or b"{}")
+                        generation = hashlib.sha256(directory_bytes(tables)).hexdigest()
+                        for target in display_changes:
+                            pending[json.dumps(target, ensure_ascii=False)] = generation
+                        write_entry(db, cipher, key, directory_bytes(pending), *name)
                     db.executemany(
                         "INSERT OR REPLACE INTO entries(name,body,digest) VALUES(?,?,?)",
                         staged.execute("SELECT name,body,digest FROM entries"),

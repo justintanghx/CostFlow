@@ -1,7 +1,9 @@
 """Read complete desktop presentations from one consistent PostgreSQL snapshot."""
 
 
-def edition_read_model_provider(source, org, native_projects, *, indexed_flow=False):
+def edition_read_model_provider(
+    source, org, native_projects, *, indexed_flow=False, reuse_inputs=True
+):
     from copy import deepcopy
     from functools import lru_cache
     from threading import Lock
@@ -70,6 +72,11 @@ def edition_read_model_provider(source, org, native_projects, *, indexed_flow=Fa
 
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
+            if not reuse_inputs:
+                # One online transfer uses a single scope and view. The exporter's
+                # cross-view copies serve no later consumer in this transaction.
+                self._analysis_rows_cache = None
+                return
             # These inputs are immutable for the life of the PostgreSQL
             # repeatable-read transaction. Keep only the last project's
             # results and return an owned copy to each view assembler.
@@ -165,7 +172,17 @@ def edition_read_model_provider(source, org, native_projects, *, indexed_flow=Fa
     return EditionReadModels("", org_id=org, query_runner=query, query_runner_trust_jsonb=True)
 
 
-def verified_view(org, project, view, sequence, payload, *, native_flow=False, selection=()):
+def verified_view(
+    org,
+    project,
+    view,
+    sequence,
+    payload,
+    *,
+    native_flow=False,
+    selection=(),
+    row_schema="flow_row_buckets.v1",
+):
 
     from costflow.services.cloud_runtime import (
         CloudScope,
@@ -182,10 +199,19 @@ def verified_view(org, project, view, sequence, payload, *, native_flow=False, s
             bind_flow_bucket_row_hash,
             bind_flow_data_revision,
         )
-        from costflow.services.flow_bucket_hash import FlowBucketIndex, bundle_root_context
+        from costflow.services.flow_bucket_hash import (
+            TEMPLATE_ROW_SCHEMA,
+            TEMPLATE_ROWS_SCHEMA,
+            FlowBucketIndex,
+            bundle_root_context,
+        )
         from costflow.services.flow_row_store import FlowRowStore
 
         payload = bind_flow_data_revision(payload)
+        if row_schema == TEMPLATE_ROWS_SCHEMA:
+            payload = {**payload, "row_hash_schema": TEMPLATE_ROW_SCHEMA}
+        elif row_schema != "flow_row_buckets.v1":
+            raise ValueError("unsupported FLOW row checksum negotiation")
         binding = dict(revision=payload["projection_revision"], scope_key=project, view_key=view)
         index = FlowBucketIndex(bundle_root_context(binding, payload), payload["rows"])
         payload = bind_flow_bucket_row_hash(binding, payload, index.manifest())
@@ -256,6 +282,7 @@ def desktop_group_snapshot(
     limit,
     contract,
     expected_revision,
+    row_schema,
 ):
     """Read published rows for an original-name group in one database snapshot."""
     import asyncio
@@ -289,7 +316,7 @@ def desktop_group_snapshot(
                 (user.org_id,),
             )
             masters = {project for (project,) in cur}
-        reader = edition_read_model_provider(source, user.org_id, masters)
+        reader = edition_read_model_provider(source, user.org_id, masters, reuse_inputs=False)
         active = set(reader.active_project_ids())
         selected = set(projects) if projects else active if scope == "__org__" else {scope}
         if (scope != "__org__" and scope not in active) or not selected <= active:
@@ -321,13 +348,15 @@ def desktop_group_snapshot(
                 independent_flow_financial=view == "flow",
             )
         )
+        payload = _compact_runtime_payload(view, payload)
         envelope = verified_view(
             user.org_id,
             scope,
             view,
             sequence,
-            _compact_runtime_payload(view, payload),
+            payload,
             native_flow=view == "flow",
             selection=projects,
+            row_schema=row_schema,
         )
         return envelope.payload, envelope.manifest.content_hash, envelope.manifest.revision, ""
