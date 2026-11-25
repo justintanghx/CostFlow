@@ -49,13 +49,13 @@ Approval and payment records come from connected source data; CostFlow supports 
 
 ![Desktop, Business API, shared database and background workers](docs/assets/costflow-architecture-en.svg)
 
-The server owns shared business records, permissions, and financial publications. The desktop presents verified results and submits scoped changes. A retained verified cache can support read-only viewing during a temporary refresh failure; shared editing requires current server authority.
+The server calculates shared financial results. The Windows installer includes a complete business database as of its release. After the first organization sign-in, users can open projects, FLOW, budgets, and contracts locally. During an outage or a background update, they can continue to browse, search, and filter the last verified data. The desktop retrieves changed records and results from the server.
 
 Browser sessions used to collect third-party records and download attachments stay on the desktop. Legacy SQLite modules remain in the repository for migration and tests; they are not the shared business database for the released cloud runtime.
 
 ## Collaboration and data protection
 
-- **Scoped access.** Account sessions, roles, and project permissions control shared access. Lark company-account sign-in is available when enabled by the organization.
+- **Organization access.** Signed-in organization members can read all business data. Edits still require the existing server-side role and project permissions.
 - **Concurrent work.** Server revision checks reject conflicting edits; change notifications refresh other clients. An uncertain request requires recovery or retry rather than an assumed success.
 - **Traceable changes.** Source records, manual attribution, and business change history support investigation and reconciliation.
 - **Local and shared data have different boundaries.** Settings, verified caches, browser profiles, and downloaded files reside on the device; shared records are sent to the configured business service. Use company-managed devices and approved storage locations.

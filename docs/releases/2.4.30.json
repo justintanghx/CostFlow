@@ -20,8 +20,8 @@
     "costflow/services/snapshot_parts.py"
   ],
   "review_sha256": {
-    "README.md": "24c226936536ce3182d37f5afe3cd655728ca555947788e5b1f21b23a6be2506",
-    "README.zh-CN.md": "cfb9aa03f1c8543dc17824c117d6ae8e4101f8193ce31ac4f679f59ba6ac3b5b",
+    "README.md": "acf1691227a9a10dc12ef406a585035b488d44432557732cc647b1b0c13e2aa3",
+    "README.zh-CN.md": "509d9e8d8ad06d85032f6934ddb7d0541228930fd0cce7b8e00e3bae733128a2",
     "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
     "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
     "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
