@@ -493,25 +493,18 @@ def test_existing_file_apply_refuses_unverified_actor_before_source_read(monkeyp
 
 
 def test_current_official_source_validation_detects_changed_record(monkeypatch):
-    from dataclasses import make_dataclass
+    from datetime import UTC, datetime
 
     import costflow.integrations.lark_live_capture as capture_module
     import costflow.integrations.lark_read_transport as transport_module
     from business_api.source_contract_import import verify_current_capture
+    from business_api.source_contract_sync import capture_source_contracts
+    from costflow.integrations.lark_api_capture import PageReceipt, TableCapture
 
     data = manifest()["capture"]
-    Receipt = make_dataclass(
-        "Receipt",
-        [
-            ("target", object),
-            ("unique_count", int),
-            ("provider_total", int),
-            ("duplicate_count", int),
-            ("state", str),
-            ("pages", list),
-        ],
-    )
-    receipt = Receipt(TARGET, 1, 1, 0, "captured", [{"page": 1, "records": 1}])
+    now = datetime.now(UTC)
+    receipt = TableCapture(TARGET, 1, 0, 1, "semantic-hash",
+                           (PageReceipt(1, 1, 1, "content-hash"),), now, now)
 
     class Transport:
         async def __aenter__(self):
@@ -532,6 +525,10 @@ def test_current_official_source_validation_detects_changed_record(monkeypatch):
     monkeypatch.setattr(transport_module, "LarkReadTransport", Transport)
     monkeypatch.setattr(capture_module, "LarkLiveCapture", Capture)
     parsed = parse()
+    scheduled = json.loads(asyncio.run(capture_source_contracts("sfh_contracts"))["payload"])
+    wire_receipt = scheduled["capture"]["capture"]
+    assert wire_receipt["pages"] == [asdict(receipt.pages[0])]
+    assert wire_receipt["started_at"] == wire_receipt["finished_at"] == now.isoformat()
     assert len(asyncio.run(verify_current_capture(parsed))) == 1
     data["records"][0]["fields"]["final"] = 99
     with pytest.raises(ValueError, match="source_changed_repreview"):

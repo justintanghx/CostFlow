@@ -118,6 +118,15 @@ def validate_replacement_operation(metadata):
         raise ValueError("source_contract_explicit_replacement_scope_required")
 
 
+def capture_receipt_payload(receipt):
+    """Serialize a native TableCapture using the file import's JSON types."""
+    payload = asdict(receipt)
+    payload["pages"] = list(payload["pages"])
+    payload["started_at"] = receipt.started_at.isoformat()
+    payload["finished_at"] = receipt.finished_at.isoformat()
+    return payload
+
+
 def parse_capture_manifest(payload):
     if not isinstance(payload, dict) or payload.get("schema") != PROTOCOL:
         raise ValueError("source_contract_import_protocol_invalid")
@@ -210,7 +219,7 @@ async def verify_current_capture(parsed):
     rows, metadata = parse_capture_manifest(
         {
             "schema": PROTOCOL,
-            "capture": {"schema": schema, "records": records, "capture": asdict(receipt)},
+            "capture": {"schema": schema, "records": records, "capture": capture_receipt_payload(receipt)},
         }
     )
     if (
