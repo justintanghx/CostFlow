@@ -68,6 +68,60 @@ class CollectorTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "row_or_hash_memory_limit"):
                     feed_rows(collector(total), table, count)
 
+    def test_scoped_snapshot_publication_budget_is_specific_to_reviewed_projection(self):
+        from backup_collector import projection_extractor
+
+        columns = {
+            "business_change_events": (
+                "event_sequence event_id org_id scope_key revision_scope revision content_hash is_deleted delivery_sequence previous_scope_sequence"
+            ).split(),
+            "business_dependency_revisions": (
+                "org_id scope_key revision input_revision"
+            ).split(),
+            "business_project_financial_heads": (
+                "org_id project_id financial_revision"
+            ).split(),
+            "business_project_financial_publications": (
+                "org_id output_revision project_id financial_revision input_hash presentation_hash"
+            ).split(),
+            "business_project_financial_seals": (
+                "org_id input_hash input_proof"
+            ).split(),
+            "business_project_financial_versions": (
+                "org_id project_id financial_revision values input_proof input_hash content_hash"
+            ).split(),
+            "business_project_rollup_outputs": (
+                "output_revision job_id job_type project_ids row_count content_hash storage_schema content_hash_schema"
+            ).split(),
+            "business_revisions": (
+                "entity_key revision revision_scope entity_type entity_id field_key current_value content_hash"
+            ).split(),
+            "business_source_snapshot_manifests": (
+                "source_key revision content_hash row_count source_batch_id hash_schema"
+            ).split(),
+        }
+        table = "business_project_financial_publications"
+        reader = projection_extractor(columns)
+        self.assertEqual(reader.table_row_limits, {table: 1_572_864})
+        self.assertEqual((reader.max_rows, reader.max_hash_bytes, reader.max_line),
+                         (500_000, 64 * 1024**2, 32 * 1024**2))
+        self.assertEqual(projection_extractor({table: columns[table]}).table_row_limits, {})
+
+    def test_sorted_digest_includes_unsorted_duplicate_rows(self):
+        from copy_extract import Extractor
+
+        data = (b"COPY public.example (revision, value) FROM stdin;\n"
+                b"3\tz\n1\ta\n3\tz\n\\.\n-- PostgreSQL database dump complete\n")
+        reader = Extractor(SPEC)
+        for line in data.splitlines(keepends=True):
+            reader.feed(line)
+        digests = [hashlib.sha256(row).digest() for row in (b'["3","z"]', b'["1","a"]', b'["3","z"]')]
+        expected = hashlib.sha256(b"".join(sorted(digests))).hexdigest()
+        result = reader.finish()
+        self.assertEqual(result["example"]["sorted_rows_sha256"], expected)
+        self.assertEqual(result["example"]["count"], 3)
+        self.assertEqual(reader.finish(), result)
+
     def test_live_one_transaction_and_identity(self):
         runner = FakeRunner(json.dumps(FACTS).encode() + b"\n" + DATA)
         result = BackupCollector(CONFIG, runner).live_projection(SPEC)

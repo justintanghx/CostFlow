@@ -24,11 +24,11 @@ class CollectionError(RuntimeError):
 
 
 def projection_extractor(spec):
-    # One 494-project publication added 494**2 rows. The reviewed nine-table
-    # projection can spend up to 32 MiB of its existing 64 MiB digest allowance
-    # on this table. Unrelated projections retain the ordinary per-table bound.
+    # The 1,520-project snapshot plus 494 scoped publications takes this table
+    # to 1,361,459 rows. Leave 16 MiB of the 64 MiB allowance for the other
+    # eight tables (36,931 rows at the latest measured projection).
     if canonical_hash(spec) == "4c1cbada4a9d53ab1d027878ef9c14419d92033aab0202fe10d0db0c89fe7239":
-        return Extractor(spec, table_row_limits={"business_project_financial_publications": 32 * 1024**2 // 32})
+        return Extractor(spec, table_row_limits={"business_project_financial_publications": 48 * 1024**2 // 32})
     return Extractor(spec)
 
 

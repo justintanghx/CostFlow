@@ -193,12 +193,16 @@ class Extractor:
             raise ValueError("missing_table")
         if require_dump_marker and not self.completed_marker:
             raise ValueError("missing_dump_completion")
-        return {
-            t: {
-                "columns": self.spec[t],
-                "count": len(v),
-                "sorted_rows_sha256": hashlib.sha256(b"".join(sorted(v))).hexdigest(),
-                "numeric_bounds": self.bounds[t],
+        result = {}
+        for table, hashes in self.hashes.items():
+            hashes.sort()
+            digest = hashlib.sha256()
+            for row_hash in hashes:
+                digest.update(row_hash)
+            result[table] = {
+                "columns": self.spec[table],
+                "count": len(hashes),
+                "sorted_rows_sha256": digest.hexdigest(),
+                "numeric_bounds": self.bounds[table],
             }
-            for t, v in self.hashes.items()
-        }
+        return result
