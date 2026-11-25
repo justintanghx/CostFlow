@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import sys
+import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -135,6 +136,16 @@ def validate_release_baseline(
     return previous, baseline
 
 
+def first_bundled_business_edition(full: Path, baseline: Path) -> bool:
+    """Older clients need the initial database once and cannot patch multi-GB packages reliably."""
+    member = "lib/app/_internal/costflow/assets/business.sqlite"
+    with zipfile.ZipFile(full) as archive:
+        if member not in archive.namelist():
+            return False
+    with zipfile.ZipFile(baseline) as archive:
+        return member not in archive.namelist()
+
+
 def prepare_release_feed(
     *,
     previous_feed_path: Path,
@@ -196,11 +207,10 @@ def prepare_release_feed(
     next_feed = Path(generated_feed_path).resolve().with_name("releases.win.next.json")
     if next_feed.exists():
         raise ValueError("next release feed staging path already exists")
-    merged = [
-        {**current_full, "FileName": full_target.name},
-        {**current_delta, "FileName": delta_target.name},
-        *previous,
-    ]
+    merged = [{**current_full, "FileName": full_target.name}]
+    if not first_bundled_business_edition(full["path"], baseline["path"]):
+        merged.append({**current_delta, "FileName": delta_target.name})
+    merged.extend(previous)
     with next_feed.open("x", encoding="utf-8", newline="\n") as handle:
         json.dump({"Assets": merged}, handle, ensure_ascii=False, separators=(",", ":"))
         handle.write("\n")

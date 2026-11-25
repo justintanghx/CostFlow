@@ -122,6 +122,36 @@ def test_prepare_release_feed_content_addresses_new_packages_and_preserves_histo
     assert feed["Assets"][2:] == json.loads(paths["previous"].read_text(encoding="utf-8"))["Assets"]
 
 
+@pytest.mark.parametrize("baseline_has_edition", [False, True])
+def test_first_database_downloads_once_and_later_releases_keep_delta(tmp_path, baseline_has_edition):
+    import zipfile
+
+    paths = _inputs(tmp_path)
+    member = "lib/app/_internal/costflow/assets/business.sqlite"
+    with zipfile.ZipFile(paths["baseline"], "w") as archive:
+        archive.writestr("lib/app/CostFlow.exe", b"previous")
+        if baseline_has_edition:
+            archive.writestr(member, b"previous database")
+    with zipfile.ZipFile(paths["full"], "a") as archive:
+        archive.writestr(member, b"complete database")
+    previous = json.loads(paths["previous"].read_text())
+    generated = json.loads(paths["generated"].read_text())
+    base = _asset(paths["baseline"], version="2.4.5", package_type="Full")
+    previous["Assets"][0] = base
+    generated["Assets"][2] = base
+    generated["Assets"][0] = _asset(paths["full"], version="2.4.6", package_type="Full")
+    _write_json(paths["previous"], previous)
+    _write_json(paths["generated"], generated)
+    result = prepare_release_feed(previous_feed_path=paths["previous"], generated_feed_path=paths["generated"],
+                                  baseline_full_nupkg_path=paths["baseline"], full_nupkg_path=paths["full"],
+                                  delta_nupkg_path=paths["delta"])
+    rows = json.loads(result["feed"].read_text())["Assets"]
+    assert [row["Type"] for row in rows if row["Version"] == "2.4.6"] == (
+        ["Full", "Delta"] if baseline_has_edition else ["Full"]
+    )
+    assert rows[-len(previous["Assets"]):] == previous["Assets"]
+
+
 @pytest.mark.parametrize("mutation", ["baseline_hash", "previous_version", "generated_hash"])
 def test_prepare_release_feed_rejects_drift_before_renaming(
     tmp_path: Path, mutation: str
