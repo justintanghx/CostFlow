@@ -22,6 +22,58 @@ ROLLBACK_IMAGE = "sha256:" + "d" * 64
 BACKUP_TARGET = "9" * 64
 
 
+def test_sfh_preview_preserves_complete_chains_and_only_changes_scoped_fields(monkeypatch):
+    api, secondary = "costflow-business-api", "costflow-admin"
+    bindings = {}
+    for name, service, count in ((api, "business_api", 69), (secondary, "admin_service", 7)):
+        bindings[name] = {"service": service, "image": CURRENT_IMAGE, "workdir": "/home/ubuntu/supabase/docker",
+                          "project": "supabase", "compose_files": [f"/home/ubuntu/bound/{i}.yml" for i in range(count)]}
+    patches = admin.sfh_compose_services("00000000-0000-4000-8000-000000000001", "e"*64, api_image=CURRENT_IMAGE)
+    assert set(patches) == {"business_api", "admin_service"}
+    assert patches["admin_service"]["image"] == "sha256:8bba84836fae58adb4a44680742ec263034163fb42ab4acdac1c2e712627e63e"
+    drift = None
+
+    def observed(args, *, input, capture_output, timeout, check):
+        if args[1] == "inspect":
+            binding = bindings[args[-1]]
+            key = args[-2]
+            value = (",".join(binding["compose_files"]) if "config_files" in key else
+                     binding["workdir"] if "working_dir" in key else binding["service"] if "service" in key else
+                     binding["project"] if "project" in key else CURRENT_IMAGE + " true")
+        elif args[1] == "image":
+            value = CURRENT_IMAGE
+        else:
+            service = args[-1]
+            binding = next(row for row in bindings.values() if row["service"] == service)
+            files = [args[i+1] for i, item in enumerate(args) if item == "-f"]
+            assert files == binding["compose_files"] + (["-"] if input else [])
+            entry = {"image": "incumbent", "environment": {"BUSINESS_OTHER": "preserve"},
+                     "networks": {"default": None},
+                     "volumes": [{"type": "bind", "source": "/old", "target": "/existing", "read_only": True}]}
+            if input:
+                patch = json.loads(input)["services"][service]
+                entry["image"] = patch["image"]
+                entry["environment"].update(patch["environment"])
+                entry["volumes"].extend(patch.get("volumes", []))
+                if drift is not None and service == "business_api":
+                    if drift == "network":
+                        entry["networks"] = {}
+                    else:
+                        entry["volumes"][0]["read_only"] = False
+            value = json.dumps({"services": {service: entry}})
+        return subprocess.CompletedProcess(args, 0, stdout=value.encode(), stderr=b"")
+
+    monkeypatch.setattr(subprocess, "run", observed)
+    original = admin.sfh_compose_preview(bindings, {"services": patches})
+    assert {s: row["file_count"] for s,row in original.items()} == {"business_api": 69, "admin_service": 7}
+    for service, row in original.items():
+        assert row["rollback_argv"][-7:] == ["up", "-d", "--no-deps", "--no-build", "--pull", "never", service]
+    for field in ("network", "mount"):
+        drift = field
+        with pytest.raises(ValueError, match="Unexpected resolved"):
+            admin.sfh_compose_preview(bindings, {"services": patches})
+
+
 def test_compose_patch_adds_explicit_phase9a_admin_flags() -> None:
     original = """
 services:

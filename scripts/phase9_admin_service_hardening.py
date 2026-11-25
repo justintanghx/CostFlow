@@ -41,6 +41,10 @@ from production_deploy_gate import (  # noqa: E402
     clean_image_ids,
     load_production_deploy_gate,
 )
+from sfh_admin_compose import preview_files as sfh_preview_files  # noqa: E402
+from sfh_admin_compose import sfh_compose_preview as sfh_compose_preview  # noqa: E402
+from sfh_admin_compose import sfh_compose_services as sfh_compose_services  # noqa: E402
+from sfh_admin_compose import sfh_identity_verifier as sfh_identity_verifier  # noqa: E402
 
 DEFAULT_PLAN_DIR = ROOT / ".planning" / "2026-07-07-cloud-deploy-cutover"
 DEFAULT_ARTIFACT_DIR = DEFAULT_PLAN_DIR / "artifacts"
@@ -610,7 +614,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expected-rollback-image-id", action="append", default=[])
     parser.add_argument("--expected-admin-image-id", default="")
     parser.add_argument("--expected-admin-rollback-image-id", default="")
+    parser.add_argument("--sfh-compose-bindings", type=Path)
+    parser.add_argument("--sfh-compose-overlay", type=Path)
     args = parser.parse_args(argv)
+
+    if args.sfh_compose_bindings or args.sfh_compose_overlay:
+        if args.apply or not (args.sfh_compose_bindings and args.sfh_compose_overlay):
+            parser.error("SFH preview requires both files and only permits readback")
+        return sfh_preview_files(args.sfh_compose_bindings, args.sfh_compose_overlay)
 
     values = _parse_env(args.path)
     steps: list[StepResult] = []
