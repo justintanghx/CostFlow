@@ -163,37 +163,72 @@ class LocalReleaseIO:
         """Verify the previous terminal under the same owner that will switch services."""
         self.guard(owner)
         proof = bound_document(self.plan["pristine_resume"])
+        self.restored_containers = self.verify_previous_receipt(self.plan, proof, reconciled_allowed=True)
+
+    @classmethod
+    def verify_previous_receipt(cls, plan, proof, *, reconciled_allowed):
         old = bound_document(proof["old_plan"])
         review = bound_document(proof["old_review"])
         state = bound_document(proof["state"])
         previous = Path(old["receipt_directory"])
         require_private_release_directory(previous)
         require(
-            verified_incumbent_binding(old) is not None and "pristine_resume" not in old
+            verified_incumbent_binding(old) is not None and old["contract_release_only"] is True
             and review["kind"] == "independently-reviewed-real-rehearsal"
             and review["result"] == "passed" and review["plan_sha256"] == proof["old_plan"]["sha256"]
             and Path(proof["state"]["path"]) == previous / "state.json"
-            and {f.name for f in previous.iterdir()} == {"candidate.json", "rollback.json", "state.json"}
             and stat.S_ISREG((previous / "state.json").lstat().st_mode)
-            and state["status"] == "aborted_original_restored"
-            and self.plan["receipt_directory"] == str(previous) + "-resume"
-            and not os.path.lexists(self.plan["receipt_directory"]),
+            and plan["receipt_directory"] == str(previous) + "-resume"
+            and (not reconciled_allowed or not os.path.lexists(plan["receipt_directory"])),
             "Previous receipt does not permit a pristine release-only continuation",
         )
+        names = {"candidate.json", "rollback.json", "state.json"}
+        if "pristine_resume" in old:
+            require(reconciled_allowed and state["status"] == "uncertain_operation_manual_readback_required",
+                    "Unqualified repeat continuation")
+            prior = cls.verify_previous_receipt(old, bound_document(old["pristine_resume"]), reconciled_allowed=False)
+            require(prior == proof["original_containers"], "Reconciled originals differ from first attempt")
+            manual = bound_document(proof["manual_recovery"])
+            require(manual["status"] == "original_services_verified_after_manual_recovery"
+                    and manual["plan_sha256"] == proof["old_plan"]["sha256"]
+                    and manual["release_status"] == state["status"] and manual["internal"] == manual["external"] == "PASS"
+                    and manual["contract_schema_absent"] is True and manual["highest"] == "090"
+                    and manual["ledger_count"] == 75 and manual["ordinary_window_marker"] is False
+                    and set(manual["containers"]) == set(prior)
+                    and {n: {"id": row["id"], "image": row["image"]} for n, row in manual["containers"].items()
+                         if row["status"] == "running"} == prior, "Manual original recovery is not proven")
+            names.update(("uncertain-readback.json", "kong-drain-intent.json"))
+            for name in ("state.json", "uncertain-readback.json", "kong-drain-intent.json"):
+                require(stable_file(previous / name)[0] == manual["receipt_hashes"][name],
+                        "Reconciled receipt differs from manual recovery")
+            intent = bound_document({"path": str(previous / "kong-drain-intent.json"),
+                                     "sha256": manual["receipt_hashes"]["kong-drain-intent.json"]})
+            uncertain = bound_document({"path": str(previous / "uncertain-readback.json"),
+                                        "sha256": manual["receipt_hashes"]["uncertain-readback.json"]})
+            require(manual["original_gateway_config_sha256"] == intent["proxy_sha256"]
+                    and intent["container"] == prior[old["io"]["gateway_name"]]["id"]
+                    and set(uncertain["containers"]) == set(prior)
+                    and {n: {"id": row["id"], "image": row["image"]} for n, row in uncertain["containers"].items()
+                         if row["running"] is False and row["status"] == "exited"} == prior,
+                    "Uncertain readback is not the fully stopped original set")
+        else:
+            require(state["status"] == "aborted_original_restored" and "manual_recovery" not in proof,
+                    "Original attempt was not restored")
+        require({f.name for f in previous.iterdir()} == names, "Unexpected previous release receipt contents")
         for key in ("operation", "source", "recovery_source", "current_image", "candidate_image",
                     "recovery_image", "artifact_sha256", "verified_incumbent_rollback",
                     "publication_environment", "backup_target_sha256", "configuration_sha256",
                     "protected_inventory"):
-            require(old[key] == self.plan[key], "Restored release identities differ")
+            require(old[key] == plan[key], "Restored release identities differ")
         for key in ("stage_directory", "daemon_id", "paths", "database", "managed_names", "gateway_name"):
-            require(old["io"][key] == self.cfg[key], "Restored release target differs")
+            require(old["io"][key] == plan["io"][key], "Restored release target differs")
         for key, value in (("candidate", "candidate_image"), ("current", "current_image"),
                            ("recovery", "recovery_image"), ("source", "source"),
                            ("recovery_source", "recovery_source")):
-            require(state[key] == self.plan[value], "Restored terminal image/source mismatch")
-        require(proof["stage_directory"] == self.cfg["stage_directory"], "Restored staging root differs")
+            require(state[key] == plan[value], "Restored terminal image/source mismatch")
+        require(proof["stage_directory"] == plan["io"]["stage_directory"], "Restored staging root differs")
         originals = proof["original_containers"]
-        require(set(originals) == {*self.cfg["managed_names"], self.cfg["gateway_name"]},
+        require(set(originals) == {*plan["io"]["managed_names"], plan["io"]["gateway_name"]},
                 "Restored original container set differs")
         config_path = str(Path(old["probes"]["drained"]["path"]).with_name("config.json"))
         configs = [ref for ref in review["evidence_files"] if ref["path"] == config_path]
@@ -202,7 +237,7 @@ class LocalReleaseIO:
         require({name: row["id"] for name, row in originals.items()} == pinned
                 and all(row["image"] == old["protected_inventory"]["service_images"][name]
                         for name, row in originals.items()), "Original containers differ from previous review")
-        self.restored_containers = originals
+        return originals
 
     def verify_restored_containers(self, containers):
         originals = self.restored_containers
@@ -977,11 +1012,7 @@ class LocalReleaseIO:
             reviewed_metadata=metadata, owner=owner, release_io=self, admission=admission)
         self.backend.contract_schema_phase = FixedContractSchemaPhase(
             _source_contract_preparation(), database, root=root, scope="production", admission=admission)
-        if "pristine_resume" in self.plan:
-            from contract_schema_executor import bind_existing_baseline
-
-            bind_existing_baseline(database.read_ledger(), root)
-            require(database.read_baseline_schema_absent(), "Restored attempt requires the original schema")
+        database.preflight_fixed_ddl()
 
     def close_contract_sessions(self, owner):
         """Close both owned sessions even if one close fails; never reconnect."""

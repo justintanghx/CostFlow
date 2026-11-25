@@ -22,6 +22,21 @@ BASELINE_ABSENT = """select to_regclass('public.business_source_contract_rebuild
          or attrelid=to_regclass('public.business_contract_attribution_rows') and attname='allocations_json')
         and not attisdropped) as absent"""
 
+# These are the two ALTER targets and the CREATE/GRANT/ledger dependencies
+# of the checksum-pinned 091/092 pair. Run before taking down the incumbent.
+FIXED_DDL_PRIVILEGES = """select
+    (select count(*)=2 and bool_and(pg_has_role(relowner,'USAGE'))
+       from pg_class where oid in ('public.business_flow_projection_leaf_rows'::regclass,
+                                   'public.business_contract_attribution_rows'::regclass)
+       and relkind in ('r','p')) as alter_targets,
+    has_schema_privilege('public','USAGE') and has_schema_privilege('public','CREATE') as create_objects,
+    has_language_privilege('plpgsql','USAGE') as create_function,
+    to_regprocedure('public.protect_source_contract_recovery()') is null as trigger_function_available,
+    has_table_privilege('public.phase9_shadow_migrations','INSERT')
+        and has_table_privilege('public.phase9_shadow_migrations','SELECT') as record_versions,
+    (select count(*)=4 from pg_roles where rolname in
+        ('anon','authenticated','service_role','costflow_business')) as grant_targets"""
+
 
 def bind_existing_baseline(rows, root):
     """Admit only existing catalog checksums, then pin the full observed ledger."""
@@ -163,6 +178,24 @@ class FixedContractDatabase:
             self._execute(self.maintenance, 'set transaction read only')
             self._verify_connection_target(self.maintenance, maintenance=True)
             return self._execute(self.maintenance, BASELINE_ABSENT).fetchone()['absent'] is True
+
+    def preflight_fixed_ddl(self):
+        self._guard(self.maintenance)
+        with self.maintenance.transaction():
+            self._execute(self.maintenance, 'set transaction read only')
+            self._verify_connection_target(self.maintenance, maintenance=True)
+            checks = self._execute(self.maintenance, FIXED_DDL_PRIVILEGES).fetchone()
+            for name, allowed in checks.items():
+                if allowed is not True:
+                    raise ValueError(f'Fixed migration prerequisite failed: {name}')
+            metadata = self._execute(self.maintenance, metadata_sql()).fetchone()['json_build_object']
+            validate_metadata_shape(metadata)
+            safe_creator_defaults(metadata, self._execute(self.maintenance, RECLAIMED_ROLE_SQL).fetchall())
+            if metadata != self.expected_metadata:
+                raise ValueError('Pre-drain maintenance metadata differs from qualification')
+            schema.validate_ledger(self._execute(self.maintenance, LEDGER).fetchall(), self.baseline, applied=False)
+            if self._execute(self.maintenance, BASELINE_ABSENT).fetchone()['absent'] is not True:
+                raise ValueError('Pre-drain schema differs from original baseline')
 
     def apply_fixed_091_092(self, contracts):
         self._guard(self.maintenance)

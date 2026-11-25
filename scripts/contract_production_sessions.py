@@ -590,7 +590,12 @@ def launch_existing_session(
 
 def fixed_statement_package(root, org_ids, *, transition_identity=None):
     """Only existing fixed executor statements and the reviewed snapshot scope."""
-    from contract_schema_executor import BASELINE_ABSENT, LEDGER, RECLAIMED_ROLE_SQL
+    from contract_schema_executor import (
+        BASELINE_ABSENT,
+        FIXED_DDL_PRIVILEGES,
+        LEDGER,
+        RECLAIMED_ROLE_SQL,
+    )
     from contract_schema_metadata import metadata_sql
 
     from business_api import source_contract_schema as schema
@@ -601,6 +606,7 @@ def fixed_statement_package(root, org_ids, *, transition_identity=None):
         LEDGER,
         "select current_setting('jit') as jit",
         BASELINE_ABSENT,
+        FIXED_DDL_PRIVILEGES,
         RECLAIMED_ROLE_SQL,
         metadata_sql(),
         schema.schema_readback_sql(),

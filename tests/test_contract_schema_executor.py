@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from contract_schema_executor import (  # noqa: E402
     BASELINE_ABSENT,
+    FIXED_DDL_PRIVILEGES,
     LEDGER,
     RECLAIMED_ROLE_SQL,
     FixedContractDatabase,
@@ -102,6 +103,27 @@ def make(metadata, maintenance):
     return FixedContractDatabase(maintenance, Connection(metadata, []), root=ROOT,
                                  scope='isolated-rehearsal', reviewed_metadata=metadata, owner=Owner(),
                                  release_io=IsolatedIO())
+
+
+@pytest.mark.parametrize('owner', [True, False])
+def test_pre_drain_requires_alter_privilege_without_issuing_ddl(owner, monkeypatch):
+    metadata, maintenance = inputs()
+    database = make(metadata, maintenance)
+    execute = maintenance.execute
+
+    def observe(sql, args=None):
+        if sql == FIXED_DDL_PRIVILEGES:
+            return SimpleNamespace(fetchone=lambda: {'alter_targets': owner})
+        return execute(sql, args)
+
+    monkeypatch.setattr(maintenance, 'execute', observe)
+    if owner:
+        database.preflight_fixed_ddl()
+    else:
+        with pytest.raises(ValueError, match='alter_targets'):
+            database.preflight_fixed_ddl()
+    assert not database.attempted
+    assert all(item['sql'] not in maintenance.calls for item in schema.migration_contracts(ROOT))
 
 
 def test_fixed_pair_and_ledger_share_one_creator_metadata_transaction():

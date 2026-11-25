@@ -712,6 +712,15 @@ class DockerBackend:
             actual = self.inspect(name)
             self.verify_original_bindings(actual, originals[name])
             snapshots[name] = actual
+        gateway = snapshots[self.gateway_name]
+        if not gateway["State"]["Running"]:
+            self.run(["docker", "start", gateway["Id"]])
+            started = self.inspect(self.gateway_name)
+            self.verify_original_bindings(started, self.gateway)
+            require(started["State"]["Running"] and
+                    {k: v["IPAddress"] for k, v in started["NetworkSettings"]["Networks"].items()}
+                    == {k: v["IPAddress"] for k, v in self.gateway["NetworkSettings"]["Networks"].items()},
+                    "Original gateway did not reclaim its address before service startup")
         # Verify all originals before the first start; pin each command to its
         # exact container ID rather than a name that could have been replaced.
         for name in reversed(self.names):
@@ -721,7 +730,7 @@ class DockerBackend:
             actual = self.inspect(name)
             require(actual["Id"] == original["Id"] and actual["State"]["Running"],
                     "Original service failed to resume")
-        self.restore_gateway(exact_original=True)
+        self.restore_kong_proxy(gateway["Id"], restarted=not gateway["State"]["Running"])
         self.hook("internal")
         self.hook("external")
 
@@ -1286,6 +1295,8 @@ def validate_entry_inputs(plan, evidence, plan_sha256):
         ref = plan["pristine_resume"]
         previous = bound_json(ref["path"], ref["sha256"])
         refs.extend([ref, previous["old_plan"], previous["old_review"], previous["state"]])
+        if "manual_recovery" in previous:
+            refs.append(previous["manual_recovery"])
     if plan.get("operation") == "contract-091092":
         refs.append(cfg["evidence"]["contract_qualification"])
         refs.extend(contract_admission(plan).qualification["transport_sources"].values())
