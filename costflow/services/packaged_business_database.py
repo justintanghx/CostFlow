@@ -119,7 +119,7 @@ def has_organization_edition(path, scope, keys):
         return read_entry(db, key, "edition", scope.org_id) is not None
 
 
-def scope_cursor(path, scope, keys):
+def scope_cursor(path, scope, keys, *, records=None):
     if keys is None or not path.is_file():
         return None
     from cryptography.exceptions import InvalidTag
@@ -131,6 +131,10 @@ def scope_cursor(path, scope, keys):
             key = keys.get(scope.org_id, scope.account_id, expected, cached_only=True)
             if key is None:
                 return None
+            if records and scope.view_key == "project_facts":
+                updated = records.project_publication(db, scope, cursor_only=True)
+                if updated is not None:
+                    return updated
             selected = () if tuple(scope.project_ids) == (scope.project_id,) else scope.project_ids
             cursor = read_entry(db, key, "cursor", scope.project_id, scope.view_key,
                                 json.dumps(sorted(selected), separators=(",", ":")))
@@ -190,7 +194,7 @@ def remembered_offline_reader(cloud):
     return None
 
 
-def read_packaged_snapshot(path: Path, scope, *, keys=None):
+def read_packaged_snapshot(path: Path, scope, *, keys=None, records=None):
     """Read one verified scope from the immutable installation or an isolated build input."""
     from .cloud_runtime import (
         SnapshotEnvelope,
@@ -218,13 +222,17 @@ def read_packaged_snapshot(path: Path, scope, *, keys=None):
             if entry is None:
                 return None
             (_, sequence, *_), _ = unframe(entry)
-            if scope.view_key == "project_facts":
-                entry = read_entry(conn, key, "facts", scope.project_id)
+            updated = records.project_publication(conn, scope) if records and scope.view_key == "project_facts" else None
+            if updated is not None:
+                header, compressed = updated
             else:
-                entry = read_entry(conn, key, "view", scope.project_id, scope.view_key, selection)
-            if entry is None:
-                return None
-            header, compressed = unframe(entry)
+                if scope.view_key == "project_facts":
+                    entry = read_entry(conn, key, "facts", scope.project_id)
+                else:
+                    entry = read_entry(conn, key, "view", scope.project_id, scope.view_key, selection)
+                if entry is None:
+                    return None
+                header, compressed = unframe(entry)
         else:
             # Build verification reads the private input before sealing.
             edition = conn.execute("SELECT org_id,event_sequence FROM edition").fetchone()

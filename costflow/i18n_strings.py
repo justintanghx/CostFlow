@@ -4796,6 +4796,7 @@ DYNAMIC_UI_TEMPLATES: dict[str, dict[str, str]] = {
     "search.replace.awaiting_save": {"zh": "正在等待服务器确认保存，请勿重复替换。", "en": "Waiting for the server to confirm the save. Do not repeat the replacement."},
     "search.replace.results_refreshed": {"zh": "服务器已确认保存，搜索结果已重新读取。", "en": "The server confirmed the save and search results were reloaded."},
     "status.cloud.not_refreshed": {"zh": "尚未刷新云端数据", "en": "Cloud data has not been refreshed"},
+    "status.cloud.business_records_update_deferred": {"zh": "本地明细仍可查看，后台将重试更新", "en": "Local records remain available. The background update will retry."},
     "status.cloud.current_view_verified": {"zh": "当前视图的云端数据已核验", "en": "Cloud data for the current view is verified"},
     "status.download.manual_link_sent": {"zh": "已手动发送下载链接，程序继续操作", "en": "Download link sent manually; CostFlow is continuing"},
     "status.source.timestamp_unavailable": {"zh": "暂时无法获取服务器刷新时间，保留上次成功记录", "en": "Server refresh time unavailable; last successful time retained"},

@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import gzip
+import hashlib
 import json
 import os
 import sqlite3
@@ -17,28 +18,12 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-# Domain tables only. User sessions, credentials, user-specific preferences,
-# mutation queues, diagnostics and database administration never enter a client.
-BUSINESS_TABLES = tuple(sorted("""
-ai_cost_analysis business_contract_attribution_rows business_contract_rollup_rows business_event_scope_heads
-business_financial_ledger_comparisons business_financial_ledger_flags
-business_financial_ledger_links business_financial_ledgers
-business_flow_projection_leaf_rows business_flow_projection_rollups business_flow_projection_rows
-business_project_analysis_heads business_project_analysis_rows business_project_financial_heads
-business_project_financial_presentations business_project_financial_publications
-business_project_financial_versions business_project_rollup_rows business_project_rollup_snapshot_compact
-business_project_runtime_snapshots business_retained_flow_recognition business_source_metadata
-business_supplier_rollup_rows business_vendor_resolution_rows cell_state cloud_budget_import_batches
-cloud_budget_rows cloud_contract_ledger cloud_contract_ledger_lines cloud_contract_row_overrides
-cloud_cost_code_dict cloud_cost_code_overrides cloud_cost_snapshots cloud_custom_cell_values
-cloud_custom_columns cloud_filter_synonyms cloud_knowledge_base_entries cloud_labor_entries
-cloud_labor_recognition_rules cloud_legacy_project_owners cloud_off_process_cost cloud_off_process_payments
-cloud_project_budget_tabs cloud_project_budget_versions cloud_project_cost_overrides cloud_project_mapping
-cloud_project_master cloud_project_profile cloud_reconciliation_results cloud_report_definitions
-cloud_report_revision_versions cloud_report_snapshots cloud_report_versions cloud_source_batches
-cloud_source_import_versions cloud_source_rows cloud_source_version_records cloud_vendor_mapping
-cloud_vendor_master source_import_batches source_transactions split_rows
-""".split()))
+from costflow.services.business_collections import (
+    BUSINESS_TABLES,
+    bucket_for,
+    directory_bytes,
+    directory_hash,
+)
 
 
 def source_records(source, org: str, captured_at: datetime):
@@ -554,9 +539,16 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
                     # Each source row has its own cryptographic boundary.
                     # Equal content keeps the same ciphertext between releases.
                     row_count = 0
+                    buckets = [{} for _ in range(256)]
                     for identity, record in original.execute(f'SELECT identity,record FROM "{name}" ORDER BY identity'):
                         row_count += 1
-                        put(("row", name, identity), record.encode())
+                        raw = record.encode()
+                        put(("row", name, identity), raw)
+                        buckets[bucket_for(identity)][identity] = hashlib.sha256(raw).hexdigest()
+                    for number, entries in enumerate(buckets):
+                        if entries:
+                            put(("record_directory", name, str(number)), directory_bytes(entries))
+                    put(("record_roots", name), directory_bytes([directory_hash(entries) for entries in buckets]))
                     if row_count != count:
                         raise ValueError("business collection count changed")
                 facts_count = 0

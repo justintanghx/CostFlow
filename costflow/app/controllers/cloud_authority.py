@@ -4522,7 +4522,10 @@ class CloudAuthorityMixin:
             return
         label = getattr(self, "lbl_excel_status", None)
         if label is not None:
-            label.setText(t(message_key))
+            text = t(message_key)
+            if getattr(getattr(self, "_v2_cloud_runtime", None), "business_record_update_deferred", False) is True:
+                text += " · " + t("status.cloud.business_records_update_deferred")
+            label.setText(text)
             label.setToolTip("")
             label.setStyleSheet("")
 

@@ -299,3 +299,7 @@ Build 只接收 40 位 `-SignerThumbprint`，不会从命令行或环境变量�
 从隔离恢复的 PostgreSQL 副本导出，先核对备份时间、组织、项目目录和当前业务发布修订。配置指向该副本的 libpq 连接，运行 `python -m scripts.export_business_database --org <组织> --captured-at <备份时间含时区> --output <私有构建路径>/business.sqlite --master-key-file <私有密钥文件>`。归档凭据、登录会话和密钥保留在发布包之外。数据库格式按记录加密；客户端第一次登录从匹配的业务 API 取得组织读取密钥，Windows 用户配置保存离线读取所需身份及密钥。修改通过原在线权限和提交入口执行。
 
 API 通过 `business_api/docker-compose.business-edition.override.yml` 只读挂载组织密钥。发布时记录完整业务库对应的一致快照和业务修订。客户端从随包数据开始读取，后续向正常业务 API 请求云端已经计算的变化。断网期间继续使用本机最近一次完整核验的数据。
+
+普通客户端向 `POST /runtime/business-edition/records` 查询本组织 62 张业务表的变化。首次连接比较随包目录和云端行内容摘要，随后使用表变更计数减少空闲查询。变动的行、删除项和项目财务发布在本机同一事务中生效。传输中断时继续展示最近成功读回的数据。服务端直接读取 PostgreSQL，客户端可随时关机。
+
+部署前用实际业务 API 数据库角色核对 62 张表的 SELECT 和行策略。093 环境中 `cloud_source_batches` 与 `cloud_source_rows` 需要额外的本组织只读策略。先记录这两张表原有的表级权限和行策略，在隔离库用同一角色验证后，在单个事务中应用 `business_api/sql/094_desktop_source_reads.sql`。经管理员确认的原始状态为两表均未向 `costflow_business` 授予 SELECT，且没有同名策略时，可在恢复旧 API 后，在一个事务内撤销两表新增的 SELECT，并逐表移除 `desktop_business_source_read` 策略。数据库写入权限与云端计算沿用原配置。

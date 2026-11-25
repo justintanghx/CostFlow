@@ -48,6 +48,13 @@ def unframe(data: bytes):
     return json.loads(data[4:4 + length]), data[4 + length:]
 
 
+def write_entry(db, cipher, key, raw, *parts):
+    identity = lookup(key, *parts)
+    digest = content_digest(key, identity, raw)
+    body = cipher.encrypt(zlib.compress(raw, 1), [FORMAT.encode(), identity])
+    db.execute("INSERT OR REPLACE INTO entries(name,body,digest) VALUES(?,?,?)", (identity, body, digest))
+
+
 def read_entry(db, key, *parts):
     from cryptography.hazmat.primitives.ciphers.aead import AESSIV
 

@@ -2024,6 +2024,7 @@ class HttpCloudRuntime:
         cache: VerifiedSnapshotStore | None = None,
         packaged_org_provider=None,
         edition_keys=None,
+        record_sync=None,
         offline_read_identity=None,
         authorized_project_ids: Iterable[str] | None = None,
         reconnect_delay_seconds: float = 0.25,
@@ -2032,6 +2033,7 @@ class HttpCloudRuntime:
         self._adapter = adapter
         self._packaged_org_provider = packaged_org_provider
         self._edition_keys = edition_keys
+        self._record_sync = record_sync
         self.offline_read_identity = offline_read_identity
         self._cache = cache or VerifiedSnapshotStore()
         self._authorized_project_ids = (
@@ -2097,6 +2099,8 @@ class HttpCloudRuntime:
             self._closed = True
             self._mark_all_scopes_invalidated()
             self._project_view_cache.clear()
+        if self._record_sync is not None:
+            self._record_sync.close()
         close = getattr(self._adapter, "close", None)
         if callable(close):
             close()
@@ -2260,7 +2264,7 @@ class HttpCloudRuntime:
             return None
         from .packaged_business_database import activated_database_path, read_packaged_snapshot
 
-        return read_packaged_snapshot(activated_database_path(), scope, keys=self._edition_keys)
+        return read_packaged_snapshot(activated_database_path(), scope, keys=self._edition_keys, records=self._record_sync)
 
     def _local_read_session(self, scope):
         if self.offline_read_identity is None:
@@ -2268,6 +2272,30 @@ class HttpCloudRuntime:
         if self._closed or (scope.account_id, scope.org_id) != self.offline_read_identity:
             raise CloudRuntimeAuthError("offline reader identity changed", code="session_not_active")
         return None
+
+    @property
+    def business_record_update_deferred(self):
+        return self._record_sync is not None and self._record_sync.status == "deferred"
+
+    def _schedule_business_records(self, scope, *, changed=False):
+        if (self._record_sync is not None and not self._closed and not self.offline_read_identity
+                and self._packaged_org_provider and self._packaged_org_provider() == scope.org_id):
+            from .packaged_business_database import activated_database_path
+
+            self._record_sync.schedule(activated_database_path(), scope, changed=changed)
+
+    def read_business_record(self, scope, table, identity):
+        """Read the most recently committed row under this window's identity."""
+        if (self._record_sync is None or self._closed or not self._packaged_org_provider
+                or self._packaged_org_provider() != scope.org_id):
+            return None
+        session = self._local_read_session(scope)
+        if session is not None and session.user_id != scope.account_id:
+            raise CloudRuntimeAuthError("business record reader changed", code="session_not_active")
+        from .packaged_business_database import activated_database_path
+
+        seed = activated_database_path()
+        return self._record_sync.read_row(seed, scope, table, identity) if seed.is_file() else None
 
     def read_installed_report(self, report_id=None):
         """Read report history or a single report under the window's current identity."""
@@ -2291,7 +2319,7 @@ class HttpCloudRuntime:
         from .packaged_business_database import activated_database_path, scope_cursor
 
         path = activated_database_path()
-        return scope_cursor(path, scope, self._edition_keys)
+        return scope_cursor(path, scope, self._edition_keys, records=self._record_sync)
 
     def _uses_packaged_database(self, scope):
         if (self._packaged_org_provider is None or self._packaged_org_provider() != scope.org_id
@@ -2315,6 +2343,7 @@ class HttpCloudRuntime:
             ready_user_id=ready.user_id,
             authorized_project_ids=self._authorized_project_ids,
         )
+        self._schedule_business_records(scope)
         invalidation_version, validation_version = self._scope_versions(scope)
         if (
             invalidation_version == validation_version
@@ -3996,6 +4025,7 @@ class HttpCloudRuntime:
                         raise SnapshotVerificationError("change event scope mismatch")
                     if event.sequence <= observed_sequence:
                         continue
+                    self._schedule_business_records(scope, changed=True)
                     known_hash = self._known_hashes.get(_scope_key(scope), "")
                     gap = (event.sequence != observed_sequence + 1
                            and event.previous_visible_sequence != observed_sequence)
@@ -4402,6 +4432,10 @@ class HttpxCloudRuntimeAdapter:
                     raise
                 if self._publication_stop.wait(1.0):
                     raise CloudRuntimeError("snapshot preparation cancelled") from exc
+
+    def fetch_business_records(self, scope, body):
+        return self._request("POST", "/runtime/business-edition/records", json_body=body,
+                             expected_user_id=scope.account_id)
 
     def fetch_business_edition_key(self, account, expected):
         return self._request("GET", "/runtime/business-edition/key", params={"key_id": expected},
@@ -5266,6 +5300,7 @@ def build_cloud_runtime(
         flow_edit_groups_enabled=True,
         flow_structure_aliases_enabled=True,
     )
+    from .business_record_sync import BusinessRecordSync
     from .packaged_business_database import EditionKeyCache
 
     keys = EditionKeyCache(None if offline_read_identity else adapter.fetch_business_edition_key, DpapiPayloadProtector())
@@ -5276,6 +5311,7 @@ def build_cloud_runtime(
         packaged_org_provider=(lambda: offline_read_identity[1]) if offline_read_identity else getattr(cloud, "current_org_id", None),
         offline_read_identity=offline_read_identity,
         edition_keys=keys,
+        record_sync=BusinessRecordSync(adapter.fetch_business_records, keys),
         # Project ids embedded in legacy JWT metadata are edit-scope hints, not
         # read grants.  The authenticated server returns the complete non-hidden
         # project scope and validates organization identity.

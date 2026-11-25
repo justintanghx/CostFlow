@@ -1898,9 +1898,11 @@ def create_app(
         return active_graph.manifest()
 
     from .business_editions import create_business_edition_router
+    from .desktop_record_reads import create_record_router
     from .runtime_snapshot_parts import create_snapshot_parts_router
 
     app.include_router(create_business_edition_router(_require_user))
+    app.include_router(create_record_router(_require_user))
     app.include_router(create_snapshot_parts_router(_require_user))
 
     @app.get("/runtime/snapshots/manifest", response_model=RuntimeSnapshotManifest)
