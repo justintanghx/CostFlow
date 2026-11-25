@@ -132,6 +132,29 @@ class Fake:
         self.calls.append(status)
 
 
+def test_receipt_update_requires_applied_schema_and_keeps_uncertain_writes():
+    from image_only_controller import SFH_RECEIPT_UPDATE
+
+    backend = Fake()
+    backend.plan = {"operation": SFH_RECEIPT_UPDATE}
+    backend.verify_applied_sfh_schema = lambda: backend.event("check-applied-schema")
+    transaction(backend)
+    assert backend.calls.count("check-applied-schema") == 2
+    assert backend.calls.index("check-applied-schema") < backend.calls.index("replace-new")
+    assert "candidate_write_exposure_pending_manual_recovery_only" in str(backend.calls)
+
+    backend.fail = "verify-new"
+    backend.calls.clear()
+    with pytest.raises(TimeoutError):
+        transaction(backend)
+    assert "bounded-uncertain-readback" in backend.calls
+    assert "replace-old" not in backend.calls
+
+    backend.contract_schema_phase = object()
+    with pytest.raises(RuntimeError, match="forbids any schema phase"):
+        transaction(backend)
+
+
 def test_success_order():
     fake = Fake()
     transaction(fake)

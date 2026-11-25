@@ -29,6 +29,9 @@ from production_deploy_gate import (
 UTC = timezone.utc  # noqa: UP017 -- production Python 3.10 has no datetime.UTC.
 
 LOCK_PATH = "/home/ubuntu/.costflow-production-write.lock"
+SFH_RECEIPT_UPDATE = "sfh-receipt-092"
+SFH_RECEIPT_INCUMBENT = "sha256:7001cb7c9724a86dc903d250caf412ab8a637021cc89f7b58c146179f5993c78"
+SFH_RECEIPT_CANDIDATE = "sha256:7f70971879c8c345cbfd6b8ef4cc12667aed438e3d5d9f9e85bdf22012a603e6"
 ORDINARY_WINDOW_MAY_WRITE = "ordinary-window-may-have-written.json"
 PHASES = ("before_stage", "before_recovery_load", "before_candidate_load", "before_switch")
 
@@ -240,9 +243,12 @@ def verified_incumbent_binding(plan):
         return None
     value = plan["verified_incumbent_rollback"]
     require(
-        plan.get("operation") == "contract-091092"
+        (plan.get("operation") == "contract-091092"
         and plan.get("contract_release_only") is True
         and plan.get("migration_free") is False
+        or plan.get("operation") == SFH_RECEIPT_UPDATE and plan.get("migration_free") is True
+        and plan.get("current_image") == SFH_RECEIPT_INCUMBENT
+        and plan.get("candidate_image") == SFH_RECEIPT_CANDIDATE)
         and plan.get("io", {}).get("scope") == "production",
         "Verified incumbent is only available for the explicit production release-only profile",
     )
@@ -460,6 +466,8 @@ def locked_release(backend, *, lock_factory=ProductionWriteLock, clock=lambda: d
                 installed.add(backend.candidate)
             refresh("before_stage")
             owner.assert_owned()
+            if plan.get("operation") == SFH_RECEIPT_UPDATE:
+                backend.verify_applied_sfh_schema()
             if plan.get("operation") == "contract-091092":
                 backend.release_io.preflight_contract_transition(owner)
                 owner.assert_owned()

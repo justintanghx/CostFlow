@@ -22,6 +22,9 @@ from production_deploy_gate import load_production_deploy_gate
 from release_io import LocalReleaseIO
 from single_lock_release import (
     LOCK_PATH,
+    SFH_RECEIPT_CANDIDATE,
+    SFH_RECEIPT_INCUMBENT,
+    SFH_RECEIPT_UPDATE,
     locked_release,
     validate_inventory,
     verified_incumbent_binding,
@@ -146,7 +149,23 @@ def publication_environment(plan):
 
 def validate_bindings(plan):
     publication_environment(plan)
-    verified_incumbent_binding(plan)
+    incumbent = verified_incumbent_binding(plan)
+    if plan.get("operation") == SFH_RECEIPT_UPDATE:
+        require(incumbent is not None and plan.get("migration_free") is True
+                and not {"pristine_resume", "contract_release_only", "publication_environment"} & plan.keys()
+                and plan.get("candidate_image") == SFH_RECEIPT_CANDIDATE
+                and plan.get("current_image") == plan.get("recovery_image") == SFH_RECEIPT_INCUMBENT
+                and tuple(plan.get("source", ())) == (
+                    "9fe12baf79ab326c1560b005e3ddb83ae7f6159c", "2f15ea9744885b073743508d09f11873d7eba87d",
+                    "c72c14a31dc70a530a6bf822a4b73c1fa4a1512e084f723eed473426af0f2b66")
+                and tuple(plan.get("recovery_source", ())) == (
+                    "15cdd13ef17c122fca4288dbb767770c4a09104a", "92ec086cf388a1362987a137311b638caa51b429",
+                    "9cde2319c9374129026281961d3373872979a32ab3f52ceeca7f30ab57e9bd2c")
+                and plan.get("artifact_sha256") == {
+                    "candidate": "36fd10c995d2d38c558405c8fcf2e3a8094eb047b64bcbd396c2a3b071c5d157",
+                    "recovery": "7cd6c5a66340493ba6db31451cbc4891257988e567b2511610aa21b68fb7e463"},
+                "SFH receipt update must bind the exact schema-free candidate and incumbent")
+        return
     if "contract_release_only" in plan:
         require(type(plan["contract_release_only"]) is bool and plan.get("operation") == "contract-091092",
                 "Contract release-only flag requires the explicit 091/092 profile")
@@ -172,7 +191,7 @@ def target_runtime(d, reverse=False, plan=None):
         "Target provenance labels mismatch",
     )
     value = json.loads(json.dumps(d))
-    if reverse and (not plan or plan.get("operation") != "contract-091092"):
+    if reverse and (not plan or plan.get("operation") not in ("contract-091092", SFH_RECEIPT_UPDATE)):
         labels = value["Config"].get("Labels") or {}
         require(
             all(labels.get(k) == v for k, v in BRIDGE_LABELS.items()), "Bridge metadata mismatch"
@@ -203,6 +222,9 @@ def transaction(backend):
     backend.preflight()
     contract_phase = getattr(backend, "contract_schema_phase", None)
     release_only = getattr(backend, "plan", {}).get("contract_release_only", False)
+    receipt_update = getattr(backend, "plan", {}).get("operation") == SFH_RECEIPT_UPDATE
+    if receipt_update:
+        require(contract_phase is None, "Receipt-only update forbids any schema phase")
     if release_only:
         require(
             getattr(backend, "plan", {}).get("operation") == "contract-091092"
@@ -229,6 +251,8 @@ def transaction(backend):
     try:
         backend.drain()
         backend.drained_readback()
+        if receipt_update:
+            backend.verify_applied_sfh_schema()
         if contract_phase is not None:
             contract_apply_entered = True
             try:
@@ -243,14 +267,14 @@ def transaction(backend):
                 # A lost database response cannot safely enter image recovery.
                 raise UncertainCommandOutcome("Fixed schema phase requires readback") from exc
             contract_phase.candidate_started(backend.lock_owner)
-        if release_only:
+        if release_only or receipt_update:
             # Candidate startup (not just public ingress) may resume durable work.
             # Persist the boundary under the release lock before the first start.
             backend.record("candidate_write_exposure_pending_manual_recovery_only")
             write_exposure_started = True
-            if contract_phase.admission is not None:
+            if release_only and contract_phase.admission is not None:
                 contract_phase.admission.candidate_write_exposure_started = True
-            if verified_incumbent_binding(backend.plan) is not None:
+            if release_only and verified_incumbent_binding(backend.plan) is not None:
                 io = backend.release_io
                 contract_phase.progress.mark_ordinary_window_may_write(
                     receipt_directory=backend.root,
@@ -263,6 +287,8 @@ def transaction(backend):
         backend.verify(False)
         backend.smoke()
         backend.final_readback(False)
+        if receipt_update:
+            backend.verify_applied_sfh_schema()
         if contract_phase is not None:
             contract_phase.candidate_readback(backend.lock_owner, "exact_candidate_ready")
         backend.record("deployed_schema_image_only" if release_only else "deployed")
@@ -275,7 +301,7 @@ def transaction(backend):
         raise
     except BaseException as error:
         if write_exposure_started:
-            if contract_phase.progress.state == "candidate_outcome_pending":
+            if contract_phase is not None and contract_phase.progress.state == "candidate_outcome_pending":
                 contract_phase.candidate_readback(backend.lock_owner, "unknown")
             backend.uncertain_readback()
             backend.record("candidate_write_exposure_manual_recovery_required")
@@ -332,7 +358,7 @@ def transaction(backend):
                 raise
         if not backend.replacement_started:
             try:
-                if pristine_contract_abort:
+                if pristine_contract_abort or receipt_update:
                     backend.resume_original(exact_original=True)
                 else:
                     backend.resume_original()
@@ -373,7 +399,7 @@ class DockerBackend:
         )
         self.release_io, self.lock_owner = release_io, None
         self.names, self.services, self.gateway_name = NAMES, SERVICES, GATEWAY
-        self.current = plan["current_image"] if plan.get("operation") == "contract-091092" else CURRENT
+        self.current = plan["current_image"] if plan.get("operation") in ("contract-091092", SFH_RECEIPT_UPDATE) else CURRENT
         self.recovery = plan["recovery_image"]
         self.source, self.recovery_source = tuple(plan["source"]), tuple(plan["recovery_source"])
         self.plan, self.gate_path, self.gate_sha = plan, gate_path, gate_sha
@@ -395,6 +421,12 @@ class DockerBackend:
         self.assert_locked()
         require(self.release_io is not None, "Accepted final readback adapter missing")
         self.release_io.final_readback(self.lock_owner, reverse)
+
+    def verify_applied_sfh_schema(self):
+        self.assert_locked()
+        metadata = self.release_io.contract_schema_metadata(self.lock_owner)
+        require(fingerprint(metadata["ledger"]) == "3a80cefeccc987c9a3384d3879b3bd1da4b6a6a9d22b1c61f59894cd0c015f7e"
+                and metadata["journal"] is not None, "Required 077/092 contract schema changed")
 
     def run(self, args, timeout=180):
         self.assert_locked()
@@ -621,6 +653,11 @@ class DockerBackend:
             )
             effective = config["services"][service]
             actual = environment(d["Config"])
+            if self.plan.get("operation") == SFH_RECEIPT_UPDATE:
+                modes = {"BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1",
+                         "BUSINESS_SCALAR_EDIT_MODE": "atomic_v1", "BUSINESS_SOURCE_FLOW_DELTAS": "1"}
+                require(all(actual.get(k) == effective.get("environment", {}).get(k) == v
+                            for k, v in modes.items()), "Incumbent publication configuration drift")
             require(
                 all(actual.get(k) == str(v) for k, v in effective.get("environment", {}).items()),
                 "Existing environment drift",
@@ -905,7 +942,7 @@ class DockerBackend:
     def restore_kong_proxy(self, gateway_id, *, restarted=False):
         original = getattr(self, "kong_proxy_before", None)
         if original is None:
-            if "pristine_resume" not in self.plan:
+            if "pristine_resume" not in self.plan and self.plan.get("operation") != SFH_RECEIPT_UPDATE:
                 return
             intent_path = self.root / "kong-drain-intent.json"
             if not intent_path.exists():
@@ -1067,7 +1104,7 @@ with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 4) as diag:
         require(outcome == b"finished", "Kernel declined notification retirement: " + outcome.decode("ascii")[:16])
 
     def drain(self):
-        if "pristine_resume" in self.plan:
+        if "pristine_resume" in self.plan or self.plan.get("operation") == SFH_RECEIPT_UPDATE:
             workers = self.fence_kong()
             self.finish_kong_requests(workers)
         self.stop(self.gateway_name, 30)
@@ -1083,13 +1120,17 @@ with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 4) as diag:
         self.stop(self.names[1], 120)
 
     def replace(self, reverse):
+        receipt_update = self.plan.get("operation") == SFH_RECEIPT_UPDATE
+        require(not (receipt_update and reverse), "Exposed SFH update requires reconciled recovery")
         if reverse and verified_incumbent_binding(self.plan) is not None:
             self.contract_schema_phase.progress.assert_automatic_recovery_safe(receipt_directory=self.root)
         self.drift()
         override = str(self.root / ("rollback.json" if reverse else "candidate.json"))
         contract_forward = self.plan.get("operation") == "contract-091092" and not reverse
         roles = list(zip(self.names, self.services, strict=False))
-        for index, (name, service) in enumerate(roles if contract_forward else reversed(roles)):
+        for index, (name, service) in enumerate(roles if contract_forward or receipt_update else reversed(roles)):
+            if receipt_update and index == 1:
+                self.hook("contract_api_ready")
             if contract_forward and index == 1:
                 # Only the new API is running here; gateway and old worker stay
                 # drained until current-edit-safe business transition completes.
@@ -1190,7 +1231,7 @@ def validate_production_plan(plan):
     """Fixed production lane only; this never admits the isolated fixture path."""
     validate_bindings(plan)
     require(
-        (plan.get("operation") == "deployment" and plan.get("migration_free") is True)
+        (plan.get("operation") in ("deployment", SFH_RECEIPT_UPDATE) and plan.get("migration_free") is True)
         or (plan.get("operation") == "contract-091092" and plan.get("migration_free") is False),
         "Only the reviewed migration-free deployment operation is supported",
     )
@@ -1215,7 +1256,7 @@ def validate_production_plan(plan):
         plan.get("protected_inventory"), plan["candidate_image"], plan["recovery_image"],
         verified_incumbent=None if incumbent is None else incumbent["config_id"],
     )
-    current = plan["current_image"] if plan.get("operation") == "contract-091092" else CURRENT
+    current = plan["current_image"] if plan.get("operation") in ("contract-091092", SFH_RECEIPT_UPDATE) else CURRENT
     require(
         all(
             inventory["service_images"].get(name) == current
@@ -1252,6 +1293,8 @@ def validate_entry_inputs(plan, evidence, plan_sha256):
         "Real rehearsal acceptance missing or mismatched",
     )
     expected_modules = OPERATIONAL_MODULES
+    if plan.get("operation") == SFH_RECEIPT_UPDATE:
+        expected_modules += ("contract_schema_metadata.py",)
     if plan.get("operation") == "contract-091092":
         from contract_production_admission import MODULES
         expected_modules += MODULES
@@ -1302,7 +1345,7 @@ def validate_entry_inputs(plan, evidence, plan_sha256):
         refs.extend(contract_admission(plan).qualification["transport_sources"].values())
     refs += [cfg["artifacts"][role]["descriptor"] for role in ("recovery", "candidate")]
     refs += [plan["probes"][name] for name in ("internal", "external", "drained")]
-    if plan.get("operation") == "contract-091092":
+    if plan.get("operation") in ("contract-091092", SFH_RECEIPT_UPDATE):
         refs.append(plan["probes"]["contract_api_ready"])
     if inventory.get("retained"):
         reference = {
