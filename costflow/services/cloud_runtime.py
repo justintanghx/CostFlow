@@ -2265,6 +2265,22 @@ class HttpCloudRuntime:
             raise CloudRuntimeAuthError("offline reader identity changed", code="session_not_active")
         return None
 
+    def read_installed_report(self, report_id=None):
+        """Read report history or a single report under the window's current identity."""
+        from .packaged_business_database import activated_database_path, read_packaged_report
+
+        seed = activated_database_path()
+        if not seed.is_file() or not self._edition_keys or not self._packaged_org_provider or self._closed:
+            return None
+        if self.offline_read_identity:
+            account, org = self.offline_read_identity
+        else:
+            account, org = self.ensure_session_ready().user_id, self._packaged_org_provider()
+        if not org or org != self._packaged_org_provider():
+            return None
+        path = self._edition_sync.readable_path(seed) if self._edition_sync else seed
+        return read_packaged_report(path, org, account, self._edition_keys, report_id)
+
     def _packaged_scope_cursor(self, scope):
         if (self._edition_sync is None or self._packaged_org_provider is None
                 or self._packaged_org_provider() != scope.org_id):

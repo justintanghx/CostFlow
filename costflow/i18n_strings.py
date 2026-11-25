@@ -2780,6 +2780,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "en": "Double-click a report to review it (title · type · generated time · author):",
     },
     "dlg.report_history.untitled": {"zh": "（无标题）", "en": "(Untitled)"},
+    "dlg.report_history.missing_body": {
+        "zh": "当前副本缺少这份报告的正文。其他报告仍可查看。",
+        "en": "This copy is missing the body of this report. Other reports remain available.",
+    },
     "dlg.ai_quota.title": {"zh": "AI 额度 - {user}", "en": "AI Quota - {user}"},
     "dlg.ai_quota.title_plain": {"zh": "AI 额度", "en": "AI Quota"},
     "dlg.ai_quota.intro": {

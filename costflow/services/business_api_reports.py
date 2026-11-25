@@ -47,6 +47,7 @@ class ReportSnapshotHistoryResult:
     limit: int
     offset: int
     has_more: bool
+    from_installed_edition: bool = False
 
 
 def _snapshot_meta(response: dict[str, Any]) -> dict[str, Any]:
@@ -172,7 +173,15 @@ def load_report_snapshot_from_business_api(
     cloud: CloudClient | None,
     *,
     report_id: str,
+    runtime=None,
 ) -> ReportSnapshotPushResult | None:
+    reader = getattr(runtime, "read_installed_report", None)
+    if callable(reader):
+        local = reader(report_id)
+        if local is not None:
+            return _result_from_response(local)
+        if getattr(runtime, "offline_read_identity", None):
+            return None
     if not business_api_read_models_enabled(db):
         return None
     client = build_business_api_client_from_cloud(db, cloud)
@@ -192,7 +201,23 @@ def load_report_snapshot_history_from_business_api(
     scope_key: str = "",
     limit: int = 50,
     offset: int = 0,
+    runtime=None,
 ) -> ReportSnapshotHistoryResult | None:
+    reader = getattr(runtime, "read_installed_report", None)
+    if callable(reader):
+        local = reader()
+        if local is not None:
+            selected = set(project_ids)
+            matches = [entry for entry in local
+                       if (not report_type or entry["report_type"] == report_type)
+                       and (not scope_type or entry["scope_type"] == scope_type)
+                       and (not scope_key or entry["scope_key"] == scope_key)
+                       and selected.issubset(entry["project_ids"])]
+            limit, offset = max(1, min(int(limit or 50), 200)), max(0, int(offset or 0))
+            return ReportSnapshotHistoryResult(tuple(_summary_from_response(r) for r in matches[offset:offset+limit]),
+                                               limit, offset, len(matches) > offset+limit, from_installed_edition=True)
+        if getattr(runtime, "offline_read_identity", None):
+            return None
     if not business_api_read_models_enabled(db):
         return None
     client = build_business_api_client_from_cloud(db, cloud)

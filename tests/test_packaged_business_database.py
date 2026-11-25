@@ -45,6 +45,10 @@ def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_p
         import_stream([*records, ("end",)], conn, scope.org_id)
         index_project_facts(conn)
         initialize_views(conn)
+        report = {"report_id": "snapshot-1", "title": "Saved report", "project_ids": [project],
+                  "report_type": "dynamic", "scope_type": "project", "scope_key": project}
+        conn.execute("INSERT INTO desktop_reports VALUES (?,?,?,?)",
+                     ("snapshot-1", 100, json.dumps(report), json.dumps({"saved_value": 125})))
         conn.execute("INSERT INTO desktop_scopes VALUES (?)", (project,))
         from scripts.export_business_database import store_view
         from tests.test_cloud_view_authority import _envelope, _Scope
@@ -94,6 +98,17 @@ def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_p
     from costflow.services.cloud_runtime import CloudRuntimeAuthError, CloudRuntimeError
 
     runtime.offline_read_identity = (scope.account_id, scope.org_id)
+    from costflow.services.business_api_reports import (
+        load_report_snapshot_from_business_api,
+        load_report_snapshot_history_from_business_api,
+    )
+
+    history = load_report_snapshot_history_from_business_api(None, None, runtime=runtime, project_ids=[project])
+    assert [entry.report_id for entry in history.items] == ["snapshot-1"]
+    assert not load_report_snapshot_history_from_business_api(None, None, runtime=runtime, project_ids=["absent"]).items
+    detail = load_report_snapshot_from_business_api(None, None, runtime=runtime, report_id="snapshot-1")
+    assert detail.payload["saved_value"] == 125
+    assert load_report_snapshot_from_business_api(None, None, runtime=runtime, report_id="absent") is None
     for mode in PROJECT_FACT_VIEW_KEYS:
         local = runtime.load_validated_view_snapshot(replace(scope, view_key=mode), last_known=True)
         assert local.source_manifest.content_hash == manifest.content_hash

@@ -2568,9 +2568,10 @@ class GridMixin:
         db = getattr(self, "_costflow_db", None)
         if rw is None or db is None:
             return
-        rows = ReportVersionDAO(db).list_versions("local")
+        rows = ReportVersionDAO(db).list_versions(self.__dict__.get("_v2_cloud_org_id") or "local")
         require_formal_snapshot = business_api_read_models_enabled(db)
         entries = []
+        history = None
         try:
             from costflow.services.business_api_reports import (
                 load_report_snapshot_history_from_business_api,
@@ -2579,6 +2580,7 @@ class GridMixin:
             history = load_report_snapshot_history_from_business_api(
                 db,
                 getattr(self, "_costflow_cloud", None),
+                runtime=self._v2_cloud_runtime_instance(),
                 limit=100,
             )
             if history is not None:
@@ -2607,19 +2609,24 @@ class GridMixin:
                     )
         except Exception as e:  # noqa: BLE001
             print(f"_v2_on_cost_report_history business_api list warning: {e}")
-        if not entries:
+        if not entries or getattr(history, "from_installed_edition", False):
+            known = {entry["report_id"] for entry in entries}
+            saved = []
             for r in rows:
                 try:
                     payload = json.loads(r["raw_json"] or "{}")
                 except (ValueError, TypeError):
                     payload = {}
                 business_snapshot = dict(payload.get("business_report_snapshot") or {})
+                report_id = str(business_snapshot.get("report_id") or "").strip()
+                if report_id in known or f"archived-version:{r['id']}" in known:
+                    continue
                 if (
                     require_formal_snapshot
                     and not str(business_snapshot.get("report_id") or "").strip()
                 ):
                     continue
-                entries.append(
+                saved.append(
                     {
                         "report_type": str(r["report_type"] or ""),
                         "title": str(payload.get("title") or "（无标题）"),
@@ -2630,6 +2637,9 @@ class GridMixin:
                         "report_meta": business_snapshot,
                     }
                 )
+                if report_id:
+                    known.add(report_id)
+            entries = saved + entries
         if not entries:
             QMessageBox.information(
                 self,
@@ -2687,6 +2697,7 @@ class GridMixin:
                     snapshot = load_report_snapshot_from_business_api(
                         db,
                         getattr(self, "_costflow_cloud", None),
+                        runtime=self._v2_cloud_runtime_instance(),
                         report_id=report_id,
                     )
                     if snapshot is not None:
@@ -2694,7 +2705,7 @@ class GridMixin:
                         report_meta = dict(
                             report_payload.get("report_snapshot_meta") or report_meta or {}
                         )
-                        html = (
+                        html = report_payload["archived_html"] if "archived_html" in report_payload else (
                             render_post_eval_html(report_payload)
                             if rtype == "post_eval"
                             else render_dynamic_report_html(report_payload)
@@ -2703,7 +2714,9 @@ class GridMixin:
                     print(f"_v2_on_cost_report_history business_api warning: {e}")
             if html:
                 rw.show_report_version(rtype, html, meta=report_meta)
-            dlg.accept()
+                dlg.accept()
+            else:
+                QMessageBox.information(dlg, t("dlg.report_history.title"), t("dlg.report_history.missing_body"))
 
         lst.itemDoubleClicked.connect(_open)
         v.addWidget(lst)

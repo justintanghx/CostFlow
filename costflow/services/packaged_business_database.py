@@ -135,6 +135,27 @@ def scope_cursor(path, scope, keys):
 OFFLINE_READER_SETTING = "cloud.authenticated_offline_reader.v1"
 
 
+def read_packaged_report(path, org, account, keys, report_id):
+    if not path.is_file():
+        return None
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        expected, = db.execute("SELECT key_id FROM edition_format").fetchone()
+        key = keys.get(org, account, expected, cached_only=True)
+        if key is None:
+            return None
+        if report_id is None:
+            entry = read_entry(db, key, "report_history", org)
+            return None if entry is None else json.loads(entry)
+        entry = read_entry(db, key, "report", org, report_id)
+        if entry is None:
+            return None
+        summary, body = unframe(entry)
+        if summary["report_id"] != report_id:
+            raise ValueError("business report identity mismatch")
+        return {**summary, "payload": json.loads(body)}
+
+
 def remember_offline_reader(cloud, account, org):
     """Bind offline reads to an actual completed login on this Windows profile."""
     from .business_api_read_cache import DpapiPayloadProtector
