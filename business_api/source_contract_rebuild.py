@@ -409,7 +409,10 @@ async def restore_replacement(cur, rebuild_id, *, user):
         raise ValueError("source_contract_recovery_incomplete_affected_set")
     current = await read_rebuild_snapshot(cur, org_id=user.org_id, fixed_split_row_ids=fixed_ids)
     if digest(current) != saved["after_hash"]:
-        raise ValueError("source_contract_recovery_inputs_changed_no_overwrite")
+        from .historical_contract_choices import matches_released_snapshot
+
+        if not await matches_released_snapshot(cur, rebuild_id, current, after):
+            raise ValueError("source_contract_recovery_inputs_changed_no_overwrite")
     for table, (order, predicate) in TABLES.items():
         keys = ["org_id", *order.split(",")]
         await cur.execute(

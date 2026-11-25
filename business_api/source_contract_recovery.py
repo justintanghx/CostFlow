@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 
+from . import historical_contract_choices as historical
 from .dependency_scopes import DependencyScope, lock_source_import_inputs
 from .models import MutationDryRunRequest, UserContext
 from .permissions import check_business_permission
@@ -46,18 +47,21 @@ async def _require_schema(cur):
         raise RecoveryRejected(503, "source_contract_recovery_migration_required")
 
 
-def receipt(saved):
+def receipt(saved, protocol=PROTOCOL):
     """Explicit allowlist: neither audit payloads nor journal snapshots are public."""
     value = saved["authoritative_result"] or {}
-    if value.get("protocol") != PROTOCOL:
+    if value.get("protocol") != protocol:
         raise RecoveryRejected(409, "source_contract_recovery_receipt_unavailable")
-    return {key: value[key] for key in (
+    result = {key: value[key] for key in (
         "protocol", "rebuild_id", "status", "audit_id", "operation_id", "diagnostics_id",
         "revision", "event_sequence", "requires_reprojection", "queued_job_count",
     )}
+    if protocol == historical.PROTOCOL:
+        result["reused_job_ids"] = value["reused_job_ids"]
+    return result
 
 
-async def read_recovery_status(repository, rebuild_id, *, user):
+async def read_recovery_status(repository, rebuild_id, *, user, protocol=PROTOCOL):
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute("set transaction isolation level repeatable read read only")
@@ -75,10 +79,10 @@ async def read_recovery_status(repository, rebuild_id, *, user):
             await cur.execute("select authoritative_result from business_mutations where entity_key=%s "
                               "and operation='restore' and entity_type='contract_ledger' and entity_id=%s "
                               "and payload->>'protocol'=%s order by created_at desc limit 1",
-                              (ENTITY_KEY, rebuild_id, PROTOCOL))
+                              (ENTITY_KEY, rebuild_id, protocol))
             mutation = await cur.fetchone()
             if mutation:
-                result["recovery"] = receipt(mutation)
+                result["recovery"] = receipt(mutation, protocol)
                 await cur.execute("select status,count(*) as count from business_compute_jobs "
                                   "where audit_id=%s group by status",
                                   (result["recovery"]["audit_id"],))
@@ -90,9 +94,11 @@ async def read_recovery_status(repository, rebuild_id, *, user):
 
 async def recover_contract_replacement(repository, rebuild_id, *, user, session_id,
                                        idempotency_key, base_revision, impact,
-                                       operation_id, diagnostics_id, reauthorize):
+                                       operation_id, diagnostics_id, reauthorize, release_prior_choices=False):
     """One atomic input restore; caller must recheck the real current session."""
     from psycopg.types.json import Jsonb
+
+    protocol = historical.PROTOCOL if release_prior_choices else PROTOCOL
 
     await require_recovery_actor(repository, user, session_id)
     if (not idempotency_key or not callable(reauthorize)
@@ -115,7 +121,7 @@ async def recover_contract_replacement(repository, rebuild_id, *, user, session_
                             "entity_id": rebuild_id, "operation": "restore", "base_revision": base_revision}
                 if any(existing.get(key) != value for key, value in expected.items()):
                     raise RecoveryRejected(409, "source_contract_recovery_idempotency_conflict")
-                return {**receipt(existing), "replayed": True}
+                return {**receipt(existing, protocol), "replayed": True}
             await cur.execute("insert into business_revisions(entity_key,revision) values(%s,0) "
                               "on conflict(entity_key) do nothing", (ENTITY_KEY,))
             await cur.execute("select revision from business_revisions where entity_key=%s for update",
@@ -123,8 +129,12 @@ async def recover_contract_replacement(repository, rebuild_id, *, user, session_
             current_revision = int((await cur.fetchone())["revision"])
             if current_revision != base_revision:
                 raise RecoveryRejected(409, "source_contract_recovery_revision_conflict")
-            await restore_replacement(cur, rebuild_id, user=user)
-            await advance_input_revision(cur, DependencyScope(org_id=user.org_id, global_write=True))
+            if release_prior_choices:
+                scope, records, released_hashes = await historical.release_choices(cur, rebuild_id, user.org_id)
+            else:
+                await restore_replacement(cur, rebuild_id, user=user)
+                scope = DependencyScope(org_id=user.org_id, global_write=True)
+            await advance_input_revision(cur, scope)
             revision = current_revision + 1
             await cur.execute("update business_revisions set revision=%s,updated_at=now() where entity_key=%s",
                               (revision, ENTITY_KEY))
@@ -137,26 +147,35 @@ async def recover_contract_replacement(repository, rebuild_id, *, user, session_
                        '{}'::jsonb,%s,%s,'collection')""",
                 (audit_id, operation_id, diagnostics_id, user.user_id, ENTITY_KEY,
                  idempotency_key, session_id, idempotency_key, rebuild_id, base_revision, revision,
-                 Jsonb({"protocol": PROTOCOL, "rebuild_id": rebuild_id}), Jsonb(impact.model_dump())))
-            queued = await queue_source_contract_projection_jobs(
-                cur, impact, audit_id=audit_id, operation_id=operation_id, diagnostics_id=diagnostics_id,
-                source_detail="source_contract_recovery", rows_imported=0, rows_skipped=0)
-            result = {"protocol": PROTOCOL, "rebuild_id": rebuild_id, "status": "restored",
+                 Jsonb({"protocol": protocol, "rebuild_id": rebuild_id}), Jsonb(impact.model_dump())))
+            audit = dict(audit_id=audit_id, operation_id=operation_id, diagnostics_id=diagnostics_id)
+            if release_prior_choices:
+                reused = await historical.pending_original_jobs(cur, records)
+                queued = [] if reused else await historical.queue_choice_refresh(cur, impact, scope, records, **audit)
+            else:
+                queued = await queue_source_contract_projection_jobs(
+                    cur, impact, **audit, source_detail="source_contract_recovery", rows_imported=0, rows_skipped=0)
+            result = {"protocol": protocol, "rebuild_id": rebuild_id,
+                      "status": "choices_released" if release_prior_choices else "restored",
                       "audit_id": audit_id, "operation_id": operation_id, "diagnostics_id": diagnostics_id,
                       "revision": revision, "requires_reprojection": True, "queued_job_count": len(queued)}
+            if release_prior_choices:
+                result["released_hashes"] = released_hashes
+                result["reused_job_ids"] = reused
             body = MutationDryRunRequest(operation="restore", entity_type="contract_ledger",
                 entity_id=rebuild_id, revision_scope="collection", base_revision=base_revision,
                 client_mutation_id=idempotency_key, idempotency_key=idempotency_key, actor_session_id=session_id)
             result["event_sequence"] = await _append_change_event(cur, body=body, user=user,
                 audit_id=audit_id, operation_id=operation_id, diagnostics_id=diagnostics_id, revision=revision,
-                authoritative={"revision": revision, "invalidation": {"global": True, "project_ids": []}},
+                authoritative={"revision": revision, "invalidation": {"global": scope.global_write,
+                                "project_ids": list(scope.project_ids)}},
                 content_hash="", scope_key="__org__")
             await cur.execute("update business_mutations set authoritative_result=%s where audit_id=%s",
                               (Jsonb(result), audit_id))
             # Revocation/account changes while waiting or restoring abort the
             # whole transaction, including journal, jobs, revisions and event.
             await reauthorize()
-    return {**result, "replayed": False}
+    return {**receipt({"authoritative_result": result}, protocol), "replayed": False}
 
 
 async def run_replacement_job(repository, rebuild_id, *, run_id, job_id, user, session_id, reauthorize):
