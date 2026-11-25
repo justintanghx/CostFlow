@@ -2042,7 +2042,7 @@ class HttpCloudRuntime:
         self._global_authority_epoch = 0
         self._project_authority_epochs: dict[tuple[str, str, str], int] = {}
         self._project_change_epochs: dict[str, int] = {}
-        self._project_fact_load_locks: dict[tuple[str, str, str], threading.RLock] = {}
+        self._project_fact_load_locks: dict[tuple[str, str, str, bool], threading.RLock] = {}
         self._scope_validation_versions: dict[str, int] = {}
         self._memory_snapshots: dict[str, SnapshotEnvelope] = {}
         self._snapshot_load_local = threading.local()
@@ -2596,10 +2596,10 @@ class HttpCloudRuntime:
         return (scope.view_key in PROJECT_FACT_VIEW_KEYS and scope.project_id != "__org__"
                 and bool(getattr(self._adapter, "supports_project_facts", False)))
 
-    def _project_fact_lock(self, scope: CloudScope):
+    def _project_fact_lock(self, scope: CloudScope, *, local_read=False):
         with self._authority_lock:
             return self._project_fact_load_locks.setdefault(
-                (scope.account_id, scope.org_id, scope.project_id), threading.RLock())
+                (scope.account_id, scope.org_id, scope.project_id, local_read), threading.RLock())
 
     @staticmethod
     def _project_facts_scope(scope: CloudScope) -> CloudScope:
@@ -2776,7 +2776,7 @@ class HttpCloudRuntime:
 
             return self._cache._validated_flow_view(envelope, grants, validate, head_digest=head_digest)
 
-        with self._project_fact_lock(scope) if self._uses_project_facts(scope) else nullcontext():
+        with self._project_fact_lock(scope, local_read=last_known) if self._uses_project_facts(scope) else nullcontext():
             preview = confirmed = None
             cycle = getattr(self._snapshot_load_local, "cycle", None)
             if last_known:
@@ -2901,7 +2901,10 @@ class HttpCloudRuntime:
     def _load_last_known_snapshot(self, scope: CloudScope, *, consume_fresh=None,
                                   prepare_grouped_display=False) -> _LastKnownSnapshotLoad | None:
         if self._uses_project_facts(scope):
-            with self._project_fact_lock(scope):
+            # A slow online confirmation can own the download lock for the
+            # entire network timeout. Local previews have their own lock and
+            # still verify the content, account, scope and authority epoch.
+            with self._project_fact_lock(scope, local_read=True):
                 facts = self._load_last_known_snapshot(self._project_facts_scope(scope))
                 if facts is None:
                     # Original-name groups can have real rows and totals without

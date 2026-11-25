@@ -82,6 +82,35 @@ class _FactsAdapter:
         return SnapshotEnvelope(manifest, deepcopy(self.bundle))
 
 
+def test_verified_project_remains_readable_during_online_refresh(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    runtime, adapter, _, scope = _runtime(tmp_path)
+    first = runtime.load_validated_view_snapshot(scope)
+    runtime.invalidate_snapshot(scope)
+    waiting, release = Event(), Event()
+    original = adapter.fetch_snapshot_manifest
+
+    def pending(selected):
+        waiting.set()
+        assert release.wait(10)
+        return original(selected)
+
+    monkeypatch.setattr(adapter, "fetch_snapshot_manifest", pending)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        live = pool.submit(runtime.load_validated_view_snapshot, scope, revalidate=True)
+        try:
+            assert waiting.wait(5)
+            local = pool.submit(runtime.load_validated_view_snapshot, scope, last_known=True)
+            kept = local.result(2)
+            assert kept.rows == first.rows
+            assert kept.source_manifest == first.source_manifest
+        finally:
+            release.set()
+        assert live.result(5).rows == first.rows
+
+
 def _runtime(tmp_path, *, canonical_financial_values=False):
     adapter = _FactsAdapter(_bundle(canonical_financial_values=canonical_financial_values))
     cache = VerifiedSnapshotStore(tmp_path / "facts.sqlite", protector=_Protector())
