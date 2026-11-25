@@ -396,6 +396,9 @@ class CloudRuntimeAdapter(Protocol):
     ) -> Iterable[ChangeEvent]: ...
 
 
+_UNCONDITIONAL_WRITE = object()
+
+
 class VerifiedSnapshotStore:
     """Encrypted current-snapshot store with an atomic per-scope switch.
 
@@ -1427,9 +1430,10 @@ class VerifiedSnapshotStore:
                 raise SnapshotVerificationError("metadata cache base changed before commit")
         return replace(envelope, manifest=replace(envelope.manifest, event_sequence=sequence))
 
-    def _activate_verified_envelope(self, envelope: SnapshotEnvelope, *, expected_flow_base_root=None, expected_project_base=None, expected_flow_base=None) -> SnapshotEnvelope:
+    def _activate_verified_envelope(self, envelope: SnapshotEnvelope, *, expected_flow_base_root=None, expected_project_base=None, expected_flow_base=None, if_current=_UNCONDITIONAL_WRITE) -> SnapshotEnvelope:
         """Persist an envelope already verified and validated by ``HttpCloudRuntime``."""
-        if envelope.manifest.content_hash_schema == "flow_bucket_root.v1":
+        if (envelope.manifest.content_hash_schema == "flow_bucket_root.v1" or
+                envelope.manifest.content_hash_schema == "project_bucket_root.v2" and if_current is not _UNCONDITIONAL_WRITE):
             _verify_snapshot(envelope, expected=envelope.manifest)
         elif envelope.manifest.content_hash_schema != "snapshot_canonical.v1" and expected_project_base is None:
             raise SnapshotVerificationError("project root cache persistence is not yet supported without its verified base")
@@ -1456,6 +1460,13 @@ class VerifiedSnapshotStore:
         protected = None if block_store or project_store else self._protector.protect(_compressed_snapshot_payload(envelope.payload))
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if if_current is not _UNCONDITIONAL_WRITE:
+                row = conn.execute("SELECT cache_key,event_sequence FROM verified_snapshots WHERE scope_key=?",
+                                   (scope_key,)).fetchone()
+                previous = tuple(row) if row is not None else None
+                expected = (_cache_key(if_current), if_current.event_sequence) if if_current is not None else None
+                if previous != expected:
+                    raise SnapshotVerificationError("local publication changed during incremental read")
             if project_store:
                 previous = None
                 if expected_project_base is not None:
@@ -1492,6 +1503,12 @@ class VerifiedSnapshotStore:
                             current["cache_key"] != _cache_key(expected_flow_base.manifest)
                             or current["event_sequence"] != expected_flow_base.manifest.event_sequence):
                         raise SnapshotVerificationError("FLOW cache event base changed before commit")
+                elif if_current is not _UNCONDITIONAL_WRITE and if_current is not None:
+                    if if_current.content_hash_schema == "flow_bucket_root.v1":
+                        current = conn.execute("SELECT payload FROM verified_snapshots WHERE scope_key=?", (scope_key,)).fetchone()
+                        previous = self._decode_payload(bytes(current["payload"])).get(REFERENCE)
+                        if not previous or previous.get("manifest", {}).get("root") != if_current.content_hash:
+                            raise SnapshotVerificationError("FLOW incremental read base root differs")
                 stub = write(conn, scope_key, envelope.payload,
                     lambda value: self._protector.protect(_compressed_snapshot_payload(value)), previous=previous)
                 protected = self._protector.protect(_compressed_snapshot_payload(stub))
@@ -2339,9 +2356,7 @@ class HttpCloudRuntime:
                     or not callable(atomic_fetch)):
                 raise
             if self._uses_packaged_database(scope):
-                pending = CloudRuntimeError("waiting for the matching FLOW publication")
-                pending.code, pending.status_code = "runtime_snapshot_pending", 503
-                raise pending from exc
+                return self._read_cloud_changes(scope, self._read_packaged_edition(scope), invalidation_version)
             downloaded = atomic_fetch(scope)
             if downloaded.manifest.content_hash_schema != "flow_bucket_root.v1":
                 raise SnapshotVerificationError("FLOW bootstrap requires complete root authority") from exc
@@ -2503,24 +2518,21 @@ class HttpCloudRuntime:
             payload = packaged.payload
             if manifest.preferences and scope.view_key == "project_facts":
                 payload = {**payload, "preferences": deepcopy(manifest.preferences)}
-            if scope.view_key == "project_facts" and manifest.content_hash_schema == "project_bucket_root.v2":
-                from .project_fact_store import ProjectFactStore
+            if packaged.manifest.revision == manifest.revision:
+                try:
+                    if scope.view_key == "project_facts" and manifest.content_hash_schema == "project_bucket_root.v2":
+                        from .project_fact_store import ProjectFactStore
 
-                payload = ProjectFactStore(payload)
-            bound = SnapshotEnvelope(manifest, payload)
-            try:
-                if packaged.manifest.revision != manifest.revision:
-                    raise SnapshotVerificationError("business edition revision differs")
-                _verify_snapshot(bound, expected=manifest)
-            except SnapshotVerificationError as exc:
-                pending = CloudRuntimeError("newer cloud data requires verified incremental synchronization")
-                pending.code, pending.status_code = "runtime_snapshot_pending", 503
-                raise pending from exc
-            return self._activate_downloaded_snapshot(scope, bound, manifest, invalidation_version)
+                        payload = ProjectFactStore(payload)
+                    bound = SnapshotEnvelope(manifest, payload)
+                    _verify_snapshot(bound, expected=manifest)
+                except (ValueError, SnapshotVerificationError):
+                    pass
+                else:
+                    return self._activate_downloaded_snapshot(scope, bound, manifest, invalidation_version)
+            return self._read_cloud_changes(scope, packaged, invalidation_version)
         if self._uses_packaged_database(scope):
-            pending = CloudRuntimeError("requested scope is awaiting the organization's incremental publication")
-            pending.code, pending.status_code = "runtime_snapshot_pending", 503
-            raise pending
+            return self._read_cloud_changes(scope, None, invalidation_version)
         profile_fetch = getattr(self._adapter, "fetch_profile_snapshot", None)
         if scope.view_key in {"project_info", "cost_summary"} and callable(profile_fetch):
             base = self._memory_snapshots.get(scope_key) or self._cache.load_current(scope)
@@ -2572,6 +2584,46 @@ class HttpCloudRuntime:
         self._memory_snapshots[_scope_key(scope)] = activated
         self._known_hashes[_scope_key(scope)] = manifest.content_hash
         self._mark_scope_validated(scope, invalidation_version)
+        return activated
+
+    def _read_cloud_changes(self, scope, base, epoch):
+        read = getattr(self._adapter, "fetch_changed_snapshot", None)
+        if not callable(read):
+            pending = CloudRuntimeError("verified cloud changes are unavailable")
+            pending.code, pending.status_code = "runtime_snapshot_pending", 503
+            raise pending
+        disk_before = self._cache.current_manifest(scope)
+        current = self._memory_snapshots.get(_scope_key(scope)) or self._cache.load_current(scope)
+        if current is not None and current.manifest.state in {"ready", "verified_empty"} and (
+                base is None or current.manifest.event_sequence >= base.manifest.event_sequence):
+            base = current
+        try:
+            downloaded = read(scope, base)
+            if downloaded.manifest.scope != scope:
+                raise SnapshotVerificationError("incremental cloud read returned an unrelated scope")
+            _verify_snapshot(downloaded, expected=downloaded.manifest)
+        except CloudRuntimeError as exc:
+            if (base is None or isinstance(exc, CloudRuntimeAuthError) or
+                    not isinstance(exc, SnapshotVerificationError) and getattr(exc, "status_code", None) not in (404, 409)):
+                raise
+            # The rejected successor has never owned the visible model. Keep
+            # its failure visible and preserve the independently verified base.
+            failure = CloudRuntimeError("current cloud update could not be verified")
+            failure.code, failure.status_code = "runtime_incremental_read_unavailable", 502
+            failure.diagnostics_id = getattr(exc, "diagnostics_id", "")
+            raise failure from exc
+        if disk_before is not None and downloaded.manifest.event_sequence < disk_before.event_sequence:
+            raise SnapshotVerificationError("incremental cloud read predates the current local publication")
+        downloaded = _bind_authoritative_footer(downloaded, downloaded.manifest)
+        _validate_authoritative_snapshot_payload(downloaded, expected_scope=scope,
+                                                authorized_project_ids=self._authorized_project_ids)
+        self._require_authority_epoch(epoch, scope)
+        activated = self._cache._activate_verified_envelope(downloaded, if_current=disk_before)
+        with self._authority_lock:
+            self._require_authority_epoch(epoch, scope)
+            self._memory_snapshots[_scope_key(scope)] = activated
+            self._known_hashes[_scope_key(scope)] = activated.manifest.content_hash
+            self._mark_scope_validated(scope, epoch)
         return activated
 
     def _uses_project_facts(self, scope: CloudScope) -> bool:
@@ -4433,6 +4485,53 @@ class HttpxCloudRuntimeAdapter:
         result = SnapshotEnvelope(manifest=target, payload=payload)
         _verify_snapshot(result, expected=target)
         return result
+
+    def fetch_changed_snapshot(self, scope, base):
+        from .snapshot_parts import read_changed_payload
+
+        if base is not None and base.manifest.scope != scope:
+            raise SnapshotVerificationError("incremental read base scope differs")
+        params = _snapshot_scope_params(scope, complete_flow=True)
+        if scope.view_key == "flow":
+            items = params.items() if isinstance(params, dict) else params
+            params = [*items, ("flow_row_hash_schema", self._flow_row_hash_schema)]
+
+        def request(body):
+            return self._request("POST", "/runtime/snapshots/parts", params=params, json_body=body,
+                expected_user_id=scope.account_id)
+
+        first = request({})
+        _validate_snapshot_response_scope(first.get("manifest") or {}, scope)
+        manifest = _manifest_from_payload(scope, first["manifest"])
+        _validate_manifest(manifest)
+        if scope.view_key == "flow" and (
+                manifest.content_hash_schema != "flow_bucket_root.v1"
+                or manifest.authoritative_footer.get("schema_version") != "flow_footer.bucket.v1"
+                or manifest.authoritative_footer.get("row_content_hash_schema") != self._flow_row_hash_schema):
+            raise SnapshotVerificationError("incremental FLOW response lacks the negotiated row checksum")
+        root = first.get("root")
+
+        def fetch(keys):
+            response = request({"root": root, "parts": keys})
+            if response.get("root") != root:
+                raise SnapshotVerificationError("cloud publication changed during incremental read")
+            return response.get("parts")
+
+        try:
+            payload = read_changed_payload(base.payload if base else None, root, fetch)
+            if manifest.content_hash_schema == "flow_bucket_root.v1":
+                from .flow_bucket_hash import bundle_root_context
+                from .flow_row_store import FlowRowStore
+
+                binding = dict(scope_key=scope.project_id, view_key=scope.view_key, revision=manifest.revision)
+                payload["rows"] = FlowRowStore(bundle_root_context(binding, payload), payload["rows"])
+            elif manifest.content_hash_schema == "project_bucket_root.v2":
+                from .project_fact_store import ProjectFactStore
+
+                payload = ProjectFactStore(payload)
+        except (KeyError, ValueError, TypeError) as exc:
+            raise SnapshotVerificationError("incremental snapshot content is invalid") from exc
+        return SnapshotEnvelope(manifest, payload)
 
     def fetch_authoritative_snapshot(self, scope: CloudScope) -> SnapshotEnvelope:
         """Fetch one response whose embedded manifest binds its complete payload."""

@@ -15,7 +15,9 @@
     "costflow/services/cloud_runtime.py",
     "scripts/export_business_database.py",
     "scripts/release.ps1",
-    "business_api/business_editions.py"
+    "business_api/business_editions.py",
+    "business_api/runtime_snapshot_parts.py",
+    "costflow/services/snapshot_parts.py"
   ],
   "review_sha256": {
     "README.md": "24c226936536ce3182d37f5afe3cd655728ca555947788e5b1f21b23a6be2506",

@@ -1,0 +1,110 @@
+"""Authenticated reads of missing bytes from the existing cloud projection."""
+import base64
+import gzip
+import json
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, StringConstraints
+
+from costflow.services.snapshot_parts import BATCH, index_payload
+
+from .file_imports import ORG_ID
+from .models import UserContext
+from .read_models import ReadModelUnavailable
+from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY
+
+Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+class PartRequest(BaseModel):
+    root: Digest | None = None
+    parts: list[Digest] = Field(default_factory=list, max_length=BATCH)
+
+
+def _index(snapshot, view, scope, sequence):
+    payload, content_hash, revision, _ = snapshot
+    metadata = payload
+    if PAYLOAD_GZIP_KEY in payload:
+        payload = {**json.loads(gzip.decompress(payload[PAYLOAD_GZIP_KEY])), "preferences": payload.get("preferences", {})}
+    if metadata.get("state") not in {"verified_empty", "ready"}:
+        raise ReadModelUnavailable("cloud publication is pending")
+    paging = payload.get("paging") or {}
+    schema = "flow_bucket_root.v1" if view == "flow" else "snapshot_canonical.v1"
+    if view == "project_facts" and (payload.get("bucket_manifest") or {}).get("root") == content_hash:
+        schema = "project_bucket_root.v2"
+    manifest = dict(view_key=view, scope_key=scope, event_sequence=sequence, revision=revision,
+                    content_hash=content_hash, content_hash_schema=schema, state=metadata["state"],
+                    presentation_contract_version=metadata["presentation_contract_version"],
+                    missing_requirements=payload.get("missing_requirements", []), total_count=metadata["total_count"],
+                    full_content_hash=paging.get("full_content_hash", ""), logical_hash=paging.get("logical_hash", ""),
+                    next_cursor=paging.get("next_cursor", ""), preferences=payload.get("preferences", {}),
+                    authoritative_footer=((payload.get("presentation") or {}).get("metadata") or {}).get("authoritative_footer", {}))
+    root, nodes = index_payload(payload)
+    return dict(root=root, nodes=nodes, manifest=manifest), content_hash, revision, ""
+
+
+def create_snapshot_parts_router(require_user):
+    from .app import (
+        _requested_presentation_contract_version,
+        _require_runtime_scope_access,
+        _runtime_event_scope_keys,
+        _runtime_materialized_snapshot,
+    )
+
+    router = APIRouter()
+
+    @router.post("/runtime/snapshots/parts")
+    async def read_parts(body: PartRequest, request: Request, view_key: str, scope_key: str = "__org__",
+                         flow_row_hash_schema: str = "flow_row_buckets.v1",
+                         source_keys: list[str] = Query(default_factory=list), project_ids: list[str] = Query(default_factory=list),
+                         limit: int = Query(default=1000, ge=1, le=1000), user: UserContext = Depends(require_user)):
+        from costflow.services.cloud_runtime import CLOUD_AUTHORITY_SNAPSHOT_KEYS
+
+        if user.org_id != ORG_ID:
+            raise HTTPException(403, detail={"code": "runtime_parts_organization_mismatch"})
+        if view_key not in CLOUD_AUTHORITY_SNAPSHOT_KEYS or (body.parts and not body.root):
+            raise HTTPException(400, detail={"code": "invalid_runtime_parts_request"})
+        state = request.app.state
+        scope = _require_runtime_scope_access(scope_key, user)
+        provider = state.read_model_provider
+        contract = _requested_presentation_contract_version(request)
+        flow = view_key == "flow"
+        row_schema = flow_row_hash_schema if flow else ""
+        facts_schema = request.headers.get("X-CostFlow-Project-Facts", "project_facts.v3")
+        try:
+            keys = tuple(await _runtime_event_scope_keys(provider, scope_key=scope, user=user, project_ids=tuple(project_ids)))
+            sequence = await state.change_event_store.latest_event_sequence(scope_key=scope, scope_keys=keys)
+            identity = ("snapshot-parts", user.org_id, user.user_id, user.role, tuple(sorted(user.project_ids)),
+                        scope, view_key, tuple(project_ids), tuple(source_keys), sequence, contract, row_schema, facts_schema, limit)
+            cache = state.runtime_snapshot_cache
+            cached = cache.peek((*identity, body.root)) if body.root else None
+            if cached is None:
+                snapshot = await _runtime_materialized_snapshot(cache, provider, view_key=view_key, scope_key=scope, user=user,
+                    event_sequence=sequence, event_scope_keys=keys, source_keys=tuple(source_keys), project_ids=tuple(project_ids),
+                    limit=limit, presentation_contract_version=contract, complete_flow=flow, flow_bundle=flow,
+                    flow_root=flow, flow_bucket_rows=flow, flow_row_hash_schema=row_schema, flow_parts=flow,
+                    flow_content_repository=state.repository, project_facts_schema=facts_schema)
+                result = await run_in_threadpool(_index, snapshot, view_key, scope, sequence)
+                if body.root and result[0]["root"] != body.root:
+                    raise HTTPException(409, detail={"code": "runtime_parts_changed"})
+
+                async def retained():
+                    return result
+
+                cached = await cache.get_or_load((*identity, result[0]["root"]), retained)
+        except ReadModelUnavailable as exc:
+            raise HTTPException(503, detail={"code": "runtime_snapshot_pending"}) from exc
+        except ValueError as exc:
+            raise HTTPException(400, detail={"code": "invalid_runtime_parts_request"}) from exc
+        index = cached[0]
+        try:
+            parts = {key: base64.b64encode(index["nodes"][bytes.fromhex(key)]).decode("ascii") for key in body.parts}
+        except KeyError as exc:
+            raise HTTPException(404, detail={"code": "runtime_part_missing"}) from exc
+        response = {"root": index["root"], "parts": parts} if body.root else {"root": index["root"], "manifest": index["manifest"]}
+        return JSONResponse(response, headers={"Cache-Control": "private, no-store"})
+
+    return router

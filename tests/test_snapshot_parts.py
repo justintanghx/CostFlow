@@ -1,0 +1,92 @@
+import base64
+import copy
+import json
+
+import pytest
+
+from costflow.services.snapshot_parts import index_payload, read_changed_payload
+
+
+def test_changed_bytes_round_trip_reordering_removal_and_no_change():
+    before = {"rows": [{"row_key": str(i), "amount": i, "project": "项目" + str(i % 5)} for i in range(1200)]}
+    after = copy.deepcopy(before)
+    after["rows"][541]["amount"] = 536
+    after["rows"] = after["rows"][50:] + after["rows"][:49] + [{"row_key": "new", "amount": 16}]
+    root, nodes = index_payload(after)
+    _, known = index_payload(before)
+    transferred = {}
+
+    def fetch(keys):
+        for key in keys:
+            binary = bytes.fromhex(key)
+            assert binary not in known and key not in transferred
+            transferred[key] = nodes[binary]
+        return {key: base64.b64encode(transferred[key]).decode() for key in keys}
+
+    assert read_changed_payload(before, root, fetch) == after
+    assert sum(map(len, transferred.values())) < len(json.dumps(after).encode()) // 2
+    assert read_changed_payload(after, root, lambda _: pytest.fail("unchanged content requested")) == after
+    with pytest.raises(ValueError, match="mismatch"):
+        read_changed_payload(before, root, lambda keys: dict.fromkeys(keys, "YQ=="))
+
+
+def test_cloud_parts_use_the_normal_authenticated_runtime_publication():
+    from business_api.change_events import InMemoryChangeEventStore
+    from costflow.services.cloud_runtime import canonical_snapshot_content_hash
+    from tests.test_business_api_runtime_events import _client, _event, _headers
+
+    with _client(InMemoryChangeEventStore([_event()])) as client:
+        params = {"view_key": "project_budget", "scope_key": "p1"}
+        from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+
+        hdr = {**_headers(), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
+        path = "/runtime/snapshots/parts"
+        assert client.post(path, params=params, json={}).status_code in (401, 426)
+        first = client.post(path, headers=hdr, params=params, json={})
+        assert first.status_code == 200, first.text
+        root = first.json()["root"]
+        def fetch(keys):
+            response = client.post(path, headers=hdr, params=params, json={"root": root, "parts": keys})
+            assert response.status_code == 200
+            return response.json()["parts"]
+        current = client.get("/runtime/snapshots", headers=hdr, params=params).json()
+        payload = read_changed_payload(None, root, fetch)
+        assert payload == current["payload"]
+        assert canonical_snapshot_content_hash(payload) == current["content_hash"] == first.json()["manifest"]["content_hash"]
+        invalid = client.post(path, headers=hdr, params=params, json={"root": root, "parts": ["0" * 64]})
+        assert invalid.status_code == 404
+
+
+
+def test_direct_read_checks_organization_before_opening_any_snapshot():
+    from business_api.change_events import InMemoryChangeEventStore
+    from tests.test_business_api_runtime_events import _Auth, _client, _headers
+
+    class ForeignAccount(_Auth):
+        async def user_from_bearer(self, token):
+            user = await super().user_from_bearer(token)
+            return user.model_copy(update={"org_id": "other-organization"})
+
+    with _client(InMemoryChangeEventStore(), auth_backend=ForeignAccount()) as client:
+        result = client.post("/runtime/snapshots/parts", params={"view_key": "project_budget"},
+                             headers=_headers(), json={})
+        assert result.status_code == 403
+        assert result.json()["code"] == "runtime_parts_organization_mismatch"
+
+
+def test_flow_revision_column_preserves_absence_null_and_types():
+    before = {"view_key": "flow", "rows": [{"values": {"amount": pos, "contract_override_revision": "12"}}
+                                          for pos in range(2000)]}
+    after = copy.deepcopy(before)
+    for row in after["rows"]:
+        row["values"]["contract_override_revision"] = 13
+    del after["rows"][3]["values"]["contract_override_revision"]
+    after["rows"][4]["values"]["contract_override_revision"] = None
+    root, nodes = index_payload(after)
+    traffic = []
+    def fetch(keys):
+        response = {key: base64.b64encode(nodes[bytes.fromhex(key)]).decode() for key in keys}
+        traffic.append(len(json.dumps(response)))
+        return response
+    assert read_changed_payload(before, root, fetch) == after
+    assert sum(traffic) < len(json.dumps(after)) // 5

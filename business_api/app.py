@@ -803,6 +803,7 @@ async def _runtime_materialized_snapshot(
     flow_row_hash_schema: str = "",
     flow_row_encoding: str = "normalized-row-arrays.v3",
     flow_chunk_sink: Any = None,
+    flow_parts: bool = False,
     flow_content_repository: Any = None,
     project_facts_schema: str = "project_facts.v2",
 ) -> tuple[dict[str, Any], str, str, str]:
@@ -957,6 +958,7 @@ async def _runtime_materialized_snapshot(
         generation,
         complete_flow,
         flow_bundle,
+        flow_parts,
         flow_root,
         row_checksum,
         flow_row_encoding,
@@ -1059,6 +1061,10 @@ async def _runtime_materialized_snapshot(
                     from_thread.run(require_registration)
 
             try:
+                if flow_parts:
+                    if registration is not None:
+                        await registration
+                    return materialized
                 encoded = await run_in_threadpool(lambda: encode_flow_bundle(
                     binding, payload, bucket_index=buckets, row_encoding=flow_row_encoding,
                     **({"before_end": before_end} if before_end is not None else {}),
@@ -1892,8 +1898,10 @@ def create_app(
         return active_graph.manifest()
 
     from .business_editions import create_business_edition_router
+    from .runtime_snapshot_parts import create_snapshot_parts_router
 
     app.include_router(create_business_edition_router(_require_user))
+    app.include_router(create_snapshot_parts_router(_require_user))
 
     @app.get("/runtime/snapshots/manifest", response_model=RuntimeSnapshotManifest)
     async def runtime_snapshot_manifest(
