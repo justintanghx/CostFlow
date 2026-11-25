@@ -4385,8 +4385,9 @@ class HttpxCloudRuntimeAdapter:
                 if self._publication_stop.wait(1.0):
                     raise CloudRuntimeError("snapshot preparation cancelled") from exc
 
-    def fetch_business_edition_patch(self, account, base, offset):
-        return self._request("GET", "/runtime/business-edition/patch", params={"base": base, "offset": str(offset)},
+    def fetch_business_edition_patch(self, account, base, offset, sequence):
+        return self._request("GET", "/runtime/business-edition/patch",
+                             params={"base": base, "offset": str(offset), "since": str(sequence)},
                              expected_user_id=account)
 
     def fetch_business_edition_key(self, account, expected):

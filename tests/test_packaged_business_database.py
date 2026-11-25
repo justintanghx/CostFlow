@@ -394,13 +394,14 @@ def test_authenticated_byte_patch_updates_one_field_without_blocking_existing_re
     transferred = []
     scope = CloudScope("user-1", "local", "__org__", "flow")
     sync = None
-    def fetch(account, base, offset):
+    expected_while_updating = original
+    def fetch(account, base, offset, sequence):
         with sqlite3.connect(sync.readable_path(old)) as db:
-            assert read_entry(db, key, "row", "flow", "test") == original
-        response = http.get("/runtime/business-edition/patch", params={"base":base,"offset":offset}, headers=_headers())
+            assert read_entry(db, key, "row", "flow", "test") == expected_while_updating
+        response = http.get("/runtime/business-edition/patch", params={"base":base,"offset":offset,"since":sequence}, headers=_headers())
         assert response.status_code == 200
         result = response.json()
-        transferred.append(len(base64.b64decode(result["bytes"])))
+        transferred.append(len(base64.b64decode(result.get("bytes", ""))))
         return result
     keys = packaged_business_database.EditionKeyCache(
         lambda account, expected: http.get("/runtime/business-edition/key", params={"key_id":expected}, headers=_headers()).json(),
@@ -416,6 +417,27 @@ def test_authenticated_byte_patch_updates_one_field_without_blocking_existing_re
         assert edition_root(db) == receipt["head"]
     with sqlite3.connect(old) as db:
         assert read_entry(db, key, "row", "flow", "test") == original
+    # Undo and reapply the edit without stranding a client whose current
+    # content matches the original installation at a later generation.
+    from shutil import copyfile
+
+    undone = tmp_path / "undone.sqlite"
+    redone = tmp_path / "redone.sqlite"
+    for source, target, sequence in [(old, undone, 3), (new, redone, 4)]:
+        copyfile(source, target)
+        with sqlite3.connect(target) as db:
+            db.execute("UPDATE edition_format SET sequence=?", (sequence,))
+    publish_patch(new, undone, directory, key)
+    publish_patch(undone, redone, directory, key)
+    expected_while_updating = revised
+    assert sync.refresh(old, scope)
+    expected_while_updating = original
+    assert sync.refresh(old, scope)
+    expected_while_updating = revised
+    assert not sync.refresh(old, scope)
+    with sqlite3.connect(sync.readable_path(old)) as db:
+        assert read_entry(db, key, "row", "flow", "test") == revised
+        assert db.execute("SELECT sequence FROM edition_format").fetchone() == (4,)
 
 def test_shifted_ranges_remain_local_when_two_distant_fields_change():
     import os

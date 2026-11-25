@@ -53,6 +53,12 @@ def publish_patch(old: Path, new: Path, directory: Path, key: bytes):
         if new_header[3] == old_header[3]:
             raise ValueError("different edition roots at the same capture time")
         published = directory / (old_header[2] + ".json")
+        # Content can return to a previous state (for example, a report
+        # correction and its undo). Preserve every old client's next hop.
+        if published.exists() and json.loads(published.read_bytes())["sequence"] <= old_header[3]:
+            history = directory / old_header[2]
+            history.mkdir(exist_ok=True)
+            published = history / (str(old_header[3]) + ".json")
         if published.exists():
             base, head = edition_root(previous), edition_root(current)
             if (base, head) != (old_header[2], new_header[2]):
@@ -95,7 +101,7 @@ def publish_patch(old: Path, new: Path, directory: Path, key: bytes):
             staged.unlink(missing_ok=True)
             raise
     try:
-        target = directory / (base + ".json")
+        target = published
         try:
             os.link(staged, target)
         except FileExistsError:

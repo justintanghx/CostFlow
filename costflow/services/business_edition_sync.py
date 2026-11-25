@@ -58,12 +58,12 @@ class EditionSync:
         try:
             active = self.readable_path(seed)
             key_id, base, sequence = _header(active)
-            identity = (scope.org_id, key_id, base)
+            identity = (scope.org_id, key_id, base, sequence)
             now = time.monotonic()
             if now < self.next_check.get(identity, 0):
                 return False
             self.next_check = {identity: now + 30}
-            response = self.fetch(scope.account_id, base, 0)
+            response = self.fetch(scope.account_id, base, 0, sequence)
             receipt = response["patch"]
             if receipt is None:
                 return False
@@ -74,7 +74,7 @@ class EditionSync:
             shadow = self.directory / key_id / (base + ".sqlite") if active == seed else active
             shadow.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryFile(dir=shadow.parent) as transfer:
-                self._receive_patch(scope.account_id, base, response, receipt, transfer)
+                self._receive_patch(scope.account_id, base, sequence, response, receipt, transfer)
                 if not shadow.exists():
                     with tempfile.TemporaryDirectory(dir=shadow.parent, prefix="edition-") as stage:
                         clone = Path(stage) / "edition.sqlite"
@@ -96,7 +96,7 @@ class EditionSync:
         finally:
             self.lock.release()
 
-    def _receive_patch(self, account, base, response, receipt, transfer):
+    def _receive_patch(self, account, base, sequence, response, receipt, transfer):
         digest = hashlib.sha256()
         while True:
             offset = transfer.tell()
@@ -109,6 +109,6 @@ class EditionSync:
             digest.update(chunk)
             if transfer.tell() == receipt["size"]:
                 break
-            response = self.fetch(account, base, transfer.tell())
+            response = self.fetch(account, base, transfer.tell(), sequence)
         if digest.hexdigest() != receipt["sha256"]:
             raise ValueError("business edition transfer hash mismatch")
