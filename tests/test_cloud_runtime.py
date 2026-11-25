@@ -1408,6 +1408,30 @@ def test_nonterminal_snapshot_is_revalidated_online_on_retry(tmp_path):
     assert adapter.manifest_calls == adapter.snapshot_calls == 2
 
 
+def test_incomplete_successor_keeps_complete_disk_edition_after_restart(tmp_path):
+    from costflow.services.cloud_runtime import CloudRuntimeError, HttpCloudRuntime, VerifiedSnapshotStore
+
+    scope = _scope()
+    complete = _ui_payload([{"id": "kept", "flow_detail": "Readable offline"}])
+    ready = _manifest("r1", complete, 1)
+    incomplete = _ui_payload([])
+    incomplete.update(complete=False, state="incomplete", missing_requirements=["source.incomplete"])
+    successor = _manifest("r2", incomplete, 2)
+    adapter = _Adapter([ready, successor], [_envelope(ready, complete)])
+    path = tmp_path / "offline.sqlite"
+    runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(path, protector=_Protector()))
+    runtime.load_authoritative_snapshot(scope)
+    with pytest.raises(CloudRuntimeError) as pending:
+        runtime.revalidate_authoritative_snapshot(scope)
+    assert pending.value.code == "runtime_snapshot_pending"
+    assert adapter.snapshot_calls == 1
+
+    offline = _Adapter([], [])
+    relaunched = HttpCloudRuntime(offline, cache=VerifiedSnapshotStore(path, protector=_Protector()))
+    assert relaunched.load_last_known_snapshot(scope).payload == complete
+    assert offline.manifest_calls == offline.snapshot_calls == 0
+
+
 def test_unchanged_nonterminal_snapshot_reuses_verified_memory_after_manifest_check(tmp_path):
     from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
 

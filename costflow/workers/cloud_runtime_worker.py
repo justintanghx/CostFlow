@@ -266,6 +266,7 @@ class CloudSnapshotWorker(QThread):
 class CloudScopeBundleWorker(QThread):
     """Load a complete set of verified scoped-workbench snapshots off the UI."""
 
+    last_known = pyqtSignal(int, object, object)
     loaded = pyqtSignal(int, object, object)
     failed = pyqtSignal(int, object, object)
 
@@ -276,6 +277,7 @@ class CloudScopeBundleWorker(QThread):
         scopes,
         generation: int,
         request_identity,
+        preview_directory=False,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -283,6 +285,7 @@ class CloudScopeBundleWorker(QThread):
         self._scopes = tuple(scopes)
         self._generation = int(generation)
         self._request_identity = request_identity
+        self._preview_directory = preview_directory
         self._cancelled = threading.Event()
 
     def cancel(self) -> None:
@@ -295,6 +298,22 @@ class CloudScopeBundleWorker(QThread):
             ready_before = self._runtime.ensure_session_ready()
             if not bool(getattr(ready_before, "active", False)):
                 raise RuntimeError("active cloud session is required")
+            if self._preview_directory and len(self._scopes) == 1:
+                scope = self._scopes[0]
+                read_local = getattr(self._runtime, "load_last_known_snapshot", None)
+                if scope.view_key == "project_info" and callable(read_local):
+                    try:
+                        from costflow.services.cloud_view_authority import validate_view_snapshot
+
+                        envelope = read_local(scope)
+                        cached = (validate_view_snapshot(envelope, expected_scope=scope)
+                                  if envelope is not None else None)
+                        if (cached is not None and cached.state in {"ready", "verified_empty"}
+                                and self._runtime.ensure_session_ready() == ready_before
+                                and not self._cancelled.is_set()):
+                            self.last_known.emit(self._generation, self._request_identity, {"snapshots": (cached,)})
+                    except Exception as exc:
+                        _mark_perf("CLOUD-CACHE-REJECTED", error=type(exc).__name__)
             snapshots = []
             for scope in self._scopes:
                 if self._cancelled.is_set():

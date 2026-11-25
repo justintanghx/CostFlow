@@ -3089,8 +3089,10 @@ class CloudAuthorityMixin:
             scopes=(scope,),
             generation=generation,
             request_identity=identity,
+            preview_directory=not bool(self.__dict__.get("_nav_cloud_project_catalog_revision")),
             parent=self,
         )
+        worker.last_known.connect(partial(self._v2_on_navigation_project_catalog_loaded, preview=True))
         worker.loaded.connect(self._v2_on_navigation_project_catalog_loaded)
         worker.failed.connect(self._v2_on_navigation_project_catalog_failed)
         self._v2_navigation_catalog_worker = worker
@@ -3098,7 +3100,7 @@ class CloudAuthorityMixin:
         worker.start()
         return True
 
-    def _v2_take_navigation_catalog_request(self, generation: int, identity):
+    def _v2_take_navigation_catalog_request(self, generation: int, identity, *, preview=False):
         request = self.__dict__.get("_v2_navigation_catalog_request")
         if (
             not isinstance(request, tuple)
@@ -3107,8 +3109,9 @@ class CloudAuthorityMixin:
             or tuple(request[1]) != tuple(identity)
         ):
             return None
-        self._v2_navigation_catalog_request = None
-        self._v2_navigation_catalog_worker = None
+        if not preview:
+            self._v2_navigation_catalog_request = None
+            self._v2_navigation_catalog_worker = None
         return request[2]
 
     def _v2_finish_navigation_catalog_failure(self, error) -> None:
@@ -3132,10 +3135,13 @@ class CloudAuthorityMixin:
         generation: int,
         identity,
         result,
+        *,
+        preview=False,
     ) -> None:
         requested_scope = self._v2_take_navigation_catalog_request(
             generation,
             identity,
+            preview=preview,
         )
         if requested_scope is None:
             return
@@ -3227,6 +3233,10 @@ class CloudAuthorityMixin:
         error,
     ) -> None:
         if self._v2_take_navigation_catalog_request(generation, identity) is None:
+            return
+        if (_is_transient_cloud_read_failure(error)
+                and self.__dict__.get("_nav_cloud_project_catalog_revision")):
+            self._v2_set_data_state_banner(t("status.cloud.last_known_readonly"), tone="warning")
             return
         self._v2_finish_navigation_catalog_failure(error)
 
@@ -3886,7 +3896,7 @@ class CloudAuthorityMixin:
             return False
         loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
         if self._v2_flow_base_is_complete() and (
-            loading_scope is None or self.__dict__.get("_v2_cloud_showing_last_known")
+            loading_scope is None or self._v2_flow_refresh_has_readable_base()
         ):
             return False
         self._v2_cloud_flow_complete_action = action if callable(action) else None
@@ -4381,16 +4391,25 @@ class CloudAuthorityMixin:
 
         if not self._v2_flow_base_is_complete():
             return False
-        # An SSE/revision refresh owns the authority state while this marker is
-        # present.  A local search/filter must wait for that replacement rather
-        # than cancel its worker and restore an older base under the new
-        # generation.
-        if self.__dict__.get("_v2_cloud_loading_scope") is not None:
-            return False
         return self._v2_restore_flow_base_page()
 
+    def _v2_flow_refresh_has_readable_base(self) -> bool:
+        """Keep locally verified rows readable while refreshing the identical scope."""
+        loading = self.__dict__.get("_v2_cloud_loading_scope")
+        if loading is None or not self._v2_flow_base_is_complete():
+            return False
+        identity = _cloud_scope_identity(loading)
+        base = self.__dict__.get("_v2_cloud_flow_base_snapshot")
+        current = self.__dict__.get("_v2_cloud_snapshot")
+        return all(identity[:4]) and (
+            identity == _cloud_scope_identity(getattr(base, "scope", None))
+            == _cloud_scope_identity(getattr(current, "scope", None))
+            == _cloud_scope_identity(self._v2_cloud_scope_for_mode(ViewMode.FLOW))
+        )
+
     def _v2_restore_flow_base_page(self) -> bool:
-        if self.__dict__.get("_v2_cloud_loading_scope") is not None:
+        refreshing = self.__dict__.get("_v2_cloud_loading_scope") is not None
+        if refreshing and not self._v2_flow_refresh_has_readable_base():
             return False
         base = self.__dict__.get("_v2_cloud_flow_base_snapshot")
         scope = self.__dict__.get("_v2_cloud_flow_scope")
@@ -4411,7 +4430,7 @@ class CloudAuthorityMixin:
             or self.__dict__.get("_v2_cloud_flow_pending_query_hash")
             or str(getattr(current, "query_hash", "") or "")
         )
-        if retiring_query:
+        if retiring_query and not refreshing:
             worker = self.__dict__.get("_v2_cloud_snapshot_worker")
             if worker is not None:
                 cancel = getattr(worker, "cancel", None)
@@ -4428,7 +4447,10 @@ class CloudAuthorityMixin:
         self._v2_cloud_flow_pending_query_hash = ""
         self._v2_cloud_flow_pending_action = None
         self._v2_cloud_flow_load_all = False
-        state.restore(scope, base, generation=generation)
+        # A presentation-only restore must leave the replacement worker and its
+        # authority generation in charge of publishing the next revision.
+        if not refreshing:
+            state.restore(scope, base, generation=generation)
         rows, flat_layout = self._v2_cloud_grid_rows(base, ViewMode.FLOW)
         display, footer = self._v2_cloud_financial_binding(base, ViewMode.FLOW, rows)
         display_rows, display_flat_layout = self._v2_cloud_local_display_rows(
@@ -5314,6 +5336,23 @@ class CloudAuthorityMixin:
                 self._v2_request_authoritative_view(
                     mode, preserve_verified_surface=True, restore_cached_surface=False)
                 return
+        current = self.__dict__.get("_v2_cloud_snapshot")
+        snapshot_state = str(getattr(snapshot, "state", "") or "")
+        if (not local_repaint and snapshot_state in {"building", "incomplete", "failed"}
+                and _snapshot_has_complete_last_known_view(current)
+                and _cloud_scope_identity(current.scope) == _cloud_scope_identity(scope)):
+            # The server has reported progress, not a replacement data set.
+            # Keep the published model, selection, and totals together.
+            self._v2_cloud_loading_scope = None
+            self._v2_cloud_snapshot_worker = None
+            self._v2_cloud_showing_last_known = True
+            key = ("status.cloud.results_pending" if snapshot_state == "building"
+                   else "status.cloud.results_unavailable")
+            self._v2_cloud_page_unavailable_reason = {"message_key": key}
+            self._v2_set_cloud_view_footer_status("status.cloud.last_known_readonly")
+            self._v2_update_transient_read_only_state()
+            self._v2_schedule_cloud_read_recovery(scope, generation)
+            return
         was_last_known = bool(self.__dict__.get("_v2_cloud_showing_last_known"))
         if not local_repaint:
             recovery = self.__dict__.get("_v2_cloud_read_recovery_timer")
@@ -5328,7 +5367,6 @@ class CloudAuthorityMixin:
         pending_query_cursor = str(
             self.__dict__.get("_v2_cloud_flow_pending_query_cursor") or ""
         )
-        snapshot_state = str(getattr(snapshot, "state", "") or "")
         incomplete_message = ""
         if snapshot_state not in {"ready", "verified_empty"}:
             self._v2_cloud_loading_scope = None

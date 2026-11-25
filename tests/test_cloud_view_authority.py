@@ -4420,14 +4420,13 @@ def test_same_scope_sse_reread_keeps_verified_rows_without_applying_event_payloa
         assert refresh_worker is not None
         assert window._v2_cloud_authority_state.current(scope) is None
 
-        # Local interactions must wait for the SSE-owned authoritative reread;
-        # they may not cancel it and restore the old complete base under the
-        # replacement generation.
-        assert not window._v2_restore_complete_flow_base_for_local_action()
+        # Browse the verified base immediately while the new revision is in flight.
+        assert not window._v2_require_complete_flow(lambda: None)
+        assert window._v2_restore_complete_flow_base_for_local_action()
         dialog.search_all()
         assert dialog.lst_results.count() == 1
-        assert dialog.lst_results.item(0).text() != t("search.no_matches")
-        assert window._v2_cloud_flow_deferred_search_dialog is dialog
+        assert dialog.lst_results.item(0).text() == t("search.no_matches")
+        assert window.__dict__.get("_v2_cloud_flow_deferred_search_dialog") is None
         assert not window._v2_request_flow_query(
             search="needle",
             search_dialog=dialog,
@@ -10723,7 +10722,7 @@ def test_cloud_flow_summary_omits_totals_when_verified_contract_is_missing() -> 
     assert "33.00" not in summary.value
 
 
-def test_incomplete_authoritative_view_clears_stale_rows_and_explains_reason(
+def test_incomplete_replacement_preserves_verified_rows_and_explains_reason(
     loaded_window, qapp, request
 ) -> None:
     from costflow.services.i18n import current_language, set_language
@@ -10746,9 +10745,9 @@ def test_incomplete_authoritative_view_clears_stale_rows_and_explains_reason(
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
     assert window._v2_dyn_grid.grid_model().rows()
-    window._v2_grid_summary_bar.setText("stale summary")
-    window._v2_metric_strip.set_cards([("Stale", "1", "#000000")])
-    window._v2_metric_strip.setVisible(True)
+    previous_snapshot = window._v2_cloud_snapshot
+    previous_rows = tuple(window._v2_dyn_grid.grid_model().rows())
+    previous_summary = window._v2_grid_summary_bar.text()
 
     payload = _payload(scope, rows=[])
     payload["state"] = "incomplete"
@@ -10759,26 +10758,21 @@ def test_incomplete_authoritative_view_clears_stale_rows_and_explains_reason(
     )
 
     assert window._v2_request_authoritative_view()
-    assert _wait_until(
-        qapp,
-        lambda: t("status.cloud.data_incomplete") in window.lbl_table_hint.text(),
-    )
-    assert "scope.project_coverage" not in window.lbl_table_hint.text()
-    assert window._v2_dyn_grid.grid_model().rows() == []
-    assert window._v2_cloud_snapshot is None
-    assert window._v2_grid_summary_bar.text() == ""
-    assert window._v2_metric_strip.isHidden()
+    assert _wait_until(qapp, lambda: window._v2_cloud_showing_last_known)
+    assert tuple(window._v2_dyn_grid.grid_model().rows()) == previous_rows
+    assert window._v2_cloud_snapshot is previous_snapshot
+    assert window._v2_grid_summary_bar.text() == previous_summary
+    assert window._v2_dyn_grid.grid_model()._business_read_only
     assert not window._v2_data_state_banner.isHidden()
-    assert "云端数据不完整" in window._v2_data_state_banner.text()
+    assert t("status.cloud.results_unavailable") in window._v2_data_state_banner.text()
 
     previous = current_language()
     try:
         set_language("en")
         window._v2_retranslate_ui()
         qapp.processEvents()
-        assert "Cloud data is incomplete" in window.lbl_table_hint.text()
-        assert "scope.project_coverage" not in window.lbl_table_hint.text()
-        assert "Cloud data is incomplete" in window._v2_data_state_banner.text()
+        assert t("status.cloud.results_unavailable") in window.lbl_table_hint.text()
+        assert t("status.cloud.results_unavailable") in window._v2_data_state_banner.text()
     finally:
         set_language(previous)
 
@@ -14091,10 +14085,12 @@ def test_scoped_bundle_worker_publishes_only_one_complete_verified_set(qapp) -> 
     assert tuple(scope.view_key for scope in runtime.scopes) == tuple(mode.value for mode in modes)
 
 
+@pytest.mark.parametrize("offline", [False, True])
 def test_navigation_catalog_load_is_background_atomic_and_reopens_pending_picker(
     loaded_window,
     qapp,
     monkeypatch,
+    offline,
 ) -> None:
     window = loaded_window
     catalog_scope = _Scope("acct", "org", "__org__", "project_info")
@@ -14147,6 +14143,14 @@ def test_navigation_catalog_load_is_background_atomic_and_reopens_pending_picker
         lambda: opened.append(True),
     )
 
+    if offline:
+        runtime.load_last_known_snapshot = lambda requested: runtime.envelopes[requested.view_key]
+
+        def offline_read(requested):
+            runtime.scopes.append(requested)
+            raise TimeoutError("offline")
+
+        runtime.load_authoritative_snapshot = offline_read
     assert window._v2_request_navigation_project_catalog()
     assert _wait_until(
         qapp,

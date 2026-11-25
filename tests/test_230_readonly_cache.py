@@ -36,17 +36,18 @@ def test_transient_refresh_keeps_last_complete_project_visible_readonly(loaded_w
     assert not window._v2_dispatch_authoritative_mutation(object())
 
 
-def test_last_known_disk_view_precedes_slow_online_read(loaded_window, qapp):
+@pytest.mark.parametrize("mode", list(ViewMode), ids=lambda mode: mode.value)
+def test_last_known_disk_view_precedes_slow_online_read(loaded_window, qapp, mode):
     import threading
 
     from costflow.services.cloud_view_authority import validate_view_snapshot
 
     window = loaded_window
-    scope = _Scope("acct", "org", "project", "flow")
+    scope = _Scope("acct", "org", "project", mode.value)
     cached = _envelope(scope, marker="saved-before-relaunch")
     entered = threading.Event()
     release = threading.Event()
-    runtime = _Runtime({"flow": cached})
+    runtime = _Runtime({mode.value: cached})
     runtime.load_last_known_snapshot = lambda _scope: cached
 
     def blocked(_scope):
@@ -59,7 +60,7 @@ def test_last_known_disk_view_precedes_slow_online_read(loaded_window, qapp):
         runtime, account_id="acct", org_id="org", project_id="project",
         authorized_project_ids=("project",), scope_factory=_Scope,
     )
-    window._v2_view_mode = ViewMode.FLOW
+    window._v2_view_mode = mode
     try:
         assert window._v2_request_authoritative_view()
         assert _wait_until(qapp, lambda: entered.is_set())

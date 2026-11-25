@@ -2290,6 +2290,16 @@ class HttpCloudRuntime:
         _validate_manifest(manifest)
         if manifest.scope != scope:
             raise SnapshotVerificationError("snapshot manifest scope mismatch")
+        if manifest.state in {"building", "incomplete", "failed"}:
+            previous = self._cache.current_manifest(scope)
+            if previous is not None and previous.state in {"ready", "verified_empty"}:
+                # A status transition carries no replacement business content.
+                # Do not fetch the partial payload or evict the durable edition.
+                error = CloudRuntimeError("new snapshot is not ready for publication")
+                error.code = ("runtime_snapshot_unavailable" if manifest.state == "failed"
+                              else "runtime_snapshot_pending")
+                error.status_code = 503
+                raise error
         scope_key = _scope_key(scope)
         memory_candidate = self._memory_snapshots.get(scope_key)
         if (
@@ -2459,7 +2469,8 @@ class HttpCloudRuntime:
         )
         self._require_authority_epoch(invalidation_version, scope)
         if downloaded.manifest.state not in {"ready", "verified_empty"}:
-            self._cache.clear_scope(scope)
+            # The pending candidate is process-local. A restart must still read
+            # the last complete publication until its successor is ready.
             self._memory_snapshots[_scope_key(scope)] = downloaded
             self._known_hashes[_scope_key(scope)] = manifest.content_hash
             return downloaded
