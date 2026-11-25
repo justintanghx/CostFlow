@@ -468,6 +468,7 @@ def locked_release(backend, *, lock_factory=ProductionWriteLock, clock=lambda: d
             owner.assert_owned()
             if plan.get("operation") == SFH_RECEIPT_UPDATE:
                 backend.verify_applied_sfh_schema()
+                backend.hook("incumbent_api_ready")
             if plan.get("operation") == "contract-091092":
                 backend.release_io.preflight_contract_transition(owner)
                 owner.assert_owned()
