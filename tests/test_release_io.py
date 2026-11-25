@@ -143,11 +143,14 @@ def actual_image(descriptor):
 
 
 @pytest.mark.parametrize("fault", ["none", "partial", "archive", "incoming"])
-def test_restored_archive_pair_is_verified_without_rewriting(tmp_path, monkeypatch, fault):
+@pytest.mark.parametrize("operation", ["contract-091092", "sfh-receipt-092"])
+def test_restored_archive_pair_is_verified_without_rewriting(tmp_path, monkeypatch, fault, operation):
     obj, owner = bare_io(tmp_path)
-    obj.plan.update(operation="contract-091092", contract_release_only=True, pristine_resume={})
-    obj.contract_admission = SimpleNamespace(release_only=True)
-    obj.contract_input_phase = "archives"
+    obj.plan.update(operation=operation, pristine_resume={})
+    if operation == "contract-091092":
+        obj.plan["contract_release_only"] = True
+        obj.contract_admission = SimpleNamespace(release_only=True)
+        obj.contract_input_phase = "archives"
     obj.restored_containers = {"original": {"id": "original-id"}}
     obj.input_stream = io.BytesIO(b"x" if fault == "incoming" else b"")
     directory = Path(obj.cfg["stage_directory"])
@@ -165,12 +168,12 @@ def test_restored_archive_pair_is_verified_without_rewriting(tmp_path, monkeypat
     before = contents()
     if fault == "none":
         obj.stage_and_verify(owner)
-        assert obj.contract_input_phase == "complete"
+        assert getattr(obj, "contract_input_phase", None) == ("complete" if operation == "contract-091092" else None)
         assert set(obj.archives) == {"recovery", "candidate"}
     else:
         with pytest.raises(RuntimeError):
             obj.stage_and_verify(owner)
-        assert obj.contract_input_phase == "archives"
+        assert getattr(obj, "contract_input_phase", None) == ("archives" if operation == "contract-091092" else None)
     assert contents() == before
 
 

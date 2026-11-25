@@ -7,6 +7,7 @@ All commands run synchronously in the lock owner's target-local environment.
 import hashlib
 import json
 import os
+import re
 import select
 import stat
 import sys
@@ -17,7 +18,13 @@ from zoneinfo import ZoneInfo
 from artifact_identity import chains, file_sha, inspect_archive, verify_engine_image
 from backup_collector import BackupCollector, StreamRunner
 from production_deploy_gate import validate_production_deploy_gate
-from single_lock_release import fingerprint, require, verified_incumbent_binding
+from single_lock_release import (
+    SFH_CHOICES_CANDIDATE,
+    SFH_RECEIPT_UPDATE,
+    fingerprint,
+    require,
+    verified_incumbent_binding,
+)
 
 UTC = timezone.utc  # noqa: UP017 -- production Python 3.10 has no datetime.UTC.
 
@@ -164,6 +171,13 @@ class LocalReleaseIO:
         self.guard(owner)
         proof = bound_document(self.plan["pristine_resume"])
         self.restored_containers = self.verify_previous_receipt(self.plan, proof, reconciled_allowed=True)
+        if self.plan["operation"] == SFH_RECEIPT_UPDATE:
+            gateway = self.restored_containers[self.cfg["gateway_name"]]["id"]
+            intent = bound_document(proof["sfh_receipt_files"]["kong-drain-intent.json"])
+            config_path = "/usr/local/kong/nginx-kong.conf"
+            actual = self.docker("exec", gateway, "sha256sum", config_path).decode().split()
+            require(actual == [intent["proxy_sha256"], config_path], "Original Kong proxy configuration changed")
+            self.guard(owner)
 
     @classmethod
     def verify_previous_receipt(cls, plan, proof, *, reconciled_allowed):
@@ -172,8 +186,11 @@ class LocalReleaseIO:
         state = bound_document(proof["state"])
         previous = Path(old["receipt_directory"])
         require_private_release_directory(previous)
+        sfh = plan.get("operation") == SFH_RECEIPT_UPDATE
         require(
-            verified_incumbent_binding(old) is not None and old["contract_release_only"] is True
+            verified_incumbent_binding(old) is not None
+            and (old.get("operation") == SFH_RECEIPT_UPDATE and old["candidate_image"] == SFH_CHOICES_CANDIDATE
+                 if sfh else old.get("contract_release_only") is True)
             and review["kind"] == "independently-reviewed-real-rehearsal"
             and review["result"] == "passed" and review["plan_sha256"] == proof["old_plan"]["sha256"]
             and Path(proof["state"]["path"]) == previous / "state.json"
@@ -183,6 +200,19 @@ class LocalReleaseIO:
             "Previous receipt does not permit a pristine release-only continuation",
         )
         names = {"candidate.json", "rollback.json", "state.json"}
+        if sfh:
+            require("pristine_resume" not in old and "manual_recovery" not in proof
+                    and old.get("migration_free") is plan.get("migration_free") is True
+                    and all(k not in old and k not in plan for k in ("contract_release_only", "publication_environment")),
+                    "Only the first automatically restored SFH image-only attempt may continue")
+            files = proof["sfh_receipt_files"]
+            require(set(files) == {"candidate.json", "rollback.json", "kong-drain-intent.json"},
+                    "Incomplete original SFH receipt")
+            names.add("kong-drain-intent.json")
+            for filename, reference in files.items():
+                path = previous / filename
+                require(Path(reference["path"]) == path and stat.S_ISREG(path.lstat().st_mode)
+                        and stable_file(path)[0] == reference["sha256"], "Original SFH receipt file changed")
         if "pristine_resume" in old:
             require(reconciled_allowed and state["status"] == "uncertain_operation_manual_readback_required",
                     "Unqualified repeat continuation")
@@ -217,9 +247,15 @@ class LocalReleaseIO:
         require({f.name for f in previous.iterdir()} == names, "Unexpected previous release receipt contents")
         for key in ("operation", "source", "recovery_source", "current_image", "candidate_image",
                     "recovery_image", "artifact_sha256", "verified_incumbent_rollback",
-                    "publication_environment", "backup_target_sha256", "configuration_sha256",
-                    "protected_inventory"):
+                    "backup_target_sha256", "configuration_sha256", "protected_inventory"):
             require(old[key] == plan[key], "Restored release identities differ")
+        if sfh:
+            for key in ("compose_sha256", "runtime_sha256", "file_sha256"):
+                require(old[key] == plan[key], "Restored SFH service configuration differs")
+            for key in ("managed_services", "engine_mode", "config_dependency_paths", "config_dependency_sha256"):
+                require(old["io"][key] == plan["io"][key], "Restored SFH runtime dependencies differ")
+        else:
+            require(old["publication_environment"] == plan["publication_environment"], "Restored release identities differ")
         for key in ("stage_directory", "daemon_id", "paths", "database", "managed_names", "gateway_name"):
             require(old["io"][key] == plan["io"][key], "Restored release target differs")
         for key, value in (("candidate", "candidate_image"), ("current", "current_image"),
@@ -237,6 +273,12 @@ class LocalReleaseIO:
         require({name: row["id"] for name, row in originals.items()} == pinned
                 and all(row["image"] == old["protected_inventory"]["service_images"][name]
                         for name, row in originals.items()), "Original containers differ from previous review")
+        if sfh:
+            gateway = originals[old["io"]["gateway_name"]]
+            intent = bound_document(proof["sfh_receipt_files"]["kong-drain-intent.json"])
+            require(intent["container"] == gateway["id"] and intent["image"] == gateway["image"]
+                    and intent["restore_override"] == "" and re.fullmatch("[0-9a-f]{64}", intent["proxy_sha256"]),
+                    "The SFH drain intent does not describe the restored gateway")
         return originals
 
     def verify_restored_containers(self, containers):
@@ -741,7 +783,7 @@ class LocalReleaseIO:
         )
         if "pristine_resume" in self.plan:
             require_private_release_directory(directory)
-            require(release_only and self.restored_containers
+            require((release_only or self.plan.get("operation") == SFH_RECEIPT_UPDATE) and self.restored_containers
                     and {f.name for f in directory.iterdir()} == {"recovery.tar", "candidate.tar"},
                     "Restored staging directory is not the complete original pair")
             self.assert_reserve()
@@ -754,7 +796,8 @@ class LocalReleaseIO:
                         "Restored archive differs from its reviewed descriptor")
                 self.archives[role] = archive
             require(self.input_stream.read(1) == b"", "Restored attempt accepts no incoming archives")
-            self.contract_input_phase = "complete"
+            if contract:
+                self.contract_input_phase = "complete"
             return
         require(not directory.exists(), "Existing staging attempt requires readback")
         directory.mkdir(mode=0o700)

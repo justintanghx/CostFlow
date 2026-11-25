@@ -348,6 +348,11 @@ def test_sfh_schema_free_images_require_their_reviewed_predecessor_and_artifacts
                 "verified_incumbent_rollback": {"config_id":previous,"oci_index":asset["oci_index"],
                     "archive_bytes":asset["bytes"],"archive_sha256":recovery_tar}}
         validate_bindings(plan)
+        if candidate == SFH_CHOICES_CANDIDATE:
+            validate_bindings({**plan, "pristine_resume": {"path": "independently-bound"}})
+        else:
+            with pytest.raises(RuntimeError):
+                validate_bindings({**plan, "pristine_resume": {}})
         for mismatch in ({"current_image":candidate}, {"recovery_source":source},
                          {"source":recovery_source}, {"migration_free":False},
                          {"artifact_sha256":{"candidate":recovery_tar,"recovery":recovery_tar}}):

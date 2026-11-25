@@ -22,6 +22,7 @@ from production_deploy_gate import load_production_deploy_gate
 from release_io import LocalReleaseIO
 from single_lock_release import (
     LOCK_PATH,
+    SFH_CHOICES_CANDIDATE,
     SFH_IMAGE_ARTIFACTS,
     SFH_IMAGE_PAIRS,
     SFH_RECEIPT_UPDATE,
@@ -152,7 +153,8 @@ def validate_bindings(plan):
     incumbent = verified_incumbent_binding(plan)
     if plan.get("operation") == SFH_RECEIPT_UPDATE:
         require(incumbent is not None and plan.get("migration_free") is True
-                and not {"pristine_resume", "contract_release_only", "publication_environment"} & plan.keys()
+                and not {"contract_release_only", "publication_environment"} & plan.keys()
+                and ("pristine_resume" not in plan or plan["candidate_image"] == SFH_CHOICES_CANDIDATE)
                 and (plan.get("current_image"), plan.get("candidate_image")) in SFH_IMAGE_PAIRS
                 and plan.get("current_image") == plan.get("recovery_image")
                 and tuple(plan.get("source", ())) == SFH_IMAGE_ARTIFACTS[plan["candidate_image"]][0]
@@ -1333,6 +1335,8 @@ def validate_entry_inputs(plan, evidence, plan_sha256):
         ref = plan["pristine_resume"]
         previous = bound_json(ref["path"], ref["sha256"])
         refs.extend([ref, previous["old_plan"], previous["old_review"], previous["state"]])
+        if plan.get("operation") == SFH_RECEIPT_UPDATE:
+            refs.extend(previous["sfh_receipt_files"].values())
         if "manual_recovery" in previous:
             refs.append(previous["manual_recovery"])
     if plan.get("operation") == "contract-091092":
