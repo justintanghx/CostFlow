@@ -401,3 +401,19 @@ def test_shifted_ranges_remain_local_when_two_distant_fields_change():
     delta = _aligned_edits(original, edited)
     assert len(json.dumps(delta)) < 1024
     assert _patched(original, delta) == edited
+
+
+def test_packaged_picker_selections_use_each_dimension_and_deduplicate_shared_groups():
+    from scripts.export_business_database import catalog_selections
+
+    records = [
+        {"project_id": "a", "project_info_project_type": "same", "project_info_cost_owner": "owner"},
+        {"project_id": "b", "project_info_project_type": "same", "project_info_cost_owner": "owner"},
+        {"project_id": "c", "project_info_project_type": "other", "project_info_cost_owner": "same"},
+        {"project_id": "d", "project_info_project_type": "", "project_info_cost_owner": "same"},
+    ]
+    with sqlite3.connect(":memory:") as db:
+        initialize_views(db)
+        body = gzip.compress(json.dumps({"rows": [{"values": item} for item in records]}).encode())
+        db.execute("INSERT INTO desktop_views VALUES ('__org__','project_info','[]','{}',?)", (body,))
+        assert catalog_selections(db) == [("a", "b"), ("c", "d")]

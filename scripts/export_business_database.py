@@ -303,9 +303,29 @@ async def prepare_views(source, db, org, *, indexed_flow=False):
     projects = tuple(provider.active_project_ids())
     db.executemany("INSERT INTO desktop_scopes VALUES (?)", ((project,) for project in projects))
     await write_scope_views(source, db, org, provider, projects, native_projects)
+    await write_scope_views(source, db, org, provider, (), native_projects, include_org=False,
+                            project_selections=catalog_selections(db))
 
 
-async def write_scope_views(source, db, org, provider, projects, native_projects, *, completed=()):
+def catalog_selections(db):
+    """Resolve the cost-owner and project-type pickers from the installed directory."""
+    row = db.execute("SELECT payload FROM desktop_views WHERE project_id='__org__' "
+                     "AND view_key='project_info' AND project_ids='[]'").fetchone()
+    if row is None:
+        raise ValueError("business edition has no organization project directory")
+    groups = {}
+    for item in json.loads(gzip.decompress(row[0]))["rows"]:
+        values = item["values"]
+        project = str(values.get("project_uid") or values.get("project_id") or values.get("entity_id") or "").strip()
+        for dimension in ("project_info_project_type", "project_info_cost_owner"):
+            member = str(values.get(dimension) or "").strip()
+            if project and member:
+                groups.setdefault((dimension, member), set()).add(project)
+    return sorted({tuple(sorted(projects)) for projects in groups.values() if len(projects) > 1})
+
+
+async def write_scope_views(source, db, org, provider, projects, native_projects, *, completed=(),
+                            include_org=True, project_selections=()):
     from business_api.models import UserContext
     from business_api.runtime_snapshot_builder import (
         _compact_runtime_payload,
@@ -314,13 +334,15 @@ async def write_scope_views(source, db, org, provider, projects, native_projects
     from costflow.services.cloud_runtime import CLOUD_UI_VIEW_KEYS, PROJECT_FACT_VIEW_KEYS
 
     user = UserContext(user_id="desktop-business-export", org_id=org, role="guest")
-    for project in ("__org__", *projects):
-        scopes = ["__org__", *projects] if project == "__org__" else ["__org__", project]
+    locations = ([("__org__", ())] if include_org else []) + [(project, ()) for project in projects]
+    locations.extend(("__org__", selection) for selection in project_selections)
+    for project, selection in locations:
+        scopes = ["__org__", *(selection or projects)] if project == "__org__" else ["__org__", project]
         event_sequence, = source.execute("SELECT coalesce(max(delivery_sequence),0) FROM public.business_event_scope_heads "
                                          "WHERE org_id=%s AND scope_key=ANY(%s)", (org, scopes)).fetchone()
-        views = CLOUD_UI_VIEW_KEYS | {"source_metadata", "ai_cost_analysis"} if project == "__org__" else CLOUD_UI_VIEW_KEYS
+        views = CLOUD_UI_VIEW_KEYS | {"source_metadata", "ai_cost_analysis"} if project == "__org__" and not selection else CLOUD_UI_VIEW_KEYS
         for view in sorted(views):
-            if (project, view) in completed:
+            if not selection and (project, view) in completed:
                 continue
             if project == "__org__" and view == "cost_summary_detail":
                 continue  # The detailed summary is a single-project view.
@@ -328,9 +350,10 @@ async def write_scope_views(source, db, org, provider, projects, native_projects
                 continue  # Served from the exact project facts above.
             payload = await _runtime_complete_snapshot_payload(
                 provider, view_key=view, scope_key=project, user=user, event_sequence=event_sequence,
-                complete_flow=view == "flow", independent_flow_financial=view == "flow", preferences={})
+                complete_flow=view == "flow", independent_flow_financial=view == "flow",
+                project_ids=selection, preferences={})
             store_view(db, org, project, view, event_sequence, _compact_runtime_payload(view, payload),
-                       native_flow=view == "flow")
+                       native_flow=view == "flow", selection=selection)
 
 
 def initialize_views(db):
@@ -398,7 +421,7 @@ def index_report_history(source, db, org):
                        json.dumps(item, ensure_ascii=False), json.dumps(body, ensure_ascii=False)))
 
 
-def store_view(db, org, project, view, sequence, payload, *, native_flow=False):
+def store_view(db, org, project, view, sequence, payload, *, native_flow=False, selection=()):
     from dataclasses import asdict
 
     from costflow.services.cloud_runtime import (
@@ -434,7 +457,7 @@ def store_view(db, org, project, view, sequence, payload, *, native_flow=False):
     if (state not in {"ready", "verified_empty"} or payload.get("complete") is not True
             or paging.get("has_more") or paging.get("next_cursor") or paging.get("query_hash")):
         raise ValueError(f"complete publication unavailable for {view}")
-    scope = CloudScope("desktop-business-export", org, project, view)
+    scope = CloudScope("desktop-business-export", org, project, view, selection)
     metadata = payload["presentation"]["metadata"]
     manifest = SnapshotManifest(
         scope, str(payload.get("projection_revision") or f"{view}:{sequence}:{digest[:16]}"), digest, sequence,
@@ -449,7 +472,8 @@ def store_view(db, org, project, view, sequence, payload, *, native_flow=False):
     del header["scope"]
     data = b"".join(_canonical_json_bytes(payload))
     db.execute("INSERT INTO desktop_views VALUES (?,?,?,?,?)",
-               (project, view, "[]", json.dumps(header), gzip.compress(data, compresslevel=1, mtime=0)))
+               (project, view, json.dumps(selection, separators=(",", ":")), json.dumps(header),
+                gzip.compress(data, compresslevel=1, mtime=0)))
 
 
 def export_database(output: Path, org: str, captured_at: datetime) -> None:
@@ -527,6 +551,9 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
                 directory = {row[0] for row in original.execute("SELECT project_id FROM desktop_scopes")}
                 if not native_projects.issubset(directory):
                     raise ValueError("release project directory is incomplete")
+                selected_views = {(view, json.dumps(selection, separators=(",", ":")))
+                                  for selection in catalog_selections(original)
+                                  for view in CLOUD_UI_VIEW_KEYS - {"cost_summary_detail"}}
                 for project in directory:
                     views = CLOUD_UI_VIEW_KEYS - PROJECT_FACT_VIEW_KEYS if project in native_projects else CLOUD_UI_VIEW_KEYS
                     required.update((project, view) for view in views)
@@ -536,10 +563,12 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
                     put(("view", project, view, selected), frame(header, gzip.decompress(body)))
                     put(("cursor", project, view, selected), str(header["event_sequence"]).encode())
                     view_count += 1
+                    if project == "__org__":
+                        selected_views.discard((view, selected))
                     if selected == "[]":
                         required.discard((project, view))
-                if required:
-                    raise ValueError(f"business edition is missing {len(required)} required views")
+                if required or selected_views:
+                    raise ValueError(f"business edition is missing {len(required) + len(selected_views)} required views")
                 reports = []
                 for report_id, metadata, payload in original.execute(
                     "SELECT report_id,metadata,payload FROM desktop_reports ORDER BY created_at DESC,report_id DESC"
