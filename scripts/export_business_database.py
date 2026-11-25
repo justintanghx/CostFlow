@@ -14,7 +14,7 @@ import sqlite3
 import tempfile
 import zlib
 from contextlib import closing, contextmanager
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 # Domain tables only. User sessions, credentials, user-specific preferences,
@@ -514,6 +514,13 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
     with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as original:
         original.execute("BEGIN")
         org, captured, sequence, projects = original.execute("SELECT * FROM edition").fetchone()
+        capture = datetime.fromisoformat(captured)
+        if capture.tzinfo is None:
+            raise ValueError("edition capture time requires a timezone")
+        # A financial publication or a saved report can complete after its
+        # triggering event. Database generations order captures independently
+        # from the event cursor used by each business view.
+        generation = (capture - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
         with tempfile.TemporaryDirectory(dir=target.parent, prefix="costflow-seal-") as stage:
             candidate = Path(stage) / "business.sqlite"
             with closing(sqlite3.connect(candidate)) as db, db:
@@ -577,11 +584,11 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
                     reports.append(summary)
                     put(("report", org, report_id), frame(summary, payload.encode()))
                 put(("report_history", org), json.dumps(reports, ensure_ascii=False).encode())
-                put(("edition", org), frame([captured, sequence, projects, counts, view_count], b""))
+                put(("edition", org), frame([FORMAT, sequence, projects, counts, view_count], b""))
                 # Patch verification walks the identity/digest directory without
                 # faulting the B-tree leaves that hold the encrypted business rows.
                 db.execute("CREATE INDEX entries_content_directory ON entries(name,digest)")
-                db.execute("INSERT INTO edition_format VALUES (?,?,?,?)", (FORMAT, key_id(key), edition_root(db), sequence))
+                db.execute("INSERT INTO edition_format VALUES (?,?,?,?)", (FORMAT, key_id(key), edition_root(db), generation))
             os.link(candidate, target)
 
 
@@ -593,7 +600,11 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--master-key-file", type=Path, required=True,
                         help="private build input, the same binary secret provisioned on the business API")
+    parser.add_argument("--update-from", type=Path, help="sealed edition used by existing desktops")
+    parser.add_argument("--publication", type=Path, help="authenticated patch directory for existing desktops")
     args = parser.parse_args()
+    if bool(args.update_from) != bool(args.publication):
+        parser.error("--update-from and --publication must be used together")
     from costflow.services.business_edition_crypto import org_key
 
     key = org_key(args.master_key_file.read_bytes(), args.org)
@@ -601,6 +612,10 @@ def main() -> None:
         private_source = Path(stage) / "source.sqlite"
         export_database(private_source, args.org, args.captured_at)
         seal_database(private_source, args.output, key)
+    if args.update_from:
+        from scripts.publish_business_edition_patch import publish_patch
+
+        print(json.dumps(publish_patch(args.update_from, args.output, args.publication, key)))
 
 
 if __name__ == "__main__":

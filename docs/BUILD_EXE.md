@@ -300,4 +300,6 @@ Build 只接收 40 位 `-SignerThumbprint`，不会从命令行或环境变量�
 
 API 的 `COSTFLOW_BUSINESS_EDITION_MASTER_FILE` 与导出器使用同一私有密钥。`COSTFLOW_BUSINESS_EDITION_PUBLICATION` 指向按组织发布的补丁目录。`python -m scripts.publish_business_edition_patch --org <组织> --previous <旧库> --current <新库> --publication <目录> --master-key-file <私有密钥文件>` 写入不可变补丁，再发布版本转换信息。联验时用真实登录验证密钥、旧库持续可查、变化后的修订和内容一致，并检查实际网络传输量。产品包与服务均完成联验后再提升正式更新源。
 
+导出新库时可同时传入 `--update-from <旧库> --publication <目录>`。导出器根据实际内容目录判定是否产生补丁。完全相同的两次导出传输零字节；同一事件之后才完成的财务结果或保存的报表按快照时间顺序独立发布。各页面继续使用原有业务修订。正常飞书登录在现有 `/auth/me` 响应内返回该组织的读取密钥，也可通过已认证的密钥接口补取。
+
 业务 API 启用随包数据库时，同时加载 `business_api/docker-compose.business-edition.override.yml`。在主机上设置 `COSTFLOW_EDITION_HOST_KEY` 为导出时使用的私有密钥文件路径，设置 `COSTFLOW_EDITION_HOST_PUBLICATION` 为补丁发布目录。API 以只读方式挂载这两处。先在隔离环境验证同组织首次登录取得密钥、重启离线读回以及补丁内容，再切换正式客户端。回退到原 API 和原客户端时保留已发布的基线与补丁文件，供使用该基线的客户端恢复。更新传输中断时，客户端继续显示上一次完整提交的数据。

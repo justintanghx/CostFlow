@@ -44,8 +44,14 @@ def publish_patch(old: Path, new: Path, directory: Path, key: bytes):
         if (old_header[:2] != (FORMAT, identity) or new_header[:2] != (FORMAT, identity)
                 or any(not isinstance(h[2], str) or not re.fullmatch(r"[a-f0-9]{64}", h[2])
                        for h in (old_header, new_header))
-                or new_header[3] <= old_header[3]):
+                or new_header[3] < old_header[3]):
             raise ValueError("edition update must advance the same organization")
+        if old_header[2] == new_header[2]:
+            if edition_root(previous) != old_header[2] or edition_root(current) != new_header[2]:
+                raise ValueError("edition content directory mismatch")
+            return None  # Same business bytes and cursors. No transition to advertise.
+        if new_header[3] == old_header[3]:
+            raise ValueError("different edition roots at the same capture time")
         published = directory / (old_header[2] + ".json")
         if published.exists():
             base, head = edition_root(previous), edition_root(current)

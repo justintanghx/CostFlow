@@ -77,6 +77,26 @@ def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_p
     with sqlite3.connect(package) as sealed:
         plan = sealed.execute("EXPLAIN QUERY PLAN SELECT name,digest FROM entries ORDER BY name").fetchall()
         assert any("COVERING INDEX entries_content_directory" in step[-1] for step in plan)
+    # A later capture can include work that completed at the same event cursor.
+    from scripts.publish_business_edition_patch import publish_patch
+
+    next_package = tmp_path / "next.sqlite"
+    assert publish_patch(package, package, tmp_path / "patches", key) is None
+    with sqlite3.connect(db_path) as original:
+        original.execute("UPDATE edition SET captured_at='2026-11-25T00:01:00Z'")
+    seal_database(db_path, next_package, key)
+    assert publish_patch(package, next_package, tmp_path / "patches", key) is None
+    assert not list((tmp_path / "patches").rglob("*.patch"))
+    with sqlite3.connect(db_path) as original:
+        original.execute("UPDATE desktop_reports SET payload=?", (json.dumps({"saved_value": 126}),))
+    report_package = tmp_path / "changed-report.sqlite"
+    seal_database(db_path, report_package, key)
+    receipt = publish_patch(package, report_package, tmp_path / "patches", key)
+    with pytest.raises(ValueError, match="same capture time"):
+        publish_patch(next_package, report_package, tmp_path / "patches", key)
+    assert receipt["size"] < 1024
+    with sqlite3.connect(package) as sealed:
+        assert receipt["sequence"] - sealed.execute("SELECT sequence FROM edition_format").fetchone()[0] == 60_000_000
     fetches = []
     def unlock(account, expected):
         fetches.append(account)
