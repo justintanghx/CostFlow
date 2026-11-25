@@ -44,6 +44,30 @@ class FakeRunner:
 
 
 class CollectorTests(unittest.TestCase):
+    def test_table_specific_row_limit_preserves_other_table_and_global_bounds(self):
+        from copy_extract import Extractor
+
+        def feed_rows(extractor, table, count):
+            extractor.feed(f"COPY public.{table} (revision) FROM stdin;\n".encode())
+            for _ in range(count):
+                extractor.feed(b"1\n")
+            extractor.feed(b"\\.\n")
+
+        spec = {"publications": ["revision"], "heads": ["revision"]}
+        def collector(total):
+            return Extractor(spec, max_rows=1, max_hash_bytes=total,
+                             table_row_limits={"publications": 2})
+
+        good = collector(96)
+        feed_rows(good, "publications", 2)
+        feed_rows(good, "heads", 1)
+        self.assertEqual(good.finish(False)["publications"]["count"], 2)
+        for table, count, total in (("heads", 2, 96), ("publications", 3, 96),
+                                    ("publications", 2, 32)):
+            with self.subTest(table=table, count=count, total=total):
+                with self.assertRaisesRegex(ValueError, "row_or_hash_memory_limit"):
+                    feed_rows(collector(total), table, count)
+
     def test_live_one_transaction_and_identity(self):
         runner = FakeRunner(json.dumps(FACTS).encode() + b"\n" + DATA)
         result = BackupCollector(CONFIG, runner).live_projection(SPEC)

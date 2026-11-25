@@ -23,6 +23,15 @@ class CollectionError(RuntimeError):
     pass
 
 
+def projection_extractor(spec):
+    # One 494-project publication added 494**2 rows. The reviewed nine-table
+    # projection can spend up to 32 MiB of its existing 64 MiB digest allowance
+    # on this table. Unrelated projections retain the ordinary per-table bound.
+    if canonical_hash(spec) == "4c1cbada4a9d53ab1d027878ef9c14419d92033aab0202fe10d0db0c89fe7239":
+        return Extractor(spec, table_row_limits={"business_project_financial_publications": 32 * 1024**2 // 32})
+    return Extractor(spec)
+
+
 def canonical_hash(value):
     return hashlib.sha256(
         json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
@@ -268,7 +277,7 @@ class BackupCollector:
                 "SELECT chr(92)||'.';",
             ]
         sql += ["ROLLBACK;", "SELECT '-- PostgreSQL database dump complete';"]
-        extractor = Extractor(spec)
+        extractor = projection_extractor(spec)
         facts = []
 
         def feed(line):
@@ -354,7 +363,7 @@ class BackupCollector:
             )
             args = self._docker("pg_restore") + ["--data-only", "--schema=public", "--file=-"]
             args += ["--table=" + t for t in spec]
-            extractor = Extractor(spec)
+            extractor = projection_extractor(spec)
             self.runner.stream(
                 args,
                 extractor.feed,

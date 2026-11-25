@@ -94,10 +94,12 @@ def unescape(raw):
 
 class Extractor:
     def __init__(
-        self, spec, max_rows=500000, max_line=32 * 1024 * 1024, max_hash_bytes=64 * 1024 * 1024
+        self, spec, max_rows=500000, max_line=32 * 1024 * 1024, max_hash_bytes=64 * 1024 * 1024,
+        *, table_row_limits=None,
     ):
         self.spec = spec
         self.max_rows = max_rows
+        self.table_row_limits = dict(table_row_limits or {})
         self.max_line = max_line
         self.max_hash_bytes = max_hash_bytes
         self.active = None
@@ -130,7 +132,7 @@ class Extractor:
             self.hashes[table].append(hashlib.sha256(encoded).digest())
             self.total_hash_bytes += 32
             if (
-                len(self.hashes[table]) > self.max_rows
+                len(self.hashes[table]) > self.table_row_limits.get(table, self.max_rows)
                 or self.total_hash_bytes > self.max_hash_bytes
             ):
                 raise ValueError("row_or_hash_memory_limit")
