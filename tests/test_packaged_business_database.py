@@ -305,6 +305,7 @@ def test_release_key_requires_login_and_the_authenticated_organization(tmp_path,
 @pytest.mark.parametrize("change_membership", [False, True])
 def test_authenticated_byte_patch_updates_one_field_without_blocking_existing_reader(tmp_path, monkeypatch, change_membership):
     import base64
+    import io
     import os
     import zlib
 
@@ -318,7 +319,7 @@ def test_authenticated_byte_patch_updates_one_field_without_blocking_existing_re
         org_key,
         read_entry,
     )
-    from costflow.services.business_edition_delta import edition_root
+    from costflow.services.business_edition_delta import apply_patch, edition_root
     from costflow.services.business_edition_sync import EditionSync
     from costflow.services.cloud_runtime import CloudScope
     from scripts.publish_business_edition_patch import publish_patch
@@ -351,6 +352,15 @@ def test_authenticated_byte_patch_updates_one_field_without_blocking_existing_re
             db.execute("INSERT INTO edition_format VALUES (?,?,?,?)", (FORMAT,key_id(key),edition_root(db),sequence))
     directory = tmp_path / "publication"
     receipt = publish_patch(old, new, directory, key)
+    assert receipt == publish_patch(old, new, directory, key)
+    protected = directory / key_id(key) / (receipt["sha256"] + ".patch")
+    with sqlite3.connect(old) as db, pytest.raises(ValueError, match="frame"):
+        apply_patch(db, key, base=receipt["base"], head=receipt["head"], sequence=2,
+                    patch=io.BytesIO(protected.read_bytes()[:-1]))
+    with sqlite3.connect(old) as db:
+        assert edition_root(db) == receipt["base"]
+        assert db.execute("SELECT sequence FROM edition_format").fetchone() == (1,)
+        assert read_entry(db, key, "row", "flow", "test") == original
     assert receipt["size"] < (2048 if change_membership else 1024)
     monkeypatch.setenv("COSTFLOW_BUSINESS_EDITION_PUBLICATION", str(directory))
     monkeypatch.setenv("COSTFLOW_BUSINESS_EDITION_MASTER_FILE", str(master))
@@ -380,3 +390,14 @@ def test_authenticated_byte_patch_updates_one_field_without_blocking_existing_re
         assert edition_root(db) == receipt["head"]
     with sqlite3.connect(old) as db:
         assert read_entry(db, key, "row", "flow", "test") == original
+
+def test_shifted_ranges_remain_local_when_two_distant_fields_change():
+    import os
+
+    from costflow.services.business_edition_delta import _aligned_edits, _patched
+
+    original = os.urandom(1024 * 1024)
+    edited = original[:100] + b"insert" + original[100:-123] + original[-121:]
+    delta = _aligned_edits(original, edited)
+    assert len(json.dumps(delta)) < 1024
+    assert _patched(original, delta) == edited

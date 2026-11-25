@@ -5,50 +5,97 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import tempfile
 from contextlib import closing
 from pathlib import Path
 
 from costflow.services.business_edition_crypto import FORMAT, key_id, org_key
-from costflow.services.business_edition_delta import build_patch
+from costflow.services.business_edition_delta import edition_root, write_patch
+
+
+def _existing_transition(path, base, head, sequence):
+    receipt = json.loads(path.read_bytes())
+    if (receipt["base"], receipt["head"], receipt["sequence"]) != (base, head, sequence):
+        raise ValueError("conflicting immutable edition publication")
+    digest = receipt["sha256"]
+    if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise ValueError("invalid immutable edition payload digest")
+    with path.with_name(digest + ".patch").open("rb") as payload:
+        if (os.fstat(payload.fileno()).st_size != receipt["size"]
+                or hashlib.file_digest(payload, "sha256").hexdigest() != digest):
+            raise ValueError("conflicting immutable edition payload")
+    return receipt
 
 
 def publish_patch(old: Path, new: Path, directory: Path, key: bytes):
     def read_db(path):
         return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
 
+    identity = key_id(key)
+    directory = directory / identity
+    directory.mkdir(parents=True, exist_ok=True)
     with closing(read_db(old)) as previous, closing(read_db(new)) as current:
-        identity = key_id(key)
+        previous.execute("BEGIN")
+        current.execute("BEGIN")
         old_header, = previous.execute("SELECT * FROM edition_format").fetchall()
         new_header, = current.execute("SELECT * FROM edition_format").fetchall()
         if (old_header[:2] != (FORMAT, identity) or new_header[:2] != (FORMAT, identity)
+                or any(not isinstance(h[2], str) or not re.fullmatch(r"[a-f0-9]{64}", h[2])
+                       for h in (old_header, new_header))
                 or new_header[3] <= old_header[3]):
             raise ValueError("edition update must advance the same organization")
-        base, head, patch = build_patch(previous, current, key)
-        if (base, head) != (old_header[2], new_header[2]):
-            raise ValueError("edition content directory mismatch")
-    directory = directory / identity
-    directory.mkdir(parents=True, exist_ok=True)
-    receipt = dict(base=base, head=head, sequence=new_header[3], sha256=hashlib.sha256(patch).hexdigest(),
-                   size=len(patch))
-    # Immutable objects first. Make the transition discoverable only after
-    # the complete payload is durable in the publication directory.
-    for target, content in ((directory / (receipt["sha256"] + ".patch"), patch),
-                            (directory / (base + ".json"), json.dumps(receipt).encode())):
-        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as file:
-            temp = Path(file.name)
-            file.write(content)
-            file.flush()
-            os.fsync(file.fileno())
-        try:
+        published = directory / (old_header[2] + ".json")
+        if published.exists():
+            base, head = edition_root(previous), edition_root(current)
+            if (base, head) != (old_header[2], new_header[2]):
+                raise ValueError("edition content directory mismatch")
+            return _existing_transition(published, base, head, new_header[3])
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as out:
+            staged = Path(out.name)
             try:
-                os.link(temp, target)
+                base, head = write_patch(previous, current, key, out)
+                if (base, head) != (old_header[2], new_header[2]):
+                    raise ValueError("edition content directory mismatch")
+                out.flush()
+                os.fsync(out.fileno())
+            except BaseException:
+                out.close()
+                staged.unlink(missing_ok=True)
+                raise
+        try:
+            with staged.open("rb") as payload:
+                digest = hashlib.file_digest(payload, "sha256").hexdigest()
+            receipt = dict(base=base, head=head, sequence=new_header[3], sha256=digest, size=staged.stat().st_size)
+            target = directory / (digest + ".patch")
+            try:
+                os.link(staged, target)
             except FileExistsError:
-                if target.read_bytes() != content:
-                    raise ValueError("conflicting immutable edition publication") from None
+                with target.open("rb") as existing:
+                    if hashlib.file_digest(existing, "sha256").hexdigest() != digest:
+                        raise ValueError("conflicting immutable edition payload") from None
         finally:
-            temp.unlink(missing_ok=True)
+            staged.unlink(missing_ok=True)
+    # Make the transition visible only after the complete payload is durable.
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False) as out:
+        staged = Path(out.name)
+        try:
+            out.write(json.dumps(receipt).encode())
+            out.flush()
+            os.fsync(out.fileno())
+        except BaseException:
+            out.close()
+            staged.unlink(missing_ok=True)
+            raise
+    try:
+        target = directory / (base + ".json")
+        try:
+            os.link(staged, target)
+        except FileExistsError:
+            return _existing_transition(target, base, head, new_header[3])
+    finally:
+        staged.unlink(missing_ok=True)
     return receipt
 
 

@@ -9,6 +9,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+import zlib
 from contextlib import closing
 from pathlib import Path
 
@@ -69,39 +70,45 @@ class EditionSync:
             if (receipt["base"] != base or type(receipt["sequence"]) is not int
                     or receipt["sequence"] <= sequence or type(receipt["size"]) is not int or receipt["size"] <= 0):
                 raise ValueError("invalid business edition transition")
-            content = bytearray()
-            while True:
-                if response["patch"] != receipt or response["offset"] != len(content):
-                    raise ValueError("business edition transfer changed")
-                chunk = base64.b64decode(response["bytes"], validate=True)
-                if not chunk or len(content) + len(chunk) > receipt["size"]:
-                    raise ValueError("invalid business edition chunk")
-                content.extend(chunk)
-                if len(content) == receipt["size"]:
-                    break
-                response = self.fetch(scope.account_id, base, len(content))
-            if hashlib.sha256(content).hexdigest() != receipt["sha256"]:
-                raise ValueError("business edition transfer hash mismatch")
             key = self.keys.get(scope.org_id, scope.account_id, key_id)
             shadow = self.directory / key_id / (base + ".sqlite") if active == seed else active
             shadow.parent.mkdir(parents=True, exist_ok=True)
-            if not shadow.exists():
-                with tempfile.TemporaryDirectory(dir=shadow.parent, prefix="edition-") as stage:
-                    clone = Path(stage) / "edition.sqlite"
-                    with closing(sqlite3.connect(seed.resolve().as_uri()+"?mode=ro",uri=True)) as original:
-                        with closing(sqlite3.connect(clone)) as replica:
-                            original.backup(replica)
-                    try:
-                        os.link(clone, shadow)
-                    except FileExistsError:
-                        pass  # Another window completed the same initial copy.
-            with closing(sqlite3.connect(shadow)) as db:
-                db.execute("PRAGMA journal_mode=WAL")
-                if db.execute("SELECT root FROM edition_format").fetchone()[0] == receipt["head"]:
-                    return True
-                apply_patch(db, key, base=base, head=receipt["head"], sequence=receipt["sequence"], patch=bytes(content))
+            with tempfile.TemporaryFile(dir=shadow.parent) as transfer:
+                self._receive_patch(scope.account_id, base, response, receipt, transfer)
+                if not shadow.exists():
+                    with tempfile.TemporaryDirectory(dir=shadow.parent, prefix="edition-") as stage:
+                        clone = Path(stage) / "edition.sqlite"
+                        with closing(sqlite3.connect(seed.resolve().as_uri()+"?mode=ro",uri=True)) as original:
+                            with closing(sqlite3.connect(clone)) as replica:
+                                original.backup(replica)
+                        try:
+                            os.link(clone, shadow)
+                        except FileExistsError:
+                            pass  # Another window completed the same initial copy.
+                with closing(sqlite3.connect(shadow)) as db:
+                    db.execute("PRAGMA journal_mode=WAL")
+                    if db.execute("SELECT root FROM edition_format").fetchone()[0] == receipt["head"]:
+                        return True
+                    apply_patch(db, key, base=base, head=receipt["head"], sequence=receipt["sequence"], patch=transfer)
             return True
-        except InvalidTag as exc:
+        except (InvalidTag, zlib.error) as exc:
             raise ValueError("business edition authentication failed") from exc
         finally:
             self.lock.release()
+
+    def _receive_patch(self, account, base, response, receipt, transfer):
+        digest = hashlib.sha256()
+        while True:
+            offset = transfer.tell()
+            if response["patch"] != receipt or response["offset"] != offset:
+                raise ValueError("business edition transfer changed")
+            chunk = base64.b64decode(response["bytes"], validate=True)
+            if not chunk or offset + len(chunk) > receipt["size"]:
+                raise ValueError("invalid business edition chunk")
+            transfer.write(chunk)
+            digest.update(chunk)
+            if transfer.tell() == receipt["size"]:
+                break
+            response = self.fetch(account, base, transfer.tell())
+        if digest.hexdigest() != receipt["sha256"]:
+            raise ValueError("business edition transfer hash mismatch")

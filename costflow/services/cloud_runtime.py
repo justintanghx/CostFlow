@@ -2292,7 +2292,7 @@ class HttpCloudRuntime:
 
     def _uses_packaged_database(self, scope):
         if (self._packaged_org_provider is None or self._packaged_org_provider() != scope.org_id
-                or scope.view_key not in CLOUD_UI_VIEW_KEYS | {"project_facts"}):
+                or scope.view_key not in CLOUD_AUTHORITY_SNAPSHOT_KEYS):
             return False
         from .packaged_business_database import activated_database_path, has_organization_edition
 
