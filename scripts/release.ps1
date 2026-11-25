@@ -439,10 +439,15 @@ function Invoke-ProductRecoveryBuild {
         (Get-Sha256 $BusinessEditionPath) -ne $BusinessEditionSha256) {
         throw "Build requires the verified release business.sqlite and its SHA-256"
     }
-    $env:COSTFLOW_BUILD_BUSINESS_EDITION = (Get-Item -LiteralPath $BusinessEditionPath).FullName
-    python -m PyInstaller CostFlow.spec --noconfirm --log-level WARN --clean `
-        --workpath $buildRoot.FullName --distpath $distRoot.FullName
-    if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed rc=$LASTEXITCODE" }
+    $previousEditionInput = $env:COSTFLOW_BUILD_BUSINESS_EDITION
+    try {
+        $env:COSTFLOW_BUILD_BUSINESS_EDITION = (Get-Item -LiteralPath $BusinessEditionPath).FullName
+        python -m PyInstaller CostFlow.spec --noconfirm --log-level WARN --clean `
+            --workpath $buildRoot.FullName --distpath $distRoot.FullName
+        if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed rc=$LASTEXITCODE" }
+    } finally {
+        $env:COSTFLOW_BUILD_BUSINESS_EDITION = $previousEditionInput
+    }
     if ((Get-Sha256 (Join-Path $appDistDir "_internal/costflow/assets/business.sqlite")) -ne $BusinessEditionSha256) {
         throw "Bundled business edition differs from the verified release database"
     }

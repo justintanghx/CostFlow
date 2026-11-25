@@ -2245,10 +2245,18 @@ class HttpCloudRuntime:
             return None
         from .packaged_business_database import activated_database_path, read_packaged_snapshot
 
-        path = activated_database_path()
-        if self._edition_sync is not None:
-            path = self._edition_sync.readable_path(path)
-        return read_packaged_snapshot(path, scope, keys=self._edition_keys)
+        seed = activated_database_path()
+        path = self._edition_sync.readable_path(seed) if self._edition_sync is not None else seed
+        if path != seed:
+            from cryptography.exceptions import InvalidTag
+
+            try:
+                return read_packaged_snapshot(path, scope, keys=self._edition_keys)
+            except (InvalidTag, ValueError, sqlite3.DatabaseError, SnapshotVerificationError, zlib.error):
+                # A damaged shadow must not hide the signed installation's
+                # independently authenticated data for this user and scope.
+                pass
+        return read_packaged_snapshot(seed, scope, keys=self._edition_keys)
 
     def _local_read_session(self, scope):
         if self.offline_read_identity is None:
@@ -2256,6 +2264,23 @@ class HttpCloudRuntime:
         if self._closed or (scope.account_id, scope.org_id) != self.offline_read_identity:
             raise CloudRuntimeAuthError("offline reader identity changed", code="session_not_active")
         return None
+
+    def _packaged_scope_cursor(self, scope):
+        if (self._edition_sync is None or self._packaged_org_provider is None
+                or self._packaged_org_provider() != scope.org_id):
+            return None
+        from .packaged_business_database import activated_database_path, scope_cursor
+
+        path = self._edition_sync.readable_path(activated_database_path())
+        return scope_cursor(path, scope, self._edition_keys)
+
+    def _uses_packaged_database(self, scope):
+        if (self._packaged_org_provider is None or self._packaged_org_provider() != scope.org_id
+                or scope.view_key not in CLOUD_UI_VIEW_KEYS | {"project_facts"}):
+            return False
+        from .packaged_business_database import activated_database_path, has_organization_edition
+
+        return has_organization_edition(activated_database_path(), scope, self._edition_keys)
 
     def load_authoritative_snapshot(self, scope: CloudScope) -> SnapshotEnvelope:
         if self._uses_project_facts(scope):
@@ -2277,10 +2302,15 @@ class HttpCloudRuntime:
 
             try:
                 replaced = self._edition_sync.refresh(activated_database_path(), scope)
-            except (ValueError, OSError, sqlite3.Error) as exc:
-                error = CloudRuntimeError("business edition update could not be verified")
-                error.code, error.status_code = "runtime_snapshot_unavailable", 503
-                raise error from exc
+            except (CloudRuntimeError, ValueError, OSError, sqlite3.Error) as exc:
+                if isinstance(exc, CloudRuntimeAuthError) or getattr(exc, "status_code", None) in (401, 403):
+                    raise
+                # A patch service failure cannot invalidate the current data or
+                # prevent independent matching manifests from confirming edits.
+                from . import perf_log
+
+                perf_log.mark("BUSINESS-EDITION-UPDATE-DEFERRED", error=type(exc).__name__)
+                replaced = False
             if replaced:
                 cycle = getattr(self._snapshot_load_local, "cycle", None)
                 if cycle is not None:
@@ -2326,7 +2356,7 @@ class HttpCloudRuntime:
                     or getattr(exc, "code", None) != "runtime_flow_manifest_missing"
                     or not callable(atomic_fetch)):
                 raise
-            if self._read_packaged_edition(scope) is not None:
+            if self._uses_packaged_database(scope):
                 pending = CloudRuntimeError("waiting for the matching FLOW publication")
                 pending.code, pending.status_code = "runtime_snapshot_pending", 503
                 raise pending from exc
@@ -2340,7 +2370,8 @@ class HttpCloudRuntime:
             raise SnapshotVerificationError("snapshot manifest scope mismatch")
         if manifest.state in {"building", "incomplete", "failed"}:
             previous = self._cache.current_manifest(scope)
-            if previous is not None and previous.state in {"ready", "verified_empty"}:
+            if ((previous is not None and previous.state in {"ready", "verified_empty"})
+                    or self._packaged_scope_cursor(scope) is not None):
                 # A status transition carries no replacement business content.
                 # Do not fetch the partial payload or evict the durable edition.
                 error = CloudRuntimeError("new snapshot is not ready for publication")
@@ -2504,6 +2535,10 @@ class HttpCloudRuntime:
                 pending.code, pending.status_code = "runtime_snapshot_pending", 503
                 raise pending from exc
             return self._activate_downloaded_snapshot(scope, bound, manifest, invalidation_version)
+        if self._uses_packaged_database(scope):
+            pending = CloudRuntimeError("requested scope is awaiting the organization's incremental publication")
+            pending.code, pending.status_code = "runtime_snapshot_pending", 503
+            raise pending
         profile_fetch = getattr(self._adapter, "fetch_profile_snapshot", None)
         if scope.view_key in {"project_info", "cost_summary"} and callable(profile_fetch):
             base = self._memory_snapshots.get(scope_key) or self._cache.load_current(scope)
@@ -2869,7 +2904,19 @@ class HttpCloudRuntime:
             with self._project_fact_lock(scope):
                 facts = self._load_last_known_snapshot(self._project_facts_scope(scope))
                 if facts is None:
-                    return None
+                    # Original-name groups can have real rows and totals without
+                    # a project-master facts head. Their own verified publication
+                    # has the same read-only scope as any other packaged view.
+                    if not scope.project_id.startswith("raw:"):
+                        return None
+                    epoch = self._scope_epoch(scope)
+                    envelope = self._read_packaged_edition(scope)
+                    if envelope is None:
+                        return None
+                    _validate_authoritative_snapshot_payload(envelope, expected_scope=scope,
+                                                            authorized_project_ids=self._authorized_project_ids)
+                    self._require_authority_epoch(epoch, scope)
+                    return _LastKnownSnapshotLoad(envelope, epoch)
                 envelope = self._materialize_project_facts(scope, facts.envelope, remember=False)
                 self._require_authority_epoch(facts.authority_epoch, scope)
                 return _LastKnownSnapshotLoad(envelope, facts.authority_epoch)
@@ -2880,6 +2927,22 @@ class HttpCloudRuntime:
         )
         preview_epoch = self._scope_epoch(scope)
         envelope = None
+        cursor = self._packaged_scope_cursor(scope)
+        if cursor is not None:
+            memory = self._memory_snapshots.get(_scope_key(scope))
+            disk = self._cache.current_manifest(scope)
+            latest = max((m.event_sequence for m in (memory.manifest if memory else None, disk) if m), default=-1)
+            if cursor > latest:
+                envelope = self._read_packaged_edition(scope)
+                if envelope is not None and envelope.manifest.event_sequence > latest:
+                    _validate_authoritative_snapshot_payload(envelope, expected_scope=scope,
+                                                            authorized_project_ids=self._authorized_project_ids)
+                    self._require_authority_epoch(preview_epoch, scope)
+                    cycle = getattr(self._snapshot_load_local, "cycle", None)
+                    if cycle is not None:
+                        cycle["edition_base"] = envelope
+                    return _LastKnownSnapshotLoad(envelope, preview_epoch)
+                envelope = None
         if scope.view_key == "project_facts":
             candidate = self._memory_snapshots.get(_scope_key(scope))
             if candidate is not None and candidate.manifest.state in {"ready", "verified_empty"}:

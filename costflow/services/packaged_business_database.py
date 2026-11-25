@@ -27,7 +27,7 @@ class EditionKeyCache:
         self.keys = {}
         self.lock = threading.Lock()
 
-    def get(self, org, account, expected):
+    def get(self, org, account, expected, *, cached_only=False):
         identity = (org, account, expected)
         with self.lock:
             key = self.keys.get(identity)
@@ -40,6 +40,8 @@ class EditionKeyCache:
                 if key_id(key) == expected:
                     self.keys[identity] = key
                     return key
+            if cached_only:
+                return None
             if self.fetch is None:
                 raise ValueError("organization edition has not been unlocked on this desktop")
             result = self.fetch(account, expected)
@@ -65,6 +67,57 @@ class EditionKeyCache:
 
 def activated_database_path() -> Path:
     return Path(asset_path("business.sqlite"))
+
+
+def unlock_installed_edition(cloud, account, org):
+    """Persist the authenticated reader's key before the login worker signals success."""
+    seed = activated_database_path()
+    if not seed.is_file():
+        return
+    from .business_api_client import build_business_api_client_from_cloud
+    from .business_api_read_cache import DpapiPayloadProtector
+
+    def fetch(expected_account, expected_key):
+        result = build_business_api_client_from_cloud(cloud.db, cloud).business_edition_key(expected_key)
+        if result.get("user_id") != expected_account:
+            raise ValueError("business edition login identity changed")
+        return result
+
+    with closing(sqlite3.connect(seed.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        fmt, expected = db.execute("SELECT format,key_id FROM edition_format").fetchone()
+        if fmt != FORMAT:
+            raise ValueError("unsupported installed business edition")
+    EditionKeyCache(fetch, DpapiPayloadProtector()).get(org, account, expected)
+
+
+def has_organization_edition(path, scope, keys):
+    if keys is None or not path.is_file():
+        return False
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        expected, = db.execute("SELECT key_id FROM edition_format").fetchone()
+        key = keys.get(scope.org_id, scope.account_id, expected)
+        return read_entry(db, key, "edition", scope.org_id) is not None
+
+
+def scope_cursor(path, scope, keys):
+    if keys is None or not path.is_file():
+        return None
+    from cryptography.exceptions import InvalidTag
+
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("BEGIN")
+            expected, = db.execute("SELECT key_id FROM edition_format").fetchone()
+            key = keys.get(scope.org_id, scope.account_id, expected, cached_only=True)
+            if key is None:
+                return None
+            selected = () if tuple(scope.project_ids) == (scope.project_id,) else scope.project_ids
+            cursor = read_entry(db, key, "cursor", scope.project_id, scope.view_key,
+                                json.dumps(sorted(selected), separators=(",", ":")))
+            return int(cursor) if cursor is not None else None
+    except (InvalidTag, ValueError, sqlite3.DatabaseError):
+        return None
 
 
 OFFLINE_READER_SETTING = "cloud.authenticated_offline_reader.v1"

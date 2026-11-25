@@ -108,6 +108,7 @@ class LarkLoginWorker(CloudSessionLoginWorker):
                     self._client._require_active_login_attempt(self._attempt_id)
                     if result.get("business_access") is True:
                         ready = self._client.accept_lark_login(result, attempt_id=self._attempt_id)
+                        self._prepare_offline_read(ready)
                     else:
                         ready = {"permissions_pending": True, "receipt": result}
                     if self._cancelled or self.isInterruptionRequested():

@@ -73,6 +73,8 @@ datas = [
 # The normal release driver supplies a separately verified, organization-bound
 # edition. Only the sealed database belongs in the signed client.
 _edition = _os.environ.get("COSTFLOW_BUILD_BUSINESS_EDITION")
+if not _edition and _os.environ.get("COSTFLOW_BUILD_PROFILE") not in {"development", "validation"}:
+    raise ValueError("normal CostFlow installers require the release business.sqlite")
 if _edition:
     import sqlite3 as _sqlite
     from pathlib import Path as _Path

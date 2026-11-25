@@ -4139,7 +4139,9 @@ class PostgresReadModelProvider:
         )
 
     def ai_cost_analysis(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
-        return self._authority_page(
+        if self._needs_read_snapshot():
+            return self._read_consistently(lambda: self.ai_cost_analysis(limit=limit, cursor=cursor))
+        page = self._authority_page(
             read_model="ai_cost_analysis",
             table="ai_cost_analysis",
             select_columns=(
@@ -4155,6 +4157,11 @@ class PostgresReadModelProvider:
             limit=limit,
             cursor=cursor,
         )
+        page["source_complete"] = True
+        page["empty_authority_verified"] = not cursor and not page["rows"] and not page["has_more"]
+        page.pop("canonical_hash", None)
+        page["canonical_hash"] = _a8_canonical_hash(page)
+        return page
 
     def source_versions(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
         cursor_expression = "source_key || chr(31) || version_id"

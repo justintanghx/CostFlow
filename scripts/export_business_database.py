@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import gzip
-import hashlib
 import json
 import os
 import sqlite3
@@ -147,34 +146,98 @@ def index_project_facts(db: sqlite3.Connection) -> None:
         raise ValueError(f"project publication coverage {actual}/{projects}")
 
 
-async def prepare_views(source, db, org):
+def edition_read_model_provider(source, org, native_projects):
+    from copy import deepcopy
+    from functools import lru_cache
+    from threading import Lock
+
     from psycopg.rows import dict_row
 
-    from business_api.models import UserContext
     from business_api.postgres_read_models import PostgresReadModelProvider
+
+    query_lock = Lock()
+
+    def query(statement, params):
+        # Candidate lookups use concurrent workers on this one snapshot.
+        # A savepoint must remain paired with its own query until release.
+        with query_lock, source.transaction(), source.cursor(row_factory=dict_row) as cur:
+            cur.execute(statement, params)
+            return cur.fetchall()
+
+    class EditionReadModels(PostgresReadModelProvider):
+        _directory_ids = None
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            # These inputs are immutable for the life of the PostgreSQL
+            # repeatable-read transaction. Keep only the last project's
+            # results and return an owned copy to each view assembler.
+            for name in ("project_info", "vendor_master", "cost_code_dict", "_contract_links",
+                         "off_process_costs", "source_projection_coverage",
+                         "project_input_coverage", "scope_status_flow_identity", "financial_summary"):
+                reader = lru_cache(maxsize=2)(getattr(self, name))
+
+                def read(*args, _reader=reader, **kwargs):
+                    return deepcopy(_reader(*args, **kwargs))
+
+                setattr(self, name, read)
+
+        def complete_analysis_projection(self, *, view_key, project_ids, limit=1000, cursor=""):
+            # The organization cost-code reader builds the complete ordered set
+            # before slicing each HTTP page. Here the producer and consumer share
+            # one immutable local transaction; a larger batch avoids rebuilding
+            # that same set for each thousand rows. Cursors still cover overflow.
+            if view_key == "cost_code" and len(project_ids) > 1:
+                return self.analysis_projection(view_key=view_key, project_ids=project_ids,
+                                                limit=65536, max_limit=65536, cursor=cursor)
+            return super().complete_analysis_projection(view_key=view_key, project_ids=project_ids,
+                                                        limit=limit, cursor=cursor)
+
+        def active_project_ids(self):
+            if self._directory_ids is None:
+                self._directory_ids = super().active_project_ids()
+            return self._directory_ids
+
+        def analysis_projection(self, **options):
+            selected = options.get("project_ids") or ()
+            if len(selected) == 1 and selected[0].startswith("raw:") and selected[0] not in native_projects:
+                # Original-name groups have financials and source rows but no
+                # project-master facts head. Use the normal scoped projection.
+                return self._scoped_analysis_projection(**options)
+            return super().analysis_projection(**options)
+
+    return EditionReadModels("", org_id=org, query_runner=query, query_runner_trust_jsonb=True)
+
+
+async def prepare_views(source, db, org):
+    initialize_views(db)
+    native_projects = {row[0] for row in db.execute("SELECT project_id FROM desktop_project_facts")}
+    provider = edition_read_model_provider(source, org, native_projects)
+    projects = tuple(provider.active_project_ids())
+    db.executemany("INSERT INTO desktop_scopes VALUES (?)", ((project,) for project in projects))
+    await write_scope_views(source, db, org, provider, projects, native_projects)
+
+
+async def write_scope_views(source, db, org, provider, projects, native_projects, *, completed=()):
+    from business_api.models import UserContext
     from business_api.runtime_snapshot_builder import (
         _compact_runtime_payload,
         _runtime_complete_snapshot_payload,
     )
     from costflow.services.cloud_runtime import CLOUD_UI_VIEW_KEYS, PROJECT_FACT_VIEW_KEYS
 
-    def query(statement, params):
-        with source.cursor(row_factory=dict_row) as cur:
-            cur.execute(statement, params)
-            return cur.fetchall()
-
-    provider = PostgresReadModelProvider("", org_id=org, query_runner=query, query_runner_trust_jsonb=True)
     user = UserContext(user_id="desktop-business-export", org_id=org, role="guest")
-    initialize_views(db)
-    projects = tuple(provider.active_project_ids())
     for project in ("__org__", *projects):
         scopes = ["__org__", *projects] if project == "__org__" else ["__org__", project]
         event_sequence, = source.execute("SELECT coalesce(max(delivery_sequence),0) FROM public.business_event_scope_heads "
                                          "WHERE org_id=%s AND scope_key=ANY(%s)", (org, scopes)).fetchone()
-        for view in sorted(CLOUD_UI_VIEW_KEYS):
+        views = CLOUD_UI_VIEW_KEYS | {"source_metadata", "ai_cost_analysis"} if project == "__org__" else CLOUD_UI_VIEW_KEYS
+        for view in sorted(views):
+            if (project, view) in completed:
+                continue
             if project == "__org__" and view == "cost_summary_detail":
                 continue  # The detailed summary is a single-project view.
-            if project != "__org__" and view in PROJECT_FACT_VIEW_KEYS:
+            if project in native_projects and view in PROJECT_FACT_VIEW_KEYS:
                 continue  # Served from the exact project facts above.
             payload = await _runtime_complete_snapshot_payload(
                 provider, view_key=view, scope_key=project, user=user, event_sequence=event_sequence,
@@ -184,6 +247,7 @@ async def prepare_views(source, db, org):
 
 
 def initialize_views(db):
+    db.execute("CREATE TABLE desktop_scopes(project_id TEXT PRIMARY KEY) WITHOUT ROWID")
     db.execute("""CREATE TABLE desktop_views(project_id TEXT, view_key TEXT, project_ids TEXT,
                manifest TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(project_id,view_key,project_ids)) WITHOUT ROWID""")
 
@@ -265,7 +329,13 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
     """Create a fresh sealed SQLite file; plaintext SQLite free pages never enter it."""
     from cryptography.hazmat.primitives.ciphers.aead import AESSIV
 
-    from costflow.services.business_edition_crypto import FORMAT, frame, key_id, lookup
+    from costflow.services.business_edition_crypto import (
+        FORMAT,
+        content_digest,
+        frame,
+        key_id,
+        lookup,
+    )
     from costflow.services.business_edition_delta import edition_root
     from costflow.services.cloud_runtime import CLOUD_UI_VIEW_KEYS, PROJECT_FACT_VIEW_KEYS
 
@@ -284,7 +354,7 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
                 def put(parts, body):
                     identity = lookup(key, *parts)
                     sealed = cipher.encrypt(zlib.compress(body, 1), [FORMAT.encode(), identity])
-                    db.execute("INSERT INTO entries VALUES (?,?,?)", (identity, sealed, hashlib.sha256(sealed).digest()))
+                    db.execute("INSERT INTO entries VALUES (?,?,?)", (identity, sealed, content_digest(key, identity, body)))
 
                 counts = dict(original.execute("SELECT name,row_count FROM collections"))
                 if set(counts) != set(BUSINESS_TABLES):
@@ -300,16 +370,26 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
                         raise ValueError("business collection count changed")
                 facts_count = 0
                 for project, revision, digest, manifest, body in original.execute("SELECT * FROM desktop_project_facts"):
-                    put(("facts", project), frame([revision, digest, json.loads(manifest)], gzip.decompress(body)))
+                    header = json.loads(manifest)
+                    put(("facts", project), frame([revision, digest, header], gzip.decompress(body)))
+                    put(("cursor", project, "project_facts", "[]"), str(header["event_sequence"]).encode())
                     facts_count += 1
                 if facts_count != projects:
                     raise ValueError("business edition is missing project publications")
-                required = {("__org__", view) for view in CLOUD_UI_VIEW_KEYS if view != "cost_summary_detail"}
-                for project, in original.execute("SELECT project_id FROM desktop_project_facts"):
-                    required.update((project, view) for view in CLOUD_UI_VIEW_KEYS - PROJECT_FACT_VIEW_KEYS)
+                required = {("__org__", view) for view in (CLOUD_UI_VIEW_KEYS | {"source_metadata", "ai_cost_analysis"})
+                            if view != "cost_summary_detail"}
+                native_projects = {row[0] for row in original.execute("SELECT project_id FROM desktop_project_facts")}
+                directory = {row[0] for row in original.execute("SELECT project_id FROM desktop_scopes")}
+                if not native_projects.issubset(directory):
+                    raise ValueError("release project directory is incomplete")
+                for project in directory:
+                    views = CLOUD_UI_VIEW_KEYS - PROJECT_FACT_VIEW_KEYS if project in native_projects else CLOUD_UI_VIEW_KEYS
+                    required.update((project, view) for view in views)
                 view_count = 0
                 for project, view, selected, manifest, body in original.execute("SELECT * FROM desktop_views"):
-                    put(("view", project, view, selected), frame(json.loads(manifest), gzip.decompress(body)))
+                    header = json.loads(manifest)
+                    put(("view", project, view, selected), frame(header, gzip.decompress(body)))
+                    put(("cursor", project, view, selected), str(header["event_sequence"]).encode())
                     view_count += 1
                     if selected == "[]":
                         required.discard((project, view))

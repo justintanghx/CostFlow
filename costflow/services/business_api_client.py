@@ -249,6 +249,10 @@ class BusinessApiClient:
     def auth_me(self) -> dict[str, Any]:
         return self._request("GET", "/auth/me")
 
+    def business_edition_key(self, expected_key: str) -> dict[str, Any]:
+        return self._request("GET", "/runtime/business-edition/key",
+                             params={"key_id": expected_key}, timeout_seconds=5)
+
     def lark_login_start(self) -> dict[str, Any]:
         return self._request("POST", "/auth/lark/start", auth_required=False)
 

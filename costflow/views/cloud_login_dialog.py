@@ -1057,9 +1057,9 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
     """Startup login gate (Phase 1 登录). Return ``True`` to proceed, ``False`` to exit.
 
     The login window is **always shown** when a server is configured — even for a
-    remembered user (the username is merely pre-filled). Only an online login
-    followed by an explicit active-session heartbeat can admit the user. Any
-    legacy/programmatic offline selection fails closed. A successful entry fills
+    remembered user (the username is merely pre-filled). Online access requires
+    a confirmed active session. A previously authenticated Windows profile may
+    open local business data in a read-only session. A successful entry fills
     ``window.session`` and returns ``True``; 取消/退出 returns ``False`` so ``main()``
     exits without showing the main window.
     """

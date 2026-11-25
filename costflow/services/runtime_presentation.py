@@ -802,7 +802,11 @@ def presentation_state(
         return "ready", ()
     if native.get("empty_authority_verified") is not True:
         return "incomplete", ("empty.authority_unverified",)
-    contract = view_presentation_contract(str(native.get("view_key") or ""))
+    view = str(native.get("view_key") or "")
+    contract = view_presentation_contract(view)
+    if (contract is None and view in {"source_metadata", "ai_cost_analysis"}
+            and native.get("source_complete") is True):
+        return "verified_empty", ()
     empty_policy = contract.empty_policy if contract is not None else "never"
     if empty_policy == "never":
         return "incomplete", ("empty.not_allowed",)

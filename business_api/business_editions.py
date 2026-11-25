@@ -37,7 +37,8 @@ def create_business_edition_router(require_user):
         key = release_key(user)
         if fingerprint(key) != key_id:
             raise HTTPException(status_code=404, detail={"code": "business_edition_key_unknown"})
-        return response({"org_id": user.org_id, "key": base64.b64encode(key).decode("ascii")})
+        return response({"org_id": user.org_id, "user_id": user.user_id,
+                         "key": base64.b64encode(key).decode("ascii")})
 
     @router.get("/patch")
     def patch(base: str, offset: int = 0, user: UserContext = Depends(require_user)):

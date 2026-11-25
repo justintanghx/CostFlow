@@ -313,7 +313,10 @@ class CloudScopeBundleWorker(QThread):
                 if not all(snapshots):
                     raise SnapshotValidationError("local edition lacks a requested scope")
                 if not self._cancelled.is_set():
-                    self.loaded.emit(self._generation, self._request_identity, {"snapshots": snapshots})
+                    self.loaded.emit(self._generation, self._request_identity, {
+                        "session_identity": (self._runtime.offline_read_identity[0], ""),
+                        "snapshots": snapshots,
+                    })
                 return
             ready_before = self._runtime.ensure_session_ready()
             if not bool(getattr(ready_before, "active", False)):

@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
+import re
 import sqlite3
 import tempfile
 import threading
@@ -20,7 +21,11 @@ from .business_edition_delta import apply_patch
 
 def _header(path):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        return db.execute("SELECT key_id,root,sequence FROM edition_format").fetchone()
+        header = db.execute("SELECT key_id,root,sequence FROM edition_format").fetchone()
+        if (not header or not all(isinstance(x, str) and re.fullmatch("[a-f0-9]{64}", x) for x in header[:2])
+                or type(header[2]) is not int or header[2] < 0):
+            raise ValueError("invalid business edition header")
+        return header
 
 
 class EditionSync:
@@ -39,7 +44,7 @@ class EditionSync:
         for candidate in (self.directory / key_id).glob("*.sqlite"):
             try:
                 shadow_key, _, watermark = _header(candidate)
-            except sqlite3.DatabaseError:
+            except (ValueError, sqlite3.DatabaseError):
                 continue
             if shadow_key == key_id and watermark > sequence:
                 active, sequence = candidate, watermark

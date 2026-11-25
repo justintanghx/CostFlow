@@ -10,7 +10,7 @@ import zlib
 
 from cryptography.hazmat.primitives.ciphers.aead import AESSIV
 
-from .business_edition_crypto import FORMAT
+from .business_edition_crypto import FORMAT, content_digest
 
 PATCH_FORMAT = b"costflow.business-edition-patch.v1"
 
@@ -83,8 +83,12 @@ def build_patch(previous, target, key):
         if old_hash is not None:
             old_body, = previous.execute("SELECT body FROM entries WHERE name=?", (name,)).fetchone()
             old_data = zlib.decompress(cipher.decrypt(old_body, context))
+            if content_digest(key, name, old_data) != old_hash:
+                raise ValueError("source edition entry digest mismatch")
         new_body, = target.execute("SELECT body FROM entries WHERE name=?", (name,)).fetchone()
         new_data = zlib.decompress(cipher.decrypt(new_body, context))
+        if content_digest(key, name, new_data) != digest:
+            raise ValueError("target edition entry digest mismatch")
         changes.append([name.hex(), old_hash.hex() if old_hash else "", digest.hex(), _edits(old_data, new_data)])
     changes.extend([name.hex(), digest.hex(), "", None] for name, digest in sorted(prior.items()))
     packed = zlib.compress(json.dumps(changes, separators=(",", ":")).encode(), 6)
@@ -104,17 +108,17 @@ def apply_patch(db, key, *, base, head, sequence, patch):
         for raw_name, expected, target, edits in changes:
             name = bytes.fromhex(raw_name)
             stored = db.execute("SELECT body,digest FROM entries WHERE name=?", (name,)).fetchone()
-            actual = hashlib.sha256(stored[0]).hexdigest() if stored else ""
+            context = [FORMAT.encode(), name]
+            old = zlib.decompress(cipher.decrypt(stored[0], context)) if stored else b""
+            actual = content_digest(key, name, old).hex() if stored else ""
             if actual != expected or (stored and stored[1].hex() != actual):
                 raise ValueError("edition patch entry mismatch")
             if not target:
                 db.execute("DELETE FROM entries WHERE name=?", (name,))
                 continue
-            context = [FORMAT.encode(), name]
-            old = zlib.decompress(cipher.decrypt(stored[0], context)) if stored else b""
             raw = _patched(old, edits)
             body = cipher.encrypt(zlib.compress(raw, 1), context)
-            digest = hashlib.sha256(body).digest()
+            digest = content_digest(key, name, raw)
             if digest.hex() != target:
                 raise ValueError("edition patch failed content verification")
             db.execute("INSERT OR REPLACE INTO entries VALUES (?,?,?)", (name, body, digest))

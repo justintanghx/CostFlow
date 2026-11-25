@@ -5284,7 +5284,9 @@ class CloudAuthorityMixin:
             return
         current = self.__dict__.get("_v2_cloud_snapshot")
         if current is not None and _cloud_scope_identity(current.scope) == _cloud_scope_identity(scope):
-            return
+            if (not self.__dict__.get("_v2_cloud_showing_last_known")
+                    or snapshot.event_sequence <= current.event_sequence):
+                return
         if not _snapshot_has_complete_last_known_view(snapshot):
             return
         worker = self.__dict__.get("_v2_cloud_snapshot_worker")
@@ -6567,7 +6569,7 @@ class CloudAuthorityMixin:
             return
         runtime = self._v2_cloud_runtime_instance()
         subscribe = getattr(runtime, "subscribe_scope_changes", None)
-        if not callable(subscribe):
+        if getattr(runtime, "offline_read_identity", None) or not callable(subscribe):
             return
         current = self.__dict__.get("_v2_cloud_change_worker")
         current_scope = self.__dict__.get("_v2_cloud_change_scope")

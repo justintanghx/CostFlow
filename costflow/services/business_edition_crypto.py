@@ -30,6 +30,12 @@ def lookup(key: bytes, *parts: str) -> bytes:
     return hmac.digest(key, b"lookup\x00" + identity, "sha256")
 
 
+def content_digest(key, identity, raw):
+    digest = hmac.new(key, b"content\x00" + identity, hashlib.sha256)
+    digest.update(raw)
+    return digest.digest()
+
+
 def frame(header, body: bytes) -> bytes:
     content = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode()
     return struct.pack(">I", len(content)) + content + body
@@ -44,10 +50,13 @@ def unframe(data: bytes):
 
 def read_entry(db, key, *parts):
     identity = lookup(key, *parts)
-    row = db.execute("SELECT body FROM entries WHERE name=?", (identity,)).fetchone()
+    row = db.execute("SELECT body,digest FROM entries WHERE name=?", (identity,)).fetchone()
     if row is None:
         return None
-    return zlib.decompress(AESSIV(key).decrypt(row[0], [FORMAT.encode(), identity]))
+    raw = zlib.decompress(AESSIV(key).decrypt(row[0], [FORMAT.encode(), identity]))
+    if not hmac.compare_digest(content_digest(key, identity, raw), row[1]):
+        raise ValueError("business edition content digest mismatch")
+    return raw
 
 
 def decode_key(value: str, expected: str) -> bytes:

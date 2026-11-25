@@ -59,6 +59,16 @@ class CloudSessionLoginWorker(QThread):
             return bool(complete(self._attempt_id))
         return True
 
+    def _prepare_offline_read(self, ready):
+        from costflow.services.packaged_business_database import unlock_installed_edition
+
+        try:
+            unlock_installed_edition(self._client, ready["user_id"], ready["org_id"])
+        except Exception as exc:
+            # Preserve authenticated online access. The next view can retry
+            # enrollment if the edition key service was temporarily unavailable.
+            log_exception(exc, context="cloud_session.unlock_business_edition")
+
     def run(self) -> None:
         if self._cancelled:
             self._password = ""
@@ -142,4 +152,6 @@ class CloudSessionLoginWorker(QThread):
         if self._cancelled or self.isInterruptionRequested():
             self.cancel_attempt()
             return
-        self.ready.emit(ready)
+        self._prepare_offline_read(ready)
+        if not self._cancelled and not self.isInterruptionRequested():
+            self.ready.emit(ready)

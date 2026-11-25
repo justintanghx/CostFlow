@@ -45,13 +45,22 @@ def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_p
         import_stream([*records, ("end",)], conn, scope.org_id)
         index_project_facts(conn)
         initialize_views(conn)
+        conn.execute("INSERT INTO desktop_scopes VALUES (?)", (project,))
         from scripts.export_business_database import store_view
         from tests.test_cloud_view_authority import _envelope, _Scope
 
-        for location, modes in (("__org__", CLOUD_UI_VIEW_KEYS - {"cost_summary_detail"}),
+        for location, modes in (("__org__", (CLOUD_UI_VIEW_KEYS | {"source_metadata", "ai_cost_analysis"}) - {"cost_summary_detail"}),
                                 (project, CLOUD_UI_VIEW_KEYS - PROJECT_FACT_VIEW_KEYS)):
             for mode in modes:
-                data = _envelope(_Scope("release", scope.org_id, location, mode)).payload
+                if mode in {"source_metadata", "ai_cost_analysis"}:
+                    from business_api.runtime_snapshots import normalize_runtime_snapshot
+
+                    data = normalize_runtime_snapshot(mode, {
+                        "rows": [], "source_complete": True, "empty_authority_verified": True,
+                        "project_ids": [project], "revision": "1", "total_count": 0,
+                    })
+                else:
+                    data = _envelope(_Scope("release", scope.org_id, location, mode)).payload
                 store_view(conn, scope.org_id, location, mode, 1, data)
     import base64
 
@@ -115,6 +124,82 @@ def test_offline_admission_is_bound_to_a_previous_online_login(tmp_path):
         assert packaged_business_database.remembered_offline_reader(cloud) is None
 
 
+def test_first_login_unlocks_installed_data_for_immediate_disconnect(tmp_path, monkeypatch):
+    import base64
+    from types import SimpleNamespace
+
+    from costflow.services import business_api_client
+    from costflow.services.business_edition_crypto import FORMAT, key_id, org_key
+    from tests.test_cloud_runtime import _Protector
+
+    seed = tmp_path / "business.sqlite"
+    org = "local"
+    key = org_key(b"k" * 32, org)
+    with sqlite3.connect(seed) as db:
+        db.execute("CREATE TABLE edition_format(format,key_id)")
+        db.execute("INSERT INTO edition_format VALUES (?,?)", (FORMAT, key_id(key)))
+    cloud = SimpleNamespace(db=None)
+    receipt = {"user_id": "alice", "org_id": org, "key": base64.b64encode(key).decode()}
+    monkeypatch.setattr(packaged_business_database, "activated_database_path", lambda: seed)
+    monkeypatch.setattr(packaged_business_database, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr("costflow.services.business_api_read_cache.DpapiPayloadProtector", _Protector)
+    monkeypatch.setattr(business_api_client, "build_business_api_client_from_cloud",
+                        lambda db, session: SimpleNamespace(business_edition_key=lambda expected: receipt))
+    with pytest.raises(ValueError, match="identity changed"):
+        packaged_business_database.unlock_installed_edition(cloud, "bob", org)
+    packaged_business_database.unlock_installed_edition(cloud, "alice", org)
+    offline = packaged_business_database.EditionKeyCache(None, _Protector(), tmp_path)
+    assert offline.get(org, "alice", key_id(key), cached_only=True) == key
+    assert offline.get(org, "bob", key_id(key), cached_only=True) is None
+
+
+@pytest.mark.real_qt_input_dialog
+def test_offline_button_opens_prior_identity_without_write_authority(qapp, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from PyQt6.QtCore import QTimer
+
+    from costflow.services import cloud_runtime
+    from costflow.services.session import SessionContext
+    from costflow.views.cloud_login_dialog import run_login_gate
+    from costflow.views.shell.login_window import LoginWindow
+    from tests.test_cloud_runtime import _Protector
+
+    settings = {}
+    cloud = SimpleNamespace(_setting=settings.get, _save_setting=settings.__setitem__, is_session_ready=True,
+                            current_user_id=lambda: "viewer", current_org_id=lambda: "org", is_configured=True)
+    packaged_business_database.remember_offline_reader(cloud, "viewer", "org")
+    cloud.is_session_ready = False
+    runtime_factory = cloud_runtime.build_cloud_runtime
+    cache = cloud_runtime.VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
+    def make_runtime(db, client, **kwargs):
+        return runtime_factory(db, client, cache=cache, base_url="https://offline.invalid", **kwargs)
+    monkeypatch.setattr(cloud_runtime, "build_cloud_runtime", make_runtime)
+    window = SimpleNamespace(session=SessionContext(), _costflow_cloud=cloud, _costflow_db=None,
+                             _v2_prepare_login_update=lambda *args: None)
+    def bind(runtime, **scope):
+        window.runtime, window.scope = runtime, scope
+    window._v2_configure_cloud_runtime = bind
+    visible = []
+    def select_previous():
+        dialog = qapp.activeModalWidget()
+        if isinstance(dialog, LoginWindow):
+            visible.append(dialog.form.btn_offline.isVisible())
+            dialog.form.btn_offline.click()
+            if not dialog.offline_login:
+                dialog.reject()
+    QTimer.singleShot(0, select_previous)
+    assert run_login_gate(window, login_parent=None)
+    try:
+        assert visible == [True]
+        assert window.session.is_offline and window.session.roles == ("guest",)
+        assert (window.scope["account_id"], window.scope["org_id"]) == ("viewer", "org")
+        with pytest.raises(cloud_runtime.CloudRuntimeError, match="no online session"):
+            window.runtime.ensure_session_ready()
+    finally:
+        window.runtime.close()
+
+
 def test_partial_business_export_cannot_be_used(tmp_path):
     with sqlite3.connect(tmp_path / "incomplete.sqlite") as db, pytest.raises(ValueError, match="incomplete"):
         import_stream([("edition", "org", "2026-11-25", 1, 1),
@@ -166,7 +251,6 @@ def test_release_key_requires_login_and_the_authenticated_organization(tmp_path,
 
 def test_authenticated_byte_patch_updates_one_field_without_blocking_existing_reader(tmp_path, monkeypatch):
     import base64
-    import hashlib
     import os
     import zlib
 
@@ -174,6 +258,7 @@ def test_authenticated_byte_patch_updates_one_field_without_blocking_existing_re
 
     from costflow.services.business_edition_crypto import (
         FORMAT,
+        content_digest,
         key_id,
         lookup,
         org_key,
@@ -198,7 +283,7 @@ def test_authenticated_byte_patch_updates_one_field_without_blocking_existing_re
             name = lookup(key, "row", "flow", "test")
             encoded = AESSIV(key).encrypt(zlib.compress(body, 1), [FORMAT.encode(), name])
             db.execute("CREATE TABLE entries(name BLOB PRIMARY KEY,body BLOB,digest BLOB) WITHOUT ROWID")
-            db.execute("INSERT INTO entries VALUES (?,?,?)", (name, encoded, hashlib.sha256(encoded).digest()))
+            db.execute("INSERT INTO entries VALUES (?,?,?)", (name, encoded, content_digest(key, name, body)))
             db.execute("CREATE TABLE edition_format(format,key_id,root,sequence)")
             db.execute("INSERT INTO edition_format VALUES (?,?,?,?)", (FORMAT,key_id(key),edition_root(db),sequence))
     directory = tmp_path / "publication"

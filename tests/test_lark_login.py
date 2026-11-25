@@ -788,8 +788,14 @@ def test_pkce_state_browser_callback_and_polling_are_bound_and_single_use():
     ],
 )
 def test_active_employee_without_a_matching_write_grant_can_read_business_data(
-    departments, grants
+    departments, grants, tmp_path, monkeypatch
 ):
+    from costflow.services.business_edition_crypto import key_id, org_key
+
+    master = b"test-organization-edition-secret" * 2
+    secret = tmp_path / "edition-key"
+    secret.write_bytes(master)
+    monkeypatch.setenv("COSTFLOW_BUSINESS_EDITION_MASTER_FILE", str(secret))
     h = Harness(grants)
     h.departments = departments
     with h.client() as client:
@@ -802,11 +808,15 @@ def test_active_employee_without_a_matching_write_grant_can_read_business_data(
         assert receipt["user"]["user_id"] != "old-user"
         assert client.get("/auth/me", headers=headers(receipt)).status_code == 200
         assert client.get("/reports", headers=headers(receipt)).status_code == 200
+        endpoint = "/runtime/business-edition/key"
+        params = {"key_id": key_id(org_key(master, receipt["user"]["org_id"]))}
+        assert client.get(endpoint, params=params, headers=headers(receipt)).status_code == 200
         assert (
             client.post("/mutations/validate", headers=headers(receipt), json={}).status_code == 403
         )
         assert client.post("/auth/logout", headers=headers(receipt)).status_code == 200
         assert client.get("/auth/me", headers=headers(receipt)).status_code == 401
+        assert client.get(endpoint, params=params, headers=headers(receipt)).status_code == 401
 
 
 def test_exact_multi_department_grant_reuses_existing_role_and_preserves_stable_identity():
