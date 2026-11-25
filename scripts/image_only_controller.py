@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
+import re
 import signal
 import subprocess
 import time
@@ -404,13 +406,15 @@ class DockerBackend:
         )
         mutation = args[:2] in (["docker", "start"], ["docker", "stop"]) or (
             "compose" in args and "up" in args
-        )
+        ) or (args[:3] == ["docker", "exec", "-e"] and args[-2:] == ["kong", "reload"])
         if "compose" in args and "up" in args:
             self.replacement_started = True
         # Never emit captured output or exception command: env/config may be secret.
         try:
             p = subprocess.Popen(
-                args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True
+                args, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT if args[:2] == ["docker", "logs"] else subprocess.PIPE,
+                start_new_session=True
             )
         except BaseException:
             raise UncertainCommandOutcome(
@@ -470,6 +474,18 @@ class DockerBackend:
                 }
             except BaseException:
                 observed["containers"][name] = {"observation_failed": True}
+        if (self.root / "kong-drain-intent.json").is_file():
+            try:
+                gateway = json.loads(self.run(["docker", "inspect", self.gateway["Id"]], timeout=5))[0]
+                observed["kong_admission"] = {
+                    "worker_states": [[pid, start, retiring] for (pid, start), retiring
+                                      in self.kong_workers(gateway["Id"]).items()],
+                    "business_health_http": self.kong_proxy_status(gateway, "health"),
+                    "proxy_hash": self.run(["docker", "exec", gateway["Id"], "sha256sum",
+                                            "/usr/local/kong/nginx-kong.conf"], timeout=5).decode().split()[0],
+                }
+            except Exception:
+                observed["kong_admission"] = {"observation_failed": True}
         path = self.root / "uncertain-readback.json"
         with path.open("w", encoding="utf-8") as f:
             json.dump(observed, f)
@@ -805,7 +821,246 @@ class DockerBackend:
             not d["State"]["Running"] and d["State"]["ExitCode"] != 137, "Graceful drain failed"
         )
 
+    def kong_workers(self, gateway_id):
+        listing = self.run(["docker", "top", gateway_id, "-eo", "pid,lstart,args"], timeout=10)
+        workers = {}
+        for line in listing.decode("ascii", errors="strict").splitlines():
+            match = re.fullmatch(
+                r"\s*(\d+)\s+(.+?)\s+nginx: worker process( is shutting down)?\s*", line
+            )
+            if match:
+                workers[(int(match[1]), match[2])] = bool(match[3])
+        return workers
+
+    def reload_kong_proxy(self, gateway_id, value):
+        self.assert_locked()
+        require(value in ("", "503") and gateway_id == self.gateway["Id"],
+                "Unexpected Kong admission change")
+        self.run(["docker", "exec", "-e", "KONG_NGINX_PROXY_RETURN=" + value,
+                  gateway_id, "kong", "reload"], timeout=30)
+
+    def kong_namespace_pid(self, host_pid):
+        status = Path(f"/proc/{host_pid}/status").read_text(encoding="ascii")
+        ids = re.search(r"^NSpid:\s*([\d\t ]+)$", status, re.MULTILINE)
+        require(ids and int(ids[1].split()[0]) == host_pid, "Kong worker PID namespace changed")
+        return int(ids[1].split()[-1])
+
+    def kong_proxy_status(self, gateway, path):
+        require(path in ("health", "events") and gateway["State"]["Running"], "Kong probe target changed")
+        return self.run(["nsenter", "-t", str(gateway["State"]["Pid"]), "-n", "curl", "--noproxy", "*",
+                         "--silent", "--max-time", "2", "--output", "/dev/null", "--write-out", "%{http_code}",
+                         "http://127.0.0.1:8000/business-api/" + path], timeout=5).decode("ascii")
+
+    def fence_kong(self):
+        """Retire the accepting workers. Requests they already own may finish."""
+        self.assert_locked()
+        gateway_id = self.gateway["Id"]
+        current = self.inspect(gateway_id)
+        self.verify_original_bindings(current, self.gateway)
+        require(current["State"]["Running"]
+                and self.run(["docker", "exec", gateway_id, "kong", "version"], timeout=10).strip() == b"3.9.1"
+                and not environment(current["Config"]).get("KONG_NGINX_PROXY_RETURN"),
+                "Unsupported incumbent Kong admission configuration")
+        workers = self.kong_workers(gateway_id)
+        require(workers and not any(workers.values()), "Kong worker transition already in progress")
+        self.kong_worker_pids = {self.kong_namespace_pid(pid) for pid, _ in workers}
+        self.kong_reload_at = datetime.now(UTC).isoformat()
+        self.kong_proxy_before = self.run(
+            ["docker", "exec", gateway_id, "sha256sum", "/usr/local/kong/nginx-kong.conf"], timeout=10
+        )
+        with (self.root / "kong-drain-intent.json").open("x", encoding="ascii") as handle:
+            json.dump({"container": gateway_id, "image": current["Image"],
+                       "proxy_sha256": self.kong_proxy_before.decode().split()[0],
+                       "workers": sorted(workers), "namespace_pids": sorted(self.kong_worker_pids),
+                       "reload_at": self.kong_reload_at, "restore_override": ""}, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        directory = os.open(self.root, os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        self.reload_kong_proxy(gateway_id, "503")
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            active = self.kong_workers(gateway_id)
+            if (any(key not in workers and not retiring for key, retiring in active.items())
+                    and all(active.get(key, True) for key in workers)):
+                for path in ("health", "events"):
+                    require(self.kong_proxy_status(current, path) == "503",
+                            "Kong data plane did not refuse a new request")
+                return workers
+            time.sleep(0.25)
+        raise RuntimeError("Kong did not retire its original accepting workers")
+
+    def restore_kong_proxy(self, gateway_id, *, restarted=False):
+        original = getattr(self, "kong_proxy_before", None)
+        if original is None:
+            if "pristine_resume" not in self.plan:
+                return
+            intent_path = self.root / "kong-drain-intent.json"
+            if not intent_path.exists():
+                return
+            intent = json.loads(intent_path.read_text(encoding="ascii"))
+            require(intent["container"] == gateway_id and intent["image"] == self.gateway["Image"]
+                    and intent["restore_override"] == "" and re.fullmatch("[0-9a-f]{64}", intent["proxy_sha256"]),
+                    "Kong restore intent does not match the original gateway")
+            original = (intent["proxy_sha256"] + "  /usr/local/kong/nginx-kong.conf\n").encode()
+        command = ["docker", "exec", gateway_id, "sha256sum", "/usr/local/kong/nginx-kong.conf"]
+        if restarted:
+            # A fresh master loads the original container environment. Verify it
+            # actually serves the original business route before considering HUP.
+            until = time.monotonic() + 20
+            while time.monotonic() < until:
+                try:
+                    current = self.inspect(gateway_id)
+                    if (self.kong_workers(gateway_id) and self.run(command, timeout=5) == original
+                            and self.kong_proxy_status(current, "health") == "200"):
+                        return
+                except UncertainCommandOutcome:
+                    raise
+                except RuntimeError:
+                    pass
+                time.sleep(0.25)
+        # Reconcile the serving generation even if a previous HUP updated only
+        # the config file. A successful external probe is still required.
+        self.reload_kong_proxy(gateway_id, "")
+        require(self.run(command, timeout=10) == original, "Original Kong proxy config did not return")
+
+    def retiring_connections(self, ns, workers):
+        """Return the old generation's TCP sockets, including non-established ones."""
+        listing = self.run(ns + ["ss", "-Hntpe"], timeout=8).decode("ascii")
+        result = {}
+        for line in listing.splitlines():
+            owners = {int(x) for x in re.findall(r"\bpid=(\d+)", line)}
+            if not owners.intersection(workers):
+                continue
+            fields = line.split()
+            cookie = re.search(r"\bsk:([0-9a-f]+)\b", line)
+            require(len(owners) == 1 and len(fields) >= 5 and cookie,
+                    "Cannot identify a retiring Kong socket")
+            result[cookie[1]] = (owners.pop(), fields[0], fields[3], fields[4])
+        return result
+
+    def finish_kong_requests(self, workers):
+        gateway = self.inspect(self.gateway["Id"])
+        api = self.inspect(self.old[self.names[0]]["Id"])
+        networks = gateway["NetworkSettings"]["Networks"].keys() & api["NetworkSettings"]["Networks"].keys()
+        require(len(networks) == 1, "Ambiguous API to Kong network")
+        network = next(iter(networks))
+        proxy_ip, api_ip = (str(ipaddress.IPv4Address(row["NetworkSettings"]["Networks"][network]["IPAddress"]))
+                            for row in (gateway, api))
+        ns = ["nsenter", "-t", str(gateway["State"]["Pid"]), "-n"]
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            active = self.kong_workers(gateway["Id"])
+            remaining = workers.keys() & active.keys()
+            if not remaining:
+                logs = self.run(["docker", "logs", "--since", self.kong_reload_at, gateway["Id"]], timeout=10)
+                for pid in self.kong_worker_pids:
+                    require(re.search(rb"worker process " + str(pid).encode() + rb" exited with code 0\b", logs),
+                            "Original Kong worker lacks a normal exit receipt")
+                return
+            require(all(active[key] for key in remaining), "Original Kong worker is accepting requests")
+            pids = {pid for pid, _ in remaining}
+            sockets = self.retiring_connections(ns, pids)
+            upstream = [s for s in sockets.values() if s[3] == f"{api_ip}:8080"]
+            clients = [s for s in sockets.values() if s[2] == f"{proxy_ip}:8000"]
+            # This legacy gateway has plain HTTP/1.1 on its frontend proxy hop.
+            # Only a single remaining request is eligible. Other requests keep
+            # their transports and can finish or trigger an ordinary restore.
+            if (len(sockets) != 2 or len(upstream) != 1 or len(clients) != 1
+                    or upstream[0][0] != clients[0][0] or len(remaining) != 1
+                    or any(s[1] != "ESTAB" for s in sockets.values())):
+                time.sleep(0.5)
+                continue
+            port = int(upstream[0][2].rsplit(":", 1)[1])
+            require(upstream[0][2] == f"{proxy_ip}:{port}", "Unexpected Kong upstream endpoint")
+            if not self.confirm_event_stream(ns, api, proxy_ip, api_ip, port):
+                continue
+            if self.retiring_connections(ns, pids) != sockets:
+                continue
+            # A retiring worker does not pool finished upstream connections.
+            # The new generation serves 503 locally and opens no upstreams.
+            # The final socket selector must also bind the kernel identity.
+            self.end_confirmed_subscription(ns, sockets, upstream[0])
+        raise RuntimeError("Kong still owns an unclassified request; restore original admission")
+
+    def confirm_event_stream(self, ns, api, gateway_ip, api_ip, port):
+        # Only match the complete HTTP/1 chunk for the old API's heartbeat.
+        # The kernel rejects all other packets. No request or body is printed.
+        frame = b"d\r\n: heartbeat\n\n\r\n"
+        terms = [f"ip and src host {api_ip} and dst host {gateway_ip}",
+                 f"tcp src port 8080 and tcp dst port {port}",
+                 "ip[2:2]-((ip[0]&15)<<2)-((tcp[12]&240)>>2)=18"]
+        for offset in range(0, len(frame), 4):
+            chunk = frame[offset:offset + 4]
+            terms.append(f"tcp[((tcp[12]&240)>>2)+{offset}:{len(chunk)}]={int.from_bytes(chunk, 'big')}")
+        # An ordinary slow write has no heartbeat. Allow it to finish and
+        # resample instead of treating this observation timeout as a stop.
+        command = ["sh", "-c",
+                   'timeout 18 "$@"; rc=$?; case "$rc" in 0) echo witnessed;; 124) echo absent;; *) exit "$rc";; esac',
+                   "event-heartbeat", "tcpdump", "-p", "-i", "any", "-nn", "-q", "-c", "1", " and ".join(terms)]
+        witness = self.run(ns + command, timeout=21)
+        if (not witness.rstrip().endswith(b"witnessed")
+                or f"{api_ip}.8080 > {gateway_ip}.{port}:".encode() not in witness):
+            return False
+        # Stream the access log on the host. Only the last response for this
+        # precise transport is retained; no historical requests leave the filter.
+        route_check = """
+import re, subprocess, sys
+api, since, peer = sys.argv[1:]
+pattern = rb'(?<![0-9.])' + re.escape(peer.encode()) + rb' - "([^"]+) HTTP/1[.]1" ([0-9]+)'
+last = False
+with subprocess.Popen(['docker','logs','--since',since,api], stdout=subprocess.PIPE,
+                      stderr=subprocess.STDOUT) as logs:
+    for line in logs.stdout:
+        match = re.search(pattern, line)
+        if match:
+            last = match[2] == b'200' and match[1].partition(b'?')[0] == b'GET /events'
+    if logs.wait() != 0:
+        raise SystemExit(1)
+print('events' if last else 'unclassified')
+"""
+        return self.run(["python3", "-I", "-c", route_check, api["Id"], api["State"]["StartedAt"],
+                         f"{gateway_ip}:{port}"], timeout=15).strip() == b"events"
+
+    def end_confirmed_subscription(self, ns, sockets, upstream):
+        self.assert_locked()
+        cookie, = (key for key, value in sockets.items() if value == upstream)
+        local, remote = upstream[2], upstream[3]
+        require(remote.endswith(":8080") and int(cookie, 16) not in (0, 2**64 - 1),
+                "Confirmed notification socket lacks an exact kernel identity")
+        # ss -K binds its own fresh lookup, not the cookie we just witnessed.
+        # The kernel compares both tuple and cookie; a reused port must survive.
+        close_stream = """
+import errno, socket, struct, sys
+local, remote, identity = sys.argv[1:]
+source, sport = local.split(':')
+target, dport = remote.split(':')
+cookie = int(identity, 16)
+sockid = (struct.pack('!HH', int(sport), int(dport))
+          + socket.inet_aton(source).ljust(16, b'\\0')
+          + socket.inet_aton(target).ljust(16, b'\\0')
+          + struct.pack('=III', 0, cookie & 0xffffffff, cookie >> 32))
+req = struct.pack('=BBBBI', socket.AF_INET, socket.IPPROTO_TCP, 0, 0, 2) + sockid
+with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 4) as diag:
+    diag.settimeout(2)
+    diag.sendto(struct.pack('=IHHII', 16 + len(req), 21, 5, 1, 0) + req, (0, 0))
+    data, sender = diag.recvfrom(4096)
+    length, kind, _, seq, _ = struct.unpack_from('=IHHII', data)
+    if not (sender[0] == 0 and kind == 2 and seq == 1 and 20 <= length <= len(data)):
+        raise RuntimeError('Unconfirmed kernel response')
+    error, = struct.unpack_from('=i', data, 16)
+    print('finished' if error in (0, -errno.ENOENT, -errno.ESTALE) else 'errno=' + str(-error))
+"""
+        outcome = self.run(ns + ["python3", "-I", "-c", close_stream, local, remote, cookie], timeout=6).strip()
+        require(outcome == b"finished", "Kernel declined notification retirement: " + outcome.decode("ascii")[:16])
+
     def drain(self):
+        if "pristine_resume" in self.plan:
+            workers = self.fence_kong()
+            self.finish_kong_requests(workers)
         self.stop(self.gateway_name, 30)
         self.stop(self.names[0], 60)
         self.hook("drained")
@@ -908,6 +1163,7 @@ class DockerBackend:
             self.run(["docker", "start", (current["Id"] if exact_original else self.gateway_name)])
         if overlap:
             self.run(["docker", "start", (api["Id"] if exact_original else self.names[0])])
+        self.restore_kong_proxy(current["Id"], restarted=not current["State"]["Running"])
         actual = self.inspect(self.gateway_name)
         require(actual["State"]["Running"] and (not exact_original or actual["Id"] == current["Id"]),
                 "Gateway restoration failed")

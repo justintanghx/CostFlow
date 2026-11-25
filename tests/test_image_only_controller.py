@@ -11,8 +11,32 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from image_only_controller import UncertainCommandOutcome, bound_json, runtime, transaction
 
 
+def test_notification_requires_positive_heartbeat_and_matching_response(monkeypatch):
+    from image_only_controller import DockerBackend
+
+    backend = object.__new__(DockerBackend)
+    api = {"State": {"StartedAt": "2026-11-25T00:00:00Z"}, "Id": "old-api"}
+    packet = b"IP 10.0.0.4.8080 > 10.0.0.3.4141: tcp 18\nwitnessed\n"
+    for witness, route, eligible in ((b"witnessed\n", b"events", False),
+                                      (packet, b"unclassified", False), (packet, b"events", True)):
+        replies = iter((witness, route))
+        monkeypatch.setattr(backend, "run", lambda *a, values=replies, **kw: next(values))
+        assert backend.confirm_event_stream([], api, "10.0.0.3", "10.0.0.4", 4141) is eligible
+
+
+def test_confirmed_notification_requires_exact_socket_cookie():
+    from image_only_controller import DockerBackend
+
+    backend = object.__new__(DockerBackend)
+    backend.assert_locked = lambda: None
+    stream = (17, "ESTAB", "10.0.0.3:4141", "10.0.0.4:8080")
+    for wildcard in ("0", "ffffffffffffffff"):
+        with pytest.raises(RuntimeError, match="kernel identity"):
+            backend.end_confirmed_subscription([], {wildcard: stream}, stream)
+
+
 def test_publication_modes_bind_candidate_and_restore_original_runtime():
-    from image_only_controller import DockerBackend, ENV_KEYS, LABEL_KEYS, publication_environment
+    from image_only_controller import ENV_KEYS, LABEL_KEYS, DockerBackend, publication_environment
 
     modes = {"BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1",
              "BUSINESS_SCALAR_EDIT_MODE": "atomic_v1", "BUSINESS_SOURCE_FLOW_DELTAS": "1"}
