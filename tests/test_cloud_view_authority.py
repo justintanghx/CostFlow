@@ -3496,7 +3496,7 @@ def test_complete_flow_reread_runs_deferred_value_enumeration_action(
     loaded_window,
     qapp,
 ) -> None:
-    """A complete SSE replacement replays a filter-menu action exactly once."""
+    """First publication opens a waiting filter. A refresh leaves it immediately usable."""
 
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
@@ -3511,22 +3511,26 @@ def test_complete_flow_reread_runs_deferred_value_enumeration_action(
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
-    assert _wait_until(qapp, window._v2_flow_base_is_complete)
+    assert not window._v2_flow_base_is_complete()
+    actions = []
+    assert window._v2_require_complete_flow(lambda: actions.append("opened"))
+    assert actions == []
+    assert _wait_until(qapp, lambda: actions == ["opened"])
+    assert window._v2_flow_base_is_complete()
+    assert window._v2_cloud_flow_complete_action is None
 
     complete = window._v2_cloud_snapshot
     state = window._v2_cloud_authority_state
-    actions = []
-    assert window._v2_flow_base_is_complete()
     window._v2_cloud_loading_scope = scope
-    assert window._v2_require_complete_flow(lambda: actions.append("opened"))
-    assert actions == []
+    assert not window._v2_require_complete_flow(lambda: actions.append("unexpected replay"))
 
     generation = state.begin(scope)
     state.restore(scope, complete, generation=generation)
     window._v2_cloud_flow_generation = generation
     window._v2_on_authoritative_view_loaded(generation, scope, complete)
 
-    assert _wait_until(qapp, lambda: actions == ["opened"])
+    qapp.processEvents()
+    assert actions == ["opened"]
     assert window._v2_cloud_flow_complete_action is None
 
 

@@ -1409,7 +1409,11 @@ def test_nonterminal_snapshot_is_revalidated_online_on_retry(tmp_path):
 
 
 def test_incomplete_successor_keeps_complete_disk_edition_after_restart(tmp_path):
-    from costflow.services.cloud_runtime import CloudRuntimeError, HttpCloudRuntime, VerifiedSnapshotStore
+    from costflow.services.cloud_runtime import (
+        CloudRuntimeError,
+        HttpCloudRuntime,
+        VerifiedSnapshotStore,
+    )
 
     scope = _scope()
     complete = _ui_payload([{"id": "kept", "flow_detail": "Readable offline"}])
