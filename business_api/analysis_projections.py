@@ -566,6 +566,15 @@ def read_analysis_projection(
         view_key=view_key,
         project_ids=clean_projects,
     )
+    profile = {}
+    if view_key == "cost_summary_detail" and len(clean_projects) == 1:
+        profiles = fetchall(
+            "select main_living_area,main_garage_area,adu_living_area,adu_garage_area,revision "
+            "from cloud_project_profile where org_id=%s and project_id=%s and coalesce(is_deleted,0)=0",
+            (org_id, clean_projects[0]),
+        )
+        profile = profiles[0] if profiles else {}
+        metadata["component_revisions"]["project_profile"] = _int(profile.get("revision"))
     projection_revision = _projection_revision(view_key, metadata)
     scope_hash = _scope_hash(clean_projects, clean_granularity, clean_record_keys)
     cursor_key = _decode_cursor(
@@ -588,6 +597,17 @@ def read_analysis_projection(
                 derived_rows_cache=derived_rows_cache,
                 cache_key=(org_id, view_key, projection_revision, scope_hash),
             )
+        elif view_key == "cost_summary_detail" and len(clean_projects) == 1:
+            from costflow.services.cost_summary_detail import build_cost_summary_detail
+
+            scope = _load_cost_scope(fetchall, org_id=org_id, project_ids=clean_projects, metadata=metadata)
+            detail = build_cost_summary_detail(scope, profile)
+            for index, row in enumerate(detail):
+                sort_key = f"{index:012d}"
+                if sort_key > cursor_key:
+                    fetched.append({**row, "_sort_key": sort_key})
+                    if len(fetched) > clean_limit:
+                        break
         elif view_key == "fee_category":
             fetched = _fee_category_rows(
                 fetchall,
@@ -780,7 +800,7 @@ def _metadata(
                 "project_rollup": _int(row.get("project_rollup_revision")),
             },
         }
-    if view_key not in {"cost_code", "fee_category"}:
+    if view_key not in {"cost_code", "fee_category", "cost_summary_detail"}:
         raise ReadModelUnavailable(f"analysis projection {view_key!r} is unavailable")
     directory_prefix, directory_source, directory_params = (
         transaction_directory.query_parts() if transaction_directory is not None

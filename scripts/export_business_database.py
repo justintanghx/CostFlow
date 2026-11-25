@@ -198,6 +198,26 @@ def edition_read_model_provider(source, org, native_projects):
                 self._directory_ids = super().active_project_ids()
             return self._directory_ids
 
+        def _flow_scope_generation(self, project_ids, global_revision, generated_at, *, allow_unpublished=False):
+            if (len(project_ids) == 1 and project_ids[0].startswith("raw:")
+                    and project_ids[0] not in native_projects and project_ids[0] in self.active_project_ids()):
+                # The directory's original-name group has no independent facts
+                # head. Both its count and its scoped rows come from this same
+                # physical FLOW output inside the immutable backup transaction.
+                return global_revision, generated_at
+            return super()._flow_scope_generation(project_ids, global_revision, generated_at,
+                                                  allow_unpublished=allow_unpublished)
+
+        def read_complete_flow_projection_at_event(self, **options):
+            if options.get("project_ids"):
+                return super().read_complete_flow_projection_at_event(**options)
+            # Use the production complete-scan settings on the exporter's
+            # injected connection. Roll back only these local planner settings.
+            with source.transaction(force_rollback=True):
+                source.execute("SET LOCAL jit=off")
+                source.execute("SET LOCAL enable_nestloop=off")
+                return super().read_complete_flow_projection_at_event(**options)
+
         def analysis_projection(self, **options):
             selected = options.get("project_ids") or ()
             if len(selected) == 1 and selected[0].startswith("raw:") and selected[0] not in native_projects:

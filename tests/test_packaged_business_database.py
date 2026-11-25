@@ -155,6 +155,7 @@ def test_first_login_unlocks_installed_data_for_immediate_disconnect(tmp_path, m
 
 @pytest.mark.real_qt_input_dialog
 def test_offline_button_opens_prior_identity_without_write_authority(qapp, tmp_path, monkeypatch):
+    import os
     from types import SimpleNamespace
 
     from PyQt6.QtCore import QTimer
@@ -165,6 +166,8 @@ def test_offline_button_opens_prior_identity_without_write_authority(qapp, tmp_p
     from costflow.views.shell.login_window import LoginWindow
     from tests.test_cloud_runtime import _Protector
 
+    if os.name != "nt":
+        monkeypatch.setattr("costflow.services.business_api_read_cache.DpapiPayloadProtector", _Protector)
     settings = {}
     cloud = SimpleNamespace(_setting=settings.get, _save_setting=settings.__setitem__, is_session_ready=True,
                             current_user_id=lambda: "viewer", current_org_id=lambda: "org", is_configured=True)

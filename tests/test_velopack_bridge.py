@@ -605,6 +605,54 @@ def test_delta_uses_trusted_content_digest_or_safe_full_fallback(monkeypatch, tm
     assert Path(result).read_bytes() == (reconstructed.read_bytes() if mode == "valid" else original.read_bytes())
 
 
+@pytest.mark.parametrize("missing_delta", [False, True])
+def test_installed_business_database_updates_only_through_delta_chain(monkeypatch, tmp_path, missing_delta):
+    from costflow.services import packaged_business_database
+
+    seed = tmp_path / "business.sqlite"
+    seed.write_bytes(b"installed business database")
+    monkeypatch.setattr(packaged_business_database, "activated_database_path", lambda: seed)
+    packages = tmp_path / "packages"
+    packages.mkdir()
+    monkeypatch.setattr(vb, "_velopack_packages_dir", lambda: str(packages))
+    versions = ["2.4.30", "2.4.31", "2.4.32"]
+    def asset(version, kind):
+        data = version.encode()
+        return vb.VelopackAsset("CostFlow", version, kind, f"CostFlow-{version}-{kind.lower()}.nupkg",
+                                len(data), hashlib.sha256(data).hexdigest())
+    full = [asset(v, "Full") for v in versions]
+    deltas = [asset(v, "Delta") for v in versions[1:]]
+    (packages / full[0].file_name).write_bytes(versions[0].encode())
+    full[0].file_name = f"CostFlow-{versions[0]}-112233445566-full.nupkg"
+    checked = vb.VelopackCheckResult(versions[0], versions[-1], True, deltas[-1], full[-1],
+                                      full + (deltas[1:] if missing_delta else deltas))
+    monkeypatch.setattr(vb, "vp_check", lambda *args: checked)
+    downloads = []
+    def download(url, item, directory, progress, timeout):
+        assert item.asset_type == "Delta"
+        downloads.append(item.version)
+        path = Path(directory) / item.file_name
+        path.write_bytes(item.version.encode())
+        return str(path)
+    def reconstruct(version, base, patch, target, directory, timeout):
+        assert Path(base).read_bytes() == version.encode()
+        result = Path(directory) / target.file_name
+        result.write_bytes(Path(patch).read_bytes())
+        assert vb._reconstructed_asset_matches(str(result), target)
+        return str(result)
+    monkeypatch.setattr(vb, "_download_asset_httpx", download)
+    monkeypatch.setattr(vb, "_reconstruct_delta", reconstruct)
+    if missing_delta:
+        with pytest.raises(vb.UpdateDownloadFailed, match="incremental software update"):
+            vb.vp_download("https://updates.invalid", output_dir=str(tmp_path / "out"))
+        assert downloads == []
+    else:
+        result = vb.vp_download("https://updates.invalid", output_dir=str(tmp_path / "out"))
+        assert Path(result).read_bytes() == versions[-1].encode()
+        assert downloads == versions[1:]
+    assert seed.read_bytes() == b"installed business database"
+
+
 def test_vp_download_falls_back_to_full_when_no_base(monkeypatch, tmp_path):
     """无 delta 基线时，使用已验证的 full asset，不让第二个下载器重读 feed。"""
     delta = vb.VelopackAsset(

@@ -37,6 +37,27 @@ def test_top_level_totals_keep_unclassified_and_recompute_filtered_ratios():
     assert filtered.raw_cells["csd_building_cost"] == .96
 
 
+def test_original_name_detail_preserves_amounts_and_binds_page_to_profile(monkeypatch):
+    from business_api import analysis_projections as reader
+    from business_api.read_models import InvalidReadModelCursor
+
+    profile = {"main_living_area": 100, "revision": 7}
+    monkeypatch.setattr(reader, "_metadata", lambda *args, **kwargs: {
+        "component_revisions": {"project_rollup": 12}, "generated_at": "2026-11-25"})
+    monkeypatch.setattr(reader, "_load_cost_scope", lambda *args, **kwargs: _scope())
+    def page(cursor=""):
+        return reader.read_analysis_projection(
+            lambda statement, parameters: [dict(profile)], org_id="org", view_key="cost_summary_detail",
+            project_ids=("raw:Original project",), limit=2, cursor=cursor)
+    first = page()
+    last = page(first["next_cursor"])
+    assert first["has_more"] and not last["has_more"]
+    assert first["rows"] + last["rows"] == build_cost_summary_detail(_scope(), profile)
+    profile["revision"] += 1
+    with pytest.raises(InvalidReadModelCursor):
+        page(first["next_cursor"])
+
+
 def test_zero_denominators_refund_and_invalid_number():
     values = financial_values(0, -12, 0, -1)
     assert values["csd_difference"] == -12

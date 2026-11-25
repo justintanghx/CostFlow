@@ -572,6 +572,88 @@ def _reconstructed_asset_matches(path: str, asset: VelopackAsset | None) -> bool
         return False
 
 
+def _reconstruct_delta(base_ver, base_full, delta_path, target, output_dir, timeout):
+    root = velopack_install_root()
+    update_exe = os.path.join(root, "Update.exe") if root else ""
+    safe_version = _validated_asset_version(target.version)
+    recon_full = os.path.join(output_dir, f"CostFlow-{safe_version}-full.nupkg")
+    log_update_phase(
+        f"vp_download delta got {os.path.basename(delta_path)}; "
+        f"patch base={base_ver} → reconstruct full"
+    )
+    creation_flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+    pr = subprocess.run(
+        [
+            update_exe, "--verbose", "--log", _velopack_log_path(),
+            "patch", "--old", base_full, "--delta", delta_path,
+            "--output", recon_full,
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        creationflags=creation_flags,
+    )
+    if pr.returncode == 0 and os.path.isfile(recon_full):
+        try:
+            _sz = os.path.getsize(recon_full)
+        except OSError:
+            _sz = -1
+        if _reconstructed_asset_matches(recon_full, target):
+            log_update_phase(
+                f"vp_download DONE (verified delta→full) {os.path.basename(recon_full)} "
+                f"size={_sz} base={base_ver}"
+            )
+            return recon_full
+        log_update_phase(
+            f"vp_download delta patch content verification failed size={_sz} "
+            "reconstructed contents were rejected"
+        )
+    log_update_phase(
+        f"vp_download delta patch FAILED rc={pr.returncode}; "
+        f"stderr={(pr.stderr or '')[-300:]}"
+    )
+    return None
+
+
+def _download_installed_edition_updates(url, checked, output_dir, on_progress, timeout):
+    """Reconstruct skipped releases from verified deltas without fetching another seed."""
+    from .updater import is_newer, parse_version
+
+    packages = _velopack_packages_dir()
+    if checked.full_asset is None or not packages:
+        raise UpdateDownloadFailed("The installed edition has no matching update package directory.")
+    assets = [item for item in checked.all_assets if item.package_id == checked.full_asset.package_id]
+    full = {item.version: item for item in assets if item.asset_type.lower() == "full"}
+    delta = {item.version: item for item in assets if item.asset_type.lower() == "delta"}
+    current = full.get(checked.current_version)
+    if current is None:
+        raise UpdateDownloadFailed("The update feed is missing the installed version's delta baseline.")
+    names = (_validated_asset_file_name(current.file_name),
+             f"CostFlow-{_validated_asset_version(current.version)}-full.nupkg")
+    base = next((path for name in dict.fromkeys(names)
+                 if _reconstructed_asset_matches(path := os.path.join(packages, name), current)), None)
+    if base is None:
+        raise UpdateDownloadFailed("The local update baseline could not be verified. Your local data remains available.")
+    versions = sorted((v for v in full if is_newer(v, current.version)), key=parse_version)
+    if not versions or versions[-1] != checked.latest_version or any(v not in delta for v in versions):
+        raise UpdateDownloadFailed("An incremental software update is pending. Your local data remains available.")
+    with tempfile.TemporaryDirectory(prefix="edition-deltas-", dir=output_dir) as stage:
+        for version in versions:
+            patch = _download_asset_httpx(url, delta[version], stage, on_progress, timeout)
+            destination = output_dir if version == checked.latest_version else stage
+            rebuilt = _reconstruct_delta(current.version, base, patch, full[version], destination, timeout)
+            if not rebuilt:
+                raise UpdateDownloadFailed("Incremental software update verification failed. Your local data remains available.")
+            os.remove(patch)
+            if os.path.dirname(base) == stage:
+                os.remove(base)
+            current, base = full[version], rebuilt
+    return base
+
+
 def vp_download(
     url: str,
     *,
@@ -612,6 +694,11 @@ def vp_download(
     except UpdateCheckFailed as exc:
         raise UpdateDownloadFailed("The update feed could not be validated.") from exc
 
+    from .packaged_business_database import activated_database_path
+
+    if activated_database_path().is_file():
+        return _download_installed_edition_updates(url, chk, output_dir, on_progress, timeout)
+
     # ★增量路径: 有 delta + 本地有基线 full → httpx 直拉 delta (~5-20MB)。失败即回退 full。
     if prefer_delta:
         try:
@@ -625,52 +712,9 @@ def vp_download(
                 delta_path = _download_asset_httpx(
                     url, chk.delta_asset, output_dir, on_progress, timeout
                 )
-                # ★2026-06-28 核心修复: delta **不能直接 apply** —— Velopack `apply --package` 把包当
-                # 完整自包含包(load_bundle→extract_lib_contents 整盘铺), delta 只含差分会失败、被删,
-                # apply 报错且不重启 = owner 报的"自动更新没自动打开"。正解(实测 Update.exe patch 可用):
-                # 先把"基线 full + delta"重建成新 full(逐文件 zsdiff + shasum 校验), 再 apply 那个 **full**。
-                root = velopack_install_root()
-                update_exe = os.path.join(root, "Update.exe") if root else ""
-                safe_version = _validated_asset_version(chk.latest_version)
-                recon_full = os.path.join(output_dir, f"CostFlow-{safe_version}-full.nupkg")
-                log_update_phase(
-                    f"vp_download delta got {os.path.basename(delta_path)}; "
-                    f"patch base={base_ver} → reconstruct full"
-                )
-                creation_flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
-                pr = subprocess.run(
-                    [
-                        update_exe, "--verbose", "--log", _velopack_log_path(),
-                        "patch", "--old", base_full, "--delta", delta_path,
-                        "--output", recon_full,
-                    ],
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=timeout,
-                    creationflags=creation_flags,
-                )
-                if pr.returncode == 0 and os.path.isfile(recon_full):
-                    try:
-                        _sz = os.path.getsize(recon_full)
-                    except OSError:
-                        _sz = -1
-                    if _reconstructed_asset_matches(recon_full, chk.full_asset):
-                        log_update_phase(
-                            f"vp_download DONE (verified delta→full) {os.path.basename(recon_full)} "
-                            f"size={_sz} base={base_ver}"
-                        )
-                        return recon_full
-                    log_update_phase(
-                        f"vp_download delta patch content verification failed size={_sz} "
-                        "-> direct full fallback"
-                    )
-                log_update_phase(
-                    f"vp_download delta patch FAILED rc={pr.returncode} → full fallback; "
-                    f"stderr={(pr.stderr or '')[-300:]}"
-                )
+                reconstructed = _reconstruct_delta(base_ver, base_full, delta_path, chk.full_asset, output_dir, timeout)
+                if reconstructed:
+                    return reconstructed
             else:
                 log_update_phase(
                     f"vp_download delta skip (delta_asset={bool(chk.delta_asset)} "
