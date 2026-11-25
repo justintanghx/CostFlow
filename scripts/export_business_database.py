@@ -152,13 +152,17 @@ def edition_source_snapshot(source, org):
     from psycopg.errors import InsufficientPrivilege, ReadOnlySqlTransaction
 
     from business_api.canonical_cost_facts import canonical_flow_cost_facts_cte
+    from business_api.project_grouping import project_directory_sql
 
+    directory = "SELECT * FROM " + project_directory_sql() + " directory"
     inputs = f"WITH {canonical_flow_cost_facts_cte()} SELECT * FROM canonical_flow_cost_facts"
     indexed = True
     try:
         with source.transaction():
             source.execute("CREATE TEMP TABLE costflow_edition_flow AS " + inputs + " WITH NO DATA", (org,))
             source.execute("CREATE INDEX ON pg_temp.costflow_edition_flow(project_id)")
+            source.execute("CREATE TEMP TABLE costflow_edition_directory AS " + directory + " WITH NO DATA")
+            source.execute("CREATE INDEX ON pg_temp.costflow_edition_directory(org_id, project_id)")
     except (InsufficientPrivilege, ReadOnlySqlTransaction):
         # Hot standbys may not support temporary tables. The original readers
         # consume exactly the same snapshot in either case.
@@ -169,7 +173,9 @@ def edition_source_snapshot(source, org):
             with source.transaction():
                 source.execute("SET LOCAL jit=off")
                 source.execute("INSERT INTO pg_temp.costflow_edition_flow " + inputs, (org,))
+                source.execute("INSERT INTO pg_temp.costflow_edition_directory " + directory)
             source.execute("ANALYZE pg_temp.costflow_edition_flow")
+            source.execute("ANALYZE pg_temp.costflow_edition_directory")
         yield indexed
 
 
@@ -182,7 +188,9 @@ def edition_read_model_provider(source, org, native_projects, *, indexed_flow=Fa
 
     from business_api.canonical_cost_facts import canonical_flow_cost_facts_cte
     from business_api.postgres_read_models import PostgresReadModelProvider
+    from business_api.project_grouping import project_directory_sql
 
+    directory = project_directory_sql()
     query_lock = Lock()
     fact_queries = {}
     if indexed_flow:
@@ -200,9 +208,16 @@ def edition_read_model_provider(source, org, native_projects, *, indexed_flow=Fa
             # Replace only the full, known canonical subquery. All consumer
             # joins, pagination, aggregates, parameters and row ordering remain
             # those of the original business reader.
+            if indexed_flow and directory in statement:
+                statement = statement.replace(directory, "pg_temp.costflow_edition_directory")
             for original, cached in fact_queries.items():
                 if original in statement:
-                    statement = statement.replace(original, cached)
+                    prefix, _, suffix = statement.partition(original)
+                    # The project cost-code ancestry query also consumes the
+                    # unfiltered leaf CTE for parent candidates. Its rows can
+                    # differ from the recognized cost facts in the temp table.
+                    if "canonical_flow_cost_facts_project_leaves" not in prefix + suffix:
+                        statement = prefix + cached + suffix
                     break
             cur.execute(statement, params)
             return cur.fetchall()
@@ -215,7 +230,7 @@ def edition_read_model_provider(source, org, native_projects, *, indexed_flow=Fa
             # These inputs are immutable for the life of the PostgreSQL
             # repeatable-read transaction. Keep only the last project's
             # results and return an owned copy to each view assembler.
-            for name in ("project_info", "vendor_master", "cost_code_dict", "_contract_links",
+            for name in ("project_info", "vendor_master", "cost_code_dict", "_contract_links", "contract_ledger",
                          "off_process_costs", "source_projection_coverage",
                          "project_input_coverage", "scope_status_flow_identity", "financial_summary"):
                 reader = lru_cache(maxsize=2)(getattr(self, name))
