@@ -322,3 +322,56 @@ def test_packaged_picker_selections_use_each_dimension_and_deduplicate_shared_gr
         body = gzip.compress(json.dumps({"rows": [{"values": item} for item in records]}).encode())
         db.execute("INSERT INTO desktop_views VALUES ('__org__','project_info','[]','{}',?)", (body,))
         assert catalog_selections(db) == [("a", "b"), ("c", "d")]
+
+
+def test_original_name_project_reads_changes_in_its_own_scope_and_reopens_offline(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from costflow.services.cloud_runtime import (
+        CloudScope,
+        HttpCloudRuntime,
+        SessionReady,
+        VerifiedSnapshotStore,
+    )
+    from scripts.export_business_database import store_view
+    from tests.test_cloud_runtime import _Protector
+    from tests.test_cloud_view_authority import _envelope
+
+    scope = CloudScope("reader", "local", "raw:Original project", "cost_code")
+    seed = tmp_path / "business.sqlite"
+    latest = tmp_path / "published.sqlite"
+    for path, marker, sequence in ((seed, "installed", 1), (latest, "updated", 2)):
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE TABLE edition(org_id,event_sequence)")
+            db.execute("INSERT INTO edition VALUES (?,?)", (scope.org_id, sequence))
+            initialize_views(db)
+            payload = _envelope(scope, marker=marker).payload
+            presentation = payload["presentation"]
+            presentation["authority_evidence"]["project_row_counts"] = {scope.project_id: len(payload["rows"])}
+            presentation["metadata"]["project_id"] = scope.project_id
+            store_view(db, scope.org_id, scope.project_id, scope.view_key, sequence, payload)
+
+    calls = []
+    def changed(requested, base):
+        assert requested == scope and base.manifest.event_sequence == 1
+        calls.append(requested)
+        return packaged_business_database.read_packaged_snapshot(latest, requested)
+
+    cache = VerifiedSnapshotStore(tmp_path / "runtime.sqlite", protector=_Protector())
+    adapter = SimpleNamespace(supports_project_facts=True, fetch_changed_snapshot=changed,
+                              ensure_session_ready=lambda: SessionReady("reader", "session", True))
+    monkeypatch.setattr(packaged_business_database, "activated_database_path", lambda: seed)
+    runtime = HttpCloudRuntime(adapter, cache=cache, packaged_org_provider=lambda: scope.org_id)
+    monkeypatch.setattr(runtime, "_uses_packaged_database", lambda target: target == scope)
+    actual = runtime.load_authoritative_snapshot(scope)
+    assert calls == [scope] and actual.manifest.event_sequence == 2
+    runtime.close()
+    offline = HttpCloudRuntime(SimpleNamespace(supports_project_facts=True), cache=cache,
+                               packaged_org_provider=lambda: scope.org_id,
+                               offline_read_identity=(scope.account_id, scope.org_id))
+    try:
+        stored = offline.load_last_known_snapshot(scope)
+        assert stored.manifest.content_hash == actual.manifest.content_hash
+        assert stored.manifest.event_sequence == 2 and stored.payload == actual.payload
+    finally:
+        offline.close()

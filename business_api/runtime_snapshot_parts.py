@@ -61,7 +61,10 @@ def create_snapshot_parts_router(require_user):
                          flow_row_hash_schema: str = "flow_row_buckets.v1",
                          source_keys: list[str] = Query(default_factory=list), project_ids: list[str] = Query(default_factory=list),
                          limit: int = Query(default=1000, ge=1, le=1000), user: UserContext = Depends(require_user)):
-        from costflow.services.cloud_runtime import CLOUD_AUTHORITY_SNAPSHOT_KEYS
+        from costflow.services.cloud_runtime import (
+            CLOUD_AUTHORITY_SNAPSHOT_KEYS,
+            uses_original_group_rows,
+        )
 
         if user.org_id != ORG_ID:
             raise HTTPException(403, detail={"code": "runtime_parts_organization_mismatch"})
@@ -80,21 +83,37 @@ def create_snapshot_parts_router(require_user):
             identity = ("snapshot-parts", user.org_id, user.user_id, user.role, tuple(sorted(user.project_ids)),
                         scope, view_key, tuple(project_ids), tuple(source_keys), sequence, contract, row_schema, facts_schema, limit)
             cache = state.runtime_snapshot_cache
-            cached = cache.peek((*identity, body.root)) if body.root else None
-            if cached is None:
-                snapshot = await _runtime_materialized_snapshot(cache, provider, view_key=view_key, scope_key=scope, user=user,
-                    event_sequence=sequence, event_scope_keys=keys, source_keys=tuple(source_keys), project_ids=tuple(project_ids),
-                    limit=limit, presentation_contract_version=contract, complete_flow=flow, flow_bundle=flow,
-                    flow_root=flow, flow_bucket_rows=flow, flow_row_hash_schema=row_schema, flow_parts=flow,
-                    flow_content_repository=state.repository, project_facts_schema=facts_schema)
-                result = await run_in_threadpool(_index, snapshot, view_key, scope, sequence)
-                if body.root and result[0]["root"] != body.root:
-                    raise HTTPException(409, detail={"code": "runtime_parts_changed"})
+            if uses_original_group_rows(scope, view_key) and callable(getattr(provider, "_connection_pool", None)):
+                from .desktop_business_views import desktop_group_revision, desktop_group_snapshot
 
-                async def retained():
-                    return result
+                source_revision = await run_in_threadpool(desktop_group_revision, provider, user, view_key)
 
-                cached = await cache.get_or_load((*identity, result[0]["root"]), retained)
+                async def load_group():
+                    snapshot = await run_in_threadpool(
+                        desktop_group_snapshot, provider, user, view=view_key, scope=scope,
+                        sequence=sequence, event_scopes=keys, projects=tuple(project_ids),
+                        source_keys=tuple(source_keys), limit=limit, contract=contract,
+                        expected_revision=source_revision,
+                    )
+                    return await run_in_threadpool(_index, snapshot, view_key, scope, sequence)
+
+                cached = await cache.get_or_load((*identity, "group", source_revision), load_group)
+            else:
+                cached = cache.peek((*identity, body.root)) if body.root else None
+                if cached is None:
+                    snapshot = await _runtime_materialized_snapshot(cache, provider, view_key=view_key, scope_key=scope, user=user,
+                        event_sequence=sequence, event_scope_keys=keys, source_keys=tuple(source_keys), project_ids=tuple(project_ids),
+                        limit=limit, presentation_contract_version=contract, complete_flow=flow, flow_bundle=flow,
+                        flow_root=flow, flow_bucket_rows=flow, flow_row_hash_schema=row_schema, flow_parts=flow,
+                        flow_content_repository=state.repository, project_facts_schema=facts_schema)
+                    result = await run_in_threadpool(_index, snapshot, view_key, scope, sequence)
+
+                    async def retained():
+                        return result
+
+                    cached = await cache.get_or_load((*identity, result[0]["root"]), retained)
+            if body.root and cached[0]["root"] != body.root:
+                raise HTTPException(409, detail={"code": "runtime_parts_changed"})
         except ReadModelUnavailable as exc:
             raise HTTPException(503, detail={"code": "runtime_snapshot_pending"}) from exc
         except ValueError as exc:

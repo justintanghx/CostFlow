@@ -68,6 +68,7 @@ CLOUD_UI_VIEW_KEYS = frozenset(
 )
 CLOUD_INTERNAL_SNAPSHOT_KEYS = frozenset({"ai_cost_analysis", "project_facts", "source_metadata"})
 PROJECT_FACT_VIEW_KEYS = frozenset({"cost_code", "fee_category", "supplier", "cost_summary_detail", "payment"})
+ORIGINAL_GROUP_AGGREGATES = frozenset({"cost_code", "cost_summary", "metrics", "supplier", "fee_category", "payment"})
 _PROJECT_VIEW_CACHE_MAX_ENTRIES = 4 * len(PROJECT_FACT_VIEW_KEYS)
 _PROJECT_VIEW_CACHE_MAX_BYTES = 128 * 1024 * 1024
 CLOUD_AUTHORITY_SNAPSHOT_KEYS = CLOUD_UI_VIEW_KEYS | CLOUD_INTERNAL_SNAPSHOT_KEYS
@@ -153,6 +154,13 @@ class CloudRuntimeConflictError(CloudRuntimeError):
 
 class SnapshotVerificationError(CloudRuntimeError):
     """A manifest, cached envelope or downloaded snapshot failed verification."""
+
+
+def uses_original_group_rows(project: str, view: str) -> bool:
+    """Original-name buckets share source projections and have no native facts head."""
+    if project == "__org__":
+        return view in ORIGINAL_GROUP_AGGREGATES
+    return project.startswith("raw:") and view in CLOUD_UI_VIEW_KEYS
 
 
 @dataclass(frozen=True)
@@ -2377,6 +2385,11 @@ class HttpCloudRuntime:
                     self._memory_snapshots[scope_key] = cached
                     self._known_hashes[scope_key] = cached.manifest.content_hash
                     return cached
+        # Original-name groups have scoped source/financial rows rather than a
+        # project-master facts head. The parts reader confirms the same scoped
+        # publication that was prepared for the installed database.
+        if uses_original_group_rows(scope.project_id, scope.view_key) and self._uses_packaged_database(scope):
+            return self._read_cloud_changes(scope, None, invalidation_version)
         try:
             manifest = self._adapter.fetch_snapshot_manifest(scope)
         except CloudRuntimeError as exc:
@@ -2627,6 +2640,8 @@ class HttpCloudRuntime:
         if current is not None and current.manifest.state in {"ready", "verified_empty"} and (
                 base is None or current.manifest.event_sequence >= base.manifest.event_sequence):
             base = current
+        elif base is None and uses_original_group_rows(scope.project_id, scope.view_key):
+            base = self._read_packaged_edition(scope)
         try:
             downloaded = read(scope, base)
             if downloaded.manifest.scope != scope:
@@ -2658,6 +2673,7 @@ class HttpCloudRuntime:
 
     def _uses_project_facts(self, scope: CloudScope) -> bool:
         return (scope.view_key in PROJECT_FACT_VIEW_KEYS and scope.project_id != "__org__"
+                and not scope.project_id.startswith("raw:")
                 and bool(getattr(self._adapter, "supports_project_facts", False)))
 
     def _project_fact_lock(self, scope: CloudScope, *, local_read=False):
@@ -2971,19 +2987,7 @@ class HttpCloudRuntime:
             with self._project_fact_lock(scope, local_read=True):
                 facts = self._load_last_known_snapshot(self._project_facts_scope(scope))
                 if facts is None:
-                    # Original-name groups can have real rows and totals without
-                    # a project-master facts head. Their own verified publication
-                    # has the same read-only scope as any other packaged view.
-                    if not scope.project_id.startswith("raw:"):
-                        return None
-                    epoch = self._scope_epoch(scope)
-                    envelope = self._read_packaged_edition(scope)
-                    if envelope is None:
-                        return None
-                    _validate_authoritative_snapshot_payload(envelope, expected_scope=scope,
-                                                            authorized_project_ids=self._authorized_project_ids)
-                    self._require_authority_epoch(epoch, scope)
-                    return _LastKnownSnapshotLoad(envelope, epoch)
+                    return None
                 envelope = self._materialize_project_facts(scope, facts.envelope, remember=False)
                 self._require_authority_epoch(facts.authority_epoch, scope)
                 return _LastKnownSnapshotLoad(envelope, facts.authority_epoch)
