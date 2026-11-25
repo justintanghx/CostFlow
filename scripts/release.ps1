@@ -455,12 +455,8 @@ function Invoke-ProductRecoveryBuild {
     }
     python -m scripts.package_business_edition verify $editionCatalog (Join-Path $appDistDir "_internal/costflow/assets")
     if ($LASTEXITCODE -ne 0) { throw "Bundled business edition differs from the verified release database" }
-    $vpk = "$env:USERPROFILE\.dotnet\tools\vpk.exe"
-    if (-not (Test-Path -LiteralPath $vpk -PathType Leaf)) {
-        throw "vpk.exe is unavailable"
-    }
     $signParams = "/sha1 $thumbprint /fd sha256 /td sha256 /tr http://timestamp.digicert.com"
-    & $vpk pack --packId CostFlow --packVersion $Version --packDir $appDistDir `
+    dotnet tool run vpk -- pack --runtime win-x64 --channel win --packId CostFlow --packVersion $Version --packDir $appDistDir `
         --mainExe CostFlow.exe --outputDir $releaseDir.FullName --packTitle "CostFlow" `
         --packAuthors "汤怀鑫·Cost工作室" --delta BestSpeed --signParams $signParams
     if ($LASTEXITCODE -ne 0) { throw "vpk pack failed rc=$LASTEXITCODE" }

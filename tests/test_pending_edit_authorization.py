@@ -1,7 +1,6 @@
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import QTimer
 
 from costflow.app.controllers.authority_access import AuthorityAccessMixin
 
@@ -28,8 +27,7 @@ class Window(AuthorityAccessMixin):
 
 
 @pytest.mark.parametrize("change", [None, "user", "session", "snapshot", "view", "selection"])
-def test_edit_resumes_once_only_for_original_intent(monkeypatch, change):
-    monkeypatch.setattr(QTimer, "singleShot", lambda delay, callback: callback())
+def test_edit_resumes_once_only_for_original_intent(qapp, change):
     window = Window()
     cells = []
     window._v2_dyn_grid = SimpleNamespace(selectionModel=lambda: SimpleNamespace(selectedIndexes=lambda: cells))
@@ -49,16 +47,16 @@ def test_edit_resumes_once_only_for_original_intent(monkeypatch, change):
     window._v2_permission_snapshot_state = "ready"
     window._v2_resume_pending_edit_authorization()
     window._v2_resume_pending_edit_authorization()
+    qapp.processEvents()
     assert calls == (["write"] if change is None else [])
     if change is not None:
         assert window.messages[-1][1] is True
 
 
-def test_selection_away_and_back_cancels_waiting_edit(monkeypatch, qapp):
+def test_selection_away_and_back_cancels_waiting_edit(qapp):
     from PyQt6.QtCore import QItemSelectionModel
     from PyQt6.QtGui import QStandardItemModel
 
-    monkeypatch.setattr(QTimer, "singleShot", lambda delay, callback: callback())
     model = QStandardItemModel(2, 1)
     selection = QItemSelectionModel(model)
     window = Window()
@@ -69,16 +67,16 @@ def test_selection_away_and_back_cancels_waiting_edit(monkeypatch, qapp):
     selection.clearSelection()
     window._v2_permission_snapshot_state = "ready"
     window._v2_resume_pending_edit_authorization()
+    qapp.processEvents()
     assert calls == []
 
 
 @pytest.mark.parametrize("allowed", [True, False])
-def test_mapping_action_rechecks_original_permission_not_business_edit(monkeypatch, allowed):
+def test_mapping_action_rechecks_original_permission_not_business_edit(monkeypatch, qapp, allowed):
     from PyQt6.QtWidgets import QMessageBox
 
     from costflow.services.permission_contract import ACTION_EDIT_BUSINESS, ACTION_EDIT_MAPPING
 
-    monkeypatch.setattr(QTimer, "singleShot", lambda delay, callback: callback())
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
     window = Window()
     actions, calls = [], []
@@ -94,15 +92,15 @@ def test_mapping_action_rechecks_original_permission_not_business_edit(monkeypat
     window._v2_permission_snapshot_state = "ready"
     window._v2_resume_pending_edit_authorization()
     window._v2_resume_pending_edit_authorization()
+    qapp.processEvents()
     assert actions == [(ACTION_EDIT_MAPPING, {"project_id": "p1"})] * 2
     assert calls == (["write"] if allowed else [])
 
 
-def test_permission_loaded_repaint_preserves_valid_user_intent(monkeypatch, qapp):
+def test_permission_loaded_repaint_preserves_valid_user_intent(qapp):
     from costflow.views.grid import Grid
     from costflow.views.grid_columns import GridRow, ViewMode
 
-    monkeypatch.setattr(QTimer, "singleShot", lambda delay, callback: callback())
     window = Window()
     grid = Grid()
     window._v2_dyn_grid = grid
@@ -120,5 +118,7 @@ def test_permission_loaded_repaint_preserves_valid_user_intent(monkeypatch, qapp
     calls = []
     assert not window._v2_guard_edit("Edit", on_allowed=lambda: calls.append("write"))
     window._v2_on_permission_snapshot_loaded(1, result)
+    qapp.processEvents()
     assert calls == ["write"]
+    window._v2_permission_snapshot_guard = None
     grid.deleteLater()
