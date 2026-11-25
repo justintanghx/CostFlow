@@ -534,6 +534,9 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
                     put(("report", org, report_id), frame(summary, payload.encode()))
                 put(("report_history", org), json.dumps(reports, ensure_ascii=False).encode())
                 put(("edition", org), frame([captured, sequence, projects, counts, view_count], b""))
+                # Patch verification walks the identity/digest directory without
+                # faulting the B-tree leaves that hold the encrypted business rows.
+                db.execute("CREATE INDEX entries_content_directory ON entries(name,digest)")
                 db.execute("INSERT INTO edition_format VALUES (?,?,?,?)", (FORMAT, key_id(key), edition_root(db), sequence))
             os.link(candidate, target)
 

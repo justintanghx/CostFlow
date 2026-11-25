@@ -70,12 +70,26 @@ def _patched(old: bytes, delta):
 
 def build_patch(previous, target, key):
     cipher = AESSIV(key)
-    base = edition_root(previous)
-    head = edition_root(target)
-    changes = []
-    prior = dict(previous.execute("SELECT name,digest FROM entries"))
-    for name, digest in target.execute("SELECT name,digest FROM entries ORDER BY name"):
-        old_hash = prior.pop(name, None)
+    base_hash = hashlib.sha256(FORMAT.encode())
+    head_hash = hashlib.sha256(FORMAT.encode())
+    changes, removed = [], []
+
+    def directory(db, root):
+        for name, digest in db.execute("SELECT name,digest FROM entries ORDER BY name"):
+            root.update(name)
+            root.update(digest)
+            yield name, digest
+
+    prior = directory(previous, base_hash)
+    old = next(prior, None)
+    for name, digest in directory(target, head_hash):
+        while old is not None and old[0] < name:
+            removed.append([old[0].hex(), old[1].hex(), "", None])
+            old = next(prior, None)
+        old_hash = None
+        if old is not None and old[0] == name:
+            old_hash = old[1]
+            old = next(prior, None)
         if old_hash == digest:
             continue
         context = [FORMAT.encode(), name]
@@ -90,7 +104,11 @@ def build_patch(previous, target, key):
         if content_digest(key, name, new_data) != digest:
             raise ValueError("target edition entry digest mismatch")
         changes.append([name.hex(), old_hash.hex() if old_hash else "", digest.hex(), _edits(old_data, new_data)])
-    changes.extend([name.hex(), digest.hex(), "", None] for name, digest in sorted(prior.items()))
+    while old is not None:
+        removed.append([old[0].hex(), old[1].hex(), "", None])
+        old = next(prior, None)
+    changes.extend(removed)
+    base, head = base_hash.hexdigest(), head_hash.hexdigest()
     packed = zlib.compress(json.dumps(changes, separators=(",", ":")).encode(), 6)
     sequence, = target.execute("SELECT sequence FROM edition_format").fetchone()
     return base, head, cipher.encrypt(packed, [PATCH_FORMAT, base.encode(), head.encode(), str(sequence).encode()])

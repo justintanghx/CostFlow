@@ -4023,7 +4023,7 @@ _Authenticated sparse updates between immutable business editions.._
 | function | `_edits `(private)`` | 26 | At equal offsets transmit just the unequal byte runs, plus any inserted tail. |
 | function | `_patched `(private)`` | 51 |  |
 | function | `build_patch` | 71 |  |
-| function | `apply_patch` | 99 | Commit all rows together. SQLite readers keep their prior snapshot until commit. |
+| function | `apply_patch` | 117 | Commit all rows together. SQLite readers keep their prior snapshot until commit. |
 
 ### `costflow/services/business_edition_sync.py`
 

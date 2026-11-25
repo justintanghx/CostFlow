@@ -74,6 +74,9 @@ def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_p
     key = org_key(b"x" * 32, scope.org_id)
     package = tmp_path / "sealed.sqlite"
     seal_database(db_path, package, key)
+    with sqlite3.connect(package) as sealed:
+        plan = sealed.execute("EXPLAIN QUERY PLAN SELECT name,digest FROM entries ORDER BY name").fetchall()
+        assert any("COVERING INDEX entries_content_directory" in step[-1] for step in plan)
     fetches = []
     def unlock(account, expected):
         fetches.append(account)
@@ -299,7 +302,8 @@ def test_release_key_requires_login_and_the_authenticated_organization(tmp_path,
     assert client.get(url, params={"key_id": key_id(org_key(master, "other")), "org_id": "other"},
                       headers=_headers()).status_code == 404
 
-def test_authenticated_byte_patch_updates_one_field_without_blocking_existing_reader(tmp_path, monkeypatch):
+@pytest.mark.parametrize("change_membership", [False, True])
+def test_authenticated_byte_patch_updates_one_field_without_blocking_existing_reader(tmp_path, monkeypatch, change_membership):
     import base64
     import os
     import zlib
@@ -334,11 +338,20 @@ def test_authenticated_byte_patch_updates_one_field_without_blocking_existing_re
             encoded = AESSIV(key).encrypt(zlib.compress(body, 1), [FORMAT.encode(), name])
             db.execute("CREATE TABLE entries(name BLOB PRIMARY KEY,body BLOB,digest BLOB) WITHOUT ROWID")
             db.execute("INSERT INTO entries VALUES (?,?,?)", (name, encoded, content_digest(key, name, body)))
+            # Include insertions, retained rows, and deletions on both sides
+            # of the edited identity in the ordered content directory.
+            members = range(8) if sequence == 1 else range(4, 12)
+            for index in members if change_membership else ():
+                item = lookup(key, "row", "detail", str(index))
+                data = str(index).encode()
+                db.execute("INSERT INTO entries VALUES (?,?,?)",
+                           (item, AESSIV(key).encrypt(zlib.compress(data), [FORMAT.encode(), item]),
+                            content_digest(key, item, data)))
             db.execute("CREATE TABLE edition_format(format,key_id,root,sequence)")
             db.execute("INSERT INTO edition_format VALUES (?,?,?,?)", (FORMAT,key_id(key),edition_root(db),sequence))
     directory = tmp_path / "publication"
     receipt = publish_patch(old, new, directory, key)
-    assert receipt["size"] < 1024
+    assert receipt["size"] < (2048 if change_membership else 1024)
     monkeypatch.setenv("COSTFLOW_BUSINESS_EDITION_PUBLICATION", str(directory))
     monkeypatch.setenv("COSTFLOW_BUSINESS_EDITION_MASTER_FILE", str(master))
     http = _client()
@@ -361,6 +374,9 @@ def test_authenticated_byte_patch_updates_one_field_without_blocking_existing_re
     assert sum(transferred) == receipt["size"]
     with sqlite3.connect(sync.readable_path(old)) as db:
         assert read_entry(db, key, "row", "flow", "test") == revised
+        if change_membership:
+            assert [read_entry(db, key, "row", "detail", str(i)) for i in range(12)] == [
+                None if i < 4 else str(i).encode() for i in range(12)]
         assert edition_root(db) == receipt["head"]
     with sqlite3.connect(old) as db:
         assert read_entry(db, key, "row", "flow", "test") == original
