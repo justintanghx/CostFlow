@@ -95,7 +95,7 @@ class _RecoveryCursor:
                      "supplier_missing": False, "project_rollup_missing": self.structural_missing,
                      "contract_rollup_missing": self.contract_missing,
                      "candidate_directory_stale_count": int(self.candidate_stale)}]
-        if "current_global as" in statement and "as required" in statement:
+        if "current_global as" in statement and statement.endswith("as required"):
             return [{"required": False}]
         if "shared_terminal_ids as materialized" in statement:
             return deepcopy(self.financial_rows())
