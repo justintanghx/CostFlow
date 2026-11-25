@@ -97,6 +97,19 @@ def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_p
     assert receipt["size"] < 1024
     with sqlite3.connect(package) as sealed:
         assert receipt["sequence"] - sealed.execute("SELECT sequence FROM edition_format").fetchone()[0] == 60_000_000
+    # Simulate a publisher restart after the receipt was committed but before
+    # its local current file was advanced. An idempotent retry must finish it.
+    from shutil import copyfile
+
+    from scripts.follow_business_database import promote_pending
+
+    publisher = tmp_path / "publisher"
+    publisher.mkdir()
+    copyfile(report_package, publisher / "pending.sqlite")
+    assert promote_pending(package, publisher, tmp_path / "patches", scope.org_id, key) == receipt
+    copyfile(report_package, publisher / "pending.sqlite")
+    assert promote_pending(package, publisher, tmp_path / "patches", scope.org_id, key) is None
+    assert not (publisher / "pending.sqlite").exists()
     fetches = []
     def unlock(account, expected):
         fetches.append(account)

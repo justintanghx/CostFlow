@@ -67,6 +67,10 @@ repeat transfer, not initial loading or every Qt repaint; publication remains a
 background task. The local synthetic PostgreSQL checks do not establish production
 RLS/owner equivalence, installed-client acceptance or a released update.
 
+### 2.4.30 offline business database candidate
+
+The installer carries an organization-specific business database. A completed login binds its read key to the local Windows account. The desktop can then display saved business data through a disconnect and during updates. Business writes still use the existing authenticated mutation paths. The source publisher observes committed changes under migration 094. The API serves authenticated byte patches and the desktop verifies and applies each patch in a transaction. The build inputs and operating commands are in [BUILD_EXE.md](BUILD_EXE.md).
+
 ### 2.4.29 candidate desktop and server integration
 
 The normal client requests FLOW bundles with a bucket root and row checksums,

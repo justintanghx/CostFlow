@@ -489,7 +489,7 @@ def store_view(db, org, project, view, sequence, payload, *, native_flow=False, 
                 gzip.compress(data, compresslevel=1, mtime=0)))
 
 
-def export_database(output: Path, org: str, captured_at: datetime) -> None:
+def export_database(output: Path, org: str, captured_at: datetime | None, *, connect=None) -> None:
     import psycopg
 
     if output.exists():
@@ -498,7 +498,9 @@ def export_database(output: Path, org: str, captured_at: datetime) -> None:
         candidate = Path(stage) / "business.sqlite"
         db = sqlite3.connect(candidate)
         try:
-            with psycopg.connect("") as source, edition_source_snapshot(source, org) as indexed_flow, db:
+            with (connect() if connect else psycopg.connect("")) as source, edition_source_snapshot(source, org) as indexed_flow, db:
+                if captured_at is None:
+                    captured_at, = source.execute("SELECT transaction_timestamp()").fetchone()
                 import_stream(source_records(source, org, captured_at), db, org)
                 index_project_facts(db)
                 asyncio.run(prepare_views(source, db, org, indexed_flow=indexed_flow))

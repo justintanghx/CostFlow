@@ -1,0 +1,29 @@
+{
+  "version": "2.4.30",
+  "highlights": {
+    "en": [
+      "Open local project, FLOW, budget and contract details after signing in.",
+      "Continue viewing during an outage or a background data update. Edits retain their existing permissions."
+    ],
+    "zh-CN": [
+      "登录后可在本机打开项目、流程、预算、合同等业务明细。",
+      "断网和后台更新时可继续查看、搜索和筛选，修改沿用原有权限。"
+    ]
+  },
+  "source_paths": [
+    "costflow/services/packaged_business_database.py",
+    "costflow/services/business_edition_sync.py",
+    "scripts/export_business_database.py",
+    "scripts/release.ps1",
+    "business_api/business_editions.py"
+  ],
+  "review_sha256": {
+    "README.md": "24c226936536ce3182d37f5afe3cd655728ca555947788e5b1f21b23a6be2506",
+    "README.zh-CN.md": "cfb9aa03f1c8543dc17824c117d6ae8e4101f8193ce31ac4f679f59ba6ac3b5b",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
+    "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
+    "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
+    "docs/assets/costflow-architecture-en.svg": "e3f32a306143579e3f0aef804bc22a1fa56c3a81106ae860f0a2dee4713eb857",
+    "docs/assets/costflow-architecture-zh.svg": "9ab738593b74235b40f376fc0daa0fc3a53326e23b9739fb094798e69c54f233"
+  }
+}

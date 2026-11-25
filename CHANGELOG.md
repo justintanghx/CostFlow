@@ -1,5 +1,11 @@
 # CostFlow_X 版本演进
 
+## 2.4.30
+
+- Build the desktop installer with the organization's full business data, including individual project, FLOW, budget and contract records.
+- Keep verified data available for local viewing, searching and filtering after login while the network or the next publication is unavailable.
+- Apply authenticated byte updates in the background. Writes continue through the existing online permission checks.
+
 ## 2.4.29
 
 - Request verified FLOW row deltas, project facts v3 and compact mutation receipts in the normal desktop profile. Deploy the matching API and projection worker before distributing this client.
