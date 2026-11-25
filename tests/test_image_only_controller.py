@@ -11,6 +11,43 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from image_only_controller import UncertainCommandOutcome, bound_json, runtime, transaction
 
 
+@pytest.mark.parametrize('samples,expected_error', [([2, 0, 1, 0, 0], None), (['unknown'], 'readback failed'), ([2] * 20, 'did not drain')])
+def test_incumbent_database_drain_requires_consecutive_quiet_samples(monkeypatch, samples, expected_error):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    import image_only_controller as controller
+
+    backend = object.__new__(controller.DockerBackend)
+    backend.assert_locked = lambda: None
+    backend.names = ['api']
+    backend.old = {'api': {'Id': 'original'}}
+    backend.inspect = lambda name: {'State': {'Running': True}, 'NetworkSettings': {'Networks': {
+        'original': {'IPAddress': '10.0.0.4' if name == 'original' else '10.0.0.2'}}}}
+    backend.release_io = SimpleNamespace(cfg={'database': {'container': 'db'}},
+        backup=SimpleNamespace(timeout=20, _psql=lambda: ['psql']))
+    backend.plan = {'transaction_deadline': (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat(),
+                    'phase_budget': {'before_switch': {'remaining_worst_case_seconds': 30}}}
+    tick = [0]
+    monkeypatch.setattr(controller.time, 'monotonic', lambda: tick[0])
+    monkeypatch.setattr(controller.time, 'sleep', lambda seconds: tick.__setitem__(0, tick[0] + seconds))
+    pending = iter(samples)
+
+    def observe(command, *, timeout):
+        assert command[:2] == ['psql', '-c'] and timeout == 5
+        assert command[-1].startswith('select count(*) from pg_stat_activity')
+        assert "client_addr=inet '10.0.0.4'" in command[-1] and "state is distinct from 'idle'" in command[-1]
+        return str(next(pending)).encode()
+
+    backend.run = observe
+    if expected_error:
+        with pytest.raises(RuntimeError, match=expected_error):
+            backend.wait_for_api_database_work()
+    else:
+        backend.wait_for_api_database_work()
+        assert list(pending) == []
+
+
 def test_notification_requires_positive_heartbeat_and_matching_response(monkeypatch):
     from image_only_controller import DockerBackend
 

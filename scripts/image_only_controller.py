@@ -1100,10 +1100,45 @@ with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 4) as diag:
         outcome = self.run(ns + ["python3", "-I", "-c", close_stream, local, remote, cookie], timeout=6).strip()
         require(outcome == b"finished", "Kernel declined notification retirement: " + outcome.decode("ascii")[:16])
 
+    def wait_for_api_database_work(self):
+        """A disconnected manifest request can still own work on the old API's read pool."""
+        self.assert_locked()
+        api = self.inspect(self.old[self.names[0]]["Id"])
+        database = self.inspect(self.release_io.cfg["database"]["container"])
+        networks = api["NetworkSettings"]["Networks"].keys() & database["NetworkSettings"]["Networks"].keys()
+        require(len(networks) == 1 and api["State"]["Running"], "Ambiguous incumbent API database route")
+        network = next(iter(networks))
+        address = ipaddress.IPv4Address(api["NetworkSettings"]["Networks"][network]["IPAddress"])
+        # Count every non-idle client transaction from this API, including writes and idle-in-transaction.
+        # pg_stat_activity truncates query text here. No statement or backend is cancelled.
+        query = ("select count(*) from pg_stat_activity where backend_type='client backend' "
+                 f"and client_addr=inet '{address}' and state is distinct from 'idle'")
+        command = self.release_io.backup._psql() + ["-c", query]
+        recovery = self.plan["phase_budget"]["before_switch"]["remaining_worst_case_seconds"]
+        deadline = datetime.fromisoformat(self.plan["transaction_deadline"].replace("Z", "+00:00"))
+        available = (deadline - datetime.now(UTC)).total_seconds() - recovery
+        end = time.monotonic() + min(self.release_io.backup.timeout, available)
+        quiet = 0
+        previous = None
+        while time.monotonic() + 5 < end:
+            value = self.run(command, timeout=5).strip()
+            require(value.isdigit(), "Incumbent API database activity readback failed")
+            count = int(value)
+            if count != previous:
+                print(f"Incumbent API non-idle database sessions: {count}", flush=True)
+                previous = count
+            quiet = quiet + 1 if count == 0 else 0
+            if quiet >= 2:
+                return
+            time.sleep(1)
+        raise RuntimeError("Incumbent API database work did not drain within its release window")
+
     def drain(self):
         if "pristine_resume" in self.plan or self.plan.get("operation") == SFH_RECEIPT_UPDATE:
             workers = self.fence_kong()
             self.finish_kong_requests(workers)
+            if self.plan.get("candidate_image") == SFH_CHOICES_CANDIDATE:
+                self.wait_for_api_database_work()
         self.stop(self.gateway_name, 30)
         self.stop(self.names[0], 60)
         self.hook("drained")
