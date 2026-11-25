@@ -1167,6 +1167,8 @@ async def _require_user(
             and (request.method, request.url.path) not in {
                 ("POST", "/auth/logout"),
                 ("POST", "/read-models/project-mappings/batch"),
+                ("POST", "/runtime/snapshots/parts"),
+                ("POST", "/runtime/business-edition/records"),
                 ("POST", "/diagnostics/client-errors"),
             }
         ):

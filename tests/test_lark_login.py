@@ -44,7 +44,7 @@ class LegacyAuth:
 
 
 class Harness:
-    def __init__(self, grants=(), *, cost_policy=None, editor_policy=None):
+    def __init__(self, grants=(), *, cost_policy=None, editor_policy=None, org_id="company"):
         self.now = 1000.0
         self.calls = []
         self.tenant = "company-tenant"
@@ -74,7 +74,7 @@ class Harness:
             "app-test",
             "dummy-server-secret",
             "company-tenant",
-            "company",
+            org_id,
             "https://costflow.example/business-api/auth/lark/callback",
             (),
             grants,
@@ -485,7 +485,7 @@ def test_lark_guest_cannot_write_even_when_legacy_personal_rule_allows(monkeypat
         check_business_permission,
     )
 
-    h = Harness(cost_policy=cost_policy())
+    h = Harness(cost_policy=cost_policy(), org_id="local")
     h.departments = ["other-department-id"]
     with h.client() as client:
         receipt = h.finish(client, h.start(client))
@@ -522,6 +522,24 @@ def test_lark_guest_cannot_write_even_when_legacy_personal_rule_allows(monkeypat
             json={"source_project_tokens": ["source-project"]},
         )
         assert read.status_code == 200
+        from business_api import desktop_record_reads
+        from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+        from tests.test_business_api_runtime_events import _Provider
+
+        provider = _Provider()
+        monkeypatch.setattr(client.app.state, "read_model_provider", provider)
+        monkeypatch.setattr(provider, "_org_id", "local", raising=False)
+        monkeypatch.setattr(provider, "_connection_pool", lambda: None, raising=False)
+        states = dict.fromkeys(desktop_record_reads.BUSINESS_TABLES, "a" * 64)
+        monkeypatch.setattr(desktop_record_reads, "read_postgres", lambda *args: states)
+        records = client.post("/runtime/business-edition/records", headers=headers(receipt), json={"operation": "state"})
+        assert records.status_code == 200, records.text
+        assert records.json()["tables"] == states
+        read_parts = client.post("/runtime/snapshots/parts", params={"scope_key":"p1", "view_key":"project_budget"},
+                                 headers={**headers(receipt), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION},
+                                 json={})
+        assert read_parts.status_code == 200, read_parts.text
+        assert read_parts.json()["manifest"]["scope_key"] == "p1"
         assert client.post("/auth/logout", headers=headers(receipt)).status_code == 200
 
 
