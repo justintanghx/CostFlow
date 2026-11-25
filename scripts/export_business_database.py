@@ -13,7 +13,7 @@ import os
 import sqlite3
 import tempfile
 import zlib
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -146,21 +146,64 @@ def index_project_facts(db: sqlite3.Connection) -> None:
         raise ValueError(f"project publication coverage {actual}/{projects}")
 
 
-def edition_read_model_provider(source, org, native_projects):
+@contextmanager
+def edition_source_snapshot(source, org):
+    """Share one immutable set of FLOW inputs across the edition's project queries."""
+    from psycopg.errors import InsufficientPrivilege, ReadOnlySqlTransaction
+
+    from business_api.canonical_cost_facts import canonical_flow_cost_facts_cte
+
+    inputs = f"WITH {canonical_flow_cost_facts_cte()} SELECT * FROM canonical_flow_cost_facts"
+    indexed = True
+    try:
+        with source.transaction():
+            source.execute("CREATE TEMP TABLE costflow_edition_flow AS " + inputs + " WITH NO DATA", (org,))
+            source.execute("CREATE INDEX ON pg_temp.costflow_edition_flow(project_id)")
+    except (InsufficientPrivilege, ReadOnlySqlTransaction):
+        # Hot standbys may not support temporary tables. The original readers
+        # consume exactly the same snapshot in either case.
+        indexed = False
+    with source.transaction():
+        source.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        if indexed:
+            with source.transaction():
+                source.execute("SET LOCAL jit=off")
+                source.execute("INSERT INTO pg_temp.costflow_edition_flow " + inputs, (org,))
+            source.execute("ANALYZE pg_temp.costflow_edition_flow")
+        yield indexed
+
+
+def edition_read_model_provider(source, org, native_projects, *, indexed_flow=False):
     from copy import deepcopy
     from functools import lru_cache
     from threading import Lock
 
     from psycopg.rows import dict_row
 
+    from business_api.canonical_cost_facts import canonical_flow_cost_facts_cte
     from business_api.postgres_read_models import PostgresReadModelProvider
 
     query_lock = Lock()
+    fact_queries = {}
+    if indexed_flow:
+        for scoped in (False, True):
+            for materialized in (False, True):
+                original = canonical_flow_cost_facts_cte(project_scoped=scoped, materialized=materialized)
+                predicate = "org_id=%s AND project_id=ANY(%s) AND org_id=%s" if scoped else "org_id=%s"
+                fact_queries[original] = ("canonical_flow_cost_facts AS (SELECT * FROM pg_temp.costflow_edition_flow "
+                                          f"WHERE {predicate})")
 
     def query(statement, params):
         # Candidate lookups use concurrent workers on this one snapshot.
         # A savepoint must remain paired with its own query until release.
         with query_lock, source.transaction(), source.cursor(row_factory=dict_row) as cur:
+            # Replace only the full, known canonical subquery. All consumer
+            # joins, pagination, aggregates, parameters and row ordering remain
+            # those of the original business reader.
+            for original, cached in fact_queries.items():
+                if original in statement:
+                    statement = statement.replace(original, cached)
+                    break
             cur.execute(statement, params)
             return cur.fetchall()
 
@@ -237,10 +280,10 @@ def edition_read_model_provider(source, org, native_projects):
     return EditionReadModels("", org_id=org, query_runner=query, query_runner_trust_jsonb=True)
 
 
-async def prepare_views(source, db, org):
+async def prepare_views(source, db, org, *, indexed_flow=False):
     initialize_views(db)
     native_projects = {row[0] for row in db.execute("SELECT project_id FROM desktop_project_facts")}
-    provider = edition_read_model_provider(source, org, native_projects)
+    provider = edition_read_model_provider(source, org, native_projects, indexed_flow=indexed_flow)
     projects = tuple(provider.active_project_ids())
     db.executemany("INSERT INTO desktop_scopes VALUES (?)", ((project,) for project in projects))
     await write_scope_views(source, db, org, provider, projects, native_projects)
@@ -343,11 +386,10 @@ def export_database(output: Path, org: str, captured_at: datetime) -> None:
         candidate = Path(stage) / "business.sqlite"
         db = sqlite3.connect(candidate)
         try:
-            with psycopg.connect("") as source, db:
-                source.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            with psycopg.connect("") as source, edition_source_snapshot(source, org) as indexed_flow, db:
                 import_stream(source_records(source, org, captured_at), db, org)
                 index_project_facts(db)
-                asyncio.run(prepare_views(source, db, org))
+                asyncio.run(prepare_views(source, db, org, indexed_flow=indexed_flow))
         finally:
             db.close()
         os.link(candidate, output)
