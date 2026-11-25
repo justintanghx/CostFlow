@@ -787,7 +787,7 @@ def test_pkce_state_browser_callback_and_polling_are_bound_and_single_use():
         (["dept-a"], (grant("dept-a", organization_read=False),)),
     ],
 )
-def test_active_employee_can_sign_in_pending_but_cannot_read_or_mutate_business_data(
+def test_active_employee_without_a_matching_write_grant_can_read_business_data(
     departments, grants
 ):
     h = Harness(grants)
@@ -795,16 +795,13 @@ def test_active_employee_can_sign_in_pending_but_cannot_read_or_mutate_business_
     with h.client() as client:
         receipt = h.finish(client, h.start(client))
         assert receipt["status"] == "authenticated"
-        assert receipt["business_access"] is False
-        assert receipt["user"]["role"] == "pending_permissions"
+        assert receipt["business_access"] is True
+        assert receipt["user"]["role"] == "guest"
         assert receipt["user"]["project_ids"] == []
         # Email matching never reuses or inherits the legacy identity.
         assert receipt["user"]["user_id"] != "old-user"
         assert client.get("/auth/me", headers=headers(receipt)).status_code == 200
-        assert (
-            client.get("/reports", headers=headers(receipt)).json()["code"]
-            == "lark_permissions_pending"
-        )
+        assert client.get("/reports", headers=headers(receipt)).status_code == 200
         assert (
             client.post("/mutations/validate", headers=headers(receipt), json={}).status_code == 403
         )
@@ -1069,7 +1066,8 @@ def test_existing_presence_is_touched_by_heartbeat_but_never_revived_after_revoc
         h.now += 181
         assert client.get("/auth/me", headers=headers(receipt)).status_code == 200
         assert next(iter(h.store.sessions.values()))["last_seen_at"] == h.now
-        assert client.get("/events", headers=headers(receipt)).status_code == 403
+        assert client.get("/reports", headers=headers(receipt)).status_code == 200
+        assert client.post("/mutations/validate", headers=headers(receipt), json={}).status_code == 403
         assert client.post("/auth/logout", headers=headers(receipt)).status_code == 200
         h.now += 181
         assert client.get("/auth/me", headers=headers(receipt)).status_code == 401

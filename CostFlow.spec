@@ -70,6 +70,23 @@ datas = [
     ("costflow/assets", "costflow/assets"),  # 徽标等资源
     (_stamp_path, "."),  # 版本指纹 → _internal/_baked_version.txt(供 make_update_package 读)
 ]
+# The normal release driver supplies a separately verified, organization-bound
+# edition. Only the sealed database belongs in the signed client.
+_edition = _os.environ.get("COSTFLOW_BUILD_BUSINESS_EDITION")
+if _edition:
+    import sqlite3 as _sqlite
+    from pathlib import Path as _Path
+    from contextlib import closing as _closing
+    from costflow.services.business_edition_crypto import FORMAT as _edition_format
+    _seed = _Path(_edition).resolve(strict=True)
+    if _seed.name != "business.sqlite":
+        raise ValueError("verified release database must be named business.sqlite")
+    with _closing(_sqlite.connect(_seed.as_uri() + "?mode=ro", uri=True)) as _db:
+        if _db.execute("SELECT format FROM edition_format").fetchall() != [(_edition_format,)]:
+            raise ValueError("invalid release database format")
+        if {r[0] for r in _db.execute("SELECT name FROM sqlite_schema WHERE type='table'")} != {"entries", "edition_format"}:
+            raise ValueError("release database contains unsealed tables")
+    datas.append((str(_seed), "costflow/assets"))
 # xlwings 自带 Excel 加载项(.xlam)等数据文件; hook 通常会收, 这里再兜底一次免漏。
 try:
     datas += collect_data_files("xlwings")

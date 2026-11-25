@@ -2005,11 +2005,19 @@ class HttpCloudRuntime:
         adapter: CloudRuntimeAdapter,
         *,
         cache: VerifiedSnapshotStore | None = None,
+        packaged_org_provider=None,
+        edition_keys=None,
+        edition_sync=None,
+        offline_read_identity=None,
         authorized_project_ids: Iterable[str] | None = None,
         reconnect_delay_seconds: float = 0.25,
         max_reconnect_attempts: int | None = None,
     ) -> None:
         self._adapter = adapter
+        self._packaged_org_provider = packaged_org_provider
+        self._edition_keys = edition_keys
+        self._edition_sync = edition_sync
+        self.offline_read_identity = offline_read_identity
         self._cache = cache or VerifiedSnapshotStore()
         self._authorized_project_ids = (
             None
@@ -2169,6 +2177,10 @@ class HttpCloudRuntime:
         with self._authority_lock:
             if self._closed:
                 raise CloudRuntimeAuthError("cloud runtime is closed", code="session_not_active")
+            if self.offline_read_identity is not None:
+                error = CloudRuntimeError("offline business reader has no online session")
+                error.code, error.status_code = "transport_unavailable", 0
+                raise error
         ready = self._adapter.ensure_session_ready()
         with self._authority_lock:
             if self._closed:
@@ -2228,6 +2240,23 @@ class HttpCloudRuntime:
                 cycle["preview"] = (next_epoch, *preview[1:])
         return self.load_authoritative_snapshot(scope)
 
+    def _read_packaged_edition(self, scope):
+        if self._packaged_org_provider is None or self._packaged_org_provider() != scope.org_id:
+            return None
+        from .packaged_business_database import activated_database_path, read_packaged_snapshot
+
+        path = activated_database_path()
+        if self._edition_sync is not None:
+            path = self._edition_sync.readable_path(path)
+        return read_packaged_snapshot(path, scope, keys=self._edition_keys)
+
+    def _local_read_session(self, scope):
+        if self.offline_read_identity is None:
+            return self.ensure_session_ready()
+        if self._closed or (scope.account_id, scope.org_id) != self.offline_read_identity:
+            raise CloudRuntimeAuthError("offline reader identity changed", code="session_not_active")
+        return None
+
     def load_authoritative_snapshot(self, scope: CloudScope) -> SnapshotEnvelope:
         if self._uses_project_facts(scope):
             # Independent windows can request different views concurrently. Share
@@ -2242,6 +2271,21 @@ class HttpCloudRuntime:
             ready_user_id=ready.user_id,
             authorized_project_ids=self._authorized_project_ids,
         )
+        if (self._edition_sync is not None and self._packaged_org_provider is not None
+                and self._packaged_org_provider() == scope.org_id):
+            from .packaged_business_database import activated_database_path
+
+            try:
+                replaced = self._edition_sync.refresh(activated_database_path(), scope)
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                error = CloudRuntimeError("business edition update could not be verified")
+                error.code, error.status_code = "runtime_snapshot_unavailable", 503
+                raise error from exc
+            if replaced:
+                cycle = getattr(self._snapshot_load_local, "cycle", None)
+                if cycle is not None:
+                    cycle.pop("edition_base", None)
+                self._mark_scope_invalidated(scope)
         invalidation_version, validation_version = self._scope_versions(scope)
         if (
             invalidation_version == validation_version
@@ -2282,6 +2326,10 @@ class HttpCloudRuntime:
                     or getattr(exc, "code", None) != "runtime_flow_manifest_missing"
                     or not callable(atomic_fetch)):
                 raise
+            if self._read_packaged_edition(scope) is not None:
+                pending = CloudRuntimeError("waiting for the matching FLOW publication")
+                pending.code, pending.status_code = "runtime_snapshot_pending", 503
+                raise pending from exc
             downloaded = atomic_fetch(scope)
             if downloaded.manifest.content_hash_schema != "flow_bucket_root.v1":
                 raise SnapshotVerificationError("FLOW bootstrap requires complete root authority") from exc
@@ -2432,6 +2480,30 @@ class HttpCloudRuntime:
             self._known_hashes[_scope_key(scope)] = manifest.content_hash
             self._mark_scope_validated(scope, invalidation_version)
             return cached
+        cycle = getattr(self._snapshot_load_local, "cycle", None)
+        packaged = cycle.get("edition_base") if cycle is not None else None
+        if packaged is None or packaged.manifest.scope != scope:
+            packaged = self._read_packaged_edition(scope)
+        if packaged is not None:
+            # A complete local edition is the baseline. Revalidate it against
+            # the authenticated live manifest or wait for its byte patch.
+            payload = packaged.payload
+            if manifest.preferences and scope.view_key == "project_facts":
+                payload = {**payload, "preferences": deepcopy(manifest.preferences)}
+            if scope.view_key == "project_facts" and manifest.content_hash_schema == "project_bucket_root.v2":
+                from .project_fact_store import ProjectFactStore
+
+                payload = ProjectFactStore(payload)
+            bound = SnapshotEnvelope(manifest, payload)
+            try:
+                if packaged.manifest.revision != manifest.revision:
+                    raise SnapshotVerificationError("business edition revision differs")
+                _verify_snapshot(bound, expected=manifest)
+            except SnapshotVerificationError as exc:
+                pending = CloudRuntimeError("newer publication is awaiting a verified business edition update")
+                pending.code, pending.status_code = "runtime_snapshot_pending", 503
+                raise pending from exc
+            return self._activate_downloaded_snapshot(scope, bound, manifest, invalidation_version)
         profile_fetch = getattr(self._adapter, "fetch_profile_snapshot", None)
         if scope.view_key in {"project_info", "cost_summary"} and callable(profile_fetch):
             base = self._memory_snapshots.get(scope_key) or self._cache.load_current(scope)
@@ -2506,8 +2578,8 @@ class HttpCloudRuntime:
 
         key = _scope_key(replace(scope, project_ids=()))
         try:
-            ready = self.ensure_session_ready()
-            _validate_requested_scope(scope, ready_user_id=ready.user_id,
+            ready = self.ensure_session_ready() if remember else self._local_read_session(scope)
+            _validate_requested_scope(scope, ready_user_id=ready.user_id if ready else self.offline_read_identity[0],
                                       authorized_project_ids=self._authorized_project_ids)
             if facts.manifest.scope != self._project_facts_scope(scope):
                 raise SnapshotVerificationError("project facts authority scope mismatch")
@@ -2801,9 +2873,9 @@ class HttpCloudRuntime:
                 envelope = self._materialize_project_facts(scope, facts.envelope, remember=False)
                 self._require_authority_epoch(facts.authority_epoch, scope)
                 return _LastKnownSnapshotLoad(envelope, facts.authority_epoch)
-        ready = self.ensure_session_ready()
+        ready = self._local_read_session(scope)
         _validate_requested_scope(
-            scope, ready_user_id=ready.user_id,
+            scope, ready_user_id=ready.user_id if ready else self.offline_read_identity[0],
             authorized_project_ids=self._authorized_project_ids,
         )
         preview_epoch = self._scope_epoch(scope)
@@ -2866,6 +2938,11 @@ class HttpCloudRuntime:
                             prepared.validated_view.rows._prepared_display_read = projection.result()
                 else:
                     envelope = owned_reader(scope, consume_fresh=consume_current)
+        if envelope is None:
+            envelope = self._read_packaged_edition(scope)
+            cycle = getattr(self._snapshot_load_local, "cycle", None)
+            if cycle is not None and envelope is not None:
+                cycle["edition_base"] = envelope
         if envelope is None:
             return None
         paging = envelope.payload.get("paging") or {}
@@ -4226,6 +4303,14 @@ class HttpxCloudRuntimeAdapter:
                 if self._publication_stop.wait(1.0):
                     raise CloudRuntimeError("snapshot preparation cancelled") from exc
 
+    def fetch_business_edition_patch(self, account, base, offset):
+        return self._request("GET", "/runtime/business-edition/patch", params={"base": base, "offset": str(offset)},
+                             expected_user_id=account)
+
+    def fetch_business_edition_key(self, account, expected):
+        return self._request("GET", "/runtime/business-edition/key", params={"key_id": expected},
+                             expected_user_id=account)
+
     def fetch_snapshot_manifest(self, scope: CloudScope) -> SnapshotManifest:
         payload = self._request_published_snapshot(
             scope,
@@ -4975,6 +5060,7 @@ def build_cloud_runtime(
     cache: VerifiedSnapshotStore | None = None,
     base_url: str | None = None,
     verify: bool | Any | None = None,
+    offline_read_identity=None,
 ) -> HttpCloudRuntime:
     """Build production runtime; endpoint/CA overrides are explicit test/dev inputs."""
     from .business_api_client import load_business_api_url
@@ -5037,9 +5123,18 @@ def build_cloud_runtime(
         flow_edit_groups_enabled=True,
         flow_structure_aliases_enabled=True,
     )
+    from .business_edition_sync import EditionSync
+    from .packaged_business_database import EditionKeyCache
+
+    keys = EditionKeyCache(None if offline_read_identity else adapter.fetch_business_edition_key, DpapiPayloadProtector())
+
     return HttpCloudRuntime(
         adapter,
         cache=cache,
+        packaged_org_provider=(lambda: offline_read_identity[1]) if offline_read_identity else getattr(cloud, "current_org_id", None),
+        offline_read_identity=offline_read_identity,
+        edition_keys=keys,
+        edition_sync=EditionSync(adapter.fetch_business_edition_patch, keys),
         # Project ids embedded in legacy JWT metadata are edit-scope hints, not
         # read grants.  The authenticated server returns the complete non-hidden
         # project scope and validates organization identity.

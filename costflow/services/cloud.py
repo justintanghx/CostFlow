@@ -1172,6 +1172,9 @@ class CloudClient:
         return dict(heartbeat)
 
     def logout(self) -> None:
+        from .packaged_business_database import OFFLINE_READER_SETTING
+
+        self._save_setting(OFFLINE_READER_SETTING, "")
         if self._business_access_token:
             try:
                 from .business_api_client import build_business_api_client

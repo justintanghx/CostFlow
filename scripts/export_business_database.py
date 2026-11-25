@@ -1,0 +1,342 @@
+"""Export an organization business database from one read-only PostgreSQL snapshot.
+
+Build from an isolated restored database or read replica using libpq connection
+settings. All business rows and desktop views share a repeatable-read transaction.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import gzip
+import hashlib
+import json
+import os
+import sqlite3
+import tempfile
+import zlib
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+
+# Domain tables only. User sessions, credentials, user-specific preferences,
+# mutation queues, diagnostics and database administration never enter a client.
+BUSINESS_TABLES = tuple(sorted("""
+ai_cost_analysis business_contract_attribution_rows business_contract_rollup_rows business_event_scope_heads
+business_financial_ledger_comparisons business_financial_ledger_flags
+business_financial_ledger_links business_financial_ledgers
+business_flow_projection_leaf_rows business_flow_projection_rollups business_flow_projection_rows
+business_project_analysis_heads business_project_analysis_rows business_project_financial_heads
+business_project_financial_presentations business_project_financial_publications
+business_project_financial_versions business_project_rollup_rows business_project_rollup_snapshot_compact
+business_project_runtime_snapshots business_retained_flow_recognition business_source_metadata
+business_supplier_rollup_rows business_vendor_resolution_rows cell_state cloud_budget_import_batches
+cloud_budget_rows cloud_contract_ledger cloud_contract_ledger_lines cloud_contract_row_overrides
+cloud_cost_code_dict cloud_cost_code_overrides cloud_cost_snapshots cloud_custom_cell_values
+cloud_custom_columns cloud_filter_synonyms cloud_knowledge_base_entries cloud_labor_entries
+cloud_labor_recognition_rules cloud_legacy_project_owners cloud_off_process_cost cloud_off_process_payments
+cloud_project_budget_tabs cloud_project_budget_versions cloud_project_cost_overrides cloud_project_mapping
+cloud_project_master cloud_project_profile cloud_reconciliation_results cloud_report_definitions
+cloud_report_revision_versions cloud_report_snapshots cloud_report_versions cloud_source_batches
+cloud_source_import_versions cloud_source_rows cloud_source_version_records cloud_vendor_mapping
+cloud_vendor_master source_import_batches source_transactions split_rows
+""".split()))
+
+
+def source_records(source, org: str, captured_at: datetime):
+    from psycopg import sql
+
+    if captured_at.tzinfo is None:
+        raise ValueError("backup capture time must include its timezone")
+    edition = source.execute("""SELECT
+           (SELECT coalesce(max(delivery_sequence),0) FROM public.business_event_scope_heads WHERE org_id=%s),
+           (SELECT count(*) FROM public.cloud_project_master WHERE org_id=%s AND coalesce(is_deleted,0)=0)""",
+                             (org, org)).fetchone()
+    yield ("edition", org, captured_at.isoformat(), *edition)
+    for name in BUSINESS_TABLES:
+        table = sql.Identifier("public", name)
+        total = source.execute(sql.SQL("SELECT count(*) FROM {} WHERE org_id=%s").format(table), (org,)).fetchone()[0]
+        yield ("table", name, total)
+        keys = source.execute("""SELECT a.attname FROM pg_index i
+               CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(num, pos)
+               JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.num
+               WHERE i.indrelid=to_regclass(%s) AND i.indisprimary ORDER BY k.pos""",
+                              ("public." + name,)).fetchall()
+        if not keys:
+            raise ValueError(f"no durable row identity for {name}")
+        identity_columns = sql.SQL(",").join(sql.Identifier(column) for column, in keys)
+        statement = sql.SQL("SELECT json_build_array({})::text,row_to_json(r)::text FROM {} r WHERE org_id=%s")
+        with source.cursor(name="desktop_business_export") as cur:
+            cur.itersize = 64
+            cur.execute(statement.format(identity_columns, table), (org,))
+            for identity, raw in cur:
+                yield ("row", name, identity, raw)
+    yield ("end",)
+
+
+def import_stream(lines, db, expected_org: str) -> None:
+    db.execute("CREATE TABLE edition(org_id TEXT PRIMARY KEY, captured_at TEXT, event_sequence INTEGER, projects INTEGER)")
+    db.execute("CREATE TABLE collections(name TEXT PRIMARY KEY, row_count INTEGER NOT NULL)")
+    table = ""
+    count = expected = 0
+    seen = set()
+    edition = ended = False
+    for record in lines:
+        kind, *values = record
+        if ended:
+            raise ValueError("unexpected data after edition end")
+        if kind == "row":
+            name, identity, raw = values
+            if name != table or not table or count >= expected:
+                raise ValueError("unexpected business row")
+            # Keep PostgreSQL's exact JSON representation, including decimal
+            # amounts. Binary data uses PostgreSQL bytea's hex representation.
+            db.execute(f'INSERT INTO "{name}" VALUES (?,?)', (identity, raw))
+            count += 1
+            continue
+        if table and count != expected:
+            raise ValueError(f"incomplete business collection: {table}")
+        if kind == "edition" and not edition:
+            org, captured, sequence, projects = values
+            if org != expected_org or type(sequence) is not int or type(projects) is not int:
+                raise ValueError("unverified organization or edition")
+            db.execute("INSERT INTO edition VALUES (?,?,?,?)", values)
+            edition = True
+        elif kind == "table" and edition:
+            name, expected = values
+            if name not in BUSINESS_TABLES or name in seen or type(expected) is not int or expected < 0:
+                raise ValueError("invalid business collection")
+            seen.add(name)
+            db.execute(f'CREATE TABLE "{name}"(identity TEXT PRIMARY KEY, record TEXT NOT NULL CHECK(json_valid(record))) WITHOUT ROWID')
+            db.execute("INSERT INTO collections VALUES (?,?)", (name, expected))
+            table, count = name, 0
+        elif kind == "end" and edition and seen == set(BUSINESS_TABLES):
+            ended = True
+        else:
+            raise ValueError("incomplete or unsupported business edition")
+    if not ended:
+        raise ValueError("business snapshot interrupted")
+
+
+def index_project_facts(db: sqlite3.Connection) -> None:
+    """Bind each active project to the same head and content hash as the API."""
+    db.execute("""CREATE TABLE desktop_project_facts(
+        project_id TEXT PRIMARY KEY, revision TEXT, content_hash TEXT, manifest TEXT, payload_gzip BLOB)""")
+    db.execute("""CREATE INDEX desktop_project_publication ON business_project_runtime_snapshots
+                  (json_extract(record,'$.project_id'),json_extract(record,'$.revision'),json_extract(record,'$.content_hash'))""")
+    query = """SELECT json_extract(h.record,'$.project_id'),json_extract(h.record,'$.revision'),
+           json_extract(s.record,'$.content_hash'),json_extract(s.record,'$.manifest'),json_extract(s.record,'$.payload_gzip')
+        FROM business_project_analysis_heads h JOIN business_project_runtime_snapshots s
+          ON json_extract(s.record,'$.project_id')=json_extract(h.record,'$.project_id')
+          AND json_extract(s.record,'$.revision')=json_extract(h.record,'$.revision')
+          AND json_extract(s.record,'$.content_hash')=json_extract(h.record,'$.manifest.facts.content_hash')
+        WHERE json_extract(s.record,'$.view_key')='project_facts'
+          AND json_extract(h.record,'$.project_id') IN (SELECT json_extract(record,'$.project_id')
+              FROM cloud_project_master WHERE coalesce(json_extract(record,'$.is_deleted'),0)=0)"""
+    heads = dict(db.execute("""SELECT json_extract(record,'$.scope_key'),json_extract(record,'$.delivery_sequence')
+                               FROM business_event_scope_heads"""))
+    for project, revision, digest, manifest, encoded in db.execute(query):
+        if not encoded or not encoded.startswith(chr(92) + "x"):
+            raise ValueError("project has no portable publication")
+        header = json.loads(manifest)
+        header["event_sequence"] = max(heads.get(project, 0), heads.get("__org__", 0))
+        db.execute("INSERT INTO desktop_project_facts VALUES (?,?,?,?,?)",
+                   (project, str(revision), digest, json.dumps(header), bytes.fromhex(encoded[2:])))
+    actual = db.execute("SELECT count(*) FROM desktop_project_facts").fetchone()[0]
+    projects = db.execute("SELECT projects FROM edition").fetchone()[0]
+    if actual != projects:
+        raise ValueError(f"project publication coverage {actual}/{projects}")
+
+
+async def prepare_views(source, db, org):
+    from psycopg.rows import dict_row
+
+    from business_api.models import UserContext
+    from business_api.postgres_read_models import PostgresReadModelProvider
+    from business_api.runtime_snapshot_builder import (
+        _compact_runtime_payload,
+        _runtime_complete_snapshot_payload,
+    )
+    from costflow.services.cloud_runtime import CLOUD_UI_VIEW_KEYS, PROJECT_FACT_VIEW_KEYS
+
+    def query(statement, params):
+        with source.cursor(row_factory=dict_row) as cur:
+            cur.execute(statement, params)
+            return cur.fetchall()
+
+    provider = PostgresReadModelProvider("", org_id=org, query_runner=query, query_runner_trust_jsonb=True)
+    user = UserContext(user_id="desktop-business-export", org_id=org, role="guest")
+    initialize_views(db)
+    projects = tuple(provider.active_project_ids())
+    for project in ("__org__", *projects):
+        scopes = ["__org__", *projects] if project == "__org__" else ["__org__", project]
+        event_sequence, = source.execute("SELECT coalesce(max(delivery_sequence),0) FROM public.business_event_scope_heads "
+                                         "WHERE org_id=%s AND scope_key=ANY(%s)", (org, scopes)).fetchone()
+        for view in sorted(CLOUD_UI_VIEW_KEYS):
+            if project == "__org__" and view == "cost_summary_detail":
+                continue  # The detailed summary is a single-project view.
+            if project != "__org__" and view in PROJECT_FACT_VIEW_KEYS:
+                continue  # Served from the exact project facts above.
+            payload = await _runtime_complete_snapshot_payload(
+                provider, view_key=view, scope_key=project, user=user, event_sequence=event_sequence,
+                complete_flow=view == "flow", independent_flow_financial=view == "flow", preferences={})
+            store_view(db, org, project, view, event_sequence, _compact_runtime_payload(view, payload),
+                       native_flow=view == "flow")
+
+
+def initialize_views(db):
+    db.execute("""CREATE TABLE desktop_views(project_id TEXT, view_key TEXT, project_ids TEXT,
+               manifest TEXT NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(project_id,view_key,project_ids)) WITHOUT ROWID""")
+
+
+def store_view(db, org, project, view, sequence, payload, *, native_flow=False):
+    from dataclasses import asdict
+
+    from costflow.services.cloud_runtime import (
+        CloudScope,
+        SnapshotEnvelope,
+        SnapshotManifest,
+        _canonical_json_bytes,
+        _verify_snapshot,
+        canonical_snapshot_content_hash,
+    )
+    from costflow.services.cloud_view_authority import validate_view_snapshot
+
+    schema = "snapshot_canonical.v1"
+    if native_flow:
+        from business_api.runtime_snapshot_transfer import (
+            bind_flow_bucket_row_hash,
+            bind_flow_data_revision,
+        )
+        from costflow.services.flow_bucket_hash import FlowBucketIndex, bundle_root_context
+        from costflow.services.flow_row_store import FlowRowStore
+
+        payload = bind_flow_data_revision(payload)
+        binding = dict(revision=payload["projection_revision"], scope_key=project, view_key=view)
+        index = FlowBucketIndex(bundle_root_context(binding, payload), payload["rows"])
+        payload = bind_flow_bucket_row_hash(binding, payload, index.manifest())
+        rows = FlowRowStore(bundle_root_context(binding, payload), payload["rows"])
+        payload = {**payload, "rows": rows}
+        schema, digest = rows.bucket_index.schema, rows.bucket_index.root
+    else:
+        digest = canonical_snapshot_content_hash(payload)
+    paging = payload.get("paging") or {}
+    state = payload.get("state")
+    if (state not in {"ready", "verified_empty"} or payload.get("complete") is not True
+            or paging.get("has_more") or paging.get("next_cursor") or paging.get("query_hash")):
+        raise ValueError(f"complete publication unavailable for {view}")
+    scope = CloudScope("desktop-business-export", org, project, view)
+    metadata = payload["presentation"]["metadata"]
+    manifest = SnapshotManifest(
+        scope, str(payload.get("projection_revision") or f"{view}:{sequence}:{digest[:16]}"), digest, sequence,
+        content_hash_schema=schema,
+        total_count=payload["total_count"], full_content_hash=paging.get("full_content_hash", ""),
+        logical_hash=paging.get("logical_hash", ""), authoritative_footer=metadata.get("authoritative_footer", {}),
+        state=state, presentation_contract_version=payload["presentation_contract_version"])
+    envelope = SnapshotEnvelope(manifest, payload)
+    _verify_snapshot(envelope, expected=manifest)
+    validate_view_snapshot(envelope, expected_scope=scope)
+    header = asdict(manifest)
+    del header["scope"]
+    data = b"".join(_canonical_json_bytes(payload))
+    db.execute("INSERT INTO desktop_views VALUES (?,?,?,?,?)",
+               (project, view, "[]", json.dumps(header), gzip.compress(data, compresslevel=1, mtime=0)))
+
+
+def export_database(output: Path, org: str, captured_at: datetime) -> None:
+    import psycopg
+
+    if output.exists():
+        raise FileExistsError(output)
+    with tempfile.TemporaryDirectory(prefix="costflow-export-", dir=output.parent) as stage:
+        candidate = Path(stage) / "business.sqlite"
+        db = sqlite3.connect(candidate)
+        try:
+            with psycopg.connect("") as source, db:
+                source.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                import_stream(source_records(source, org, captured_at), db, org)
+                index_project_facts(db)
+                asyncio.run(prepare_views(source, db, org))
+        finally:
+            db.close()
+        os.link(candidate, output)
+
+
+def seal_database(source: Path, target: Path, key: bytes) -> None:
+    """Create a fresh sealed SQLite file; plaintext SQLite free pages never enter it."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESSIV
+
+    from costflow.services.business_edition_crypto import FORMAT, frame, key_id, lookup
+    from costflow.services.business_edition_delta import edition_root
+    from costflow.services.cloud_runtime import CLOUD_UI_VIEW_KEYS, PROJECT_FACT_VIEW_KEYS
+
+    if target.exists():
+        raise FileExistsError(target)
+    cipher = AESSIV(key)
+    with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as original:
+        original.execute("BEGIN")
+        org, captured, sequence, projects = original.execute("SELECT * FROM edition").fetchone()
+        with tempfile.TemporaryDirectory(dir=target.parent, prefix="costflow-seal-") as stage:
+            candidate = Path(stage) / "business.sqlite"
+            with closing(sqlite3.connect(candidate)) as db, db:
+                db.execute("CREATE TABLE edition_format(format TEXT NOT NULL, key_id TEXT NOT NULL, root TEXT NOT NULL, sequence INTEGER NOT NULL)")
+                db.execute("CREATE TABLE entries(name BLOB PRIMARY KEY,body BLOB NOT NULL,digest BLOB NOT NULL) WITHOUT ROWID")
+
+                def put(parts, body):
+                    identity = lookup(key, *parts)
+                    sealed = cipher.encrypt(zlib.compress(body, 1), [FORMAT.encode(), identity])
+                    db.execute("INSERT INTO entries VALUES (?,?,?)", (identity, sealed, hashlib.sha256(sealed).digest()))
+
+                counts = dict(original.execute("SELECT name,row_count FROM collections"))
+                if set(counts) != set(BUSINESS_TABLES):
+                    raise ValueError("business collections are incomplete")
+                for name, count in sorted(counts.items()):
+                    # Each source row has its own cryptographic boundary.
+                    # Equal content keeps the same ciphertext between releases.
+                    row_count = 0
+                    for identity, record in original.execute(f'SELECT identity,record FROM "{name}" ORDER BY identity'):
+                        row_count += 1
+                        put(("row", name, identity), record.encode())
+                    if row_count != count:
+                        raise ValueError("business collection count changed")
+                facts_count = 0
+                for project, revision, digest, manifest, body in original.execute("SELECT * FROM desktop_project_facts"):
+                    put(("facts", project), frame([revision, digest, json.loads(manifest)], gzip.decompress(body)))
+                    facts_count += 1
+                if facts_count != projects:
+                    raise ValueError("business edition is missing project publications")
+                required = {("__org__", view) for view in CLOUD_UI_VIEW_KEYS if view != "cost_summary_detail"}
+                for project, in original.execute("SELECT project_id FROM desktop_project_facts"):
+                    required.update((project, view) for view in CLOUD_UI_VIEW_KEYS - PROJECT_FACT_VIEW_KEYS)
+                view_count = 0
+                for project, view, selected, manifest, body in original.execute("SELECT * FROM desktop_views"):
+                    put(("view", project, view, selected), frame(json.loads(manifest), gzip.decompress(body)))
+                    view_count += 1
+                    if selected == "[]":
+                        required.discard((project, view))
+                if required:
+                    raise ValueError(f"business edition is missing {len(required)} required views")
+                put(("edition", org), frame([captured, sequence, projects, counts, view_count], b""))
+                db.execute("INSERT INTO edition_format VALUES (?,?,?,?)", (FORMAT, key_id(key), edition_root(db), sequence))
+            os.link(candidate, target)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--org", required=True)
+    parser.add_argument("--captured-at", type=datetime.fromisoformat, required=True,
+                        help="timestamp of the verified source backup, including timezone")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--master-key-file", type=Path, required=True,
+                        help="private build input, the same binary secret provisioned on the business API")
+    args = parser.parse_args()
+    from costflow.services.business_edition_crypto import org_key
+
+    key = org_key(args.master_key_file.read_bytes(), args.org)
+    with tempfile.TemporaryDirectory(prefix="costflow-private-", dir=args.output.parent) as stage:
+        private_source = Path(stage) / "source.sqlite"
+        export_database(private_source, args.org, args.captured_at)
+        seal_database(private_source, args.output, key)
+
+
+if __name__ == "__main__":
+    main()

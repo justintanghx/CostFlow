@@ -1878,6 +1878,10 @@ def create_app(
         active_graph: ImpactGraph = app.state.impact_graph
         return active_graph.manifest()
 
+    from .business_editions import create_business_edition_router
+
+    app.include_router(create_business_edition_router(_require_user))
+
     @app.get("/runtime/snapshots/manifest", response_model=RuntimeSnapshotManifest)
     async def runtime_snapshot_manifest(
         request: Request,

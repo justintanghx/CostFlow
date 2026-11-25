@@ -2594,6 +2594,7 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "软件版本过旧，已进入只读模式。请更新到最新版后再编辑。",
         "en": "This app version is outdated and read-only. Update to the latest version before editing.",
     },
+    "login.open_previous_database": {"zh": "打开上次登录的本地数据", "en": "Open local data from my last sign-in"},
     "permission.offline_readonly": {
         "zh": "当前离线会话已进入只读模式。请联网重新登录后再编辑。",
         "en": "This offline session is read-only. Reconnect and sign in before editing.",
@@ -3833,7 +3834,7 @@ EXPLICIT_UI_CHROME: dict[str, dict[str, str]] = {
     "ui.chrome.add_detail_row": {"zh": "＋ 新增明细行", "en": "＋ Add Detail Row"},
     "ui.chrome.admin_logs": {"zh": "管理日志…", "en": "Admin Logs..."},
     "ui.chrome.affected_flows": {"zh": "受影响流程", "en": "Affected Flows"},
-    "ui.chrome.after_login_establishes_an_active_session_business_data_is_read_from_and_submitted_only_to_the_authoritative_cloud_service_stale_business_data_is_not_shown_while_offline_or_before_the_session_is_ready": {"zh": '登录后即可读取和更新云端业务数据。\n离线或连接尚未完成时，不会显示可能过期的数据。', "en": 'Sign in to view and update cloud data. Potentially outdated data is hidden while offline or while the connection is being established.'},
+    "ui.chrome.after_login_establishes_an_active_session_business_data_is_read_from_and_submitted_only_to_the_authoritative_cloud_service_stale_business_data_is_not_shown_while_offline_or_before_the_session_is_ready": {"zh": "登录后可查看本组织的业务明细。断网时可继续查阅本机已保存的数据。", "en": "Sign in to view your organization's business records. Saved records remain available offline."},
     "ui.chrome.ai_settings": {"zh": "AI 设置", "en": "AI Settings"},
     "ui.chrome.ai_settings_c452b744": {"zh": "AI 设置…", "en": "AI Settings..."},
     "ui.chrome.all": {"zh": "（全部）", "en": "(All)"},

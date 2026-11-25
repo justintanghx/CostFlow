@@ -122,7 +122,7 @@ class LarkLoginService:
         )
         return UserContext(
             user_id=user_id,
-            role=grant.role if grant else PENDING_ROLE,
+            role=grant.role if grant else "guest",
             display_name=employee.display_name,
             avatar_url=employee.avatar_url,
             org_id=self.provider.settings.org_id,

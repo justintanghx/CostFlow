@@ -369,7 +369,7 @@ class LoginForm(QWidget):
         self._login_retry_timer.timeout.connect(self._refresh_login_failure)
         self._submit_after_worker_finished = False
         self.session_result: dict[str, object] | None = None
-        self.offline_login = False  # compatibility flag; full-cloud login never sets it
+        self.offline_login = False
         self.setObjectName("Gate")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(_GATE_QSS)
@@ -514,6 +514,7 @@ class LoginForm(QWidget):
                 (self.chk_remember, "login.remember_username"), (self.chk_remember_pw, "login.remember_password"),
                 (self.btn_forgot, "login.forgot_password"), (self.btn_login, "login.submit"),
                 (self.btn_lark, "login.lark.submit"),
+                (self.btn_offline, "login.open_previous_database"),
                 (self.btn_about, "about.title"),
                 (self.btn_native_login, "login.native_entry"),
                 (self.btn_back_lark, "login.back_lark")):
@@ -533,11 +534,10 @@ class LoginForm(QWidget):
                 self._refresh_login_failure()
 
     def _prefill_remembered(self) -> None:
-        """Pre-fill the username when a prior online login was remembered.
+        """Keep username prefill separate from the protected offline read identity."""
+        from costflow.services.packaged_business_database import remembered_offline_reader
 
-        Remembered identity never admits the user and the compatibility offline
-        control remains hidden.
-        """
+        self.btn_offline.setVisible(remembered_offline_reader(self._client) is not None)
         try:
             rem = self._client.remembered_user()
         except Exception:
@@ -548,7 +548,6 @@ class LoginForm(QWidget):
         self.edt_username.setText(name)
         self.edt_password.setFocus()
         requires_password_change = bool((rem or {}).get("force_password_change"))
-        self.btn_offline.setVisible(False)
         if requires_password_change:
             from costflow.services.i18n import t
 
@@ -564,9 +563,13 @@ class LoginForm(QWidget):
             self.btn_login.setFocus()
 
     def _on_offline(self) -> None:
-        """2.2.2 is cloud-authoritative and never admits an offline identity."""
-        self.offline_login = False
-        self._error(_ui_t("login.online_session_required.message"))
+        from costflow.services.packaged_business_database import remembered_offline_reader
+
+        if self._login_busy or remembered_offline_reader(self._client) is None:
+            self._error(_ui_t("login.online_session_required.message"))
+            return
+        self.offline_login = True
+        self.submitted.emit()
 
     def _build_signin_page(self) -> QWidget:
         page = QWidget(self)
@@ -639,8 +642,7 @@ class LoginForm(QWidget):
         self.btn_lark.clicked.connect(self._on_lark_login)
         v.addWidget(self.btn_lark)
 
-        # Compatibility-only widget.  Full-cloud production never exposes it.
-        self.btn_offline = QPushButton("", page)
+        self.btn_offline = QPushButton(_ui_t("login.open_previous_database"), page)
         self.btn_offline.setObjectName("Forgot")
         self.btn_offline.setFlat(True)
         self.btn_offline.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1093,14 +1095,23 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
         )
         return False
     if getattr(dlg, "offline_login", False):
+        from costflow.services.cloud_runtime import build_cloud_runtime
+        from costflow.services.packaged_business_database import remembered_offline_reader
+
         clear_live_session = getattr(cloud, "clear_live_session", None)
         if callable(clear_live_session):
             clear_live_session(revoke_remote=False)
-        _apply_session_readonly_reason(
-            window,
-            "online_session_required",
-        )
-        return False
+        identity = remembered_offline_reader(cloud)
+        if identity is None:
+            _apply_session_readonly_reason(window, "online_session_required")
+            return False
+        account, org = identity
+        runtime = build_cloud_runtime(window._costflow_db, cloud, offline_read_identity=identity)
+        window.session.apply_login(user_id=account, roles=("guest",), is_offline=True)
+        _apply_session_readonly_reason(window, "offline_readonly")
+        window._v2_configure_cloud_runtime(runtime, account_id=account, org_id=org,
+                                           project_id="__org__", authorized_project_ids=())
+        return True
     login_result = getattr(dlg, "session_result", None)
     if not isinstance(login_result, dict) or login_result.get("active") is not True:
         clear_live_session = getattr(cloud, "clear_live_session", None)
@@ -1207,4 +1218,11 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
         )
         return False
     _apply_session_readonly_reason(window, "")
+    from costflow.services.packaged_business_database import remember_offline_reader
+
+    if callable(getattr(cloud, "_save_setting", None)):
+        try:
+            remember_offline_reader(cloud, user_id, login_result["org_id"])
+        except Exception as exc:
+            log_exception(exc, context="cloud_login_dialog.remember_offline_reader")
     return True

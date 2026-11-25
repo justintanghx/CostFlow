@@ -78,6 +78,8 @@ param(
     [string]$ReadmeReviewCommit = "",
     [string]$ReadmeReviewResolution = "",
     [string]$DeltaBaselineNupkgPath = "",
+    [string]$BusinessEditionPath = "",
+    [string]$BusinessEditionSha256 = "",
     [string]$PreviousVersion = "",
     [string]$PreviousFeedPath = "",
     [string]$FullGateEvidence = "",
@@ -432,9 +434,18 @@ function Invoke-ProductRecoveryBuild {
     if ($LASTEXITCODE -ne 0) { throw "release baseline preflight failed rc=$LASTEXITCODE" }
 
     Step "1/4" "Build immutable desktop bytes"
+    if (-not (Test-Path -LiteralPath $BusinessEditionPath -PathType Leaf) -or
+        $BusinessEditionSha256 -notmatch '^[0-9a-fA-F]{64}$' -or
+        (Get-Sha256 $BusinessEditionPath) -ne $BusinessEditionSha256) {
+        throw "Build requires the verified release business.sqlite and its SHA-256"
+    }
+    $env:COSTFLOW_BUILD_BUSINESS_EDITION = (Get-Item -LiteralPath $BusinessEditionPath).FullName
     python -m PyInstaller CostFlow.spec --noconfirm --log-level WARN --clean `
         --workpath $buildRoot.FullName --distpath $distRoot.FullName
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed rc=$LASTEXITCODE" }
+    if ((Get-Sha256 (Join-Path $appDistDir "_internal/costflow/assets/business.sqlite")) -ne $BusinessEditionSha256) {
+        throw "Bundled business edition differs from the verified release database"
+    }
     $vpk = "$env:USERPROFILE\.dotnet\tools\vpk.exe"
     if (-not (Test-Path -LiteralPath $vpk -PathType Leaf)) {
         throw "vpk.exe is unavailable"
@@ -470,6 +481,17 @@ function Invoke-ProductRecoveryBuild {
     $signedExeTemp = Join-Path $workspace "CostFlow.signed-from-nupkg.exe"
     $archive = [System.IO.Compression.ZipFile]::OpenRead($fullNupkg)
     try {
+        $editionEntry = $archive.GetEntry("lib/app/_internal/costflow/assets/business.sqlite")
+        if ($null -eq $editionEntry) { throw "Business edition missing from full update package" }
+        $stream = $editionEntry.Open()
+        $hasher = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $digest = [BitConverter]::ToString($hasher.ComputeHash($stream)).Replace("-", "")
+            if ($digest -ne $BusinessEditionSha256) { throw "Packaged business edition hash differs" }
+        } finally {
+            $stream.Dispose()
+            $hasher.Dispose()
+        }
         $entries = @($archive.Entries | Where-Object { $_.FullName -ceq "lib/app/CostFlow.exe" })
         if ($entries.Count -ne 1) { throw "full nupkg must contain one signed CostFlow.exe" }
         [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $signedExeTemp, $false)
@@ -564,6 +586,7 @@ function Invoke-ProductRecoveryBuild {
             tree = $sourceTree
             source_archive_path = $sourceArchive
             source_archive_sha256 = $sourceArchiveSha256
+            business_edition_sha256 = $BusinessEditionSha256.ToLower()
         }
         signer_thumbprint = $thumbprint
         full_gate = if ($ProductOwnerGateWaiver) {
