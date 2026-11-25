@@ -10,7 +10,11 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from costflow.services.business_collections import BUSINESS_TABLES, directory_bytes
+from costflow.services.business_collections import (
+    BUSINESS_TABLES,
+    configure_record_encoding,
+    directory_bytes,
+)
 from costflow.services.snapshot_parts import BATCH, index_payload
 
 from .file_imports import ORG_ID
@@ -26,7 +30,7 @@ class RecordRead(BaseModel):
     bucket: int = Field(default=0, ge=0, le=255)
     identities: list[str] = Field(default_factory=list, max_length=32)
     root: Digest | None = None
-    verify: dict[str, Digest] = Field(default_factory=dict, max_length=len(BUSINESS_TABLES))
+    verify: dict[str, Digest] = Field(default_factory=dict, max_length=len(BUSINESS_TABLES) + 1)
     base: Digest | None = None
     parts: list[Digest] = Field(default_factory=list, max_length=BATCH)
 
@@ -38,11 +42,29 @@ def _state(cur):
             FROM pg_stat_all_tables s JOIN pg_class c ON c.oid=s.relid
             JOIN pg_stat_database d ON d.datname=current_database()
             WHERE s.schemaname='public' AND s.relname=ANY(%s) AND current_setting('track_counts')='on'""",
-        (list(BUSINESS_TABLES),),
+        ([*BUSINESS_TABLES, "business_report_snapshots"],),
     )
     values = {name: hashlib.sha256(value.encode()).hexdigest() for name, value in cur}
-    if values.keys() != set(BUSINESS_TABLES):
+    if values.keys() != {*BUSINESS_TABLES, "business_report_snapshots"}:
         raise HTTPException(503, detail={"code": "business_record_directory_unavailable"})
+    # Organization bindings for historical reports use both the saved versions
+    # and the native project directory. Recheck when any of those inputs change.
+    values["report_history"] = hashlib.sha256(
+        directory_bytes(
+            [
+                values.pop("business_report_snapshots"),
+                *(
+                    values[t]
+                    for t in (
+                        "cloud_report_versions",
+                        "cloud_project_master",
+                        "business_flow_projection_leaf_rows",
+                        "source_transactions",
+                    )
+                ),
+            ]
+        )
+    ).hexdigest()
     return values
 
 
@@ -107,18 +129,31 @@ def read_postgres(pool, item, org):
 
     with pool.connection() as pg, pg.transaction(), pg.cursor(row_factory=tuple_row) as cur:
         cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        cur.execute("SET LOCAL TIME ZONE 'UTC'")
+        configure_record_encoding(cur)
         states = _state(cur)
         if item.operation == "state":
             return states
         if item.operation == "verify":
             for table, expected in item.verify.items():
+                if table == "report_history":
+                    from .desktop_reports import current_reports
+
+                    actual_root, _ = index_payload(current_reports(pg, org))
+                    if actual_root != expected:
+                        raise HTTPException(409, detail={"code": "business_record_state_changed"})
+                    continue
                 actual = _select(
                     cur, item.model_copy(update={"operation": "roots", "table": table}), org
                 )
                 if hashlib.sha256(directory_bytes(actual)).hexdigest() != expected:
                     raise HTTPException(409, detail={"code": "business_record_state_changed"})
             return states
+        if item.operation == "reports":
+            if item.state != states["report_history"]:
+                raise HTTPException(409, detail={"code": "business_record_state_changed"})
+            from .desktop_reports import current_reports
+
+            return current_reports(pg, org)
         if item.state != states[item.table]:
             raise HTTPException(409, detail={"code": "business_record_state_changed"})
         return _select(cur, item, org)
@@ -136,17 +171,18 @@ def create_record_router(require_user):
         if user.org_id != ORG_ID:
             raise HTTPException(403, detail={"code": "business_record_organization_mismatch"})
         if (
-            item.operation not in {"verify", "state", "roots", "directory", "rows"}
+            item.operation not in {"reports", "verify", "state", "roots", "directory", "rows"}
             or (
-                item.operation not in {"verify", "state"}
+                item.operation not in {"verify", "state", "reports"}
                 and (item.table not in BUSINESS_TABLES or not item.state)
             )
             or (
                 bool(item.verify) != (item.operation == "verify")
-                or not item.verify.keys() <= set(BUSINESS_TABLES)
+                or not item.verify.keys() <= {*BUSINESS_TABLES, "report_history"}
             )
             or (item.base is not None and item.operation not in {"state", "roots"})
-            or (item.parts and item.operation not in {"directory", "rows"})
+            or (item.operation == "reports" and (item.table or not item.state))
+            or (item.parts and item.operation not in {"reports", "directory", "rows"})
             or bool(item.identities) != (item.operation == "rows")
             or any(len(key) > 4096 for key in item.identities)
             or bool(item.root) != bool(item.parts)
@@ -170,7 +206,9 @@ def create_record_router(require_user):
         if item.operation == "state":
             states = await run_in_threadpool(load)
             digest = hashlib.sha256(directory_bytes(states)).hexdigest()
-            return JSONResponse({"digest": digest} if digest == item.base else {"tables": states}, headers=headers)
+            return JSONResponse(
+                {"digest": digest} if digest == item.base else {"tables": states}, headers=headers
+            )
         identity = (
             "business-record",
             user.org_id,

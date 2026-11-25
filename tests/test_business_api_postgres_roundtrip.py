@@ -241,6 +241,24 @@ def test_authoritative_json_dump_normalizes_postgres_scalars() -> None:
     }
 
 
+def test_release_record_and_api_preserve_postgres_float_bytes(postgres_dsn):
+    import json
+
+    import psycopg
+
+    from costflow.services.business_collections import configure_record_encoding
+
+    query = "SELECT row_to_json(r)::text FROM (VALUES (%s::float8)) r(value)"
+    value = 1783522775.638101
+    with psycopg.connect(postgres_dsn) as db:
+        db.execute("SET LOCAL extra_float_digits = 0")
+        lossy, = db.execute(query, (value,)).fetchone()
+        configure_record_encoding(db)
+        exact, = db.execute(query, (value,)).fetchone()
+        assert json.loads(lossy)["value"] != value
+        assert json.loads(exact)["value"] == value
+
+
 def test_postgres_source_import_and_readback_inherit_usd(postgres_dsn: str) -> None:
     response = _run_async(_assert_postgres_usd_source_import(postgres_dsn))
     assert response.rows_imported == 1

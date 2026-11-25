@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESSIV
 from costflow.paths import state_dir
 
 from .business_collections import BUSINESS_TABLES, bucket_for, directory_bytes, directory_hash
-from .business_edition_crypto import read_entry, write_entry
+from .business_edition_crypto import frame, read_entry, unframe, write_entry
 from .snapshot_parts import read_changed_payload
 
 _SCHEMA = "CREATE TABLE IF NOT EXISTS entries(name BLOB PRIMARY KEY, body BLOB NOT NULL, digest BLOB NOT NULL) WITHOUT ROWID"
@@ -124,6 +124,18 @@ class BusinessRecordSync:
                 raise ValueError("invalid native project publication")
             return header, gzip.decompress(bytes.fromhex(compressed[2:]))
 
+    def report_entry(self, seed, scope, *parts):
+        binding = self._identity(seed, scope)
+        if binding is None:
+            return None
+        key, path = binding
+        if not path.is_file():
+            return None
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='entries'").fetchone():
+                return None
+            return read_entry(db, key, *parts)
+
     def read_row(self, seed_path, scope, table, identity):
         if table not in BUSINESS_TABLES:
             raise ValueError("unknown business collection")
@@ -134,7 +146,9 @@ class BusinessRecordSync:
             key, path = binding
             if path.is_file():
                 with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                    ready = db.execute("SELECT 1 FROM sqlite_master WHERE name='entries'").fetchone()
+                    ready = db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE name='entries'"
+                    ).fetchone()
                     row = read_entry(db, key, "row", table, identity) if ready else None
                     if row is not None:
                         return row or None
@@ -146,8 +160,8 @@ class BusinessRecordSync:
                 raise InterruptedError("record synchronization closed")
             return self.fetch(scope, {"operation": operation, **kwargs})
 
-        def transfer(old, operation, **params):
-            first = request(operation, **params)
+        def transfer(old, operation, *, first=None, **params):
+            first = first or request(operation, **params)
             root = first["root"]
 
             def fetch(keys):
@@ -184,10 +198,11 @@ class BusinessRecordSync:
                 if previous_hash and state.get("digest") == previous_hash:
                     return None
                 tables = state["tables"]
-                if set(tables) != set(BUSINESS_TABLES):
+                if set(tables) != {*BUSINESS_TABLES, "report_history"}:
                     raise ValueError("business collection scope mismatch")
                 changed = [name for name in BUSINESS_TABLES if known.get(name) != tables[name]]
-                if not changed:
+                reports_changed = known.get("report_history") != tables["report_history"]
+                if not changed and not reports_changed:
                     return None
                 verify = {}
                 projects = set()
@@ -290,6 +305,47 @@ class BusinessRecordSync:
                         "project_publication",
                         project,
                     )
+                if reports_changed:
+                    args = {"state": tables["report_history"]}
+                    first = request("reports", **args)
+                    previous_root = read_entry(db, key, "report_root", scope.org_id)
+                    if previous_root != first["root"].encode("ascii"):
+                        history = json.loads(
+                            _data(db, seed, key, "report_history", scope.org_id) or b"[]"
+                        )
+                        old = {}
+                        for summary in history:
+                            report = summary["report_id"]
+                            _, body = unframe(_data(db, seed, key, "report", scope.org_id, report))
+                            old[report] = json.loads(body)
+                        current = transfer(
+                            {"history": history, "reports": old}, "reports", first=first, **args
+                        )
+                        updates = current["reports"]
+                        summaries = {r["report_id"]: r for r in current["history"]}
+                        if updates.keys() != summaries.keys() or len(summaries) != len(
+                            current["history"]
+                        ):
+                            raise ValueError("business report directory mismatch")
+                        before = {r["report_id"]: r for r in history}
+                        for report in old.keys() - updates.keys():
+                            put(b"", "report", scope.org_id, report)
+                        for report, body in updates.items():
+                            if (
+                                report not in old
+                                or before[report] != summaries[report]
+                                or old[report] != body
+                            ):
+                                put(
+                                    frame(summaries[report], directory_bytes(body)),
+                                    "report",
+                                    scope.org_id,
+                                    report,
+                                )
+                        if history != current["history"]:
+                            put(directory_bytes(current["history"]), "report_history", scope.org_id)
+                        put(first["root"].encode("ascii"), "report_root", scope.org_id)
+                        verify["report_history"] = first["root"]
                 confirmed = request("verify", verify=verify) if verify else request("state")
                 if confirmed["tables"] != tables:
                     raise ValueError("business data changed before local commit")

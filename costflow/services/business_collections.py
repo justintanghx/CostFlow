@@ -31,6 +31,15 @@ cloud_vendor_master source_import_batches source_transactions split_rows
 )
 
 
+def configure_record_encoding(connection):
+    """Use the same lossless PostgreSQL wire text in release and ordinary API reads."""
+    connection.execute("""
+        SELECT set_config('extra_float_digits','3',true), set_config('TimeZone','UTC',true),
+               set_config('DateStyle','ISO, YMD',true), set_config('IntervalStyle','postgres',true),
+               set_config('bytea_output','hex',true)
+    """)
+
+
 def bucket_for(identity):
     return hashlib.sha256(identity.encode()).digest()[0]
 

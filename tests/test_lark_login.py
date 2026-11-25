@@ -530,7 +530,7 @@ def test_lark_guest_cannot_write_even_when_legacy_personal_rule_allows(monkeypat
         monkeypatch.setattr(client.app.state, "read_model_provider", provider)
         monkeypatch.setattr(provider, "_org_id", "local", raising=False)
         monkeypatch.setattr(provider, "_connection_pool", lambda: None, raising=False)
-        states = dict.fromkeys(desktop_record_reads.BUSINESS_TABLES, "a" * 64)
+        states = dict.fromkeys([*desktop_record_reads.BUSINESS_TABLES, "report_history"], "a" * 64)
         monkeypatch.setattr(desktop_record_reads, "read_postgres", lambda *args: states)
         records = client.post("/runtime/business-edition/records", headers=headers(receipt), json={"operation": "state"})
         assert records.status_code == 200, records.text

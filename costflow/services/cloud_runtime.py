@@ -2310,7 +2310,8 @@ class HttpCloudRuntime:
             account, org = self.ensure_session_ready().user_id, self._packaged_org_provider()
         if not org or org != self._packaged_org_provider():
             return None
-        return read_packaged_report(seed, org, account, self._edition_keys, report_id)
+        self._schedule_business_records(CloudScope(account, org, "__org__", "cost_report"))
+        return read_packaged_report(seed, org, account, self._edition_keys, report_id, records=self._record_sync)
 
     def _packaged_scope_cursor(self, scope):
         if (self._packaged_org_provider is None

@@ -57,6 +57,8 @@ def test_changed_record_requires_verified_commit_and_survives_restart(tmp_path):
     target_roots = roots.copy()
     target_roots[number] = directory_hash(target)
     target_hash = hashlib.sha256(directory_bytes(target_roots)).hexdigest()
+    published = {"history": [{"report_id": "summary-1"}], "reports": {"summary-1": {"amount": 125}}}
+    report_root = index_payload(published)[0]
     requests = []
     allow_commit = False
 
@@ -66,16 +68,19 @@ def test_changed_record_requires_verified_commit_and_survives_restart(tmp_path):
         requests.append(op)
         if op in {"state", "verify"}:
             if op == "verify":
-                assert body["verify"] == {table: target_hash}
+                assert body["verify"] == {table: target_hash, "report_history": report_root}
                 if not allow_commit:
                     raise ConnectionError("disconnected before content verification")
-            return {"tables": dict.fromkeys(BUSINESS_TABLES, "a" * 64)}
+            return {"tables": dict.fromkeys([*BUSINESS_TABLES, "report_history"], "a" * 64)}
         if op == "roots":
             if body["table"] == table:
                 return {"digest": target_hash, "roots": target_roots}
             return {"digest": body["base"]}
-        assert body["table"] == table
-        obj = target if op == "directory" else {identity: new}
+        if op == "reports":
+            obj = published
+        else:
+            assert body["table"] == table
+            obj = target if op == "directory" else {identity: new}
         root, nodes = index_payload(obj)
         return {
             "root": root,
@@ -107,3 +112,14 @@ def test_changed_record_requires_verified_commit_and_survives_restart(tmp_path):
     assert json.loads(offline.read_row(path, scope, table, identity)) == {"title": "new"}
     assert offline.read_row(path, replace(scope, account_id="different"), table, identity) is None
     assert offline.read_row(path, replace(scope, org_id="other"), table, identity) is None
+
+    from costflow.services.packaged_business_database import read_packaged_report
+
+    assert (
+        read_packaged_report(path, scope.org_id, scope.account_id, Keys(), None, records=offline)
+        == published["history"]
+    )
+    report = read_packaged_report(
+        path, scope.org_id, scope.account_id, Keys(), "summary-1", records=offline
+    )
+    assert report["payload"] == {"amount": 125}

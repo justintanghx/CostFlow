@@ -146,7 +146,7 @@ def scope_cursor(path, scope, keys, *, records=None):
 OFFLINE_READER_SETTING = "cloud.authenticated_offline_reader.v1"
 
 
-def read_packaged_report(path, org, account, keys, report_id):
+def read_packaged_report(path, org, account, keys, report_id, *, records=None):
     if not path.is_file():
         return None
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
@@ -155,12 +155,18 @@ def read_packaged_report(path, org, account, keys, report_id):
         key = keys.get(org, account, expected, cached_only=True)
         if key is None:
             return None
-        if report_id is None:
-            entry = read_entry(db, key, "report_history", org)
-            return None if entry is None else json.loads(entry)
-        entry = read_entry(db, key, "report", org, report_id)
+        parts = ("report_history", org) if report_id is None else ("report", org, report_id)
+        entry = None
+        if records is not None:
+            from .cloud_runtime import CloudScope
+
+            entry = records.report_entry(db, CloudScope(account, org, "__org__", "cost_report"), *parts)
         if entry is None:
+            entry = read_entry(db, key, *parts)
+        if not entry:
             return None
+        if report_id is None:
+            return json.loads(entry)
         summary, body = unframe(entry)
         if summary["report_id"] != report_id:
             raise ValueError("business report identity mismatch")
