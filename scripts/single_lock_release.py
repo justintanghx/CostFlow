@@ -32,6 +32,29 @@ LOCK_PATH = "/home/ubuntu/.costflow-production-write.lock"
 SFH_RECEIPT_UPDATE = "sfh-receipt-092"
 SFH_RECEIPT_INCUMBENT = "sha256:7001cb7c9724a86dc903d250caf412ab8a637021cc89f7b58c146179f5993c78"
 SFH_RECEIPT_CANDIDATE = "sha256:7f70971879c8c345cbfd6b8ef4cc12667aed438e3d5d9f9e85bdf22012a603e6"
+# Each image is bound to one Git commit/tree/source archive and its transferred TAR.
+SFH_CHOICES_CANDIDATE = "sha256:2fe864851c358ee28c5a9fb799b1671639ec422c180c5659fa9942ff9e98a428"
+SFH_IMAGE_PAIRS = frozenset({
+    (SFH_RECEIPT_INCUMBENT, SFH_RECEIPT_CANDIDATE),
+    (SFH_RECEIPT_CANDIDATE, SFH_CHOICES_CANDIDATE),
+})
+SFH_IMAGE_ARTIFACTS = {
+    SFH_RECEIPT_INCUMBENT: (
+        ("15cdd13ef17c122fca4288dbb767770c4a09104a", "92ec086cf388a1362987a137311b638caa51b429",
+         "9cde2319c9374129026281961d3373872979a32ab3f52ceeca7f30ab57e9bd2c"),
+        "7cd6c5a66340493ba6db31451cbc4891257988e567b2511610aa21b68fb7e463",
+    ),
+    SFH_RECEIPT_CANDIDATE: (
+        ("9fe12baf79ab326c1560b005e3ddb83ae7f6159c", "2f15ea9744885b073743508d09f11873d7eba87d",
+         "c72c14a31dc70a530a6bf822a4b73c1fa4a1512e084f723eed473426af0f2b66"),
+        "36fd10c995d2d38c558405c8fcf2e3a8094eb047b64bcbd396c2a3b071c5d157",
+    ),
+    SFH_CHOICES_CANDIDATE: (
+        ("3e58f205786e3a7a70761d9643127fffdfd286e5", "fc7b179e83fb5418dd4a2f65ed96a7ca8963a8e7",
+         "d4a593e805da6b1c60ea7fe8f07b30ecd58ad343984481dc7cf45d377095bd53"),
+        "f8c06fbeec70623f0a192db161b43ff89b34a291362cade4876170c9cc5a87c4",
+    ),
+}
 ORDINARY_WINDOW_MAY_WRITE = "ordinary-window-may-have-written.json"
 PHASES = ("before_stage", "before_recovery_load", "before_candidate_load", "before_switch")
 
@@ -247,8 +270,7 @@ def verified_incumbent_binding(plan):
         and plan.get("contract_release_only") is True
         and plan.get("migration_free") is False
         or plan.get("operation") == SFH_RECEIPT_UPDATE and plan.get("migration_free") is True
-        and plan.get("current_image") == SFH_RECEIPT_INCUMBENT
-        and plan.get("candidate_image") == SFH_RECEIPT_CANDIDATE)
+        and (plan.get("current_image"), plan.get("candidate_image")) in SFH_IMAGE_PAIRS)
         and plan.get("io", {}).get("scope") == "production",
         "Verified incumbent is only available for the explicit production release-only profile",
     )

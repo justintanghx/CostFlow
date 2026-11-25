@@ -325,3 +325,32 @@ def test_post_launch_interruption_always_remains_uncertain(monkeypatch, failure)
     monkeypatch.setattr(module.os, "killpg", kill, raising=False)
     with pytest.raises(UncertainCommandOutcome):
         backend.run(["docker", "compose", "up"], timeout=1)
+
+def test_sfh_schema_free_images_require_their_reviewed_predecessor_and_artifacts():
+    from image_only_controller import validate_bindings
+    from single_lock_release import (
+        SFH_CHOICES_CANDIDATE,
+        SFH_IMAGE_ARTIFACTS,
+        SFH_RECEIPT_CANDIDATE,
+        SFH_RECEIPT_INCUMBENT,
+        SFH_RECEIPT_UPDATE,
+    )
+
+    for previous, candidate in ((SFH_RECEIPT_INCUMBENT, SFH_RECEIPT_CANDIDATE),
+                                (SFH_RECEIPT_CANDIDATE, SFH_CHOICES_CANDIDATE)):
+        recovery_source, recovery_tar = SFH_IMAGE_ARTIFACTS[previous]
+        source, candidate_tar = SFH_IMAGE_ARTIFACTS[candidate]
+        asset = {"config_id": previous, "oci_index": "sha256:" + "a" * 64, "bytes": 123}
+        plan = {"operation": SFH_RECEIPT_UPDATE, "migration_free": True, "current_image": previous,
+                "candidate_image": candidate, "recovery_image": previous, "source": source,
+                "recovery_source": recovery_source, "artifact_sha256": {"candidate": candidate_tar,
+                "recovery": recovery_tar}, "io": {"scope":"production", "artifacts":{"recovery":asset}},
+                "verified_incumbent_rollback": {"config_id":previous,"oci_index":asset["oci_index"],
+                    "archive_bytes":asset["bytes"],"archive_sha256":recovery_tar}}
+        validate_bindings(plan)
+        for mismatch in ({"current_image":candidate}, {"recovery_source":source},
+                         {"source":recovery_source}, {"migration_free":False},
+                         {"artifact_sha256":{"candidate":recovery_tar,"recovery":recovery_tar}}):
+            with pytest.raises(RuntimeError):
+                validate_bindings({**plan, **mismatch})
+

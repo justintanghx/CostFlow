@@ -22,8 +22,8 @@ from production_deploy_gate import load_production_deploy_gate
 from release_io import LocalReleaseIO
 from single_lock_release import (
     LOCK_PATH,
-    SFH_RECEIPT_CANDIDATE,
-    SFH_RECEIPT_INCUMBENT,
+    SFH_IMAGE_ARTIFACTS,
+    SFH_IMAGE_PAIRS,
     SFH_RECEIPT_UPDATE,
     locked_release,
     validate_inventory,
@@ -153,17 +153,12 @@ def validate_bindings(plan):
     if plan.get("operation") == SFH_RECEIPT_UPDATE:
         require(incumbent is not None and plan.get("migration_free") is True
                 and not {"pristine_resume", "contract_release_only", "publication_environment"} & plan.keys()
-                and plan.get("candidate_image") == SFH_RECEIPT_CANDIDATE
-                and plan.get("current_image") == plan.get("recovery_image") == SFH_RECEIPT_INCUMBENT
-                and tuple(plan.get("source", ())) == (
-                    "9fe12baf79ab326c1560b005e3ddb83ae7f6159c", "2f15ea9744885b073743508d09f11873d7eba87d",
-                    "c72c14a31dc70a530a6bf822a4b73c1fa4a1512e084f723eed473426af0f2b66")
-                and tuple(plan.get("recovery_source", ())) == (
-                    "15cdd13ef17c122fca4288dbb767770c4a09104a", "92ec086cf388a1362987a137311b638caa51b429",
-                    "9cde2319c9374129026281961d3373872979a32ab3f52ceeca7f30ab57e9bd2c")
+                and (plan.get("current_image"), plan.get("candidate_image")) in SFH_IMAGE_PAIRS
+                and plan.get("current_image") == plan.get("recovery_image")
+                and tuple(plan.get("source", ())) == SFH_IMAGE_ARTIFACTS[plan["candidate_image"]][0]
+                and tuple(plan.get("recovery_source", ())) == SFH_IMAGE_ARTIFACTS[plan["recovery_image"]][0]
                 and plan.get("artifact_sha256") == {
-                    "candidate": "36fd10c995d2d38c558405c8fcf2e3a8094eb047b64bcbd396c2a3b071c5d157",
-                    "recovery": "7cd6c5a66340493ba6db31451cbc4891257988e567b2511610aa21b68fb7e463"},
+                    role: SFH_IMAGE_ARTIFACTS[plan[role + "_image"]][1] for role in ("candidate", "recovery")},
                 "SFH receipt update must bind the exact schema-free candidate and incumbent")
         return
     if "contract_release_only" in plan:
