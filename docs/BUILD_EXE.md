@@ -298,20 +298,4 @@ Build 只接收 40 位 `-SignerThumbprint`，不会从命令行或环境变量�
 
 从隔离恢复的 PostgreSQL 副本导出，先核对备份时间、组织、项目目录和当前业务发布修订。配置指向该副本的 libpq 连接，运行 `python -m scripts.export_business_database --org <组织> --captured-at <备份时间含时区> --output <私有构建路径>/business.sqlite --master-key-file <私有密钥文件>`。归档凭据、登录会话和密钥保留在发布包之外。数据库格式按记录加密；客户端第一次登录从匹配的业务 API 取得组织读取密钥，Windows 用户配置保存离线读取所需身份及密钥。修改通过原在线权限和提交入口执行。
 
-API 的 `COSTFLOW_BUSINESS_EDITION_MASTER_FILE` 与导出器使用同一私有密钥。`COSTFLOW_BUSINESS_EDITION_PUBLICATION` 指向按组织发布的补丁目录。`python -m scripts.publish_business_edition_patch --org <组织> --previous <旧库> --current <新库> --publication <目录> --master-key-file <私有密钥文件>` 写入不可变补丁，再发布版本转换信息。联验时用真实登录验证密钥、旧库持续可查、变化后的修订和内容一致，并检查实际网络传输量。产品包与服务均完成联验后再提升正式更新源。
-
-导出新库时可同时传入 `--update-from <旧库> --publication <目录>`。导出器根据实际内容目录判定是否产生补丁。完全相同的两次导出传输零字节；同一事件之后才完成的财务结果或保存的报表按快照时间顺序独立发布。各页面继续使用原有业务修订。正常飞书登录在现有 `/auth/me` 响应内返回该组织的读取密钥，也可通过已认证的密钥接口补取。
-
-业务 API 启用随包数据库时，同时加载 `business_api/docker-compose.business-edition.override.yml`。在主机上设置 `COSTFLOW_EDITION_HOST_KEY` 为导出时使用的私有密钥文件路径，设置 `COSTFLOW_EDITION_HOST_PUBLICATION` 为补丁发布目录。API 以只读方式挂载这两处。先在隔离环境验证同组织首次登录取得密钥、重启离线读回以及补丁内容，再切换正式客户端。回退到原 API 和原客户端时保留已发布的基线与补丁文件，供使用该基线的客户端恢复。更新传输中断时，客户端继续显示上一次完整提交的数据。
-
-### 持续发布业务数据
-
-在隔离环境演练 `094_business_edition_notifications.sql` 后，由后台发布负责人在源数据库启用。触发器随事务提交通知发布器，通知只表示有业务变化。同一事务的多行变化合为一次通知。数据库回滚和空闲期间不会发送该通知。
-
-在独立 Linux 构建主机上，以专用服务用户运行下列命令。使用和导出器相同的 Python 构建环境、组织及密钥，在服务用户的 libpq 配置中登记两个连接。主库连接负责接收通知，源连接读取同库的一致快照。可将源连接指向同集群的物理只读副本。发布器校验集群标识、数据库名和回放位置，两个连接都需要读取 `pg_control_system()` 的权限。为状态目录预留当前库、暂存库和一次完整导出的磁盘空间，并限制目录访问。
-
-```sh
-python -m scripts.follow_business_database --org <组织> --seed <首版已签名安装包内的库> --state <私有状态目录> --publication <API只读挂载的补丁目录> --master-key-file <密钥文件> --primary-service <主库连接名> --source-service <源库连接名>
-```
-
-由系统服务监督该进程。首次启动和监听连接恢复时核对当前数据，随后等待已提交的变化。生成新库和补丁期间，客户端继续读取上次完整提交。发布器在本地保存前次生成的基线，重启后会续完已经写出的补丁。后继安装包取同一发布链上已核对的完整库。回退时先停止发布器，再切回已核验的服务与客户端。保留当前库、补丁和原签名安装包。需要撤回 094 时，在数据库迁移控制器内用单一事务执行 `scripts/rollback_business_edition_notifications.sql`，并核对原有业务行、修订和迁移记录。
+API 通过 `business_api/docker-compose.business-edition.override.yml` 只读挂载组织密钥。发布时记录完整业务库对应的一致快照和业务修订。客户端从随包数据开始读取，后续向正常业务 API 请求云端已经计算的变化。断网期间继续使用本机最近一次完整核验的数据。

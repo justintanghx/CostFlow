@@ -3,17 +3,10 @@ services:
   business_api:
     environment:
       COSTFLOW_BUSINESS_EDITION_MASTER_FILE: /run/secrets/costflow-edition-master
-      COSTFLOW_BUSINESS_EDITION_PUBLICATION: /run/costflow-editions
     volumes:
       - type: bind
         source: "${COSTFLOW_EDITION_HOST_KEY:?set the path of the private edition key}"
         target: /run/secrets/costflow-edition-master
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: "${COSTFLOW_EDITION_HOST_PUBLICATION:?set the edition patch publication directory}"
-        target: /run/costflow-editions
         read_only: true
         bind:
           create_host_path: false

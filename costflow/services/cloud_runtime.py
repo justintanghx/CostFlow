@@ -2007,7 +2007,6 @@ class HttpCloudRuntime:
         cache: VerifiedSnapshotStore | None = None,
         packaged_org_provider=None,
         edition_keys=None,
-        edition_sync=None,
         offline_read_identity=None,
         authorized_project_ids: Iterable[str] | None = None,
         reconnect_delay_seconds: float = 0.25,
@@ -2016,7 +2015,6 @@ class HttpCloudRuntime:
         self._adapter = adapter
         self._packaged_org_provider = packaged_org_provider
         self._edition_keys = edition_keys
-        self._edition_sync = edition_sync
         self.offline_read_identity = offline_read_identity
         self._cache = cache or VerifiedSnapshotStore()
         self._authorized_project_ids = (
@@ -2245,18 +2243,7 @@ class HttpCloudRuntime:
             return None
         from .packaged_business_database import activated_database_path, read_packaged_snapshot
 
-        seed = activated_database_path()
-        path = self._edition_sync.readable_path(seed) if self._edition_sync is not None else seed
-        if path != seed:
-            from cryptography.exceptions import InvalidTag
-
-            try:
-                return read_packaged_snapshot(path, scope, keys=self._edition_keys)
-            except (InvalidTag, ValueError, sqlite3.DatabaseError, SnapshotVerificationError, zlib.error):
-                # A damaged shadow must not hide the signed installation's
-                # independently authenticated data for this user and scope.
-                pass
-        return read_packaged_snapshot(seed, scope, keys=self._edition_keys)
+        return read_packaged_snapshot(activated_database_path(), scope, keys=self._edition_keys)
 
     def _local_read_session(self, scope):
         if self.offline_read_identity is None:
@@ -2278,16 +2265,15 @@ class HttpCloudRuntime:
             account, org = self.ensure_session_ready().user_id, self._packaged_org_provider()
         if not org or org != self._packaged_org_provider():
             return None
-        path = self._edition_sync.readable_path(seed) if self._edition_sync else seed
-        return read_packaged_report(path, org, account, self._edition_keys, report_id)
+        return read_packaged_report(seed, org, account, self._edition_keys, report_id)
 
     def _packaged_scope_cursor(self, scope):
-        if (self._edition_sync is None or self._packaged_org_provider is None
+        if (self._packaged_org_provider is None
                 or self._packaged_org_provider() != scope.org_id):
             return None
         from .packaged_business_database import activated_database_path, scope_cursor
 
-        path = self._edition_sync.readable_path(activated_database_path())
+        path = activated_database_path()
         return scope_cursor(path, scope, self._edition_keys)
 
     def _uses_packaged_database(self, scope):
@@ -2312,26 +2298,6 @@ class HttpCloudRuntime:
             ready_user_id=ready.user_id,
             authorized_project_ids=self._authorized_project_ids,
         )
-        if (self._edition_sync is not None and self._packaged_org_provider is not None
-                and self._packaged_org_provider() == scope.org_id):
-            from .packaged_business_database import activated_database_path
-
-            try:
-                replaced = self._edition_sync.refresh(activated_database_path(), scope)
-            except (CloudRuntimeError, ValueError, OSError, sqlite3.Error) as exc:
-                if isinstance(exc, CloudRuntimeAuthError) or getattr(exc, "status_code", None) in (401, 403):
-                    raise
-                # A patch service failure cannot invalidate the current data or
-                # prevent independent matching manifests from confirming edits.
-                from . import perf_log
-
-                perf_log.mark("BUSINESS-EDITION-UPDATE-DEFERRED", error=type(exc).__name__)
-                replaced = False
-            if replaced:
-                cycle = getattr(self._snapshot_load_local, "cycle", None)
-                if cycle is not None:
-                    cycle.pop("edition_base", None)
-                self._mark_scope_invalidated(scope)
         invalidation_version, validation_version = self._scope_versions(scope)
         if (
             invalidation_version == validation_version
@@ -2533,7 +2499,7 @@ class HttpCloudRuntime:
             packaged = self._read_packaged_edition(scope)
         if packaged is not None:
             # A complete local edition is the baseline. Revalidate it against
-            # the authenticated live manifest or wait for its byte patch.
+            # the authenticated live manifest before declaring the result current.
             payload = packaged.payload
             if manifest.preferences and scope.view_key == "project_facts":
                 payload = {**payload, "preferences": deepcopy(manifest.preferences)}
@@ -2547,7 +2513,7 @@ class HttpCloudRuntime:
                     raise SnapshotVerificationError("business edition revision differs")
                 _verify_snapshot(bound, expected=manifest)
             except SnapshotVerificationError as exc:
-                pending = CloudRuntimeError("newer publication is awaiting a verified business edition update")
+                pending = CloudRuntimeError("newer cloud data requires verified incremental synchronization")
                 pending.code, pending.status_code = "runtime_snapshot_pending", 503
                 raise pending from exc
             return self._activate_downloaded_snapshot(scope, bound, manifest, invalidation_version)
@@ -4385,11 +4351,6 @@ class HttpxCloudRuntimeAdapter:
                 if self._publication_stop.wait(1.0):
                     raise CloudRuntimeError("snapshot preparation cancelled") from exc
 
-    def fetch_business_edition_patch(self, account, base, offset, sequence):
-        return self._request("GET", "/runtime/business-edition/patch",
-                             params={"base": base, "offset": str(offset), "since": str(sequence)},
-                             expected_user_id=account)
-
     def fetch_business_edition_key(self, account, expected):
         return self._request("GET", "/runtime/business-edition/key", params={"key_id": expected},
                              expected_user_id=account)
@@ -5206,7 +5167,6 @@ def build_cloud_runtime(
         flow_edit_groups_enabled=True,
         flow_structure_aliases_enabled=True,
     )
-    from .business_edition_sync import EditionSync
     from .packaged_business_database import EditionKeyCache
 
     keys = EditionKeyCache(None if offline_read_identity else adapter.fetch_business_edition_key, DpapiPayloadProtector())
@@ -5217,7 +5177,6 @@ def build_cloud_runtime(
         packaged_org_provider=(lambda: offline_read_identity[1]) if offline_read_identity else getattr(cloud, "current_org_id", None),
         offline_read_identity=offline_read_identity,
         edition_keys=keys,
-        edition_sync=EditionSync(adapter.fetch_business_edition_patch, keys),
         # Project ids embedded in legacy JWT metadata are edit-scope hints, not
         # read grants.  The authenticated server returns the complete non-hidden
         # project scope and validates organization identity.

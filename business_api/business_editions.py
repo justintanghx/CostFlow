@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import base64
-import json
 import os
 import re
 from pathlib import Path
@@ -45,33 +44,5 @@ def create_business_edition_router(require_user):
         if receipt is None:
             raise HTTPException(status_code=404, detail={"code": "business_edition_key_unknown"})
         return response(receipt)
-
-    @router.get("/patch")
-    def patch(base: str, offset: int = 0, since: int = 0, user: UserContext = Depends(require_user)):
-        if not re.fullmatch("[0-9a-f]{64}", base) or offset < 0 or since < 0:
-            raise HTTPException(status_code=400, detail={"code": "business_edition_invalid_base"})
-        root = os.environ.get("COSTFLOW_BUSINESS_EDITION_PUBLICATION")
-        if not root:
-            raise HTTPException(status_code=503, detail={"code": "business_edition_publication_unavailable"})
-        directory = Path(root) / key_id(release_key(user))
-        receipt = directory / (base + ".json")
-        if not receipt.is_file():
-            return response({"patch": None})
-        meta = json.loads(receipt.read_bytes())
-        if meta["sequence"] <= since:
-            meta = next((entry for path in sorted((directory / base).glob("*.json"), key=lambda p: int(p.stem))
-                         if (entry := json.loads(path.read_bytes()))["sequence"] > since), None)
-            if meta is None:
-                return response({"patch": None})
-        if meta.get("base") != base or not re.fullmatch("[0-9a-f]{64}", meta["sha256"]):
-            raise HTTPException(status_code=503, detail={"code": "business_edition_invalid_publication"})
-        if offset >= meta["size"]:
-            raise HTTPException(status_code=400, detail={"code": "business_edition_invalid_range"})
-        with (directory / (meta["sha256"] + ".patch")).open("rb") as source:
-            if os.fstat(source.fileno()).st_size != meta["size"]:
-                raise HTTPException(status_code=503, detail={"code": "business_edition_invalid_publication"})
-            source.seek(offset)
-            chunk = source.read(256 * 1024)
-        return response({"patch": meta, "offset": offset, "bytes": base64.b64encode(chunk).decode("ascii")})
 
     return router

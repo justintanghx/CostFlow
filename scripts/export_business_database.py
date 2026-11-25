@@ -516,11 +516,11 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
     from costflow.services.business_edition_crypto import (
         FORMAT,
         content_digest,
+        edition_root,
         frame,
         key_id,
         lookup,
     )
-    from costflow.services.business_edition_delta import edition_root
     from costflow.services.cloud_runtime import CLOUD_UI_VIEW_KEYS, PROJECT_FACT_VIEW_KEYS
 
     if target.exists():
@@ -615,11 +615,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--master-key-file", type=Path, required=True,
                         help="private build input, the same binary secret provisioned on the business API")
-    parser.add_argument("--update-from", type=Path, help="sealed edition used by existing desktops")
-    parser.add_argument("--publication", type=Path, help="authenticated patch directory for existing desktops")
     args = parser.parse_args()
-    if bool(args.update_from) != bool(args.publication):
-        parser.error("--update-from and --publication must be used together")
     from costflow.services.business_edition_crypto import org_key
 
     key = org_key(args.master_key_file.read_bytes(), args.org)
@@ -627,10 +623,6 @@ def main() -> None:
         private_source = Path(stage) / "source.sqlite"
         export_database(private_source, args.org, args.captured_at)
         seal_database(private_source, args.output, key)
-    if args.update_from:
-        from scripts.publish_business_edition_patch import publish_patch
-
-        print(json.dumps(publish_patch(args.update_from, args.output, args.publication, key)))
 
 
 if __name__ == "__main__":

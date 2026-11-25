@@ -66,3 +66,11 @@ def decode_key(value: str, expected: str) -> bytes:
     if not hmac.compare_digest(key_id(key), expected):
         raise ValueError("business edition key identity mismatch")
     return key
+
+
+def edition_root(db) -> str:
+    root = hashlib.sha256(FORMAT.encode())
+    for identity, digest in db.execute("SELECT name,digest FROM entries ORDER BY name"):
+        root.update(identity)
+        root.update(digest)
+    return root.hexdigest()

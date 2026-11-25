@@ -12,7 +12,7 @@
   },
   "source_paths": [
     "costflow/services/packaged_business_database.py",
-    "costflow/services/business_edition_sync.py",
+    "costflow/services/cloud_runtime.py",
     "scripts/export_business_database.py",
     "scripts/release.ps1",
     "business_api/business_editions.py"
