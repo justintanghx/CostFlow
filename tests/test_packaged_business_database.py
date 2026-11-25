@@ -105,6 +105,38 @@ def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_p
     assert runtime.load_last_known_snapshot(scope) is None
 
 
+def test_cached_reader_remains_available_while_an_online_unlock_is_waiting(tmp_path):
+    import base64
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from costflow.services.business_edition_crypto import key_id, org_key
+    from tests.test_cloud_runtime import _Protector
+
+    key = org_key(b"k" * 32, "local")
+    expected = key_id(key)
+    waiting, release = Event(), Event()
+
+    def fetch(account, _expected):
+        if account == "new":
+            waiting.set()
+            assert release.wait(10)
+        return {"org_id": "local", "key": base64.b64encode(key).decode()}
+
+    cache = packaged_business_database.EditionKeyCache(fetch, _Protector(), tmp_path)
+    assert cache.get("local", "returning", expected) == key
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(cache.get, "local", "new", expected)
+        try:
+            assert waiting.wait(5)
+            local = pool.submit(cache.get, "local", "returning", expected, cached_only=True)
+            assert local.result(2) == key
+            assert cache.get("local", "new", expected, cached_only=True) is None
+        finally:
+            release.set()
+        assert pending.result(5) == key
+
+
 def test_offline_admission_is_bound_to_a_previous_online_login(tmp_path):
     from types import SimpleNamespace
     from unittest.mock import patch

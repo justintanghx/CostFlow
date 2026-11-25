@@ -4010,8 +4010,8 @@ _Authenticated, random-access release data. Decrypt only the requested record.._
 | function | `content_digest` | 33 |  |
 | function | `frame` | 39 |  |
 | function | `unframe` | 44 |  |
-| function | `read_entry` | 51 |  |
-| function | `decode_key` | 62 |  |
+| function | `read_entry` | 53 |  |
+| function | `decode_key` | 64 |  |
 
 ### `costflow/services/business_edition_delta.py`
 
@@ -6289,16 +6289,16 @@ _Read an installed organization's business edition without a network dependency.
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `EditionKeyCache` | 20 | Unlock once after login and retain an OS-protected key for offline use. |
-| method | `EditionKeyCache.__init__ `(private)`` | 23 |  |
-| method | `EditionKeyCache.get` | 30 |  |
-| function | `activated_database_path` | 68 |  |
-| function | `unlock_installed_edition` | 72 | Persist the authenticated reader's key before the login worker signals success. |
-| function | `has_organization_edition` | 93 |  |
-| function | `scope_cursor` | 103 |  |
-| function | `remember_offline_reader` | 126 | Bind offline reads to an actual completed login on this Windows profile. |
-| function | `remembered_offline_reader` | 137 |  |
-| function | `read_packaged_snapshot` | 153 | Read one verified scope from the immutable installation or an isolated build input. |
+| class | `EditionKeyCache` | 21 | Unlock once after login and retain an OS-protected key for offline use. |
+| method | `EditionKeyCache.__init__ `(private)`` | 24 |  |
+| method | `EditionKeyCache.get` | 32 |  |
+| function | `activated_database_path` | 80 |  |
+| function | `unlock_installed_edition` | 84 | Persist the authenticated reader's key before the login worker signals success. |
+| function | `has_organization_edition` | 105 |  |
+| function | `scope_cursor` | 115 |  |
+| function | `remember_offline_reader` | 138 | Bind offline reads to an actual completed login on this Windows profile. |
+| function | `remembered_offline_reader` | 149 |  |
+| function | `read_packaged_snapshot` | 165 | Read one verified scope from the immutable installation or an isolated build input. |
 
 ### `costflow/services/payment_timeline.py`
 

@@ -9,6 +9,7 @@ import os
 import sqlite3
 import tempfile
 import threading
+import zlib
 from contextlib import closing
 from pathlib import Path
 
@@ -26,22 +27,33 @@ class EditionKeyCache:
         self.directory = Path(directory or state_dir()) / "business-edition-keys"
         self.keys = {}
         self.lock = threading.Lock()
+        self.unlock_locks = {}
 
     def get(self, org, account, expected, *, cached_only=False):
         identity = (org, account, expected)
-        with self.lock:
+        name = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+        path = self.directory / name
+
+        def cached_key():
             key = self.keys.get(identity)
             if key is not None:
                 return key
-            name = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-            path = self.directory / name
             if path.is_file():
                 key = self.protector.unprotect(path.read_bytes())
                 if key_id(key) == expected:
                     self.keys[identity] = key
                     return key
-            if cached_only:
-                return None
+            return None
+
+        key = cached_key()
+        if key is not None or cached_only:
+            return key
+        with self.lock:
+            unlock = self.unlock_locks.setdefault(identity, threading.Lock())
+        with unlock:
+            key = cached_key()
+            if key is not None:
+                return key
             if self.fetch is None:
                 raise ValueError("organization edition has not been unlocked on this desktop")
             result = self.fetch(account, expected)
@@ -116,7 +128,7 @@ def scope_cursor(path, scope, keys):
             cursor = read_entry(db, key, "cursor", scope.project_id, scope.view_key,
                                 json.dumps(sorted(selected), separators=(",", ":")))
             return int(cursor) if cursor is not None else None
-    except (InvalidTag, ValueError, sqlite3.DatabaseError):
+    except (InvalidTag, ValueError, sqlite3.DatabaseError, zlib.error):
         return None
 
 

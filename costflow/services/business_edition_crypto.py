@@ -42,6 +42,8 @@ def frame(header, body: bytes) -> bytes:
 
 
 def unframe(data: bytes):
+    if len(data) < 4:
+        raise ValueError("truncated business edition record")
     length, = struct.unpack(">I", data[:4])
     if length > len(data) - 4:
         raise ValueError("invalid edition record")
