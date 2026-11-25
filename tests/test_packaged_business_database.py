@@ -299,6 +299,12 @@ def test_release_key_requires_login_and_the_authenticated_organization(tmp_path,
     assert response.status_code == 200
     assert "no-store" in response.headers["cache-control"]
     assert base64.b64decode(response.json()["key"]) == key
+    assert "business_edition" not in client.get("/auth/me", headers=_headers()).json()
+    proof = client.get("/auth/me", params={"edition_key_id": key_id(key)}, headers=_headers())
+    assert proof.status_code == 200 and "no-store" in proof.headers["cache-control"]
+    assert proof.json()["business_edition"] == response.json()
+    other = client.get("/auth/me", params={"edition_key_id": key_id(org_key(master, "other"))}, headers=_headers())
+    assert other.status_code == 200 and "business_edition" not in other.json()
     assert client.get(url, params={"key_id": key_id(org_key(master, "other")), "org_id": "other"},
                       headers=_headers()).status_code == 404
 

@@ -432,3 +432,44 @@ def test_lark_handoff_keeps_oauth_profile_when_directory_omits_display_fields(tm
     assert proof['display_name'] == ''  # Do not mutate the authoritative response.
     cloud.clear_live_session()
     db.close()
+
+
+def test_verified_lark_login_unlocks_packaged_edition_without_another_http_request(tmp_path, monkeypatch):
+    import base64
+    import sqlite3
+
+    from costflow.services import business_api_client, packaged_business_database
+    from costflow.services.business_edition_crypto import FORMAT, key_id, org_key
+    from tests.test_cloud_runtime import _Protector
+
+    seed = tmp_path / "seed.sqlite"
+    packet = receipt()
+    account = packet["user"]["user_id"]
+    org = packet["user"]["org_id"]
+    key = org_key(b"k" * 32, org)
+    expected = key_id(key)
+    with sqlite3.connect(seed) as sqlite:
+        sqlite.execute("CREATE TABLE edition_format(format,key_id)")
+        sqlite.execute("INSERT INTO edition_format VALUES (?,?)", (FORMAT, expected))
+    monkeypatch.setattr(packaged_business_database, "activated_database_path", lambda: seed)
+    monkeypatch.setattr(packaged_business_database, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr("costflow.services.business_api_read_cache.DpapiPayloadProtector", _Protector)
+    def proof(*, edition_key_id):
+        assert edition_key_id == expected
+        return {**packet["user"], "business_edition": {"org_id": org, "user_id": account,
+                                                      "key": base64.b64encode(key).decode()}}
+    client = SimpleNamespace(auth_me=proof, _base_url="https://costflow.example/business-api")
+    monkeypatch.setattr(business_api_client, "build_business_api_client", lambda *args, **kwargs: client)
+    monkeypatch.setattr(business_api_client, "build_business_api_client_from_cloud",
+                        lambda *args: pytest.fail("login proof already carried the organization key"))
+    db = open_db(str(tmp_path / "device.db"))
+    try:
+        cloud = CloudClient(db)
+        cloud.reserve_login_attempt("edition")
+        ready = cloud.accept_lark_login(packet, attempt_id="edition")
+        assert ready["active"] and "business_edition" not in ready and "key" not in ready
+        cache = packaged_business_database.EditionKeyCache(None, _Protector(), tmp_path)
+        assert cache.get(org, account, expected, cached_only=True) == key
+        assert cache.get(org, "somebody-else", expected, cached_only=True) is None
+    finally:
+        db.close()

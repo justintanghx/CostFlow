@@ -81,24 +81,31 @@ def activated_database_path() -> Path:
     return Path(asset_path("business.sqlite"))
 
 
-def unlock_installed_edition(cloud, account, org):
-    """Persist the authenticated reader's key before the login worker signals success."""
+def installed_edition_key_id():
     seed = activated_database_path()
     if not seed.is_file():
+        return None
+    with closing(sqlite3.connect(seed.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        fmt, expected = db.execute("SELECT format,key_id FROM edition_format").fetchone()
+        if fmt != FORMAT:
+            raise ValueError("unsupported installed business edition")
+    return expected
+
+
+def unlock_installed_edition(cloud, account, org, *, enrollment=None):
+    """Persist the authenticated reader's key before the login worker signals success."""
+    expected = installed_edition_key_id()
+    if expected is None:
         return
     from .business_api_client import build_business_api_client_from_cloud
     from .business_api_read_cache import DpapiPayloadProtector
 
     def fetch(expected_account, expected_key):
-        result = build_business_api_client_from_cloud(cloud.db, cloud).business_edition_key(expected_key)
+        result = enrollment if enrollment is not None else build_business_api_client_from_cloud(cloud.db, cloud).business_edition_key(expected_key)
         if result.get("user_id") != expected_account:
             raise ValueError("business edition login identity changed")
         return result
 
-    with closing(sqlite3.connect(seed.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        fmt, expected = db.execute("SELECT format,key_id FROM edition_format").fetchone()
-        if fmt != FORMAT:
-            raise ValueError("unsupported installed business edition")
     EditionKeyCache(fetch, DpapiPayloadProtector()).get(org, account, expected)
 
 

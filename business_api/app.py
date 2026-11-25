@@ -1734,7 +1734,17 @@ def create_app(
         return token
 
     @app.get("/auth/me", response_model=UserContext)
-    async def me(user: UserContext = Depends(_require_user)) -> UserContext:
+    async def me(user: UserContext = Depends(_require_user), edition_key_id: str = "") -> UserContext | JSONResponse:
+        if edition_key_id and user.role != PENDING_ROLE:
+            from .business_editions import login_edition_key
+
+            try:
+                enrollment = login_edition_key(user, edition_key_id)
+            except HTTPException:
+                enrollment = None  # The normal login still succeeds if the edition is unavailable.
+            if enrollment is not None:
+                return JSONResponse({**user.model_dump(), "business_edition": enrollment},
+                                    headers={"Cache-Control": "private, no-store"})
         return user
 
     @app.post("/auth/password")

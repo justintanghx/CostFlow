@@ -27,6 +27,7 @@ server-side and returns the caller token plus user policy metadata.
 from __future__ import annotations
 
 import logging
+import sqlite3
 import ssl
 import threading
 import time
@@ -1923,7 +1924,15 @@ class CloudClient:
                 or not session_id or not isinstance(claimed, dict)):
             raise CloudSessionReadyError("Lark permissions are pending", code="lark_permissions_pending")
         api = build_business_api_client(self.db, lambda: token, actor_session_id_provider=lambda: session_id)
-        user = api.auth_me()
+        from .packaged_business_database import installed_edition_key_id, unlock_installed_edition
+
+        try:
+            expected_key = installed_edition_key_id()
+        except (ValueError, OSError, sqlite3.Error):
+            expected_key = None  # A damaged local edition cannot block online login.
+        verified = api.auth_me(edition_key_id=expected_key) if expected_key else api.auth_me()
+        user = dict(verified)
+        enrollment = user.pop("business_edition", None)
         # Provider image URLs/name may change between poll and /auth/me; only
         # the fresh response supplies display data, never authorization inputs.
         cosmetic_fields = {"display_name", "avatar_url"}
@@ -1947,6 +1956,11 @@ class CloudClient:
             self._session_id = session_id
             self._costflow_verified_business_api_url = api._base_url
             self._publish_business_auth_context(context, attempt_id=attempt_id)
+        if enrollment is not None and expected_key:
+            try:
+                unlock_installed_edition(self, user["user_id"], user["org_id"], enrollment=enrollment)
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Offline edition enrollment deferred (%s)", type(exc).__name__)
         return {"active": True, "session_id": session_id, **user, "needs_admin_mfa_enrollment": False}
 
     def admin_list_sessions(self) -> list[dict]:

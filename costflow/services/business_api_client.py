@@ -246,8 +246,8 @@ class BusinessApiClient:
             auth_required=False,
         )
 
-    def auth_me(self) -> dict[str, Any]:
-        return self._request("GET", "/auth/me")
+    def auth_me(self, *, edition_key_id: str = "") -> dict[str, Any]:
+        return self._request("GET", "/auth/me", params={"edition_key_id": edition_key_id} if edition_key_id else None)
 
     def business_edition_key(self, expected_key: str) -> dict[str, Any]:
         return self._request("GET", "/runtime/business-edition/key",
