@@ -1347,6 +1347,8 @@ def validate_entry_inputs(plan, evidence, plan_sha256):
     refs += [plan["probes"][name] for name in ("internal", "external", "drained")]
     if plan.get("operation") in ("contract-091092", SFH_RECEIPT_UPDATE):
         refs.append(plan["probes"]["contract_api_ready"])
+    if plan.get("operation") == SFH_RECEIPT_UPDATE:
+        refs.append(plan["probes"]["incumbent_api_ready"])
     if inventory.get("retained"):
         reference = {
             "path": plan["retained_approval_path"],
