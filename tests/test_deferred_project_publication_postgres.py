@@ -1897,6 +1897,8 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
 
     from psycopg import AsyncCursor
 
+    import business_api.project_analysis_outputs as outputs
+    import business_api.project_facts_publication as limits
     import business_api.project_publication_inputs as inputs
     from business_api.change_events import canonical_content_hash
 
@@ -1909,6 +1911,19 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
     original_execute, original_dumps = AsyncCursor.execute, json.dumps
     fail_second_batch = [False]
     measure_encodings = [True]
+    original_limit = limits.MAX_PREPARED_BYTES
+    original_prepare = outputs._prepare_financial_publication
+
+    async def bounded_prepare(cur, job, snapshot):
+        monkeypatch.setattr(limits, "MAX_PREPARED_BYTES", original_limit)
+        plan = await original_prepare(cur, job, snapshot)
+        # One complete coverage vector per project would exceed this allowance.
+        allowance = 2 * 1024 * 1024
+        assert outputs._serialized_preparation_bytes(plan.source_coverage) * len(plan.publication) > allowance
+        monkeypatch.setattr(limits, "MAX_PREPARED_BYTES", plan.retained_bytes + allowance)
+        return plan
+
+    monkeypatch.setattr(outputs, "_prepare_financial_publication", bounded_prepare)
 
     async def observed_inputs(*args, **kwargs):
         scope_reads.append(1)
@@ -1935,6 +1950,10 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
         return await original_execute(cur, query, *args, **kwargs)
 
     def observed_dumps(value, *args, **kwargs):
+        if isinstance(value, dict) and {"values", "snapshot", "publication"} <= value.keys():
+            assert value["source_coverage"]["complete"] is True
+            assert value["source_coverage"]["project_ids"] == sorted(value["publication"])
+            assert all("source_coverage" not in entry for entry in value["publication"].values())
         if (measure_encodings[0] and isinstance(value, dict) and value.get("schema_version") in (1, 2)
                 and "inputs" in value and "project_id" in value):
             (proof_encodings if "publication" in value else base_encodings).append(value["project_id"])
@@ -1969,6 +1988,10 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
                 "business_project_financial_snapshot_read where output_revision=%s order by project_id",
                 (output["output_revision"],))
             assert len(rows) == output["row_count"] == 438
+            projects = sorted(row["project_id"] for row in rows)
+            for row in rows:
+                coverage = row["input_proof"]["publication"]["source_coverage"]
+                assert coverage["complete"] is True and coverage["project_ids"] == projects
             refs = {row["input_proof"]["publication"]["terminal_coverage_hash"] for row in rows}
             assert len(refs) == 1
             shared = await _rows(repository, "select job_ids,octet_length(job_ids::text) as bytes from "

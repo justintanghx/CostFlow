@@ -386,7 +386,8 @@ async def _prepare_project_note_refresh(cur: Any, project_ids: tuple[str, ...]) 
 
 
 async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepared: PreparedProjectRollup,
-                                          *, input_proofs_by_project=None, previous_values_by_project=None) -> ProjectRollupResult:
+                                          *, input_proofs_by_project=None, previous_values_by_project=None,
+                                          seal_page_bytes=None) -> ProjectRollupResult:
     """Merge the prepared scope into the latest complete snapshot atomically."""
     await validate_projection_scope(cur, job["_dependency_guard"])
     if prepared.replay is not None:
@@ -422,7 +423,7 @@ async def publish_prepared_project_rollup(cur: Any, job: dict[str, Any], prepare
     from .project_financial_versions import publish_versions
 
     count = await publish_versions(cur, job_id=job_id, prepared=prepared, seals=input_proofs_by_project,
-        current_revision=current_revision, output_revision=output_revision)
+        current_revision=current_revision, output_revision=output_revision, seal_page_bytes=seal_page_bytes)
     return ProjectRollupResult(output_revision=output_revision, row_count=count)
 
 

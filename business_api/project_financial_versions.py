@@ -45,13 +45,13 @@ async def _load_prior_values(cur, org_id, output_revision, prior, projects):
         entry["values"] = row["values"]
 
 
-async def publish_versions(cur, *, job_id, prepared, seals, current_revision, output_revision):
+async def publish_versions(cur, *, job_id, prepared, seals, current_revision, output_revision, seal_page_bytes=None):
     org_id = "local"
     await cur.execute("select storage_schema,row_count,content_hash,content_hash_schema from business_project_rollup_outputs "
                       "where output_revision=%s", (current_revision,))
     prior_output = await cur.fetchone()
     prior = {}
-    new_versions, new_seals, presentations = [], {}, {}
+    legacy_versions, presentations = [], {}
     if prior_output and prior_output["storage_schema"] == "project_versions.v1":
         await cur.execute("select publication.project_id,publication.financial_revision,publication.input_hash,"
             "publication.presentation_hash,version.content_hash as financial_hash "
@@ -70,8 +70,7 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
         for row in await cur.fetchall():
             entry = dict(row)
             entry["financial_revision"] = int(entry["values"].get("financial_output_revision") or current_revision)
-            _collect_seal(new_seals, entry.get("input_proof"), entry.get("input_hash"))
-            new_versions.append(entry)
+            legacy_versions.append(entry)
             prior[entry["project_id"]] = entry
     if (prepared.copy_forward and prior_output is None) or (prior_output and len(prior) != prior_output["row_count"]):
         raise RuntimeError("financial version copy-forward requires a complete prior output")
@@ -85,7 +84,7 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
     # Validate historical bytes before adding the explicit independent version.
     # Older snapshots legitimately lack this field; their stored hash remains
     # authoritative and their immutable history must not be rewritten.
-    for entry in new_versions:
+    for entry in legacy_versions:
         entry["values"] = {**entry["values"], "financial_output_revision": entry["financial_revision"]}
         entry["financial_hash"] = canonical_content_hash(_financial_body(entry["values"]))
         presentation = _presentation(entry["values"])
@@ -114,6 +113,7 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
             raise RuntimeError("scoped financial publication omitted an active or unknown project")
         for project_id in retired:
             merged.pop(project_id, None)
+    records = [(entry, True, None) for entry in legacy_versions]
     for project_id, computed in prepared.values_by_project.items():
         previous = prior.get(project_id)
         same = previous is not None and _business_values(previous["values"]) == _business_values(computed)
@@ -123,24 +123,27 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
         values = {**computed, "financial_output_revision": revision}
         seal = (seals or {}).get(project_id)
         proof, input_hash = (seal["proof"], seal["hash"]) if seal else (None, None)
-        _collect_seal(new_seals, proof, input_hash)
         entry = {"project_id": project_id, "financial_revision": revision, "values": values,
                  "input_proof": proof, "input_hash": input_hash,
                  "financial_hash": previous["financial_hash"] if same else canonical_content_hash(_financial_body(values))}
         presentation = _presentation(values)
         entry["presentation_hash"] = canonical_content_hash(presentation)
         presentations[entry["presentation_hash"]] = presentation
-        if not same:
-            new_versions.append(entry)
+        records.append((entry, not same, seal.get("encoded_bytes") if seal else 0))
         merged[project_id] = entry
-    await _insert_batches(cur, "insert into business_project_financial_seals(org_id,input_hash,input_proof) values{values} "
-        "on conflict(org_id,input_hash) do nothing", [(org_id, digest, Jsonb(proof, dumps=lambda value, raw=raw: raw)) for digest, (proof, raw) in new_seals.items()], 3)
-    await _insert_batches(cur, "insert into business_project_financial_versions "
-        "(org_id,project_id,financial_revision,values,input_proof,input_hash,content_hash) values{values}",
-        [(org_id, entry["project_id"], entry["financial_revision"], Jsonb(_financial_body(entry["values"])),
-          Jsonb(entry["input_proof"], dumps=lambda value, raw=new_seals[entry["input_hash"]][1]: raw)
-          if entry.get("input_proof") is not None else None,
-          entry.get("input_hash"), entry["financial_hash"]) for entry in new_versions], 7)
+    page, page_bytes = [], 0
+    for record in records:
+        size = record[2]
+        # A converted historical proof has no prepared length. Give it the
+        # entire byte allowance and check its actual size when encoding it.
+        charge = (seal_page_bytes if size is None else size) or 0
+        if page and (len(page) == 100 or (seal_page_bytes is not None and page_bytes + charge > seal_page_bytes)):
+            await _write_financial_page(cur, org_id, page, seal_page_bytes)
+            page, page_bytes = [], 0
+        page.append(record)
+        page_bytes += charge
+    if page:
+        await _write_financial_page(cur, org_id, page, seal_page_bytes)
     # Immutable mappings contain no financial body. Heads only change for
     # changed financial versions; proof-only publication uses its seal reference.
     mappings, heads = [], []
@@ -201,15 +204,33 @@ def _presentation(values):
     }
 
 
-def _collect_seal(seals, proof, digest):
-    if proof is None and digest is None:
-        return
-    if not isinstance(proof, dict):
-        raise RuntimeError("financial publication seal is invalid")
-    encoded = json.dumps(proof, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    if hashlib.sha256(encoded.encode("utf-8")).hexdigest() != digest:
-        raise RuntimeError("financial publication seal is invalid")
-    seals[digest] = (proof, encoded)
+async def _write_financial_page(cur, org_id, page, byte_limit):
+    from .read_models import ReadModelUnavailable
+
+    seal_rows, version_rows = [], []
+    used = 0
+    for entry, write_version, expected_size in page:
+        proof, digest = entry.get("input_proof"), entry.get("input_hash")
+        body = None
+        if proof is not None or digest is not None:
+            if not isinstance(proof, dict):
+                raise RuntimeError("financial publication seal is invalid")
+            encoded = json.dumps(proof, ensure_ascii=False, sort_keys=True,
+                                 separators=(",", ":"), allow_nan=False).encode("utf-8")
+            if hashlib.sha256(encoded).hexdigest() != digest or expected_size not in (None, len(encoded)):
+                raise RuntimeError("financial publication seal is invalid")
+            used += len(encoded)
+            if byte_limit is not None and used > byte_limit:
+                raise ReadModelUnavailable("financial input proofs exceed the bounded publication capacity")
+            body = Jsonb(proof, dumps=lambda value, raw=encoded: raw)
+            seal_rows.append((org_id, digest, body))
+        if write_version:
+            version_rows.append((org_id, entry["project_id"], entry["financial_revision"],
+                                 Jsonb(_financial_body(entry["values"])), body, digest, entry["financial_hash"]))
+    await _insert_batches(cur, "insert into business_project_financial_seals(org_id,input_hash,input_proof) values{values} "
+        "on conflict(org_id,input_hash) do nothing", seal_rows, 3)
+    await _insert_batches(cur, "insert into business_project_financial_versions "
+        "(org_id,project_id,financial_revision,values,input_proof,input_hash,content_hash) values{values}", version_rows, 7)
 
 
 async def _insert_batches(cur, query, rows, width):

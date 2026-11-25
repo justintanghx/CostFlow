@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 import json
 import os
-from dataclasses import asdict
 from datetime import time
 from typing import Literal
 from uuid import UUID
@@ -33,7 +32,12 @@ from .source_contract_authorization import (
     require_schedule_binding,
     source_binding,
 )
-from .source_contract_import import PROTOCOL, SOURCE_KIND, parse_capture_manifest
+from .source_contract_import import (
+    PROTOCOL,
+    SOURCE_KIND,
+    capture_receipt_payload,
+    parse_capture_manifest,
+)
 
 
 async def capture_source_contracts(_source_id):
@@ -54,7 +58,7 @@ async def capture_source_contracts(_source_id):
     async with LarkReadTransport() as transport:
         _, schema, receipt, _ = await LarkLiveCapture(transport).base(source, page)
     manifest = {"schema": PROTOCOL, "mode": "upsert", "capture": {
-        "schema": schema, "records": records, "capture": asdict(receipt)}}
+        "schema": schema, "records": records, "capture": capture_receipt_payload(receipt)}}
     parse_capture_manifest(manifest)
     payload = json.dumps(manifest, sort_keys=True, separators=(",", ":"),
                          ensure_ascii=False, allow_nan=False).encode()
