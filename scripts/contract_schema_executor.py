@@ -24,8 +24,7 @@ BASELINE_ABSENT = """select to_regclass('public.business_source_contract_rebuild
 
 # These are the two ALTER targets and the CREATE/GRANT/ledger dependencies
 # of the checksum-pinned 091/092 pair. Run before taking down the incumbent.
-FIXED_DDL_PRIVILEGES = """select
-    (select count(*)=2 and bool_and(pg_has_role(relowner,'USAGE'))
+FIXED_DDL_PRIVILEGES = """select (select count(*)=2 and bool_and(pg_has_role(relowner,'USAGE'))
        from pg_class where oid in ('public.business_flow_projection_leaf_rows'::regclass,
                                    'public.business_contract_attribution_rows'::regclass)
        and relkind in ('r','p')) as alter_targets,

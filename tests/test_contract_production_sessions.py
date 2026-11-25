@@ -94,6 +94,21 @@ def test_readonly_session_uses_same_process_and_always_rolls_back():
     c.close()
 
 
+def test_fixed_ddl_preflight_returns_a_row_through_the_maintenance_protocol():
+    from contract_schema_executor import FIXED_DDL_PRIVILEGES
+
+    allowed, parameters = fixed_statement_package(ROOT, ["local"])
+    process = Process()
+    connection = ExistingPsqlSession(
+        process, endpoint={"host": None, "port": None, "dbname": "postgres"}, guard=lambda: None,
+        deadline=time.monotonic() + 5, allowed=allowed, parameters=parameters, read_only=False,
+    )
+    try:
+        assert connection.execute(FIXED_DDL_PRIVILEGES).fetchone() == {"v": 1}
+    finally:
+        connection.close()
+
+
 def test_unlisted_sql_parameters_and_readonly_mutations_are_rejected():
     p = Process()
     c = session(p)
