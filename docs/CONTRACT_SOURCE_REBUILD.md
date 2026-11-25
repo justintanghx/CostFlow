@@ -116,6 +116,16 @@ reprojection. The result is restored inputs, not completed financial output.
 An uncertain response must be resolved through the same rebuild status before
 retrying; no direct database recovery runner is introduced.
 
+For the November 25 SFH replacement, the twelve previously withdrawn contract
+choices can be released through `POST .../prior-choices/release` on that
+rebuild. The request uses the same authenticated administrator session,
+base revision and idempotency header as recovery. `GET .../prior-choices`
+reads the committed receipt after a timeout. The server checks the original
+and pending choices and current split revisions against their reviewed
+digests. It preserves explicit clears, recognized cost codes and amounts.
+The response gives the IDs of reusable original jobs or the count of newly
+queued jobs scoped to the affected records and projects.
+
 ## Exact split compensation successor
 
 The existing `POST /jobs` typed `split_compensation` request can admit one

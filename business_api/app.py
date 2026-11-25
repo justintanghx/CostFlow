@@ -1199,7 +1199,10 @@ def create_app(
     lark_login: LarkLoginService | None = None,
     reviewed_contract_lots: object | None = None,
 ) -> FastAPI:
-    from .deferred_project_publication import deferred_publication_enabled
+    from .deferred_project_publication import (
+        deferred_publication_enabled,
+        financial_generation_read_scope,
+    )
 
     deferred_publication_enabled()  # Reject misspelled policy before accepting requests.
     settings = settings or Settings.from_env()
@@ -1929,34 +1932,30 @@ def create_app(
                 scope_key=scope,
                 scope_keys=event_scope_keys,
             )
-            (
-                payload,
-                content_hash,
-                projection_revision,
-                generated_at,
-            ) = await _runtime_materialized_snapshot(
-                app.state.runtime_snapshot_cache,
-                provider,
-                view_key=view_key,
-                scope_key=scope,
-                user=user,
-                event_sequence=event_sequence,
-                event_scope_keys=tuple(event_scope_keys),
-                cursor=cursor,
-                limit=limit,
-                source_keys=tuple(source_keys),
-                project_ids=tuple(project_ids),
-                presentation_contract_version=presentation_contract_version,
-                include_preferences=False,
-                complete_flow=complete_flow,
-                flow_bundle=bool(root_protocol or bundle_protocol),
-                flow_row_encoding=row_encoding,
-                flow_root=bool(root_protocol),
-                flow_bucket_rows=bool(row_protocol),
-                flow_row_hash_schema=row_protocol,
-                flow_content_repository=app.state.repository,
-                project_facts_schema=request.headers.get("X-CostFlow-Project-Facts", "project_facts.v1"),
-            )
+            with financial_generation_read_scope(enabled=canonical_view_key(view_key) == "cost_summary"):
+                payload, content_hash, projection_revision, generated_at = await _runtime_materialized_snapshot(
+                    app.state.runtime_snapshot_cache,
+                    provider,
+                    view_key=view_key,
+                    scope_key=scope,
+                    user=user,
+                    event_sequence=event_sequence,
+                    event_scope_keys=tuple(event_scope_keys),
+                    cursor=cursor,
+                    limit=limit,
+                    source_keys=tuple(source_keys),
+                    project_ids=tuple(project_ids),
+                    presentation_contract_version=presentation_contract_version,
+                    include_preferences=False,
+                    complete_flow=complete_flow,
+                    flow_bundle=bool(root_protocol or bundle_protocol),
+                    flow_row_encoding=row_encoding,
+                    flow_root=bool(root_protocol),
+                    flow_bucket_rows=bool(row_protocol),
+                    flow_row_hash_schema=row_protocol,
+                    flow_content_repository=app.state.repository,
+                    project_facts_schema=request.headers.get("X-CostFlow-Project-Facts", "project_facts.v1"),
+                )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(
                 status_code=503,

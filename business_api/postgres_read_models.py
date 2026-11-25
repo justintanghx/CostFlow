@@ -3597,6 +3597,7 @@ class PostgresReadModelProvider:
         """Reuse publication-head and terminal-job guards before certifying a view."""
         from .deferred_project_publication import (
             deferred_publication_enabled,
+            financial_generation_snapshot,
             read_project_input_statuses,
             require_ready_project_inputs,
         )
@@ -3623,15 +3624,27 @@ class PostgresReadModelProvider:
         if deferred_publication_enabled():
             def read():
                 selected = selected_projects()
+                memo, snapshot = (financial_generation_snapshot(self._fetchall)
+                                  if self._query_runner is None else (None, None))
+                if memo is not None:
+                    key = (self, self._org_id, tuple(sorted(set(selected))), snapshot)
+                    cached = memo.get(key)
+                    if cached is not None:
+                        return cached
                 statuses = read_project_input_statuses(self._fetchall, org_id=self._org_id,
                     project_ids=selected, include_financial_values=False)
                 require_ready_project_inputs(statuses)
                 # The batch output revision advances when any project publishes.
                 # Bind runtime generations to each validated project's own
                 # financial identity, as project-fact targets already do.
-                return tuple((project, status["input_hash"],
-                              str(int(status["financial_values"]["financial_output_revision"])))
-                             for project, status in sorted(statuses.items()))
+                generation = tuple(
+                    (project, status["input_hash"], str(int(status["financial_values"]["financial_output_revision"])))
+                    for project, status in sorted(statuses.items())
+                )
+                if memo is not None:
+                    memo.clear()
+                    memo[key] = generation
+                return generation
 
             return self._read_consistently(read)
         return self._read_consistently(lambda: read_project_generations(

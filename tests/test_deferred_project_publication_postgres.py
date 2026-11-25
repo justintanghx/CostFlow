@@ -121,6 +121,64 @@ async def _initial_financial(repository, *, seed_extension=None):
     assert await _rows(repository, "select project_id from business_project_runtime_snapshots") == []
 
 
+def test_cost_summary_request_reuses_only_the_same_verified_snapshot(postgres_dsn, monkeypatch):
+    from business_api import deferred_project_publication as publication
+    from business_api.read_models import ReadModelPending, ReadModelUnavailable
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+    verified = []
+    read_statuses = publication.read_project_input_statuses
+
+    def counted(*args, **kwargs):
+        verified.append(tuple(kwargs["project_ids"]))
+        return read_statuses(*args, **kwargs)
+
+    monkeypatch.setattr(publication, "read_project_input_statuses", counted)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        provider = PostgresReadModelProvider(postgres_dsn)
+
+        async def read(project):
+            return await asyncio.to_thread(provider.require_runtime_project_inputs,
+                {"scope_key": "__org__", "project_ids": (project,), "view_key": "cost_summary"})
+
+        try:
+            await _initial_financial(repository)
+            with publication.financial_generation_read_scope(enabled=True):
+                first = await read("project-1")
+                before = len(verified)
+                assert await read("project-1") == first and len(verified) == before
+                # A separate request and a separate project each verify independently.
+                with publication.financial_generation_read_scope(enabled=True):
+                    assert await read("project-1") == first and len(verified) == before + 1
+                assert (await read("deferred-peer"))[0][0] == "deferred-peer"
+                assert await read("project-1") == first
+                async with repository._pool.connection() as conn:
+                    await _queue_job(conn, "leased-peer", ["deferred-peer"], status="leased")
+                # Lease status can change with the clock even with an identical
+                # MVCC snapshot. Keep every full guard active until it is terminal.
+                before = len(verified)
+                assert await read("project-1") == await read("project-1") == first
+                assert len(verified) == before + 2
+                with pytest.raises(ReadModelPending):
+                    await read("deferred-peer")
+                async with repository._pool.connection() as conn:
+                    await conn.execute("update business_compute_jobs set status='succeeded' where job_id='leased-peer'")
+                assert await read("project-1") == first
+                async with repository._pool.connection() as conn:
+                    await conn.execute("insert into business_dependency_revisions(org_id,scope_key,revision) "
+                        "values('local','project:project-1',1) on conflict(org_id,scope_key) do update "
+                        "set revision=business_dependency_revisions.revision+1")
+                with pytest.raises(ReadModelUnavailable, match="complete successful publication"):
+                    await read("project-1")
+        finally:
+            provider.close()
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_generation_guard_omits_financial_bodies_without_changing_states(postgres_dsn, monkeypatch, record_property):
     import json
 
@@ -3015,7 +3073,10 @@ def test_terminal_history_keeps_batch_status_reads_bounded(
     from business_api.deferred_project_publication import read_project_input_statuses
 
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
-    projects = ["project-1", "deferred-peer", *(f"history-peer-{i}" for i in range(project_count - 2))]
+    # Real project names and IDs need not sort identically in PostgreSQL's
+    # locale and Python. Keep the batch membership and return order exact.
+    projects = ["project-1", "deferred-peer", "Z-history-peer", "a-history-peer",
+                *(f"history-peer-{i}" for i in range(project_count - 4))]
     history = [f"covered-history-{i}" for i in range(history_count)]
     historical_scope = projects + [hashlib.sha256(f"retired-project-{i}".encode()).hexdigest()
                                    for i in range(retired_count)]
@@ -3059,7 +3120,7 @@ def test_terminal_history_keeps_batch_status_reads_bounded(
             record_property("terminal_coverage_project_count", len(projects))
             record_property("terminal_ids_expanded_by_batch_sql", expanded_ids)
             assert expanded_ids == len(history), "one shared coverage must be expanded once per batch"
-            assert set(states) == set(projects)
+            assert list(states) == sorted(projects)
             assert all(row["state"] == "ready" for row in states.values())
             assert all(set(history).issubset(row["included_terminal_jobs"])
                        for row in states.values())
