@@ -353,4 +353,3 @@ def test_sfh_schema_free_images_require_their_reviewed_predecessor_and_artifacts
                          {"artifact_sha256":{"candidate":recovery_tar,"recovery":recovery_tar}}):
             with pytest.raises(RuntimeError):
                 validate_bindings({**plan, **mismatch})
-
