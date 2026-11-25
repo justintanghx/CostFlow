@@ -16,7 +16,7 @@ import subprocess
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from decimal import Decimal
 from types import SimpleNamespace
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -645,6 +645,47 @@ def fixed_statement_package(root, org_ids, *, transition_identity=None):
         statements.extend(readback_statements)
         parameters.extend(readback_parameters)
     return statements, parameters
+
+
+@contextmanager
+def open_schedule_sessions(root, *, container_id, system_identifier, runtime_dsn,
+                           runtime_endpoint_proof, runtime_server_ip, sslmode, pgoptions, guard, deadline):
+    """Open the existing maintenance and runtime channels for the checksum-pinned 093 only."""
+    from business_api.source_schedule_schema import schema_readback_sql
+    from contract_schema_executor import (
+        LEDGER, SCHEDULE_LOCK, SCHEDULE_OWNER, SCHEDULE_RECORD, SCHEDULE_ROWS, fixed_schedule_sql,
+    )
+    from phase9_shadow_gate import MIGRATION_LOCK_KEY
+
+    system_sql = "select system_identifier::text as id from pg_control_system()"
+    runtime_sql = ("select current_user as role,session_user as login,current_database() as db,"
+                   "host(inet_server_addr()) as ip,inet_server_port() as port")
+    if not re.fullmatch(r"[0-9]+", system_identifier) or runtime_endpoint(runtime_dsn) != runtime_endpoint_proof:
+        raise ValueError("Schedule database identity differs from the reviewed target")
+    with ExitStack() as stack:
+        common = dict(container_id=container_id, guard=guard, deadline=deadline, parameters=())
+        owner = stack.enter_context(closing(launch_existing_session(
+            **common, maintenance=True, maintenance_role="postgres", read_only=False,
+            endpoint=dict(host=None, port=None, dbname="postgres"),
+            allowed=(system_sql, LEDGER, SCHEDULE_OWNER, SCHEDULE_LOCK, SCHEDULE_ROWS, SCHEDULE_RECORD,
+                     fixed_schedule_sql(root), f"select pg_advisory_xact_lock({MIGRATION_LOCK_KEY}) as migration_lock"),
+        )))
+        runtime = stack.enter_context(closing(launch_existing_session(
+            **common, maintenance=False, read_only=True, endpoint=runtime_endpoint_proof,
+            runtime_dsn=runtime_dsn, runtime_sslmode=sslmode, runtime_options=pgoptions,
+            allowed=(runtime_sql, "set transaction read only", schema_readback_sql()),
+        )))
+        with owner.transaction(read_only=True):
+            if owner.execute(system_sql).fetchone() != {"id": system_identifier}:
+                raise ValueError("Schedule maintenance connection reached a different PostgreSQL system")
+        with runtime.transaction(read_only=True):
+            actual = runtime.execute(runtime_sql).fetchone()
+            expected = dict(role="costflow_business", login="costflow_business", db="postgres",
+                            ip=runtime_server_ip, port=runtime_endpoint_proof["port"])
+            if actual != expected:
+                raise ValueError("Schedule runtime connection reached a different role or endpoint")
+        guard()
+        yield owner, runtime
 
 
 def open_contract_sessions(owner, release_io):

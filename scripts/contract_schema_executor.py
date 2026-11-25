@@ -7,12 +7,93 @@ Production admission and recovery-image qualification are deliberately absent.
 from __future__ import annotations
 
 import copy
+import hashlib
 
 from contract_schema_metadata import metadata_sql, validate_metadata_shape
 from phase9_shadow_gate import discover_migrations
 
 from business_api import source_contract_schema as schema
 from business_api.contract_maintenance_acl import maintenance_default_grantee
+
+SCHEDULE_FILE = '093_source_schedule_persistence.sql'
+SCHEDULE_SHA256 = '2ff4760407dd71f849b53b45ae609fb35e035a3794a103e1b6941082ed5c3113'
+SCHEDULE_TABLES = tuple('public.business_api_source_schedule_' + suffix for suffix in ('configs', 'heads', 'slots'))
+SCHEDULE_OWNER = """select current_database()='postgres' and current_user='postgres'
+    and session_user='postgres' as maintenance,
+    (select count(*)=3 and bool_and(pg_get_userbyid(c.relowner)=current_user and c.relkind='r')
+       from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public'
+       and c.relname in ('business_api_source_schedule_configs','business_api_source_schedule_heads',
+                         'business_api_source_schedule_slots')) as original_tables,
+    has_table_privilege('public.phase9_shadow_migrations','INSERT') and
+    has_table_privilege('public.phase9_shadow_migrations','SELECT') as ledger,
+    has_language_privilege('plpgsql','USAGE') as language,
+    (select count(*)=4 from pg_roles where rolname in
+       ('anon','authenticated','service_role','costflow_business')) as grant_targets"""
+SCHEDULE_LOCK = 'lock table ' + ','.join(SCHEDULE_TABLES) + ' in access exclusive mode'
+SCHEDULE_RECORD = ("insert into public.phase9_shadow_migrations(migration_version,filename,sha256) "
+                   f"values ('093','{SCHEDULE_FILE}','{SCHEDULE_SHA256}')")
+SCHEDULE_ROWS = " union all ".join(
+    f"select '{name}'::regclass::oid::text as relation_oid,count(*) as rows,"
+    "encode(sha256(convert_to(coalesce(string_agg((to_jsonb(t)-'progress')::text,E'\\n' "
+    f"order by {order}),''),'UTF8')),'hex') as digest from {name} t"
+    for name, order in zip(SCHEDULE_TABLES, ('org_id,source_id','org_id,source_id','org_id,source_id,run_id'), strict=True)
+)
+
+
+def fixed_schedule_sql(root):
+    """Accept only the frozen 093 source, including on a CRLF workstation."""
+    sql = (root / 'business_api' / 'sql' / SCHEDULE_FILE).read_bytes().decode('utf-8').replace('\r\n', '\n')
+    if hashlib.sha256(sql.encode()).hexdigest() != SCHEDULE_SHA256:
+        raise ValueError('Scheduled source migration checksum changed')
+    return sql
+
+
+def schedule_ledger_applied(rows, root):
+    """Require the original complete 092 chain, optionally plus exact 093."""
+    prefix = [row for row in rows if row['migration_version'] not in {'091','092','093'}]
+    baseline = bind_existing_baseline(prefix, root)
+    schema.validate_ledger([row for row in rows if row['migration_version'] != '093'], baseline, applied=True)
+    extension = [row for row in rows if row['migration_version'] == '093']
+    if extension and extension != [dict(migration_version='093', filename=SCHEDULE_FILE, sha256=SCHEDULE_SHA256)]:
+        raise ValueError('Unexpected scheduled source migration ledger identity')
+    return bool(extension)
+
+
+def run_fixed_schedule_migration(maintenance, runtime, root, guard):
+    """Use the release owner's original connections. Reconcile a retry without rerunning DDL."""
+    from phase9_shadow_gate import MIGRATION_LOCK_KEY
+
+    from business_api import source_schedule_schema
+
+    migration = fixed_schedule_sql(root)
+    guard()
+    with maintenance.transaction():
+        maintenance.execute("set local lock_timeout='2s'")
+        maintenance.execute("set local statement_timeout='30s'")
+        maintenance.execute(f'select pg_advisory_xact_lock({MIGRATION_LOCK_KEY}) as migration_lock')
+        owner = maintenance.execute(SCHEDULE_OWNER).fetchone()
+        if not owner or not all(value is True for value in owner.values()):
+            raise ValueError('093 requires the existing postgres owner, three original tables and ledger access')
+        guarded = schedule_ledger_applied(maintenance.execute(LEDGER).fetchall(), root)
+        if not guarded:
+            maintenance.execute(SCHEDULE_LOCK)
+            original = maintenance.execute(SCHEDULE_ROWS).fetchall()
+            guard()
+            maintenance.execute(migration)
+            observed = maintenance.execute(SCHEDULE_ROWS).fetchall()
+            if sorted(original, key=lambda row: row['relation_oid']) != sorted(observed, key=lambda row: row['relation_oid']):
+                raise ValueError('Existing scheduler relation identity or row content changed')
+            maintenance.execute(SCHEDULE_RECORD)
+            if not schedule_ledger_applied(maintenance.execute(LEDGER).fetchall(), root):
+                raise ValueError('093 ledger readback failed')
+        guard()
+    # The old runtime may continue with the additive schema after commit. Use
+    # its separate restricted identity for row-security and effective grants.
+    with runtime.transaction():
+        runtime.execute('set transaction read only')
+        source_schedule_schema.validate_schema_readback(runtime.execute(source_schedule_schema.schema_readback_sql()).fetchone())
+    guard()
+    return 'already_applied_verified' if guarded else 'applied_verified'
 
 LEDGER = ('select migration_version,filename,sha256 from public.phase9_shadow_migrations '
           'order by migration_version')
