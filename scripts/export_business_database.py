@@ -190,6 +190,14 @@ def edition_read_model_provider(source, org, native_projects):
             if view_key == "cost_code" and len(project_ids) > 1:
                 return self.analysis_projection(view_key=view_key, project_ids=project_ids,
                                                 limit=65536, max_limit=65536, cursor=cursor)
+            if view_key == "payment":
+                # Preserve the payment query and aggregation. Small estimated
+                # cardinalities otherwise trigger repeated full scans per leaf.
+                with source.transaction(force_rollback=True):
+                    source.execute("SET LOCAL jit=off")
+                    source.execute("SET LOCAL enable_nestloop=off")
+                    return super().complete_analysis_projection(view_key=view_key, project_ids=project_ids,
+                                                               limit=limit, cursor=cursor)
             return super().complete_analysis_projection(view_key=view_key, project_ids=project_ids,
                                                         limit=limit, cursor=cursor)
 
