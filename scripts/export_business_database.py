@@ -187,10 +187,13 @@ def edition_read_model_provider(source, org, native_projects, *, indexed_flow=Fa
     from psycopg.rows import dict_row
 
     from business_api.canonical_cost_facts import canonical_flow_cost_facts_cte
+    from business_api.empty_flow_coverage import _candidate_query
     from business_api.postgres_read_models import PostgresReadModelProvider
     from business_api.project_grouping import project_directory_sql
 
     directory = project_directory_sql()
+    shared_empty_query, shared_empty_params = _candidate_query(org)
+    shared_empty_rows = None
     query_lock = Lock()
     fact_queries = {}
     if indexed_flow:
@@ -202,9 +205,13 @@ def edition_read_model_provider(source, org, native_projects, *, indexed_flow=Fa
                                           f"WHERE {predicate})")
 
     def query(statement, params):
+        nonlocal shared_empty_rows
         # Candidate lookups use concurrent workers on this one snapshot.
         # A savepoint must remain paired with its own query until release.
         with query_lock, source.transaction(), source.cursor(row_factory=dict_row) as cur:
+            shared_empty = statement == shared_empty_query and tuple(params) == tuple(shared_empty_params)
+            if shared_empty and shared_empty_rows is not None:
+                return deepcopy(shared_empty_rows)
             # Replace only the full, known canonical subquery. All consumer
             # joins, pagination, aggregates, parameters and row ordering remain
             # those of the original business reader.
@@ -220,7 +227,13 @@ def edition_read_model_provider(source, org, native_projects, *, indexed_flow=Fa
                         statement = prefix + cached + suffix
                     break
             cur.execute(statement, params)
-            return cur.fetchall()
+            rows = cur.fetchall()
+            if shared_empty:
+                # This unscoped anti-join reads the same original records for
+                # every project. Project-specific coverage and proof checks
+                # still run on their own inputs in this repeatable-read export.
+                shared_empty_rows = deepcopy(rows)
+            return rows
 
     class EditionReadModels(PostgresReadModelProvider):
         _directory_ids = None
