@@ -546,6 +546,7 @@ def test_close_poll_handles_deleted_real_qthread_method_lookup(qapp, worker_kind
 class _ScopedWorker:
     def __init__(self, **kwargs) -> None:
         self.kwargs = kwargs
+        self.last_known = _Signal()
         self.loaded = _Signal()
         self.failed = _Signal()
         self.started = False

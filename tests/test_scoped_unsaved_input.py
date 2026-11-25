@@ -354,3 +354,64 @@ def test_exact_record_real_publication_preserves_unsaved_input_without_model_res
         dialog.close()
         sip.delete(owner)
         qapp.processEvents()
+
+
+def test_open_workbench_keeps_all_tabs_searchable_during_refresh(qapp, tmp_path):
+    from costflow.views.grid_columns import visible_columns
+
+    db = Database(str(tmp_path / "workbench.sqlite"))
+    edits = []
+    dialog = ScopedWorkbenchDialog(db, Scope("project_id", "project"), cloud_authority=True,
+                                   on_cell_edited=lambda *args: edits.append(args))
+    try:
+        rows, columns, contexts = {}, {}, {}
+        for mode, _ in VIEW_BUTTONS:
+            columns[mode] = visible_columns(mode, set())
+            field = columns[mode][0].key
+            rows[mode] = [GridRow(row_id=mode.value, record_id=1, level=2,
+                                  cells={field: "retained value"}, editable_override={field})]
+            contexts[mode] = {"snapshot": mode.value}
+        dialog.set_authoritative_bundle(rows_by_mode=rows, columns_by_mode=columns, context_by_mode=contexts,
+                                        project_ids=["project"], revision="old")
+        assert dialog.retain_readable_bundle()
+        for mode, _ in VIEW_BUTTONS:
+            dialog.set_view_mode(mode)
+            dialog.search_edit.setText("retained")
+            model = dialog.grid.grid_model()
+            assert [row.row_id for row in model.rows()] == [mode.value]
+            assert dialog.search_edit.isEnabled() and dialog.authority_context() == {}
+            assert not model.flags(model.index(0, 0)) & Qt.ItemFlag.ItemIsEditable
+            dialog._cell_edited(mode.value, columns[mode][0].key, "retained value", "new")
+            assert edits == []
+            dialog.search_edit.setText("no match")
+            assert model.rowCount() == 0
+        dialog.set_authoritative_bundle(rows_by_mode=rows, columns_by_mode=columns, context_by_mode=contexts,
+                                        project_ids=["project"], revision="new")
+        assert dialog.authority_context() == contexts[dialog.current_mode]
+        dialog.set_authority_unavailable({"message_key": "dlg.scoped.authority.session_scope_changed"})
+        assert dialog.grid.grid_model().rowCount() == 0
+        assert not dialog.retain_readable_bundle()
+    finally:
+        dialog.close()
+
+
+def test_workbench_worker_emits_complete_local_bundle_before_network_failure(qapp):
+    from costflow.workers.cloud_runtime_worker import CloudScopeBundleWorker
+
+    scopes = tuple(CloudScope("acct", "org", "project", mode.value) for mode, _ in VIEW_BUTTONS)
+    cached = {scope.view_key: SimpleNamespace(scope=scope) for scope in scopes}
+    def load_local(scope, *, last_known):
+        assert last_known
+        return cached[scope.view_key]
+    def load_online(scope):
+        raise TimeoutError("offline")
+    runtime = SimpleNamespace(load_validated_view_snapshot=load_local, load_authoritative_snapshot=load_online,
+                              ensure_session_ready=lambda: SimpleNamespace(active=True, user_id="acct", session_id="sess"))
+    worker = CloudScopeBundleWorker(runtime=runtime, scopes=scopes, generation=3,
+                                    request_identity=("same",), preview_workbench=True)
+    seen = []
+    worker.last_known.connect(lambda _, __, data: seen.append(data))
+    worker.loaded.connect(lambda *args: pytest.fail("no fresh online data"))
+    worker.failed.connect(lambda _, __, error: seen.append(type(error)))
+    worker.run()
+    assert seen == [{"session_identity": ("acct", "sess"), "snapshots": tuple(cached.values()), "read_only": True}, TimeoutError]

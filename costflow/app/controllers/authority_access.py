@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from functools import partial
 
 from PyQt6.QtWidgets import QMessageBox
 
@@ -1205,16 +1206,18 @@ class AuthorityAccessMixin:
         requests = self.__dict__.setdefault("_v2_scoped_bundle_requests", {})
         workers = self.__dict__.setdefault("_v2_scoped_bundle_workers", {})
         requests[dialog_id] = (generation, identity, dialog)
-        dialog.set_authority_loading(
-            {"message_key": "dlg.scoped.authority.loading"}
-        )
+        if (getattr(dialog, "_business_read_identity", None) != identity[:7]
+                or not dialog.retain_readable_bundle()):
+            dialog.set_authority_loading({"message_key": "dlg.scoped.authority.loading"})
         worker = CloudScopeBundleWorker(
             runtime=runtime,
             scopes=scopes,
             generation=generation,
             request_identity=identity,
+            preview_workbench=True,
             parent=self,
         )
+        worker.last_known.connect(partial(self._v2_on_scoped_workbench_bundle_loaded, preview=True))
         worker.loaded.connect(self._v2_on_scoped_workbench_bundle_loaded)
         worker.failed.connect(self._v2_on_scoped_workbench_bundle_failed)
         workers[dialog_id] = worker
@@ -1278,9 +1281,9 @@ class AuthorityAccessMixin:
         self,
         generation: int,
         identity,
-        result,
+        result, *, preview=False,
     ) -> None:
-        request = self._v2_take_scoped_bundle_request(generation, identity)
+        request = self._v2_take_scoped_bundle_request(generation, identity, consume=not preview)
         if request is None:
             return
         dialog, project_ids = request
@@ -1367,8 +1370,9 @@ class AuthorityAccessMixin:
                 columns_by_mode=columns_by_mode,
                 context_by_mode=context_by_mode,
                 project_ids=project_ids,
-                revision=revision,
+                revision=revision, read_only=bool(result.get("read_only")),
             )
+            dialog._business_read_identity = identity[:7]
         except Exception as exc:
             diagnostics_id = record_error_diagnostic(
                 exc,
@@ -1398,6 +1402,10 @@ class AuthorityAccessMixin:
             error,
             context="authority_access.scoped_bundle_load",
         )
+        if (getattr(dialog, "_business_read_identity", None) == identity[:7]
+                and identity[1] == self._current_user_id() and dialog.retain_readable_bundle()):
+            dialog.status_label.setToolTip(str(diagnostics_id))
+            return
         dialog.set_authority_unavailable(
             {
                 "message_key": "dlg.scoped.authority.load_failed",
@@ -1405,7 +1413,7 @@ class AuthorityAccessMixin:
             }
         )
 
-    def _v2_take_scoped_bundle_request(self, generation: int, identity):
+    def _v2_take_scoped_bundle_request(self, generation: int, identity, *, consume=True):
         dialog_id = int(tuple(identity)[0]) if tuple(identity) else 0
         requests = self.__dict__.setdefault("_v2_scoped_bundle_requests", {})
         stored = requests.get(dialog_id)
@@ -1415,6 +1423,8 @@ class AuthorityAccessMixin:
             or tuple(stored[1]) != tuple(identity)
         ):
             return None
+        if not consume:
+            return stored[2], tuple(identity[3])
         _stored_generation, _stored_identity, dialog = requests.pop(dialog_id)
         self.__dict__.setdefault("_v2_scoped_bundle_workers", {}).pop(
             dialog_id,
@@ -1451,7 +1461,8 @@ class AuthorityAccessMixin:
             self._nav_cloud_project_catalog_revision = ""
         for dialog in tuple(getattr(self, "_v2_scoped_dialogs", ()) or ()):
             try:
-                dialog.set_authority_unavailable(reason)
+                if clear_navigation_catalog or not dialog.retain_readable_bundle():
+                    dialog.set_authority_unavailable(reason)
             except RuntimeError:
                 continue
 
@@ -1558,7 +1569,8 @@ class AuthorityAccessMixin:
             **dialog_kwargs,
         )
         if cloud_mode:
-            dialog.grid.cellsEdited.connect(lambda changes: self._v2_submit_authoritative_cell_edits(changes, dialog=dialog))
+            dialog.grid.cellsEdited.connect(lambda changes: self._v2_submit_authoritative_cell_edits(changes, dialog=dialog)
+                                           if not dialog._authority_preview else None)
             dialog._on_cell_edited = (
                 lambda row_id, col_key, old, new: self._v2_submit_scoped_authoritative_cell_edit(
                     dialog,

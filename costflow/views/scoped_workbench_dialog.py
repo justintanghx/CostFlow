@@ -111,6 +111,7 @@ class ScopedWorkbenchDialog(QDialog):
         self._on_authority_refresh = on_authority_refresh
         self._on_authority_repaint: Callable[[], None] | None = None
         self._on_authority_project_rows: Callable[[list[GridRow]], None] | None = None
+        self._authority_preview = False
         self._authority_ready = not self._cloud_authority
         self._authority_message_state: dict[str, object] = {}
         self._authority_revision = ""
@@ -249,6 +250,9 @@ class ScopedWorkbenchDialog(QDialog):
         return self._mode
 
     def authority_context(self, mode: ViewMode | None = None) -> dict[str, Any]:
+        return {} if self._authority_preview else self.display_context(mode)
+
+    def display_context(self, mode: ViewMode | None = None) -> dict[str, Any]:
         return dict(self._authority_context_by_mode.get(mode or self._mode, {}))
 
     def _request_reload(self) -> None:
@@ -258,9 +262,7 @@ class ScopedWorkbenchDialog(QDialog):
                     {"message_key": "dlg.scoped.authority.refresh_unavailable"}
                 )
                 return
-            self.set_authority_loading(
-                {"message_key": "dlg.scoped.authority.refreshing"}
-            )
+            self.retain_readable_bundle()
             self._on_authority_refresh()
             return
         self.reload_rows()
@@ -278,6 +280,15 @@ class ScopedWorkbenchDialog(QDialog):
         state = dict(self._authority_message_state or {})
         key = str(state.get("message_key") or "dlg.scoped.authority.unavailable")
         return t(key).format(**dict(state.get("params") or {}))
+
+    def retain_readable_bundle(self) -> bool:
+        if not self._cloud_authority or not self._authority_ready:
+            return False
+        if not self._authority_preview:
+            self._authority_preview = True
+            self.grid.grid_model().set_business_read_only(True)
+            self.reload_rows()
+        return True
 
     def set_authority_loading(self, message: object) -> None:
         if not self._cloud_authority:
@@ -319,6 +330,7 @@ class ScopedWorkbenchDialog(QDialog):
         context_by_mode: dict[ViewMode, dict[str, Any]],
         project_ids: Sequence[str],
         revision: str,
+        read_only: bool = False,
     ) -> None:
         if not self._cloud_authority:
             raise RuntimeError("authoritative bundle requires cloud-authority mode")
@@ -353,6 +365,8 @@ class ScopedWorkbenchDialog(QDialog):
         if not self._authority_revision:
             raise ValueError("scoped authority bundle revision binding is required")
         self._authority_message_state = {}
+        self._authority_preview = read_only
+        self.grid.grid_model().set_business_read_only(read_only)
         self._authority_ready = True
         self._rows_cache.clear()
         self._set_authority_controls_enabled(True)
@@ -381,7 +395,7 @@ class ScopedWorkbenchDialog(QDialog):
         if authority_columns is not None:
             self.grid.set_matrix_columns(
                 [
-                    column
+                    replace(column, editable=False) if self._authority_preview else column
                     for column in authority_columns
                     if column.key not in hidden
                 ]
@@ -541,7 +555,7 @@ class ScopedWorkbenchDialog(QDialog):
             self.sort_status.setStyleSheet("color:#1A3A6C;font-weight:bold;")
         if not (self._cloud_authority and not self._authority_ready):
             self.status_label.setText(
-                t("dlg.scoped.status").format(
+                (t("status.cloud.last_known_readonly") + " " if self._authority_preview else "") + t("dlg.scoped.status").format(
                     view=t(f"view.{self._mode.value}", self._mode.value),
                     visible=visible_count,
                     total=len(self._base_rows),
@@ -763,7 +777,7 @@ class ScopedWorkbenchDialog(QDialog):
         return CostSummaryFilter(project_ids=keys)
 
     def _cell_edited(self, row_id: str, col_key: str, old: str, new: str) -> None:
-        if self._on_cell_edited is not None:
+        if self._on_cell_edited is not None and not self._authority_preview:
             self._on_cell_edited(row_id, col_key, old, new)
             if not self._cloud_authority:
                 self.reload_rows()

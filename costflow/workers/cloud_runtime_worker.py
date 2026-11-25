@@ -290,6 +290,7 @@ class CloudScopeBundleWorker(QThread):
         generation: int,
         request_identity,
         preview_directory=False,
+        preview_workbench=False,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -298,6 +299,7 @@ class CloudScopeBundleWorker(QThread):
         self._generation = int(generation)
         self._request_identity = request_identity
         self._preview_directory = preview_directory
+        self._preview_workbench = preview_workbench
         self._cancelled = threading.Event()
 
     def cancel(self) -> None:
@@ -315,12 +317,23 @@ class CloudScopeBundleWorker(QThread):
                 if not self._cancelled.is_set():
                     self.loaded.emit(self._generation, self._request_identity, {
                         "session_identity": (self._runtime.offline_read_identity[0], ""),
-                        "snapshots": snapshots,
+                        "snapshots": snapshots, "read_only": True,
                     })
                 return
             ready_before = self._runtime.ensure_session_ready()
             if not bool(getattr(ready_before, "active", False)):
                 raise RuntimeError("active cloud session is required")
+            if self._preview_workbench:
+                try:
+                    snapshots = tuple(self._runtime.load_validated_view_snapshot(scope, last_known=True)
+                                      for scope in self._scopes)
+                    if all(snapshots) and self._runtime.ensure_session_ready() == ready_before and not self._cancelled.is_set():
+                        self.last_known.emit(self._generation, self._request_identity, {
+                            "session_identity": (ready_before.user_id, ready_before.session_id),
+                            "snapshots": snapshots, "read_only": True,
+                        })
+                except Exception as exc:
+                    _mark_perf("CLOUD-CACHE-REJECTED", error=type(exc).__name__)
             if self._preview_directory and len(self._scopes) == 1:
                 scope = self._scopes[0]
                 read_local = getattr(self._runtime, "load_last_known_snapshot", None)

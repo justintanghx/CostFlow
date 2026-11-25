@@ -1765,7 +1765,7 @@ class CloudAuthorityMixin:
 
     def _v2_project_scoped_edit_rows(self, dialog, rows):
         """Project only pending cells before filtering; leave cloud base intact."""
-        authority = dialog.authority_context(dialog.current_mode)
+        authority = getattr(dialog, "display_context", dialog.authority_context)(dialog.current_mode)
         scope_identity = _cloud_scope_identity(getattr(authority.get("snapshot"), "scope", None))
         if scope_identity[:2] != (str(self.__dict__.get("_v2_cloud_account_id") or ""),
                                   str(self.__dict__.get("_v2_cloud_org_id") or "")):
@@ -1817,7 +1817,7 @@ class CloudAuthorityMixin:
         else:
             if sip.isdeleted(dialog):
                 return
-            authority = dialog.authority_context(dialog.current_mode)
+            authority = getattr(dialog, "display_context", dialog.authority_context)(dialog.current_mode)
             scope_identity = _cloud_scope_identity(getattr(authority.get("snapshot"), "scope", None))
             if scope_identity[:2] != (str(self.__dict__.get("_v2_cloud_account_id") or ""),
                                       str(self.__dict__.get("_v2_cloud_org_id") or "")):
@@ -7142,19 +7142,18 @@ class CloudAuthorityMixin:
         )
         if callable(prefetch_permissions):
             prefetch_permissions(force=True)
-        self._v2_publish_cloud_empty_state(
-            mode,
-            _ui_error_message(
-                "status.cloud.listener_unavailable",
-                error,
-                context="cloud_authority._v2_on_cloud_change_listener_failed",
-            ),
-        )
+        message = _ui_error_message("status.cloud.listener_unavailable", error,
+                                    context="cloud_authority._v2_on_cloud_change_listener_failed")
+        current = self.__dict__.get("_v2_cloud_snapshot")
+        if current is not None and _cloud_scope_identity(current.scope) == _cloud_scope_identity(scope):
+            self._v2_set_data_state_banner(message, tone="warning")
+        else:
+            self._v2_publish_cloud_empty_state(mode, message)
         # Revalidate the snapshot once, but do not immediately attach another
         # listener to the same failed transport and create an unbounded
         # fail/reload/resubscribe loop.  A later refresh/reconnect retries it.
         self._v2_skip_cloud_change_listener_once = True
-        self._v2_request_authoritative_view(mode)
+        self._v2_request_authoritative_view(mode, preserve_verified_surface=True)
 
     def _v2_publish_authoritative_composite(
         self,
