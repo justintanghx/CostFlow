@@ -18,7 +18,8 @@ from scripts.export_business_database import (
 from tests.test_project_facts_runtime import _runtime
 
 
-def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_path, monkeypatch):
+@pytest.mark.parametrize("installed_parts", [False, True])
+def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_path, monkeypatch, installed_parts):
     runtime, adapter, _, scope = _runtime(tmp_path)
     facts = adapter.bundle
     manifest = adapter.fetch_snapshot_manifest(replace(scope, view_key="project_facts"))
@@ -77,6 +78,11 @@ def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_p
     with sqlite3.connect(package) as sealed:
         plan = sealed.execute("EXPLAIN QUERY PLAN SELECT name,digest FROM entries ORDER BY name").fetchall()
         assert any("COVERING INDEX entries_content_directory" in step[-1] for step in plan)
+    if installed_parts:
+        from scripts.package_business_edition import split_edition, verify_edition
+
+        package = split_edition(package, tmp_path / "installed")
+        verify_edition(package, package.parent)
     fetches = []
     def unlock(account, expected):
         fetches.append(account)
@@ -121,6 +127,19 @@ def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_p
         runtime.load_last_known_snapshot(replace(scope, org_id="other-org"))
     runtime._packaged_org_provider = lambda: "other-org"
     assert runtime.load_last_known_snapshot(scope) is None
+    if installed_parts:
+        from contextlib import closing
+
+        from costflow.services.business_edition_crypto import edition_part_name, lookup, read_entry
+
+        identity = lookup(key, "edition", scope.org_id)
+        file = package.with_name(edition_part_name(identity[0]))
+        with closing(sqlite3.connect(file)) as part, part:
+            assert part.execute("DELETE FROM entries WHERE name=?", (identity,)).rowcount == 1
+        with closing(sqlite3.connect(package)) as index, pytest.raises(ValueError, match="missing"):
+            read_entry(index, key, "edition", scope.org_id)
+        with pytest.raises(ValueError, match="packaged business data differs"):
+            verify_edition(package, package.parent)
 
 
 def test_cached_reader_remains_available_while_an_online_unlock_is_waiting(tmp_path):

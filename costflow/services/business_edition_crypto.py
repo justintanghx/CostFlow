@@ -5,8 +5,11 @@ import base64
 import hashlib
 import hmac
 import json
+import sqlite3
 import struct
 import zlib
+from contextlib import closing
+from pathlib import Path
 
 FORMAT = "costflow.business-edition.v1"
 
@@ -62,10 +65,27 @@ def read_entry(db, key, *parts):
     row = db.execute("SELECT body,digest FROM entries WHERE name=?", (identity,)).fetchone()
     if row is None:
         return None
-    raw = zlib.decompress(AESSIV(key).decrypt(row[0], [FORMAT.encode(), identity]))
-    if not hmac.compare_digest(content_digest(key, identity, raw), row[1]):
+    body, digest = row
+    if body is None:
+        # The installed index retains each authenticated digest. Open only
+        # the file containing this record, including on the first offline read.
+        main_file = next(path for _, name, path in db.execute("PRAGMA database_list") if name == "main")
+        part = Path(main_file).with_name(edition_part_name(identity[0]))
+        with closing(sqlite3.connect(part.as_uri() + "?mode=ro", uri=True)) as data:
+            stored = data.execute("SELECT body FROM entries WHERE name=?", (identity,)).fetchone()
+        if stored is None:
+            raise ValueError("installed business edition record is missing")
+        body, = stored
+    raw = zlib.decompress(AESSIV(key).decrypt(body, [FORMAT.encode(), identity]))
+    if not hmac.compare_digest(content_digest(key, identity, raw), digest):
         raise ValueError("business edition content digest mismatch")
     return raw
+
+
+def edition_part_name(prefix: int) -> str:
+    if type(prefix) is not int or not 0 <= prefix <= 255:
+        raise ValueError("invalid business edition file number")
+    return f"business-{prefix:02x}.sqlite"
 
 
 def decode_key(value: str, expected: str) -> bytes:

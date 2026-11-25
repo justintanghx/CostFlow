@@ -294,7 +294,7 @@ Build 只接收 40 位 `-SignerThumbprint`，不会从命令行或环境变量�
 
 已安装随包数据库的客户端通过“检查更新”逐版应用增量包，使用本机基线重建并核对每一版的完整内容。更新源须保留这些版本的增量资产和完整包摘要。增量链缺失或损坏时，客户端报告更新失败，用户可继续打开当前本地数据。
 
-正式构建的输入包括独立核对的 `business.sqlite` 文件及其 SHA-256。将 `-BusinessEditionPath` 和 `-BusinessEditionSha256` 传给 `scripts/release.ps1 -ReleasePhase Build`。发布脚本比对打包目录和完整更新包内的实际数据库字节，并将摘要写入签名构建记录。
+每次正式构建前，核对该次发布时点的完整业务库，再将 `-BusinessEditionPath` 和 `-BusinessEditionSha256` 传给 `scripts/release.ps1 -ReleasePhase Build`。2.4.26 的 Windows 更新器在重建安装包时会把单个文件整体读入内存。构建会将已加密的业务记录按身份分存，安装目录中的 `business.sqlite` 保存记录索引，`business-00.sqlite` 至 `business-ff.sqlite` 保存完整记录。客户端直接读取对应文件，安装后即可打开。构建逐文件核对打包目录和更新包内的实际内容，并在签名构建记录中保留源库和安装索引的 SHA-256。
 
 从隔离恢复的 PostgreSQL 副本导出，先核对备份时间、组织、项目目录和当前业务发布修订。配置指向该副本的 libpq 连接，运行 `python -m scripts.export_business_database --org <组织> --captured-at <备份时间含时区> --output <私有构建路径>/business.sqlite --master-key-file <私有密钥文件>`。归档凭据、登录会话和密钥保留在发布包之外。数据库格式按记录加密；客户端第一次登录从匹配的业务 API 取得组织读取密钥，Windows 用户配置保存离线读取所需身份及密钥。修改通过原在线权限和提交入口执行。
 
