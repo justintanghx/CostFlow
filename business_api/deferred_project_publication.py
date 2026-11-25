@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import re
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from costflow.services.project_facts import ASSEMBLER_VERSION, SCHEMA_VERSION
 
@@ -17,6 +19,38 @@ MATERIALIZE_PROJECT_FACTS_JOB = "materialize_project_facts"
 _ADMISSION_LOCK = 0x43465046
 _MAX_PENDING = 16
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+
+# Scoped to one HTTP request. AnyIO passes the context to the provider's
+# worker threads; results from separate users/requests never share storage.
+_REQUEST_GENERATIONS = ContextVar("costflow_financial_generations", default=None)
+
+
+@contextmanager
+def financial_generation_read_scope(*, enabled):
+    token = _REQUEST_GENERATIONS.set({} if enabled else None)
+    try:
+        yield
+    finally:
+        _REQUEST_GENERATIONS.reset(token)
+
+
+def financial_generation_snapshot(fetchall):
+    """Only equal primary read-only snapshots with no time-dependent jobs can reuse a verification."""
+    memo = _REQUEST_GENERATIONS.get()
+    if memo is None:
+        return None, None
+    rows = fetchall("""select pg_current_snapshot()::text as snapshot,
+          pg_postmaster_start_time() as server_start,inet_server_addr()::text as host,
+          inet_server_port() as port,current_database() as database,current_user as role,
+          current_schemas(true)::text as schemas
+        where current_setting('transaction_read_only')='on'
+          and current_setting('transaction_isolation')='repeatable read' and not pg_is_in_recovery()
+          and not exists(select 1 from business_compute_jobs
+            where job_type='recalculate_project_rollups' and status in ('queued','leased','running','failed'))""", ())
+    if not rows:
+        return None, None
+    row = rows[0]
+    return memo, tuple(row[key] for key in ("snapshot", "server_start", "host", "port", "database", "role", "schemas"))
 
 
 def deferred_publication_enabled():
@@ -64,14 +98,13 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids, include_financ
     )
     from .dependency_scopes import _GLOBAL_MUTATIONS
     from .project_publication_inputs import (
-        global_financial_repair_required,
+        _GLOBAL_FINANCIAL_REPAIR_SQL,
         project_input_proofs_are_current,
     )
 
     selected = tuple(sorted(set(project_ids)))
     if not selected:
         return {}
-    global_repair = global_financial_repair_required(fetchall, org_id=org_id)
     # Generation guards need the financial identity, not the per-code amounts
     # and presentation notes. Preserve malformed values for the same rejection
     # path rather than disguising them as a valid compact object.
@@ -82,9 +115,9 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids, include_financ
     version_values = ("business_project_financial_display(version.values,presentation.values)"
                       if include_financial_values else identity_values("version.values"))
     legacy_values = "snapshot.values" if include_financial_values else identity_values("snapshot.values")
-    # Filter status and terminal coverage before touching each job's potentially
-    # wide, TOAST-backed project scope. Otherwise a summary rereads historical
-    # scopes once per project even when none of those jobs can block the view.
+    # Projects sharing a coverage hash and terminal jobs sharing an affected
+    # scope need only one coverage check per pair. Keep inline legacy proofs
+    # and still resolve the global repair predicate for pending legacy jobs.
     rows = fetchall(f"""with latest as materialized (
         select output_revision,storage_schema from business_project_rollup_outputs
         order by output_revision desc limit 1
@@ -101,8 +134,9 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids, include_financ
           ('project_master','vendor_master','cost_code_dict')) as directory,
         (case when job.request_scope->'scope_version'='2'::jsonb
           then job.request_scope->>'scope_kind'='global'
-          else ((%s::boolean and job.status in ('queued','leased','running','failed')
-            and job.request_scope->>'publication_mode'='deferred_v1')
+          else ((case when job.status in ('queued','leased','running','failed')
+            and job.request_scope->>'publication_mode'='deferred_v1'
+            then ({_GLOBAL_FINANCIAL_REPAIR_SQL}) else false end)
           or coalesce(job.source_batch_id,'')<>''
           or job.request_scope->>'mutation_entity_type'=any(%s::text[])) end) as global_financial,
         (job.request_scope->'scope_version' is distinct from '2'::jsonb
@@ -147,39 +181,61 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids, include_financ
           on latest.storage_schema is distinct from 'project_versions.v1'
           and snapshot.output_revision=latest.output_revision
         join requested on snapshot.org_id=requested.org_id and snapshot.project_id=any(requested.project_ids)
+      ), snapshot_coverage as materialized (
+        select org_id,project_id,input_proof->'publication'->>'terminal_coverage_hash' as content_hash
+        from snapshots where input_proof->>'schema_version'='2'
       ), shared_terminal_ids as materialized (
         select shared.org_id,shared.content_hash,
           (select coalesce(jsonb_object_agg(shared_terminal.job_id,true)
              filter(where shared_terminal.job_id is not null),'{{}}'::jsonb)
            from jsonb_array_elements_text(shared.job_ids) shared_terminal(job_id)) as terminal_ids
         from business_project_terminal_coverage shared
-        join (select distinct org_id,input_proof->'publication'->>'terminal_coverage_hash' as content_hash
-              from snapshots where input_proof->>'schema_version'='2') refs
+        join (select distinct org_id,content_hash from snapshot_coverage) refs
           on refs.org_id=shared.org_id and refs.content_hash=shared.content_hash
+      ), terminal_scopes as materialized (
+        select case when global_financial or directory or (empty_scope_global and project_ids='[]'::jsonb)
+          then null else project_ids end as project_ids,array_agg(job_id) as job_ids
+        from jobs where status in ('dead','cancelled') and exists (
+          select 1 from shared_terminal_ids coverage where not (coverage.terminal_ids ? jobs.job_id)
+        ) group by 1
+      ), uncovered_shared_scopes as materialized (
+        select coverage.org_id,coverage.content_hash,scope.project_ids
+        from shared_terminal_ids coverage cross join terminal_scopes scope
+        where not (coverage.terminal_ids ?& scope.job_ids)
+      ), failed_dependency_jobs as materialized (
+        select project_ids,global_financial,empty_scope_global,directory from jobs
+        where status in ('queued','leased','running','failed') and dependency_failed
       ) select project.project_id,latest.output_revision,snapshot.values,
         snapshot.input_proof,snapshot.input_hash,
         coalesce(display.revision,0) as display_revision,
         exists(select 1 from pending_jobs
           where global_financial or project_ids ? project.project_id or directory) as pending,
-        exists(select 1 from (
-          select project_ids,global_financial,empty_scope_global,directory from jobs
-          where (status in ('dead','cancelled') and not (coverage.terminal_ids ? job_id))
-            or (status in ('queued','leased','running','failed') and dependency_failed)
-          offset 0
-        ) uncovered where global_financial or (empty_scope_global and project_ids='[]'::jsonb)
-          or project_ids ? project.project_id or directory) as blocked
+        (exists(select 1 from failed_dependency_jobs
+           where global_financial or directory or (empty_scope_global and project_ids='[]'::jsonb)
+             or project_ids ? project.project_id)
+         or case when reference.content_hash is not null then
+           exists(select 1 from uncovered_shared_scopes uncovered
+             where uncovered.org_id=reference.org_id and uncovered.content_hash=reference.content_hash
+               and (uncovered.project_ids is null or uncovered.project_ids ? project.project_id))
+         else exists(select 1 from (
+             select project_ids,global_financial,empty_scope_global,directory from jobs
+             where status in ('dead','cancelled') and not (coverage.terminal_ids ? job_id)
+             offset 0
+           ) uncovered where global_financial or directory or (empty_scope_global and project_ids='[]'::jsonb)
+             or project_ids ? project.project_id)
+         end) as blocked
       from {project_directory_sql()} project left join latest on true
       left join business_dependency_revisions display on display.org_id=project.org_id
         and display.scope_key='project-display:' || project.project_id
       left join snapshots snapshot
         on snapshot.org_id=project.org_id and snapshot.project_id=project.project_id
         and snapshot.output_revision=latest.output_revision
-      left join shared_terminal_ids shared_coverage
-        on shared_coverage.org_id=snapshot.org_id
-        and shared_coverage.content_hash=snapshot.input_proof->'publication'->>'terminal_coverage_hash'
+      left join (select scope.org_id,scope.project_id,scope.content_hash from snapshot_coverage scope
+                 join business_project_terminal_coverage shared using (org_id,content_hash)) reference
+        on reference.org_id=project.org_id and reference.project_id=project.project_id
       left join lateral (
         select case when snapshot.input_proof->>'schema_version'='2'
-          then coalesce(shared_coverage.terminal_ids,'{{}}'::jsonb)
+          then '{{}}'::jsonb
           else (select coalesce(jsonb_object_agg(terminal.job_id,true)
             filter(where terminal.job_id is not null),'{{}}'::jsonb)
             from jsonb_array_elements_text(case
@@ -188,8 +244,10 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids, include_financ
               else '[]'::jsonb end) terminal(job_id)) end as terminal_ids
       ) coverage on true
       where project.org_id=%s and project.project_id=any(%s::text[])
-        and coalesce(project.is_deleted,0)=0 order by project.project_id""",
-        (global_repair, sorted(_GLOBAL_MUTATIONS), org_id, list(selected), org_id, list(selected)))
+        and coalesce(project.is_deleted,0)=0""",
+        (org_id, org_id, sorted(_GLOBAL_MUTATIONS), org_id, list(selected), org_id, list(selected)))
+    # Financial scope identity is independent of the database collation.
+    rows = sorted(rows, key=lambda row: row["project_id"])
     if tuple(row["project_id"] for row in rows) != selected:
         raise ReadModelUnavailable("project financial scope is unavailable")
     from .project_runtime_outputs import read_terminal_coverages
@@ -220,8 +278,13 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids, include_financ
                 raise ReadModelUnavailable("project financial input seal is malformed")
             coverage = (shared[proof["publication"]["terminal_coverage_hash"]] if proof["schema_version"] == 2
                         else proof["publication"].get("included_terminal_jobs"))
-            if (not isinstance(coverage, list) or len(coverage) > 10000 or any(not isinstance(job_id, str) or not job_id for job_id in coverage)
-                    or coverage != sorted(set(coverage)) or int(row.get("output_revision") or 0) <= 0):
+            # Shared v2 coverage was content- and shape-checked once per digest.
+            # Legacy coverage belongs to this single seal and still needs its own check.
+            if ((proof["schema_version"] == 1 and (
+                    not isinstance(coverage, list) or len(coverage) > 10000
+                    or any(not isinstance(job_id, str) or not job_id for job_id in coverage)
+                    or coverage != sorted(set(coverage))))
+                    or int(row.get("output_revision") or 0) <= 0):
                 raise ReadModelUnavailable("project financial publication coverage is malformed")
             project_facts_target_key(org_id=org_id, project_id=project, input_hash=digest,
                                      financial_output_revision=values.get("financial_output_revision"))
