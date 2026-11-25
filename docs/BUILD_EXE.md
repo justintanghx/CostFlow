@@ -299,3 +299,5 @@ Build 只接收 40 位 `-SignerThumbprint`，不会从命令行或环境变量�
 从隔离恢复的 PostgreSQL 副本导出，先核对备份时间、组织、项目目录和当前业务发布修订。配置指向该副本的 libpq 连接，运行 `python -m scripts.export_business_database --org <组织> --captured-at <备份时间含时区> --output <私有构建路径>/business.sqlite --master-key-file <私有密钥文件>`。归档凭据、登录会话和密钥保留在发布包之外。数据库格式按记录加密；客户端第一次登录从匹配的业务 API 取得组织读取密钥，Windows 用户配置保存离线读取所需身份及密钥。修改通过原在线权限和提交入口执行。
 
 API 的 `COSTFLOW_BUSINESS_EDITION_MASTER_FILE` 与导出器使用同一私有密钥。`COSTFLOW_BUSINESS_EDITION_PUBLICATION` 指向按组织发布的补丁目录。`python -m scripts.publish_business_edition_patch --org <组织> --previous <旧库> --current <新库> --publication <目录> --master-key-file <私有密钥文件>` 写入不可变补丁，再发布版本转换信息。联验时用真实登录验证密钥、旧库持续可查、变化后的修订和内容一致，并检查实际网络传输量。产品包与服务均完成联验后再提升正式更新源。
+
+业务 API 启用随包数据库时，同时加载 `business_api/docker-compose.business-edition.override.yml`。在主机上设置 `COSTFLOW_EDITION_HOST_KEY` 为导出时使用的私有密钥文件路径，设置 `COSTFLOW_EDITION_HOST_PUBLICATION` 为补丁发布目录。API 以只读方式挂载这两处。先在隔离环境验证同组织首次登录取得密钥、重启离线读回以及补丁内容，再切换正式客户端。回退到原 API 和原客户端时保留已发布的基线与补丁文件，供使用该基线的客户端恢复。更新传输中断时，客户端继续显示上一次完整提交的数据。

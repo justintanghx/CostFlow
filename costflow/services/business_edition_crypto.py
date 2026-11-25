@@ -8,8 +8,6 @@ import json
 import struct
 import zlib
 
-from cryptography.hazmat.primitives.ciphers.aead import AESSIV
-
 FORMAT = "costflow.business-edition.v1"
 
 
@@ -51,6 +49,8 @@ def unframe(data: bytes):
 
 
 def read_entry(db, key, *parts):
+    from cryptography.hazmat.primitives.ciphers.aead import AESSIV
+
     identity = lookup(key, *parts)
     row = db.execute("SELECT body,digest FROM entries WHERE name=?", (identity,)).fetchone()
     if row is None:
