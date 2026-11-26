@@ -67,7 +67,7 @@ repeat transfer, not initial loading or every Qt repaint; publication remains a
 background task. The local synthetic PostgreSQL checks do not establish production
 RLS/owner equivalence, installed-client acceptance or a released update.
 
-### 2.4.31 packaged FLOW display
+### 2.4.31 candidate for immediate local FLOW display
 
 The business edition includes authenticated row pages, group membership, visible columns and a full-range search index for large organization FLOW views in their standard grouped layout. The release exporter validates the source publication and binds those records to its content hash and display settings. The client opens matching data locally once the organization login key is available. A background manifest request can complete while the table remains usable. Custom layouts retain their existing preparation path.
 

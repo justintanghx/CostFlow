@@ -11,6 +11,7 @@
     ]
   },
   "source_paths": [
+    "costflow/app/controllers/cloud_authority.py",
     "costflow/services/packaged_flow.py",
     "costflow/services/cloud_runtime.py",
     "costflow/views/grid.py",

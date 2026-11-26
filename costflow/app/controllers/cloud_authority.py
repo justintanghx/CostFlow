@@ -511,6 +511,7 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
         layout_key = layout_binding(snapshot, context)
         warm = getattr(snapshot.rows, "__dict__", {}).pop("_prepared_display_read", None)
         packaged_display = getattr(snapshot.rows, "packaged_display", None)
+        packaged = None
         if warm is None and packaged_display is not None:
             packaged = packaged_display(context)
             if packaged is not None:
@@ -551,14 +552,28 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
                         # query stream and two structural columns decode independently.
                         from concurrent.futures import ThreadPoolExecutor
 
-                        with ThreadPoolExecutor(max_workers=2) as pool:
+                        with ThreadPoolExecutor(max_workers=3 if packaged is not None else 2) as pool:
                             query = pool.submit(read, "search")
                             styles = pool.submit(read, "style")
                             from costflow.services.flow_selection_index import FlowSelectionIndex
 
+                            # These release columns are needed for the first viewport,
+                            # footer and selection. Read them on the preparation worker.
+                            early = {
+                                name: pool.submit(read, name)
+                                for name in ("viewport", "raw/row_kind", "raw/id")
+                                if packaged is not None and name in names
+                            }
+
+                            def display_column(name):
+                                future = early.pop(name, None)
+                                return future.result() if future is not None else read(name)
+
                             heads = read("head")
-                            ready = FlowReadyGrid(*columns, ordered_ids, None, materialize,
+                            ready = FlowReadyGrid(display_column if early else read, names, ordered_ids, None, materialize,
                                                   structure=(heads, styles.result()))
+                            for name in tuple(early):
+                                ready._column(name)
                             if compiled is None:
                                 ready.bind_group_codes(layout, context.hide_split_rows)
                             else:
