@@ -1954,6 +1954,15 @@ class GridDelegate(QStyledItemDelegate):
         return ed
 
     def setEditorData(self, editor, index: QModelIndex) -> None:
+        if isinstance(editor, QLineEdit):
+            model = index.model()
+            cell = (model._mode, model._rows[index.row()].row_id, model._cols[index.column()].key)
+            # An authoritative row repaint also refreshes its open Qt editor.
+            # Keep the user's input until submission while the same cell is editable.
+            if (editor.isModified() and getattr(editor, "_grid_edit_cell", None) == cell
+                    and model.flags(index) & Qt.ItemFlag.ItemIsEditable):
+                return
+            editor._grid_edit_cell = cell
         if isinstance(editor, MultiSelectComboBox):
             value = index.model().data(index, Qt.ItemDataRole.EditRole) or ""
             editor.set_value(str(value))
@@ -1982,6 +1991,8 @@ class GridDelegate(QStyledItemDelegate):
         super().setEditorData(editor, index)
 
     def setModelData(self, editor, model, index: QModelIndex) -> None:
+        if isinstance(editor, QLineEdit):
+            editor.setModified(False)
         if isinstance(editor, MultiSelectComboBox):
             model.setData(index, editor.selected_text(), Qt.ItemDataRole.EditRole)
             return

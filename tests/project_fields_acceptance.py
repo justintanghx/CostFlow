@@ -58,9 +58,9 @@ def accept_project_fields(windows, runtimes, qapp, repository, run, record_prope
             from costflow.views.grid import FilterDropdownEditor
 
             grid = window._v2_dyn_grid
-            before = {id(editor) for editor in grid.findChildren(FilterDropdownEditor)}
             grid.openPersistentEditor(index)
-            editor = next(editor for editor in grid.findChildren(FilterDropdownEditor) if id(editor) not in before)
+            editor = grid.indexWidget(index)
+            assert isinstance(editor, FilterDropdownEditor), field
             choices = editor._grid_choices
             label = next(label for label, choice in choices.items() if choice.semantic_value == value)
             item = next(editor._list.item(i) for i in range(editor._list.count()) if editor._list.item(i).text() == label)
@@ -78,9 +78,9 @@ def accept_project_fields(windows, runtimes, qapp, repository, run, record_prope
             from PyQt6.QtWidgets import QLineEdit
 
             grid = window._v2_dyn_grid
-            before = {id(editor) for editor in grid.findChildren(QLineEdit)}
             grid.openPersistentEditor(index)
-            editor = next(editor for editor in grid.findChildren(QLineEdit) if id(editor) not in before)
+            editor = grid.indexWidget(index)
+            assert isinstance(editor, QLineEdit), field
             QTest.mouseClick(editor, Qt.MouseButton.LeftButton)
             editor.selectAll()
             QTest.keyClicks(editor, str(value))

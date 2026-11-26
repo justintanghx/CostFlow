@@ -29,3 +29,41 @@ def test_custom_columns_keep_value_and_only_declared_edit_capability(qtbot, mode
     hidden = directory_columns(snapshot, mode, {"custom_note"})
     grid.apply_authoritative_rows(rows=[row], mode=mode, columns=hidden, flat_layout=True)
     assert "custom_note" not in {column.key for column in model.columns()}
+
+@pytest.mark.parametrize("edited,writable", [(True, True), (False, True), (True, False)])
+def test_project_cell_text_during_authoritative_row_update(qtbot, edited, writable):
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QLineEdit
+
+    grid = Grid()
+    qtbot.addWidget(grid)
+    grid.show()
+    field = "summary_area_type"
+
+    def row(value, editable):
+        return GridRow("project-1", 1, level=0, cells={field: value},
+                       editable_override={field} if editable else set())
+
+    grid.apply_authoritative_rows(rows=[row("living_area", True)], mode=ViewMode.COST_SUMMARY,
+                                  flat_layout=True, frozen_count=0)
+    model = grid.grid_model()
+    index = model.index(0, next(i for i, col in enumerate(model.columns()) if col.key == field))
+    grid.setCurrentIndex(index)
+    grid.edit(index)
+    editor = grid.indexWidget(index)
+    assert isinstance(editor, QLineEdit)
+    commits = []
+    grid.cellEdited.connect(lambda *args: commits.append(args))
+    if edited:
+        editor.selectAll()
+        QTest.keyClicks(editor, "building_area")
+    grid.patch_authoritative_rows(rows=[row("updated_area", writable)])
+    if edited and writable:
+        assert editor.text() == "building_area"
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        qtbot.waitUntil(lambda: bool(commits))
+        assert commits == [("project-1", field, "updated_area", "building_area")]
+        assert model.data(index, model.SEMANTIC_EDIT_ROLE) == "building_area"
+    else:
+        assert editor.text() == "updated_area"
+        assert not commits
