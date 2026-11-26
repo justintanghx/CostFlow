@@ -572,7 +572,8 @@ def _reconstructed_asset_matches(path: str, asset: VelopackAsset | None) -> bool
         return False
 
 
-def _reconstruct_delta(base_ver, base_full, delta_path, target, output_dir, timeout):
+def _reconstruct_delta(base_ver, base_full, delta_path, target, output_dir):
+    """Rebuild and verify local files on the download worker, at the speed of the disk."""
     root = velopack_install_root()
     update_exe = os.path.join(root, "Update.exe") if root else ""
     safe_version = _validated_asset_version(target.version)
@@ -593,7 +594,6 @@ def _reconstruct_delta(base_ver, base_full, delta_path, target, output_dir, time
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=timeout,
         creationflags=creation_flags,
     )
     if pr.returncode == 0 and os.path.isfile(recon_full):
@@ -644,7 +644,7 @@ def _download_installed_edition_updates(url, checked, output_dir, on_progress, t
         for version in versions:
             patch = _download_asset_httpx(url, delta[version], stage, on_progress, timeout)
             destination = output_dir if version == checked.latest_version else stage
-            rebuilt = _reconstruct_delta(current.version, base, patch, full[version], destination, timeout)
+            rebuilt = _reconstruct_delta(current.version, base, patch, full[version], destination)
             if not rebuilt:
                 raise UpdateDownloadFailed("Incremental software update verification failed. Your local data remains available.")
             os.remove(patch)
@@ -712,7 +712,7 @@ def vp_download(
                 delta_path = _download_asset_httpx(
                     url, chk.delta_asset, output_dir, on_progress, timeout
                 )
-                reconstructed = _reconstruct_delta(base_ver, base_full, delta_path, chk.full_asset, output_dir, timeout)
+                reconstructed = _reconstruct_delta(base_ver, base_full, delta_path, chk.full_asset, output_dir)
                 if reconstructed:
                     return reconstructed
             else:

@@ -7883,7 +7883,7 @@ _Velopack 桥接层 — 把 vpk CLI + Update.exe 包装成 CostFlow 用得舒服
 | function | `_download_asset_httpx `(private)`` | 483 | 直接 httpx 流式下载指定 asset(delta 或 full) + 校验 SHA256。返回 nupkg 路径。 |
 | function | `_asset_sha256_matches `(private)`` | 539 |  |
 | function | `_reconstructed_asset_matches `(private)`` | 558 | A rebuilt ZIP may differ only in its non-content container metadata. |
-| function | `_reconstruct_delta `(private)`` | 575 |  |
+| function | `_reconstruct_delta `(private)`` | 575 | Rebuild and verify local files on the download worker, at the speed of the disk. |
 | function | `_download_installed_edition_updates `(private)`` | 621 | Reconstruct skipped releases from verified deltas without fetching another seed. |
 | function | `vp_download` | 657 | 下载 latest nupkg 到 ``output_dir``, 返回下好的 nupkg 路径. |
 | function | `vp_spawn_apply` | 742 | copy nupkg 到 install\packages\, spawn Update.exe apply。**只 spawn, 不 os._exit**。 |

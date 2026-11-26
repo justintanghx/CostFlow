@@ -535,6 +535,7 @@ def test_vp_download_delta_reconstructs_full_via_patch(monkeypatch, tmp_path):
     monkeypatch.setattr(vb, "vp_check", lambda *a, **k: chk)
 
     def fake_dl(base, asset, odir, prog, to):
+        assert to == 0.25
         assert asset.asset_type == "Delta"
         p = os.path.join(odir, asset.file_name)
         with open(p, "wb") as fh:
@@ -544,6 +545,7 @@ def test_vp_download_delta_reconstructs_full_via_patch(monkeypatch, tmp_path):
     monkeypatch.setattr(vb, "_download_asset_httpx", fake_dl)
 
     def fake_run(args, **k):
+        assert k.get("timeout") is None
         # 模拟 Update.exe patch: 按 --output 造出重建的 full 包
         assert "patch" in args, f"应调 Update.exe patch, 实际 args={args}"
         oidx = args.index("--output")
@@ -557,7 +559,7 @@ def test_vp_download_delta_reconstructs_full_via_patch(monkeypatch, tmp_path):
         raise AssertionError("vpk should NOT be called on delta path")
 
     monkeypatch.setattr(vb, "vpk_executable", boom)
-    nupkg = vb.vp_download("http://srv", output_dir=str(out))
+    nupkg = vb.vp_download("http://srv", output_dir=str(out), timeout=0.25)
     assert nupkg.endswith("CostFlow-2.1.18-full.nupkg")  # ★返回重建的 FULL, 不是 delta
     assert os.path.isfile(nupkg)
 
@@ -634,7 +636,7 @@ def test_installed_business_database_updates_only_through_delta_chain(monkeypatc
         path = Path(directory) / item.file_name
         path.write_bytes(item.version.encode())
         return str(path)
-    def reconstruct(version, base, patch, target, directory, timeout):
+    def reconstruct(version, base, patch, target, directory):
         assert Path(base).read_bytes() == version.encode()
         result = Path(directory) / target.file_name
         result.write_bytes(Path(patch).read_bytes())
