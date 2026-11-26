@@ -4254,7 +4254,29 @@ class Grid(_GridSelectionView):
                 self.set_zoom(self._zoom * (1.1 if d > 0 else 1 / 1.1))
                 event.accept()
                 return
-        super().wheelEvent(event)
+        # Qt can move the existing pixels only for integral device-pixel offsets.
+        # Keep precise touchpad input and the first/last scrollbar positions exact.
+        quantum = self.viewport().devicePixelRatioF().as_integer_ratio()[1]
+        if (self._model._mode == ViewMode.FLOW and 1 < quantum <= 8 and event.pixelDelta().isNull()
+                and event.angleDelta().y() and not event.angleDelta().x()
+                and not event.modifiers()):
+            bar = self.verticalScrollBar()
+            start = bar.value()
+
+            def align_move(_action):
+                position = bar.sliderPosition()
+                if bar.minimum() < position < bar.maximum():
+                    distance = round((position - start) / quantum) * quantum
+                    if distance:
+                        bar.setSliderPosition(start + distance)
+
+            bar.actionTriggered.connect(align_move)
+            try:
+                super().wheelEvent(event)
+            finally:
+                bar.actionTriggered.disconnect(align_move)
+        else:
+            super().wheelEvent(event)
 
     def zoom_level(self) -> float:
         return self._zoom

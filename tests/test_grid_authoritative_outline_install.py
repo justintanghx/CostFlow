@@ -122,3 +122,40 @@ def test_fifty_thousand_grouped_rows_install_without_one_second_gui_gap(qapp, re
         timer.stop()
         grid.close()
         grid.deleteLater()
+
+
+def test_grouped_flow_wheel_on_fractional_screen_retains_whole_device_pixels(qapp, monkeypatch):
+    from PyQt6.QtCore import QPoint, QPointF, Qt
+    from PyQt6.QtGui import QWheelEvent
+    from PyQt6.QtWidgets import QApplication
+
+    grid = Grid()
+    rows = [GridRow(row_id=str(i), record_id=i, level=0) for i in range(120)]
+    grid.resize(640, 320)
+    grid.apply_authoritative_rows(rows=rows, mode=ViewMode.FLOW, frozen_count=2)
+    grid.show()
+    qapp.processEvents()
+    port = grid.viewport()
+    bar = grid.verticalScrollBar()
+    bar.setSingleStep(23)
+    point = QPointF(port.rect().center())
+
+    def wheel(delta):
+        event = QWheelEvent(point, point, QPoint(), QPoint(0, delta), Qt.MouseButton.NoButton,
+                            Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.ScrollUpdate, False)
+        QApplication.sendEvent(port, event)
+        qapp.processEvents()
+        return bar.value()
+
+    try:
+        monkeypatch.setattr(port, "devicePixelRatioF", lambda: 1.25)
+        bar.setValue(0)
+        after = wheel(-120)
+        assert after > 0 and (1.25 * after).is_integer()
+        assert wheel(120) == 0
+        bar.setValue(bar.maximum() - 1)
+        assert wheel(-120) == bar.maximum()
+        assert bar.singleStep() == 23
+    finally:
+        grid.close()
+        grid.deleteLater()
