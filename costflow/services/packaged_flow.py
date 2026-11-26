@@ -27,7 +27,7 @@ def read(path, db, key, scope, selection):
     raw = read_entry(db, key, *identity, "head")
     if raw is None:
         return None
-    header, payload, order, order_hash, index_header, pages, scalars, source_digest = json.loads(raw)
+    header, payload, order, order_hash, index_header, pages, scalars, source_digest, sections = json.loads(raw)
     source_name = lookup(key, "view", scope.project_id, scope.view_key, selection)
     source = db.execute("SELECT digest FROM entries WHERE name=?", (source_name,)).fetchone()
     if source is None or source[0].hex() != source_digest:
@@ -45,6 +45,23 @@ def read(path, db, key, scope, selection):
         if value is None:
             raise ValueError("missing packaged FLOW record")
         return value
+
+    def load_dict(checksum):
+        raw = part("metadata", checksum)
+        if hashlib.sha256(raw).hexdigest() != checksum:
+            raise ValueError("packaged FLOW metadata generation mismatch")
+        return json.loads(raw)
+
+    from .flow_prepared_metadata import _DeferredFlowMap
+
+    for name, (keys, checksum) in sections.items():
+        values = _DeferredFlowMap(keys, lambda digest=checksum: load_dict(digest))
+        if name == "candidate_sources":
+            payload[name] = values
+        elif name == "budget_diagnostics":
+            payload["presentation"]["metadata"]["financial_contract"][name] = values
+        else:
+            raise ValueError("unknown packaged FLOW metadata section")
 
     def open_bucket(number, layouts):
         data = part("page", str(number))
@@ -76,14 +93,20 @@ def read(path, db, key, scope, selection):
         layout, columns = json.loads(directory)
 
         def read_column(name):
-            raw = part("column", columns[name])
-            if hashlib.sha256(raw).hexdigest() != columns[name]:
+            packed = name + ".zst" in columns
+            digest = columns[name + ".zst" if packed else name]
+            raw = part("column", digest)
+            if hashlib.sha256(raw).hexdigest() != digest:
                 raise ValueError("packaged FLOW display column differs")
+            if packed:
+                from compression import zstd
+
+                raw = zstd.decompress(raw)
             return raw if name == "search" else json.loads(raw)
 
         from .flow_search_projection import PreparedFlowLayout
 
-        return PreparedFlowLayout(layout, len(order)), (read_column, frozenset(columns))
+        return PreparedFlowLayout(layout, len(order)), (read_column, frozenset(k.removesuffix(".zst") for k in columns))
 
     rows.packaged_display = display
     payload["rows"] = rows

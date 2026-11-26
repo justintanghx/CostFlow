@@ -1,5 +1,10 @@
 # CostFlow_X 版本演进
 
+## 2.4.31
+
+- Prepare the standard grouped FLOW table and its full local search index when building the installer. A first open can use them while the business API is unavailable or updating.
+- Reuse visible rows during mouse-wheel scrolling on Windows displays with fractional scaling.
+
 ## 2.4.30
 
 - Build the desktop installer with the organization's full business data, including individual project, FLOW, budget and contract records.

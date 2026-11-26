@@ -36,6 +36,14 @@ def prepare_displays(put, prefix, snapshot):
             directory = {}
             for name, value in columns_for_storage(rows, columns, None, first_positions=first):
                 raw = value if name == "search" else _json(value)
+                if name in {"search", "head"}:
+                    try:
+                        from compression import zstd
+                    except ImportError:
+                        pass
+                    else:
+                        raw = zstd.compress(raw, level=3)
+                        name += ".zst"
                 digest = hashlib.sha256(raw).hexdigest()
                 if digest not in written:
                     put((*prefix, "column", digest), raw)
@@ -79,10 +87,28 @@ def prepare(put, scope, selection, header, data, source_digest):
     hashes = [dict(store.bucket_index.row_hashes(i)) for i in range(256)]
     put((*prefix, "hashes"), _json(hashes))
     metadata = {k: v for k, v in payload.items() if k != "rows"}
+    # Editors and budget drill-downs use these dictionaries. Their ordered
+    # keys belong in the small header, while the values have their own record.
+    from costflow.services.flow_prepared_metadata import _with_diagnostics
+
+    sections = {}
+    candidates = metadata.get("candidate_sources")
+    diagnostics = ((metadata["presentation"]["metadata"].get("financial_contract") or {})
+                   .get("budget_diagnostics"))
+    for name, value in (("candidate_sources", candidates), ("budget_diagnostics", diagnostics)):
+        if isinstance(value, dict) and value:
+            raw = _json(value)
+            checksum = hashlib.sha256(raw).hexdigest()
+            put((*prefix, "metadata", checksum), raw)
+            sections[name] = [list(value), checksum]
+    if "candidate_sources" in sections:
+        metadata["candidate_sources"] = {}
+    if "budget_diagnostics" in sections:
+        metadata = _with_diagnostics(metadata, {})
     put((*prefix, "context"), _json(store.context))
     put((FORMAT, scope.org_id, scope.project_id, selection, "head"),
         _json([header, metadata, store.identity_order, store.order_hash, store.bucket_index.manifest(),
-               pages, scalars, source_digest.hex()]))
+               pages, scalars, source_digest.hex(), sections]))
     del original, buckets, rows, hashes
     prepare_displays(put, prefix, view)
     return view

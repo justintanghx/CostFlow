@@ -5,4 +5,4 @@ main script can boot even if optional services (Supabase, AI providers) are
 not configured.
 """
 
-__version__ = "2.4.30"
+__version__ = "2.4.31"
