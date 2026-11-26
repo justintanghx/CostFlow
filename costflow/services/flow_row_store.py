@@ -3,6 +3,7 @@
 import hashlib
 import json
 from collections.abc import ItemsView, ValuesView
+from functools import cached_property
 from types import MappingProxyType
 
 from .flow_bucket_hash import FlowBucketIndex, bucket_id
@@ -282,12 +283,15 @@ class FlowRowStore(FlowValueList):
         self.order_hash = identity_order_hash(self.identity_order)
 
     @classmethod
-    def from_verified_pages(cls, context, index, identities, order_hash, bucket_numbers, pages):
+    def from_verified_pages(cls, context, index, identities, order_hash, bucket_numbers, pages, *, load_context=None):
         result = list.__new__(_PagedFlowRows)
         list.__init__(result, identities)
         result._pages = pages
         result._buckets = bucket_numbers
-        result.context = freeze_flow_value(context)
+        if load_context is None:
+            result.context = freeze_flow_value(context)
+        else:
+            result._load_context = load_context
         result.value_layouts = MappingProxyType({})
         result.bucket_index = index
         result.row_id_to_position = MappingProxyType({key: i for i, key in enumerate(identities)})
@@ -346,6 +350,10 @@ class FlowRowStore(FlowValueList):
 
 class _PagedFlowRows(FlowRowStore):
     """List of verified rows with stable row handles, instantiated only on access."""
+
+    @cached_property
+    def context(self):
+        return freeze_flow_value(self._load_context())
 
     def __getitem__(self, position):
         if isinstance(position, slice):

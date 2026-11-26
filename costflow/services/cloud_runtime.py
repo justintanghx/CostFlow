@@ -2272,9 +2272,21 @@ class HttpCloudRuntime:
     def _read_packaged_edition(self, scope):
         if self._packaged_org_provider is None or self._packaged_org_provider() != scope.org_id:
             return None
-        from .packaged_business_database import activated_database_path, read_packaged_snapshot
+        from .packaged_business_database import (
+            activated_database_path,
+            read_packaged_snapshot,
+            read_prepared_flow,
+        )
 
-        return read_packaged_snapshot(activated_database_path(), scope, keys=self._edition_keys, records=self._record_sync)
+        cycle = getattr(self._snapshot_load_local, "cycle", None)
+        base = cycle.get("edition_base") if cycle is not None else None
+        if base is not None and base.manifest.scope == scope:
+            return base
+        path = activated_database_path()
+        prepared = read_prepared_flow(path, scope, self._edition_keys)
+        if prepared is not None:
+            return prepared[0]
+        return read_packaged_snapshot(path, scope, keys=self._edition_keys, records=self._record_sync)
 
     def _local_read_session(self, scope):
         if self.offline_read_identity is None:
@@ -3033,6 +3045,31 @@ class HttpCloudRuntime:
             memory = self._memory_snapshots.get(_scope_key(scope))
             disk = self._cache.current_manifest(scope)
             latest = max((m.event_sequence for m in (memory.manifest if memory else None, disk) if m), default=-1)
+            if cursor >= latest and scope.view_key == "flow" and scope.project_id == "__org__":
+                from .packaged_business_database import activated_database_path, read_prepared_flow
+                prepared = read_prepared_flow(activated_database_path(), scope, self._edition_keys)
+                if prepared is not None:
+                    envelope, view = prepared
+                    current_heads = (memory.manifest if memory else None, disk)
+                    same_generation = all(
+                        m is None or m.event_sequence < cursor or
+                        (m == envelope.manifest and m.preferences == envelope.manifest.preferences)
+                        for m in current_heads
+                    )
+                    if envelope.manifest.event_sequence == cursor and same_generation:
+                        _validate_presentation_project_identity(
+                            scope, view.presentation["metadata"], authorized_project_ids=self._authorized_project_ids,
+                        )
+                        self._require_authority_epoch(preview_epoch, scope)
+                        cycle = getattr(self._snapshot_load_local, "cycle", None)
+                        if cycle is not None:
+                            cycle["edition_base"] = envelope
+                            cycle["preview"] = (preview_epoch, ready, self._authorized_project_ids, envelope)
+                            # The released pages are immutable. Keep UI-owned metadata separate
+                            # from this worker's local copy for the subsequent live manifest check.
+                            cycle["owned_flow_view"] = _LastKnownSnapshotLoad(envelope, preview_epoch, view)
+                            view = deepcopy(view)
+                        return _LastKnownSnapshotLoad(envelope, preview_epoch, view)
             if cursor > latest:
                 envelope = self._read_packaged_edition(scope)
                 if envelope is not None and envelope.manifest.event_sequence > latest:

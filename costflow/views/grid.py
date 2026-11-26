@@ -2146,6 +2146,7 @@ def paint_frozen_columns(
     x_start: int,
     *,
     draw_divider: bool = True,
+    exposed: QRect | None = None,
 ) -> None:
     """在 ``view`` 的 viewport 上把 ``frozen_cols``(可见逻辑列索引)**原地**(固定 x, 不随横滚)重画。
 
@@ -2163,6 +2164,9 @@ def paint_frozen_columns(
     if total_w <= 0:
         return
     vp = view.viewport()
+    dirty = vp.rect() if exposed is None else exposed.intersected(vp.rect())
+    if dirty.isEmpty() or dirty.left() >= x_start + total_w + 1 or dirty.right() < x_start:
+        return
     painter = QPainter(vp)
     # 1) 先用控件底色铺满冻结带 → 盖住下方已滚走的内容(白裂缝的"裂"就在这条带上, 这里整条盖死)。
     painter.fillRect(QRect(x_start, 0, total_w, vp.height()), view.palette().base())
@@ -2172,12 +2176,6 @@ def paint_frozen_columns(
         cur = view.currentIndex()
         active = view.hasFocus()
         alt = view.alternatingRowColors()
-        first = view.rowAt(0)
-        if first < 0:
-            first = 0
-        last = view.rowAt(max(0, vp.height() - 1))
-        if last < 0:
-            last = row_count - 1
         # x 偏移(逻辑列 → 冻结带内固定 x)。
         x_by_col = {}
         _x = x_start
@@ -2196,11 +2194,14 @@ def paint_frozen_columns(
                 span_origins[rectangle] = cached
             return cached
 
-        for r in range(first, min(last + 1, row_count)):
-            if view.isRowHidden(r):
-                continue
+        y = dirty.top()
+        while y <= dirty.bottom():
+            r = view.rowAt(y)
+            if r < 0:
+                break
             row_top = view.rowViewportPosition(r)
             row_h = view.rowHeight(r)
+            y = max(y + 1, row_top + row_h)
             for ci, c in enumerate(cols):
                 idx = model.index(r, c)
                 vr = view.visualRect(idx)
@@ -2434,7 +2435,7 @@ class _FrozenPaintTableView(QTableView):
         cols = self._frozen_cols()
         if cols and len(cols) < len(self._visible_cols()):
             # 画在 viewport 上 → 列 0 起点恒为 viewport-local x=0。
-            paint_frozen_columns(self, cols, 0)
+            paint_frozen_columns(self, cols, 0, exposed=event.rect())
 
     def scrollContentsBy(self, dx, dy):  # type: ignore[override]
         super().scrollContentsBy(dx, dy)
@@ -2549,6 +2550,9 @@ class Grid(_GridSelectionView):
         from costflow.views.shell import theme as _shell_theme
 
         self.setStyleSheet(_shell_theme.grid_qss())
+        # The grid stylesheet supplies an opaque base across the viewport.
+        # Let Qt move its existing pixels on a wheel event and paint only the exposed strip.
+        self.viewport().setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.setSortingEnabled(False)
         self.verticalHeader().setDefaultSectionSize(22)
@@ -3014,9 +3018,12 @@ class Grid(_GridSelectionView):
         model._remember_collapsed_row_ids()
         # 修#10 hot loop: 40k 行折叠时镜像调用是纯浪费
         if _FROZEN_VIEW_MIRROR_OFF:
+            already_visible = self.verticalHeader().hiddenSectionCount() == 0
             for r in range(total):
                 lvl = levels[r] if r < len(levels) else 0
-                self.setRowHidden(r, n >= 1 and lvl > n)
+                hide = n >= 1 and lvl > n
+                if hide or not already_visible:
+                    self.setRowHidden(r, hide)
         else:
             for r in range(total):
                 lvl = levels[r] if r < len(levels) else 0
@@ -3760,7 +3767,7 @@ class Grid(_GridSelectionView):
         if self._frozen_count > 0:
             cols = self._frozen_logical_columns()
             if cols and len(cols) < len(self._visible_logical_columns()):
-                paint_frozen_columns(self, cols, 0)
+                paint_frozen_columns(self, cols, 0, exposed=event.rect())
 
     def keyPressEvent(self, event):  # type: ignore[override]
         # bug2(owner 2026-06-23): Excel 式 —— 选中单元格按 Delete/Backspace 清空该格。

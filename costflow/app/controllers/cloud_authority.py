@@ -510,6 +510,11 @@ def _prepare_cloud_grid(context, snapshot, *, cancelled=None, base_projection=No
 
         layout_key = layout_binding(snapshot, context)
         warm = getattr(snapshot.rows, "__dict__", {}).pop("_prepared_display_read", None)
+        packaged_display = getattr(snapshot.rows, "packaged_display", None)
+        if warm is None and packaged_display is not None:
+            packaged = packaged_display(context)
+            if packaged is not None:
+                warm = (layout_key, *packaged)
         if warm is not None and warm[0] != layout_key:
             warm = None
         saved_layout = warm[1] if warm is not None else search_store.read_flow_layout(snapshot.scope, layout_key)
@@ -2209,7 +2214,7 @@ class CloudAuthorityMixin:
         snapshot = self.__dict__.get("_v2_cloud_snapshot")
         mode = getattr(self, "_v2_view_mode", None)
         if snapshot is not None and mode is not None:
-            rows = tuple(getattr(snapshot, "rows", ()) or ())
+            rows = getattr(snapshot, "rows", ()) or ()
             snapshot_state = str(getattr(snapshot, "state", "") or "")
             display = self.__dict__.get("_v2_cloud_financial_display")
             warning_message = _budget_allocation_warning_message(display)
@@ -4775,6 +4780,11 @@ class CloudAuthorityMixin:
                 or _cloud_scope_identity(scope) != _cloud_scope_identity(self._v2_cloud_scope_for_mode(mode))
                 or self.__dict__.get("_v2_cloud_loading_scope") is None):
             return
+        displayed = self.__dict__.get("_v2_cloud_snapshot")
+        if (displayed is not None
+                and _cloud_scope_identity(displayed.scope) == _cloud_scope_identity(scope)
+                and _snapshot_has_complete_last_known_view(displayed)):
+            return  # This transfer is in the background while the complete table is usable.
         from costflow.services.i18n import current_language
 
         english = current_language().startswith("en")
@@ -11523,7 +11533,7 @@ def _flow_prefetch_snapshot_identity(snapshot: Any) -> tuple[Any, ...] | None:
         str(getattr(snapshot, "page_cursor", "") or ""),
         str(getattr(snapshot, "next_cursor", "") or ""),
         bool(getattr(snapshot, "has_more", False)),
-        len(tuple(getattr(snapshot, "rows", ()) or ())),
+        len(getattr(snapshot, "rows", ()) or ()),
     )
 
 

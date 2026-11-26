@@ -302,7 +302,9 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
                 def put(parts, body):
                     identity = lookup(key, *parts)
                     sealed = cipher.encrypt(zlib.compress(body, 1), [FORMAT.encode(), identity])
-                    db.execute("INSERT INTO entries VALUES (?,?,?)", (identity, sealed, content_digest(key, identity, body)))
+                    digest = content_digest(key, identity, body)
+                    db.execute("INSERT INTO entries VALUES (?,?,?)", (identity, sealed, digest))
+                    return digest
 
                 counts = dict(original.execute("SELECT name,row_count FROM collections"))
                 if set(counts) != set(BUSINESS_TABLES):
@@ -346,7 +348,16 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
                 view_count = 0
                 for project, view, selected, manifest, body in original.execute("SELECT * FROM desktop_views"):
                     header = json.loads(manifest)
-                    put(("view", project, view, selected), frame(header, gzip.decompress(body)))
+                    data = gzip.decompress(body)
+                    source_digest = put(("view", project, view, selected), frame(header, data))
+                    if (project == "__org__" and view == "flow"
+                            and header.get("content_hash_schema") == "flow_bucket_root.v1"
+                            and header["total_count"] > 1000):
+                        from costflow.services.cloud_runtime import CloudScope
+                        from scripts.prepare_edition_flow_display import prepare
+
+                        scope = CloudScope("edition", org, project, view, tuple(json.loads(selected)))
+                        prepare(put, scope, selected, header, data, source_digest)
                     put(("cursor", project, view, selected), str(header["event_sequence"]).encode())
                     view_count += 1
                     if project == "__org__":

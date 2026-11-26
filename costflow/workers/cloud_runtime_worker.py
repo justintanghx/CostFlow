@@ -139,7 +139,6 @@ class CloudSnapshotWorker(QThread):
                 self.load_progress.emit(self._generation, self._scope,
                     {"stage": stage, "received": received, "total": total})
         with cycle(), (observe(progress) if callable(observe) else nullcontext()), ExitStack() as pending:
-            progress("request", 0, 0)
             self._load(pending)
 
     def _load(self, pending) -> None:
@@ -198,6 +197,7 @@ class CloudSnapshotWorker(QThread):
                     _mark_perf("CLOUD-CACHE-REJECTED", error=type(exc).__name__)
         if self._cancelled.is_set():
             return
+        self.load_progress.emit(self._generation, self._scope, {"stage": "request", "received": 0, "total": 0})
         try:
             if self._query_first_page:
                 snapshot = self._state.load_query(

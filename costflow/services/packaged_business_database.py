@@ -200,6 +200,30 @@ def remembered_offline_reader(cloud):
     return None
 
 
+def read_prepared_flow(path, scope, keys):
+    """Read the release-built FLOW index using the identity established at login."""
+    if keys is None or scope.view_key != "flow" or scope.project_id != "__org__" or not path.is_file():
+        return None
+    from cryptography.exceptions import InvalidTag
+
+    from . import packaged_flow
+
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        fmt, expected = db.execute("SELECT format,key_id FROM edition_format").fetchone()
+        key = keys.get(scope.org_id, scope.account_id, expected, cached_only=True)
+        if fmt != FORMAT or key is None:
+            return None
+        selected = json.dumps(sorted(scope.project_ids), separators=(",", ":"))
+        try:
+            return packaged_flow.read(path, db, key, scope, selected)
+        except (InvalidTag, ValueError, TypeError, KeyError, sqlite3.DatabaseError, zlib.error) as exc:
+            import logging
+
+            logging.getLogger(__name__).warning("Packaged FLOW index rejected (%s)", type(exc).__name__)
+            return None
+
+
 def read_packaged_snapshot(path: Path, scope, *, keys=None, records=None):
     """Read one verified scope from the immutable installation or an isolated build input."""
     from .cloud_runtime import (

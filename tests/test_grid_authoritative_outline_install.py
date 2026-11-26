@@ -35,7 +35,8 @@ def test_authoritative_outline_applies_each_row_once(qapp, monkeypatch, mirror, 
     rows = _rows()
     try:
         grid.apply_authoritative_rows(rows=rows, mode=ViewMode.FLOW, frozen_count=2)
-        assert Counter(row for row, _hidden in calls) == Counter(range(len(rows)))
+        affected = range(len(rows)) if mirror else [i for i, row in enumerate(rows) if row.cost_code_level > row_level]
+        assert Counter(row for row, _hidden in calls) == Counter(affected)
         for index, row in enumerate(rows):
             expected = row.cost_code_level > row_level
             assert grid.isRowHidden(index) == expected
