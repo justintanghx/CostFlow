@@ -823,6 +823,7 @@ def execute_direct_create_ui_entry(
     """Invoke the representative contract UUID create through its shipping Qt entry."""
     from unittest.mock import Mock, patch
 
+    from PyQt6 import sip
     from PyQt6.QtCore import QEvent, QObject, QTimer
     from PyQt6.QtWidgets import QApplication, QDialog, QInputDialog, QWidget
 
@@ -846,14 +847,18 @@ def execute_direct_create_ui_entry(
         observed = False
 
         def eventFilter(self, watched, event):
-            if (event.type() == QEvent.Type.Show and isinstance(watched, QInputDialog)
-                    and watched.parentWidget() is parent_widget and not self.observed):
+            if self.observed or event.type() != QEvent.Type.Show or not watched.inherits("QInputDialog"):
+                return False
+            # A ChildAdded observer can retain a QWidget wrapper before Qt finishes
+            # constructing the input dialog. Resolve its native type at Show time.
+            dialog = sip.cast(watched, QInputDialog)
+            if dialog.parentWidget() is parent_widget:
                 self.observed = True
 
                 def accept_name():
-                    watched.setTextValue(answers[0])
+                    dialog.setTextValue(answers[0])
                     self.answered = True
-                    watched.done(QDialog.DialogCode.Accepted)
+                    dialog.done(QDialog.DialogCode.Accepted)
 
                 QTimer.singleShot(0, accept_name)
             return False

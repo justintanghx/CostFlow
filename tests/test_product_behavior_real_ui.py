@@ -2053,6 +2053,45 @@ def test_contract_create_ui_entry_uses_uuid_and_dialog_product_paths(qapp) -> No
     assert uuid_receipt["dialog_answer_count"] == 1
 
 
+@pytest.mark.real_qt_input_dialog
+def test_contract_create_answers_dialog_with_early_widget_wrapper(qapp) -> None:
+    from PyQt6.QtWidgets import QInputDialog, QWidget
+
+    wrappers = []
+
+    class Parent(QWidget):
+        def childEvent(self, event):
+            if event.added():
+                wrappers.append(event.child())
+            super().childEvent(event)
+
+    window = Parent()
+    button = QPushButton(window)
+    window._v2_top_toolbar = SimpleNamespace(btn_master_add_row=button)
+    answers = []
+    button.clicked.connect(lambda: answers.append(QInputDialog.getText(window, "Contract", "Name")))
+
+    def close_unanswered_dialog():
+        dialog = qapp.activeModalWidget()
+        if dialog is not None and dialog.inherits("QInputDialog") and dialog.parentWidget() is window:
+            dialog.close()
+
+    timeout = QTimer(window)
+    timeout.setSingleShot(True)
+    timeout.timeout.connect(close_unanswered_dialog)
+    timeout.start(3000)
+    try:
+        receipt = harness.execute_direct_create_ui_entry(
+            window, strategy="uuid", entity_id="example", dialog_answers=("Example contract",),
+            await_complete=lambda: None,
+        )
+    finally:
+        timeout.stop()
+        window.close()
+    assert receipt["dialog_answer_count"] == 1
+    assert answers == [("Example contract", True)]
+
+
 def test_measure_operation_separates_first_stable_from_complete_and_uses_real_deltas(
     real_main_window,
 ) -> None:
