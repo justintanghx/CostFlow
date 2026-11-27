@@ -1,5 +1,9 @@
 # CostFlow_X 版本演进
 
+## 2.4.32
+
+- For future updates started in this version, allow local reconstruction of a verified software package to finish on slower disks after the incremental download completes.
+
 ## 2.4.31
 
 - Prepare the standard grouped FLOW table and its full local search index when building the installer. A first open can use them while the business API is unavailable or updating.
