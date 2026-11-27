@@ -6059,7 +6059,10 @@ class MainWindow(
                     self._v2_load_header_state_for_mode(view)
                 except Exception:
                     pass
-                self._v2_refresh_grid()
+                if self._v2_cloud_authority_active():
+                    self._v2_bind_local_view(view, render=True)
+                else:
+                    self._v2_refresh_grid()
                 try:
                     self._v2_apply_frozen_count_for_mode()
                 except Exception:
@@ -6427,8 +6430,11 @@ class MainWindow(
                     t("export.cloud.incomplete"),
                 )
                 return
-            v2_rows = self._v2_grid_export_rows()
-            if v2_rows:
+            grid = self._v2_dyn_grid
+            model = grid.model()
+            if model is not None and model.columnCount() and any(
+                not grid.isRowHidden(index) for index in range(model.rowCount())
+            ):
                 if mode == "excel":
                     export_language = self._v2_pick_export_language()
                     if export_language is None:
@@ -6462,6 +6468,10 @@ class MainWindow(
                         "CSV Files (*.csv)",
                     )
                     if not path:
+                        return
+                    v2_rows = self._v2_grid_export_rows()
+                    if not v2_rows:
+                        QMessageBox.information(self, t("export.generic.title"), t("export.generic.none"))
                         return
                     with open(path, "w", newline="", encoding="utf-8-sig") as f:
                         writer = csv.DictWriter(f, fieldnames=list(v2_rows[0].keys()))

@@ -220,6 +220,13 @@ class FilteringMixin:
         incremental_args = {"incremental": True} if incremental else {}
         view_key = str(getattr(getattr(self, "_v2_view_mode", None), "value", "") or "")
         flow_base_complete = getattr(self, "_v2_flow_base_is_complete", None)
+        if view_key == "flow" and callable(flow_base_complete) and not flow_base_complete():
+            if only_if_active:
+                return False
+            if not self._v2_bind_local_view(self._v2_view_mode):
+                self._v2_set_incomplete_flow_filter_banner(_ui_t("status.cloud.local_view_incomplete"), tone="warning")
+                self._v2_update_filter_status_label()
+                return True
         flow_query_active = bool(
             self.__dict__.get("_v2_cloud_flow_query_hash")
             or self.__dict__.get("_v2_cloud_flow_pending_query_hash")
@@ -284,46 +291,6 @@ class FilteringMixin:
                 self._v2_update_filter_status_label()
                 return False
             apply_rows(row_ids=None, **incremental_args)
-            self._v2_update_filter_status_label()
-            return True
-
-        # A paged FLOW base is not a complete filtering authority.  Never
-        # repaint a first-page subset as though it were the database result.
-        # Conditions that have a lossless server representation are compiled
-        # onto the revision-bound FLOW query; local-only conditions leave the
-        # last verified surface intact until background prefetch completes.
-        if (
-            view_key == "flow"
-            and callable(flow_base_complete)
-            and not flow_base_complete()
-        ):
-            filters_active = bool(
-                project_matcher is not None
-                or conditions
-                or selected_sources
-                or selected_statuses
-                or header_presentation
-                or flow_query_active
-            )
-            if not filters_active and only_if_active:
-                self._v2_update_filter_status_label()
-                return False
-            compile_filters = getattr(self, "_v2_flow_server_query_filters", None)
-            compiled = compile_filters() if callable(compile_filters) else None
-            if compiled is None:
-                self._v2_update_filter_status_label()
-                return True
-            request_query = getattr(self, "_v2_request_flow_query", None)
-            if callable(request_query) and request_query(
-                search="",
-                header_filters=compiled,
-            ):
-                self._v2_update_filter_status_label()
-                return True
-            self._v2_set_incomplete_flow_filter_banner(
-                _ui_t("status.cloud.flow_query_unavailable"),
-                tone="error",
-            )
             self._v2_update_filter_status_label()
             return True
 

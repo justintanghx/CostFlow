@@ -975,7 +975,11 @@ class BusinessApiClient:
         request_timeout = self._timeout if timeout_seconds is None else float(timeout_seconds)
         request = urllib.request.Request(url, data=body, headers=headers, method=method)
         context = None
-        if url.lower().startswith("https"):
+        # Lark sign-in uses the system HTTPS handler, as in 2.4.26.
+        system_login_tls = self._verify_tls and not self._ca_cert and urllib.parse.urlsplit(url).path.endswith(
+            ("/auth/lark/start", "/auth/lark/poll")
+        )
+        if url.lower().startswith("https") and not system_login_tls:
             context = self._tls_context_cache.get(verify_tls=self._verify_tls, ca_cert=self._ca_cert)
         if url.lower().startswith("http://"):
             opener = _plain_http_opener()

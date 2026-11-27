@@ -3914,35 +3914,12 @@ class CloudAuthorityMixin:
 
         if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
             return False
-        loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
-        if self._v2_flow_base_is_complete() and (
-            loading_scope is None or self._v2_flow_refresh_has_readable_base()
-        ):
+        if self._v2_flow_base_is_complete() or self._v2_bind_local_view(ViewMode.FLOW):
             return False
-        self._v2_cloud_flow_complete_action = action if callable(action) else None
-        self._v2_set_data_state_banner(
-            t("status.cloud.loading_complete_flow"),
-            tone="loading",
-        )
-        if loading_scope is not None:
-            return True
-        worker = self.__dict__.get("_v2_cloud_flow_prefetch_worker")
-        if worker is None or not worker.isRunning():
-            scope = self.__dict__.get("_v2_cloud_flow_scope")
-            state = self.__dict__.get("_v2_cloud_authority_state")
-            base = self.__dict__.get("_v2_cloud_flow_base_snapshot")
-            generation = state.current_generation(scope) if state is not None else None
-            if not (
-                scope is not None
-                and base is not None
-                and generation is not None
-                and self._v2_start_flow_prefetch(scope, generation, base)
-            ):
-                self._v2_cloud_flow_complete_action = None
-                self._v2_set_data_state_banner(
-                    t("status.cloud.flow_cache_failed"),
-                    tone="warning",
-                )
+        if (self.__dict__.get("_v2_cloud_loading_scope") is not None
+                or self.__dict__.get("_v2_cloud_flow_prefetch_worker") is not None):
+            self._v2_cloud_flow_complete_action = action
+        self._v2_set_data_state_banner(t("status.cloud.local_view_incomplete"), tone="warning")
         return True
 
     def _v2_run_flow_complete_action(self) -> None:
@@ -4101,7 +4078,7 @@ class CloudAuthorityMixin:
             return False
         if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
             return False
-        if self._v2_flow_base_is_complete():
+        if self._v2_flow_base_is_complete() or self._v2_bind_local_view(ViewMode.FLOW):
             # A background fill can finish while a server-query subset owns
             # the grid.  A new search must scan the verified full base, not
             # that stale subset.
@@ -4122,39 +4099,13 @@ class CloudAuthorityMixin:
                 if callable(reapply):
                     reapply(only_if_active=True)
             return False
-        # Free-text search is defined over the displayed cells.  Several cells
-        # are localized/derived (for example split-row labels and attachment
-        # counts), so a language-neutral SQL LIKE query cannot be proven
-        # equivalent.  Wait for the verified complete cache, then run the exact
-        # same local display search used after loading; never turn a server-side
-        # semantic mismatch into a false "no matches" result.
+        from PyQt6.QtCore import QTimer
+
         self._v2_cloud_flow_search_dialog = dialog
         self._v2_cloud_flow_search_query = str(query or "")
-        if self.__dict__.get("_v2_cloud_loading_scope") is not None:
-            self._v2_cloud_flow_deferred_search_dialog = dialog
-            self._v2_cloud_flow_deferred_search_query = str(query or "")
-            return True
-        prefetch = self.__dict__.get("_v2_cloud_flow_prefetch_worker")
-        if prefetch is None or not prefetch.isRunning():
-            scope = self.__dict__.get("_v2_cloud_flow_scope")
-            state = self.__dict__.get("_v2_cloud_authority_state")
-            base = self.__dict__.get("_v2_cloud_flow_base_snapshot")
-            generation = state.current_generation(scope) if state is not None else None
-            started = bool(
-                scope is not None
-                and base is not None
-                and generation is not None
-                and self._v2_start_flow_prefetch(scope, generation, base)
-            )
-            if not started:
-                from PyQt6.QtCore import QTimer
-
-                QTimer.singleShot(
-                    0,
-                    lambda: self._v2_finish_flow_query_search_failure(
-                        t("status.cloud.flow_query_unavailable")
-                    ),
-                )
+        QTimer.singleShot(0, lambda: self._v2_finish_flow_query_search_failure(
+            t("status.cloud.local_view_incomplete")
+        ))
         return True
 
     def _v2_flow_query_request_is_current(
@@ -4845,59 +4796,49 @@ class CloudAuthorityMixin:
         hint.setText(message)
         hint.setStyleSheet("color: #b06000;" if status == "failed" else "color: #666;")
 
-    def _v2_load_authoritative_view_for_export(self, mode: ViewMode) -> bool:
-        """Synchronously bind the exact verified cloud scope before taking an export snapshot."""
-
-        runtime = self._v2_cloud_runtime_instance()
-        grid = getattr(self, "_v2_dyn_grid", None)
-        if runtime is None or grid is None:
+    def _v2_bind_local_view(self, mode: ViewMode, *, render: bool = False) -> bool:
+        """Use the displayed scope or its complete local snapshot without an online refresh."""
+        if self._v2_cloud_runtime_instance() is None:
             return False
+        scope = self._v2_cloud_scope_for_mode(mode)
+        current = self.__dict__.get("_v2_cloud_snapshot")
+        same_scope = current is not None and _cloud_scope_identity(current.scope) == _cloud_scope_identity(scope)
+        displayed_complete = same_scope and (
+            self._v2_flow_base_is_complete() if mode == ViewMode.FLOW else _snapshot_has_complete_last_known_view(current)
+        )
+        if displayed_complete and not render:
+            return True
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is None:
-            state = CloudAuthorityState()
-            self._v2_cloud_authority_state = state
-        scope = self._v2_cloud_scope_for_mode(mode)
-        generation = state.begin(scope)
-        snapshot = state.load(runtime, scope, generation=generation)
-        self._v2_on_authoritative_view_loaded(
-            generation,
-            scope,
-            snapshot,
-            local_repaint=True,
-        )
-        published = self.__dict__.get("_v2_cloud_snapshot")
-        if published is not snapshot:
             return False
-        if mode != ViewMode.FLOW:
-            return True
-        while bool(getattr(published, "has_more", False)):
-            cursor = str(getattr(published, "next_cursor", "") or "")
-            if not cursor:
+        local = current if displayed_complete else state.current(scope)
+        preview = displayed_complete and bool(self.__dict__.get("_v2_cloud_showing_last_known"))
+        if not _snapshot_has_complete_last_known_view(local):
+            reader = getattr(self._v2_cloud_runtime_instance(), "load_validated_view_snapshot", None)
+            if reader is None:
                 return False
-            self._v2_cloud_flow_pending_cursor = cursor
-            page = state.load_page(
-                runtime,
-                scope,
-                generation=generation,
-                cursor=cursor,
-                expected_revision=snapshot.revision,
-                expected_logical_hash=snapshot.logical_hash,
-            )
-            self._v2_on_authoritative_view_loaded(
-                generation,
-                scope,
-                page,
-                local_repaint=True,
-            )
-            next_published = self.__dict__.get("_v2_cloud_snapshot")
-            if next_published is published:
+            try:
+                local = reader(scope, last_known=True, cached_key_only=True)
+            except (CloudRuntimeError, SnapshotValidationError, ValueError, OSError):
                 return False
-            published = next_published
-        return bool(
-            published is not None
-            and len(getattr(published, "rows", ()))
-            == int(getattr(published, "total_count", 0) or 0)
+            preview = True
+        if not _snapshot_has_complete_last_known_view(local) or _cloud_scope_identity(local.scope) != _cloud_scope_identity(scope):
+            return False
+        generation = state.current_generation(scope)
+        if generation is None:
+            generation = state.begin(scope)
+        if preview and local is not current:
+            loading = self.__dict__.get("_v2_cloud_loading_scope")
+            self._v2_on_last_known_view_loaded(generation, scope, local)
+            self._v2_cloud_loading_scope = loading
+        else:
+            self._v2_on_authoritative_view_loaded(generation, scope, local, local_repaint=True)
+        return self.__dict__.get("_v2_cloud_snapshot") is local and (
+            mode != ViewMode.FLOW or self._v2_flow_base_is_complete()
         )
+
+    def _v2_load_authoritative_view_for_export(self, mode: ViewMode) -> bool:
+        return self._v2_bind_local_view(mode, render=bool(self.__dict__.get("_v2_export_in_progress")))
 
     def _v2_repaint_current_authoritative_view(self) -> bool:
         """Republish the verified current scope without issuing business HTTP."""
@@ -5312,8 +5253,10 @@ class CloudAuthorityMixin:
             return
         current = self.__dict__.get("_v2_cloud_snapshot")
         if current is not None and _cloud_scope_identity(current.scope) == _cloud_scope_identity(scope):
-            if (not self.__dict__.get("_v2_cloud_showing_last_known")
-                    or snapshot.event_sequence <= current.event_sequence):
+            if (snapshot.event_sequence < current.event_sequence
+                    or (_snapshot_has_complete_last_known_view(current) and (
+                        not self.__dict__.get("_v2_cloud_showing_last_known")
+                        or snapshot.event_sequence == current.event_sequence))):
                 return
         if not _snapshot_has_complete_last_known_view(snapshot):
             return
@@ -5351,7 +5294,7 @@ class CloudAuthorityMixin:
             return
         self._v2_cloud_project_repair_token = None
         pending = self.__dict__.get("_v2_cloud_prepared_grid")
-        if (pending is not None and pending[0] == generation
+        if (not local_repaint and pending is not None and pending[0] == generation
                 and pending[1].snapshot_identity == snapshot_presentation_identity(snapshot)):
             context = _capture_cloud_grid_context(
                 self, mode, hidden_keys=self._v2_hidden_keys_for_mode(mode), candidate_fallback=False,
@@ -6563,26 +6506,11 @@ class CloudAuthorityMixin:
         if not isinstance(mode, ViewMode) or grid is None:
             return
         if mode == ViewMode.FLOW and not self._v2_flow_base_is_complete():
-            compile_filters = getattr(self, "_v2_flow_server_query_filters", None)
-            compiled = compile_filters() if callable(compile_filters) else None
-            if compiled is None:
-                # The compiler owns the explicit unsupported-condition banner.
-                # Keep the last verified surface intact rather than presenting
-                # a filter over only the first loaded page.
+            if not self._v2_bind_local_view(mode):
+                self._v2_set_data_state_banner(t("status.cloud.local_view_incomplete"), tone="warning")
                 self._v2_update_header_markers()
                 self._v2_update_filter_status_label()
                 return
-            if not self._v2_request_flow_query(
-                search="",
-                header_filters=compiled,
-            ):
-                self._v2_set_data_state_banner(
-                    t("status.cloud.flow_query_unavailable"),
-                    tone="error",
-                )
-            self._v2_update_header_markers()
-            self._v2_update_filter_status_label()
-            return
         if not self._v2_apply_cloud_filters_locally():
             self._v2_apply_current_cloud_rows_locally()
         self._v2_update_header_markers()

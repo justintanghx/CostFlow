@@ -138,7 +138,7 @@ def test_current_cloud_export_stops_when_complete_authority_cannot_be_loaded(
     w.export_data("csv")
 
     assert messages
-    assert "没有使用过期数据" in messages[0][1]
+    assert "本地尚无当前范围的完整数据" in messages[0][1]
 
 
 def test_verified_empty_cloud_export_never_falls_back_to_legacy_rows(
@@ -156,7 +156,7 @@ def test_verified_empty_cloud_export_never_falls_back_to_legacy_rows(
     w.filtered_records = [{"legacy": "must-not-export"}]
     monkeypatch.setattr(w, "_v2_cloud_authority_active", lambda: True)
     monkeypatch.setattr(w, "_v2_load_authoritative_view_for_export", lambda _mode: True)
-    monkeypatch.setattr(w, "_v2_grid_export_rows", lambda: [])
+    w._v2_dyn_grid.set_rows([])
     monkeypatch.setattr(
         "costflow.app.main_window.QMessageBox.information",
         lambda _parent, title, message: messages.append((title, message)),

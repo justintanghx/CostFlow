@@ -46,6 +46,7 @@ _LOGIN_FAILURE_KEYS = {
     "login_rejected": "login.authentication_failed.message",
     "login_temporarily_locked": "login.temporarily_locked.message",
     "invalid_token": "login.authentication_failed.message",
+    "business_api_error": "login.service_unavailable.message",
     "session_backend_unavailable": "login.service_unavailable.message",
     "session_registration_failed": "login.service_unavailable.message",
     "session_not_active": "login.active_session_missing.message",

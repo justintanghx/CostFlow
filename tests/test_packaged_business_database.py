@@ -92,6 +92,8 @@ def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_p
     runtime._packaged_org_provider = lambda: scope.org_id
     adapter.offline = True
     initial_calls = adapter.manifest_calls, adapter.snapshot_calls
+    assert runtime.load_validated_view_snapshot(scope, last_known=True, cached_key_only=True) is None
+    assert fetches == []
     for view in sorted(PROJECT_FACT_VIEW_KEYS):
         target = replace(scope, view_key=view)
         local = runtime.load_validated_view_snapshot(target, last_known=True)

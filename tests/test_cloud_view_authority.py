@@ -1796,7 +1796,7 @@ def test_cloud_project_info_publication_shows_master_import_toolbar(
     assert not window._v2_top_toolbar.btn_master_import.isHidden()
 
 
-def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server(
+def test_paged_cloud_flow_local_filters_and_search_never_request_server(
     loaded_window,
     qapp,
     monkeypatch,
@@ -2029,22 +2029,11 @@ def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server
         )
     }
     window._v2_apply_header_filters()
-    # The source is still paged.  Preserve the verified first-page surface and
-    # its authoritative footer until the revision-bound server result arrives;
-    # never present a local first-page subset as the database answer.
+    # The local view is incomplete. Keep its rows and footer; presentation
+    # actions must not start remote queries or report first-page false misses.
     assert visible_leaf_ids() == ["flow-visible", "flow-stable"]
     assert window._v2_dyn_grid._footer_active is True
-    assert query_requests == [
-        {
-            "search": "",
-            "header_filters": {
-                "request_no": HeaderFilterSpec(
-                    column_key="request_no",
-                    selected_values={"REQ-1"},
-                )
-            },
-        }
-    ]
+    assert query_requests == []
     assert runtime.page_calls == []
     rows = {row.row_id: row for row in window._v2_cloud_flow_base_rows}
     assert rows["flow-visible"].cells["flow_detail"] == "Visible details"
@@ -2075,7 +2064,7 @@ def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server
     qapp.processEvents()
     # Free text is defined over localized display cells, so it waits for the
     # complete verified cache instead of pretending SQL storage semantics are
-    # equivalent.  Header/sort filters still use revision-bound server queries.
+    # equivalent. Header filters and sorts also stay local.
     assert query_requests == requests_before_search
     assert window.search_dialog.matches == []
     assert all(
@@ -2121,6 +2110,7 @@ def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server
     assert not window._v2_dyn_grid.isRowHidden(2)
 
     assert page_requests == []
+    assert query_requests == []
     assert new_workers == []
     assert runtime.page_calls == []
     from costflow.services.cloud_runtime import CloudScope
@@ -2588,12 +2578,12 @@ def test_flow_first_page_prefetches_verified_complete_cache_and_paints_once(
     assert window._v2_data_state_progress.isHidden()
 
 
-def test_incomplete_flow_load_starts_prefetch_after_persisted_filter_query(
+def test_incomplete_flow_load_warms_cache_independently_of_persisted_filter(
     loaded_window,
     qapp,
     monkeypatch,
 ) -> None:
-    """A persisted filter may advance the foreground generation, not drop cache fill."""
+    """A persisted filter starts no foreground request and leaves cache warming independent."""
 
     from costflow.app.controllers import cloud_authority as cloud_authority_module
 
@@ -2699,12 +2689,10 @@ def test_incomplete_flow_load_starts_prefetch_after_persisted_filter_query(
 
     window._v2_on_authoritative_view_loaded(generation, scope, paged)
 
-    assert len(query_workers) == 1
+    assert query_workers == []
     assert len(prefetch_workers) == 1
-    query = query_workers[0]
     prefetch = prefetch_workers[0]
-    assert query._generation > generation
-    assert prefetch._generation == query._generation
+    assert prefetch._generation == generation
     assert prefetch._base_snapshot is window._v2_cloud_flow_base_snapshot
     assert window._v2_cloud_flow_prefetch_worker is prefetch
 

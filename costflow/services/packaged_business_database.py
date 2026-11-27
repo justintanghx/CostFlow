@@ -196,7 +196,7 @@ def read_prepared_flow(path, scope, keys):
             return None
 
 
-def read_packaged_snapshot(path: Path, scope, *, keys=None, records=None):
+def read_packaged_snapshot(path: Path, scope, *, keys=None, records=None, cached_only=False):
     """Read one verified scope from the immutable installation or an isolated build input."""
     from .cloud_runtime import (
         SnapshotEnvelope,
@@ -219,7 +219,9 @@ def read_packaged_snapshot(path: Path, scope, *, keys=None, records=None):
             format_id, expected_key = conn.execute("SELECT format,key_id FROM edition_format").fetchone()
             if format_id != FORMAT:
                 raise ValueError("unsupported business database format")
-            key = keys.get(scope.org_id, scope.account_id, expected_key)
+            key = keys.get(scope.org_id, scope.account_id, expected_key, cached_only=cached_only)
+            if key is None:
+                return None
             entry = read_entry(conn, key, "edition", scope.org_id)
             if entry is None:
                 return None

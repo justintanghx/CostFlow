@@ -2263,7 +2263,7 @@ class HttpCloudRuntime:
                 cycle["preview"] = (next_epoch, *preview[1:])
         return self.load_authoritative_snapshot(scope)
 
-    def _read_packaged_edition(self, scope):
+    def _read_packaged_edition(self, scope, *, cached_only=False):
         if self._packaged_org_provider is None or self._packaged_org_provider() != scope.org_id:
             return None
         from .packaged_business_database import (
@@ -2280,7 +2280,7 @@ class HttpCloudRuntime:
         prepared = read_prepared_flow(path, scope, self._edition_keys)
         if prepared is not None:
             return prepared[0]
-        return read_packaged_snapshot(path, scope, keys=self._edition_keys, records=self._record_sync)
+        return read_packaged_snapshot(path, scope, keys=self._edition_keys, records=self._record_sync, cached_only=cached_only)
 
     @property
     def business_record_update_deferred(self):
@@ -2845,7 +2845,7 @@ class HttpCloudRuntime:
         return self.load_validated_view_snapshot(scope, last_known=True, prepare_grouped_display=True)
 
     def load_validated_view_snapshot(self, scope: CloudScope, *, last_known: bool = False,
-                                     revalidate: bool = False, prepare_grouped_display: bool = False):
+                                     revalidate: bool = False, prepare_grouped_display: bool = False, cached_key_only: bool = False):
         """Return a UI snapshot through this runtime's private verification path.
 
         This accepts a scope, never caller-provided bytes or a wire trust flag.
@@ -2887,7 +2887,7 @@ class HttpCloudRuntime:
             cycle = getattr(self._snapshot_load_local, "cycle", None)
             if last_known:
                 preview = self._load_last_known_snapshot(scope, consume_fresh=consume_fresh,
-                                                         prepare_grouped_display=prepare_grouped_display)
+                                                         prepare_grouped_display=prepare_grouped_display, cached_key_only=cached_key_only)
                 envelope = None if preview is None else preview.envelope
             else:
                 load = self.revalidate_authoritative_snapshot if revalidate else self.load_authoritative_snapshot
@@ -3005,13 +3005,13 @@ class HttpCloudRuntime:
         return None if loaded is None else loaded.envelope
 
     def _load_last_known_snapshot(self, scope: CloudScope, *, consume_fresh=None,
-                                  prepare_grouped_display=False) -> _LastKnownSnapshotLoad | None:
+                                  prepare_grouped_display=False, cached_key_only=False) -> _LastKnownSnapshotLoad | None:
         if self._uses_project_facts(scope):
             # A slow online confirmation can own the download lock for the
             # entire network timeout. Local previews have their own lock and
             # still verify the content, account, scope and authority epoch.
             with self._project_fact_lock(scope, local_read=True):
-                facts = self._load_last_known_snapshot(self._project_facts_scope(scope))
+                facts = self._load_last_known_snapshot(self._project_facts_scope(scope), cached_key_only=cached_key_only)
                 if facts is None:
                     return None
                 envelope = self._materialize_project_facts(scope, facts.envelope, remember=False)
@@ -3057,7 +3057,7 @@ class HttpCloudRuntime:
                             view = deepcopy(view)
                         return _LastKnownSnapshotLoad(envelope, preview_epoch, view)
             if cursor > latest:
-                envelope = self._read_packaged_edition(scope)
+                envelope = self._read_packaged_edition(scope, cached_only=cached_key_only)
                 if envelope is not None and envelope.manifest.event_sequence > latest:
                     _validate_authoritative_snapshot_payload(envelope, expected_scope=scope,
                                                             authorized_project_ids=self._authorized_project_ids)
@@ -3126,7 +3126,7 @@ class HttpCloudRuntime:
                 else:
                     envelope = owned_reader(scope, consume_fresh=consume_current)
         if envelope is None:
-            envelope = self._read_packaged_edition(scope)
+            envelope = self._read_packaged_edition(scope, cached_only=cached_key_only)
             cycle = getattr(self._snapshot_load_local, "cycle", None)
             if cycle is not None and envelope is not None:
                 cycle["edition_base"] = envelope

@@ -114,8 +114,39 @@ def test_disk_flow_paints_before_http_and_keeps_local_reads(
         assert not window._v2_dispatch_authoritative_mutation(object())
         assert not window._v2_require_complete_flow(lambda: None)
         assert not window._v2_prepare_search_rows("leaf", object())
-        assert adapter.snapshot_calls == 0
         assert not main_thread_grouping, "complete cached display must be prepared on the worker"
+        if outage:
+            import csv
+            from unittest.mock import Mock
+
+            with monkeypatch.context() as offline:
+                offline.setattr(runtime, "load_validated_view_snapshot", Mock(side_effect=AssertionError("reread")))
+                offline.setattr(window, "_v2_request_flow_query", Mock(side_effect=AssertionError("query")))
+                offline.setattr(window, "_v2_start_flow_prefetch", Mock(side_effect=AssertionError("prefetch")))
+                outfile = tmp_path / "visible.csv"
+                offline.setattr("costflow.app.main_window.QFileDialog.getSaveFileName", lambda *a: (str(outfile), ""))
+                offline.setattr("costflow.app.main_window.QMessageBox.information", lambda *a: None)
+                expected = window._v2_grid_export_rows()
+                assert expected and any("cloud" in row.values() for row in expected)
+                window.export_data("csv")
+                with outfile.open(encoding="utf-8-sig", newline="") as exported:
+                    assert list(csv.DictReader(exported)) == expected
+                from openpyxl import load_workbook
+
+                workbook_path = tmp_path / "visible.xlsx"
+                offline.setattr(window, "_v2_pick_export_language", lambda: "en")
+                offline.setattr("costflow.app.main_window.QFileDialog.getSaveFileName", lambda *a: (str(workbook_path), ""))
+                offline.setattr(window, "_v2_grid_export_rows", Mock(side_effect=AssertionError("extra CSV scan")))
+                window.export_data("excel")
+                book = load_workbook(workbook_path, read_only=True)
+                try:
+                    assert any("cloud" in row for row in book.active.values)
+                finally:
+                    book.close()
+                window._v2_apply_header_filters()
+                window._v2_apply_filters(immediate=True)
+                assert not release.is_set()
+        assert adapter.snapshot_calls == 0
         release.set()
         assert _wait_until(qapp, lambda: window._v2_cloud_snapshot_worker is None, timeout=30)
         assert window._v2_flow_base_is_complete()

@@ -1468,8 +1468,8 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "en": "Completing the workflow cache in the background: {loaded:,}/{total:,} rows. You can keep working; search and filters still query the complete cloud dataset.",
     },
     "status.cloud.flow_cache_failed": {
-        "zh": "完整流程缓存暂未补齐；当前数据仍可查看，检索和筛选会继续查询云端全量数据。",
-        "en": "The complete workflow cache is not ready yet. Current rows remain available, and search and filters will continue to query the complete cloud dataset.",
+        "zh": "完整流程缓存暂未补齐；当前数据仍可查看，检索和筛选需要当前范围的完整本地数据。",
+        "en": "The complete workflow cache is not ready yet. Current rows remain available, and search and filters need complete local data for this scope.",
     },
     "status.cloud.flow_query_unavailable": {
         "zh": "暂时无法对完整流程数据执行检索；为避免误报，软件不会把当前已加载页的未命中显示为“无结果”。请稍后重试。",
@@ -2097,8 +2097,8 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "en": 'Cost data could not be displayed. Refresh and try again: {error}',
     },
     "status.cloud.local_view_incomplete": {
-        "zh": "完整流程数据正在后台补齐；检索和筛选会查询云端全量数据。",
-        "en": "The complete workflow is being cached in the background; search and filters query the complete cloud dataset.",
+        "zh": "本地完整数据尚未就绪，请稍后重试。",
+        "en": "Complete local data is not ready yet. Please try again shortly.",
     },
     "status.cloud.local_display_failed": {
         "zh": "当前显示设置未能应用；数据没有重新下载，请重试此操作。",
@@ -2447,8 +2447,8 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
     "export.generic.success_title": {"zh": "导出完成", "en": "Export Complete"},
     "export.generic.success": {"zh": "已导出：\n{path}", "en": "Exported to:\n{path}"},
     "export.cloud.incomplete": {
-        "zh": "当前范围的数据尚未加载完整，已取消导出。CostFlow 没有使用过期数据。",
-        "en": "Data for the current scope has not finished loading, so export was canceled. CostFlow did not use outdated data.",
+        "zh": "本地尚无当前范围的完整数据，未生成导出文件。",
+        "en": "Complete local data for this scope is not available. No export file was created.",
     },
     "link.title": {"zh": "打开链接", "en": "Open Link"},
     "link.opening": {"zh": "正在打开链接…", "en": "Opening link…"},
