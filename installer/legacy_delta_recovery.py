@@ -11,7 +11,6 @@ import tempfile
 import threading
 import time
 import tkinter as tk
-import urllib.request
 import winreg
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
@@ -24,7 +23,6 @@ from costflow.services.package_content import package_content_digest
 
 BASE = "2.4.30"
 TARGET = "2.4.31"
-ORIGIN = "https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/"
 PATCH = "CostFlow-2.4.31-78a6a32186a0-delta.nupkg"
 PATCH_BYTES = 138395779
 PATCH_SHA = "78a6a32186a027501de4c68e85d1557abd4a8e0d32416e11f329bbe98a8db4a5"
@@ -93,23 +91,11 @@ def check_cancel(event):
         raise RecoveryCancelled
 
 
-def download_patch(path, status, cancel):
-    request = urllib.request.Request(ORIGIN + PATCH, headers={"Accept-Encoding": "identity"})
-    digest = hashlib.sha256()
-    count = 0
-    with urllib.request.urlopen(request, timeout=60) as response, path.open("xb") as dest:
-        if response.geturl() != ORIGIN + PATCH:
-            raise ValueError("差异包下载地址发生变化。")
-        while chunk := response.read(1024 * 1024):
-            check_cancel(cancel)
-            count += len(chunk)
-            if count > PATCH_BYTES:
-                raise ValueError("差异包长度不符。")
-            dest.write(chunk)
-            digest.update(chunk)
-            status(f"正在下载差异数据  {count * 100 // PATCH_BYTES}%")
-    if count != PATCH_BYTES or digest.hexdigest() != PATCH_SHA:
-        raise ValueError("差异包校验失败，请稍后重试。")
+def verified_bundled_delta():
+    path = Path(__file__).resolve().with_name(PATCH)
+    if not path.is_file() or path.stat().st_size != PATCH_BYTES or sha(path) != PATCH_SHA:
+        raise ValueError("升级程序内的差异数据不完整，请重新获取官方签名程序。")
+    return path
 
 
 def old_client_running(root):
@@ -139,8 +125,9 @@ def upgrade(root, status, audit, cancel):
         if not target.is_file():
             with tempfile.TemporaryDirectory(prefix="CostFlow-Recovery-", dir=packages) as work:
                 stage = Path(work)
-                patch = stage / PATCH
-                download_patch(patch, status, cancel)
+                status("正在核对程序自带的差异数据…")
+                patch = verified_bundled_delta()
+                check_cancel(cancel)
                 audit("delta_verified", bytes=PATCH_BYTES, sha256=PATCH_SHA)
                 status("正在使用本机数据库合成 2.4.31。磁盘较慢时可能需要数分钟。")
                 built = stage / PACKAGE

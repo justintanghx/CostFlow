@@ -1,5 +1,4 @@
 import hashlib
-import io
 import sys
 import threading
 from pathlib import Path
@@ -12,30 +11,20 @@ if sys.platform != "win32":
 from installer import legacy_delta_recovery as recovery
 
 
-@pytest.mark.parametrize("defect", ["", "oversize", "corrupt", "redirect"])
-def test_download_only_pinned_delta(monkeypatch, tmp_path, defect):
+@pytest.mark.parametrize("defect", ["", "missing", "length", "corrupt"])
+def test_verify_embedded_delta_before_reconstruction(monkeypatch, tmp_path, defect):
     payload = b"verified changes"
-    url = recovery.ORIGIN + recovery.PATCH
-    response = io.BytesIO(payload)
-    response.geturl = lambda: url if defect != "redirect" else url + ".elsewhere"
-    requests = []
-
-    def get(request, timeout):
-        requests.append(request.full_url)
-        assert timeout > 0
-        return response
-
-    monkeypatch.setattr(recovery.urllib.request, "urlopen", get)
-    monkeypatch.setattr(recovery, "PATCH_SHA", hashlib.sha256(payload if defect != "corrupt" else b"bad").hexdigest())
-    monkeypatch.setattr(recovery, "PATCH_BYTES", len(payload) - int(defect == "oversize"))
-    output = tmp_path / "changes"
+    monkeypatch.setattr(recovery, "__file__", str(tmp_path / "legacy_delta_recovery.py"))
+    monkeypatch.setattr(recovery, "PATCH_SHA", hashlib.sha256(payload).hexdigest())
+    monkeypatch.setattr(recovery, "PATCH_BYTES", len(payload))
+    path = tmp_path / recovery.PATCH
+    if defect != "missing":
+        path.write_bytes({"length": payload[:-1], "corrupt": payload[::-1]}.get(defect, payload))
     if defect:
         with pytest.raises(ValueError):
-            recovery.download_patch(output, lambda _: None, threading.Event())
+            recovery.verified_bundled_delta()
     else:
-        recovery.download_patch(output, lambda _: None, threading.Event())
-        assert output.read_bytes() == payload
-    assert requests == [url]
+        assert recovery.verified_bundled_delta() == path
 
 
 @pytest.mark.parametrize("case", ["success", "cancel", "corrupt", "other_version"])
@@ -51,7 +40,7 @@ def test_verify_before_apply(monkeypatch, tmp_path, case):
     monkeypatch.setattr(recovery, "sha", lambda p: {baseline: recovery.BASE_SHA, root / "Update.exe": recovery.UPDATER_SHA,
                         root / "current/CostFlow.exe": recovery.TARGET_EXE}[p])
     monkeypatch.setattr(recovery, "old_client_running", lambda _: False)
-    monkeypatch.setattr(recovery, "download_patch", lambda path, status, cancel: path.write_bytes(b"changes"))
+    monkeypatch.setattr(recovery, "verified_bundled_delta", lambda: tmp_path / recovery.PATCH)
     monkeypatch.setattr(recovery, "package_content_digest", lambda _: {"sha256": "bad" if case == "corrupt" else recovery.TARGET_CONTENT})
     calls = []
 
