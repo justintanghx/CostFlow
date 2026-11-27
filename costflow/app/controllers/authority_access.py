@@ -115,8 +115,6 @@ class AuthorityAccessMixin:
         force: bool = False,
     ) -> bool:
         """Start one complete permission-snapshot load outside the Qt thread."""
-        if getattr(self.__dict__.get("_v2_cloud_runtime"), "offline_read_identity", None):
-            return False
         if not self._v2_business_api_mode():
             return False
         db = self.__dict__.get("_costflow_db")

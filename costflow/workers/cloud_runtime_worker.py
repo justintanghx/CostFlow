@@ -108,18 +108,6 @@ class CloudSnapshotWorker(QThread):
             raise SnapshotValidationError("cloud session changed during display preparation")
 
     def run(self) -> None:
-        if getattr(self._runtime, "offline_read_identity", None):
-            try:
-                view = self._runtime.load_validated_view_snapshot(self._scope, last_known=True)
-                if view is None:
-                    raise SnapshotValidationError("local edition has no complete publication for this view")
-                self._prepare(view)
-                if not self._cancelled.is_set():
-                    self.last_known.emit(self._generation, self._scope, view)
-            except Exception as exc:
-                if not self._cancelled.is_set():
-                    self.failed.emit(self._generation, self._scope, exc)
-            return
         if self._cached_snapshot is not None:
             # Navigation already checked the retained authority. Only prepare
             # display data here; the GUI checks authority again before install.
@@ -309,17 +297,6 @@ class CloudScopeBundleWorker(QThread):
         if self._cancelled.is_set():
             return
         try:
-            if getattr(self._runtime, "offline_read_identity", None):
-                snapshots = tuple(self._runtime.load_validated_view_snapshot(scope, last_known=True)
-                                  for scope in self._scopes)
-                if not all(snapshots):
-                    raise SnapshotValidationError("local edition lacks a requested scope")
-                if not self._cancelled.is_set():
-                    self.loaded.emit(self._generation, self._request_identity, {
-                        "session_identity": (self._runtime.offline_read_identity[0], ""),
-                        "snapshots": snapshots, "read_only": True,
-                    })
-                return
             ready_before = self._runtime.ensure_session_ready()
             if not bool(getattr(ready_before, "active", False)):
                 raise RuntimeError("active cloud session is required")

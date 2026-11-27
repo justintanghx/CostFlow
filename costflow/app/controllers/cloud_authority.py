@@ -5321,9 +5321,8 @@ class CloudAuthorityMixin:
         self._v2_on_authoritative_view_loaded(generation, scope, snapshot, local_repaint=True)
         if self.__dict__.get("_v2_cloud_snapshot") is not snapshot:
             return
-        offline = bool(getattr(self._v2_cloud_runtime_instance(), "offline_read_identity", None))
-        self._v2_cloud_snapshot_worker = None if offline else worker
-        self._v2_cloud_loading_scope = None if offline else scope
+        self._v2_cloud_snapshot_worker = worker
+        self._v2_cloud_loading_scope = scope
         self._v2_cloud_showing_last_known = True
         self._v2_set_cloud_view_footer_status("status.cloud.last_known_readonly")
         self._v2_cloud_page_unavailable_reason = {"message_key": "status.cloud.last_known_readonly"}
@@ -6597,7 +6596,7 @@ class CloudAuthorityMixin:
             return
         runtime = self._v2_cloud_runtime_instance()
         subscribe = getattr(runtime, "subscribe_scope_changes", None)
-        if getattr(runtime, "offline_read_identity", None) or not callable(subscribe):
+        if not callable(subscribe):
             return
         current = self.__dict__.get("_v2_cloud_change_worker")
         current_scope = self.__dict__.get("_v2_cloud_change_scope")

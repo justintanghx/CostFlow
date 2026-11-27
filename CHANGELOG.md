@@ -2,6 +2,8 @@
 
 ## 2.4.32
 
+- 每次启动须先登录才能查看业务数据。本次登录后即使断网，仍可查看本地数据。
+
 - For future updates started in this version, allow local reconstruction of a verified software package to finish on slower disks after the incremental download completes.
 
 ## 2.4.31

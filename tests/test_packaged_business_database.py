@@ -100,17 +100,15 @@ def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_p
         assert runtime.peek_verified_snapshot(target) is None
     assert (adapter.manifest_calls, adapter.snapshot_calls) == initial_calls
     assert fetches == [scope.account_id]
-    # Relaunch without connectivity under the same desktop account.
+    # The already authenticated session continues reading after a disconnect.
     def offline_key(*args):
         pytest.fail("offline reads must reuse the previously unlocked organization key")
     runtime._edition_keys = packaged_business_database.EditionKeyCache(offline_key, _Protector(), tmp_path)
-    from costflow.services.cloud_runtime import CloudRuntimeAuthError, CloudRuntimeError
-
-    runtime.offline_read_identity = (scope.account_id, scope.org_id)
     from costflow.services.business_api_reports import (
         load_report_snapshot_from_business_api,
         load_report_snapshot_history_from_business_api,
     )
+    from costflow.services.cloud_runtime import CloudRuntimeAuthError
 
     history = load_report_snapshot_history_from_business_api(None, None, runtime=runtime, project_ids=[project])
     assert [entry.report_id for entry in history.items] == ["snapshot-1"]
@@ -121,12 +119,16 @@ def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_p
     for mode in PROJECT_FACT_VIEW_KEYS:
         local = runtime.load_validated_view_snapshot(replace(scope, view_key=mode), last_known=True)
         assert local.source_manifest.content_hash == manifest.content_hash
-    with pytest.raises(CloudRuntimeError, match="no online session"):
-        runtime.ensure_session_ready()
+    assert runtime.ensure_session_ready().user_id == scope.account_id
+    assert (adapter.manifest_calls, adapter.snapshot_calls) == initial_calls
     with pytest.raises(CloudRuntimeAuthError):
         runtime.load_last_known_snapshot(replace(scope, org_id="other-org"))
     runtime._packaged_org_provider = lambda: "other-org"
-    assert runtime.load_last_known_snapshot(scope) is None
+    with pytest.raises(CloudRuntimeAuthError):
+        runtime.load_last_known_snapshot(scope)
+    runtime.close()
+    with pytest.raises(CloudRuntimeAuthError, match="closed"):
+        runtime.load_last_known_snapshot(scope)
     if installed_parts:
         from contextlib import closing
 
@@ -174,25 +176,6 @@ def test_cached_reader_remains_available_while_an_online_unlock_is_waiting(tmp_p
         assert pending.result(5) == key
 
 
-def test_offline_admission_is_bound_to_a_previous_online_login(tmp_path):
-    from types import SimpleNamespace
-    from unittest.mock import patch
-
-    from tests.test_cloud_runtime import _Protector
-
-    settings = {}
-    cloud = SimpleNamespace(_setting=settings.get, _save_setting=settings.__setitem__, is_session_ready=True,
-                            current_user_id=lambda: "user", current_org_id=lambda: "org")
-    assert packaged_business_database.remembered_offline_reader(cloud) is None
-    with patch("costflow.services.business_api_read_cache.DpapiPayloadProtector", return_value=_Protector()):
-        with pytest.raises(ValueError):
-            packaged_business_database.remember_offline_reader(cloud, "someone-else", "org")
-        packaged_business_database.remember_offline_reader(cloud, "user", "org")
-        assert packaged_business_database.remembered_offline_reader(cloud) == ("user", "org")
-        settings[packaged_business_database.OFFLINE_READER_SETTING] = "damaged"
-        assert packaged_business_database.remembered_offline_reader(cloud) is None
-
-
 def test_first_login_unlocks_installed_data_for_immediate_disconnect(tmp_path, monkeypatch):
     import base64
     from types import SimpleNamespace
@@ -223,53 +206,45 @@ def test_first_login_unlocks_installed_data_for_immediate_disconnect(tmp_path, m
 
 
 @pytest.mark.real_qt_input_dialog
-def test_offline_button_opens_prior_identity_without_write_authority(qapp, tmp_path, monkeypatch):
+def test_previously_unlocked_profile_requires_new_login(qapp, monkeypatch):
+    import base64
     import os
     from types import SimpleNamespace
 
     from PyQt6.QtCore import QTimer
+    from PyQt6.QtWidgets import QPushButton
 
-    from costflow.services import cloud_runtime
+    from costflow.services.business_api_read_cache import DpapiPayloadProtector
     from costflow.services.session import SessionContext
     from costflow.views.cloud_login_dialog import run_login_gate
     from costflow.views.shell.login_window import LoginWindow
     from tests.test_cloud_runtime import _Protector
 
-    if os.name != "nt":
-        monkeypatch.setattr("costflow.services.business_api_read_cache.DpapiPayloadProtector", _Protector)
-    settings = {}
-    cloud = SimpleNamespace(_setting=settings.get, _save_setting=settings.__setitem__, is_session_ready=True,
-                            current_user_id=lambda: "viewer", current_org_id=lambda: "org", is_configured=True)
-    packaged_business_database.remember_offline_reader(cloud, "viewer", "org")
-    cloud.is_session_ready = False
-    runtime_factory = cloud_runtime.build_cloud_runtime
-    cache = cloud_runtime.VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
-    def make_runtime(db, client, **kwargs):
-        return runtime_factory(db, client, cache=cache, base_url="https://offline.invalid", **kwargs)
-    monkeypatch.setattr(cloud_runtime, "build_cloud_runtime", make_runtime)
+    protector = DpapiPayloadProtector() if os.name == "nt" else _Protector()
+    identity = json.dumps([packaged_business_database.FORMAT, "viewer", "org"]).encode()
+    settings = {packaged_business_database.OFFLINE_READER_SETTING:
+                base64.b64encode(protector.protect(identity)).decode()}
+    cleared = []
+    cloud = SimpleNamespace(_setting=settings.get, is_session_ready=False, is_configured=True,
+                            remembered_user=lambda: {"user_id": "viewer", "username": "viewer"},
+                            clear_live_session=lambda **kw: cleared.append(kw))
     window = SimpleNamespace(session=SessionContext(), _costflow_cloud=cloud, _costflow_db=None,
                              _v2_prepare_login_update=lambda *args: None)
-    def bind(runtime, **scope):
-        window.runtime, window.scope = runtime, scope
-    window._v2_configure_cloud_runtime = bind
-    visible = []
-    def select_previous():
+    observed = []
+    def inspect_login():
         dialog = qapp.activeModalWidget()
         if isinstance(dialog, LoginWindow):
-            visible.append(dialog.form.btn_offline.isVisible())
-            dialog.form.btn_offline.click()
-            if not dialog.offline_login:
-                dialog.reject()
-    QTimer.singleShot(0, select_previous)
-    assert run_login_gate(window, login_parent=None)
-    try:
-        assert visible == [True]
-        assert window.session.is_offline and window.session.roles == ("guest",)
-        assert (window.scope["account_id"], window.scope["org_id"]) == ("viewer", "org")
-        with pytest.raises(cloud_runtime.CloudRuntimeError, match="no online session"):
-            window.runtime.ensure_session_ready()
-    finally:
-        window.runtime.close()
+            observed.append(([button.text() for button in dialog.findChildren(QPushButton)],
+                             hasattr(dialog.form, "_on_offline")))
+            dialog.accept()  # Closing as accepted still supplies no successful login.
+
+    QTimer.singleShot(0, inspect_login)
+    assert run_login_gate(window, login_parent=None) is False
+    (buttons, has_offline_action), = observed
+    assert not has_offline_action
+    assert "打开上次登录的本地数据" not in buttons and "Open local data from my last sign-in" not in buttons
+    assert window.session.is_local
+    assert cleared == [{"revoke_remote": False}]
 
 
 def test_partial_business_export_cannot_be_used(tmp_path):
@@ -385,9 +360,9 @@ def test_original_name_project_reads_changes_in_its_own_scope_and_reopens_offlin
     actual = runtime.load_authoritative_snapshot(scope)
     assert calls == [scope] and actual.manifest.event_sequence == 2
     runtime.close()
-    offline = HttpCloudRuntime(SimpleNamespace(supports_project_facts=True), cache=cache,
-                               packaged_org_provider=lambda: scope.org_id,
-                               offline_read_identity=(scope.account_id, scope.org_id))
+    offline = HttpCloudRuntime(SimpleNamespace(supports_project_facts=True,
+                                               ensure_session_ready=lambda: SessionReady("reader", "new-login", True)),
+                               cache=cache, packaged_org_provider=lambda: scope.org_id)
     try:
         stored = offline.load_last_known_snapshot(scope)
         assert stored.manifest.content_hash == actual.manifest.content_hash

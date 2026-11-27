@@ -2033,7 +2033,6 @@ class HttpCloudRuntime:
         packaged_org_provider=None,
         edition_keys=None,
         record_sync=None,
-        offline_read_identity=None,
         authorized_project_ids: Iterable[str] | None = None,
         reconnect_delay_seconds: float = 0.25,
         max_reconnect_attempts: int | None = None,
@@ -2042,9 +2041,8 @@ class HttpCloudRuntime:
         self._packaged_org_provider = packaged_org_provider
         self._edition_keys = edition_keys
         self._record_sync = record_sync
-        if record_sync is not None and offline_read_identity is None:
+        if record_sync is not None:
             record_sync.refresh_view = self._refresh_local_business_view
-        self.offline_read_identity = offline_read_identity
         self._cache = cache or VerifiedSnapshotStore()
         self._authorized_project_ids = (
             None
@@ -2206,10 +2204,6 @@ class HttpCloudRuntime:
         with self._authority_lock:
             if self._closed:
                 raise CloudRuntimeAuthError("cloud runtime is closed", code="session_not_active")
-            if self.offline_read_identity is not None:
-                error = CloudRuntimeError("offline business reader has no online session")
-                error.code, error.status_code = "transport_unavailable", 0
-                raise error
         ready = self._adapter.ensure_session_ready()
         with self._authority_lock:
             if self._closed:
@@ -2288,19 +2282,12 @@ class HttpCloudRuntime:
             return prepared[0]
         return read_packaged_snapshot(path, scope, keys=self._edition_keys, records=self._record_sync)
 
-    def _local_read_session(self, scope):
-        if self.offline_read_identity is None:
-            return self.ensure_session_ready()
-        if self._closed or (scope.account_id, scope.org_id) != self.offline_read_identity:
-            raise CloudRuntimeAuthError("offline reader identity changed", code="session_not_active")
-        return None
-
     @property
     def business_record_update_deferred(self):
         return self._record_sync is not None and self._record_sync.status == "deferred"
 
     def _schedule_business_records(self, scope, *, changed=False):
-        if (self._record_sync is not None and not self._closed and not self.offline_read_identity
+        if (self._record_sync is not None and not self._closed
                 and self._packaged_org_provider and self._packaged_org_provider() == scope.org_id):
             from .packaged_business_database import activated_database_path
 
@@ -2320,8 +2307,8 @@ class HttpCloudRuntime:
         if (self._record_sync is None or self._closed or not self._packaged_org_provider
                 or self._packaged_org_provider() != scope.org_id):
             return None
-        session = self._local_read_session(scope)
-        if session is not None and session.user_id != scope.account_id:
+        session = self.ensure_session_ready()
+        if session.user_id != scope.account_id:
             raise CloudRuntimeAuthError("business record reader changed", code="session_not_active")
         from .packaged_business_database import activated_database_path
 
@@ -2335,11 +2322,8 @@ class HttpCloudRuntime:
         seed = activated_database_path()
         if not seed.is_file() or not self._edition_keys or not self._packaged_org_provider or self._closed:
             return None
-        if self.offline_read_identity:
-            account, org = self.offline_read_identity
-        else:
-            account, org = self.ensure_session_ready().user_id, self._packaged_org_provider()
-        if not org or org != self._packaged_org_provider():
+        account, org = self.ensure_session_ready().user_id, self._packaged_org_provider()
+        if not org:
             return None
         self._schedule_business_records(CloudScope(account, org, "__org__", "cost_report"))
         return read_packaged_report(seed, org, account, self._edition_keys, report_id, records=self._record_sync)
@@ -2735,8 +2719,8 @@ class HttpCloudRuntime:
 
         key = _scope_key(replace(scope, project_ids=()))
         try:
-            ready = self.ensure_session_ready() if remember else self._local_read_session(scope)
-            _validate_requested_scope(scope, ready_user_id=ready.user_id if ready else self.offline_read_identity[0],
+            ready = self.ensure_session_ready()
+            _validate_requested_scope(scope, ready_user_id=ready.user_id,
                                       authorized_project_ids=self._authorized_project_ids)
             if facts.manifest.scope != self._project_facts_scope(scope):
                 raise SnapshotVerificationError("project facts authority scope mismatch")
@@ -3033,9 +3017,11 @@ class HttpCloudRuntime:
                 envelope = self._materialize_project_facts(scope, facts.envelope, remember=False)
                 self._require_authority_epoch(facts.authority_epoch, scope)
                 return _LastKnownSnapshotLoad(envelope, facts.authority_epoch)
-        ready = self._local_read_session(scope)
+        ready = self.ensure_session_ready()
+        if self._packaged_org_provider and self._packaged_org_provider() != scope.org_id:
+            raise CloudRuntimeAuthError("local reader organization changed", code="session_not_active")
         _validate_requested_scope(
-            scope, ready_user_id=ready.user_id if ready else self.offline_read_identity[0],
+            scope, ready_user_id=ready.user_id,
             authorized_project_ids=self._authorized_project_ids,
         )
         preview_epoch = self._scope_epoch(scope)
@@ -5316,7 +5302,6 @@ def build_cloud_runtime(
     cache: VerifiedSnapshotStore | None = None,
     base_url: str | None = None,
     verify: bool | Any | None = None,
-    offline_read_identity=None,
 ) -> HttpCloudRuntime:
     """Build production runtime; endpoint/CA overrides are explicit test/dev inputs."""
     from .business_api_client import load_business_api_url
@@ -5382,13 +5367,12 @@ def build_cloud_runtime(
     from .business_record_sync import BusinessRecordSync
     from .packaged_business_database import EditionKeyCache
 
-    keys = EditionKeyCache(None if offline_read_identity else adapter.fetch_business_edition_key, DpapiPayloadProtector())
+    keys = EditionKeyCache(adapter.fetch_business_edition_key, DpapiPayloadProtector())
 
     return HttpCloudRuntime(
         adapter,
         cache=cache,
-        packaged_org_provider=(lambda: offline_read_identity[1]) if offline_read_identity else getattr(cloud, "current_org_id", None),
-        offline_read_identity=offline_read_identity,
+        packaged_org_provider=getattr(cloud, "current_org_id", None),
         edition_keys=keys,
         record_sync=BusinessRecordSync(adapter.fetch_business_records, keys),
         # Project ids embedded in legacy JWT metadata are edit-scope hints, not

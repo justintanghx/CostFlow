@@ -180,8 +180,6 @@ def load_report_snapshot_from_business_api(
         local = reader(report_id)
         if local is not None:
             return _result_from_response(local)
-        if getattr(runtime, "offline_read_identity", None):
-            return None
     if not business_api_read_models_enabled(db):
         return None
     client = build_business_api_client_from_cloud(db, cloud)
@@ -216,8 +214,6 @@ def load_report_snapshot_history_from_business_api(
             limit, offset = max(1, min(int(limit or 50), 200)), max(0, int(offset or 0))
             return ReportSnapshotHistoryResult(tuple(_summary_from_response(r) for r in matches[offset:offset+limit]),
                                                limit, offset, len(matches) > offset+limit, from_installed_edition=True)
-        if getattr(runtime, "offline_read_identity", None):
-            return None
     if not business_api_read_models_enabled(db):
         return None
     client = build_business_api_client_from_cloud(db, cloud)

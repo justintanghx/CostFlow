@@ -4,8 +4,7 @@
 认证逻辑全在 form 里）；右 = :class:`SimulatedDashboardPanel`（仿真看板 + 轻动效）。
 
 是一个 ``QDialog``，由 :func:`costflow.views.cloud_login_dialog.run_login_gate`
-``exec()`` 弹出；登录成功 / 离线进入时 form 发 ``submitted`` → 本窗 ``accept()``。
-``offline_login`` 转发自 form，供 ``run_login_gate`` 判断走在线还是离线会话。
+``exec()`` 弹出，登录成功后返回当前会话。
 """
 
 from __future__ import annotations
@@ -63,10 +62,6 @@ class LoginWindow(QDialog):
         # 右：仿真看板（占满剩余宽度）
         self._panel = SimulatedDashboardPanel(self, brand=_brand_name())
         h.addWidget(self._panel, 1)
-
-    @property
-    def offline_login(self) -> bool:
-        return self.form.offline_login
 
     @property
     def session_result(self) -> dict[str, object] | None:

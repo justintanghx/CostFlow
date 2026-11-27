@@ -2594,7 +2594,6 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "软件版本过旧，已进入只读模式。请更新到最新版后再编辑。",
         "en": "This app version is outdated and read-only. Update to the latest version before editing.",
     },
-    "login.open_previous_database": {"zh": "打开上次登录的本地数据", "en": "Open local data from my last sign-in"},
     "permission.offline_readonly": {
         "zh": "当前离线会话已进入只读模式。请联网重新登录后再编辑。",
         "en": "This offline session is read-only. Reconnect and sign in before editing.",

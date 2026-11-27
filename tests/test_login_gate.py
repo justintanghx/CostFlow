@@ -936,11 +936,8 @@ def test_login_gate_dialog_prefills_remembered_but_never_offers_offline_authorit
     dlg = LoginGateDialog(_Cli())
     try:
         assert dlg.edt_username.text() == "lucy"  # pre-filled
-        assert dlg.btn_offline.isHidden()
-        assert not dlg.offline_login
-        dlg._on_offline()
-        assert dlg.offline_login is False
-        assert dlg.form.lbl_error.text()
+        assert not hasattr(dlg.form, "btn_offline")
+        assert not hasattr(dlg.form, "_on_offline")
     finally:
         dlg.close()
 
@@ -972,7 +969,7 @@ def test_login_gate_dialog_hides_offline_when_password_change_required(qapp, req
     dlg = LoginGateDialog(_Cli())
     try:
         assert dlg.edt_username.text() == "lucy"
-        assert dlg.btn_offline.isHidden()
+        assert not hasattr(dlg.form, "btn_offline")
         assert dlg.form.lbl_error.text()
     finally:
         dlg.close()

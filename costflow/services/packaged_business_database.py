@@ -1,7 +1,6 @@
 """Read an installed organization's business edition without a network dependency."""
 from __future__ import annotations
 
-import base64
 import gzip
 import hashlib
 import json
@@ -171,33 +170,6 @@ def read_packaged_report(path, org, account, keys, report_id, *, records=None):
         if summary["report_id"] != report_id:
             raise ValueError("business report identity mismatch")
         return {**summary, "payload": json.loads(body)}
-
-
-def remember_offline_reader(cloud, account, org):
-    """Bind offline reads to an actual completed login on this Windows profile."""
-    from .business_api_read_cache import DpapiPayloadProtector
-
-    if (not cloud.is_session_ready or cloud.current_user_id() != account
-            or cloud.current_org_id() != org or not org or not account or account == "local"):
-        raise ValueError("offline reader requires a verified organization login")
-    protected = DpapiPayloadProtector().protect(json.dumps([FORMAT, account, org]).encode())
-    cloud._save_setting(OFFLINE_READER_SETTING, base64.b64encode(protected).decode())
-
-
-def remembered_offline_reader(cloud):
-    from .business_api_read_cache import DpapiPayloadProtector, ReadCacheProtectionError
-
-    try:
-        encoded = cloud._setting(OFFLINE_READER_SETTING)
-        if not isinstance(encoded, str) or not encoded:
-            return None
-        raw = DpapiPayloadProtector().unprotect(base64.b64decode(encoded, validate=True))
-        version, account, org = json.loads(raw)
-        if version == FORMAT and isinstance(account, str) and account and account != "local" and isinstance(org, str) and org:
-            return account, org
-    except (AttributeError, TypeError, ValueError, OSError, ReadCacheProtectionError):
-        pass
-    return None
 
 
 def read_prepared_flow(path, scope, keys):

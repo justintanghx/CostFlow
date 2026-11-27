@@ -369,7 +369,6 @@ class LoginForm(QWidget):
         self._login_retry_timer.timeout.connect(self._refresh_login_failure)
         self._submit_after_worker_finished = False
         self.session_result: dict[str, object] | None = None
-        self.offline_login = False
         self.setObjectName("Gate")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(_GATE_QSS)
@@ -514,7 +513,6 @@ class LoginForm(QWidget):
                 (self.chk_remember, "login.remember_username"), (self.chk_remember_pw, "login.remember_password"),
                 (self.btn_forgot, "login.forgot_password"), (self.btn_login, "login.submit"),
                 (self.btn_lark, "login.lark.submit"),
-                (self.btn_offline, "login.open_previous_database"),
                 (self.btn_about, "about.title"),
                 (self.btn_native_login, "login.native_entry"),
                 (self.btn_back_lark, "login.back_lark")):
@@ -534,10 +532,6 @@ class LoginForm(QWidget):
                 self._refresh_login_failure()
 
     def _prefill_remembered(self) -> None:
-        """Keep username prefill separate from the protected offline read identity."""
-        from costflow.services.packaged_business_database import remembered_offline_reader
-
-        self.btn_offline.setVisible(remembered_offline_reader(self._client) is not None)
         try:
             rem = self._client.remembered_user()
         except Exception:
@@ -561,15 +555,6 @@ class LoginForm(QWidget):
             self.edt_password.setText(pw)
             self.chk_remember_pw.setChecked(True)
             self.btn_login.setFocus()
-
-    def _on_offline(self) -> None:
-        from costflow.services.packaged_business_database import remembered_offline_reader
-
-        if self._login_busy or remembered_offline_reader(self._client) is None:
-            self._error(_ui_t("login.online_session_required.message"))
-            return
-        self.offline_login = True
-        self.submitted.emit()
 
     def _build_signin_page(self) -> QWidget:
         page = QWidget(self)
@@ -642,13 +627,6 @@ class LoginForm(QWidget):
         self.btn_lark.clicked.connect(self._on_lark_login)
         v.addWidget(self.btn_lark)
 
-        self.btn_offline = QPushButton(_ui_t("login.open_previous_database"), page)
-        self.btn_offline.setObjectName("Forgot")
-        self.btn_offline.setFlat(True)
-        self.btn_offline.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_offline.clicked.connect(self._on_offline)
-        self.btn_offline.setVisible(False)
-        v.addWidget(self.btn_offline, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.about_page = QWidget(self)
         about_layout = QVBoxLayout(self.about_page)
         self.lbl_about = QLabel(self.about_page)
@@ -911,14 +889,7 @@ class LoginForm(QWidget):
 
 
 class LoginGateDialog(QDialog):
-    """登录小弹窗 —— 现在只包一层 :class:`LoginForm`（逻辑全在 form 里）。
-
-    保留此类及其公开属性（``edt_username`` / ``edt_password`` / ``chk_remember_pw`` /
-    ``btn_offline`` / ``offline_login`` / ``_on_offline``）是为了向后兼容既有调用方与
-    测试；离线入口始终隐藏并失败关闭。整屏分栏登录见
-    :class:`costflow.views.shell.login_window.LoginWindow`
-    （同样复用 :class:`LoginForm`）。
-    """
+    """Compact dialog sharing the sign-in form with the full login window."""
 
     def __init__(self, client, parent=None):
         super().__init__(parent)
@@ -934,10 +905,6 @@ class LoginGateDialog(QDialog):
 
     # ---- 向后兼容转发（既有调用方 / 测试读这些）----------------------------
     @property
-    def offline_login(self) -> bool:
-        return self.form.offline_login
-
-    @property
     def session_result(self) -> dict[str, object] | None:
         return self.form.session_result
 
@@ -952,13 +919,6 @@ class LoginGateDialog(QDialog):
     @property
     def chk_remember_pw(self):
         return self.form.chk_remember_pw
-
-    @property
-    def btn_offline(self):
-        return self.form.btn_offline
-
-    def _on_offline(self) -> None:
-        self.form._on_offline()
 
     def reject(self) -> None:
         self.form.cancel_login()
@@ -1058,8 +1018,7 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
 
     The login window is **always shown** when a server is configured — even for a
     remembered user (the username is merely pre-filled). Online access requires
-    a confirmed active session. A previously authenticated Windows profile may
-    open local business data in a read-only session. A successful entry fills
+    a confirmed active session from this login. A successful entry fills
     ``window.session`` and returns ``True``; 取消/退出 returns ``False`` so ``main()``
     exits without showing the main window.
     """
@@ -1094,24 +1053,6 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
             "online_session_required",
         )
         return False
-    if getattr(dlg, "offline_login", False):
-        from costflow.services.cloud_runtime import build_cloud_runtime
-        from costflow.services.packaged_business_database import remembered_offline_reader
-
-        clear_live_session = getattr(cloud, "clear_live_session", None)
-        if callable(clear_live_session):
-            clear_live_session(revoke_remote=False)
-        identity = remembered_offline_reader(cloud)
-        if identity is None:
-            _apply_session_readonly_reason(window, "online_session_required")
-            return False
-        account, org = identity
-        runtime = build_cloud_runtime(window._costflow_db, cloud, offline_read_identity=identity)
-        window.session.apply_login(user_id=account, roles=("guest",), is_offline=True)
-        _apply_session_readonly_reason(window, "offline_readonly")
-        window._v2_configure_cloud_runtime(runtime, account_id=account, org_id=org,
-                                           project_id="__org__", authorized_project_ids=())
-        return True
     login_result = getattr(dlg, "session_result", None)
     if not isinstance(login_result, dict) or login_result.get("active") is not True:
         clear_live_session = getattr(cloud, "clear_live_session", None)
@@ -1218,11 +1159,4 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
         )
         return False
     _apply_session_readonly_reason(window, "")
-    from costflow.services.packaged_business_database import remember_offline_reader
-
-    if callable(getattr(cloud, "_save_setting", None)):
-        try:
-            remember_offline_reader(cloud, user_id, login_result["org_id"])
-        except Exception as exc:
-            log_exception(exc, context="cloud_login_dialog.remember_offline_reader")
     return True

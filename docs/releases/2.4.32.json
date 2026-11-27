@@ -2,14 +2,18 @@
   "version": "2.4.32",
   "highlights": {
     "en": [
-      "Updates started in this version can finish assembling downloaded changes on slower disks."
+      "Updates started in this version can finish assembling downloaded changes on slower disks.",
+      "Sign in each time you open CostFlow. After sign-in you can keep reading local business data if the connection drops."
     ],
     "zh-CN": [
-      "从本版发起后续更新时，下载完成后会继续在本机合成并校验软件包，适用于较慢的磁盘。"
+      "从本版发起后续更新时，下载完成后会继续在本机合成并校验软件包，适用于较慢的磁盘。",
+      "每次启动须先登录。登录后即使网络中断，仍可继续查看本地业务数据。"
     ]
   },
   "source_paths": [
-    "costflow/services/velopack_bridge.py"
+    "costflow/services/velopack_bridge.py",
+    "costflow/views/cloud_login_dialog.py",
+    "costflow/services/cloud_runtime.py"
   ],
   "review_sha256": {
     "README.md": "acf1691227a9a10dc12ef406a585035b488d44432557732cc647b1b0c13e2aa3",
