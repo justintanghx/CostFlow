@@ -1016,8 +1016,7 @@ async def _queue_scoped_source_contract_attribution(cur, job, guard, *, source_k
             or not source_records or not source_key or request.get("vendor_input_repair")
             or request.get("source_contract_rebuild") or "source_schedule_import" in request):
         return None
-    if (guard.scope.global_write or not set(source_records) <= set(guard.scope.source_records)
-            or any(pair[0] != source_key for pair in source_records)):
+    if guard.scope.global_write or not set(source_records) <= set(guard.scope.source_records):
         raise ValueError("ordinary contract attribution outside its source guard")
     await validate_projection_scope(cur, guard)
     keys, records = [x[0] for x in source_records], [x[1] for x in source_records]
@@ -1033,6 +1032,18 @@ async def _queue_scoped_source_contract_attribution(cur, job, guard, *, source_k
     projects = [r["project_id"] for r in await cur.fetchall()]
     if not projects:
         return None
+    from .flow_contract_scope import has_projected_contracts
+
+    if not await has_projected_contracts(cur, source_records):
+        # A replacement split can retire the last assigned leaf. Its recorded
+        # fingerprint still identifies the old attribution that must be cleared.
+        await cur.execute("""select exists(select 1 from business_flow_leaf_financial_fingerprints f
+            join unnest(%s::text[],%s::text[]) owned(s,r) on (f.source_key,f.record_key)=(owned.s,owned.r)
+            join business_contract_attribution_rows a using(org_id,row_id)
+            where f.org_id=%s and a.contract_ids_json::jsonb <> '[]'::jsonb) as previously_assigned""",
+            (keys, records, guard.scope.org_id))
+        if not (await cur.fetchone())["previously_assigned"]:
+            return None
     comparison = sorted(set(guard.scope.project_ids) | set(projects))
     attribution_request = {
         "scope_version": 2, "scope_kind": "records", "source_records": request["source_records"],

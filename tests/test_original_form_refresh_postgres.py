@@ -214,7 +214,10 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
         validate_vendor_resolution_coverage,
     )
     from tests.test_business_api_postgres_roundtrip import _schema_scoped_sql
-    from tests.test_source_generation_lease_postgres import _install_refresh_schema, _refresh_test_admin
+    from tests.test_source_generation_lease_postgres import (
+        _install_refresh_schema,
+        _refresh_test_admin,
+    )
 
     monkeypatch.setenv("BUSINESS_SOURCE_FLOW_DELTAS", "1")
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
@@ -244,9 +247,27 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
             async with repo._pool.connection() as conn:
                 await _queue_job(conn, "native-prior-financial", [], request_scope={"publication_mode": "deferred_v1"})
             await execute("native-prior-financial")
+            from tests.test_manual_group_source_reprojection import retained_exact_code_inputs
+
+            _, _, sites, codes, _, source_contracts = retained_exact_code_inputs("07-25-0030")
+            matched = source_contracts[0]
+            async with repo._pool.connection() as conn:
+                for item in codes:
+                    await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values('local',%s,%s,%s)",
+                                       (item["code"], item["description"], item["level"]))
+                await conn.execute("""insert into cloud_contract_ledger(id,org_id,project_id,contract_name,
+                    vendor_id,vendor_name,contract_amount,raw_json) values(%s,'local',%s,%s,'V1','Supplier',20000,%s)""",
+                    (matched["contract_id"], sites[0]["project_id"], matched["contract_name"],
+                     Jsonb(matched["contract_raw_json"])))
+                await conn.execute("""insert into cloud_contract_ledger_lines(id,org_id,contract_id,scope_cost_code,
+                    project_id,split_amount) values(%s,'local',%s,%s,%s,20000)""",
+                    (matched["line_id"], matched["contract_id"], matched["scope_cost_code"], sites[0]["project_id"]))
             for index in (1, 2):
                 code = str(UUID(int=index))
                 serial, vendor, project = f"S{index}", f"Historic Vendor {index}", f"Historic Site {index}"
+                project_id, vendor_id = f"native-site-{index}", f"native-vendor-{index}"
+                if index == 1:
+                    project_id, vendor_id, project, vendor = sites[0]["project_id"], "V1", sites[0]["project_name"], "Supplier"
                 data = {"instance_code": code, "approval_code": template, "serial_number": serial,
                         "status": "APPROVED", "form": [
                             {"name": "Confirm Total Amount", "value": 40, "ext": {"currency": "USD"}},
@@ -255,9 +276,9 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                              "value": [[{"name": "Amount", "value": 40}, {"name": "Project Name", "value": project}]]}]}
                 async with repo._pool.connection() as conn:
                     await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local',%s,%s)",
-                                       (f"native-site-{index}", project))
+                                       (project_id, project))
                     await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values('local',%s,%s)",
-                                       (f"native-vendor-{index}", vendor))
+                                       (vendor_id, vendor))
                     await conn.execute("""insert into business_native_approval_instances
                         (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
                         values('local','tenant',%s,%s,%s,%s,now())""", (code, template, serial, Jsonb(data)))
@@ -275,6 +296,41 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
             async with repo._pool.connection() as conn:
                 coverage = await (await conn.execute(VENDOR_RESOLUTION_COVERAGE_SQL, ("local",))).fetchone()
                 assert validate_vendor_resolution_coverage(coverage)["current_resolution_count"] == 2
+                child = await (await conn.execute("""select job_id,operation_id from business_compute_jobs
+                    where job_type='recalculate_contract_rollups' and request_scope->>'source_contract_attribution_stage'='true'"""
+                )).fetchall()
+                assert len(child) == 1
+            await execute(child[0]["job_id"])
+            async with repo._pool.connection() as conn:
+                pair = await (await conn.execute("""select a.contract_ids_json::jsonb as ids,
+                    l.contract_allocation->>'contract_id' as assigned,l.split_amount
+                    from business_flow_projection_leaf_rows l join business_contract_attribution_rows a using(org_id,row_id)
+                    where l.is_leaf and l.source_key='speed_lark' and l.record_key='speed_lark:request:s1'""")).fetchone()
+                assert pair and pair["ids"] == [pair["assigned"]] == [matched["contract_id"]]
+                assert pair["split_amount"] == 40
+                first = await (await conn.execute("""select instance from business_native_approval_instances
+                    where serial_number='S1'""")).fetchone()
+                third_code = str(UUID(int=3))
+                third = {**first["instance"], "serial_number": "S3", "instance_code": third_code}
+                await conn.execute("""insert into business_native_approval_instances
+                    (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                    values('local','tenant',%s,%s,'S3',%s,now())""", (third_code, template, Jsonb(third)))
+            page = await import_archived_page(repo, user, "test-session", "tenant", template, [third_code], check)
+            for stage in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution"):
+                await execute(next(j.job_id for j in page.queued_jobs if j.job_type == stage))
+            async with repo._pool.connection() as conn:
+                child = await (await conn.execute("""select job_id,request_scope from business_compute_jobs
+                    where source_batch_id=%s and job_type='recalculate_contract_rollups'""",
+                    (page.source_batch_id,))).fetchone()
+                assert {r["record_key"] for r in child["request_scope"]["source_records"]} == {
+                    "speed_lark:request:s1", "speed_lark:request:s3"}
+            await execute(child["job_id"])
+            async with repo._pool.connection() as conn:
+                matches = await (await conn.execute("""select l.record_key,a.contract_ids_json::jsonb as ids
+                    from business_flow_projection_leaf_rows l join business_contract_attribution_rows a using(org_id,row_id)
+                    where l.is_leaf and l.record_key=any(%s)""",
+                    (["speed_lark:request:s1", "speed_lark:request:s3"],))).fetchall()
+                assert len(matches) == 2 and all(row["ids"] == [matched["contract_id"]] for row in matches)
         finally:
             await repo._pool.close()
 

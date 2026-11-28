@@ -275,8 +275,7 @@ async def recalculate_contract_rollups(
         if (not isinstance(guard, ScopeGuard) or guard.scope.global_write or not project_ids
                 or request.get("scope_version") != 2 or request.get("scope_kind") != "records"
                 or not source_records or not job.get("source_batch_id") or "source_schedule_import" in request
-                or not set(source_records) <= set(guard.scope.source_records)
-                or any(pair[0] != job.get("source_key") for pair in source_records)):
+                or not set(source_records) <= set(guard.scope.source_records)):
             raise ValueError("ordinary source contract attribution requires exact owned records")
         await validate_projection_scope(cur, guard)
     await checkpoint_job(job, stage="contract_rollups", current=0, total=1)
@@ -488,7 +487,9 @@ async def _require_ordinary_source_attribution_input(cur, job, source_records):
     await cur.execute("""with scoped(source_key,record_key) as (
         select * from unnest(%s::text[],%s::text[])),
         upstream as (
-          select flow.output_revision,audit.revision as source_revision,
+          select flow.output_revision,audit.revision as source_revision,flow.source_key,
+            flow.request_scope->'source_records' as owned,
+            audit.payload#>'{source_import_response,response,changed_record_keys}' as changed,
             audit.payload#>'{ramp_reconciliation,source_attribution_promotions}' as promotions
           from business_compute_jobs flow join business_mutations audit
             on audit.audit_id=flow.audit_id and audit.operation_id=flow.operation_id
@@ -514,13 +515,23 @@ async def _require_ordinary_source_attribution_input(cur, job, source_records):
           left join source_transactions source using(source_key,record_key)
           left join allowed_missing using(source_key,record_key)
           cross join upstream
-          where source.revision is distinct from upstream.source_revision
-            and (source.record_key is not null or allowed_missing.record_key is null)) and not exists(
+          where not coalesce(upstream.owned @> jsonb_build_array(jsonb_build_object(
+                    'source_key',scoped.source_key,'record_key',scoped.record_key)), false)
+             or (source.revision is distinct from upstream.source_revision
+                 and (source.record_key is not null or allowed_missing.record_key is null)
+                 and not coalesce((source.org_id=%s and coalesce(source.is_deleted,0)=0
+                     and jsonb_typeof(upstream.changed)='array'
+                     and (scoped.source_key<>upstream.source_key or not (upstream.changed ? scoped.record_key))
+                     and exists (select 1 from business_flow_projection_leaf_rows peer
+                       where peer.org_id=source.org_id and peer.source_key=source.source_key
+                         and peer.record_key=source.record_key and peer.is_leaf
+                         and peer.source_batch_id=source.source_batch_id
+                         and peer.output_revision=upstream.output_revision)),false))) and not exists(
           select 1 from business_flow_projection_leaf_rows leaf
           join scoped using(source_key,record_key) cross join upstream
           where leaf.org_id=%s and leaf.output_revision<>upstream.output_revision) as matches""",
         (keys, records, job["audit_id"], job["operation_id"], job["source_key"],
-         job["source_batch_id"], job["source_key"], job["source_batch_id"], ORG_ID))
+         job["source_batch_id"], job["source_key"], job["source_batch_id"], ORG_ID, ORG_ID))
     if not (await cur.fetchone() or {}).get("matches"):
         raise ValueError("ordinary source contract attribution input was superseded")
 
