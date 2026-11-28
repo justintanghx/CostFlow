@@ -139,7 +139,9 @@ async def admit_original_form_receipt(cur, receipt, *, body, user, changes):
     for key, packet in receipt.packets.items():
         old = by_key[key]
         raw = _flow_raw_json_payload(old.get("raw_json"), old)
-        if raw.get("_original_form") == packet:
+        from costflow.integrations.native_approval_source import SCHEMA
+        existing = raw.get("_original_form")
+        if existing == packet or isinstance(existing, dict) and existing.get("schema") == SCHEMA:
             continue
         raw = deepcopy(raw)
         raw["_original_form"] = deepcopy(packet)

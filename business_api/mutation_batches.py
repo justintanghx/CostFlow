@@ -109,7 +109,7 @@ async def commit_batch(repository, body, *, user, operation_id, diagnostics_id):
                     adjusted = command.model_copy(update={"expected_revision": revisions[key][1],
                                                           "base_revision": revisions[key][1]})
                 response = await repository._commit_mutation_in_transaction(
-                    cur, adjusted, user=user, impact=ImpactGraph().resolve(command.operation, command.entity_type),
+                    cur, adjusted, user=user, impact=ImpactGraph().resolve_mutation(adjusted),
                     operation_id=operation_id, diagnostics_id=diagnostics_id,
                     history=history, history_actions=actions,
                 )

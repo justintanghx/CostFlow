@@ -233,11 +233,15 @@ def test_native_window_counts_partial_reads_and_returns_provider_cursor(monkeypa
             return self
     class Transport(Context):
         provider = SimpleNamespace(settings=SimpleNamespace(org_id="local",tenant_key="tenant"))
-        async def request(self, method, path, *, params):
+        async def request(self, method, path, *, params, body=None):
+            if path.endswith("/instances/query"):
+                assert method == "POST"
+                assert params == {"page_size": 20, "page_token": "prior"}
+                assert body == {"approval_code": template.upper(), "instance_start_time_from": "1",
+                                "instance_start_time_to": "10", "with_revoked_instance": True}
+                return {"data":{"instance_list":[{"instance":{"code":c}} for c in (first,first,second)],
+                                "has_more":True,"page_token":"next"}}
             assert method == "GET"
-            if path.endswith("/instances"):
-                assert params["approval_code"] == template and params["page_token"] == "prior"
-                return {"data":{"instance_code_list":[first,first,second],"has_more":True,"page_token":"next"}}
             if path.endswith(second):
                 raise native.LarkReadError("lark_read_document_or_scope_forbidden")
             return {"data":{"approval_code":template,"instance_code":first,"comment_list":["kept"],

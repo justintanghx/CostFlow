@@ -14,6 +14,134 @@ from tests.test_original_form_evidence_binding import group
 postgres_dsn = _postgres_dsn
 
 
+@pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
+@pytest.mark.parametrize("nightly", [False, True])
+def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeypatch):
+    from uuid import UUID
+
+    from psycopg.types.json import Jsonb
+
+    from business_api.native_approval_import import import_archived_page
+    from tests.test_source_generation_lease_postgres import _install_refresh_schema, _refresh_test_admin
+    from tests.test_business_api_postgres_roundtrip import _schema_scoped_sql
+
+    _install_refresh_schema(postgres_dsn)
+    with _refresh_test_admin(postgres_dsn) as conn:
+        schema = conn.execute("select current_schema()").fetchone()[0]
+        for path in ("095_native_approval_instances", "096_native_approval_progress"):
+            conn.execute(_schema_scoped_sql("business_api/sql/" + path + ".sql",schema))
+    async def scenario():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        repo.source_refresh = PostgresSourceRefresh(repo._pool)
+        user = UserContext(user_id="native-test", role="admin")
+        template = "ea761c59-6afc-4c28-80e0-ebbbcc799443"
+        code = str(UUID(int=123))
+        data = {"instance_code":code,"approval_code":template,"serial_number":"T123",
+                "status":"APPROVED","form":[{"name":"Confirm Total Amount","value":40,"ext":{"currency":"USD"}},
+                {"name":"Vendor Name","value":"Test Vendor"},{"type":"fieldList","id":"details","name":"Payment Details",
+                 "value":[[{"name":"Amount","value":40},{"name":"Project Name","value":"Test"}]]}]}
+        async def check():
+            pass
+        page = None
+        if nightly:
+            from datetime import time
+            from uuid import uuid4
+            from business_api.api_source_nightly_schedule import ApiSourceNightlySchedule
+            from business_api.native_approval_import import NativeSchedulePage
+            for name in ("BUSINESS_API_LARK_API_SYNC_ENABLED","BUSINESS_API_LARK_SOURCE_NIGHTLY_ENABLED",
+                         "BUSINESS_API_LARK_ATOMIC_PUBLISH_ENABLED"):
+                monkeypatch.setenv(name,"1")
+            async def actor(user_id):
+                assert user_id == user.user_id
+                return user
+            schedule = ApiSourceNightlySchedule(repo._pool,repository=repo,current_actor_resolver=actor)
+            await schedule.configure("speed_lark",enabled=True,user=user,time_zone="UTC",local_time=time(0),
+                expected_config_revision=0,bind_import_actor=True,actor_session_id="test-session")
+            await schedule.request_update("speed_lark",str(uuid4()),user=user,requested_by=user,actor_session_id="test-session")
+            claim = await schedule.claim("speed_lark",user=user)
+            assert claim is not None
+            page = NativeSchedulePage(schedule,claim,template,"tenant",(code,))
+        async def run():
+            return await import_archived_page(repo,user,"" if nightly else "test-session","tenant",
+                                              template,[code],check,schedule_page=page)
+        try:
+            async with repo._pool.connection() as conn:
+                await conn.execute("""insert into business_native_approval_instances
+                    (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                    values('local','tenant',%s,%s,'T123',%s,now())""",(code,template,Jsonb(data)))
+            first = await run()
+            assert first.changed_record_keys == ["speed_lark:request:t123"] and first.queued_jobs
+            assert not first.authoritative_readback["native_approval_failures"]
+            second = await run()
+            assert not second.business_changed and not second.queued_jobs
+            data["status"] = "REVERTED"
+            data["form"][0]["value"] = data["form"][-1]["value"][0][0]["value"] = 55
+            async with repo._pool.connection() as conn:
+                await conn.execute("update business_native_approval_instances set instance=%s,applied=false where instance_code=%s",
+                                   (Jsonb(data),code))
+            third = await run()
+            assert third.changed_record_keys == first.changed_record_keys and third.queued_jobs
+            async with repo._pool.connection() as conn:
+                row = await (await conn.execute("select amount,status,raw_json from source_transactions where request_no='T123'")).fetchone()
+                assert float(row["amount"]) == 55 and row["status"] == "Recalled"
+                assert row["raw_json"]["_original_form"]["native_details"][0]["amount"] == 55
+        finally:
+            await repo._pool.close()
+    _run_async(scenario())
+
+
+
+@pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
+def test_contract_balance_across_projected_batches(postgres_dsn):
+    import json
+    from business_api.flow_leaf_projection import rebuild_flow_leaf_projection
+    from tests.test_manual_group_source_reprojection import retained_exact_code_inputs
+
+    async def scenario():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        _, _, projects, codes, _, contracts = retained_exact_code_inputs("07-25-0030")
+        async with repo._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                project = projects[0]
+                await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local',%s,%s)",
+                                  (project["project_id"],project["project_name"]))
+                await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values('local','V1','Supplier')")
+                for code in codes:
+                    await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values('local',%s,%s,%s)",
+                                      (code["code"],code["description"],code["level"]))
+                for c in contracts:
+                    await cur.execute("""insert into cloud_contract_ledger(id,org_id,project_id,contract_name,vendor_id,vendor_name,
+                        contract_amount,raw_json) values(%s,'local',%s,%s,'V1','Supplier',20000,%s)""",
+                        (c["contract_id"],project["project_id"],c["contract_name"],json.dumps(c["contract_raw_json"])))
+                    await cur.execute("""insert into cloud_contract_ledger_lines(id,org_id,contract_id,scope_cost_code,
+                        project_id,split_amount) values(%s,'local',%s,%s,%s,20000)""",
+                        (c["line_id"],c["contract_id"],c["scope_cost_code"],project["project_id"]))
+                async def insert(key, money, code):
+                    await cur.execute("""insert into source_transactions(source_key,record_key,source_record_id,request_no,
+                        amount,sw_project_addr,sw_cost_code,payee,status,raw_json)
+                        values('speed_lark',%s,%s,%s,%s,%s,%s,'Supplier','Approved','{}')""",
+                        (key,key,key,str(money),project["project_name"],code))
+                async def project_rows(keys):
+                    await rebuild_flow_leaf_projection(cur,source_key="speed_lark",output_revision=1,
+                        job={"request_scope":{"source_records":[{"source_key":"speed_lark","record_key":k} for k in keys]}})
+                async def read():
+                    await cur.execute("""select record_key,contract_allocation->>'contract_id' as cid,
+                        split_amount from business_flow_projection_leaf_rows where is_leaf order by record_key,cid""")
+                    return [(r["record_key"],r["cid"],r["split_amount"]) for r in await cur.fetchall()]
+                first,second = sorted(c["contract_id"] for c in contracts)
+                explicit_code = next(c["scope_cost_code"] for c in contracts if c["contract_id"]==first)
+                await insert("z-specific",8000,explicit_code)
+                await project_rows(["z-specific"])
+                await insert("a-other",15000,"")
+                await project_rows(["a-other"])
+                expected = [("a-other",first,12000),("a-other",second,3000),("z-specific",first,8000)]
+                assert await read() == expected
+                await project_rows(["z-specific","a-other"])
+                assert await read() == expected
+        await repo._pool.close()
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
 @pytest.mark.parametrize("changed_during_capture", [False, True])
 def test_actual_original_form_refresh_transaction(postgres_dsn, monkeypatch, changed_during_capture):

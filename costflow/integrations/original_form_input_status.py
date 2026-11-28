@@ -43,6 +43,7 @@ class OriginalFormInput:
     contract_supplier: str | None = None
     reasons: tuple[str, ...] = ()
     diagnostics: tuple[str, ...] = ()
+    native_instance: bool = False
 
     @property
     def input_categories(self):
@@ -91,6 +92,14 @@ def bind_original_form_input(source):
         packet = source.get("original_form")
         if packet is None:
             packet = raw.get("_original_form") if isinstance(raw, dict) else None
+        from .native_approval_source import CHANNELS, SCHEMA
+        if isinstance(packet, dict) and packet.get("schema") == SCHEMA:
+            if (packet.get("source_identity") != list(identity) or CHANNELS.get(packet.get("approval_code")) != channel
+                    or packet.get("request_no") != source.get("request_no") or packet.get("total_minor") != total
+                    or not packet.get("instance_code") or not packet.get("tenant_key") or packet.get("currency") != "USD"):
+                return pending("original_form_binding_unverified")
+            return OriginalFormInput(identity, total, source, packet["native_details"], packet["contract_supplier"],
+                                     native_instance=True)
         if not isinstance(packet, dict) or packet.get("schema") != ORIGINAL_FORM_SCHEMA:
             return pending("original_form_evidence_missing")
         if packet.get("source_identity") != list(identity) or packet.get("unique_request_match") is not True:

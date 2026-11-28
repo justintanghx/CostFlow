@@ -23,6 +23,7 @@ from .project_map import (
     VendorResolver,
     make_project,
     make_vendor,
+    participates_in_cost_summary,
 )
 from .schema import Record
 
@@ -72,9 +73,11 @@ def load_projects_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> ProjectIn
     match exactly what the xlsx loader produced. Soft-deleted rows are skipped.
     """
     rows = db.fetchall(
-        "SELECT project_id, project_number, project_name, raw_json FROM cloud_project_master "
-        "WHERE org_id=? AND COALESCE(is_deleted, 0)=0 "
-        "ORDER BY COALESCE(project_number, project_id), project_name",
+        "SELECT m.project_id,m.project_number,m.project_name,m.raw_json,p.show_in_cost_summary,p.cost_owner "
+        "FROM cloud_project_master m LEFT JOIN cloud_project_profile p "
+        "ON p.org_id=m.org_id AND p.project_id=m.project_id AND COALESCE(p.is_deleted,0)=0 "
+        "WHERE m.org_id=? AND COALESCE(m.is_deleted,0)=0 "
+        "ORDER BY COALESCE(m.project_number,m.project_id),m.project_name",
         (org_id,),
     )
     projects = []
@@ -95,7 +98,8 @@ def load_projects_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> ProjectIn
                     parent_override = data.get("parent_id")
             except (ValueError, TypeError):
                 pass
-        projects.append(make_project(pid, name, parent_override, project_number=project_number))
+        projects.append(make_project(pid, name, parent_override, project_number=project_number,
+            participates_in_cost=participates_in_cost_summary(row["show_in_cost_summary"],row["cost_owner"])))
     return ProjectIndex(projects)
 
 

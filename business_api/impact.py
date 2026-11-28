@@ -21,7 +21,7 @@ def mutation_changes_financial_values(body) -> bool:
     if body.entity_type == "project_profile" and body.operation == "upsert":
         # These two fields are labels, never inputs to cost/area arithmetic.
         # Other profile fields and imports retain full financial preparation.
-        return body.payload.get("field_key") not in {"project_type", "cost_owner"}
+        return body.payload.get("field_key") != "project_type"
     if body.entity_type == "cell_state":
         from .postgres_mutations import _cell_state_identity
 
@@ -774,6 +774,15 @@ class ImpactGraph:
     def __init__(self, rules: tuple[ImpactRule, ...] = DEFAULT_RULES) -> None:
         self._rules = rules
         self._by_key = {(rule.operation, rule.entity_type): rule for rule in rules}
+
+    def resolve_mutation(self, body) -> ImpactRule:
+        impact = self.resolve(body.operation, body.entity_type)
+        if (body.entity_type == "project_profile" and body.operation == "upsert"
+                and body.payload.get("field_key") in {"show_in_cost_summary", "cost_owner"}):
+            ownership = self.resolve("upsert", "project_master")
+            return impact.model_copy(update={"compute_jobs": list(dict.fromkeys(
+                [*ownership.compute_jobs, *impact.compute_jobs]))})
+        return impact
 
     def manifest(self) -> ImpactManifest:
         return ImpactManifest(rules=list(self._rules))

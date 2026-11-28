@@ -1346,8 +1346,15 @@ class SplitEngine:
             if allocation.get("contract_id") and allocation.get("code") and allocation.get("project_id"):
                 key = (allocation["project_id"], allocation["contract_id"], allocation["code"])
                 covered[key] = covered.get(key, 0) + round(row.split_amount * 100)
-        allocations = (allocate_original_flow(sum(d.amount_minor for d in unlocked), unlocked,
-                       contract_index.source_eligibilities, covered=covered) if unlocked else ())
+        if "scope_allocations" in derived and not locks:
+            effective = derived["effective_scope_details"]
+            source = replace(source, details=effective, total_minor=sum(item.amount_minor for item in effective))
+            allocations = derived["scope_allocations"]
+            if sum(row.amount_minor for row in allocations) != source.total_minor:
+                raise ValueError("scope_allocation_amount_mismatch")
+        else:
+            allocations = (allocate_original_flow(sum(d.amount_minor for d in unlocked), unlocked,
+                           contract_index.source_eligibilities, covered=covered) if unlocked else ())
         from .services.contract_source_allocation import SOURCE_CONTRACT_REVIEW_BASES
 
         rows = []
@@ -1408,22 +1415,7 @@ class SplitEngine:
         self._install(record.record_id, rows)
         return rows
 
-    def auto_split(self, record: Record) -> List[SplitRow]:
-        """Build the initial tree for ``record`` (item 1, bullets ①–③).
-
-        Fix 5: collapse duplicate tokens before deciding to split. A cell with
-        ``"CC001 | CC001"`` represents a single cost code; we must not create
-        spurious 二级行 for it.
-
-        Phase 1.3 refinements:
-          * Use ``flow_split_amount`` (not ``sw_split_amount``) as the "按流程拆分"
-            source per item 1.⑭ point 3 — that column holds the original
-            workbook-provided per-project amounts.
-          * Item 16 fix: if both ``amount`` and ``flow_split_amount`` are
-            empty AND there is at most one project + one cost code, emit a
-            single empty row with ``cost_code=""``, ``split_amount=0`` and
-            no basis label so the grid does not invent defaults.
-        """
+    def original_flow(self, record):
         source = (getattr(record, "derived", None) or {}).get("source_flow_result")
         from .integrations.original_form_input_status import has_original_form_input
 
@@ -1462,6 +1454,25 @@ class SplitEngine:
                     code_index=self.cost_code_index,
                     contract_supplier="" if raw_source.get("source_key") == "payment_lark" else None)
             record.derived["source_flow_result"] = source
+        return source
+
+    def auto_split(self, record: Record) -> List[SplitRow]:
+        """Build the initial tree for ``record`` (item 1, bullets ①–③).
+
+        Fix 5: collapse duplicate tokens before deciding to split. A cell with
+        ``"CC001 | CC001"`` represents a single cost code; we must not create
+        spurious 二级行 for it.
+
+        Phase 1.3 refinements:
+          * Use ``flow_split_amount`` (not ``sw_split_amount``) as the "按流程拆分"
+            source per item 1.⑭ point 3 — that column holds the original
+            workbook-provided per-project amounts.
+          * Item 16 fix: if both ``amount`` and ``flow_split_amount`` are
+            empty AND there is at most one project + one cost code, emit a
+            single empty row with ``cost_code=""``, ``split_amount=0`` and
+            no basis label so the grid does not invent defaults.
+        """
+        source = self.original_flow(record)
         if source is not None:
             from .integrations.source_flow_evidence import source_currency_blocking_reason
             reason = source_currency_blocking_reason(record.derived.get("original_source") or source.raw_source or record.raw)

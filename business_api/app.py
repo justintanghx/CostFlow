@@ -1411,7 +1411,8 @@ def create_app(
         )
 
     app.state.scheduled_original_import_authorizer = None
-    if (os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1"
+    native_enabled = os.environ.get("BUSINESS_API_NATIVE_APPROVAL_RUNTIME_ENABLED", "0") == "1"
+    if (native_enabled or os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1"
             or os.environ.get("BUSINESS_API_SOURCE_CONTRACT_RUNTIME_ENABLED", "0") == "1"):
         from .api_source_nightly_schedule import ApiSourceNightlySchedule
         from .postgres_repository import PostgresBusinessRepository
@@ -1419,7 +1420,7 @@ def create_app(
                 or app.state.import_lifecycle_store is None):
             raise RuntimeError("backend_source_import_binding_required")
         backend = app.state.auth_backend
-        master_enabled = os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1"
+        master_enabled = native_enabled or os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1"
         sfh_enabled = os.environ.get("BUSINESS_API_SOURCE_CONTRACT_RUNTIME_ENABLED", "0") == "1"
         master_reader = getattr(backend, "current_user_by_id", None)
         sfh_reader = getattr(backend, "current_sfh_user_by_id", None)
@@ -2340,7 +2341,7 @@ def create_app(
             project_ids=project_ids,
         )
         active_graph: ImpactGraph = app.state.impact_graph
-        impacted = active_graph.resolve(body.operation, body.entity_type)
+        impacted = active_graph.resolve_mutation(body)
         operation_id, diagnostics_id = _ids(request)
         return MutationDryRunResponse(
             accepted=impacted.operation != "*",
@@ -2575,7 +2576,7 @@ def create_app(
             await _require_business_permission(
                 repository, user, action=ACTION_EDIT_BUSINESS, project_ids=project_ids,
             )
-        impacted = active_graph.resolve(body.operation, body.entity_type)
+        impacted = active_graph.resolve_mutation(body)
         operation_id, diagnostics_id = _ids(request)
         try:
             return await repository.commit_mutation(
@@ -3611,9 +3612,9 @@ def create_app(
             begin_key=body.begin_key, impact=app.state.impact_graph.resolve("import", "source_rows"),
             operation_id=operation_id, diagnostics_id=diagnostics_id, before_commit=before_commit)
 
-    async def native_approval_handler(user, body, check_actor):
-        from .native_approval_instances import capture_page
-        return await capture_page(app.state.repository, user, body, check_actor)
+    async def native_approval_handler(user, session, body, check_actor):
+        from .native_approval_schedule import process_window_page
+        return await process_window_page(app.state.repository, user, session, body, check_actor)
 
     async def read_native_approval(user, code):
         from .lark_provider import LarkSettings
@@ -3880,6 +3881,11 @@ def create_app(
         from .source_contract_sync import install_source_contract_runtime
         install_source_contract_runtime(app, _require_user)
 
+    if native_enabled:
+        from costflow.integrations.native_approval_source import CHANNELS
+        from .native_approval_schedule import install_native_schedule
+        for template, channel in CHANNELS.items():
+            install_native_schedule(app, _require_user, "payment" if channel == "payment_lark" else channel, template)
     return app
 
 

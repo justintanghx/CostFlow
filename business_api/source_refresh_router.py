@@ -69,7 +69,7 @@ def create_source_refresh_router(authority, original_form_handler=None, native_h
                 raise HTTPException(401, detail={"code": "account_changed"})
 
         try:
-            return await native_handler(user, body, check_actor)
+            return await native_handler(user, session, body, check_actor)
         except ValueError as exc:
             code = str(exc)
             if not code.startswith(("native_approval_", "lark_read_")) or not code.replace("_", "").isalnum():

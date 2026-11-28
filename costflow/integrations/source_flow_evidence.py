@@ -76,6 +76,9 @@ def source_supplier_name(source):
         packet = raw.get("_original_form")
     if packet is None:
         return source.get("payee") or ""
+    from .native_approval_source import SCHEMA
+    if isinstance(packet, dict) and packet.get("schema") == SCHEMA:
+        return bind_original_form_input(source).contract_supplier or ""
     if (not isinstance(packet, dict) or packet.get("schema") != ORIGINAL_FORM_SCHEMA
             or packet.get("source_id") != "payment" or packet.get("unique_request_match") is not True
             or packet.get("source_identity") != ["payment_lark", str(source.get("source_record_id") or "")]):
@@ -106,6 +109,7 @@ def source_form_flow_result(source, *, project_resolver, vendor_resolver, code_i
         code_index=code_index,
         structured_details=bound.structured_details,
         contract_supplier=bound.contract_supplier,
+        native_instance=bound.native_instance,
     )
     return replace(
         result,

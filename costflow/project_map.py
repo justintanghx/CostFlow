@@ -261,6 +261,7 @@ class Project:
     is_parent: bool = True  # False only when an explicit parent_id is stored
     parent_id: str | None = None  # explicit hidden parent UID for children
     project_number: str = ""  # display-only number; recognition uses name
+    participates_in_cost: bool = False
 
     @property
     def display(self) -> str:
@@ -628,9 +629,10 @@ class ProjectIndex:
             number, name = label.groups()
             named = self.resolve_one(name)
             numbered = self.by_number.get(number.upper())
-            if numbered and named.matched and numbered.project_id != named.matched.project_id:
+            identified = named.raw_match or named.matched
+            if numbered and identified and numbered.project_id != identified.project_id:
                 return ProjectMatch(token=token, matched=None, method="number_name_conflict", ambiguous=[numbered, named.matched])
-            if numbered and named.is_matched and numbered.project_id == named.matched.project_id:
+            if numbered and named.is_matched and numbered.project_id == identified.project_id:
                 return self._wrap(token, numbered, "number_and_name", 1.0)
             return replace(named, token=token)
         # 2) exact Name (case insensitive) — direct dict, then substring
@@ -865,9 +867,11 @@ class ProjectIndex:
         global_labels = {"all project", "all projects"}
         if _name_key(project.name) in global_labels and _name_key(token) not in global_labels:
             return ProjectMatch(token=token, matched=None, method="global_label_requires_literal")
+        parent = self.child_to_parent.get(project.project_id.upper())
+        accounting_project = parent if parent and parent.participates_in_cost and not project.participates_in_cost else project
         return ProjectMatch(
             token=token,
-            matched=project,
+            matched=accounting_project,
             raw_match=project,
             method=method,
             score=score,
@@ -1452,12 +1456,22 @@ def _project_workbook_path(excel_path: str, script_dir: Optional[str] = None) ->
     return excel_path
 
 
+def participates_in_cost_summary(display, owner):
+    value = str(display or "").strip().casefold()
+    if value in {"yes", "y", "true", "1", "\u662f", "\u6709"}:
+        return True
+    if value in {"no", "n", "false", "0", "\u5426", "\u65e0"}:
+        return False
+    return bool(str(owner or "").strip())
+
+
 def make_project(
     project_id: str,
     name: str,
     parent_id: Optional[str] = None,
     *,
     project_number: Optional[str] = None,
+    participates_in_cost: bool = False,
 ) -> Project:
     """Build a ``Project`` from a raw id + name (deriving door_number / street
     tokens / explicit parent-child metadata).
@@ -1482,6 +1496,7 @@ def make_project(
         is_parent=eff_parent is None,
         parent_id=eff_parent,
         project_number=number,
+        participates_in_cost=participates_in_cost,
     )
 
 

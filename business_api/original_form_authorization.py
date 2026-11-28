@@ -79,7 +79,8 @@ class ScheduledOriginalForms:
 
 async def require_scheduled_owner(capability, store, *, user, session_id, source_key, cursor, lease=None):
     """A request body, callable or stored marker cannot substitute for this check."""
-    if type(capability) is not ScheduledOriginalForms:
+    from .native_approval_import import NativeSchedulePage
+    if type(capability) not in {ScheduledOriginalForms, NativeSchedulePage}:
         raise ValueError(DENIED)
     return await capability.require_authorized(store, user=user, session_id=session_id,
         source_key=source_key, cursor=cursor, lease=lease)

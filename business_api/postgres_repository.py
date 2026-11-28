@@ -2135,16 +2135,25 @@ class PostgresBusinessRepository:
                 source_scope_v2 = business_changed and await supports_resolved_source_scope(
                     cur, org_id=user.org_id, source_key=SOURCE_RAMP, record_keys=scoped_keys)
                 comparison_projects = []
+                from .flow_contract_scope import has_projected_contracts
+
+                membership = []
+                record_scope = tuple((SOURCE_RAMP, key) for key in scoped_keys)
                 if source_scope_v2:
                     from .dependency_scopes import _expand_scope
 
                     changed_inputs = [dict(incoming_rows[int(action["input_index"])],
                                            record_key=str(action["record_key"]))
                                       for action in changed_actions if action.get("input_index") is not None]
+                    incoming_groups = set()
                     incoming_projects = await incoming_project_candidates(
-                        cur, source_key=SOURCE_RAMP, rows=changed_inputs)
+                        cur, source_key=SOURCE_RAMP, rows=changed_inputs, allocation_groups=incoming_groups)
+                    if incoming_groups or await has_projected_contracts(cur, record_scope):
+                        from .flow_contract_scope import expand_payment_scope
+                        membership = [(SOURCE_RAMP, *item) for item in sorted(incoming_groups)]
+                        record_scope = await expand_payment_scope(cur, record_scope, membership)
                     scope = await _expand_scope(cur, org_id=user.org_id,
-                        records=tuple((SOURCE_RAMP, key) for key in scoped_keys),
+                        records=record_scope,
                         projects=incoming_projects, ramp=True, expand_ledgers=True)
                     comparison_projects = list(scope.project_ids)
                 elif business_changed:
@@ -2540,8 +2549,10 @@ class PostgresBusinessRepository:
                     if source_scope_v2:
                         request_scope = {
                             "scope_version": 2, "scope_kind": "records", "global_reason": None,
-                            "source_records": [{"source_key": SOURCE_RAMP, "record_key": key}
-                                               for key in sorted(set(affected_record_keys))],
+                            "source_records": [{"source_key": sk, "record_key": key}
+                                               for sk, key in sorted(set(record_scope) |
+                                                   {(SOURCE_RAMP, k) for k in affected_record_keys})],
+                            "allocation_membership": membership,
                             "write_project_ids": [], "comparison_project_ids": comparison_projects,
                             "financial_scope_pending": True,
                         }
@@ -2631,9 +2642,17 @@ class PostgresBusinessRepository:
         operation_id: str,
         diagnostics_id: str,
         original_form_receipt=None,
+        native_batch=None,
     ) -> SourceImportResponse:
         from .original_form_refresh import scheduled_receipt_authority
         scheduled_original_forms = scheduled_receipt_authority(original_form_receipt)
+        if native_batch is not None:
+            from .native_approval_import import NativeBatch, NativeSchedulePage
+            if type(native_batch) is not NativeBatch or original_form_receipt is not None:
+                raise ValueError("native_approval_import_binding_invalid")
+            scheduled_original_forms = native_batch.schedule_page
+            if scheduled_original_forms is not None and type(scheduled_original_forms) is not NativeSchedulePage:
+                raise ValueError("native_approval_schedule_denied")
         if scheduled_original_forms is not None and (body.source_key not in {"payment_lark", "speed_lark"}
                 or body.actor_session_id != "" or body.capture is None or body.rows):
             raise ValueError("scheduled_original_form_authorization_denied")
@@ -2757,6 +2776,10 @@ class PostgresBusinessRepository:
                     from .original_form_refresh import admit_original_form_receipt
                     changes = await admit_original_form_receipt(
                         cur, original_form_receipt, body=body, user=user, changes=changes)
+                native_failures = {}
+                if native_batch is not None:
+                    from .native_approval_import import apply_archived_batch
+                    changes, native_failures = await apply_archived_batch(cur, native_batch, body, changes, user=user)
                 payload["source_conflicts"] = source_conflicts
                 payload["source_identity_mappings"] = source_identity_mappings
                 payload["source_change_counts"] = changes.observation(
@@ -2769,15 +2792,29 @@ class PostgresBusinessRepository:
                     record_keys=sorted({str(row["record_key"]).strip() for row in changes.changed_rows}
                                        | set(changes.removed_keys)))
                 source_comparison_projects = []
+                record_scope = tuple(sorted({(source_key,str(row["record_key"])) for row in changes.changed_rows}
+                                            | {(source_key,k) for k in changes.removed_keys}))
+                membership = []
+                if business_changed:
+                    await cur.execute("select to_regclass('business_source_contract_rebuilds') is not null as available")
+                    has_contracts = (await cur.fetchone())["available"]
+                    if has_contracts:
+                        await cur.execute("""select exists(select 1 from cloud_contract_ledger where org_id=%s
+                            and coalesce(is_deleted,0)=0 and nullif(raw_json::text,'')::jsonb ? '_source_contract') as active""",
+                            (user.org_id,))
+                        has_contracts = (await cur.fetchone())["active"]
+                    if source_scope_v2 or has_contracts:
+                        from .source_import_changes import incoming_project_candidates
+                        incoming_groups = set()
+                        incoming_projects = await incoming_project_candidates(cur,source_key=source_key,
+                            rows=changes.changed_rows,allocation_groups=incoming_groups)
+                        if has_contracts:
+                            from .flow_contract_scope import expand_payment_scope
+                            membership = [(source_key,*item) for item in sorted(incoming_groups)]
+                            record_scope = await expand_payment_scope(cur,record_scope,membership)
                 if source_scope_v2:
                     from .dependency_scopes import _expand_scope
-                    from .source_import_changes import incoming_project_candidates
-
-                    incoming_projects = await incoming_project_candidates(
-                        cur, source_key=source_key, rows=changes.changed_rows)
-                    old_scope = await _expand_scope(cur, org_id=user.org_id, records=tuple(
-                        (source_key, key) for key in sorted(
-                            {str(row["record_key"]).strip() for row in changes.changed_rows} | set(changes.removed_keys))),
+                    old_scope = await _expand_scope(cur, org_id=user.org_id, records=record_scope,
                         projects=incoming_projects,
                         numbers=tuple(str(row.get("request_no") or "").strip() for row in changes.changed_rows),
                         ramp=source_key == "ramp", expand_ledgers=True)
@@ -2846,8 +2883,7 @@ class PostgresBusinessRepository:
                     from .source_flow_preparation import prepare_source_flow_images
 
                     await prepare_source_flow_images(cur, user=user, operation_id=operation_id, audit_id=audit_id,
-                        source_records=tuple((source_key, key) for key in sorted(
-                            {str(row["record_key"]).strip() for row in changes.changed_rows} | set(changes.removed_keys))),
+                        source_records=record_scope,
                         project_ids=tuple(source_comparison_projects))
                 affected_record_keys = list(changes.removed_keys)
                 if changes.removed_keys:
@@ -3172,13 +3208,9 @@ class PostgresBusinessRepository:
                         content_hash=source_content_hash,
                     )
                 queued_jobs: list[QueuedJob] = []
-                scoped_record_keys = tuple(sorted(set(affected_record_keys)))
-                request_scope = {
-                    "source_records": [
-                        {"source_key": source_key, "record_key": record_key}
-                        for record_key in scoped_record_keys
-                    ]
-                }
+                request_scope = {"source_records":[{"source_key":s,"record_key":k} for s,k in record_scope]}
+                if membership:
+                    request_scope["allocation_membership"] = membership
                 if source_scope_v2:
                     request_scope.update(scope_version=2, scope_kind="records", global_reason=None,
                         write_project_ids=[], comparison_project_ids=source_comparison_projects, financial_scope_pending=True)
@@ -3271,7 +3303,8 @@ class PostgresBusinessRepository:
                         authoritative={"source_meta": meta_values},
                         content_hash=hashlib.sha256(_authoritative_json_dump(meta_values).encode()).hexdigest(),
                     )
-                original_form_readback = {}
+                original_form_readback = ({"native_approval_failures": native_failures}
+                                          if native_batch is not None else {})
                 if original_form_receipt is not None:
                     from .original_form_refresh import original_form_commit_state
                     original_form_readback["original_form_refresh"] = await original_form_commit_state(

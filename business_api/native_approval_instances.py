@@ -7,13 +7,14 @@ from psycopg.types.json import Jsonb
 from costflow.integrations.lark_read_transport import LarkReadError, LarkReadTransport
 
 
-async def capture_page(repository, user, period, check_actor):
+async def capture_page(repository, user, period, check_actor, *, session_id=None, scheduled_claim=None):
     """One provider page. A retry updates the same organization/tenant instances."""
     if not 0 <= period.start_time < period.end_time or period.end_time - period.start_time > 30 * 86400000:
         raise ValueError("native_approval_period_invalid")
     template = str(period.approval_code)
-    params = {"approval_code": template, "start_time": str(period.start_time),
-              "end_time": str(period.end_time), "page_size": period.page_size}
+    params = {"page_size": period.page_size}
+    body = {"approval_code": template.upper(), "instance_start_time_from": str(period.start_time),
+            "instance_start_time_to": str(period.end_time), "with_revoked_instance": True}
     if period.page_token:
         params["page_token"] = period.page_token
     path = "/open-apis/approval/v4/instances"
@@ -21,15 +22,19 @@ async def capture_page(repository, user, period, check_actor):
         settings = transport.provider.settings
         if settings.org_id != user.org_id:
             raise ValueError("native_approval_org_mismatch")
-        page = (await transport.request("GET", path, params=params))["data"]
-        codes = page.get("instance_code_list")
+        page = (await transport.request("POST", path + "/query", params=params, body=body))["data"]
+        items = page.get("instance_list", [] if page.get("count") == 0 else None)
         more, token = page.get("has_more"), page.get("page_token")
-        if (not isinstance(codes, list) or len(codes) > period.page_size
+        if (not isinstance(items, list) or len(items) > period.page_size
                 or not isinstance(more, bool)
                 or (more and (not token or token == period.page_token))):
             raise ValueError("native_approval_pagination_invalid")
-        unique_codes = list(dict.fromkeys(str(UUID(code)) for code in codes))
+        try:
+            unique_codes = list(dict.fromkeys(str(UUID(item["instance"]["code"])) for item in items))
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise ValueError("native_approval_list_identity_invalid") from exc
         changed = 0
+        read_codes = []
         failed = []
         for code in unique_codes:
             await check_actor()
@@ -46,7 +51,19 @@ async def capture_page(repository, user, period, check_actor):
                 async with conn.cursor() as cur:
                     changed += await save_instance(cur, org_id=user.org_id, tenant_key=settings.tenant_key,
                                                    code=code, instance=data, observed_at=observed)
-    return {"listed": len(codes), "distinct": len(unique_codes), "read": len(unique_codes)-len(failed),
+            read_codes.append(code)
+    business = {}
+    from costflow.integrations.native_approval_source import CHANNELS
+    if template in CHANNELS and read_codes:
+        from .native_approval_import import NativeSchedulePage, import_archived_page
+        schedule_page = (NativeSchedulePage(*scheduled_claim, template, settings.tenant_key, tuple(sorted(read_codes)))
+                         if scheduled_claim is not None else None)
+        result = await import_archived_page(repository, user, session_id, settings.tenant_key, template,
+                                            read_codes, check_actor, schedule_page=schedule_page)
+        business = {"source_batch_id": result.source_batch_id, "changed_record_keys": result.changed_record_keys,
+                    "queued_jobs": result.queued_jobs,
+                    "processing_errors": result.authoritative_readback.get("native_approval_failures", {})}
+    return {**business, "listed": len(items), "distinct": len(unique_codes), "read": len(unique_codes)-len(failed),
             "changed": changed, "failed": failed, "has_more": more, "page_token": token if more else None}
 
 async def save_instance(cur, *, org_id, tenant_key, code, instance, observed_at):
@@ -78,7 +95,7 @@ async def save_instance(cur, *, org_id, tenant_key, code, instance, observed_at)
     if previous["changed"]:
         await cur.execute("""
             update public.business_native_approval_instances
-            set instance=%s,serial_number=%s,observed_at=%s
+            set instance=%s,serial_number=%s,observed_at=%s,applied=false,processing_error=null
             where (org_id,tenant_key,instance_code)=(%s,%s,%s)
             """, (document, serial, observed_at, *identity))
     else:

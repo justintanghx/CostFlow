@@ -130,38 +130,52 @@ def native_payment_details(instance):
         form = json.loads(form)
     if not isinstance(form, list):
         raise ValueError("native_payment_form_invalid")
-    fields = {
-        "widget17891538221160001": ("project", "radioV2"),
-        "widget17703206585190001": ("code", "radioV2"),
-        "widget17685074300760001": ("work_description", "textarea"),
-        "widget17685074301300001": ("amount", "amount"),
+    # Group and control identities come from the registered Payment definition.
+    layouts = {
+        "widget17685074295810001": ("widget17891538221160001", ("widget17703206585190001",),
+                                    "widget17685074300760001", "widget17685074301300001"),
+        "widget17674121858430001": ("widget17891537419350001", ("widget17896708291930001",),
+                                    "widget17674121858460001", "widget17674122606190001"),
+        "widget17677488583790001": ("widget17891537855200001", ("widget17677489238850001","widget17677489410120001"),
+                                    "widget17677488584280001", "widget17677488584760001"),
+        "widget16794530484870001": (None, (), "widget0", "widget17674123004970001"),
     }
-    group = "widget17685074295810001"
-    groups = [c for c in form if isinstance(c, dict) and c.get("id") == group and c.get("value")]
-    if not groups:
-        return None
-    if any(c.get("type") == "fieldList" and c.get("id") != group and c.get("value")
-           and str(c.get("name") or "").startswith("Payment Details") for c in form if isinstance(c, dict)):
-        raise ValueError("native_payment_multiple_detail_groups")
-    if len(groups) != 1 or groups[0].get("type") != "fieldList" or not isinstance(groups[0]["value"], list):
-        raise ValueError("native_payment_detail_group_invalid")
     rows = []
-    for ordinal, controls in enumerate(groups[0]["value"]):
-        if not isinstance(controls, list):
-            raise ValueError("native_payment_detail_row_invalid")
-        row = {"source_item_id": f"{group}:{ordinal}"}
-        for control in controls:
-            if not isinstance(control, dict) or control.get("id") not in fields:
-                continue
-            key, kind = fields[control["id"]]
-            value = control.get("value")
-            if key in row or control.get("type") != kind or isinstance(value, (dict, list, bool)):
-                raise ValueError("native_payment_control_invalid")
-            row[key] = value
-        if len(row) == 1:
-            raise ValueError("native_payment_no_recognized_detail")
-        rows.append(row)
-    return rows
+    seen = set()
+    for group in form:
+        if not isinstance(group,dict) or not group.get("value"):
+            continue
+        gid = group.get("id")
+        if gid not in layouts:
+            if group.get("type") == "fieldList" and str(group.get("name") or "").startswith("Payment Details"):
+                raise ValueError("native_payment_detail_group_invalid")
+            continue
+        if gid in seen or group.get("type") != "fieldList" or not isinstance(group["value"],list):
+            raise ValueError("native_payment_detail_group_invalid")
+        seen.add(gid)
+        project, codes, reason, amount = layouts[gid]
+        fields = {code:("code","radioV2") for code in codes}
+        fields.update({reason:("work_description","textarea"),amount:("amount","amount")})
+        if project:
+            fields[project] = ("project","radioV2")
+        for ordinal, controls in enumerate(group["value"]):
+            if not isinstance(controls,list):
+                raise ValueError("native_payment_detail_row_invalid")
+            row = {"source_item_id": f"{gid}:{ordinal}"}
+            for control in controls:
+                if not isinstance(control,dict) or control.get("id") not in fields:
+                    continue
+                key, kind = fields[control["id"]]
+                value = control.get("value")
+                if value in ("",None):
+                    continue
+                if key in row or control.get("type") != kind or isinstance(value,(dict,list,bool)):
+                    raise ValueError("native_payment_control_invalid")
+                row[key] = value
+            if len(row) == 1:
+                raise ValueError("native_payment_no_recognized_detail")
+            rows.append(row)
+    return rows or None
 
 
 def verified_payment_contract_supplier(evidence, index, request_no):

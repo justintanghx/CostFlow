@@ -22,6 +22,7 @@ from .auth import ScheduledSfhActorRevoked
 from .impact import ImpactGraph
 from .permissions import (
     ACTION_IMPORT_PROJECT_MASTER,
+    ACTION_IMPORT_SOURCE_DATA,
     ACTION_IMPORT_VENDOR_MASTER,
     check_business_permission,
 )
@@ -34,7 +35,9 @@ ORIGINAL_IMPORT_DENIED = "api_source_original_import_authorization_denied"
 ORIGINAL_IMPORT_PROTOCOL = "source-original-import-authorization-v1"
 BACKEND_IMPORT_PROTOCOL = "source-config-import-v1"
 SERVER_CONFIGURATION_PROTOCOL = "server-local-source-configuration-v1"
-_IMPORT_ACTIONS = {"project_master": ACTION_IMPORT_PROJECT_MASTER,
+_NATIVE_SOURCES = {"speed_lark", "payment"}
+_IMPORT_ACTIONS = {"speed_lark": ACTION_IMPORT_SOURCE_DATA, "payment": ACTION_IMPORT_SOURCE_DATA,
+                   "project_master": ACTION_IMPORT_PROJECT_MASTER,
                    "vendor_master": ACTION_IMPORT_VENDOR_MASTER,
                    "sfh_contracts": "import_contract_ledger"}
 
@@ -54,7 +57,7 @@ def source_import_jobs(source_id, impact_graph):
     if source_id == "sfh_contracts":
         from .source_contract_authorization import COMPUTE_JOBS
         return COMPUTE_JOBS
-    return impact_graph.resolve("import", source_id).compute_jobs
+    return impact_graph.resolve("import", "source_rows" if source_id in _NATIVE_SOURCES else source_id).compute_jobs
 
 
 def _scheduled_actor(source_id, user):
@@ -98,6 +101,13 @@ def _server_operator_subject(operator):
 
 
 def _backend_configuration(source_id, user, revision, enabled, publish_enabled, *, operator=None):
+    if source_id in _NATIVE_SOURCES:
+        from costflow.integrations.native_approval_source import CHANNELS
+        channel = "payment_lark" if source_id == "payment" else source_id
+        templates = sorted(template for template, key in CHANNELS.items() if key == channel)
+        return {"protocol":"native-approval-source.v1","org_id":user.org_id,"source_id":source_id,
+                "approval_codes":templates,"config_revision":revision,"enabled":enabled,
+                "publish_enabled":publish_enabled,"configured_actor":_actor_snapshot(user)}
     registration = next(item for item in registered_sources() if item.source_id == source_id)
     result = {"protocol": BACKEND_IMPORT_PROTOCOL, "org_id": user.org_id, "source_id": source_id,
             "config_revision": revision, "enabled": enabled, "publish_enabled": publish_enabled,
@@ -236,6 +246,9 @@ class ApiSourceNightlySchedule:
         if (expected_config_revision is not None and
                 (type(expected_config_revision) is not int or expected_config_revision < 0)):
             raise ValueError("api_source_schedule_config_revision_invalid")
+        if source_id in _NATIVE_SOURCES and bind_import_actor and (operator is not None
+                or not actor_session_id or expected_config_revision is None or user.user_id == "local"):
+            raise ValueError(ORIGINAL_IMPORT_DENIED)
         if type(bind_import_actor) is not bool or bind_import_actor and (
                 source_id not in _IMPORT_ACTIONS or original_import_authorization is not None):
             raise ValueError(ORIGINAL_IMPORT_DENIED)
@@ -408,7 +421,7 @@ class ApiSourceNightlySchedule:
         payload=rows[0]["payload"]
         snapshot=payload.get("configured_actor")
         operator = payload.get("configuration_operator")
-        if source_id == "sfh_contracts" and (operator is not None
+        if (source_id == "sfh_contracts" or source_id in _NATIVE_SOURCES) and (operator is not None
                 or not str(rows[0].get("actor_session_id") or "").strip()):
             raise ValueError(ORIGINAL_IMPORT_DENIED)
         if operator is not None:
@@ -486,7 +499,9 @@ class ApiSourceNightlySchedule:
         if (os.environ.get("BUSINESS_API_LARK_SOURCE_NIGHTLY_ENABLED","0")!="1"
                 or os.environ.get("BUSINESS_API_LARK_ATOMIC_PUBLISH_ENABLED","0")!="1"):
             raise ValueError(ORIGINAL_IMPORT_DENIED)
-        registration=next(item for item in registered_sources() if item.source_id==source_id)
+        if source_id in _NATIVE_SOURCES and (request is not None or job_types and claim is None):
+            raise ValueError(ORIGINAL_IMPORT_DENIED)
+        registration = next((item for item in registered_sources() if item.source_id == source_id), None)
         allowed=source_import_jobs(source_id, self.impact_graph)
         if source_id == "sfh_contracts":
             from .source_contract_authorization import RUNTIME_FEATURE

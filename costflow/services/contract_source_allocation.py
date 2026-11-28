@@ -133,6 +133,7 @@ class FlowDetail:
     invoice_components: tuple[tuple[str, int], ...] = ()
     invoice_relation_state: str = ""
     source_supplier_name: str = ""
+    code_protected: bool = False
 
 
 @dataclass(frozen=True)
@@ -340,6 +341,8 @@ def allocate_source_detail(
                                    detail.amount_minor, basis="source_supplier_name_ambiguous"),)
         candidates = [(c, line) for c in matches for line in c.details if line.project_id == detail.project_id]
         source_name_match = bool(candidates)
+    if detail.code_protected:
+        candidates = [(c, line) for c, line in candidates if detail.code and line.code == detail.code]
     if not candidates:
         basis = ("source_project_unresolved" if not detail.project_id else
                  "source_supplier_unresolved" if not detail.supplier_key else
@@ -452,31 +455,59 @@ def allocate_original_flow(
         raise ValueError("flow_detail_amount_invalid")
     if sum(item.amount_minor for item in details) != total_minor:
         raise ValueError("original_flow_detail_total_mismatch")
+    return allocate_flow_scope({0: details}, eligible_contracts, covered=covered)[0]
+
+
+def allocate_flow_scope(flows, eligible_contracts, *, covered=None):
+    """Reserve explicit items across all parents before spending their common balances."""
     balances = defaultdict(int, covered or {})
-    selected = {}
+    selected = defaultdict(list)
     deferred = []
-    def reserve(rows):
+    by_supplier, by_name = defaultdict(list), defaultdict(list)
+    source_ids, contract_ids = set(), set()
+    for assessment in eligible_contracts:
+        if not assessment.eligible:
+            continue
+        contract = assessment.contract
+        identity = contract.source_table, contract.source_record_id
+        if identity in source_ids or contract.contract_id in contract_ids:
+            raise ValueError("duplicate_candidate_source_or_contract_identity")
+        source_ids.add(identity)
+        contract_ids.add(contract.contract_id)
+        names = {source_supplier_name_key(name) for name in
+                 (contract.source_supplier_name, contract.source_supplier_display_name) if name}
+        for project_id in {line.project_id for line in contract.details}:
+            if contract.supplier_key:
+                by_supplier[project_id, contract.supplier_key].append(assessment)
+            for name in names:
+                by_name[project_id, name].append(assessment)
+
+    def reserve(key, rows):
+        selected[key].extend(rows)
         for row in rows:
             if row.contract_id:
                 balances[row.project_id, row.contract_id, row.code] += row.amount_minor
-    for item in sorted(details, key=lambda item: item.source_item_id):
-        rows = allocate_source_detail(item, eligible_contracts)
-        if rows[0].basis.startswith("remaining_contract_amount:"):
-            deferred.append(item)
-        else:
-            selected[item.source_item_id] = rows
-            reserve(rows)
-    for item in deferred:
-        rows = allocate_source_detail(item, eligible_contracts, covered=balances)
-        selected[item.source_item_id] = rows
-        reserve(rows)
-    result = tuple(row for key in sorted(selected) for row in selected[key])
-    source_projects = defaultdict(int)
-    result_projects = defaultdict(int)
-    for item in details:
-        source_projects[item.project_id] += item.amount_minor
-    for item in result:
-        result_projects[item.project_id] += item.amount_minor
-    if source_projects != result_projects or sum(item.amount_minor for item in result) != total_minor:
-        raise AssertionError("flow_project_amount_not_conserved")
-    return result
+
+    for key in sorted(flows):
+        details = flows[key]
+        if len({item.source_item_id for item in details}) != len(details):
+            raise ValueError("duplicate_flow_source_item_identity")
+        for detail in sorted(details, key=lambda item: item.source_item_id):
+            pool = (by_supplier.get((detail.project_id, detail.supplier_key), ())
+                    if detail.supplier_key else
+                    by_name.get((detail.project_id, source_supplier_name_key(detail.source_supplier_name)), ()))
+            rows = allocate_source_detail(detail, pool)
+            if rows[0].basis.startswith("remaining_contract_amount:"):
+                deferred.append((key, detail, pool))
+            else:
+                reserve(key, rows)
+    for key, detail, pool in deferred:
+        reserve(key, allocate_source_detail(detail, pool, covered=balances))
+    for key, details in flows.items():
+        expected = {(d.project_id, d.source_item_id): d.amount_minor for d in details}
+        actual = defaultdict(int)
+        for row in selected[key]:
+            actual[row.project_id, row.source_item_id] += row.amount_minor
+        if actual != expected:
+            raise AssertionError("flow_project_amount_not_conserved")
+    return {key: tuple(sorted(rows, key=lambda row: row.source_item_id)) for key, rows in selected.items()}

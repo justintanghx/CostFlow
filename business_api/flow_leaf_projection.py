@@ -191,6 +191,24 @@ async def rebuild_flow_leaf_projection(
     vendor_rows = await _vendor_authority_rows(cur)
     contract_rows = await _contract_authority_rows(cur)
     source_bound = any("_source_contract" in _json_dict(row.get("contract_raw_json")) for row in contract_rows)
+    if source_bound:
+        from .flow_contract_scope import expand_payment_scope, prepare_flow_scope
+        scope_engine, scope_resolver = _projection_engine_from_rows(project_rows=project_rows,
+            cost_code_rows=cost_code_rows,vendor_rows=vendor_rows,contract_rows=contract_rows)
+        prepare_flow_scope(sources, manual_by_key, manual_by_record_id, scope_engine, scope_resolver)
+        if source_records is not None or source_key:
+            selected = {(s["source_key"],s["record_key"]) for s in sources}
+            membership = [(s["source_key"],s["record_key"],row.project_id,detail.supplier_key,row.contract_id)
+                          for s in sources for detail in s.get("_effective_scope_details", ())
+                          for row in s.get("_scope_allocations", ())
+                          if row.contract_id and row.source_item_id == detail.source_item_id]
+            related = await expand_payment_scope(cur,tuple(sorted(selected)),membership)
+            peers = tuple(key for key in related if key not in selected)
+            if peers:
+                other = await _source_rows(cur,source_key="",source_records=peers)
+                by_key, by_id = await _manual_rows(cur,sources=other,full_scope=False)
+                prepare_flow_scope([*sources,*other],manual_by_key | by_key,manual_by_record_id | by_id,
+                                   scope_engine,scope_resolver)
     manual_sources: list[tuple[int, dict[str, Any]]] = []
     manual_rows_by_index: dict[int, list[dict[str, Any]]] = {}
     automatic_sources: list[tuple[int, dict[str, Any]]] = []
@@ -298,6 +316,7 @@ async def rebuild_flow_leaf_projection(
                         automatic_manual_rows.get(index, []),
                         manual_rows,
                         deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[index]),
+                        scope_recomputed="_scope_allocations" in source,
                         source_bound=_source_bound_rules(source, source_bound),
                         project_index=_project_index,
                         project_identities=project_identities,
@@ -1155,6 +1174,7 @@ def _project_initialized_copy_lane(
                     automatic_rows,
                     manual_rows,
                     deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[source_index]),
+                    scope_recomputed="_scope_allocations" in source,
                     source_bound=_source_bound_rules(source, getattr(_WORKER_ENGINE.contract_index, "source_mode", False)),
                     project_index=_WORKER_PROJECT_INDEX,
                     project_identities=_WORKER_PROJECT_IDENTITIES,
@@ -1373,6 +1393,7 @@ def _project_manual_copy_chunk(
             )
             completed_rows = _merge_manual_projection_rows(automatic_rows, manual_rows,
                 deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[source_index]),
+                scope_recomputed="_scope_allocations" in source,
                 source_bound=_source_bound_rules(source, getattr(engine.contract_index, "source_mode", False)),
                 project_index=project_index, project_identities=project_identities or identities)
         else:
@@ -1813,10 +1834,11 @@ async def _project_authority(
 
 async def _project_authority_rows(cur: Any) -> list[dict[str, Any]]:
     await cur.execute(
-        """select project_id,project_number,project_name,raw_json
-        from cloud_project_master
-        where org_id=%s and coalesce(is_deleted,0)=0
-        order by coalesce(nullif(project_number,''),project_id),project_name""",
+        """select m.project_id,m.project_number,m.project_name,m.raw_json,p.show_in_cost_summary,p.cost_owner
+        from cloud_project_master m left join cloud_project_profile p
+          on (p.org_id,p.project_id)=(m.org_id,m.project_id) and coalesce(p.is_deleted,0)=0
+        where m.org_id=%s and coalesce(m.is_deleted,0)=0
+        order by coalesce(nullif(m.project_number,''),m.project_id),m.project_name""",
         (ORG_ID,),
     )
     return [dict(row) for row in await cur.fetchall()]
@@ -1871,6 +1893,7 @@ def _project_recognition_authority_from_rows(
                 is_parent=project.is_parent,
                 parent_id=compatibility_ids.get(project.parent_id),
                 project_number=project.project_number,
+                participates_in_cost=project.participates_in_cost,
             )
         )
         identities[compatibility_id] = {
@@ -2132,11 +2155,13 @@ def _project_from_row(row: dict[str, Any]) -> Project:
     project_number = _text(row.get("project_number"))
     raw = _json_dict(row.get("raw_json"))
     parent_override = raw.get("parent_id") if "parent_id" in raw else None
+    from costflow.project_map import participates_in_cost_summary
     return make_project(
         project_id,
         _text(row.get("project_name")),
         parent_override,
         project_number=project_number or project_id,
+        participates_in_cost=participates_in_cost_summary(row.get("show_in_cost_summary"), row.get("cost_owner")),
     )
 
 
@@ -2161,6 +2186,9 @@ def _record_from_source(source: dict[str, Any]) -> Record:
         record_key=record_key,
     )
     record.derived["original_source"] = deepcopy(source.get("_original_source", source))
+    if "_scope_allocations" in source:
+        record.derived["scope_allocations"] = source["_scope_allocations"]
+        record.derived["effective_scope_details"] = source["_effective_scope_details"]
     if "_manual_source_amount" in source:
         record.derived["source_amount_is_manual"] = True
         record.derived["source_amount_manual_value"] = source["_manual_source_amount"]
@@ -2459,7 +2487,7 @@ def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProject
 
     from .manual_source_amounts import effective_amount
 
-    attribution_locked = manual.attribution_locked or manual.recognized_cost_code_state == "user"
+    attribution_locked = "attributed_contract" in manual.protected_fields and not manual.historical_contract_reset
     # A note/project edit does not own the amount. Preserve topology and each
     # explicitly manual field, without freezing unrelated automatic values.
     project_is_manual = manual.recognized_project_state in {
@@ -2470,10 +2498,18 @@ def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProject
     cost_code_is_manual = (manual.recognized_cost_code_state == "user"
                            or attribution_locked
                            or "recognized_cost_code" in manual.protected_fields)
-    amount = (manual.split_amount if attribution_locked else
-        effective_amount(automatic.split_amount, manual.split_amount, manual.amount_origin)
-        if manual.is_user_modified else automatic.split_amount)
+    amount = (manual.split_amount if "split_amount" in manual.protected_fields else
+              automatic.split_amount if manual.amount_origin == "auto" else
+              effective_amount(automatic.split_amount, manual.split_amount, manual.amount_origin)
+              if manual.is_user_modified else automatic.split_amount)
     allocation = deepcopy(manual.contract_allocation if attribution_locked else automatic.contract_allocation)
+    # Older retained manual rows stored the selected agreement without source
+    # lineage. Keep this choice on its original row unless explicitly released.
+    legacy_choice = (manual.is_user_modified and manual.contract_allocation.get("contract_id")
+                     and not manual.contract_allocation.get("source_item_id")
+                     and not manual.automatic_contract_attribution and not manual.historical_contract_reset)
+    if legacy_choice:
+        allocation = deepcopy(manual.contract_allocation)
     reset_conflict = False
     if manual.historical_contract_reset or manual.automatic_contract_attribution:
         # The one-run exception owns only contract attribution, never these
@@ -2482,6 +2518,12 @@ def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProject
             or (project_is_manual and manual.recognized_project_id != automatic.recognized_project_id)
             or (cost_code_is_manual and manual.recognized_cost_code != automatic.recognized_cost_code))
         allocation = {} if reset_conflict else deepcopy(automatic.contract_allocation)
+    if not attribution_locked and allocation and allocation != manual.contract_allocation and (
+            project_is_manual and manual.recognized_project_id != automatic.recognized_project_id
+            or cost_code_is_manual and manual.recognized_cost_code != automatic.recognized_cost_code):
+        # The effective scope owns attribution. Never carry the previous automatic
+        # contract across a manual scope change.
+        allocation = {}
     if allocation:
         from costflow.services.contract_source_allocation import money_minor
 
@@ -2539,6 +2581,7 @@ def _merge_manual_projection_rows(
     *,
     deleted_row_ids: set[str] | frozenset[str] = frozenset(),
     source_bound: bool = False,
+    scope_recomputed: bool = False,
     project_index: ProjectIndex | None = None,
     project_identities: dict[str, dict[str, Any]] | None = None,
 ) -> list[FlowLeafProjectionRow]:
@@ -2603,6 +2646,13 @@ def _merge_manual_projection_rows(
         # Only a whole retained root can consume the new whole-source amount.
         # effective_amount still decides whether an auto/manual/legacy value wins.
         refresh_amount = single_source_leaf.split_amount if complete_unsplit_root else manual.split_amount
+        if preserve_source_tree and scope_recomputed and manual.is_leaf:
+            item = manual.contract_allocation.get("source_item_id")
+            candidates = [r for r in source_leaves if item and r.contract_allocation.get("source_item_id") == item]
+            if len(candidates) == 1 or complete_unsplit_root:
+                fresh = candidates[0] if len(candidates) == 1 else single_source_leaf
+                merged[manual.row_id] = _merge_manual_leaf(fresh, manual)
+                continue
         if preserve_source_tree:
             # Even a reused root ID can now represent a different source item.
             # Retain every amount and relationship until mapping is explicit.

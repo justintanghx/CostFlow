@@ -174,6 +174,7 @@ def adapt_source_transaction(
     structured_details=None,
     supplier_from_raw=None,
     contract_supplier=None,
+    native_instance=False,
 ):
     """Return source evidence plus FlowDetail rows or explicit pending reasons.
 
@@ -395,6 +396,10 @@ def adapt_source_transaction(
                     # the eligible same-project/supplier candidates. This does
                     # not fill missing amounts in a contract's own ledger.
                     diagnostics.append(f"item:{pos}:multiple_codes_without_item_amounts")
+                elif native_instance:
+                    from .cost_code_utils import explicit_cost_code
+                    code = explicit_cost_code(source_cost_code_items(original_code)[0])
+                    diagnostics.append(f"item:{pos}:source_code_outside_dictionary")
                 else:
                     diagnostics.append(f"item:{pos}:code_unrecognized")
         else:

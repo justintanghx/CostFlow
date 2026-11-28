@@ -1,0 +1,251 @@
+"""Apply verified native instances under the ordinary source transaction fence."""
+
+from dataclasses import dataclass
+from uuid import UUID, uuid4
+
+from costflow.integrations.native_approval_source import CHANNELS, native_source_values
+
+from .api_source_staging import digest, encoded
+from .impact import ImpactGraph
+from .models import SourceDeltaCommitRequest, SourceInventoryRequest
+from .source_import_changes import (
+    FLOW_TRANSACTION_COLUMNS,
+    SourceImportChanges,
+    source_content_hash,
+)
+
+
+@dataclass(frozen=True)
+class NativeSchedulePage:
+    schedule: object
+    claim: object
+    template: str
+    tenant_key: str
+    codes: tuple[str, ...]
+
+    @property
+    def binding(self):
+        return {
+            "protocol": "native-approval-page.v1",
+            "run_id": self.claim.run_id,
+            "claim_id": self.claim.claim_id,
+            "generation": self.claim.generation,
+            "template": self.template,
+            "tenant_key": self.tenant_key,
+            "codes": list(self.codes),
+        }
+
+    async def require_authorized(self, store, *, user, session_id, source_key, cursor, lease=None):
+        from .api_source_nightly_schedule import ApiSourceNightlySchedule, SourceClaim
+        from .postgres_repository import PostgresBusinessRepository
+
+        if (
+            type(self.schedule) is not ApiSourceNightlySchedule
+            or type(self.claim) is not SourceClaim
+            or not isinstance(self.schedule.repository, PostgresBusinessRepository)
+            or self.schedule.repository.source_refresh is not store
+            or self.schedule.pool is not store.pool
+            or session_id != ""
+            or CHANNELS.get(self.template) != source_key
+            or self.claim.source_id != ("payment" if source_key == "payment_lark" else "speed_lark")
+            or user.role not in {"admin", "super_admin"}
+            or user.force_password_change
+            or not self.codes
+            or len(self.codes) > 100
+            or lease
+            and lease.scheduled_authorization != self.binding
+        ):
+            raise ValueError("native_approval_schedule_denied")
+        await self.schedule.require_backend_import_authorization(
+            self.claim.source_id, user=user, claim=self.claim, cursor=cursor
+        )
+        slot = await self.schedule._locked_claim(cursor, self.claim, user.org_id)
+        if slot["state"] != "running":
+            raise ValueError("native_approval_schedule_claim_inactive")
+
+
+@dataclass(frozen=True)
+class NativeBatch:
+    tenant_key: str
+    template: str
+    codes: tuple[str, ...]
+    run_id: str
+    schedule_page: NativeSchedulePage | None = None
+
+    @property
+    def artifact(self):
+        return {
+            "tenant": self.tenant_key,
+            "template": self.template,
+            "codes": self.codes,
+            "run": self.run_id,
+        }
+
+
+async def apply_archived_batch(cur, batch, body, changes, *, user):
+    if (
+        type(batch) is not NativeBatch
+        or not batch.codes
+        or len(batch.codes) > 100
+        or user.role not in {"admin", "super_admin"}
+        or user.force_password_change
+        or body.rows
+        or changes.business_changed
+        or body.import_mode != "incremental"
+        or not body.capture
+        or batch.run_id != body.capture.run_id
+        or body.capture.artifact_sha256 != digest(batch.artifact)
+        or CHANNELS[batch.template] != body.source_key
+    ):
+        raise ValueError("native_approval_import_binding_invalid")
+    if batch.schedule_page is not None and (
+        batch.codes != batch.schedule_page.codes
+        or batch.tenant_key != batch.schedule_page.tenant_key
+        or batch.template != batch.schedule_page.template
+    ):
+        raise ValueError("native_approval_schedule_binding_invalid")
+    await cur.execute(
+        """select instance_code,instance,applied_record_key from business_native_approval_instances
+        where org_id=%s and tenant_key=%s and approval_code=%s and instance_code=any(%s::uuid[])
+        order by instance_code for update""",
+        (user.org_id, batch.tenant_key, UUID(batch.template), list(batch.codes)),
+    )
+    documents = await cur.fetchall()
+    if len(documents) != len(batch.codes):
+        raise ValueError("native_approval_archive_missing")
+    changed, added, failures, owned = [], 0, {}, set()
+    for doc in documents:
+        instance = doc["instance"]
+        code = str(doc["instance_code"])
+        number = str(instance.get("serial_number") or "").strip()
+        # Both Lark channels share request numbers. Only an unambiguous
+        # same-channel parent may be updated, keeping its physical edit identity.
+        await cur.execute(
+            f"""select {", ".join(FLOW_TRANSACTION_COLUMNS)},is_deleted from source_transactions
+            where org_id=%s and source_key in ('payment_lark','speed_lark') and
+              (lower(btrim(request_no))=lower(%s) or record_key=%s or record_key=%s)
+            order by record_key for update""",
+            (
+                user.org_id,
+                number,
+                doc["applied_record_key"],
+                f"{body.source_key}:request:{number.casefold()}",
+            ),
+        )
+        parents = await cur.fetchall()
+        try:
+            if (
+                not number
+                or number in owned
+                or len(parents) > 1
+                or parents
+                and (
+                    parents[0]["source_key"] != body.source_key
+                    or parents[0]["is_deleted"]
+                    or parents[0]["request_no"].strip() != number
+                )
+                or doc["applied_record_key"]
+                and not parents
+            ):
+                raise ValueError("native_approval_legacy_identity_conflict")
+            await cur.execute(
+                """select count(*) as n from business_native_approval_instances
+                where org_id=%s and tenant_key=%s and approval_code=any(%s::uuid[]) and serial_number=%s""",
+                (user.org_id, batch.tenant_key, list(CHANNELS), number),
+            )
+            if (await cur.fetchone())["n"] != 1:
+                raise ValueError("native_approval_serial_ambiguous")
+            old = dict(parents[0]) if parents else None
+            row = native_source_values(instance, batch.tenant_key, old)
+        except (KeyError, TypeError, ValueError) as exc:
+            reason = str(exc)
+            if not reason.startswith("native_approval_") or not reason.replace("_", "").isalnum():
+                reason = "native_approval_form_requires_review"
+            failures[code] = reason
+            await cur.execute(
+                """update business_native_approval_instances set processing_error=%s,applied=false
+                where org_id=%s and tenant_key=%s and instance_code=%s""",
+                (reason, user.org_id, batch.tenant_key, code),
+            )
+            continue
+        owned.add(number)
+        if not old or source_content_hash(row, body.source_key) != source_content_hash(
+            old, body.source_key
+        ):
+            changed.append(row)
+            added += int(old is None)
+        await cur.execute(
+            """update business_native_approval_instances
+            set applied=true, applied_record_key=%s,processing_error=null
+            where org_id=%s and tenant_key=%s and instance_code=%s""",
+            (row["record_key"], user.org_id, batch.tenant_key, code),
+        )
+    return SourceImportChanges(
+        changed, [], len(owned), added_count=added, content_changed_count=len(changed) - added
+    ), failures
+
+
+async def import_archived_page(
+    repo, user, session_id, tenant_key, template, codes, check_actor, *, schedule_page=None
+):
+    source = CHANNELS[template]
+    await check_actor()
+    options = {"scheduled_original_forms": schedule_page} if schedule_page is not None else {}
+    run = await repo.source_refresh.begin(
+        user=user,
+        session_id=session_id,
+        source_key=source,
+        begin_key="native-page-" + uuid4().hex,
+        **options,
+    )
+    batch = NativeBatch(tenant_key, template, tuple(sorted(codes)), run["run_id"], schedule_page)
+    try:
+        capture = {key: run[key] for key in ("run_id", "generation", "export_scope_id")}
+        capture.update(
+            artifact_sha256=digest(batch.artifact), artifact_bytes=len(encoded(batch.artifact))
+        )
+        inventory = SourceInventoryRequest(
+            protocol="source.delta.lark.v2",
+            source_key=source,
+            base_revision=run["base_revision"],
+            import_mode="incremental",
+            items=[],
+            capture=capture,
+        )
+        compared = await repo.compare_source_inventory(
+            inventory, user=user, actor_session_id=session_id, **options
+        )
+        body = SourceDeltaCommitRequest(
+            source_kind="source_rows",
+            source_key=source,
+            base_revision=run["base_revision"],
+            actor_session_id=session_id,
+            idempotency_key=run["commit_idempotency_key"],
+            client_import_id=run["commit_idempotency_key"],
+            capture=capture,
+            inventory=inventory,
+            inventory_hash=compared.inventory_hash,
+            preview_only=True,
+        )
+        preview = await repo.preview_source_delta(body, user=user, **options)
+        if preview.source_conflicts:
+            raise ValueError("native_approval_source_conflict")
+        await check_actor()
+        return await repo.import_source(
+            body.model_copy(update={"preview_only": False, "preview_hash": preview.preview_hash}),
+            user=user,
+            impact=ImpactGraph().resolve("import", "source_rows"),
+            operation_id=run["run_id"],
+            diagnostics_id=run["run_id"],
+            native_batch=batch,
+        )
+    except BaseException:
+        await repo.source_refresh.operate(
+            user=user,
+            session_id=session_id,
+            source_key=source,
+            run_id=run["run_id"],
+            action="failed",
+            **options,
+        )
+        raise

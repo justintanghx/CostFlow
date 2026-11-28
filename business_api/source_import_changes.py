@@ -97,6 +97,12 @@ async def compare_source_inventory(cur, body, *, org_id):
             (org_id, body.source_key, list(matched), org_id, ["speed_lark", "payment_lark"]))
         matched.difference_update(row["record_key"] for row in await cur.fetchall())
     removed = sorted(set(current_rows) - incoming.keys()) if body.import_mode == "snapshot" else []
+    if removed and body.source_key in {"payment_lark","speed_lark"}:
+        from costflow.integrations.native_approval_source import SCHEMA
+        await cur.execute("""select record_key from source_transactions where org_id=%s and source_key=%s
+            and record_key=any(%s::text[]) and raw_json::jsonb->'_original_form'->>'schema'=%s""",
+            (org_id,body.source_key,removed,SCHEMA))
+        removed = sorted(set(removed)-{row["record_key"] for row in await cur.fetchall()})
     identity = {"protocol": body.protocol, "org_id": org_id, "source_key": body.source_key,
                 "base_revision": revision, "import_mode": body.import_mode,
                 "items": [[key, incoming[key]] for key in keys]}
@@ -275,6 +281,14 @@ def retain_original_form_evidence(old: dict | None, incoming: dict, source_key: 
         raise ValueError("original_form_requires_verified_server_refresh")
     if previous is None:
         return incoming
+    from costflow.integrations.native_approval_source import SCHEMA
+    if isinstance(previous, dict) and previous.get("schema") == SCHEMA:
+        if (str(incoming.get("request_no") or "").strip() != previous["request_no"]
+                or incoming["record_key"] != old["record_key"]):
+            raise ValueError("original_form_source_identity_changed")
+        # The ordinary table export may predate this verified native instance.
+        # Its mirror cannot replace the canonical financial fields.
+        return dict(old)
     before = source_business_values(old, source_key)
     after = source_business_values(incoming, source_key)
     identity = [source_key, before["source_record_id"]]
@@ -386,7 +400,8 @@ async def plan_source_import_changes(cur, body, *, existing_rows=None) -> Source
     removed = []
     if body.import_mode == "snapshot":
         await cur.execute("select record_key from source_transactions where source_key=%s "
-                          "and coalesce(is_deleted,0)=0 order by record_key", (source_key,))
+                          "and coalesce(is_deleted,0)=0 and (raw_json::jsonb->'_original_form'->>'schema') "
+                          "is distinct from 'costflow.native-approval.v1' order by record_key", (source_key,))
         removed = [row["record_key"] for row in await cur.fetchall() if row["record_key"] not in incoming]
     return SourceImportChanges(changed, removed, accepted, added, restored,
                                content_changed, provenance_only)
@@ -452,7 +467,7 @@ async def supports_resolved_source_scope(cur, *, org_id, source_key, record_keys
     return bool((await cur.fetchone())["supported"])
 
 
-async def incoming_project_candidates(cur, *, source_key, rows):
+async def incoming_project_candidates(cur, *, source_key, rows, allocation_groups=None):
     """Read fences only: final financial ownership comes from resolved deltas."""
     from .flow_leaf_projection import (
         _contract_authority_rows,
@@ -479,6 +494,13 @@ async def incoming_project_candidates(cur, *, source_key, rows):
                    for index, row in enumerate(rows[offset:offset + 128])]
         projected = await _run_inline_projection_chunk(
             (sources, projects, codes, vendors, contracts, identities, 0, engine, resolver))
+        if allocation_groups is not None:
+            for index, leaves in projected:
+                for leaf in leaves:
+                    packet = leaf.contract_allocation
+                    if leaf.is_leaf and packet.get("contract_id"):
+                        supplier = packet.get("supplier_key") or packet.get("source_supplier_name") or ""
+                        allocation_groups.add((rows[offset+index]["record_key"],packet["project_id"],supplier,packet["contract_id"]))
         candidates.update(row.recognized_project_id for _, leaves in projected
                           for row in leaves if row.is_leaf and row.recognized_project_id)
     return tuple(sorted(candidates))
