@@ -44,7 +44,7 @@ def _legacy_amount_controls(form, control, channel):
         channel != "speed_lark"
         or not total.get("id")
         or total.get("type") not in {"number", "amount"}
-        or any(group.get("name") != "Details" for group in groups)
+        or any(group.get("name") not in {"Details", "明细"} for group in groups)
     ):
         raise ValueError("native_approval_detail_layout_requires_review")
     descriptions = [control("Reason for payment").get("value")]

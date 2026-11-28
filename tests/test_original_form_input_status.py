@@ -229,7 +229,8 @@ def test_empty_ledger_api_engine_uses_actual_project_uids_for_original_form():
     assert source["amount"] == "100" and source["payee"] == "Keep recipient"
 
 
-def test_native_legacy_speed_descriptive_rows_share_one_actual_amount():
+@pytest.mark.parametrize("group_name", ["Details", "明细"])
+def test_native_legacy_speed_descriptive_rows_share_one_actual_amount(group_name):
     from costflow.integrations.native_approval_source import native_source_values
 
     instance = {
@@ -242,7 +243,7 @@ def test_native_legacy_speed_descriptive_rows_share_one_actual_amount():
             {"name": "Currency", "value": ["USD"]},
             {"name": "Project (Street #+Street Name Only)", "value": "Example Lot 2"},
             {"name": "Payee's full name", "value": "Sample Vendor"},
-            {"name": "Details", "type": "fieldList", "value": [
+            {"name": group_name, "type": "fieldList", "value": [
                 [{"name": "Type", "value": "Labor"}, {"name": "Breakdown/Detail", "value": "First"}],
                 [{"name": "Memo", "value": "Second"}],
             ]},
