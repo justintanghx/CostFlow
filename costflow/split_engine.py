@@ -1456,7 +1456,7 @@ class SplitEngine:
             record.derived["source_flow_result"] = source
         return source
 
-    def auto_split(self, record: Record) -> List[SplitRow]:
+    def auto_split(self, record: Record) -> list[SplitRow]:
         """Build the initial tree for ``record`` (item 1, bullets ①–③).
 
         Fix 5: collapse duplicate tokens before deciding to split. A cell with

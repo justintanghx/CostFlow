@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from costflow.constants import EMPTY_PROJECT_BUCKET_ID
 
+
 def project_group_sql(alias: str = "leaf") -> str:
     """Use each leaf's own project name when it has no standard identity."""
     if not alias.isidentifier():

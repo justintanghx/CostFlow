@@ -3883,7 +3883,9 @@ def create_app(
 
     if native_enabled:
         from costflow.integrations.native_approval_source import CHANNELS
+
         from .native_approval_schedule import install_native_schedule
+
         for template, channel in CHANNELS.items():
             install_native_schedule(app, _require_user, "payment" if channel == "payment_lark" else channel, template)
     return app
