@@ -26,22 +26,22 @@ def test_identical_business_and_financial_data_counts_once_retains_sources():
 
 @pytest.mark.parametrize('changes',[
     {'scope':['Windows']},{'project_id':'other'},{'vendor_id':'other'},
-    {'date_utc':'2026-01-02T00:00:00Z'},{'awarded':False},{'change_order':True},
+    {'awarded':False},
 ])
 def test_business_identity_changes_keep_distinct_contracts(changes):
     result=classify_source_duplicates([candidate('a'),candidate('b',**changes)])
     assert all(r.state=='independent' for r in result)
 
 
-def test_missing_date_not_duplicate_evidence():
-    result=classify_source_duplicates([candidate('a',date_utc=None),candidate('b',date_utc=None)])
-    assert all(r.state=='independent' for r in result)
+def test_date_and_change_checkbox_do_not_duplicate_the_same_obligation():
+    result=classify_source_duplicates([candidate('a',date_utc=None),candidate('b',change_order=True)])
+    assert [r.state for r in result] == ['canonical', 'duplicate']
 
 
-def test_conflicting_amounts_not_merged_or_summed():
+def test_different_totals_are_independent_contracts():
     other=candidate('b',amount='101',details=[{'project_id':'p975','code':'03-31-0030','amount':'101'}])
     result=classify_source_duplicates([candidate('a'),other])
-    assert all(r.state=='conflict' and not r.cost_eligible for r in result)
+    assert all(r.state=='independent' and r.cost_eligible for r in result)
 
 
 def test_missing_real_detail_cannot_confirm_duplicate():
@@ -49,10 +49,17 @@ def test_missing_real_detail_cannot_confirm_duplicate():
     assert all(r.state=='conflict' and r.reason=='financial_evidence_incomplete' for r in result)
 
 
-def test_conflicting_nonempty_attachment_evidence_requires_review():
+def test_incomplete_duplicate_keeps_complete_contract_counted_once():
+    rows = [candidate("a", details=[], eligible=False), candidate("b")]
+    duplicate, canonical = classify_source_duplicates(rows)
+    assert duplicate.canonical_source_identity == canonical.source_identity
+    assert canonical.cost_eligible and not duplicate.cost_eligible
+
+
+def test_distinct_proposal_files_do_not_cancel_the_obligation():
     result=classify_source_duplicates([candidate('a',proposals=[{'file_token':'one'}]),
                                       candidate('b',proposals=[{'file_token':'two'}])])
-    assert all(r.state=='conflict' and not r.cost_eligible for r in result)
+    assert [r.state for r in result] == ['canonical', 'duplicate']
 
 
 def test_same_source_twice_is_not_two_contracts():
@@ -74,11 +81,11 @@ def test_zero_amount_is_valid_duplicate_evidence():
     assert [r.state for r in classify_source_duplicates(rows)]==['canonical','duplicate']
 
 
-def test_different_signed_contract_files_are_not_deduplicated():
+def test_signed_files_do_not_change_business_key():
     rows = [candidate("a", contract_attachments=[{"file_token": "signedA"}]),
             candidate("b", contract_attachments=[{"file_token": "signedB"}])]
     result = classify_source_duplicates(rows)
-    assert all(r.state == "conflict" and r.reason == "different_attachment_sources" for r in result)
+    assert [r.state for r in result] == ["canonical", "duplicate"]
 
 
 def test_attachment_roles_are_not_compared_across_roles():
@@ -87,7 +94,7 @@ def test_attachment_roles_are_not_compared_across_roles():
     assert [r.state for r in classify_source_duplicates(rows)] == ["canonical", "duplicate"]
 
 
-def test_same_proposal_does_not_hide_signed_file_conflict():
+def test_multiple_attachment_roles_preserve_one_cost():
     rows = [candidate(key, proposals=[{"file_token": "same"}],
                       contract_attachments=[{"file_token": key}]) for key in ("a", "b")]
-    assert all(r.state == "conflict" for r in classify_source_duplicates(rows))
+    assert sum(r.cost_eligible for r in classify_source_duplicates(rows)) == 1

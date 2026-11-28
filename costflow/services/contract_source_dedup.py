@@ -11,6 +11,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
+from .contract_source_allocation import money_minor, source_supplier_name_key
+
 
 @dataclass(frozen=True)
 class SourceDuplicateDecision:
@@ -29,15 +31,22 @@ def _business_key(row: Mapping) -> tuple | None:
     scope = row.get("scope")
     if isinstance(scope, str):
         scope = [scope]
-    if not isinstance(scope, (list, tuple)) or not scope or any(not _text(item) for item in scope):
+    if not isinstance(scope, (list, tuple)) or any(not _text(item) for item in scope):
         return None
-    project, vendor, date = (row.get(field) for field in ("project_id", "vendor_id", "date_utc"))
-    if not project or not vendor or not date or any(type(row.get(field)) is not bool for field in ("awarded", "change_order")):
+    projects = tuple(sorted({p["project_id"] for p in row.get("projects", ()) if p.get("project_id")}))
+    if not projects and row.get("project_id"):
+        projects = (row["project_id"],)
+    source = row.get("source_supplier") or {}
+    supplier = ("id", row["vendor_id"]) if row.get("vendor_id") else ("name", source_supplier_name_key(source.get("name")))
+    codes = tuple(sorted(set(row.get("codes", ()))))
+    if (not projects or not supplier[1] or not (scope or codes) or row.get("awarded") is not True
+            or (supplier[0] == "name" and source.get("match_review"))):
         return None
-    if isinstance(project, str) and project.startswith("raw:") and row.get("source_project_lot"):
-        project = (project, "explicit_source_lot", row["source_project_lot"])
-    return (project, vendor, tuple(sorted({_text(item) for item in scope})), date,
-            row["awarded"], row["change_order"])
+    try:
+        total = money_minor(row.get("amount"))
+    except ValueError:
+        return None
+    return projects, supplier, tuple(sorted({_text(item) for item in scope})), codes, total
 
 
 def _financial_fingerprint(row: Mapping) -> tuple | None:
@@ -80,23 +89,16 @@ def classify_source_duplicates(rows: Sequence[Mapping]) -> tuple[SourceDuplicate
             decisions[key] = SourceDuplicateDecision(key, "independent", key,
                                                      "no_business_duplicate", by_identity[key].get("eligible") is True and by_identity[key].get("awarded") is True)
             continue
-        fingerprints = [_financial_fingerprint(by_identity[key]) for key in ordered]
-        attachment_conflict = False
-        for role in ("proposals", "contract_attachments"):
-            attachments = [{item.get("file_token") for item in by_identity[key].get(role, ())
-                            if item.get("file_token")} for key in ordered]
-            nonempty = [value for value in attachments if value]
-            if nonempty and any(value != nonempty[0] for value in nonempty):
-                attachment_conflict = True
-        complete = all(value is not None for value in fingerprints)
-        consistent = complete and len(set(fingerprints)) == 1 and not attachment_conflict
+        fingerprints = {key: _financial_fingerprint(by_identity[key]) for key in ordered}
+        complete_rows = [key for key in ordered if fingerprints[key] is not None]
+        complete = bool(complete_rows)
+        consistent = complete and len({fingerprints[key] for key in complete_rows}) == 1
         if not consistent:
-            reason = ("different_attachment_sources" if attachment_conflict else
-                      "financial_evidence_incomplete" if not complete else "contradictory_amount_or_details")
+            reason = "financial_evidence_incomplete" if not complete else "contradictory_amount_or_details"
             for key in ordered:
                 decisions[key] = SourceDuplicateDecision(key, "conflict", None, reason, False)
             continue
-        canonical = ordered[0]
+        canonical = next((key for key in complete_rows if by_identity[key].get("eligible") is True), complete_rows[0])
         for key in ordered:
             decisions[key] = SourceDuplicateDecision(
                 key, "canonical" if key == canonical else "duplicate", canonical,

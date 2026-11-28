@@ -123,7 +123,13 @@ def project_label_address(value, resolver):
     return address
 
 
+_PROJECT_NUMBER_LABEL = re.compile(r"^\s*([PS]\d+(?:-\d+)?)\s*\|(?!\|)\s*([^|]+?)\s*$", re.IGNORECASE)
+_VENDOR_NUMBER_LABEL = re.compile(r"^\s*(VEN\d+)\s*\|(?!\|)\s*([^|]+?)\s*$", re.IGNORECASE)
+
+
 def project_label_positions(value, resolver, count=None):
+    if isinstance(value, str) and _PROJECT_NUMBER_LABEL.fullmatch(value):
+        return [value]
     ordinary = list(value) if isinstance(value, (list, tuple)) else str(value or "").split("|")
     if not isinstance(value, str) or (count is not None and len(ordinary) in (0, 1, count)):
         # Exact positional alignment wins, including an empty middle item.
@@ -576,6 +582,16 @@ class ProjectIndex:
         token = _name_text(token)
         if not token:
             return ProjectMatch(token="", matched=None, method="none")
+        label = _PROJECT_NUMBER_LABEL.fullmatch(token)
+        if label:
+            number, name = label.groups()
+            named = self.resolve_one(name)
+            numbered = self.by_number.get(number.upper()) or self.by_id.get(number.upper())
+            if numbered and named.matched and numbered.project_id != named.matched.project_id:
+                return ProjectMatch(token=token, matched=None, method="number_name_conflict", ambiguous=[numbered, named.matched])
+            if numbered and named.is_matched and numbered.project_id == named.matched.project_id:
+                return self._wrap(token, numbered, "number_and_name", 1.0)
+            return replace(named, token=token)
         # 2) exact Name (case insensitive) — direct dict, then substring
         low = _name_key(token)
         if low in self.by_name_lower:
@@ -812,6 +828,8 @@ class ProjectIndex:
 
     # ---- multi-token (pipe-delimited) ----------------------------------
     def resolve(self, addr_text: str) -> List[ProjectMatch]:
+        if _PROJECT_NUMBER_LABEL.fullmatch(addr_text or ""):
+            return [self.resolve_one(addr_text)]
         tokens = [t.strip() for t in (addr_text or "").split("|") if t.strip()]
         return [self.resolve_one(t) for t in tokens]
 
@@ -876,6 +894,14 @@ class ProjectResolver:
                 self._cache[cache_key] = res
                 return res
 
+        label = _PROJECT_NUMBER_LABEL.fullmatch(raw)
+        if label:
+            number, name = label.groups()
+            named = self.resolve_token(name)
+            numbered = self.index.by_number.get(number.upper()) or self.index.by_id.get(number.upper())
+            if numbered and named.project_id and numbered.project_id != named.project_id:
+                return ProjectResolution(raw_token=raw, state="ambiguous", method="number_name_conflict")
+            return replace(named, raw_token=raw)
         match = self.index.resolve_one(raw)
         state = self._state_for_match(raw, match)
         if match.ambiguous:
@@ -896,7 +922,7 @@ class ProjectResolver:
         return res
 
     def resolve_text(self, text: str) -> List[ProjectResolution]:
-        tokens = [t.strip() for t in _name_text(text).split("|") if t.strip()]
+        tokens = [t.strip() for t in project_label_positions(_name_text(text), self) if t.strip()]
         return [self.resolve_token(t) for t in tokens]
 
     def _from_project(
@@ -914,6 +940,8 @@ class ProjectResolver:
     def _state_for_match(self, raw: str, match: ProjectMatch) -> str:
         if not match.is_matched:
             return "ambiguous" if match.ambiguous else "unmatched"
+        if match.method == "number_and_name":
+            return "confirmed"
         if match.method == "exact_name":
             return "confirmed" if _name_key(raw) == _name_key(match.matched.name) else "suggested"
         if match.method == "norm_core":
@@ -1091,6 +1119,14 @@ class VendorIndex:
         raw = _name_text(raw_name)
         if not raw:
             return VendorResolution(raw_name="")
+        label = _VENDOR_NUMBER_LABEL.fullmatch(raw)
+        if label:
+            number, name = label.groups()
+            named = self.resolve_one(name)
+            numbered = self.by_number.get(number.upper()) or self.by_id.get(number.upper())
+            if numbered and named.vendor_id and numbered.vendor_id != named.vendor_id:
+                return VendorResolution(raw_name=raw, state="ambiguous", method="number_name_conflict")
+            return replace(named, raw_name=raw)
         folded = _name_key(raw)
         exact = self._name_candidates.get(folded, {})
         if len(exact) > 1:
@@ -1325,6 +1361,14 @@ class VendorResolver:
                 res = VendorIndex._wrap(raw, vendor, "alias", 1.0, "confirmed")
                 self._cache[key] = res
                 return res
+        label = _VENDOR_NUMBER_LABEL.fullmatch(raw)
+        if label:
+            number, name = label.groups()
+            named = self.resolve(name)
+            numbered = self.index.by_number.get(number.upper()) or self.index.by_id.get(number.upper())
+            if numbered and named.vendor_id and numbered.vendor_id != named.vendor_id:
+                return VendorResolution(raw_name=raw, state="ambiguous", method="number_name_conflict")
+            return replace(named, raw_name=raw)
         res = self.index.resolve_one(raw)
         # 排除名单: 模糊命中(fuzzy_token)且名字含被拦标记 → 当作没认出(精确/缩写命中不受影响)。
         if getattr(res, "method", "") == "fuzzy_token" and self._fuzzy_blocked(key):

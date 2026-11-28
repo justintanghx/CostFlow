@@ -23,6 +23,7 @@ from costflow.services.contract_source_allocation import (
     FlowDetail,
     _declared_work_amounts,
     base_invoice_component,
+    cent_shares,
     money_minor,
 )
 from costflow.services.cost_code_utils import (
@@ -185,15 +186,9 @@ def adapt_source_transaction(
         if not work:
             work = _positions(source.get("desc_reason"))
         count = len(amounts)
-        if len(codes) not in (0, 1, count):
-            # Unknown code positions do not erase observed project/amount rows.
-            # Treat all supplied codes as unresolved scope evidence instead.
-            codes = [source.get("sw_cost_code") or ""]
         if count == 1:
             # These are scope labels on one observed amount, not monetary rows.
             # Keep every code/work hint for the existing contract allocator.
-            codes = [source.get("sw_cost_code") or ""]
-            work = ["\n".join(str(value or "") for value in work)]
             if len(projects) > 1:
                 matches = [project_resolver.resolve_token(
                     project_label_address(str(value or ""), project_resolver)) for value in projects]
@@ -202,6 +197,19 @@ def adapt_source_transaction(
                         for value, match in zip(projects, matches, strict=True)]
                 if all(keys) and len(set(keys)) == 1:
                     projects = [projects[0]]
+            # A single source amount can cover several separately named
+            # projects. Keep positional code/work evidence attached to each.
+            if len(projects) > 1 and all(str(project or "").strip() for project in projects):
+                try:
+                    observed = money_minor(amounts[0])
+                except ValueError:
+                    pass  # The original amount validation records the issue below.
+                else:
+                    count = len(projects)
+                    amounts = [str(Decimal(cents).scaleb(-2)) for cents in cent_shares(observed, count)]
+            if count == 1:
+                codes = [source.get("sw_cost_code") or ""]
+                work = ["\n".join(str(value or "") for value in work)]
         elif len(projects) > 1 and len(projects) != count:
             # Explicit money slots already exist. Duplicated project tokens
             # may share a scope, not change those slots or their code/work.
@@ -225,6 +233,9 @@ def adapt_source_transaction(
                 ]
                 if all(keys) and len(set(keys)) == 1:
                     projects = [projects[0]]
+        if len(codes) not in (0, 1, count):
+            # Unknown code positions do not erase observed project/amount rows.
+            codes = [source.get("sw_cost_code") or ""]
         for name, values in (("codes", codes), ("projects", projects)):
             if len(values) not in (0, 1, count):
                 reasons.append(name + "_amount_position_conflict")
@@ -249,6 +260,20 @@ def adapt_source_transaction(
             reasons.append("description_amount_position_conflict")
     if structured_details is not None and not reasons:
         entries = _explicit_daily_items(entries, total, project_resolver)
+    raw_entries = tuple(deepcopy(entries))
+    if total is not None and not reasons and entries:
+        missing = [entry for entry in entries if entry.get("amount") is None or entry.get("amount") == ""]
+        if missing:
+            try:
+                stated = sum(money_minor(entry["amount"]) for entry in entries if entry.get("amount") not in ("", None))
+            except ValueError:
+                pass  # Report malformed values against their individual item below.
+            else:
+                remaining = total - stated
+                if (total >= 0 and remaining >= 0) or (total < 0 and remaining <= 0):
+                    for entry, cents in zip(missing, cent_shares(remaining, len(missing)), strict=True):
+                        entry["amount"] = str(Decimal(cents).scaleb(-2))
+                        entry["amount_basis"] = "residual_equal_share"
     positions_valid = not reasons
     details = []
     item_ids = set()
@@ -358,6 +383,6 @@ def adapt_source_transaction(
         tuple(details),
         tuple(dict.fromkeys(reasons)),
         raw,
-        tuple(deepcopy(entries)),
+        raw_entries,
         tuple(diagnostics),
     )

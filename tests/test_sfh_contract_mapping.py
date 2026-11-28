@@ -108,6 +108,15 @@ def test_supplier_fallback_and_ambiguity():
     assert "fallback_vendor:invalid_single_select" in result["issues"]
 
 
+def test_number_and_alias_in_same_provider_cell():
+    raw = record()
+    raw["fields"].update(project="P0922 | Project alias", vendor="VEN4241 | Vendor alias")
+    result = mapper().map_record(raw)
+    assert result["eligible"], result["issues"]
+    assert [(p["project_id"], p["project_name"]) for p in result["projects"]] == [("P1", "975 House")]
+    assert result["vendor_id"] == "V1"
+
+
 def test_false_string_not_true():
     raw = record()
     raw["fields"]["awarded"] = "false"
@@ -116,13 +125,29 @@ def test_false_string_not_true():
     assert not result["eligible"]
 
 
-def test_no_invented_details():
+def test_unknown_code_requires_dictionary_before_splitting():
     assert mapper().map_record(record())["details"][0]["amount"] == "0"
     raw = record()
     raw["fields"]["codes"][0]["text"] += " | 06-11-0010 | Framing"
     result = mapper().map_record(raw)
-    assert "details:real_line_amounts_missing" in result["issues"]
+    assert "codes:unknown" in result["issues"]
     assert not result["details"]
+
+
+@pytest.mark.parametrize(("source_codes", "expected"), [
+    ("08-50-0030,06-11-0010", {"06-11-0010": "5.01", "08-50-0030": "5.00"}),
+    ("08-50-0030 $2.75;06-11-0010", {"06-11-0010": "7.26", "08-50-0030": "2.75"}),
+    ("08-50-0030 $0;06-11-0010", {"06-11-0010": "10.01", "08-50-0030": "0.00"}),
+])
+def test_code_splits_preserve_total_and_explicit_amounts(source_codes, expected):
+    instance = mapper()
+    instance.code_index = CostCodeIndex([CostCodeEntry(CODE, "Window"), CostCodeEntry("06-11-0010", "Framing")])
+    raw = record()
+    raw["fields"].update(codes=[{"text": source_codes, "type": "text"}], final=10.01)
+    result = instance.map_record(raw)
+    assert result["eligible"], result["issues"]
+    assert {line["code"]: line["amount"] for line in result["details"]} == expected
+    assert len({line["source_item_id"] for line in result["details"]}) == 2
 
 
 def test_master_missing_not_eligible():
@@ -235,9 +260,9 @@ def test_real_combined_door_label_is_multiple_projects(label, projects):
         p.project_id for p in projects
     }
     assert result["project_id"] == ""
-    assert not result["details"]
-    assert not result["eligible"]
-    assert "details:real_project_amounts_missing" in result["issues"]
+    assert result["eligible"], result["issues"]
+    assert {line["project_id"] for line in result["details"]} == {p.project_id for p in projects}
+    assert all(line["amount"] == "0.00" for line in result["details"])
 
 
 def test_real_combined_parent_can_remain_one_project():

@@ -4,9 +4,11 @@ No writes or implicit coverage inference. Callers must supply shared resolvers,
 a code dictionary before candidates can become cost facts.
 """
 
+import json
 import re
 from copy import deepcopy
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from costflow.integrations.lark_business_mapping import (
     FieldBinding,
@@ -21,7 +23,7 @@ from costflow.project_map import (
     normalize_address_core,
     project_label_positions,
 )
-from costflow.services.contract_source_allocation import source_supplier_name_key
+from costflow.services.contract_source_allocation import cent_shares, money_minor, source_supplier_name_key
 from costflow.services.cost_code_utils import (
     exact_cost_code_entry,
     source_cost_code_items,
@@ -72,6 +74,42 @@ _REGISTERED_LOT = re.compile(r"(.+?)\s+(?:-\s*)?lot\s+([0-9]{1,3})(?:,\s*[^,]+(?
 
 def empty(value):
     return value is None or value == "" or value == []
+
+
+def _allocated_details(projects, codes, code_text, amount):
+    """Allocate a stated code amount first, and share only the remaining cents."""
+    known = {}
+    # A currency amount belongs to its code only when both occur in one
+    # unambiguous entry. Unbound amounts must not be silently averaged away.
+    for entry in re.split(r"[;\n；]", code_text):
+        if "$" not in entry:
+            continue
+        keys = source_cost_code_items(entry)
+        amounts = re.findall(r"(?<![\w.-])(-?\$\s*-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?![\d.,])", entry)
+        if len(keys) != 1 or len(amounts) != 1 or keys[0] in known or entry.count("$") != 1:
+            raise ValueError("details:ambiguous_code_amount")
+        known[keys[0]] = money_minor(amounts[0].replace("$", "").replace(",", "").strip())
+    total = money_minor(amount)
+    missing = sorted(set(codes) - known.keys())
+    remainder = total - sum(known.values())
+    if (not missing and remainder) or (total >= 0 and remainder < 0) or (total < 0 and remainder > 0):
+        raise ValueError("details:source_total_mismatch")
+    if missing:
+        allocated = dict(zip(missing, cent_shares(remainder, len(missing)), strict=True))
+    else:
+        allocated = {}
+    project_ids = sorted(p["project_id"] for p in projects)
+    lines = []
+    for code in sorted(codes):
+        cents = known[code] if code in known else allocated[code]
+        basis = "residual_equal_share" if known else "equal_share"
+        if code in known:
+            basis = "source_code_amount"
+        for project_id, share in zip(project_ids, cent_shares(cents, len(project_ids)), strict=True):
+            lines.append({"project_id": project_id, "code": code, "amount": str(Decimal(share).scaleb(-2)),
+                          "source_item_id": json.dumps([project_id, code], separators=(",", ":")),
+                          "basis": basis})
+    return lines
 
 
 def _single_trade_cost_code(trade, unknown_code, index):
@@ -283,8 +321,6 @@ class SFHContractMapper:
                 out["project_name"] = project["project_name"]
             else:
                 out["project_id"] = out["project_name"] = ""
-            if len(resolved_projects) > 1:
-                issues.append("details:real_project_amounts_missing")
         amount_role = "bid" if empty(val("final")) else "final"
         cell = money_cell(raw, self.fields[amount_role], currency=self.currency)
         out["amount_source"] = amount_role
@@ -389,8 +425,6 @@ class SFHContractMapper:
             and len(out["codes"]) == 1
             and out["amount"] is not None
         )
-        if len(out["codes"]) > 1:
-            issues.append("details:real_line_amounts_missing")
         if out["awarded"] is not True:
             issues.append("contract:not_awarded")
         # A single source project and code explicitly cover the contract total.
@@ -409,6 +443,16 @@ class SFHContractMapper:
                     "basis": detail_basis,
                 }
             ]
+        elif (out["projects"] and out["codes"] and out["amount"] is not None
+              and self.code_index is not None
+              and all(exact_cost_code_entry(c, self.code_index) for c in out["codes"])
+              and "project:source_components_unresolved" not in issues
+              and "details:real_project_amounts_missing" not in issues):
+            try:
+                out["details"] = _allocated_details(out["projects"], out["codes"], code_text, out["amount"])
+            except ValueError as exc:
+                issues.append(str(exc))
+            detail_ready = bool(out["details"])
         blocking = [
             issue for issue in issues if not issue.startswith(("date:", "proposals:", "contract_attachments:"))
         ]

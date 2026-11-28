@@ -316,12 +316,14 @@ def test_repeated_single_project_labels_do_not_require_item_amounts(project):
 
 
 @pytest.mark.parametrize("project", ["975 Berry Ave|100 Test Ave", "345 Morse|Other original name"])
-def test_distinct_project_totals_without_item_amounts_remain_pending(project):
+def test_distinct_projects_without_item_amounts_share_once(project):
     row = source()
     row.update(flow_split_amount="", sw_project_addr=project)
     parsed = adapt(row)
-    assert not parsed.ready
-    assert "multiple_items_without_real_amounts" in parsed.reasons
+    assert parsed.ready, parsed.reasons
+    assert len({item.project_id for item in parsed.details}) == 2
+    assert [item.amount_minor for item in parsed.details] == [1371311, 1371310]
+    assert [item.code for item in parsed.details] == ["06-11-0030", "08-50-0030"]
     assert sum(item.amount_minor for item in parsed.details) == parsed.total_minor == 2742621
 
 
@@ -421,10 +423,10 @@ def test_modern_speed_known_total_without_item_amounts_reaches_allocator(amount,
 
 
 @pytest.mark.parametrize("change,reason", [
-    ({"Project Name": "975 Berry Ave|100 Test Ave"}, "multiple_items_without_real_amounts"),
+    ({"Project Name": "975 Berry Ave|100 Test Ave"}, ""),
     ({"Confirm Total Amount": "99"}, "speed_source_total_changed"),
     ({"Confirm Total Amount": None}, "original_speed_requires_review"),
-    ({"Payment Details-Amount": "100|"}, "amount_missing_or_invalid"),
+    ({"Payment Details-Amount": "100|"}, ""),
     ({"Payment Details-Amount": "0|0"}, "detail_total_mismatch"),
     ({"Payment Details-Amount": "bad|bad"}, "amount_missing_or_invalid"),
     ({"Payment Details-Amount": "100"}, "original_speed_requires_review"),
@@ -441,7 +443,11 @@ def test_modern_speed_missing_item_amount_fallback_keeps_real_conflicts_pending(
             "record": {"record_id": "rec1", "fields": fields}}}}
     before = deepcopy(row)
     result = source_form_flow_result(row, project_resolver=PROJECTS, vendor_resolver=VENDORS, code_index=INDEX)
-    assert not result.ready and any(reason in value for value in result.reasons)
+    if reason:
+        assert not result.ready and any(reason in value for value in result.reasons)
+    else:
+        assert result.ready, result.reasons
+        assert [d.amount_minor for d in result.details] == ([10000, 0] if "Payment Details-Amount" in change else [5000, 5000])
     assert result.total_minor == 10000
     assert result.raw_source == row == before
 

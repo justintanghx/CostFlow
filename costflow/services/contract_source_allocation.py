@@ -147,7 +147,8 @@ class FlowAllocation:
     assumed_average: bool = False
 
 
-def _shares(total: int, count: int) -> tuple[int, ...]:
+def cent_shares(total: int, count: int) -> tuple[int, ...]:
+    """Split signed minor units, assigning remainder cents in caller order."""
     if type(total) is not int or count < 1:
         raise ValueError("invalid_allocation_amount_or_count")
     quotient, remainder = divmod(abs(total), count)
@@ -405,9 +406,9 @@ def allocate_source_detail(
     if source_name_match:
         basis = "exact_source_supplier_name"
     output = []
-    for contract_id, contract_amount in zip(contract_ids, _shares(detail.amount_minor, len(contract_ids)), strict=True):
+    for contract_id, contract_amount in zip(contract_ids, cent_shares(detail.amount_minor, len(contract_ids)), strict=True):
         codes = sorted(by_contract[contract_id])
-        for code, amount in zip(codes, _shares(contract_amount, len(codes)), strict=True):
+        for code, amount in zip(codes, cent_shares(contract_amount, len(codes)), strict=True):
             assumed = len(contract_ids) > 1 or len(codes) > 1
             output.append(FlowAllocation(
                 detail.source_item_id, detail.project_id, code, amount, contract_id,
