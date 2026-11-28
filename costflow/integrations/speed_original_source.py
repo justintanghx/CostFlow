@@ -281,3 +281,35 @@ def verified_speed_currency(proof, *, record, table_id, request_no, amount):
     if not valid:
         raise ValueError("speed_approval_currency_unverified")
     return "USD"
+def native_speed_details(form):
+    """Read each Payment Details fieldList row without flattening sibling controls."""
+    roles = {"Project ID and Name": "project", "Project Name": "project", "Project": "project",
+             "Hard Cost Cost Code": "code", "Cost Code": "code", "Amount": "amount",
+             "Reason for payment": "work_description", "Vendor Name": "supplier",
+             "Allocation Percentage": "allocation_percent"}
+    groups = [c for c in form if isinstance(c, dict) and c.get("type") == "fieldList"
+              and c.get("name") == "Payment Details" and c.get("value")]
+    if not groups:
+        return None
+    if len(groups) != 1 or not groups[0].get("id") or not isinstance(groups[0]["value"], list):
+        raise ValueError("native_speed_detail_group_invalid")
+    group = groups[0]
+    rows = []
+    for ordinal, cells in enumerate(group["value"]):
+        if not isinstance(cells, list):
+            raise ValueError("native_speed_detail_row_invalid")
+        row = {"source_item_id": f"{group['id']}:{ordinal}"}
+        for cell in cells:
+            if not isinstance(cell, dict) or cell.get("name") not in roles:
+                continue
+            key = roles[cell["name"]]
+            value = cell.get("value")
+            if value in ("", None):
+                continue
+            if key in row or not isinstance(value, (str, int, float)) or isinstance(value, bool):
+                raise ValueError("native_speed_detail_control_invalid")
+            row[key] = value
+        if not set(roles.values()).intersection(row):
+            raise ValueError("native_speed_no_recognized_detail")
+        rows.append(row)
+    return rows

@@ -107,6 +107,10 @@ def bind_original_form_input(source):
                        if channel == "speed_lark" else original_form_adapter(source_id).decode(record))
             if channel == "payment_lark":
                 normalized = bind_existing_payment_source(decoded, source)
+                if packet.get("native_detail_issue"):
+                    return pending("original_form:native_payment_detail_requires_review")
+                if packet.get("native_details"):
+                    structured = packet["native_details"]
                 if isinstance(raw, dict) and "__payment_capture_new_only" in raw:
                     # A manual capture file is a restrictive pending input, not
                     # official evidence. A later official capture must still be
@@ -130,7 +134,9 @@ def bind_original_form_input(source):
                         diagnostics.append(str(exc))
             else:
                 normalized = bind_existing_speed_source(decoded, source)
-                structured = decoded.structured_details
+                if packet.get("native_detail_issue"):
+                    return pending("original_form:native_speed_detail_requires_review")
+                structured = packet.get("native_details") or decoded.structured_details
         except (KeyError, TypeError, ValueError) as exc:
             return pending("original_form:" + str(exc))
     elif channel != "ramp":

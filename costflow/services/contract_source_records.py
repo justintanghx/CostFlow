@@ -153,6 +153,7 @@ def source_contract_packet(mapped, duplicate, dictionary):
             "scope": deepcopy(mapped.get("scope", [])),
             **({"source_project_lot": mapped["source_project_lot"]} if mapped.get("source_project_lot") else {}),
             "proposals": deepcopy(mapped.get("proposals", [])),
+            **({"preview_url": mapped["preview_url"]} if mapped.get("preview_url") else {}),
             "contract_attachments": deepcopy(mapped.get("contract_attachments", [])),
         },
     }

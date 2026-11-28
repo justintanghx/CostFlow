@@ -121,7 +121,7 @@ def published_allocation_basis(values: Mapping) -> str:
         return basis
     success = allocation.get("basis")
     if (not isinstance(success, str)
-            or success.removeprefix("equal_contract_then_code:") not in AUTOMATIC_ALLOCATION_DISPLAY_BASES):
+            or success.removeprefix("equal_contract_then_code:").removeprefix("remaining_contract_amount:") not in AUTOMATIC_ALLOCATION_DISPLAY_BASES):
         return basis
     project = str(values.get("project_id") or values.get("recognized_project_id") or "").strip()
     if not project and str(values.get("split_project_name") or "").strip():

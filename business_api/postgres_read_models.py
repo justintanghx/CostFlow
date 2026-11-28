@@ -5393,7 +5393,7 @@ def _published_allocation_basis_sql(*, split_amount_sql: str) -> str:
 
     old = "coalesce(nullif(manual.split_basis, ''), leaf.split_basis, source.split_basis, '')"
     success = sorted(AUTOMATIC_ALLOCATION_DISPLAY_BASES)
-    bases = ",".join("'" + basis + "'" for basis in (*success, *("equal_contract_then_code:" + item for item in success)))
+    bases = ",".join("'" + prefix + basis + "'" for prefix in ("", "equal_contract_then_code:", "remaining_contract_amount:") for basis in success)
     reviews = ",".join("'" + basis + "'" for basis in sorted(SOURCE_CONTRACT_REVIEW_BASES))
     def array(value):
         return f"case when jsonb_typeof({value})='array' then {value} else '[]'::jsonb end"

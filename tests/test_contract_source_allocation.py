@@ -73,18 +73,19 @@ def test_first_level_unique_code():
     assert result[0].basis == 'first_level_cost_code'
 
 
-def test_contracts_share_equally_before_internal_codes():
+def test_contract_codes_fill_in_order_and_keep_overpayment():
     one = contract('one', ('03-31-0030', '08-50-0030'), (10000, 10000))
     two = contract('two', ('32-90-0030',), (10000,))
     result = allocate_source_detail(flow(amount=100000), allowed(one, two))
-    assert [(r.contract_id, r.amount_minor) for r in result] == [('one', 25000), ('one', 25000), ('two', 50000)]
-    assert all(r.assumed_average for r in result)
+    assert [(r.contract_id, r.amount_minor) for r in result] == [('one', 10000), ('one', 10000), ('two', 80000)]
+    assert all(r.basis.startswith("remaining_contract_amount:") for r in result)
 
 
 def test_same_code_multiple_contracts_not_first_contract():
-    result = allocate_source_detail(flow('03-31-0030'), allowed(contract('one'), contract('two')))
+    result = allocate_source_detail(flow('03-31-0030'), allowed(contract('one'), contract('two')),
+                                    covered={('p975','one','03-31-0030'):4000})
     assert len(result) == 2
-    assert [r.amount_minor for r in result] == [5000, 5000]
+    assert [r.amount_minor for r in result] == [6000, 4000]
 
 
 def test_original_reference_narrows_remaining_candidates():
@@ -92,6 +93,18 @@ def test_original_reference_narrows_remaining_candidates():
                                     allowed(contract('one'), contract('two')))
     assert len(result) == 1 and result[0].contract_id == 'two'
     assert result[0].basis == 'original_contract_reference'
+
+
+def test_explicit_sibling_reserves_capacity_before_unresolved_sibling():
+    one = contract('one', amounts=(10000,))
+    two = contract('two', amounts=(10000,))
+    explicit = replace(flow(amount=8000, source_contract_reference=('table1', 'record-one')), source_item_id='z')
+    other = replace(flow(amount=7000), source_item_id='a')
+    covered = {('p975','one','03-31-0030'):1000}
+    results = allocate_original_flow(15000, (other,explicit), allowed(two,one), covered=covered)
+    assert [(r.source_item_id,r.contract_id,r.amount_minor) for r in results] == [
+        ('a','one',1000), ('a','two',6000), ('z','one',8000)]
+    assert covered == {('p975','one','03-31-0030'):1000}
 
 
 def test_conflicting_source_reference_not_arbitrarily_averaged():
@@ -170,11 +183,11 @@ def test_completeness_is_boolean_evidence_not_truthy_text():
     assert 'source_detail_structure_incomplete' in assess_contract(c, CODES).reasons
 
 
-def test_missing_project_is_not_a_successful_publishable_flow():
+def test_missing_project_keeps_one_independent_charge():
     item = replace(flow(), project_id='')
     assert allocate_source_detail(item, allowed(contract()))[0].basis == 'source_project_unresolved'
-    with pytest.raises(ValueError, match='original_flow_project_unresolved'):
-        allocate_original_flow(10000, (item,), allowed(contract()))
+    row, = allocate_original_flow(10000, (item,), allowed(contract()))
+    assert (row.project_id, row.contract_id, row.amount_minor) == ("", "", 10000)
 
 
 def test_missing_supplier_retains_missing_state_and_independent_amount():
@@ -206,7 +219,8 @@ def test_internal_code_rounding_and_source_order_are_stable():
     forward=allocate_original_flow(4, (a,b), allowed(c))
     reverse=allocate_original_flow(4, (b,a), allowed(c))
     assert forward == reverse
-    assert [(r.source_item_id,r.amount_minor) for r in forward] == [('a',1),('a',0),('b',2),('b',1)]
+    assert [(r.source_item_id,r.amount_minor) for r in forward] == [('a',1),('b',3)]
+    assert {r.code for r in forward} == {'03-31-0030'}
 
 
 def test_original_work_scope_inside_invoice_text_precedes_averaging():
@@ -221,21 +235,24 @@ def test_work_scope_does_not_match_another_word_substring():
     paint=replace(contract('paint'),scope='Paint')
     window=replace(contract('window',('08-50-0030',)),scope='Window')
     result=allocate_source_detail(flow(work_description='Painting works'),allowed(paint,window))
-    assert len(result)==2 and all(row.assumed_average for row in result)
+    assert [(r.contract_id,r.amount_minor,r.basis) for r in result] == [
+        ("paint",10000,"remaining_contract_amount:same_project_supplier_candidates")]
 
 
 def test_multiple_explicit_scopes_do_not_choose_first_contract():
     framing=replace(contract('framing'),scope='Framing')
     window=replace(contract('window',('08-50-0030',)),scope='Window')
     result=allocate_source_detail(flow(work_description='Framing and Window works'),allowed(framing,window))
-    assert len(result)==2 and [row.amount_minor for row in result]==[5000,5000]
+    assert [(r.contract_id,r.amount_minor,r.basis) for r in result] == [
+        ("framing",10000,"remaining_contract_amount:original_work_description")]
 
 
 def test_negated_scope_does_not_create_false_original_work_match():
     framing=replace(contract('framing'),scope='Framing')
     window=replace(contract('window',('08-50-0030',)),scope='Window')
     result=allocate_source_detail(flow(work_description='Framing is not included'),allowed(framing,window))
-    assert len(result)==2 and all(row.assumed_average for row in result)
+    assert [(r.contract_id,r.amount_minor,r.basis) for r in result] == [
+        ("framing",10000,"remaining_contract_amount:same_project_supplier_candidates")]
 
 
 # Minimized original invoice descriptions; identities are not allocation rules.
@@ -269,7 +286,8 @@ def test_declared_amount_checks_whole_contract_not_one_line_or_flow_amount():
 def test_declared_amount_does_not_pick_between_same_scope_contracts():
     candidates = allowed(contract("one", amounts=(10000,)), contract("two", amounts=(20000,)))
     result = allocate_source_detail(flow("03-31-0030", work_description="Contract Amount: $100.00"), candidates)
-    assert len(result) == 2 and [row.amount_minor for row in result] == [5000, 5000]
+    assert [(r.contract_id,r.amount_minor,r.basis) for r in result] == [
+        ("one",10000,"remaining_contract_amount:exact_cost_code")]
 
 
 @pytest.mark.parametrize("work", ["Roofing Works", "Roofing Works\nContract Amount: unknown",
@@ -328,7 +346,7 @@ def test_declared_total_does_not_select_between_same_scope_agreements():
     )
     result = allocate_source_detail(flow(work_description=
         "Framing Works\nContract Amount: $188,915.01"), candidates)
-    assert [row.contract_id for row in result] == ["one", "two"]
+    assert [row.contract_id for row in result] == ["one"]
     assert sum(row.amount_minor for row in result) == 10000
 
 

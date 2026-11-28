@@ -117,6 +117,15 @@ def test_number_and_alias_in_same_provider_cell():
     assert result["vendor_id"] == "V1"
 
 
+def test_actual_link_field_is_bound_by_provider_id_and_kept_separate_from_attachments():
+    raw = record()
+    raw["fields"]["Renamed proposals link"] = {"type":"url","link":"https://example.org/a","text":"Proposal"}
+    schema = [*SCHEMA, {"field_id":"fldPSIdrN1","field_name":"Renamed proposals link","type":15}]
+    result = mapper(schema=schema).map_record(raw)
+    assert result["preview_url"] == "https://example.org/a"
+    assert result["proposals"][0]["file_token"] == "fileTest"
+
+
 def test_false_string_not_true():
     raw = record()
     raw["fields"]["awarded"] = "false"

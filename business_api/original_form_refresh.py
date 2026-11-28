@@ -283,12 +283,23 @@ async def refresh_original_forms(repository, *, user, session_id, source_key,
             if source_key == "payment_lark" and packet.get("unique_request_match"):
                 packet["supplier_proof_status"] = "official_approval_verification_required"
             packets[key] = packet
+        async def archive_instance(settings, code, data, observed_at):
+            from .native_approval_instances import save_instance
+            if settings.org_id != user.org_id:
+                raise ValueError("native_approval_org_mismatch")
+            if before_commit is not None:
+                await before_commit()
+            async with repository._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await save_instance(cur, org_id=user.org_id, tenant_key=settings.tenant_key,
+                                        code=code, instance=data, observed_at=observed_at)
+
         if source_key == "payment_lark":
             from .original_form_approval import verify_payment_packets
-            await verify_payment_packets(packets)
+            await verify_payment_packets(packets, archive_instance=archive_instance)
         if source_key == "speed_lark":
             from .original_form_speed_approval import verify_speed_currency_packets
-            await verify_speed_currency_packets(packets)
+            await verify_speed_currency_packets(packets, archive_instance=archive_instance)
         receipt = _OfficialReceipt(_SEAL, user=user, session=session_id, run=run,
             snapshots={r["record_key"]: source_content_hash(r, source_key) for r in rows}, packets=packets,
             source_proof=source_proof, remainder_hash=remainder,

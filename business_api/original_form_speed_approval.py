@@ -1,18 +1,24 @@
 """Official Speed currency exceptions, minimal fields inside the trusted receipt."""
 import asyncio
 import json
+from datetime import UTC, datetime
 from uuid import UUID
 
 from costflow.integrations.lark_api_registry import registered_sources
 from costflow.integrations.lark_business_mapping import lark_text_value
 from costflow.integrations.lark_read_transport import LarkReadTransport
 from costflow.integrations.source_flow_evidence import _adapter
-from costflow.integrations.speed_original_source import speed_record_digest, verified_speed_currency
+from costflow.integrations.speed_original_source import (
+    native_speed_details,
+    speed_record_digest,
+    verified_speed_currency,
+)
 
 
-async def verify_speed_currency_packets(packets):
+async def verify_speed_currency_packets(packets, *, archive_instance=None):
     selected = [p for p in packets.values() if p.get("unique_request_match") is True
-                and p.get("record", {}).get("fields", {}).get("Currency") not in (None, "", [], ["USD"])]
+                and (archive_instance is not None or
+                     p.get("record", {}).get("fields", {}).get("Currency") not in (None, "", [], ["USD"]))]
     if not selected:
         return
     sources = {s.source_id: s for s in registered_sources()}
@@ -60,10 +66,22 @@ async def verify_speed_currency_packets(packets):
                 packet["currency_proof_status"] = "approval_instance_missing_or_ambiguous"
                 continue
             code = next(iter(codes))
+            observed_at = datetime.now(UTC)
             data = await call("GET", "/open-apis/approval/v4/instances/"+code, params={"locale": "en-US"})
             if str(UUID(data.get("instance_code"))) != code or str(data.get("serial_number")) != decoded.request_no:
                 raise ValueError("speed_approval_identity_mismatch")
+            if archive_instance is not None:
+                await archive_instance(transport.provider.settings, code, data, observed_at)
             form = json.loads(data["form"]) if isinstance(data["form"], str) else data["form"]
+            try:
+                details = native_speed_details(form)
+            except ValueError:
+                packet["native_detail_issue"] = "native_speed_detail_requires_review"
+            else:
+                if details:
+                    packet["native_details"] = details
+            if fields.get("Currency") in (None, "", [], ["USD"]):
+                continue
             controls = [{k: c.get(k) for k in ("id", "name", "type", "value")} for c in form
                         if c.get("id") in {"widget16413479611470001", "widget16413479133780001"}]
             proof = {"schema": "costflow.speed-approval-currency.v1", "table_id": source.table_id,

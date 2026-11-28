@@ -480,7 +480,7 @@ def test_auto_split_source_terminal_preserves_multiple_contracts_and_money():
     leaves = [r for r in rows if r.level == 3]
     assert len(leaves) == 2
     assert {r.recognized_project_name for r in leaves} == {"975 Berry Ave"}
-    assert [r.split_amount for r in leaves] == [50.51, 50.50]
+    assert [r.split_amount for r in leaves] == [100.00, 1.01]
     assert {r.contract_allocation["contract_id"] for r in leaves} == {'0', '1'}
     assert record.raw['amount'] == '101.01' and record.raw['payee'] == 'unchanged'
     assert [r.row_id for r in engine.auto_split(record)] == [r.row_id for r in rows]
@@ -530,7 +530,8 @@ def test_source_match_does_not_redistribute_existing_allocation():
         contracts.append(LedgerContract(cid, source_packet=packet, **_physical(source)))
     leaf = LeafKey('row', '06-11-0030', amount=10, project_id='P1', vendor_id='V1')
     result = match_contracts([leaf], contracts, cost_code_dictionary={'06-11-0030'})
-    assert len(result.allocations_by_row['row']) == 2
+    assert [(r.contract_id,r.amount_minor) for r in result.allocations_by_row['row']] == [
+        (min(c.contract_id for c in contracts),1000)]
     assert result.incurred_by_code['06-11-0030'] == 200
     allocation = FlowAllocation('item', 'P1', '06-11-0030', 1000, contracts[0].contract_id, ('l0',))
     leaf.contract_allocation = {**asdict(allocation), "amount_origin": "manual_source_amount",
@@ -768,7 +769,7 @@ def test_local_change_candidates_agree_before_persisting_allocations(all_covered
         for c in (first, second)))
     assert sum(row.amount_minor for row in allocations) == 1500
     if all_covered:
-        assert [row.amount_minor for row in allocations] == [750, 750]
+        assert [row.amount_minor for row in allocations] == [1000, 500]
         assert {row.contract_id for row in allocations} == {first.contract_id, second.contract_id}
     else:
         assert len(allocations) == 1 and not allocations[0].contract_id

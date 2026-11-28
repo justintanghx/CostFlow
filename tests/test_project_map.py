@@ -30,6 +30,17 @@ def make_index():
 
 
 class ProjectFamilyCollapseTest(unittest.TestCase):
+    def test_named_street_and_lot_require_same_independent_part(self):
+        resolver = ProjectResolver(ProjectIndex([
+            Project("parent", "N Capitol Ave, San Jose"),
+            Project("lot2", "N Capitol Ave Lot 2 / 2720 Gay Avenue"),
+            Project("lot3", "N Capitol Ave Lot 3 / 148 N Capitol"),
+            Project("unit3", "N Capitol Ave Unit 3"),
+        ]))
+        self.assertEqual(resolver.resolve_token("N. Capitol Ave. - Lot #3").project_id, "lot3")
+        self.assertEqual(resolver.resolve_token("N. Capitol Avenue Unit #3").project_id, "unit3")
+        self.assertFalse(resolver.resolve_token("N Capitol Avenue - Lot #4").project_id)
+
     def test_exact_duplicate_name_across_project_families_is_ambiguous(self):
         first = Project("uuid-a", "LOT 1", is_parent=True, project_number="S0143-01")
         second = Project("uuid-b", "LOT 1", is_parent=True, project_number="S0247-01")

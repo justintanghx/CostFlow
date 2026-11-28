@@ -7,13 +7,14 @@ supply structured rows only after decoding a verified upstream detail schema.
 import re
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from decimal import Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from costflow.project_map import (
     expanded_address_cores,
     explicit_description_addresses,
     is_project_placeholder,
+    numbered_address_parts,
     project_label_address,
     project_label_positions,
 )
@@ -56,6 +57,48 @@ def _positions(value):
     return str(value).split("|")
 
 
+def _complete_entry_amounts(entries, total):
+    """Preserve stated cents; explicit percentages refer to the transaction total."""
+    missing = [row for row in entries if row.get("amount") in ("", None)]
+    if not missing:
+        return
+    known = sum(money_minor(row["amount"]) for row in entries if row.get("amount") not in ("", None))
+    rest = total - known
+    sign = -1 if total < 0 else 1
+    if sign * rest < 0:
+        raise ValueError("detail_total_mismatch")
+    weighted = []
+    unweighted = []
+    for row in missing:
+        ratio = row.get("allocation_percent")
+        if ratio in ("", None):
+            unweighted.append(row)
+            continue
+        try:
+            pct = Decimal(str(ratio).strip().removesuffix("%"))
+        except InvalidOperation as exc:
+            raise ValueError("detail_allocation_percent_invalid") from exc
+        if not pct.is_finite() or not 0 <= pct <= 100:
+            raise ValueError("detail_allocation_percent_invalid")
+        exact = Decimal(abs(total)) * pct / 100
+        cents = int(exact.to_integral_value(rounding=ROUND_DOWN))
+        weighted.append((row, exact - cents, cents))
+    exact_total = sum(frac + cents for _, frac, cents in weighted)
+    if exact_total > abs(rest) or (not unweighted and abs(rest) != exact_total):
+        raise ValueError("detail_allocation_percent_total_mismatch")
+    # Largest remainder, with stable source order breaking equal fractions.
+    rounded = int(Decimal(exact_total).to_integral_value(rounding=ROUND_HALF_UP))
+    extras = rounded - sum(cents for _, _, cents in weighted)
+    for i, (row, _, cents) in enumerate(sorted(weighted, key=lambda item: -item[1])):
+        row["amount"] = str(Decimal(sign * (cents + (i < extras))).scaleb(-2))
+        row["amount_basis"] = "explicit_percent"
+    if unweighted:
+        cents_left = rest - sign * rounded
+        for row, share in zip(unweighted, cent_shares(cents_left, len(unweighted)), strict=True):
+            row["amount"] = str(Decimal(share).scaleb(-2))
+            row["amount_basis"] = "residual_equal_share"
+
+
 def _original_project_key(value, resolved):
     """An explicit single original name is a scope, not a standard project ID."""
     name = str(value or "").strip()
@@ -71,7 +114,7 @@ def _description_project(work, resolver):
     if not mentions:
         return ""
     resolved = [resolver.resolve_token(mention) for mention in mentions]
-    allowed = {"exact_name", "norm_core", "prefix_core", "alias"}
+    allowed = {"exact_name", "norm_core", "prefix_core", "alias", "site_part"}
     if not all(item.project_id and item.state in {"confirmed", "suggested"}
                and item.method in allowed for item in resolved):
         return ""
@@ -262,19 +305,34 @@ def adapt_source_transaction(
         entries = _explicit_daily_items(entries, total, project_resolver)
     raw_entries = tuple(deepcopy(entries))
     if total is not None and not reasons and entries:
-        missing = [entry for entry in entries if entry.get("amount") is None or entry.get("amount") == ""]
-        if missing:
-            try:
-                stated = sum(money_minor(entry["amount"]) for entry in entries if entry.get("amount") not in ("", None))
-            except ValueError:
-                pass  # Report malformed values against their individual item below.
-            else:
-                remaining = total - stated
-                if (total >= 0 and remaining >= 0) or (total < 0 and remaining <= 0):
-                    for entry, cents in zip(missing, cent_shares(remaining, len(missing)), strict=True):
-                        entry["amount"] = str(Decimal(cents).scaleb(-2))
-                        entry["amount_basis"] = "residual_equal_share"
+        try:
+            _complete_entry_amounts(entries, total)
+        except ValueError as exc:
+            reasons.append(str(exc))
     positions_valid = not reasons
+    expanded = []
+    for entry in entries:
+        label = str(entry.get("project") or "")
+        parts = numbered_address_parts(label)
+        if len(parts) == 1 or not entry.get("source_item_id"):
+            expanded.append(entry)
+            continue
+        owners = {}
+        for part in parts:
+            owner = project_resolver.resolve_token(part)
+            owners.setdefault(owner.project_id or part, part)
+        if len(owners) == 1:
+            expanded.append({**entry, "project": next(iter(owners.values()))})
+            continue
+        try:
+            amounts = cent_shares(money_minor(entry.get("amount")), len(owners))
+        except ValueError:
+            expanded.append(entry)
+            continue
+        for (key, part), cents in zip(sorted(owners.items()), amounts, strict=True):
+            expanded.append({**entry, "source_item_id": f"{entry['source_item_id']}:project:{key}",
+                             "project": part, "amount": str(Decimal(cents).scaleb(-2))})
+    entries = expanded
     details = []
     item_ids = set()
     for pos, entry in enumerate(entries):
@@ -317,7 +375,10 @@ def adapt_source_transaction(
         if len(project_ids) > 1:
             reasons.append(f"item:{pos}:multiple_projects_without_item_amounts")
         if not project_id:
-            reasons.append(f"item:{pos}:project_unresolved")
+            if fallback_allowed:
+                diagnostics.append(f"item:{pos}:no_project_name")
+            else:
+                reasons.append(f"item:{pos}:project_unresolved")
         raw_supplier = entry.get("supplier") or vendor_raw
         vendor = vendor_resolver.resolve(str(raw_supplier))
         vendor_id = vendor.vendor_id if vendor.state == "confirmed" else ""

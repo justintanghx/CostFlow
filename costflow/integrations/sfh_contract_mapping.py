@@ -23,11 +23,16 @@ from costflow.project_map import (
     normalize_address_core,
     project_label_positions,
 )
-from costflow.services.contract_source_allocation import cent_shares, money_minor, source_supplier_name_key
+from costflow.services.contract_source_allocation import (
+    cent_shares,
+    money_minor,
+    source_supplier_name_key,
+)
 from costflow.services.cost_code_utils import (
     exact_cost_code_entry,
     source_cost_code_items,
 )
+from costflow.services.link_opening import normalize_authoritative_url
 from costflow.services.source_values import money_cell
 
 SFH_BINDINGS = tuple(
@@ -53,6 +58,7 @@ SFH_BINDINGS = tuple(
 # Verified optional rich-text SOW from the SFH schema. Older captures lacking
 # this field keep their original mapping behavior.
 SFH_SOW_BINDING = FieldBinding("sow", "fldHQcGdmO", 1)
+SFH_PROPOSAL_LINK = FieldBinding("proposal_link", "fldPSIdrN1", 15)
 # Optional current SFH fields carrying separate per-house/linked detail
 # evidence. Bind stable field IDs; display names are never lookup guesses.
 _TRADE_DETAIL_FIELD_TYPES = {
@@ -154,6 +160,8 @@ class SFHContractMapper:
     ):
         self.target = target
         self.fields = bind_fields(schema, SFH_BINDINGS)
+        if any(field.get("field_id") == SFH_PROPOSAL_LINK.field_id for field in schema):
+            self.fields.update(bind_fields(schema, (SFH_PROPOSAL_LINK,)))
         if any(field.get("field_id") == SFH_SOW_BINDING.field_id and
                field.get("type") == SFH_SOW_BINDING.field_type for field in schema):
             self.fields.update(bind_fields(schema, (SFH_SOW_BINDING,)))
@@ -394,6 +402,12 @@ class SFHContractMapper:
                 issues.append("codes:unknown")
         # Proposals and signed Contract files are separate source evidence.
         # Neither an attachment filename nor its presence proves a cost split.
+        if "proposal_link" in self.fields:
+            link_cell = val("proposal_link")
+            if not empty(link_cell):
+                out["preview_url"] = normalize_authoritative_url(link_cell.get("link") if isinstance(link_cell, dict) else "")
+                if not out["preview_url"]:
+                    issues.append("proposals:invalid_source_link")
         for role in ("proposals", "contract_attachments"):
             attachments = val(role)
             out[role] = []

@@ -1337,8 +1337,17 @@ class SplitEngine:
             return [row]
         if sum(item.amount_minor for item in source.details) != source.total_minor:
             raise ValueError("source_flow_total_mismatch")
-        allocations = [allocation for detail in source.details if detail.source_item_id not in locks
-                       for allocation in contract_index.allocate_source_detail(detail)]
+        from .services.contract_source_allocation import allocate_original_flow
+        unlocked = tuple(detail for detail in source.details if detail.source_item_id not in locks)
+        covered = {}
+        for rid in mapped:
+            row = by_id[rid]
+            allocation = row.contract_allocation or {}
+            if allocation.get("contract_id") and allocation.get("code") and allocation.get("project_id"):
+                key = (allocation["project_id"], allocation["contract_id"], allocation["code"])
+                covered[key] = covered.get(key, 0) + round(row.split_amount * 100)
+        allocations = (allocate_original_flow(sum(d.amount_minor for d in unlocked), unlocked,
+                       contract_index.source_eligibilities, covered=covered) if unlocked else ())
         from .services.contract_source_allocation import SOURCE_CONTRACT_REVIEW_BASES
 
         rows = []

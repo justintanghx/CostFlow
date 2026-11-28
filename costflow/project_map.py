@@ -125,12 +125,45 @@ def project_label_address(value, resolver):
 
 _PROJECT_NUMBER_LABEL = re.compile(r"^\s*([PS]\d+(?:-\d+)?)\s*\|(?!\|)\s*([^|]+?)\s*$", re.IGNORECASE)
 _VENDOR_NUMBER_LABEL = re.compile(r"^\s*(VEN\d+)\s*\|(?!\|)\s*([^|]+?)\s*$", re.IGNORECASE)
+_SITE_PART = re.compile(r"^(.+?)\s*[-,]?\s+\b(lot|unit)\s*#?\s*([0-9]+[a-z]?)\s*$", re.I)
+
+
+def _site_part_key(label):
+    match = _SITE_PART.fullmatch(label.strip())
+    if not match:
+        return None
+    address, kind, number = match.groups()
+    return normalize_address_core(address), kind.casefold(), number.casefold()
+
+
+def numbered_address_parts(label):
+    """Expand explicit house numbers with one shared street, preserving unit labels."""
+    match = re.fullmatch(r"\s*(\d+[a-z]?(?:\s*(?:&|and)\s*\d+[a-z]?)+)\s+(.+?)\s*", label, re.I)
+    if not match:
+        return [label]
+    numbers, street = match.groups()
+    if not re.fullmatch(r"[\w .'’-]+", street):
+        return [label]
+    return [f"{door.strip()} {street}" for door in re.split(r"\s*(?:&|and)\s*", numbers, flags=re.I)]
 
 
 def project_label_positions(value, resolver, count=None):
     if isinstance(value, str) and _PROJECT_NUMBER_LABEL.fullmatch(value):
         return [value]
     ordinary = list(value) if isinstance(value, (list, tuple)) else str(value or "").split("|")
+    if isinstance(value, str) and "||" not in value:
+        grouped = []
+        index = 0
+        while index < len(ordinary):
+            if index + 1 < len(ordinary):
+                pair = "|".join(ordinary[index:index + 2])
+                if _PROJECT_NUMBER_LABEL.fullmatch(pair):
+                    grouped.append(pair)
+                    index += 2
+                    continue
+            grouped.append(ordinary[index])
+            index += 1
+        return grouped
     if not isinstance(value, str) or (count is not None and len(ordinary) in (0, 1, count)):
         # Exact positional alignment wins, including an empty middle item.
         return ordinary
@@ -176,6 +209,8 @@ def explicit_description_addresses(value: str, resolver=None) -> list[str]:
             mentions.extend(found)
         return mentions
     text = _name_key(value)
+    if resolver is not None and _site_part_key(text):
+        return [text]
     # The complete description, or a complete address before the observed
     # "Gas for <person>" annotation, must resolve as one exact name. Never
     # truncate an unknown street suffix or select one address out of a list.
@@ -576,6 +611,12 @@ class ProjectIndex:
             else:
                 self._norm_core_doorless.append((_core, _p))
         self._lock = threading.RLock()
+        self._site_parts = {}
+        for project in self.all:
+            for component in re.split(r"\s*/\s*|\s*\(", project.name):
+                key = _site_part_key(component)
+                if key and project not in self._site_parts.get(key, ()):
+                    self._site_parts.setdefault(key, []).append(project)
 
     # ---- single-token resolution ---------------------------------------
     def resolve_one(self, token: str) -> ProjectMatch:
@@ -586,7 +627,7 @@ class ProjectIndex:
         if label:
             number, name = label.groups()
             named = self.resolve_one(name)
-            numbered = self.by_number.get(number.upper()) or self.by_id.get(number.upper())
+            numbered = self.by_number.get(number.upper())
             if numbered and named.matched and numbered.project_id != named.matched.project_id:
                 return ProjectMatch(token=token, matched=None, method="number_name_conflict", ambiguous=[numbered, named.matched])
             if numbered and named.is_matched and numbered.project_id == named.matched.project_id:
@@ -601,6 +642,12 @@ class ProjectIndex:
                 match.ambiguous = exact_name_hits
                 return match
             return self._wrap(token, self.by_name_lower[low], "exact_name", 1.0)
+        part_key = _site_part_key(token)
+        if part_key:
+            options = self._site_parts.get(part_key, [])
+            if len(options) == 1:
+                return self._wrap(token, options[0], "site_part", 1.0)
+            return ProjectMatch(token=token, matched=None, method="site_part", ambiguous=list(options))
         if _spaced_address_door(_name_key(token)) != _name_key(token):
             # A missing lexical boundary is not permission to use fuzzy names.
             hits = self._exact_core_projects.get(normalize_address_core(token), [])
@@ -828,9 +875,8 @@ class ProjectIndex:
 
     # ---- multi-token (pipe-delimited) ----------------------------------
     def resolve(self, addr_text: str) -> List[ProjectMatch]:
-        if _PROJECT_NUMBER_LABEL.fullmatch(addr_text or ""):
-            return [self.resolve_one(addr_text)]
-        tokens = [t.strip() for t in (addr_text or "").split("|") if t.strip()]
+        resolver = ProjectResolver(self)
+        tokens = [t.strip() for t in project_label_positions(addr_text or "", resolver) if t.strip()]
         return [self.resolve_one(t) for t in tokens]
 
     # ---- conveniences for the UI --------------------------------------
@@ -898,7 +944,7 @@ class ProjectResolver:
         if label:
             number, name = label.groups()
             named = self.resolve_token(name)
-            numbered = self.index.by_number.get(number.upper()) or self.index.by_id.get(number.upper())
+            numbered = self.index.by_number.get(number.upper())
             if numbered and named.project_id and numbered.project_id != named.project_id:
                 return ProjectResolution(raw_token=raw, state="ambiguous", method="number_name_conflict")
             return replace(named, raw_token=raw)
@@ -940,7 +986,7 @@ class ProjectResolver:
     def _state_for_match(self, raw: str, match: ProjectMatch) -> str:
         if not match.is_matched:
             return "ambiguous" if match.ambiguous else "unmatched"
-        if match.method == "number_and_name":
+        if match.method in {"number_and_name", "site_part"}:
             return "confirmed"
         if match.method == "exact_name":
             return "confirmed" if _name_key(raw) == _name_key(match.matched.name) else "suggested"
@@ -1123,7 +1169,7 @@ class VendorIndex:
         if label:
             number, name = label.groups()
             named = self.resolve_one(name)
-            numbered = self.by_number.get(number.upper()) or self.by_id.get(number.upper())
+            numbered = self.by_number.get(number.upper())
             if numbered and named.vendor_id and numbered.vendor_id != named.vendor_id:
                 return VendorResolution(raw_name=raw, state="ambiguous", method="number_name_conflict")
             return replace(named, raw_name=raw)
@@ -1365,7 +1411,7 @@ class VendorResolver:
         if label:
             number, name = label.groups()
             named = self.resolve(name)
-            numbered = self.index.by_number.get(number.upper()) or self.index.by_id.get(number.upper())
+            numbered = self.index.by_number.get(number.upper())
             if numbered and named.vendor_id and numbered.vendor_id != named.vendor_id:
                 return VendorResolution(raw_name=raw, state="ambiguous", method="number_name_conflict")
             return replace(named, raw_name=raw)

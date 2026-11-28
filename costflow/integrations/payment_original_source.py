@@ -120,6 +120,50 @@ class PaymentOriginalAdapter:
         )
 
 
+def native_payment_details(instance):
+    """Project actual monetary rows of the known hard-cost form, keeping their order."""
+    if str(instance.get("approval_code") or "").lower() != "bd3715b7-879f-4014-b3cb-43d3eff9fdb5":
+        return None
+    form = instance.get("form")
+    if isinstance(form, str):
+        import json
+        form = json.loads(form)
+    if not isinstance(form, list):
+        raise ValueError("native_payment_form_invalid")
+    fields = {
+        "widget17891538221160001": ("project", "radioV2"),
+        "widget17703206585190001": ("code", "radioV2"),
+        "widget17685074300760001": ("work_description", "textarea"),
+        "widget17685074301300001": ("amount", "amount"),
+    }
+    group = "widget17685074295810001"
+    groups = [c for c in form if isinstance(c, dict) and c.get("id") == group and c.get("value")]
+    if not groups:
+        return None
+    if any(c.get("type") == "fieldList" and c.get("id") != group and c.get("value")
+           and str(c.get("name") or "").startswith("Payment Details") for c in form if isinstance(c, dict)):
+        raise ValueError("native_payment_multiple_detail_groups")
+    if len(groups) != 1 or groups[0].get("type") != "fieldList" or not isinstance(groups[0]["value"], list):
+        raise ValueError("native_payment_detail_group_invalid")
+    rows = []
+    for ordinal, controls in enumerate(groups[0]["value"]):
+        if not isinstance(controls, list):
+            raise ValueError("native_payment_detail_row_invalid")
+        row = {"source_item_id": f"{group}:{ordinal}"}
+        for control in controls:
+            if not isinstance(control, dict) or control.get("id") not in fields:
+                continue
+            key, kind = fields[control["id"]]
+            value = control.get("value")
+            if key in row or control.get("type") != kind or isinstance(value, (dict, list, bool)):
+                raise ValueError("native_payment_control_invalid")
+            row[key] = value
+        if len(row) == 1:
+            raise ValueError("native_payment_no_recognized_detail")
+        rows.append(row)
+    return rows
+
+
 def verified_payment_contract_supplier(evidence, index, request_no):
     """Read a minimal, serial-checked original approval projection.
 

@@ -424,6 +424,7 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
         _source_contract_conflict,
         allocate_source_detail,
         money_minor,
+        source_supplier_candidates,
     )
     def decode(value):
         if not isinstance(value, dict):
@@ -525,20 +526,13 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
             valid_line_ids = {line.line_id for line in assessment.contract.details
                               if line.project_id == leaf.project_id and line.code == leaf.code} if assessment else set()
             source_name_valid = False
-            if allocation.contract_id and allocation.basis == "exact_source_supplier_name":
-                # Old saved matches do not waive current source-name uniqueness,
-                # source confirmation or any manual supplier edit.
-                replay = allocate_source_detail(FlowDetail(
-                    allocation.source_item_id, leaf.project_id, leaf.vendor_id,
-                    money_minor(leaf.amount), leaf.code,
-                    source_supplier_name="" if leaf.vendor_is_manual else leaf.source_supplier_name,
-                ), tuple(assessed.values()))
-                source_name_valid = (
-                    len(replay) == 1 and replay[0].basis == "exact_source_supplier_name"
-                    and replay[0].contract_id == allocation.contract_id
-                    and set(replay[0].contract_line_ids) == set(allocation.contract_line_ids)
-                )
-            supplier_valid = (source_name_valid if allocation.basis == "exact_source_supplier_name"
+            by_name = allocation.basis.removeprefix("remaining_contract_amount:") == "exact_source_supplier_name"
+            if allocation.contract_id and by_name and not leaf.vendor_is_manual:
+                matches, ambiguous = source_supplier_candidates(leaf.project_id, leaf.source_supplier_name,
+                                                                 assessed.values())
+                source_name_valid = not ambiguous and any(c.contract_id == allocation.contract_id
+                    and (not leaf.vendor_id or c.supplier_key == leaf.vendor_id) for c in matches)
+            supplier_valid = (source_name_valid if by_name
                               else bool(assessment and assessment.contract.supplier_key
                                         and assessment.contract.supplier_key == effective_supplier))
             if (allocation.amount_minor != money_minor(leaf.amount)
@@ -549,7 +543,7 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
                         or not allocation.contract_line_ids
                         or not set(allocation.contract_line_ids) <= valid_line_ids))):
                 result.ambiguous_row_ids.add(leaf.row_id)
-                if allocation.contract_id and allocation.basis == "exact_source_supplier_name":
+                if allocation.contract_id and by_name:
                     independent = FlowAllocation(leaf.row_id, leaf.project_id, leaf.code,
                         money_minor(leaf.amount), basis="source_supplier_name_ambiguous")
                     result.allocations_by_row[leaf.row_id] = (independent,)

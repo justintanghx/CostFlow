@@ -22,17 +22,18 @@ Both eager and deferred publication recalculate those groups rather than copying
 forward an empty enumerated project scope. This does not expand import authority,
 replace manual inputs, alter retained job scopes or add a second repair queue.
 
-Eligibility requires awarded status, confirmed supplier, resolved projects,
-dictionary cost codes and conserved real source allocation amounts. Final Cost,
-when nonblank, precedes Bid Cost. Multi-project/code contract amounts are not
-invented by averaging. Whole-contract validation precedes project slicing;
-invalid or drifted evidence cannot fall back to legacy automatic matching.
+The SFH mapper gives Negotiated / Final Amount precedence over Bid Amount,
+including when the final amount is zero. Awarded agreements can use an observed
+supplier name and an original project name. A single cost code receives the
+full amount. For multiple codes the mapper keeps the stated amounts and divides
+the remaining cents across codes with missing amounts. The complete agreement
+must balance before it contributes to a project.
 
-FLOW uses original amount/detail relationships. Permitted fallback allocation
-is contracts first, then codes, with exact integer-cent conservation and an
-explicit assumed-average basis. Contract balances do not cap a payment. Unknown
-supplier identity prevents automatic contract deduction but retains independent
-expense. Persisted final shares are consumed once rather than averaged again.
+For the same project and supplier, FLOW resolves specific codes, divisions and
+original-form evidence. Within a flow it reserves the clearly assigned payments
+first, then fills eligible contract codes in stable order. The last candidate
+retains any overpayment. An unassigned payment contributes its independent
+expense once. Saved shares supply the amounts to downstream views.
 
 Ordinary stage payments and cumulative overpayments retain the established
 project/supplier/code/source allocation rules. Co-listed base and CO totals are
@@ -68,6 +69,15 @@ legacy transformer is unchanged.
 
 The explicit `/source/refresh/original-forms` entry and existing source-import
 continuation retain normal session, lease, receipt, audit and bounded batching.
+Migration 095 adds private storage for complete native instances keyed by
+organization, tenant and instance code. An administrator can read a template
+and creation period one provider page at a time with
+`POST /source/refresh/native-approvals`. Each response gives the next cursor,
+the listed and distinct counts, the successful reads and the failed instance
+codes. The same period can be read again to pick up later status or form edits.
+An authorized administrator can retrieve the stored full instance with
+`GET /source/refresh/native-approvals/{instance_code}`. This capture alone
+does not publish financial results.
 Source commit success does not claim complete original-form verification. This
 candidate includes an opt-in SFH nightly route and runtime, but does not deploy
 or enable them. Production SFH identity/transport wiring and migration 093

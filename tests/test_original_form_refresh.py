@@ -196,3 +196,61 @@ def test_payment_permission_denial_aborts_instead_of_claiming_missing(monkeypatc
     with pytest.raises(LarkReadError, match="forbidden"):
         asyncio.run(approval.verify_payment_packets({"key": packet}))
     assert "supplier_evidence" not in packet
+
+
+def test_native_payment_projection_preserves_form_row_boundaries():
+    from costflow.integrations.payment_original_source import native_payment_details
+    template = "bd3715b7-879f-4014-b3cb-43d3eff9fdb5"
+    def controls(project, code, amount):
+        return [{"id":"widget17891538221160001","type":"radioV2","value":project},
+                {"id":"widget17703206585190001","type":"radioV2","value":code},
+                {"id":"widget17685074301300001","type":"amount","value":amount},
+                {"id":"private","name":"Bank","value":"SECRET"}]
+    rows = [controls("P1 | Oak","06-43-0020",0), controls("P1 | Oak","08-50-0030",5)]
+    instance = {"approval_code":template, "form":[{"id":"widget17685074295810001","type":"fieldList","value":rows}]}
+    result = native_payment_details(instance)
+    assert [(r["project"],r["code"],r["amount"]) for r in result] == [
+        ("P1 | Oak","06-43-0020",0), ("P1 | Oak","08-50-0030",5)]
+    assert result[0]["source_item_id"] != result[1]["source_item_id"]
+    assert "SECRET" not in str(result)
+
+
+def test_native_window_counts_partial_reads_and_returns_provider_cursor(monkeypatch):
+    from uuid import UUID
+    from business_api import native_approval_instances as native
+    from business_api.source_refresh_router import NativeApprovalPage
+
+    template, first, second = [str(UUID(int=n)) for n in (1,2,3)]
+    saved = []
+    class Context:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self,*args):
+            pass
+        def cursor(self):
+            return self
+        def connection(self):
+            return self
+    class Transport(Context):
+        provider = SimpleNamespace(settings=SimpleNamespace(org_id="local",tenant_key="tenant"))
+        async def request(self, method, path, *, params):
+            assert method == "GET"
+            if path.endswith("/instances"):
+                assert params["approval_code"] == template and params["page_token"] == "prior"
+                return {"data":{"instance_code_list":[first,first,second],"has_more":True,"page_token":"next"}}
+            if path.endswith(second):
+                raise native.LarkReadError("lark_read_document_or_scope_forbidden")
+            return {"data":{"approval_code":template,"instance_code":first,"comment_list":["kept"],
+                            "form":"[]","status":"APPROVED"}}
+    async def save(_cur,**kwargs):
+        saved.append(kwargs)
+        return True
+    async def check():
+        pass
+    monkeypatch.setattr(native,"LarkReadTransport",Transport)
+    monkeypatch.setattr(native,"save_instance",save)
+    result=asyncio.run(native.capture_page(SimpleNamespace(_pool=Context()),_user(),
+        NativeApprovalPage(approval_code=template,start_time=1,end_time=10,page_token="prior"),check))
+    assert result == {"listed":3,"distinct":2,"read":1,"changed":1,"failed":[
+        {"instance_code":second,"reason":"lark_read_document_or_scope_forbidden"}],"has_more":True,"page_token":"next"}
+    assert saved[0]["instance"]["comment_list"] == ["kept"] and saved[0]["tenant_key"] == "tenant"

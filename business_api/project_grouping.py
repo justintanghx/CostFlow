@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from costflow.constants import EMPTY_PROJECT_BUCKET_ID
 
 def project_group_sql(alias: str = "leaf") -> str:
     """Use each leaf's own project name when it has no standard identity."""
@@ -15,8 +16,8 @@ def project_group_sql(alias: str = "leaf") -> str:
         raise ValueError("project grouping alias must be an identifier")
     return (f"coalesce(nullif(btrim({alias}.recognized_project_id),''),"
             f"case when coalesce({alias}.recognized_project_state,'')<>'ignored' "
-            f"and nullif(btrim({alias}.project_name),'') is not null "
-            f"then 'raw:' || btrim({alias}.project_name) end)")
+            f"then 'raw:' || coalesce(nullif(btrim({alias}.project_name),''),"
+            f"'{EMPTY_PROJECT_BUCKET_ID}') end)")
 
 
 def project_directory_sql() -> str:

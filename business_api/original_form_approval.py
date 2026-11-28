@@ -14,7 +14,10 @@ from uuid import UUID
 from costflow.integrations.lark_api_registry import registered_sources
 from costflow.integrations.lark_business_mapping import lark_text_value
 from costflow.integrations.lark_read_transport import LarkReadTransport
-from costflow.integrations.payment_original_source import verified_payment_contract_supplier
+from costflow.integrations.payment_original_source import (
+    native_payment_details,
+    verified_payment_contract_supplier,
+)
 
 _UUID = re.compile(r'\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b')
 
@@ -40,7 +43,7 @@ def _controls(form):
     return result
 
 
-async def verify_payment_packets(packets):
+async def verify_payment_packets(packets, *, archive_instance=None):
     """Mutate only these server-built packets with fresh minimal supplier proof.
 
     A missing/ambiguous query stays explicit. Permission or transport denial
@@ -56,15 +59,22 @@ async def verify_payment_packets(packets):
         async def instance(code):
             canonical = str(UUID(code))
             if canonical not in cache:
+                observed_at = datetime.now(UTC)
                 data = await call("GET", "/open-apis/approval/v4/instances/" + canonical,
                                   params={"locale": "en-US"})
                 if str(UUID(data.get("instance_code"))) != canonical:
                     raise ValueError("payment_supplier_instance_mismatch")
+                if archive_instance is not None:
+                    await archive_instance(transport.provider.settings, canonical, data, observed_at)
                 # Store only projected controls, not the entire approval form.
                 cache[canonical] = {"instance_code": canonical, "instance_verified": True,
                     "serial_number": str(data.get("serial_number") or ""),
                     "approval_code": data.get("approval_code"), "approval_name": data.get("approval_name"),
                     "controls": _controls(data.get("form"))}
+                try:
+                    cache[canonical]["details"] = native_payment_details(data)
+                except ValueError:
+                    cache[canonical]["detail_issue"] = "native_payment_detail_requires_review"
             return cache[canonical]
 
         for packet in packets.values():
@@ -116,6 +126,10 @@ async def verify_payment_packets(packets):
             value = await instance(code)
             if value["serial_number"] != request:
                 raise ValueError("payment_supplier_serial_mismatch")
+            if value.get("detail_issue"):
+                packet["native_detail_issue"] = value["detail_issue"]
+            elif value.get("details"):
+                packet["native_details"] = value["details"]
             direct = [c for c in value["controls"] if "value" in c]
             links = [c for c in value["controls"] if "instance_codes" in c]
             refs = sorted({u for c in links for u in c["instance_codes"]})
@@ -129,7 +143,7 @@ async def verify_payment_packets(packets):
             evidence = {"kind": "supplier_evidence", "provider": "lark_approval", "request_no": request,
                 "payment_instance_code": code, "serial_verified": True, "serial_number": request,
                 "direct_controls": direct, "connect_controls": links, "associated": associated,
-                "status": "verified", "verified_at_utc": datetime.now(UTC).isoformat()}
+                "status": "verified"}
             index = {"kind": "index", "request_no": request, "instance_codes": [code]}
             try:
                 verified_payment_contract_supplier(evidence, index, request)

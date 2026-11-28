@@ -283,10 +283,23 @@ def _source_contract_conflict(work: str, contracts: tuple[SourceContract, ...], 
     return ""
 
 
+def source_supplier_candidates(project_id, name, assessments):
+    key = source_supplier_name_key(name)
+    if not key or not project_id:
+        return (), False
+    matches = tuple(a.contract for a in assessments if a.eligible
+                    and key in {source_supplier_name_key(a.contract.source_supplier_name),
+                                source_supplier_name_key(a.contract.source_supplier_display_name)}
+                    and any(line.project_id == project_id for line in a.contract.details))
+    ambiguous = (any(c.source_supplier_match_review for c in matches)
+                 or len({c.supplier_key for c in matches if c.supplier_key}) > 1)
+    return matches, ambiguous
+
+
 def allocate_source_detail(
-    detail: FlowDetail, eligible_contracts: tuple[ContractEligibility, ...]
+    detail: FlowDetail, eligible_contracts: tuple[ContractEligibility, ...], *, covered=None
 ) -> tuple[FlowAllocation, ...]:
-    """Exact code, division, source evidence, then contract-first equal allocation.
+    """Exact code, division, source evidence, then stable uncovered commitment.
 
     Prefer the existing standardized identity. Without one, require a unique
     exact source name and contract. Never approximate supplier names.
@@ -321,22 +334,12 @@ def allocate_source_detail(
         candidates.extend((c, line) for line in project_lines)
     source_name_match = False
     if not candidates and detail.project_id and not detail.supplier_key:
-        source_name = source_supplier_name_key(detail.source_supplier_name)
-        if source_name:
-            same_name = [
-                item.contract for item in eligible_contracts
-                if item.eligible
-                and source_name in {source_supplier_name_key(item.contract.source_supplier_name),
-                                    source_supplier_name_key(item.contract.source_supplier_display_name)}
-                and any(line.project_id == detail.project_id for line in item.contract.details)
-            ]
-            if len(same_name) > 1 or any(item.source_supplier_match_review for item in same_name):
-                return (FlowAllocation(detail.source_item_id, detail.project_id, detail.code,
-                                       detail.amount_minor, basis="source_supplier_name_ambiguous"),)
-            if same_name and not same_name[0].supplier_key:
-                c = same_name[0]
-                candidates = [(c, line) for line in c.details if line.project_id == detail.project_id]
-                source_name_match = True
+        matches, ambiguous = source_supplier_candidates(detail.project_id, detail.source_supplier_name, eligible_contracts)
+        if ambiguous:
+            return (FlowAllocation(detail.source_item_id, detail.project_id, detail.code,
+                                   detail.amount_minor, basis="source_supplier_name_ambiguous"),)
+        candidates = [(c, line) for c in matches for line in c.details if line.project_id == detail.project_id]
+        source_name_match = bool(candidates)
     if not candidates:
         basis = ("source_project_unresolved" if not detail.project_id else
                  "source_supplier_unresolved" if not detail.supplier_key else
@@ -397,24 +400,33 @@ def allocate_source_detail(
                                detail.amount_minor, basis=conflict),)
 
     by_contract = defaultdict(lambda: defaultdict(list))
+    committed = defaultdict(int)
     for c, line in candidates:
         by_contract[c.contract_id][line.code].append(line.line_id)
-    contract_ids = sorted(by_contract)
-    if source_name_match and (len(contract_ids) != 1 or len(by_contract[contract_ids[0]]) != 1):
-        return (FlowAllocation(detail.source_item_id, detail.project_id, detail.code,
-                               detail.amount_minor, basis="source_supplier_name_ambiguous"),)
+        committed[c.contract_id, line.code] += line.amount_minor
     if source_name_match:
         basis = "exact_source_supplier_name"
     output = []
-    for contract_id, contract_amount in zip(contract_ids, cent_shares(detail.amount_minor, len(contract_ids)), strict=True):
-        codes = sorted(by_contract[contract_id])
-        for code, amount in zip(codes, cent_shares(contract_amount, len(codes)), strict=True):
-            assumed = len(contract_ids) > 1 or len(codes) > 1
+    targets = sorted(committed)
+    balances = covered if covered is not None else {}
+    remaining = detail.amount_minor
+    for index, (contract_id, code) in enumerate(targets):
+        paid = balances.get((detail.project_id, contract_id, code), 0)
+        if index == len(targets) - 1:
+            amount = remaining
+        elif remaining >= 0:
+            amount = min(remaining, max(0, committed[contract_id, code] - paid))
+        else:
+            amount = -min(-remaining, max(0, paid))
+        if amount or (detail.amount_minor == 0 and index == 0):
             output.append(FlowAllocation(
                 detail.source_item_id, detail.project_id, code, amount, contract_id,
                 tuple(sorted(by_contract[contract_id][code])),
-                "equal_contract_then_code:" + basis if assumed else basis, assumed,
+                "remaining_contract_amount:" + basis if len(targets) > 1 else basis,
             ))
+        remaining -= amount
+        if remaining == 0:
+            break
     if sum(row.amount_minor for row in output) != detail.amount_minor:
         raise AssertionError("flow_detail_amount_not_conserved")
     return tuple(output)
@@ -424,6 +436,8 @@ def allocate_original_flow(
     total_minor: int,
     details: tuple[FlowDetail, ...],
     eligible_contracts: tuple[ContractEligibility, ...],
+    *,
+    covered=None,
 ) -> tuple[FlowAllocation, ...]:
     """Replace automatic allocations only after original amount closure is proven.
 
@@ -434,14 +448,29 @@ def allocate_original_flow(
         raise ValueError("flow_total_or_details_missing")
     if len({item.source_item_id for item in details}) != len(details):
         raise ValueError("duplicate_flow_source_item_identity")
-    if any(not item.project_id for item in details):
-        raise ValueError("original_flow_project_unresolved")
     if any(type(item.amount_minor) is not int for item in details):
         raise ValueError("flow_detail_amount_invalid")
     if sum(item.amount_minor for item in details) != total_minor:
         raise ValueError("original_flow_detail_total_mismatch")
-    result = tuple(row for item in sorted(details, key=lambda item: item.source_item_id)
-                   for row in allocate_source_detail(item, eligible_contracts))
+    balances = defaultdict(int, covered or {})
+    selected = {}
+    deferred = []
+    def reserve(rows):
+        for row in rows:
+            if row.contract_id:
+                balances[row.project_id, row.contract_id, row.code] += row.amount_minor
+    for item in sorted(details, key=lambda item: item.source_item_id):
+        rows = allocate_source_detail(item, eligible_contracts)
+        if rows[0].basis.startswith("remaining_contract_amount:"):
+            deferred.append(item)
+        else:
+            selected[item.source_item_id] = rows
+            reserve(rows)
+    for item in deferred:
+        rows = allocate_source_detail(item, eligible_contracts, covered=balances)
+        selected[item.source_item_id] = rows
+        reserve(rows)
+    result = tuple(row for key in sorted(selected) for row in selected[key])
     source_projects = defaultdict(int)
     result_projects = defaultdict(int)
     for item in details:

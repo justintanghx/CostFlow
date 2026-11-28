@@ -103,6 +103,19 @@ def test_structured_lines_override_flat_arrays():
     assert result.raw_details == tuple(entries)
 
 
+def test_observed_amount_precedes_percent_and_residual():
+    row = source()
+    row["amount"] = "10.01"
+    entries = [
+        {"source_item_id": "a", "project": "975 Berry Ave", "amount":"2.00", "allocation_percent":90},
+        {"source_item_id": "b", "project": "100 Test Ave", "allocation_percent":"25%"},
+        {"source_item_id": "c", "project": "975 Berry Ave"}]
+    result = adapt(row, structured_details=entries)
+    assert result.ready, result.reasons
+    assert [r.amount_minor for r in result.details] == [200,250,551]
+    assert result.raw_details == tuple(entries)
+
+
 def test_mult_project_positional_real_amounts():
     row = source()
     row["sw_project_addr"] = "975 Berry Ave|100 Test Ave"
@@ -228,9 +241,8 @@ def test_combined_door_source_cannot_charge_first_project():
     result = adapt_source_transaction(
         row, project_resolver=resolver, vendor_resolver=VENDORS, code_index=INDEX
     )
-    assert not result.ready
-    assert not result.details[0].project_id
-    assert "item:0:multiple_projects_without_item_amounts" in result.reasons
+    assert result.ready, result.reasons
+    assert {r.project_id:r.amount_minor for r in result.details} == {"S0247":5000,"S0136":5000}
 
 
 @pytest.mark.parametrize("structured", [False, True])
@@ -273,11 +285,11 @@ def test_known_project_total_with_multiple_scopes_reaches_contract_allocation(st
     record.derived["source_flow_result"] = parsed
     rows = engine.auto_split(record)
     leaves = [item for item in rows if not any(other.parent_row_id == item.row_id for other in rows)]
-    assert len(leaves) == 2
+    expected = [("06-11-0030", 5001)] if amount == "50.01" else [("06-11-0030",10000),("08-50-0030",25001)]
+    assert [(item.recognized_cost_code, round(item.split_amount * 100)) for item in leaves] == expected
     assert sum(round(item.split_amount * 100) for item in leaves) == money_minor(amount)
-    assert {item.recognized_cost_code for item in leaves} == set(contract.codes)
     assert all(item.contract_allocation["contract_id"] == "C1" for item in leaves)
-    assert all(item.warning_flags == ["assumed_average"] for item in leaves)
+    assert all(item.contract_allocation["basis"].startswith("remaining_contract_amount:") for item in leaves)
     assert tuple(line.amount_minor for line in contract.details) == (10000, 20000)
 
 
@@ -416,7 +428,9 @@ def test_modern_speed_known_total_without_item_amounts_reaches_allocator(amount,
         (ContractDetail("L1", "P1", "06-11-0030", 10000, "source:1"),
          ContractDetail("L2", "P1", "08-50-0030", 20000, "source:2")), True)
     allocations = allocate_source_detail(detail, (assess_contract(contract, frozenset(INDEX.by_code)),))
-    assert len(allocations) == 2 and all(item.contract_id == "C1" for item in allocations)
+    expected = [5001] if amount == "50.01" else [10000, money_minor(amount)-10000]
+    assert [item.amount_minor for item in allocations] == expected
+    assert all(item.contract_id == "C1" for item in allocations)
     assert sum(item.amount_minor for item in allocations) == money_minor(amount)
     assert tuple(line.amount_minor for line in contract.details) == (10000, 20000)
     assert result.raw_source == row == before

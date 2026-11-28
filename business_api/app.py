@@ -3611,7 +3611,25 @@ def create_app(
             begin_key=body.begin_key, impact=app.state.impact_graph.resolve("import", "source_rows"),
             operation_id=operation_id, diagnostics_id=diagnostics_id, before_commit=before_commit)
 
-    app.include_router(create_source_refresh_router(source_refresh_authority, original_form_handler))
+    async def native_approval_handler(user, body, check_actor):
+        from .native_approval_instances import capture_page
+        return await capture_page(app.state.repository, user, body, check_actor)
+
+    async def read_native_approval(user, code):
+        from .lark_provider import LarkSettings
+        settings = LarkSettings.from_env()
+        if settings.org_id != user.org_id:
+            return None
+        async with app.state.repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select instance from public.business_native_approval_instances "
+                                  "where org_id=%s and tenant_key=%s and instance_code=%s",
+                                  (user.org_id, settings.tenant_key, code))
+                row = await cur.fetchone()
+                return row["instance"] if row else None
+
+    app.include_router(create_source_refresh_router(source_refresh_authority, original_form_handler,
+                                                   native_approval_handler, read_native_approval))
 
     async def require_secure_import_session(user: UserContext, session_id: str) -> None:
         checker: SessionChecker = app.state.session_checker

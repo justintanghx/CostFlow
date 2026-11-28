@@ -426,7 +426,7 @@ async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepare
             # record URL masquerading as an attachment preview after rebuild.
             "contract_no": "", "payment_terms": "", "contract_plan_no": "",
             "contract_plan_name": "", "contract_type": "", "contract_status": "",
-            "contract_kind": "", "attachment_url": "", "preview_url": "", "download_url": "",
+            "contract_kind": "", "attachment_url": "", "preview_url": packet["display"].get("preview_url", ""), "download_url": "",
             "vendor_id": contract["supplier_key"], "vendor_name": packet["display"]["vendor_name"],
             "contract_amount": contract["total_minor"] / 100 if contract["total_minor"] is not None else None,
             "signed_date": contract["signed_date"], "remark": " | ".join(assessed.reasons),
