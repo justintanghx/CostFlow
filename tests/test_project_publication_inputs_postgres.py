@@ -400,6 +400,7 @@ def test_global_or_legacy_input_drift_repairs_all_projects_before_scoped_lock(po
             async with connection.cursor() as cur:
                 await _seed(cur)
                 if legacy:
+                    await _show_fixture_projects_in_cost_summary(cur)
                     await cur.execute("""insert into business_project_rollup_outputs(output_revision,job_id,job_type)
                         values(1,'legacy','recalculate_project_rollups')""")
                 else:
