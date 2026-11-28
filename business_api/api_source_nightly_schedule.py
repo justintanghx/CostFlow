@@ -188,18 +188,21 @@ def _source(source_id: str) -> str:
 
 
 class ApiSourceNightlySchedule:
-    def __init__(self, pool, *, authorization_deadline=None, impact_graph=None, repository=None, registered_master_resolver=None, current_actor_resolver=None, sfh_actor_resolver=None):
+    def __init__(self, pool, *, authorization_deadline=None, impact_graph=None, repository=None, registered_master_resolver=None, current_actor_resolver=None, sfh_actor_resolver=None, native_actor_resolvers=None):
         self.pool = pool
         self.repository = repository
         self.registered_master_resolver = registered_master_resolver
         self.current_actor_resolver = current_actor_resolver
         self.sfh_actor_resolver = sfh_actor_resolver
+        self.native_actor_resolvers = dict(native_actor_resolvers or {})
         self.authorization_deadline = authorization_deadline
         self.impact_graph = impact_graph or ImpactGraph()
 
     def _actor_reader(self, source_id):
         if source_id == "sfh_contracts":
             return self.sfh_actor_resolver
+        if source_id in _NATIVE_SOURCES:
+            return self.native_actor_resolvers.get(source_id)
         return self.current_actor_resolver
 
     async def configure_from_server_operator(self, source_id, *, configured_user_id, operator,
@@ -207,7 +210,7 @@ class ApiSourceNightlySchedule:
                                              expected_config_revision):
         """Delegate a source using a real root-only maintenance operation, not a session."""
         from .models import UserContext
-        if (source_id == "sfh_contracts" or not hasattr(os, "geteuid") or os.geteuid() != 0
+        if (source_id in _NATIVE_SOURCES or source_id == "sfh_contracts" or not hasattr(os, "geteuid") or os.geteuid() != 0
                 or not callable(self.current_actor_resolver)
                 or str(uuid.UUID(configured_user_id)) != configured_user_id):
             raise ValueError("api_source_server_operator_invalid")
@@ -262,7 +265,7 @@ class ApiSourceNightlySchedule:
         if bind_import_actor:
             if self.repository is None or self.repository._pool is not self.pool:
                 raise ValueError(ORIGINAL_IMPORT_DENIED)
-            if source_id == "sfh_contracts":
+            if source_id == "sfh_contracts" or source_id in _NATIVE_SOURCES:
                 from .models import UserContext
                 if not callable(self._actor_reader(source_id)):
                     raise ValueError(ORIGINAL_IMPORT_DENIED)

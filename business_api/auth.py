@@ -253,7 +253,16 @@ class SupabaseAuthBackend:
         """Keep the existing vendor-master identity route and credential."""
         return await self._current_source_user_by_id(user_id, sfh=False)
 
-    async def _current_source_user_by_id(self, user_id: str, *, sfh: bool) -> UserContext:
+    @property
+    def native_identity_reader_ready(self) -> bool:
+        return self.sfh_identity_reader_ready
+
+    async def current_native_user_by_id(self, source_id: str, user_id: str) -> UserContext:
+        if source_id not in {"payment", "speed_lark"} or user_id != self._settings.sfh_identity_actor_id:
+            raise AuthError("configured approval identity does not match", code="current_identity_scope_denied")
+        return await self._current_source_user_by_id(user_id, sfh=True, source_id=source_id)
+
+    async def _current_source_user_by_id(self, user_id: str, *, sfh: bool, source_id: str = "") -> UserContext:
         """Read current authoritative identity without a human bearer or cached role."""
         try:
             if type(user_id) is not str or str(uuid.UUID(user_id)) != user_id:
@@ -265,7 +274,7 @@ class SupabaseAuthBackend:
         try:
             response = await self._client.post(url,follow_redirects=False,
                 headers={"X-CostFlow-Source-Identity-Token":token},
-                json={"source_id":"sfh_contracts" if sfh else "vendor_master","org_id":"local","user_id":user_id})
+                json={"source_id":source_id or ("sfh_contracts" if sfh else "vendor_master"),"org_id":"local","user_id":user_id})
         except httpx.HTTPError:
             raise AuthBackendUnavailable("current identity provider unavailable",
                 code="backend_current_identity_unavailable",status_code=503) from None

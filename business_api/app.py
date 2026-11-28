@@ -1420,10 +1420,18 @@ def create_app(
                 or app.state.import_lifecycle_store is None):
             raise RuntimeError("backend_source_import_binding_required")
         backend = app.state.auth_backend
-        master_enabled = native_enabled or os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1"
+        master_enabled = os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1"
         sfh_enabled = os.environ.get("BUSINESS_API_SOURCE_CONTRACT_RUNTIME_ENABLED", "0") == "1"
         master_reader = getattr(backend, "current_user_by_id", None)
         sfh_reader = getattr(backend, "current_sfh_user_by_id", None)
+        native_readers = {}
+        if native_enabled:
+            from functools import partial
+
+            native_reader = getattr(backend, "current_native_user_by_id", None)
+            if not callable(native_reader) or getattr(backend, "native_identity_reader_ready", False) is not True:
+                raise RuntimeError("native_approval_identity_reader_unwired")
+            native_readers = {source: partial(native_reader, source) for source in ("payment", "speed_lark")}
         if sfh_enabled:
             sources = getattr(backend, "current_identity_source_ids", frozenset())
             if type(sources) not in {set, frozenset} or "sfh_contracts" not in sources or not callable(sfh_reader):
@@ -1448,6 +1456,7 @@ def create_app(
             app.state.repository._pool, repository=app.state.repository, impact_graph=graph,
             current_actor_resolver=bind_current_reader(master_reader) if master_enabled else None,
             sfh_actor_resolver=bind_current_reader(sfh_reader) if sfh_enabled else None,
+            native_actor_resolvers={source: bind_current_reader(reader) for source, reader in native_readers.items()},
         ).require_backend_import_authorization
     app.state.secure_import_service = SecureImportService(
         repository=app.state.repository,

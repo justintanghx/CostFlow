@@ -22,6 +22,36 @@ WRONG = "fd9c3cea-8276-44dc-b9a4-ace1deec248a"
 SYNTHETIC_KEY = "ab" * 32
 VENDOR_KEY = "cd" * 32
 
+@pytest.mark.parametrize("source_id", ["payment", "speed_lark"])
+def test_native_actor_check_uses_exact_source_and_fails_closed_on_old_admin(tmp_path, source_id):
+    key = tmp_path / "native-actor.synthetic"
+    key.write_text(SYNTHETIC_KEY)
+    settings = Settings(supabase_anon_key="test",
+                        sfh_identity_read_url="https://isolated.test/internal/source-identities/sfh/current",
+                        sfh_identity_peer_origin="https://isolated.test",
+                        sfh_identity_read_token_file=str(key), sfh_identity_actor_id=ACTOR)
+    seen = []
+
+    def old_admin(request):
+        assert request.url.path == "/internal/source-identities/sfh/current"
+        assert request.headers["X-CostFlow-Source-Identity-Token"] == SYNTHETIC_KEY
+        seen.append(json.loads(request.content))
+        return httpx.Response(403, json={"detail": {"code": "source_identity_scope_denied"}})
+
+    async def scenario():
+        backend = SupabaseAuthBackend(settings)
+        await backend._client.aclose()
+        backend._client = httpx.AsyncClient(transport=httpx.MockTransport(old_admin))
+        async with backend._client:
+            with pytest.raises(AuthError):
+                await backend.current_native_user_by_id(source_id, WRONG)
+            with pytest.raises(AuthBackendUnavailable):
+                await backend.current_native_user_by_id(source_id, ACTOR)
+        assert seen == [{"source_id": source_id, "user_id": ACTOR, "org_id": "local"}]
+
+    asyncio.run(scenario())
+
+
 def sha(word):
     return hashlib.sha256(word.encode("ascii")).hexdigest()
 

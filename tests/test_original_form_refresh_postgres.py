@@ -58,7 +58,12 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
             async def actor(user_id):
                 assert user_id == user.user_id
                 return user
-            schedule = ApiSourceNightlySchedule(repo._pool,repository=repo,current_actor_resolver=actor)
+            schedule = ApiSourceNightlySchedule(repo._pool, repository=repo, current_actor_resolver=actor)
+            # A supplier-only reader cannot authorize an approval capture.
+            assert schedule._actor_reader("speed_lark") is None
+            assert schedule._actor_reader("payment") is None
+            schedule = ApiSourceNightlySchedule(repo._pool, repository=repo,
+                                                native_actor_resolvers={"speed_lark": actor})
             await schedule.configure("speed_lark",enabled=True,user=user,time_zone="UTC",local_time=time(0),
                 expected_config_revision=0,bind_import_actor=True,actor_session_id="test-session")
             await schedule.request_update("speed_lark",str(uuid4()),user=user,requested_by=user,actor_session_id="test-session")
