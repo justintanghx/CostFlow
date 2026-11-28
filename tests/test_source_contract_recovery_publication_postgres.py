@@ -21,6 +21,7 @@ from costflow.services.project_fact_views import build_project_view_native
 from costflow.services.project_facts import project_facts_content_hash
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_project_analysis_outputs_postgres import _show_fixture_projects_in_cost_summary
 from tests.test_source_contract_import import manifest, parse
 from tests.test_source_contract_recovery_entry import Auth, app_with_repository, request
 from tests.test_source_contract_recovery_entry_postgres import HEADERS
@@ -53,6 +54,7 @@ def test_authenticated_restore_reprojects_financials_without_overwriting_later_e
             async with repo._pool.connection() as conn:
                 await conn.execute("insert into cloud_project_master(org_id,project_id,project_number,project_name) "
                                    "values('local','S0047','S0047','975 Berry Ave')")
+                await _show_fixture_projects_in_cost_summary(conn)
                 await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) "
                                    "values('local','V1','Contract Supplier')")
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) "

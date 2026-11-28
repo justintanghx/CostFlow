@@ -46,6 +46,7 @@ def test_bulk_publication_reads_shared_directories_once(postgres_dsn, monkeypatc
             async with repository._pool.connection() as conn:
                 await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                                    "values('local','bulk-empty','Empty')")
+                await _show_fixture_projects_in_cost_summary(conn)
                 await conn.execute("insert into cloud_contract_ledger(id,org_id,project_id,contract_name,contract_amount) "
                                    "values('bulk-a','local','project-1','First',100),"
                                    "('bulk-b','local','bulk-empty','Second',50)")
@@ -103,6 +104,7 @@ def test_full_shared_preparation_preserves_facts_and_rolls_back_every_output(pos
             async with repository._pool.connection() as conn:
                 await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                                    "values('local','shared-a','A'),('local','shared-b','B')")
+                await _show_fixture_projects_in_cost_summary(conn)
                 async with conn.cursor() as cur:
                     await outputs.rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
             before = await read_outputs(repository)
@@ -230,6 +232,7 @@ def test_source_coverage_is_shared_only_within_one_publication(postgres_dsn, mon
             async with repository._pool.connection() as conn:
                 await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                                    "values('local','coverage-peer','Coverage peer')")
+                await _show_fixture_projects_in_cost_summary(conn)
             for generation in (1, 2):
                 async with repository._pool.connection() as conn:
                     async with conn.cursor() as cur:
@@ -276,9 +279,22 @@ def test_supplier_amount_includes_off_process_cost_without_inventing_a_flow():
     assert (rows["B"]["split_amount"], rows["B"]["flow_count"]) == (15, 0)
 
 
-async def _seed(repository):
+async def _show_fixture_projects_in_cost_summary(connection, *project_ids):
+    """Mark fixture projects as participating before testing their financial publications."""
+    await connection.execute(
+        "insert into cloud_project_profile(org_id, project_id, show_in_cost_summary) "
+        "select org_id, project_id, 'yes' from cloud_project_master "
+        "where org_id='local' and coalesce(is_deleted,0)=0 "
+        "and (%s::text[] = '{}' or project_id=any(%s::text[])) on conflict do nothing",
+        (list(project_ids), list(project_ids)),
+    )
+
+
+async def _seed(repository, *, seed_profile=True):
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
+            if seed_profile:
+                await _show_fixture_projects_in_cost_summary(cur, "project-1")
             await cur.execute("update cloud_project_master set project_name='Published project',revision=revision+1 where project_id='project-1'")
             await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values"
                               "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),('local','01-01-0010','Labor',3)")
@@ -611,8 +627,8 @@ async def _ledger_freshness(dsn, monkeypatch, *, ramp_decision=False):
     monkeypatch.setattr(refresh, "load_flow_comparison_context", unexpected_flow_read)
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
-            await cur.execute("insert into cloud_project_profile(org_id,project_id,latest_progress,revision) "
-                              "values('local','project-1','Framing',1)")
+            await cur.execute("update cloud_project_profile set latest_progress='Framing',revision=revision+1 "
+                              "where org_id='local' and project_id='project-1'")
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1"]})
     assert await ledger_input() == before
     await repository._pool.close()
@@ -714,6 +730,7 @@ async def _foreign_ledger_change(dsn):
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Foreign project')")
+            await _show_fixture_projects_in_cost_summary(cur)
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": ["project-1", "project-2"]})
             await cur.execute("select cost_id from business_financial_ledger_links where line_id=%s", (line.line_id,))
             cost_id = (await cur.fetchone())["cost_id"]
@@ -829,7 +846,7 @@ async def _dictionary_worker(dsn, has_sources):
     from tests.test_master_edit_history_postgres import _commit
 
     repository = PostgresBusinessRepository(dsn)
-    await _seed(repository)
+    await _seed(repository, seed_profile=False)
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
@@ -976,6 +993,7 @@ def test_candidate_stream_failure_rolls_back_all_heads(postgres_dsn, monkeypatch
             await _seed(repository)
             async with repository._pool.connection() as conn:
                 await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','candidate-a','A'),('local','candidate-b','B')")
+                await _show_fixture_projects_in_cost_summary(conn)
                 async with conn.cursor() as cur:
                     await outputs.rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
             async with repository._pool.connection() as conn:
@@ -1010,6 +1028,7 @@ def test_scoped_deleted_project_retires_current_financial_head_preserves_history
             await _seed(repository)
             async with repository._pool.connection() as conn:
                 await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','retired-peer','Peer')")
+                await _show_fixture_projects_in_cost_summary(conn)
                 async with conn.cursor() as cur:
                     await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
                 before = await (await conn.execute("select project_id,financial_revision from business_project_financial_heads order by project_id")).fetchall()
@@ -1078,6 +1097,7 @@ def test_global_financial_repair_recalculates_changed_amounts_and_new_project(
                 await conn.execute("update cloud_off_process_cost set amount='61',revision=revision+1 where id='cost'")
                 await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                                    "values('local','global-new','New after baseline')")
+                await _show_fixture_projects_in_cost_summary(conn)
             calculate, calculations = rollups.calculate_p1_project_financial_facts, []
             def counted(**kwargs):
                 calculations.append(1)

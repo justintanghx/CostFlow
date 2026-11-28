@@ -271,7 +271,7 @@ def test_same_record_projects_are_sorted_unique_and_do_not_rewrite_cost_facts(po
     async def prepare():
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
-            await _seed(repository)
+            await _seed(repository, seed_profile=False)
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "

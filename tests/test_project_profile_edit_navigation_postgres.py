@@ -55,7 +55,7 @@ def test_profile_grid_edits_survive_navigation(loaded_window, qapp, postgres_dsn
     )
 
     async def seed():
-        await _seed(repository)
+        await _seed(repository, seed_profile=False)
         async with repository._pool.connection() as conn:
             await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                                "values('local','other-project','Other Project')")

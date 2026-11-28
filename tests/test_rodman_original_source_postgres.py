@@ -16,6 +16,7 @@ from tests.test_native_import_atomic_postgres import (
 from tests.test_native_import_atomic_postgres import (
     postgres_dsn as _postgres_dsn,
 )
+from tests.test_project_analysis_outputs_postgres import _show_fixture_projects_in_cost_summary
 
 postgres_dsn = _postgres_dsn
 
@@ -39,6 +40,7 @@ def test_rodman_original_source_http_postgres_partial_rounding(postgres_dsn):
                 async with conn.cursor() as cur:
                     await cur.execute("insert into cloud_project_master(org_id,project_id,project_number,project_name) "
                                       "values('local','S0047','S0047','975 Berry Ave')")
+                    await _show_fixture_projects_in_cost_summary(cur)
                     await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name,normalized_vendor_name) "
                                       "values('local','VEN-0779','Rodman Construction','rodman construction')")
                     for code in ("06-00-0000", "06-11-0000", "06-11-0030", "08-00-0000", "08-50-0000", "08-50-0010", "08-50-0030"):

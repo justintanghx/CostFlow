@@ -99,6 +99,8 @@ def test_file_mapping_private_reopen_then_accounting_reaches_postgres(qtbot, mai
             await conn.execute("update cloud_project_master set project_name='Scale Project 000' where project_id='project-1'")
             await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                 "select 'local','scale-'||lpad(n::text,3,'0'),'Scale Project '||lpad(n::text,3,'0') from generate_series(1,437) n")
+            await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                "select 'local','scale-'||lpad(n::text,3,'0'),'yes' from generate_series(1,437) n")
             await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                 "('local','01-00-0000','General',1),('local','01-01-0010','Labor',3)")
             await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) "

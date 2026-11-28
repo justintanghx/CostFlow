@@ -20,7 +20,10 @@ from business_api.postgres_repository import PostgresBusinessRepository
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 from tests.test_master_edit_history_postgres import _commit
-from tests.test_project_analysis_outputs_postgres import _seed
+from tests.test_project_analysis_outputs_postgres import (
+    _seed,
+    _show_fixture_projects_in_cost_summary,
+)
 from tests.test_projection_project_concurrency_postgres import _queue_job
 
 postgres_dsn = _postgres_dsn
@@ -108,13 +111,13 @@ def test_contract_display_context_ignores_other_project_allocations(postgres_dsn
 
 
 async def _initial_financial(repository, *, seed_extension=None):
-    await _seed(repository)
+    await _seed(repository, seed_profile=False)
     async with repository._pool.connection() as conn:
         await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                            "values('local','deferred-peer','Independent project')")
         await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
                            "values('local','project-1','yes'),('local','deferred-peer','yes') "
-                           "on conflict(org_id,project_id) do update set show_in_cost_summary='yes'")
+                           "on conflict(org_id,project_id) do nothing")
         if seed_extension is not None:
             await seed_extension(conn)
         await _queue_job(conn, uuid.uuid4().hex, [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
@@ -296,6 +299,9 @@ def test_scoped_financial_summary_reads_only_selected_head(postgres_dsn, monkeyp
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
             await _initial_financial(repository)
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                                   "values ('local','hidden','Hidden without financial publication')")
             with Connection.connect(postgres_dsn, row_factory=dict_row) as conn:
                 conn.execute("set transaction isolation level repeatable read read only")
                 batches = []
@@ -319,6 +325,11 @@ def test_scoped_financial_summary_reads_only_selected_head(postgres_dsn, monkeyp
                 assert scoped["metrics"]["incurred_cost"] == full["metrics"]["incurred_cost"] == 120
                 assert scoped["project_revisions"] == {"project-1": full["project_revisions"]["project-1"]}
                 from business_api.read_models import ReadModelUnavailable
+                with pytest.raises(ReadModelUnavailable, match="financial calculation is disabled"):
+                    provider.financial_summary(project_ids=("hidden",), scope_key="hidden")
+                mixed = provider.financial_summary(project_ids=("hidden", "project-1"), scope_key="__org__")
+                assert mixed["metrics"] == scoped["metrics"]
+                assert mixed["project_count"] == 1
                 with pytest.raises(ReadModelUnavailable, match="incomplete for requested projects"):
                     provider.financial_summary(project_ids=("missing",), scope_key="missing")
         finally:
@@ -2032,6 +2043,7 @@ def test_many_project_seal_reuses_validated_inputs_and_batches_atomic_writes(pos
             async with repository._pool.connection() as conn:
                 await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                     "select 'local','batch-' || number,'Project ' || number from generate_series(1,437) number")
+                await _show_fixture_projects_in_cost_summary(conn)
                 await conn.execute("insert into business_mutations(audit_id,operation_id,diagnostics_id,user_id,"
                     "entity_key,operation,entity_type,base_revision,revision) "
                     "select 'terminal-'||n,'terminal-'||n,'terminal-'||n,'test-user','terminal-'||n,"
@@ -3113,6 +3125,7 @@ def test_terminal_history_keeps_batch_status_reads_bounded(
                 for project in projects[2:]:
                     await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                                        "values('local',%s,%s)", (project, project))
+                    await _show_fixture_projects_in_cost_summary(conn)
                 for job_id in history:
                     await _queue_job(conn, job_id, historical_scope, status="dead")
                 await _queue_job(conn, "cover-terminal-history", [],

@@ -37,7 +37,7 @@ def _command(entity, identity, field, value, **payload):
 
 async def _start(dsn, *, contract=False):
     repository = PostgresBusinessRepository(dsn)
-    await _seed(repository)
+    await _seed(repository, seed_profile=False)
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
@@ -319,7 +319,7 @@ def test_profile_delta_two_normal_clients_after_real_publication(postgres_dsn, v
                                "select 'local','delta-peer-'||i,'Peer '||i from generate_series(1,12) i")
             await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
                                "select org_id,project_id,'yes' from cloud_project_master "
-                               "on conflict(org_id,project_id) do update set show_in_cost_summary='yes'")
+                               "on conflict(org_id,project_id) do nothing")
             async with conn.cursor() as cur:
                 await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex,
                     "project_ids": ["project-1", *[f"delta-peer-{i}" for i in range(1,13)]]})

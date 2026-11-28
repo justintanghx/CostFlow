@@ -11,7 +11,10 @@ from business_api.project_analysis_outputs import rebuild_project_analysis
 from costflow.services.project_facts import project_facts_content_hash
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
-from tests.test_project_analysis_outputs_postgres import _seed
+from tests.test_project_analysis_outputs_postgres import (
+    _seed,
+    _show_fixture_projects_in_cost_summary,
+)
 
 postgres_dsn = _postgres_dsn
 
@@ -57,6 +60,7 @@ def test_canonical_storage_and_legacy_reader(postgres_dsn, monkeypatch, legacy):
                 async with conn.cursor() as cur:
                     await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                                       "values('local','peer-project','Peer')")
+                    await _show_fixture_projects_in_cost_summary(cur)
                     await rebuild_project_analysis(
                         cur, {"job_id": uuid.uuid4().hex, "project_ids": []}
                     )

@@ -16,6 +16,7 @@ from business_api.read_models import ReadModelUnavailable
 from business_api.repository import MutationRejected
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_project_analysis_outputs_postgres import _show_fixture_projects_in_cost_summary
 
 postgres_dsn = _postgres_dsn
 
@@ -79,6 +80,7 @@ async def _seed(cur):
 
 async def _seal_input_vectors(cur):
     """Persist real captured vectors; numerical financial behavior is tested separately."""
+    await _show_fixture_projects_in_cost_summary(cur)
     guard = await acquire_scope(cur, DependencyScope(global_write=True))
     projects = [row["project_id"] for row in await (await cur.execute(
         "select project_id from cloud_project_master where org_id='local' order by project_id")).fetchall()]

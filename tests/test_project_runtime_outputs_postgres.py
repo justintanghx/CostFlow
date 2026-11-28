@@ -13,7 +13,10 @@ from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.project_analysis_outputs import rebuild_project_analysis
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
-from tests.test_project_analysis_outputs_postgres import _seed
+from tests.test_project_analysis_outputs_postgres import (
+    _seed,
+    _show_fixture_projects_in_cost_summary,
+)
 
 postgres_dsn = _postgres_dsn
 
@@ -26,6 +29,7 @@ def test_bootstrap_recheck_accepts_published_facts_and_repairs_missing_bundle(po
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
             async with repository._pool.connection() as conn:
+                await _show_fixture_projects_in_cost_summary(conn, "project-1")
                 await conn.execute("insert into business_flow_projection_outputs"
                                    "(output_revision,detail_rows,rollup_rows,leaf_rows) values(1,0,0,0)")
                 await conn.execute("update business_projection_revisions set revision=1 where projection_key='flow'")
@@ -66,6 +70,7 @@ def test_bundle_integrity_repair_has_one_stable_budget(postgres_dsn, terminal):
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
             async with repository._pool.connection() as conn, conn.cursor() as cur:
+                await _show_fixture_projects_in_cost_summary(cur, "project-1")
                 await cur.execute("insert into business_flow_projection_outputs"
                                   "(output_revision,detail_rows,rollup_rows,leaf_rows) values(1,0,0,0)")
                 await cur.execute("update business_projection_revisions set revision=1 where projection_key='flow'")
@@ -249,7 +254,7 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
-            await _seed(repository)
+            await _seed(repository, seed_profile=False)
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
@@ -441,6 +446,7 @@ async def _candidate_failed_cost(dsn, terminal):
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Other old')")
+            await _show_fixture_projects_in_cost_summary(cur)
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
             await cur.execute("select snapshot.payload_gzip as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
             before = json.loads(gzip.decompress((await cur.fetchone())["financial"]))["scope"]["facts"]
@@ -491,6 +497,7 @@ async def _candidate_failed_master(dsn, terminal):
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Other old')")
+            await _show_fixture_projects_in_cost_summary(cur)
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
             await cur.execute("select snapshot.payload_gzip as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
             before = json.loads(gzip.decompress((await cur.fetchone())["financial"]))["scope"]["facts"]
@@ -525,6 +532,7 @@ async def _candidate_change(dsn, monkeypatch, operation):
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','project-2','Other old')")
+            await _show_fixture_projects_in_cost_summary(cur)
             await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
             await cur.execute("select snapshot.payload_gzip as financial from business_project_analysis_heads head join business_project_runtime_snapshots snapshot on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision where head.project_id='project-1' and snapshot.view_key='project_facts'")
             before_packet = json.loads(gzip.decompress((await cur.fetchone())["financial"]))

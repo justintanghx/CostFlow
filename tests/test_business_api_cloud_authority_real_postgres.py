@@ -34,6 +34,7 @@ from costflow import ui_colors
 from costflow.schema import record_id_for_key
 from costflow.services.project_facts import COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_project_analysis_outputs_postgres import _show_fixture_projects_in_cost_summary
 
 postgres_dsn = _postgres_dsn
 
@@ -184,6 +185,7 @@ def test_grouped_pending_override_rebuilds_stale_project_financial_schema(postgr
                     "values('local',%s,'Grouped pending fixture')",
                     (project_id,),
                 )
+                await _show_fixture_projects_in_cost_summary(cur)
                 await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) "
                                   "values('local','01-00-0000','General',1)")
                 await cur.execute(
@@ -272,6 +274,8 @@ def test_financial_contract_reads_one_revision_bound_definition_from_real_postgr
                 values('local',%s,'Financial fixture',0)""",
                 (project_id,),
             )
+            cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                        "values('local',%s,'yes')", (project_id,))
             cur.execute(
                 """insert into business_project_rollup_rows(
                     org_id,project_id,values,output_revision,updated_at
@@ -385,6 +389,8 @@ def test_flow_projection_normalizes_legacy_source_cost_codes_without_mutating_so
         with conn.cursor() as cur:
             cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                         "values('local',%s,%s)", (project_id, f"PG Flow Code {token}"))
+            cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                        "values('local',%s,'yes')", (project_id,))
             cur.execute(
                 "select coalesce(max(output_revision),0)+1 as revision "
                 "from business_flow_projection_outputs"
@@ -564,6 +570,8 @@ async def _assert_project_scoped_supplier_and_contract_identity(dsn) -> None:
                     ) values('local',%s,%s,%s,'{}',1,0)""",
                     (project_id, project_name, project_id),
                 )
+                await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                            "values('local',%s,'yes')", (project_id,))
             for vendor_id, suffix in zip(vendor_ids, ("A", "B"), strict=True):
                 await cur.execute(
                     """insert into cloud_vendor_master(

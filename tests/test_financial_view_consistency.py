@@ -244,8 +244,6 @@ def test_postgres_provider_reads_one_persisted_rollup_contract_for_the_scope(sco
 
     def runner(sql: str, params: tuple[object, ...]):
         calls.append((sql, params))
-        if "from cloud_project_master m" in sql:
-            return [{"project_id": "P-1", "show_in_cost_summary": "yes", "cost_owner": ""}]
         return [
             {
                 **rollup,
@@ -263,14 +261,14 @@ def test_postgres_provider_reads_one_persisted_rollup_contract_for_the_scope(sco
 
     assert contract["metrics"]["budget_amount"] == 1000.0
     assert contract["project_revisions"] == {"P-1": 17}
-    assert len(calls) == 2
-    assert "from cloud_project_master m" in calls[1][0]
-    assert calls[1][1] == ("org-1", ["P-1"])
+    assert len(calls) == 1
+    assert "join cloud_project_profile" in calls[0][0]
     sql, params = calls[0]
     assert "business_project_financial_snapshot_read" in sql
     assert "business_project_rollup_outputs" in sql
     assert "business_project_financial_heads" in sql
-    assert params == (("org-1", ["P-1"], "org-1", ["P-1"]) if scoped else ("org-1", "org-1"))
+    assert params == (("org-1", ["P-1"], "org-1", ["P-1"], ["P-1"], "org-1")
+                      if scoped else ("org-1", "org-1", "org-1"))
 
 
 def test_postgres_provider_fails_closed_when_requested_project_is_missing() -> None:

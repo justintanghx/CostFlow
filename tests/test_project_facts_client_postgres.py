@@ -40,7 +40,7 @@ def test_real_project_facts_http_runtime_cache_and_qt_views(postgres_dsn, tmp_pa
     async def prepare():
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
-            await _seed(repository)
+            await _seed(repository, seed_profile=False)
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
                     # This fixture's project/code allocations are hand-entered,

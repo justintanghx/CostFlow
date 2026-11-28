@@ -1150,7 +1150,7 @@ class PostgresReadModelProvider:
         if deferred_publication_enabled() and self._query_runner is None:
             self.require_runtime_project_inputs({"view_key": "cost_summary", "scope_key": scope_key, "project_ids": tuple(clean_project_ids)})
         snapshot = self._project_rollup_snapshot(project_ids=tuple(sorted(clean_project_ids)))
-        hidden = self.hidden_financial_projects(clean_project_ids or [row["project_id"] for row in snapshot["rows"]])
+        hidden = snapshot["hidden_financial_projects"]
         rows = [
             {
                 "project_id": row["project_id"],
@@ -1178,6 +1178,15 @@ class PostgresReadModelProvider:
         head_filter = "and head.project_id=any(%s::text[])" if project_ids else ""
         legacy_filter = "and snapshot.project_id=any(%s::text[])" if project_ids else ""
         scope_params = (self._org_id, list(project_ids)) if project_ids else (self._org_id,)
+        # Include requested masters without a current head so a hidden project
+        # can be distinguished from an unpublished visible project in this read.
+        if project_ids:
+            selection = "unnest(%s::text[]) as selected(project_id) left join scoped using(project_id)"
+            selection_args = (list(project_ids),)
+        else:
+            selection = "scoped as selected"
+            selection_args = ()
+        values_alias = "scoped" if project_ids else "selected"
         return self._fetchall(f"""with latest as materialized (
             select output_revision,row_count,content_hash,content_hash_schema,created_at,storage_schema
             from business_project_rollup_outputs order by output_revision desc limit 1
@@ -1203,10 +1212,18 @@ class PostgresReadModelProvider:
               on latest.storage_schema<>'project_versions.v1'
               and snapshot.output_revision=latest.output_revision
               and snapshot.org_id=%s {legacy_filter}
+          ), selected_rows as (
+            select {values_alias}.project_id,{values_alias}.values,master.project_id as profile_project_id,
+              master.raw_json as project_raw_json,profile.show_in_cost_summary,profile.cost_owner
+            from {selection}
+            left join cloud_project_master master on master.org_id=%s
+              and master.project_id=selected.project_id and coalesce(master.is_deleted,0)=0
+            left join cloud_project_profile profile on (profile.org_id,profile.project_id)=(master.org_id,master.project_id)
+              and coalesce(profile.is_deleted,0)=0
           ) select latest.output_revision,latest.row_count,latest.content_hash,latest.content_hash_schema,
-            latest.created_at as generated_at,scoped.project_id,scoped.values
-          from latest left join scoped on true order by scoped.project_id""",
-          (*scope_params, *scope_params))
+            latest.created_at as generated_at,selected_rows.*
+          from latest left join selected_rows on true order by selected_rows.project_id""",
+          (*scope_params, *scope_params, *selection_args, self._org_id))
 
     def _project_rollup_snapshot(self, *, project_ids=()) -> dict[str, Any]:
         """Read the publication header and full catalog or selected project heads."""
@@ -1248,6 +1265,10 @@ class PostgresReadModelProvider:
             "content_hash": expected_hash,
             "content_hash_schema": manifest.get("content_hash_schema", "project_values.v1"),
             "rows": snapshot_rows,
+            "hidden_financial_projects": {
+                row["profile_project_id"] for row in rows
+                if row.get("profile_project_id") and _effective_show_in_cost_summary(row) != YES_VALUE
+            },
         }
 
     def off_process_costs(self) -> dict[str, Any]:

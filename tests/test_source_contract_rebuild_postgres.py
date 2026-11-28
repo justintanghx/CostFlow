@@ -16,6 +16,7 @@ from business_api.source_contract_rebuild import (
 )
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_project_analysis_outputs_postgres import _show_fixture_projects_in_cost_summary
 from tests.test_source_contract_import import parse
 
 postgres_dsn = _postgres_dsn
@@ -511,6 +512,7 @@ def test_actual_import_enqueues_and_executes_bounded_flow_job(
                     "insert into cloud_project_master(org_id,project_id,project_number,project_name,raw_json) "
                     "values('local','S0047','S0047','975 Berry Ave','{}')"
                 )
+                await _show_fixture_projects_in_cost_summary(conn)
                 await conn.execute(
                     "insert into cloud_cost_code_dict(org_id,code,description,level,sort_index) "
                     "values('local','06-11-0030','Framing',3,0)"

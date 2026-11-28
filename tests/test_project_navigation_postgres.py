@@ -38,7 +38,7 @@ def test_summary_double_click_installs_project_data_and_cascade(loaded_window, q
     app = create_app(_settings(), auth_backend=Auth(), repository=repository,
         session_checker=FakeSessionChecker(), read_model_provider=PostgresReadModelProvider(postgres_dsn))
     async def seed():
-        await _seed(repository)
+        await _seed(repository, seed_profile=False)
         async with repository._pool.connection() as conn:
             await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','B','Other Project')")
             await conn.execute("insert into cloud_project_profile(org_id,project_id,project_type,cost_owner) "

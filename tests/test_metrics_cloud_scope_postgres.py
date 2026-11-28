@@ -42,7 +42,7 @@ def test_metrics_real_api_three_tables_scoped_read_only(loaded_window, qapp, pos
         session_checker=checker, read_model_provider=PostgresReadModelProvider(postgres_dsn))
 
     async def seed():
-        await _seed(repository)
+        await _seed(repository, seed_profile=False)
         async with repository._pool.connection() as conn:
             await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values "
                                "('local','B','Beta'),('local','C','Gamma'),('foreign','D','Denied')")

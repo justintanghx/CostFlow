@@ -10,7 +10,10 @@ from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.project_analysis_outputs import rebuild_project_analysis
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
-from tests.test_project_analysis_outputs_postgres import _seed
+from tests.test_project_analysis_outputs_postgres import (
+    _seed,
+    _show_fixture_projects_in_cost_summary,
+)
 
 postgres_dsn = _postgres_dsn
 
@@ -32,6 +35,7 @@ def test_project_content_index_publication_is_scoped_and_atomic(postgres_dsn, mo
                 async with conn.cursor() as cur:
                     await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                                       "values('local','peer-project','Unrelated project')")
+                    await _show_fixture_projects_in_cost_summary(cur)
                     await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex, "project_ids": []})
                     await conn.commit()  # A later accidental UPDATE must have a different physical xmin.
                     await cur.execute("select snapshot.payload_gzip,snapshot.content_hash from business_project_analysis_heads head "
@@ -233,6 +237,7 @@ def test_project_publication_stores_one_shared_fact_bundle(postgres_dsn):
                 async with conn.cursor() as cur:
                     await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                                       "values('local','peer-project','Unrelated project')")
+                    await _show_fixture_projects_in_cost_summary(cur)
                     await rebuild_project_analysis(cur, {"job_id": uuid.uuid4().hex,
                                                          "project_ids": ["project-1"]})
                     await cur.execute("select view_key,payload,payload_gzip,content_hash from business_project_runtime_snapshots "
