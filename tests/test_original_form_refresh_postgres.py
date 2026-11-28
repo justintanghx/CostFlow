@@ -174,6 +174,21 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
                 async with repo._pool.connection() as conn:
                     coverage=await (await conn.execute("select complete,listed,read_count,failed from business_native_approval_windows")).fetchone()
                     assert dict(coverage)=={"complete":True,"listed":1,"read_count":1,"failed":[]}
+                    # A repeatedly failing window must not starve older changes
+                    # in approvals whose previous scans completed successfully.
+                    start = (await (await conn.execute("select start_ms from business_native_approval_windows")).fetchone())["start_ms"]
+                    day = 86400000
+                    await conn.execute("""insert into business_native_approval_windows
+                        (org_id,tenant_key,approval_code,start_ms,end_ms,complete,listing_complete,last_read)
+                        values('local','tenant',%s,%s,%s,true,true,now()-interval '3 days'),
+                              ('local','tenant',%s,%s,%s,false,false,now())""",
+                        (template,start-2*day,start-day,template,start-day,start))
+                await schedule.request_update("speed_lark",str(uuid4()),user=user,requested_by=user,actor_session_id="test-session")
+                assert (await worker.run_once())["status"] == "published"
+                async with repo._pool.connection() as conn:
+                    revisited = await (await conn.execute("""select complete,read_count from business_native_approval_windows
+                        where start_ms=%s""",(start-2*day,))).fetchone()
+                    assert revisited["complete"] and revisited["read_count"] == 1
         finally:
             await repo._pool.close()
     _run_async(scenario())

@@ -71,7 +71,11 @@ async def process_window_page(repo, user, session, period, check_actor, *, sched
     # A successful provider read and a committed business row are distinct.
     # Keep both stages under the original window cursor, including retries
     # after an identity conflict or an incomplete provider form is corrected.
-    already_read = {code for code in retry or () if pending.pop(code).get("provider_read")}
+    already_read = set()
+    for code in retry or ():
+        previous = pending.pop(code)
+        if previous.get("provider_read"):
+            already_read.add(code)
     read_failures = {f["instance_code"]: dict(f) for f in result["failed"]}
     for code in already_read.intersection(read_failures):
         read_failures[code]["provider_read"] = True
@@ -154,7 +158,7 @@ def install_native_schedule(app, authenticate, source_id, template):
                 await conn.execute(
                     """select start_ms,end_ms,complete from business_native_approval_windows
                 where org_id=%s and tenant_key=%s and approval_code=%s and (start_ms,end_ms)<>(%s,%s)
-                order by complete,last_read nulls first,start_ms limit 1""",
+                order by last_read nulls first,complete,start_ms limit 1""",
                     (actor.org_id, settings.tenant_key, template, *recent),
                 )
             ).fetchone()
