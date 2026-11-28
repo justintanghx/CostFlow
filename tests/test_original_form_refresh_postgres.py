@@ -202,6 +202,85 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
 
 
 
+@pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
+def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postgres_dsn, monkeypatch):
+    from uuid import UUID
+
+    from psycopg.types.json import Jsonb
+
+    from business_api.native_approval_import import import_archived_page
+    from business_api.vendor_supplier_jobs import (
+        VENDOR_RESOLUTION_COVERAGE_SQL,
+        validate_vendor_resolution_coverage,
+    )
+    from tests.test_business_api_postgres_roundtrip import _schema_scoped_sql
+    from tests.test_source_generation_lease_postgres import _install_refresh_schema, _refresh_test_admin
+
+    monkeypatch.setenv("BUSINESS_SOURCE_FLOW_DELTAS", "1")
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+    _install_refresh_schema(postgres_dsn)
+    with _refresh_test_admin(postgres_dsn) as conn:
+        schema = conn.execute("select current_schema()").fetchone()[0]
+        for name in ("095_native_approval_instances", "096_native_approval_progress"):
+            conn.execute(_schema_scoped_sql(f"business_api/sql/{name}.sql", schema))
+
+    async def scenario():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        repo.source_refresh = PostgresSourceRefresh(repo._pool)
+        user = UserContext(user_id="native-test", role="admin")
+        template = "ea761c59-6afc-4c28-80e0-ebbbcc799443"
+        pages = []
+
+        async def check():
+            pass
+
+        async def execute(job_id):
+            result = await repo.run_queued_compute_jobs(max_jobs=1, target_job_ids=(job_id,))
+            assert [(item.job_id, item.status) for item in result.items] == [(job_id, "succeeded")], result
+
+        try:
+            from tests.test_projection_project_concurrency_postgres import _queue_job
+
+            async with repo._pool.connection() as conn:
+                await _queue_job(conn, "native-prior-financial", [], request_scope={"publication_mode": "deferred_v1"})
+            await execute("native-prior-financial")
+            for index in (1, 2):
+                code = str(UUID(int=index))
+                serial, vendor, project = f"S{index}", f"Historic Vendor {index}", f"Historic Site {index}"
+                data = {"instance_code": code, "approval_code": template, "serial_number": serial,
+                        "status": "APPROVED", "form": [
+                            {"name": "Confirm Total Amount", "value": 40, "ext": {"currency": "USD"}},
+                            {"name": "Vendor Name", "value": vendor},
+                            {"type": "fieldList", "id": "details", "name": "Payment Details",
+                             "value": [[{"name": "Amount", "value": 40}, {"name": "Project Name", "value": project}]]}]}
+                async with repo._pool.connection() as conn:
+                    await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local',%s,%s)",
+                                       (f"native-site-{index}", project))
+                    await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values('local',%s,%s)",
+                                       (f"native-vendor-{index}", vendor))
+                    await conn.execute("""insert into business_native_approval_instances
+                        (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                        values('local','tenant',%s,%s,%s,%s,now())""", (code, template, serial, Jsonb(data)))
+                page = await import_archived_page(repo, user, "test-session", "tenant", template, [code], check)
+                jobs = {entry.job_type: entry.job_id for entry in page.queued_jobs}
+                pages.append(jobs)
+                for stage in ("fingerprint_source_rows", "rebuild_split_rows"):
+                    await execute(jobs[stage])
+            await execute(pages[0]["rebuild_vendor_resolution"])
+            async with repo._pool.connection() as conn:
+                coverage = await (await conn.execute(VENDOR_RESOLUTION_COVERAGE_SQL, ("local",))).fetchone()
+                with pytest.raises(RuntimeError, match="missing=1"):
+                    validate_vendor_resolution_coverage(coverage)
+            await execute(pages[1]["rebuild_vendor_resolution"])
+            async with repo._pool.connection() as conn:
+                coverage = await (await conn.execute(VENDOR_RESOLUTION_COVERAGE_SQL, ("local",))).fetchone()
+                assert validate_vendor_resolution_coverage(coverage)["current_resolution_count"] == 2
+        finally:
+            await repo._pool.close()
+
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
 @pytest.mark.parametrize("specific_first", [True, False])
 def test_contract_balance_across_projected_batches(postgres_dsn, specific_first):

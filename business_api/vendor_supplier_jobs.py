@@ -765,9 +765,15 @@ async def rebuild_vendor_resolution(
     )
     identity = await cur.fetchone() or {}
     row_count = int(identity.get("row_count") or 0)
+    # A source batch can supplement the vendor directory while projecting only
+    # its own proven FLOW records. Other batches publish their own generations.
     record_scoped_coverage = bool(
         source_records and (job.get("project_ids") or record_flow_proven) and not repairing_stale_scope
-        and not maintain_master and not scope.get("bootstrap")
+        and (not maintain_master or (
+            source_batch_id and record_flow_proven and scope.get("scope_version") == 2
+            and scope.get("scope_kind") == "records"
+        ))
+        and not scope.get("bootstrap")
         and scope.get("mutation_entity_type") not in {
             "project_master", "project_mapping", "vendor_master", "cost_code_dict",
         }
