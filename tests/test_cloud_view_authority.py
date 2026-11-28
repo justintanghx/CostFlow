@@ -2233,6 +2233,12 @@ def test_incomplete_flow_unproven_header_value_keeps_verified_footer(
     # Reproduce the production paging state without weakening snapshot
     # validation: one verified page is painted, while the base advertises a
     # continuation and therefore cannot prove an all-filtered-results total.
+    state = window._v2_cloud_authority_state
+    partial = replace(state.current(scope), next_cursor="cursor-2", has_more=True,
+                      total_count=2, base_total_count=2)
+    state.restore(scope, partial, generation=state.current_generation(scope))
+    window._v2_cloud_snapshot = partial
+    window._v2_cloud_flow_base_snapshot = partial
     window._v2_cloud_flow_base_next_cursor = "cursor-2"
     window._v2_cloud_flow_base_total_count = 2
     window._v2_cloud_flow_base_verified_complete = False
@@ -2256,7 +2262,7 @@ def test_incomplete_flow_unproven_header_value_keeps_verified_footer(
     assert window._v2_cloud_publication_error == ""
     assert not window._v2_data_state_banner.isHidden()
     assert window._v2_data_state_banner.text() == t(
-        "status.cloud.flow_filter_requires_complete"
+        "status.cloud.local_view_incomplete"
     )
     assert window._v2_dyn_grid._footer_active is True
     footer = window._v2_dyn_grid._footer_model.rows()[0]

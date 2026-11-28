@@ -146,6 +146,10 @@ def test_real_runtime_ack_then_pending_navigation_then_new_publication(
         def ensure_session_ready(self):
             return SessionReady("u1", "synthetic-session", True)
 
+        def get_edit_history(self, *, expected_user_id=""):
+            assert expected_user_id == "u1"
+            return {"revision": 0, "undo": [], "redo": []}
+
         def fetch_snapshot_manifest(self, requested):
             if requested.view_key == "cost_code" and self.pending:
                 error = CloudRuntimeError("project changes are awaiting publication")
