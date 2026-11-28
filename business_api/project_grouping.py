@@ -21,6 +21,20 @@ def project_group_sql(alias: str = "leaf") -> str:
             f"then 'raw:{EMPTY_PROJECT_BUCKET_ID}' else 'raw:' || btrim({alias}.project_name) end end)")
 
 
+def cost_project_directory_sql() -> str:
+    """Projects whose financial publications must be kept current, including original-name scopes."""
+    return f"""(
+        select project.* from {project_directory_sql()} project
+        left join cloud_project_profile profile on (profile.org_id,profile.project_id)=(project.org_id,project.project_id)
+          and coalesce(profile.is_deleted,0)=0
+        where coalesce(project.is_deleted,0)=0 and case
+          when lower(btrim(profile.show_in_cost_summary)) in ('yes','y','true','1','是','有') then true
+          when lower(btrim(profile.show_in_cost_summary)) in ('no','n','false','0','否','无') then false
+          else nullif(btrim(profile.cost_owner),'') is not null
+            or coalesce(project.raw_json::jsonb->'original_name_group','false'::jsonb)='true'::jsonb end
+    )"""
+
+
 def project_directory_sql() -> str:
     """Expose virtual financial buckets without inserting project master rows.
 

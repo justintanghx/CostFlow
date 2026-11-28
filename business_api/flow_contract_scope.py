@@ -35,8 +35,9 @@ async def has_projected_contracts(cur, records):
     await cur.execute(
         """select exists(select 1 from business_flow_projection_leaf_rows l
         join unnest(%s::text[], %s::text[]) x(s,r) on (l.source_key,l.record_key)=(x.s,x.r)
-        where l.org_id='local' and l.is_leaf and nullif(l.contract_allocation->>'contract_id','') is not null)
-        as linked""",
+        where l.org_id='local' and l.is_leaf and (nullif(l.contract_allocation->>'contract_id','') is not null
+          or exists(select 1 from business_contract_attribution_rows a where (a.org_id,a.row_id)=(l.org_id,l.row_id)
+            and a.contract_ids_json::jsonb <> '[]'::jsonb))) as linked""",
         (list(sources), list(keys)),
     )
     return (await cur.fetchone())["linked"]
@@ -58,6 +59,14 @@ async def expand_payment_scope(cur, records, membership):
                contract_allocation->>'contract_id' as c
         from business_flow_projection_leaf_rows
         where org_id='local' and is_leaf and nullif(contract_allocation->>'contract_id','') is not null
+        union all
+        select l.source_key,l.record_key,a.project_id,v.recognized_vendor_id,c.id
+        from business_contract_attribution_rows a join business_flow_projection_leaf_rows l
+          on (l.org_id,l.row_id)=(a.org_id,a.row_id) and l.is_leaf
+        join source_transactions s on (s.org_id,s.source_key,s.record_key)=(l.org_id,l.source_key,l.record_key)
+        left join business_vendor_resolution_rows v on (v.org_id,v.source_key,v.record_key)=(l.org_id,l.source_key,l.record_key)
+        cross join lateral jsonb_array_elements_text(a.contract_ids_json::jsonb) c(id)
+        where a.org_id='local' and coalesce(s.is_deleted,0)=0 and nullif(l.contract_allocation->>'contract_id','') is null
         union all
         select a->>0,a->>1,a->>2,a->>3,a->>4 from business_compute_jobs j
         cross join lateral jsonb_array_elements(j.request_scope->'allocation_membership') a
@@ -111,7 +120,17 @@ async def edited_allocation_peers(cur, bodies, user, records):
         and is_leaf and to_jsonb(l)->'contract_allocation' ? 'source_item_id'""",
         (user.org_id, sorted(edits)),
     )
-    selected = await cur.fetchall()
+    selected = list(await cur.fetchall())
+    missing = sorted(set(edits) - {row["row_id"] for row in selected})
+    if missing and await has_projected_contracts(cur, records):
+        await cur.execute("""select l.source_key,l.record_key,l.row_id,
+            jsonb_build_object('project_id',a.project_id,'supplier_key',v.recognized_vendor_id) as allocation
+            from business_flow_projection_leaf_rows l join business_contract_attribution_rows a
+              on (a.org_id,a.row_id)=(l.org_id,l.row_id)
+            left join business_vendor_resolution_rows v on (v.org_id,v.source_key,v.record_key)=(l.org_id,l.source_key,l.record_key)
+            where l.org_id=%s and l.is_leaf and l.row_id=any(%s::text[]) and a.contract_ids_json::jsonb <> '[]'::jsonb""",
+            (user.org_id, missing))
+        selected.extend(await cur.fetchall())
     if not selected:
         return (), ()
     membership = []

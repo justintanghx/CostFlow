@@ -22,7 +22,7 @@ from .dependency_scopes import (
     projection_write_projects,
     validate_projection_scope,
 )
-from .project_grouping import project_directory_sql, project_group_sql
+from .project_grouping import cost_project_directory_sql, project_directory_sql, project_group_sql
 from .read_models import ReadModelUnavailable
 
 _SCOPE_RULES = "costflow.project-publication-inputs.v1"
@@ -176,7 +176,7 @@ _GLOBAL_FINANCIAL_REPAIR_SQL = f"""with latest as materialized (
     select coalesce((select revision from business_dependency_revisions
       where org_id=%s and scope_key='global'),0)::text as revision
   ) select not exists(select 1 from latest) or exists(
-    select 1 from {project_directory_sql()} project cross join current_global
+    select 1 from {cost_project_directory_sql()} project cross join current_global
     left join latest on true left join business_project_financial_snapshot_read snapshot
       on snapshot.org_id=project.org_id and snapshot.project_id=project.project_id
       and snapshot.output_revision=latest.output_revision

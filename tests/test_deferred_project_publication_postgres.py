@@ -112,6 +112,9 @@ async def _initial_financial(repository, *, seed_extension=None):
     async with repository._pool.connection() as conn:
         await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                            "values('local','deferred-peer','Independent project')")
+        await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                           "values('local','project-1','yes'),('local','deferred-peer','yes') "
+                           "on conflict(org_id,project_id) do update set show_in_cost_summary='yes'")
         if seed_extension is not None:
             await seed_extension(conn)
         await _queue_job(conn, uuid.uuid4().hex, [], request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})

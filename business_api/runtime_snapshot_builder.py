@@ -745,8 +745,14 @@ async def _runtime_complete_snapshot_payload(
     # Complete bundle FLOW retains source authority independently of financial
     # availability. Other views and legacy clients require their normal contract.
     financial_unavailable = False
+    financial_projects = project_ids
+    hidden_reader = getattr(provider, "hidden_financial_projects", None)
+    if callable(hidden_reader):
+        hidden = await run_in_threadpool(lambda: hidden_reader(project_ids))
+        financial_projects = tuple(project for project in project_ids if project not in hidden)
+    hidden_display = bool(project_ids and not financial_projects and clean_view in {"project_info", "flow", "cost_summary"})
     try:
-        financial = await run_in_threadpool(
+        financial = None if hidden_display else await run_in_threadpool(
             lambda: provider.financial_summary(
                 project_ids=() if implicit_org_scope else project_ids,
                 scope_key=scope_key,
@@ -757,9 +763,9 @@ async def _runtime_complete_snapshot_payload(
             raise
         financial = None
         financial_unavailable = True
-    if not financial_unavailable:
+    if not financial_unavailable and financial is not None:
         merged = attach_financial_contract(merged, financial, scope_key=scope_key,
-            project_ids=project_ids, allow_financial_project_subset=implicit_org_scope)
+            project_ids=financial_projects, allow_financial_project_subset=implicit_org_scope)
     else:
         merged.pop("financial_contract", None)
     scope_status_reader = getattr(provider, "scope_status_flow_identity", None)

@@ -83,7 +83,7 @@ def _policy_runtime(monkeypatch, version, *, load_matcher=True):
     else:
         paths = [canonical / "costflow/project_map.py", canonical / "costflow/services/supplier_identity.py",
                  canonical / "business_api/supplier_master.py"]
-        hashes = ["768c3bce7a50137a2bde5d79c70f56c3631e59b478805fac086513a8a55bd247",
+        hashes = ["9b998268fcdd539051e1192e8d1f7d49868039a9d1ac767acbbc7d848e1cf1c6",
                   "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f", None]
     for name, path, expected in zip(("costflow.project_map", "costflow.services.supplier_identity", "business_api.supplier_master"),
                                     paths, hashes, strict=True):
@@ -148,6 +148,8 @@ async def _seed_old_policy(repository, monkeypatch, *, payee="The Recipient A", 
     await _seed(repository)
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
+            await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                              "values('local','project-1','yes')")
             await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name,is_supplemental) "
                               "values('local','legacy-auto','The Recipient A',true)")
             await cur.execute("update source_transactions set payee=%s where record_key='published-1'", (payee,))
@@ -406,6 +408,20 @@ async def main():
             result=await run()
             print('RESULT '+result.model_dump_json(),flush=True)
             command=sys.stdin.readline().strip()
+            if command=='QUEUE_COMPENSATION':
+                from uuid import uuid4
+                from business_api.models import ComputeJobStartRequest, UserContext
+                target_id=result.items[0].job_id
+                row=await (await connection.execute("select payload from business_mutations where entity_key=%s",
+                    (f"vendor-policy:{target_id}:manifest",))).fetchone()
+                body=ComputeJobStartRequest(job_type='rebuild_vendor_resolution',idempotency_key='compensate-'+target_id,
+                    payload={'recognition_compensates_job_id':target_id,'expected_revision':row['payload']['after_revision']})
+                actor=UserContext(user_id='policy-admin',role='super_admin')
+                first=await repository.queue_compute_job(body,user=actor,operation_id=uuid4().hex,diagnostics_id='policy-test')
+                retry=await repository.queue_compute_job(body,user=actor,operation_id=uuid4().hex,diagnostics_id='policy-repeat')
+                assert first.job_id==retry.job_id
+                print('QUEUED '+first.job_id,flush=True)
+                command=sys.stdin.readline().strip()
             if command=='POLL':
                 assert result.attempted==0
                 print('IDLE_CLAIM_REPOLL '+settings['policy'],flush=True)
@@ -469,16 +485,13 @@ asyncio.run(main())
             old_groups = await _policy_group_amounts(repository)
             inputs = ("source_transactions", "cloud_vendor_master", "business_flow_projection_leaf_rows", "cell_state", "split_rows")
             protected = await _business_hashes(repository, inputs)
-            new = await start(forward, "vendor_names.v6", pins("recognition-policy-forward-overlay", forward))
+            new = await start(forward, "vendor_names.v5", pins("recognition-policy-forward-overlay", forward))
             signal(new, "BOOTSTRAP")
             assert json.loads(await line(new, "BOOTSTRAP")) == [
                 "rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups"]
             signal(new, "RUN")
             upgrade = json.loads(await line(new, "RESULT"))
             assert len(upgrade["items"]) == 3 and all(row["status"] == "succeeded" for row in upgrade["items"])
-            signal(new, "EXIT")
-            assert await asyncio.to_thread(new.wait, timeout=30) == 0
-            target = upgrade["items"][0]["job_id"]
             assert await _policy_group_amounts(repository) == {"A": 50, "B": 20}
             if manual_vendor:
                 async with repository._pool.connection() as connection:
@@ -486,10 +499,13 @@ asyncio.run(main())
                         "recognized_vendor_state from business_vendor_resolution_rows where record_key='published-2'")).fetchone()
                 assert (row["recognized_vendor_id"], row["recognized_vendor_name"],
                         row["recognized_vendor_state"]) == ("B", "Manual Recipient B", "user")
-            _policy_runtime(monkeypatch, "vendor_names.v6")
-            queued = await _queue_policy_compensation(repository, target)
+            # The retained forward image runs v5. Only that real matching runtime may plan its undo.
+            signal(new, "QUEUE_COMPENSATION")
+            queued_job_id = await line(new, "QUEUED")
+            signal(new, "EXIT")
+            assert await asyncio.to_thread(new.wait, timeout=30) == 0
             new, old = await asyncio.gather(
-                start(forward, "vendor_names.v6", pins("recognition-policy-forward-overlay", forward)),
+                start(forward, "vendor_names.v5", pins("recognition-policy-forward-overlay", forward)),
                 start(rollback, "vendor_names.v2", pins("recognition-policy-rollback-overlay", rollback)))
             for process in (new, old):
                 signal(process, "BOOTSTRAP")
@@ -523,7 +539,7 @@ asyncio.run(main())
                 assert [row["state"] for row in rows] == before
                 jobs = await (await connection.execute("select status,attempts,lease_owner from business_compute_jobs "
                     "where operation_id=(select operation_id from business_compute_jobs where job_id=%s)",
-                    (queued[0].job_id,))).fetchall()
+                    (queued_job_id,))).fetchall()
                 assert len(jobs) == 3 and all(row["status"] == "succeeded" and row["attempts"] == 1 for row in jobs)
             assert await _policy_group_amounts(repository) == old_groups == {"B": 20, "legacy-auto": 50}
             assert await _business_hashes(repository, inputs) == protected

@@ -132,6 +132,8 @@ async def _start(dsn):
                 client_mutation_id=uuid.uuid4().hex, payload={"field_key": "project_info_project_name", "new_value": "16970 Cypress Way"}), user)
         await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values"
                            "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),('local','01-01-0010','Labor',3)")
+        await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                           "values('local','project-1','yes')")
         from business_api.authority_jobs import recalculate_contract_rollups
         async with conn.cursor() as cur:
             await recalculate_contract_rollups(cur, {"job_id": uuid.uuid4().hex,

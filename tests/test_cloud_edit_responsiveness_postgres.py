@@ -217,6 +217,8 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
         async with repository._pool.connection() as conn:
             await conn.execute("update cloud_project_master set project_name='16970 Cypress Way',revision=revision+1 "
                                "where project_id='project-1'")
+            await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                               "values('local','project-1','yes'),('local','project-2','yes')")
             await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                                "values('local','project-2','1049 Willow Road')")
             await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
@@ -346,7 +348,12 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                         assert not result.failed, result.model_dump()
                         await asyncio.sleep(.01)
                 worker_future = asyncio.run_coroutine_threadsafe(project_worker(), loop)
-                expected = accept_project_fields(windows, runtimes, qapp, repository, run, record_property)
+                try:
+                    expected = accept_project_fields(windows, runtimes, qapp, repository, run, record_property)
+                except AssertionError:
+                    if worker_future.done():
+                        worker_future.result()
+                    raise
                 spawn = multiprocessing.get_context("spawn")
                 receive, send = spawn.Pipe(duplex=False)
                 cold = spawn.Process(target=_cold_desktop_readback, args=(send, base_url,

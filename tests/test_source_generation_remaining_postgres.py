@@ -256,6 +256,8 @@ def test_atomic_scalar_note_recognition_amount_routing_and_idempotence(postgres_
                 for p in _project_rows():
                     await conn.execute("insert into cloud_project_master(org_id,project_id,project_number,project_name) values('local',%s,%s,%s)",
                                        (p["project_id"], p["project_number"], p["project_name"]))
+                    await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                       "values('local',%s,'yes')", (p["project_id"],))
                 for c in _cost_code_rows():
                     await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values('local',%s,%s,%s)",
                                        (c["code"], c["description"], c["level"]))
@@ -358,6 +360,8 @@ def test_two_synthetic_http_clients_converge_after_alternating_real_workbook_imp
                 # would make an organization-wide read correctly unavailable.
                 await conn.execute("update cloud_project_master set project_name=%s,revision=revision+1 where project_id='project-1'",
                                    (source_project,))
+                await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                   "values('local','project-1','yes')")
                 for code in _cost_code_rows():
                     await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values('local',%s,%s,%s)",
                                        (code["code"], code["description"], code["level"]))

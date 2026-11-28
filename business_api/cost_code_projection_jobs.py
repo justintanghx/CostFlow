@@ -150,7 +150,13 @@ async def scan_cost_code_projection_changes(
         await _persist_scan_output(cur, job_id=job_id, result=result)
         return result
 
-    changes = await _changed_records(cur)
+    if job.get("_cost_code_cell_merge"):
+        guard = job.get("_dependency_guard")
+        if guard is None or not guard.scope.global_write:
+            raise RuntimeError("dictionary reprojection requires the global input write guard")
+        changes = await _changed_records(cur, merged_cells=True)
+    else:
+        changes = await _changed_records(cur)
     if changes:
         changes = await _lock_current_changed_records(cur, changes)
     if not changes:
@@ -275,12 +281,12 @@ async def _next_flow_revision(cur: Any) -> int:
     return int((row or {}).get("revision") or 0) + 1
 
 
-async def _changed_records(cur: Any) -> list[dict[str, Any]]:
+async def _changed_records(cur: Any, *, merged_cells: bool = False) -> list[dict[str, Any]]:
     signature = """jsonb_agg(jsonb_build_array(
       row_id,parent_row_id,level,sort_order,is_leaf,project_name,cost_code,
       recognized_project_id,recognized_project_state,recognized_project_name,
       recognized_cost_code,recognized_cost_code_state,recognized_cost_code_desc,
-      split_amount,source_batch_id
+      split_amount,source_batch_id,contract_allocation,is_user_modified
     ) order by sort_order,row_id)"""
     await cur.execute(
         f"""with safe_scope as (
@@ -302,12 +308,12 @@ async def _changed_records(cur: Any) -> list[dict[str, Any]]:
               filter(where {project_group_sql()} is not null) as project_ids
           from business_flow_projection_leaf_rows leaf
           join safe_scope using(source_key,record_key)
-          where leaf.org_id='local' and leaf.is_user_modified=false
+          where leaf.org_id='local' and ({'true' if merged_cells else 'false'} or (leaf.is_user_modified=false
             and not exists (
               select 1 from business_flow_projection_leaf_rows manual
               where manual.org_id=leaf.org_id and manual.source_key=leaf.source_key
                 and manual.record_key=leaf.record_key and manual.is_user_modified=true
-            )
+            )))
           group by leaf.source_key,leaf.record_key
         )
         select coalesce(candidate.source_key,current_rows.source_key) as source_key,
@@ -392,13 +398,32 @@ async def _publish_changed_records(
     """Publish records already fenced in ``costflow_cost_code_changed_records``."""
     if not changes:
         raise ValueError("changed projection publish requires at least one record")
+    # The dictionary changes leaf revisions without changing the source supplier.
+    # Carry only a current match for the same locked source and policy. Stale
+    # or missing matches remain visible to the normal vendor coverage checks.
+    from .vendor_supplier_jobs import VENDOR_RECOGNITION_SCHEMA_VERSION
+
+    await cur.execute("""with prior as (
+        select leaf.org_id,leaf.source_key,leaf.record_key,max(leaf.output_revision) as revision
+        from business_flow_projection_leaf_rows leaf join costflow_cost_code_changed_records changed
+          using(source_key,record_key) where leaf.org_id='local' and leaf.is_leaf
+        group by leaf.org_id,leaf.source_key,leaf.record_key
+      ) update business_vendor_resolution_rows vendor set flow_output_revision=%s,updated_at=now()
+        from prior join source_transactions source using(org_id,source_key,record_key)
+        where (vendor.org_id,vendor.source_key,vendor.record_key)=(prior.org_id,prior.source_key,prior.record_key)
+          and vendor.flow_output_revision=prior.revision and vendor.source_batch_id=source.source_batch_id
+          and coalesce(vendor.raw_payee,'')=coalesce(source.payee,'') and vendor.effective_match_key is not null
+          and vendor.recognition_schema_version=%s and exists (
+            select 1 from costflow_cost_code_projection_candidates candidate where candidate.is_leaf
+              and (candidate.org_id,candidate.source_key,candidate.record_key)=(prior.org_id,prior.source_key,prior.record_key))""",
+        (output_revision, VENDOR_RECOGNITION_SCHEMA_VERSION))
     await cur.execute(
         """delete from business_flow_projection_leaf_rows target
         using costflow_cost_code_changed_records changed
         where target.org_id='local'
           and target.source_key=changed.source_key
           and target.record_key=changed.record_key
-          and target.is_user_modified=false"""
+          and (target.is_user_modified=false or %s)""", (bool(job.get("_cost_code_cell_merge")),)
     )
     await cur.execute(
         """insert into business_flow_projection_leaf_rows(
@@ -406,7 +431,7 @@ async def _publish_changed_records(
           project_name,cost_code,recognized_project_id,recognized_project_state,
           recognized_project_name,recognized_cost_code,recognized_cost_code_state,
           recognized_cost_code_desc,split_amount,split_basis,warning_flags,
-          is_user_modified,source_batch_id,
+          is_user_modified,source_batch_id,contract_allocation,
           output_revision,created_at,updated_at
         )
         select candidate.org_id,candidate.source_key,candidate.record_key,candidate.record_id,
@@ -416,7 +441,7 @@ async def _publish_changed_records(
           candidate.recognized_project_name,candidate.recognized_cost_code,
           candidate.recognized_cost_code_state,candidate.recognized_cost_code_desc,
           candidate.split_amount,candidate.split_basis,candidate.warning_flags,
-          false,candidate.source_batch_id,%s,now(),now()
+          candidate.is_user_modified,candidate.source_batch_id,candidate.contract_allocation,%s,now(),now()
         from costflow_cost_code_projection_candidates candidate
         join costflow_cost_code_changed_records changed using(source_key,record_key)""",
         (output_revision,),
@@ -457,6 +482,13 @@ async def _publish_changed_records(
     if project_ids:
         from .deferred_project_publication import publication_request_scope
 
+        if job.get("_cost_code_contract_inputs"):
+            await cur.execute("""insert into business_compute_jobs(job_id,audit_id,operation_id,diagnostics_id,job_type,
+                cache_scopes,project_ids,request_scope,source_detail,status)
+                values(%s,%s,%s,%s,'recalculate_contract_rollups','["contract"]'::jsonb,%s::jsonb,%s::jsonb,
+                       'cost-code allocation changes','queued') on conflict(job_id) do nothing""",
+                (f"{job['job_id']}:contract-rollups", job.get("audit_id") or "", job.get("operation_id") or "",
+                 job.get("diagnostics_id") or "", json.dumps(project_ids), json.dumps({"trigger_job_id":job["job_id"]})))
         child_job_id = f"{str(job.get('job_id') or '').strip()}:project-rollups"
         request_scope = json.dumps(
             publication_request_scope(PROJECT_ROLLUP_JOB_TYPE,

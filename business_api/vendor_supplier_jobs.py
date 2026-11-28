@@ -36,7 +36,7 @@ SUPPLIER_ROLLUP_KEY = "supplier_rollup"
 # This migration supports exactly the retained old matcher and this candidate.
 # A version label alone is not evidence that the matching implementation agrees.
 _POLICY_MATCHER_HASHES = {
-    "vendor_names.v6": {("768c3bce7a50137a2bde5d79c70f56c3631e59b478805fac086513a8a55bd247",
+    "vendor_names.v6": {("9b998268fcdd539051e1192e8d1f7d49868039a9d1ac767acbbc7d848e1cf1c6",
                          "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f")},
     "vendor_names.v2": {("46b2c8abeb4b71da732b6935c2e3fd6664bfe2fdd719fed42e8043393ba1fbaf",
                          "31c877ffe04ecab18a6c3f5124396b24c474f7b27b8d2c4005e28b5cc5b28902")},

@@ -434,6 +434,8 @@ def test_real_source_code_edit_and_enriched_own_job_event_keep_next_record_edita
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                     "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),"
                     "('local','01-01-0010','Original',3),('local','01-01-0020','Changed',3)")
+                await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                   "values('local','project-1','yes')")
                 # A real empty baseline keeps the output and revision counter aligned.
                 async with conn.cursor() as cur:
                     baseline = await recalculate_contract_rollups(cur, {"job_id": "sse-contracts"})

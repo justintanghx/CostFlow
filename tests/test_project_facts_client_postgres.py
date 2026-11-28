@@ -57,8 +57,8 @@ def test_real_project_facts_http_runtime_cache_and_qt_views(postgres_dsn, tmp_pa
                         from business_flow_projection_leaf_rows where record_key like 'published-%%'""")
                     await cur.execute("update business_flow_projection_leaf_rows set is_user_modified=true "
                                       "where record_key like 'published-%%'")
-                    await cur.execute("insert into cloud_project_profile(org_id,project_id,main_living_area,main_garage_area) "
-                                      "values('local','project-1',80,20)")
+                    await cur.execute("insert into cloud_project_profile(org_id,project_id,main_living_area,main_garage_area,show_in_cost_summary) "
+                                      "values('local','project-1',80,20,'yes')")
                     await cur.execute("insert into cloud_project_budget_versions(org_id,project_id,version_id,budget_amount,"
                                       "snapshot_json,column_label_map_json,recognized_json) values('local','project-1','budget-1',100,%s,%s,%s)",
                                       (json.dumps({"values": [["01-01-0010", "Labor quantity", 4, "SF", 25, 100]]}),

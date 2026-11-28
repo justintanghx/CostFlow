@@ -333,6 +333,8 @@ def test_two_switch_matrix_preserves_manual_and_refreshes_note_only_amounts(post
                 for p in _project_rows():
                     await conn.execute("insert into cloud_project_master(org_id,project_id,project_number,project_name) values('local',%s,%s,%s)",
                                        (p["project_id"], p["project_number"], p["project_name"]))
+                    await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                       "values('local',%s,'yes')", (p["project_id"],))
                 for c in _cost_code_rows():
                     await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values('local',%s,%s,%s)",
                                        (c["code"], c["description"], c["level"]))

@@ -108,7 +108,7 @@ class _RecoveryCursor:
             keys = params[1]
             return [{"scope_key": key, "revision": value}
                     for key, value in self.revisions.items() if key in keys]
-        if statement.startswith("select project_id from cloud_project_master"):
+        if statement.startswith("select /* cost_projects_for_recovery */ project_id"):
             return [{"project_id": project} for project in self.projects]
         if statement.startswith("update business_compute_jobs") and "set status='dead'" in statement:
             # SQL predicate/row locking needs PG. Synthetic histories are already

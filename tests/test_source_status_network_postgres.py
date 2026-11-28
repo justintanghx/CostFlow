@@ -141,6 +141,8 @@ def test_unchanged_source_import_updates_two_fresh_desktops_via_sse(postgres_dsn
         repository, _, _, _, row, first, import_rows = await _start(postgres_dsn)
         async with repository._pool.connection() as conn:
             await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','peer','Peer Project')")
+            await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                               "values('local','peer','yes') on conflict(org_id,project_id) do update set show_in_cost_summary='yes'")
         peer = {**row, "record_key": "payment:peer", "request_no": "FLOW-PEER",
             "desc_project": "Peer Project", "sw_project_addr": "Peer Project", "amount": "70", "flow_split_amount": "70"}
         first = await import_rows([row, peer], first.revision)

@@ -251,3 +251,12 @@ def available_area_types(info_values_iter: Iterable) -> list[str]:
                 present_fields.add(field)
     options = [t for t in BENCHMARK_AREA_TYPES if t in present_fields]
     return options or list(BENCHMARK_AREA_TYPES)
+
+
+def participates_in_cost_summary(display, owner, *, original_name_group=False):
+    value = str(display if display is not None else "").strip().casefold()
+    if value in {"yes", "y", "true", "1", "\u662f", "\u6709"}:
+        return True
+    if value in {"no", "n", "false", "0", "\u5426", "\u65e0"}:
+        return False
+    return original_name_group or bool(str(owner or "").strip())

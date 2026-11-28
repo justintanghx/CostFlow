@@ -31,6 +31,7 @@ def test_summary_guard_excludes_only_reviewed_published_aliases(monkeypatch, vie
     provider = object.__new__(PostgresReadModelProvider)
     provider._org_id = "local"
     provider.active_project_ids = lambda: ("alias", "owner", "new")
+    provider.hidden_financial_projects = lambda selected: set()
     provider._fetchall = lambda sql, params: [{"project_id": "alias", "resolved_project_id": "owner"}]
     provider._project_rollup_snapshot = lambda: {"rows": [{"project_id": p} for p in published]}
     provider._read_consistently = lambda read: read()

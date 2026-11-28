@@ -182,6 +182,7 @@ _Shared cost-calculation rules for analysis views.._
 | function | `area_type_translation_key` | 220 |  |
 | function | `area_type_legacy_label` | 224 | Return the released 2.2.3 display value for a stable area identity. |
 | function | `available_area_types` | 231 | 据当前各项目的 ``project_info_values`` 算「基准指标」下拉可选面积类型(req#13)。 |
+| function | `participates_in_cost_summary` | 256 |  |
 
 ### `costflow/cost_rollup.py`
 
@@ -769,12 +770,11 @@ _Project sheet loader + fuzzy address-to-Name resolver.._
 | method | `VendorResolver.resolve` | 1422 |  |
 | function | `_resolve_column `(private)`` | 1469 |  |
 | function | `_project_workbook_path `(private)`` | 1477 | Prefer the shared Master Data workbook for Project definitions. |
-| function | `participates_in_cost_summary` | 1491 |  |
-| function | `make_project` | 1500 | Build a ``Project`` from a raw id + name (deriving door_number / street |
-| function | `make_vendor` | 1535 | Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders). |
-| function | `load_projects` | 1542 | Read project names and display numbers from the Project sheet. |
-| function | `load_vendors` | 1591 | Read the Vendor sheet from Master Data. |
-| function | `resolve_record_addresses` | 1647 | Resolve a multi-token address field. Returns ``(matches, unmatched_tokens)``. |
+| function | `make_project` | 1491 | Build a ``Project`` from a raw id + name (deriving door_number / street |
+| function | `make_vendor` | 1526 | Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders). |
+| function | `load_projects` | 1533 | Read project names and display numbers from the Project sheet. |
+| function | `load_vendors` | 1582 | Read the Vendor sheet from Master Data. |
+| function | `resolve_record_addresses` | 1638 | Resolve a multi-token address field. Returns ``(matches, unmatched_tokens)``. |
 
 ### `costflow/schema.py`
 
@@ -4376,30 +4376,30 @@ _Pure binding from one verified cloud snapshot to every financial surface.._
 | class | `CloudFinancialDisplayError` | 46 | Raised when a cloud financial display cannot be bound safely. |
 | class | `CloudFinancialDisplay` | 51 | One immutable result reused by footer, status, cards and export. |
 | function | `build_cloud_financial_display` | 75 | Validate the server contract and bind one complete authoritative total. |
-| function | `cloud_fixed_scope_summary_text` | 334 | Format the filter-invariant status for one verified scope revision. |
-| function | `cloud_financial_summary_text` | 355 | Describe the authoritative row hierarchy without flattening its meaning. |
-| function | `_validated_authoritative_footer `(private)`` | 379 |  |
-| function | `validate_cloud_composite_financial_metrics` | 422 | Reject composite same-name totals that diverge from the contract. |
-| function | `_validated_contract `(private)`` | 455 |  |
-| function | `_validated_scope_status_summary `(private)`` | 486 | Validate the fixed status identity without importing the server package. |
-| function | `_sum_authoritative_column `(private)`` | 556 |  |
-| function | `_split_parent_ids `(private)`` | 659 |  |
-| function | `_unique_rows `(private)`` | 678 |  |
-| function | `_merge_identity `(private)`` | 690 |  |
-| function | `_footer_own `(private)`` | 697 |  |
-| function | `_flow_identity `(private)`` | 706 |  |
-| function | `_row_identity `(private)`` | 716 |  |
-| function | `_row_kind `(private)`` | 720 |  |
-| function | `_cost_code_source_row_identity `(private)`` | 725 |  |
-| function | `_raw_value `(private)`` | 734 |  |
-| function | `_row_is_deleted `(private)`` | 742 |  |
-| function | `_raw_cells `(private)`` | 749 |  |
-| function | `_decimal `(private)`` | 756 |  |
-| function | `_float `(private)`` | 765 |  |
-| function | `_format_amount `(private)`` | 769 |  |
-| function | `_mapping `(private)`` | 773 |  |
-| function | `_sum_mapping_values `(private)`` | 777 |  |
-| function | `_canonical_hash `(private)`` | 784 |  |
+| function | `cloud_fixed_scope_summary_text` | 335 | Format the filter-invariant status for one verified scope revision. |
+| function | `cloud_financial_summary_text` | 356 | Describe the authoritative row hierarchy without flattening its meaning. |
+| function | `_validated_authoritative_footer `(private)`` | 380 |  |
+| function | `validate_cloud_composite_financial_metrics` | 423 | Reject composite same-name totals that diverge from the contract. |
+| function | `_validated_contract `(private)`` | 456 |  |
+| function | `_validated_scope_status_summary `(private)`` | 487 | Validate the fixed status identity without importing the server package. |
+| function | `_sum_authoritative_column `(private)`` | 557 |  |
+| function | `_split_parent_ids `(private)`` | 660 |  |
+| function | `_unique_rows `(private)`` | 679 |  |
+| function | `_merge_identity `(private)`` | 691 |  |
+| function | `_footer_own `(private)`` | 698 |  |
+| function | `_flow_identity `(private)`` | 707 |  |
+| function | `_row_identity `(private)`` | 717 |  |
+| function | `_row_kind `(private)`` | 721 |  |
+| function | `_cost_code_source_row_identity `(private)`` | 726 |  |
+| function | `_raw_value `(private)`` | 735 |  |
+| function | `_row_is_deleted `(private)`` | 743 |  |
+| function | `_raw_cells `(private)`` | 750 |  |
+| function | `_decimal `(private)`` | 757 |  |
+| function | `_float `(private)`` | 766 |  |
+| function | `_format_amount `(private)`` | 770 |  |
+| function | `_mapping `(private)`` | 774 |  |
+| function | `_sum_mapping_values `(private)`` | 778 |  |
+| function | `_canonical_hash `(private)`` | 785 |  |
 
 ### `costflow/services/cloud_migration_bundle_verify.py`
 
@@ -4892,17 +4892,17 @@ _动态成本大改造 M4: 合同匹配引擎（纯函数, 无 Qt / 无 DB）。
 | function | `_same_vendor `(private)`` | 41 |  |
 | function | `_same_normalized_vendor `(private)`` | 47 |  |
 | class | `LeafKey` | 54 | 一条取数叶子的匹配输入(由控制层从 Record/SplitRow 提取, 保持引擎纯净)。 |
-| class | `LedgerContract` | 72 | 一份合同台账合同 + 其 Cost Code 拆分明细。 |
-| method | `LedgerContract.codes` | 90 |  |
-| class | `ContractMatchResult` | 95 |  |
-| function | `_contract_dict `(private)`` | 114 | presenter / cost_rollup 兼容形状。``amount`` 取该 Cost Code 在本合同的明细拆分(按码口径); |
-| function | `_hier_match `(private)`` | 144 | 本批6: 叶子码 → 覆盖它的最具体合同码。返回 (level, matched_code) 或 None。 |
-| function | `match_contracts` | 166 |  |
-| function | `assess_ledger_source_contract` | 313 | Source eligibility plus current physical ledger agreement, fail closed. |
-| function | `verified_physical_singleton_candidates` | 347 | Resolve physical-only candidates without changing the source packet model. |
-| function | `physical_singleton_flow_choice` | 373 | A correction is allowed only with one current eligible contract across origins. |
-| function | `apply_physical_singleton_matches` | 410 |  |
-| function | `_match_source_contracts `(private)`` | 420 |  |
+| class | `LedgerContract` | 73 | 一份合同台账合同 + 其 Cost Code 拆分明细。 |
+| method | `LedgerContract.codes` | 91 |  |
+| class | `ContractMatchResult` | 96 |  |
+| function | `_contract_dict `(private)`` | 115 | presenter / cost_rollup 兼容形状。``amount`` 取该 Cost Code 在本合同的明细拆分(按码口径); |
+| function | `_hier_match `(private)`` | 145 | 本批6: 叶子码 → 覆盖它的最具体合同码。返回 (level, matched_code) 或 None。 |
+| function | `match_contracts` | 167 |  |
+| function | `assess_ledger_source_contract` | 314 | Source eligibility plus current physical ledger agreement, fail closed. |
+| function | `verified_physical_singleton_candidates` | 348 | Resolve physical-only candidates without changing the source packet model. |
+| function | `physical_singleton_flow_choice` | 374 | A correction is allowed only with one current eligible contract across origins. |
+| function | `apply_physical_singleton_matches` | 411 |  |
+| function | `_match_source_contracts `(private)`` | 421 |  |
 
 ### `costflow/services/contract_override_state.py`
 

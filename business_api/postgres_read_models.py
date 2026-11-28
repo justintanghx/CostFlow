@@ -1031,6 +1031,7 @@ class PostgresReadModelProvider:
         )
         revision_keys: list[str] = []
         included_project_ids: list[str] = []
+        participating_ids = set()
         for row in snapshot["rows"]:
             project_id = _text(row.get("project_id"))
             values = _json_dict(row.get("values"))
@@ -1043,11 +1044,6 @@ class PostgresReadModelProvider:
             values["summary_project_number"] = _text(profile.get("display_project_number"))
             if profile.get("display_project_uid") is not None:
                 values["summary_project_name"] = _text(profile.get("display_project_name"))
-            for field in ("project_type", "cost_owner", "latest_progress", "area_type"):
-                raw = profile.get(field) if not profile.get("is_deleted") else None
-                displayed = _normalize_area_type(raw or "building_area") if field == "area_type" else _text(raw)
-                if values.get("summary_" + field, displayed) != displayed:
-                    raise ReadModelPending("cost summary profile publication is pending")
             # Older snapshots only contain display-eligible rows.  Newer
             # snapshots retain every project's financial authority and carry
             # this explicit presentation flag; only the Cost Summary view
@@ -1058,6 +1054,12 @@ class PostgresReadModelProvider:
                     and (profile.get("revision") or profile.get("show_in_cost_summary") or profile.get("cost_owner"))
                     and _effective_show_in_cost_summary(profile) != YES_VALUE):
                 continue
+            participating_ids.add(project_id)
+            for field in ("project_type", "cost_owner", "latest_progress", "area_type"):
+                raw = profile.get(field) if not profile.get("is_deleted") else None
+                displayed = _normalize_area_type(raw or "building_area") if field == "area_type" else _text(raw)
+                if values.get("summary_" + field, displayed) != displayed:
+                    raise ReadModelPending("cost summary profile publication is pending")
             if (
                 requested_project_types
                 and values["summary_project_type"] not in requested_project_types
@@ -1115,11 +1117,23 @@ class PostgresReadModelProvider:
             "project_financial_revisions": {
                 row["project_id"]: _int(row["values"].get("financial_output_revision", output_revision))
                 for row in snapshot["rows"]
-                if not requested_project_ids or row["project_id"] in requested_project_ids
+                if row["project_id"] in participating_ids
             },
             "content_hash": str(snapshot["content_hash"]),
             "generated_at": str(snapshot["generated_at"]),
         }
+
+    def hidden_financial_projects(self, project_ids):
+        """Only a known directory entry may remove a project from the financial scope."""
+        if not project_ids:
+            return set()
+        profiles = self._fetchall("""select m.project_id,m.raw_json as project_raw_json,
+            profile.show_in_cost_summary,profile.cost_owner from cloud_project_master m
+            left join cloud_project_profile profile on (profile.org_id,profile.project_id)=(m.org_id,m.project_id)
+                and coalesce(profile.is_deleted,0)=0
+            where m.org_id=%s and m.project_id=any(%s::text[]) and coalesce(m.is_deleted,0)=0""",
+            (self._org_id, list(project_ids)))
+        return {row["project_id"] for row in profiles if _effective_show_in_cost_summary(row) != YES_VALUE}
 
     def financial_summary(
         self,
@@ -1134,8 +1148,9 @@ class PostgresReadModelProvider:
             return self._read_consistently(lambda: self.financial_summary(project_ids=project_ids, scope_key=scope_key))
         clean_project_ids = {_text(item) for item in project_ids if _text(item)}
         if deferred_publication_enabled() and self._query_runner is None:
-            self.require_runtime_project_inputs({"scope_key": scope_key, "project_ids": tuple(clean_project_ids)})
+            self.require_runtime_project_inputs({"view_key": "cost_summary", "scope_key": scope_key, "project_ids": tuple(clean_project_ids)})
         snapshot = self._project_rollup_snapshot(project_ids=tuple(sorted(clean_project_ids)))
+        hidden = self.hidden_financial_projects(clean_project_ids or [row["project_id"] for row in snapshot["rows"]])
         rows = [
             {
                 "project_id": row["project_id"],
@@ -1143,10 +1158,12 @@ class PostgresReadModelProvider:
                 "output_revision": snapshot["output_revision"],
             }
             for row in snapshot["rows"]
-            if not clean_project_ids or row["project_id"] in clean_project_ids
+            if row["project_id"] not in hidden and (not clean_project_ids or row["project_id"] in clean_project_ids)
         ]
         present = {row["project_id"] for row in rows}
-        missing = sorted(clean_project_ids - present)
+        if clean_project_ids and clean_project_ids <= hidden and scope_key != "__org__":
+            raise ReadModelUnavailable("financial calculation is disabled for this project")
+        missing = sorted(clean_project_ids - hidden - present)
         if missing:
             raise ReadModelUnavailable(
                 "project rollup snapshot is incomplete for requested projects: "
@@ -3624,6 +3641,9 @@ class PostgresReadModelProvider:
                     selected = tuple(project for project in selected
                                      if project not in owners or owners[project] not in published
                                      or owners[project] not in selected)
+            if query.get("view_key") in {"flow", "cost_summary", "project_info"}:
+                hidden = self.hidden_financial_projects(selected)
+                selected = tuple(p for p in selected if p not in hidden)
             return selected
 
         if deferred_publication_enabled():
@@ -4676,7 +4696,7 @@ def _project_parent_uid(row: Mapping[str, Any]) -> str:
 
 
 def _effective_show_in_cost_summary(row: Mapping[str, Any]) -> str:
-    from costflow.project_map import participates_in_cost_summary
+    from costflow.cost_logic import participates_in_cost_summary
 
     visible = participates_in_cost_summary(row.get("show_in_cost_summary"), row.get("cost_owner"),
         original_name_group=_json_dict(row.get("project_raw_json")).get("original_name_group") is True)

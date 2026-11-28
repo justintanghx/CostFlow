@@ -724,7 +724,9 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         PROJECT_ROLLUP_JOB_TYPE,
     )
     deferred = deferred_publication_enabled()
-    unsealed_inputs_sql = ("""(select count(*) from cloud_project_master project
+    from .project_grouping import cost_project_directory_sql
+
+    unsealed_inputs_sql = ("""(select count(*) from cost_projects project
       left join business_project_financial_snapshot_read snapshot on snapshot.org_id=project.org_id
         and snapshot.project_id=project.project_id and snapshot.output_revision=revisions.project_revision
       where project.org_id='local' and coalesce(project.is_deleted,0)=0 and
@@ -735,7 +737,8 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
          or snapshot.input_proof->>'project_id' is distinct from project.project_id))""" if deferred else "0")
     await cur.execute(
         """
-        with revisions as (
+        with cost_projects as materialized (select * from __COST_PROJECT_DIRECTORY__ p where p.org_id='local'),
+        revisions as (
           select
             coalesce(max(revision) filter (where projection_key='vendor_resolution'),0)
               as vendor_revision,
@@ -809,17 +812,18 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
              where org_id='local') as supplier_row_count,
             (select count(*) from business_project_financial_current_read
              where org_id='local') as project_row_count,
-            (select count(*) from business_project_financial_current_read
-             where org_id='local'
-               and coalesce(values->>'financial_by_cost_code_schema_version','')<>%s)
+            (select count(*) from business_project_financial_current_read current_financial
+             join cost_projects project using(org_id,project_id)
+             where current_financial.org_id='local'
+               and coalesce(current_financial.values->>'financial_by_cost_code_schema_version','')<>%s)
               as project_financial_schema_mismatch_count,
             __PROJECT_INPUTS_UNSEALED__ as project_inputs_unsealed_count,
             (select count(*) from business_project_analysis_heads head
-             join cloud_project_master project using(org_id,project_id)
+             join cost_projects project using(org_id,project_id)
              where head.org_id='local' and coalesce(project.is_deleted,0)=0
                and head.manifest->>'candidate_inputs_hash' is distinct from %s)
               as candidate_directory_stale_count,
-            (select count(*) from cloud_project_master project
+            (select count(*) from cost_projects project
              left join business_project_analysis_heads head
                on head.org_id=project.org_id and head.project_id=project.project_id
              where project.org_id='local' and coalesce(project.is_deleted,0)=0
@@ -890,7 +894,8 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
           contract_output_rows is null
             or contract_row_count is distinct from contract_output_rows as contract_rollup_missing
         from coverage
-        """.replace("__PROJECT_INPUTS_UNSEALED__", unsealed_inputs_sql)
+        """.replace("__COST_PROJECT_DIRECTORY__", cost_project_directory_sql())
+            .replace("__PROJECT_INPUTS_UNSEALED__", unsealed_inputs_sql)
             .replace("__LIVE_FOUNDATIONAL_OWNER__", _compute_job_live_owner_sql("job")),
         (
             len(empty_sources),
@@ -909,8 +914,8 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     if bool(state.get("foundational_job_active")):
         return ()
 
-    await cur.execute("""select project_id from cloud_project_master
-        where org_id='local' and coalesce(is_deleted,0)=0 order by project_id""")
+    await cur.execute(f"""select /* cost_projects_for_recovery */ project_id from {cost_project_directory_sql()} project
+        where org_id='local' order by project_id""")
     project_ids = [row["project_id"] for row in await cur.fetchall()]
     # A failed deletion may leave a historical project's current financial head.
     # Recover that exact tombstone through the normal bounded project target,

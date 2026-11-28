@@ -66,6 +66,7 @@ class LeafKey:
     vendor_is_manual: bool = False
     warning_flags: tuple[str, ...] = ()
     source_supplier_name: str = ""
+    participates_in_cost: bool = True
 
 
 @dataclass
@@ -473,7 +474,26 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
                 total = sum(detail.amount_minor for detail in item.contract.details
                             if detail.project_id == line.project_id and detail.code == line.code) / 100
                 metadata.append(_contract_dict(contract, line.code, amount_override=total))
-    for leaf in leaves:
+    # Rows produced by the projector already carry their exact allocation. Resolve the
+    # remaining legacy leaves together, reserving explicit matches before ambiguous ones.
+    covered = defaultdict(int)
+    initial, details = {}, {}
+    fixed, deferred = [], []
+    for leaf in sorted(leaves, key=lambda item: item.row_id):
+        if leaf.row_id in overrides or leaf.contract_allocation:
+            fixed.append(leaf)
+            continue
+        detail = FlowDetail(leaf.row_id, leaf.project_id, leaf.vendor_id, money_minor(leaf.amount),
+                            leaf.code, leaf.detail, source_supplier_name=(
+                                "" if leaf.vendor_is_manual else leaf.source_supplier_name))
+        rows = allocate_source_detail(detail, tuple(assessed.values()))
+        if any(row.basis.startswith("remaining_contract_amount:") for row in rows):
+            details[leaf.row_id] = detail
+            deferred.append(leaf)
+        else:
+            initial[leaf.row_id] = rows
+            fixed.append(leaf)
+    for leaf in (*fixed, *deferred):
         if leaf.row_id in overrides:
             chosen = overrides[leaf.row_id]
             if not isinstance(chosen, (list, tuple)) or any(not isinstance(cid, str) or not cid for cid in chosen):
@@ -574,10 +594,8 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
             else:
                 allocations = (allocation,)
         else:
-            allocations = allocate_source_detail(FlowDetail(leaf.row_id, leaf.project_id,
-                leaf.vendor_id, money_minor(leaf.amount), leaf.code, leaf.detail,
-                source_supplier_name="" if leaf.vendor_is_manual else leaf.source_supplier_name,
-            ), tuple(assessed.values()))
+            allocations = (allocate_source_detail(details[leaf.row_id], tuple(assessed.values()), covered=covered)
+                           if leaf.row_id in details else initial[leaf.row_id])
             if any(row.project_id != leaf.project_id or row.code != leaf.code for row in allocations):
                 # Original-form allocation may legitimately infer/split codes.
                 # This matcher receives an already-persisted leaf, including
@@ -592,6 +610,8 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
         matched = []
         for row in allocations:
             if row.contract_id:
+                if leaf.participates_in_cost:
+                    covered[row.project_id, row.contract_id, row.code] += row.amount_minor
                 contract = by_id[row.contract_id]
                 source = assessed[row.contract_id].contract
                 line_amount = sum(line.amount_minor for line in source.details

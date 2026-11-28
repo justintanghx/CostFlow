@@ -452,6 +452,21 @@ async def lock_source_flow_baselines(cur, *, preparation):
     return tuple(admitted)
 
 
+def _rollup_project_id(values):
+    """Mirror the persisted leaf grouping. Older partial images need a full rollup read."""
+    from costflow.constants import EMPTY_PROJECT_BUCKET_ID
+
+    project = values.get("recognized_project_id")
+    if not isinstance(project, str) or project.strip():
+        return project
+    if values.get("recognized_project_state") == "ignored":
+        return ""
+    name = values.get("split_project_name")
+    if not isinstance(name, str) or "recognized_project_state" not in values:
+        return None
+    return "raw:" + (name.strip() or EMPTY_PROJECT_BUCKET_ID)
+
+
 async def read_source_flow_row_changes(cur, *, preparation):
     """Build unpublished row differences inside the caller's publication fence.
 
@@ -476,7 +491,7 @@ async def read_source_flow_row_changes(cur, *, preparation):
         deleted = sorted(before.keys() - current.keys())
         updated = sorted(key for key, (_, digest) in current.items() if key not in before or before[key][1] != digest)
         affected_before = sorted(set(deleted) | set(updated).intersection(before))
-        rollup_projects = [image["values"].get("recognized_project_id")
+        rollup_projects = [_rollup_project_id(image["values"])
                            for collection in (before, current) for image, _ in collection.values()]
         changes[binding["scope_hash"]] = {
             "before_rows": [before[key][0] for key in affected_before],

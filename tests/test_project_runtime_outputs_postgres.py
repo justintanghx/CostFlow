@@ -187,8 +187,8 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
 
     def measured_encode(payload, **kwargs):
         if "leaves" in payload or "leaves" in payload.get("facts", {}):
-            encoded_fact_bodies.append(1)
             facts = payload if "leaves" in payload else payload["facts"]
+            encoded_fact_bodies.append((facts.get("project_id"), "compact" if "facts" in payload else "full"))
             shared = kwargs.get("shared_subtrees", {})
             frozen_directory = encoded_shared_directories[-1]
             directory = json.loads(gzip.decompress(frozen_directory))
@@ -222,7 +222,9 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
 
     async def measured_execute(cur, statement, parameters=None, **kwargs):
         normalized = " ".join(str(statement).split())
-        if normalized.startswith("select project_id,project_number,project_name,raw_json from cloud_project_master") and "limit" not in normalized:
+        if (normalized.startswith("select project_id,project_number,project_name,raw_json from cloud_project_master")
+                or normalized.startswith("select m.project_id,m.project_number,m.project_name,m.raw_json,p.show_in_cost_summary")
+                ) and "limit" not in normalized:
             project_directory_reads.append(1)
         return await execute(cur, statement, parameters, **kwargs)
 
@@ -252,8 +254,13 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
                 async with conn.cursor() as cur:
                     await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                                       "select 'local','directory-peer-'||i,'Peer '||i from generate_series(1,8) i")
-                    await cur.execute("insert into source_transactions(source_key,record_key,request_no,payee,amount,flow_type,status) "
-                                      "select 'ramp','directory-'||i,i::text,'Recipient A','1','Ramp','Approved' from generate_series(1,80) i")
+                    await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                      "select org_id,project_id,'yes' from cloud_project_master where org_id='local'")
+                    await cur.execute("update source_transactions set sw_project_addr='Published project', "
+                                      "sw_cost_code='01-01-0010' where record_key in ('published-1','published-2')")
+                    await cur.execute("insert into source_transactions(source_key,record_key,request_no,payee,amount,flow_type,status,"
+                                      "sw_project_addr,sw_cost_code) select 'ramp','directory-'||i,i::text,'Recipient A','1',"
+                                      "'Ramp','Approved','Peer '||(1+i%8),'01-01-0010' from generate_series(1,80) i")
                     await cur.execute("insert into business_vendor_resolution_rows(org_id,source_key,record_key,record_id,recognized_vendor_id,"
                                       "recognized_vendor_name,recognized_vendor_state,output_revision,flow_output_revision) "
                                       "select 'local','ramp','directory-'||i,1000+i,'A','Recipient A','confirmed',1,1 from generate_series(1,80) i")
@@ -276,7 +283,10 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
             completed = await repository.run_queued_compute_jobs(max_jobs=4)
             assert completed.completed == 4, completed
             assert compact_fact_bodies
-            assert len(encoded_fact_bodies) <= len(projects) + 1
+            # Renaming the only matching master moves its original-text payments into a new group.
+            raw_group = "raw:Published project"
+            assert {pid for pid, kind in encoded_fact_bodies if kind == "compact"} == {"project-1", raw_group}
+            assert sorted(pid for pid, kind in encoded_fact_bodies if kind == "full") == sorted((*projects, raw_group))
             assert len(encoded_shared_directories) == 1
             assert len(prepared_shared_directories) == 1
             # The source-resolution job reads its recognition directory once;
@@ -286,12 +296,14 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
                 rows = await (await conn.execute("select snapshot.project_id,snapshot.payload,snapshot.payload_gzip,snapshot.content_hash "
                     "from business_project_analysis_heads head join business_project_runtime_snapshots snapshot "
                     "on snapshot.org_id=head.org_id and snapshot.project_id=head.project_id and snapshot.revision=head.revision")).fetchall()
-            assert len(rows) == len(projects)
+            assert {row["project_id"] for row in rows} == {*projects, raw_group}
             for row in rows:
                 assert row["payload"] is None
                 payload = json.loads(gzip.decompress(row["payload_gzip"]))
                 assert project_facts_content_hash(payload) == row["content_hash"]
-                if row["project_id"] != "project-1":
+                if row["project_id"] == raw_group:
+                    assert payload["leaves"]
+                elif row["project_id"] != "project-1":
                     previous = before[row["project_id"]]
                     for key in ("authority", "source_records", "leaves"):
                         assert payload[key] == previous[key]

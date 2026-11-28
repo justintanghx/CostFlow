@@ -326,6 +326,8 @@ def test_source_refresh_rejects_stale_automatic_edit_before_materializing_amount
 
         try:
             async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                   "values('local','project-1','yes')")
                 await conn.execute("update cloud_project_master set project_name='16970 Cypress Way' "
                                    "where project_id='project-1'")
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
@@ -569,6 +571,8 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
             async with repository._pool.connection() as conn:
                 await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values "
                     "('local','A','Project One'),('local','B','Project Two'),('local','C','Project Three')")
+                await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                   "values('local','A','yes'),('local','B','yes'),('local','C','yes')")
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                     "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),"
                     "('local','01-01-0010','Original',3),('local','01-01-0020','Changed',3)")
@@ -955,7 +959,10 @@ def test_source_rollup_replacement_preserves_peers_and_removes_empty_projects():
 
 @pytest.mark.parametrize("before,after,expected", [
     ({}, {"recognized_project_id": ""}, None),
-    ({"recognized_project_id": ""}, {"recognized_project_id": ""}, [""]),
+    ({"recognized_project_id": ""}, {"recognized_project_id": ""}, None),
+    ({"recognized_project_id": "", "split_project_name": "", "recognized_project_state": ""},
+     {"recognized_project_id": "", "split_project_name": "New address", "recognized_project_state": ""},
+     ["raw:New address", "raw:__costflow_bucket__:project:empty"]),
     ({"recognized_project_id": "A"}, {"recognized_project_id": "B"}, ["A", "B"]),
     ({"recognized_project_id": "A"}, {"recognized_project_id": "A"}, ["A"]),
 ])
@@ -1009,7 +1016,9 @@ def test_scoped_flow_rollup_query_matches_full_after_project_move_and_source_del
         cur.execute("update source_transactions set is_deleted=1 where source_key=%s and record_key='1'", (source,))
         cur.execute("update business_flow_projection_leaf_rows set recognized_project_id='B',output_revision=9 "
                     "where source_key=%s and record_key='2'", (source,))
-        affected = ("", "A", "B")
+        empty_group = next(row for row in before if row["recognized_project_id"].startswith("raw:"))
+        assert empty_group["split_amount"] == 10.25 and empty_group["row_count"] == 1
+        affected = (empty_group["recognized_project_id"], "A", "B")
         partial = [_flow_rollup(row) for row in provider._flow_rollup_rows(affected)]
         merged = _replace_source_flow_rollups(before, partial, affected)
         full = [_flow_rollup(row) for row in provider._flow_rollup_rows(None)]
@@ -1120,6 +1129,8 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
         await asyncio.to_thread(verify_readback)
     try:
         async with repository._pool.connection() as conn:
+            await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                               "values('local','project-1','yes')")
             await conn.execute("update cloud_project_master set project_name='16970 Cypress Way' where project_id='project-1'")
             await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values"
                                "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),('local','01-01-0010','Labor',3)")
@@ -1887,6 +1898,8 @@ def test_source_import_batches_vendor_writes_and_reaches_two_independent_fact_re
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
             async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                   "values('local','project-1','yes')")
                 await conn.execute("update cloud_project_master set project_name='16970 Cypress Way' "
                                    "where project_id='project-1'")
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
@@ -2247,6 +2260,8 @@ def test_unchanged_supplier_refresh_repairs_matching_payees_across_sources_witho
 
         try:
             async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                   "values('local','project-1','yes')")
                 await conn.execute("update cloud_project_master set project_name='16970 Cypress Way' where project_id='project-1'")
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values"
                                    "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),('local','01-01-0010','Labor',3)")
@@ -2385,6 +2400,8 @@ def test_ramp_change_queues_only_resolved_financial_project(postgres_dsn, monkey
             async with repository._pool.connection() as conn:
                 await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values "
                                    "('local','A','Project One'),('local','B','Project Two')")
+                await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                   "values('local','A','yes'),('local','B','yes')")
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                                    "('local','01-00-0000','General',1),('local','01-01-0010','Original',3)")
                 await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
@@ -2545,7 +2562,8 @@ def test_partial_inventory_reads_only_submitted_identities(postgres_dsn):
                         body.model_copy(update={"import_mode": "snapshot"}), org_id="local")
                     assert full.upload_record_keys == partial.upload_record_keys
                     assert full.unchanged_count == 1 and len(full.removed_record_keys) == 998
-                    assert observed.row_counts == [1000, 1000, 0, 0]
+                    # A complete mirror also checks its missing keys for native-owned forms.
+                    assert observed.row_counts == [1000, 1000, 0, 0, 0]
                     await conn.commit()
                     await cur.execute("update source_transactions set amount='11' where record_key='partial-1'")
                     stale = await compare_source_inventory(cur, body, org_id="local")

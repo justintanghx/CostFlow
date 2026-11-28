@@ -2564,7 +2564,7 @@ _Foundation / domain modules (package root)._
 | `costflow/contract_engine.py` | 3 | 0 | 15 | Contract bookkeeping for the 科目视角 contract columns (Phase 5). |
 | `costflow/cost_code.py` | 2 | 5 | 8 | Loader and resolver for ``Explanation of Scope 中英文.xlsx``. |
 | `costflow/cost_code_display.py` | 1 | 3 | 1 | Pure Cost Code display formatting shared by every presentation path. |
-| `costflow/cost_logic.py` | 1 | 16 | 1 | Shared cost-calculation rules for analysis views. |
+| `costflow/cost_logic.py` | 1 | 17 | 1 | Shared cost-calculation rules for analysis views. |
 | `costflow/cost_rollup.py` | 1 | 21 | 0 | Shared cost rollup helpers for all v2 grid views. |
 | `costflow/db.py` | 31 | 5 | 279 | Legacy/migration SQLite schema plus the device-private settings store. |
 | `costflow/deployment.py` | 0 | 0 | 0 | Desktop deployment and data identity, fixed for the life of the process. |
@@ -2577,7 +2577,7 @@ _Foundation / domain modules (package root)._
 | `costflow/locks.py` | 0 | 0 | 0 | Process-wide locks shared by the browser-automation / Excel-write workers. |
 | `costflow/master_data_sync.py` | 5 | 17 | 8 | Master-data mirror sync and flow recognition cache services. |
 | `costflow/paths.py` | 0 | 25 | 0 | Application-root path resolution and the standard project folders. |
-| `costflow/project_map.py` | 10 | 37 | 28 | Project sheet loader + fuzzy address-to-Name resolver. |
+| `costflow/project_map.py` | 10 | 36 | 28 | Project sheet loader + fuzzy address-to-Name resolver. |
 | `costflow/schema.py` | 1 | 14 | 7 | Canonical physical schema for ``Lark&Ramp_total``. |
 | `costflow/split_engine.py` | 6 | 3 | 65 | Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭). |
 | `costflow/text_utils.py` | 0 | 17 | 0 | Pure text / record parsing helpers. |

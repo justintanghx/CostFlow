@@ -255,6 +255,15 @@ def test_contract_balance_across_projected_batches(postgres_dsn, specific_first)
                 await project_rows(["z-specific","a-other"])
                 assert await read() == expected
 
+                # A dictionary scan must stage the same cross-payment balances as the normal FLOW worker.
+                from business_api.cost_code_projection_jobs import _changed_records
+                from business_api.flow_leaf_projection import stage_cost_code_projection_candidates
+
+                staged_job = {"job_id": "scope-dictionary"}
+                assert await stage_cost_code_projection_candidates(cur, job=staged_job) == 2
+                assert staged_job["_cost_code_cell_merge"]
+                assert await _changed_records(cur, merged_cells=True) == []
+
                 # An edit of one allocation must fence and recalculate competing payments.
                 from types import SimpleNamespace
 

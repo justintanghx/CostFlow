@@ -176,6 +176,13 @@ async def rebuild_flow_leaf_projection(
                 (source_key, source_key),
             )
         return 0
+    return await _project_source_rows(cur, sources, source_key=source_key, source_records=source_records,
+                                      output_revision=output_revision, job=job)
+
+
+async def _project_source_rows(cur, sources, *, source_key, source_records, output_revision, job, staging=False):
+    """Use the same allocation and cell merge for live projection and dictionary candidates."""
+    target = {"table_name": "costflow_cost_code_projection_candidates"} if staging else {}
     from .contract_reset_plan import bind_reset_sources
     await bind_reset_sources(cur, job or {}, sources)
     manual_by_key, manual_by_record_id = await _manual_rows(
@@ -342,7 +349,11 @@ async def rebuild_flow_leaf_projection(
         )
 
     projection_task = asyncio.create_task(project_batches())
-    if source_records is not None:
+    if staging:
+        # The caller just created the empty transaction-local candidate table.
+        delete_task = asyncio.get_running_loop().create_future()
+        delete_task.set_result(None)
+    elif source_records is not None:
         source_keys, record_keys = zip(*source_records, strict=True)
         delete_task = asyncio.create_task(
             cur.execute(
@@ -386,6 +397,7 @@ async def rebuild_flow_leaf_projection(
                             cur,
                             [],
                             copy_batch_queue=copy_batch_queue,
+                            **target,
                         )
                     )
                     pipeline_tasks.add(persist_task)
@@ -495,6 +507,7 @@ async def rebuild_flow_leaf_projection(
             cur,
             pending_rows,
             copy_batches=automatic_copy_batches + manual_copy_batches,
+            **target,
         )
     )
     try:
@@ -574,6 +587,12 @@ async def stage_cost_code_projection_candidates(
     cost_code_rows = await _cost_code_rows(cur)
     vendor_rows = await _vendor_authority_rows(cur)
     contract_rows = await _contract_authority_rows(cur)
+    source_contracts = any("_source_contract" in _json_dict(row.get("contract_raw_json")) for row in contract_rows)
+    if source_contracts or any(_source_bound_rules(source) for source in sources):
+        await _project_source_rows(cur, sources, source_key="", source_records=None, output_revision=0, job=job, staging=True)
+        job["_cost_code_cell_merge"] = True
+        job["_cost_code_contract_inputs"] = source_contracts
+        return len(sources)
     projected, copy_batches = await _automatic_projection_batches(
         automatic_sources,
         project_rows=project_rows,
@@ -2189,7 +2208,7 @@ def _project_from_row(row: dict[str, Any]) -> Project:
     project_number = _text(row.get("project_number"))
     raw = _json_dict(row.get("raw_json"))
     parent_override = raw.get("parent_id") if "parent_id" in raw else None
-    from costflow.project_map import participates_in_cost_summary
+    from costflow.cost_logic import participates_in_cost_summary
     return make_project(
         project_id,
         _text(row.get("project_name")),
@@ -2465,7 +2484,8 @@ def automatic_leaf_allocation(leaf, assessments):
         invoice_relation_state=work.get("invoice_relation_state", "") if isinstance(work, dict)
             and work.get("source_item_id") == source_item_id else "",
         source_supplier_name="" if getattr(leaf, "vendor_is_manual", False) else getattr(leaf, "source_supplier_name", "")), assessments)
-    if len(rows) != 1 or not rows[0].contract_id or rows[0].project_id != leaf.project_id:
+    if (len(rows) != 1 or not rows[0].contract_id or rows[0].project_id != leaf.project_id
+            or rows[0].basis.startswith("remaining_contract_amount:")):
         return None
     allocation = {**metadata, **asdict(rows[0]), "supplier_key": leaf.vendor_id}
     return allocation if allocation != metadata else None

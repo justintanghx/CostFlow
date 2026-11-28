@@ -434,6 +434,10 @@ def test_first_hidden_project_retains_source_and_calculates_history_when_shown(p
                     "where project_id='project-1'")).fetchone() is None
                 assert (await (await conn.execute("select sum(split_amount) as total from "
                     "business_flow_projection_leaf_rows where is_leaf")).fetchone())["total"] == 150
+                from business_api.project_publication_inputs import _global_repair_required
+
+                async with conn.cursor() as cur:
+                    assert not await _global_repair_required(cur, "local")
             change = MutationDryRunRequest(operation="upsert", entity_type="project_profile", entity_id="project-1",
                 expected_revision=0, client_mutation_id=uuid.uuid4().hex,
                 payload={"field_key":"show_in_cost_summary","new_value":"yes","project_id":"project-1"})

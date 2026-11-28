@@ -1299,7 +1299,7 @@ class PostgresBusinessRepository:
         profile_participated = None
         if (body.entity_type == "project_profile" and body.operation == "upsert"
                 and body.payload.get("field_key") in {"cost_owner", "show_in_cost_summary"}):
-            from costflow.project_map import participates_in_cost_summary
+            from costflow.cost_logic import participates_in_cost_summary
 
             old_profile = await read_authoritative_mutation(cur, body, user=user)
             profile_participated = participates_in_cost_summary(

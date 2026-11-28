@@ -196,6 +196,25 @@ def allocation_inputs(*, shares=(12000, 3000), amount=150):
     return inputs, leaf
 
 
+def test_legacy_leaves_share_remaining_balance_after_billable_fixed_choices():
+    from business_api.analysis_projections import _p1_ledger_contracts
+    from costflow.services.contract_matching import LeafKey, match_contracts
+
+    inputs, _ = allocation_inputs()
+    contracts = _p1_ledger_contracts([{**row, "physical_lines": [row]} for row in inputs.contract_rows],
+        project_rows=[{"project_id": "project-1", "project_name": "Project"}])
+    first, second = sorted(c.contract_id for c in contracts)
+    base = LeafKey("a", CODE, amount=80, project_id="project-1", vendor_id="supplier-1")
+    leaves = [base, replace(base, row_id="b"), replace(base, row_id="z", amount=10),
+              replace(base, row_id="excluded", amount=90, participates_in_cost=False)]
+    choices = {"z": [first], "excluded": [first]}
+    for order in (leaves, tuple(reversed(leaves))):
+        result = match_contracts(order, contracts, choices, cost_code_dictionary={CODE})
+        expected = {"a": [(first, 8000)], "b": [(first, 1000), (second, 7000)]}
+        for key, rows in expected.items():
+            assert [(a.contract_id, a.amount_minor) for a in result.allocations_by_row[key]] == rows
+
+
 @pytest.mark.parametrize("code", ["02-00-0000", "01-00-0000", ""])
 def test_final_leaf_match_does_not_reclassify_retained_code_through_source_fallback(code):
     from business_api.analysis_projections import _p1_ledger_contracts

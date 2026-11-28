@@ -55,6 +55,8 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                     "select 'local','scale-'||lpad(n::text,3,'0'),'Scale Project '||lpad(n::text,3,'0') "
                     "from generate_series(1,437) n")
+                await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                   "select org_id,project_id,'yes' from cloud_project_master where org_id='local'")
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                     "('local','01-00-0000','General',1),('local','01-01-0010','Original',3)")
                 # A real empty baseline keeps the output and revision counter aligned.

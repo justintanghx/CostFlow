@@ -832,6 +832,8 @@ async def _dictionary_worker(dsn, has_sources):
     await _seed(repository)
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
+            await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                               "values('local','project-1','yes')")
             if not has_sources:
                 await cur.execute("delete from business_flow_projection_leaf_rows")
                 await cur.execute("delete from business_vendor_resolution_rows")

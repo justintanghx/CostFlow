@@ -13,6 +13,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Mapping, Optional
 
+from .cost_logic import participates_in_cost_summary
 from .db import Database, MasterDataMirrorDAO
 from .project_map import (
     ProjectIndex,
@@ -23,7 +24,6 @@ from .project_map import (
     VendorResolver,
     make_project,
     make_vendor,
-    participates_in_cost_summary,
 )
 from .schema import Record
 

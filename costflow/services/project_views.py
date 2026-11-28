@@ -1409,7 +1409,7 @@ def project_info_values(project: Mapping[str, Any], profile: Mapping[str, Any]) 
 
 
 def _effective_show_in_cost_summary(profile: Mapping[str, Any]) -> str:
-    from costflow.project_map import participates_in_cost_summary
+    from costflow.cost_logic import participates_in_cost_summary
 
     profile = profile or {}
     visible = participates_in_cost_summary(profile.get("show_in_cost_summary"), profile.get("cost_owner"))

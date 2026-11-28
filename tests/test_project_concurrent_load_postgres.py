@@ -130,6 +130,8 @@ async def _seed_load(repository):
             await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                                "values('local',%s,%s) on conflict(org_id,project_id) do update "
                                "set project_name=excluded.project_name", (pid, name))
+            await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                               "values('local',%s,'yes')", (pid,))
             await conn.execute("insert into cloud_permission_rules(id,org_id,subject_id,scope_type,scope_value,action,effect) "
                                "values(%s,'local',%s,'project',%s,'edit_scope','allow')",
                                (f"scope-{project}", f"load-user-{project}", pid))

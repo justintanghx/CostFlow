@@ -40,6 +40,8 @@ async def _published_flows(repository, user, flows):
         async with conn.cursor() as cur:
             await cur.execute("update cloud_project_master set project_name='16970 Cypress Way' "
                               "where project_id='project-1'")
+            await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                              "values('local','project-1','yes')")
             await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                               "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),"
                               "('local','01-01-0010','Labor',3)")

@@ -308,6 +308,8 @@ def _master_import_app(dsn):
             async with repository._pool.connection() as connection:
                 async with connection.cursor() as cursor:
                     await cursor.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local','peer','Synthetic peer')")
+                    await cursor.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                         "values('local','project-1','yes'),('local','peer','yes')")
                     await cursor.execute("update source_transactions set desc_project='Published project',desc_cost_code='01-01-0010'")
                     await _seal_source_inputs(cursor)
                     await rebuild_project_analysis(cursor, {"job_id": uuid.uuid4().hex, "project_ids": []})

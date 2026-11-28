@@ -31,6 +31,8 @@ def test_recognized_code_edit_replaces_one_published_detail(postgres_dsn, source
                 return [dict(row) for row in await (await conn.execute(sql, params)).fetchall()]
         try:
             async with repo._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                   "values('local','project-1','yes')")
                 await conn.execute("update cloud_project_master set project_name='16970 Cypress Way' where project_id='project-1'")
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                     "('local','01-00-0000','General',1),('local','01-74-0000','Cleaning',2),"

@@ -99,6 +99,8 @@ def test_parent_update_replay_old_version_and_independent_complete_clients(postg
                         entity_type="project_master", entity_id="project-1", client_mutation_id=uuid.uuid4().hex,
                         payload={"field_key": "project_info_project_name", "new_value": "Project One"}),
                         UserContext(user_id="lark-owner", role="super_admin"))
+                    await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                       "values('local','project-1','yes')")
                     from business_api.authority_jobs import recalculate_contract_rollups
                     await recalculate_contract_rollups(cur, {"job_id": uuid.uuid4().hex,
                         "project_ids": ["project-1"], "job_type": "recalculate_contract_rollups"})
@@ -326,6 +328,8 @@ def test_new_source_version_preserves_manual_split_deleted_child_and_other_proje
                 for project in _project_rows():
                     await conn.execute("insert into cloud_project_master(org_id,project_id,project_number,project_name) values('local',%s,%s,%s)",
                         (project["project_id"], project["project_number"], project["project_name"]))
+                    await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                       "values('local',%s,'yes')", (project["project_id"],))
                 for code in _cost_code_rows():
                     await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values('local',%s,%s,%s)",
                         (code["code"], code["description"], code["level"]))

@@ -573,8 +573,11 @@ async def _rebuild_contract_attributions(
                   "(select * from unnest(%s::text[],%s::text[]))" if source_records is not None else "")
     scoped_params = (([r[0] for r in source_records], [r[1] for r in source_records])
                      if source_records is not None else ())
+    from .financial_authority import p1_effective_in_dynamic_sql
+    default_include = p1_effective_in_dynamic_sql(source_alias="source", cell_alias="cell")
+    include = leaf_override_sql("include_in_dynamic", f"case when {default_include} then 'yes' else 'no' end")
     await cur.execute(
-        f"""select leaf.row_id,leaf.source_key,leaf.record_key,leaf.org_id,leaf.output_revision,{project_group_sql()} as recognized_project_id,
+        f"""select leaf.row_id,leaf.source_key,leaf.record_key,leaf.org_id,leaf.output_revision,({include})='yes' as participates_in_cost,{project_group_sql()} as recognized_project_id,
           coalesce(leaf.recognized_project_name,'') as project_name,
           {effective_recognized_code_sql()} as cost_code,
           leaf.split_amount,
@@ -630,6 +633,7 @@ async def _rebuild_contract_attributions(
             vendor_id=_text(row.get("vendor_id")),
             vendor_is_manual=bool(row.get("vendor_is_manual")),
             source_supplier_name=_attribution_source_supplier_name(row),
+            participates_in_cost=bool(row.get("participates_in_cost")),
             contract_allocation=_json_object(row.get("contract_allocation")),
             warning_flags=_contract_warning_flags(row.get("warning_flags")),
         )

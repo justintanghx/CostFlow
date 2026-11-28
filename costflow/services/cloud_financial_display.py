@@ -95,12 +95,13 @@ def build_cloud_financial_display(
     omit it only when ``rows`` is itself the complete verified working set.
     """
     flow_only_status = None
-    if financial_contract is None and view_key == "flow":
+    if financial_contract is None and view_key in {"flow", "project_info", "cost_summary"}:
         from .scope_status_summary import ScopeStatusSummaryError, validate_flow_only_status_summary
 
         try:
             flow_only_status = validate_flow_only_status_summary(scope_status_summary,
-                scope_key=scope_key, flow_revision=snapshot_revision)
+                scope_key=scope_key, flow_revision=(snapshot_revision if view_key == "flow" else
+                    _mapping(scope_status_summary).get("flow_projection_revision")))
         except ScopeStatusSummaryError as exc:
             raise CloudFinancialDisplayError("FLOW financial availability identity is invalid") from exc
         contract = {"revision": "", "content_hash": ""}
