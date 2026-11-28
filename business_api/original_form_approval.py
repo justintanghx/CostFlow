@@ -26,7 +26,7 @@ def _controls(form):
     if isinstance(form, str):
         form = json.loads(form)
     if isinstance(form, list):
-        return [c for item in form for c in _controls(item)]
+        return [c for item in form if isinstance(item, (dict, list)) for c in _controls(item)]
     if not isinstance(form, dict):
         return []
     result = []
