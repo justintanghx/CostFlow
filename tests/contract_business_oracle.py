@@ -135,7 +135,12 @@ def allocation_reference(details, contracts):
         remaining = detail.amount_minor
         for index, (cid, code) in enumerate(sorted(capacity)):
             available = max(0, capacity[cid, code] - used[detail.project_id, cid, code])
-            amount = remaining if index == len(capacity) - 1 or remaining <= 0 else min(remaining, available)
+            if index == len(capacity) - 1:
+                amount = remaining
+            elif remaining < 0:
+                amount = -min(-remaining, max(0, used[detail.project_id, cid, code]))
+            else:
+                amount = min(remaining, available)
             if amount or detail.amount_minor == 0:
                 key = (detail.source_item_id, detail.project_id, code, cid)
                 if key in output:

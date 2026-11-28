@@ -2094,6 +2094,7 @@ def test_worker_source_payload_applies_only_permitted_business_overrides() -> No
     expected.update(
         {
             "amount": "700",
+            "_include_in_dynamic_override": "no",
             "_amount_override_applied": True,
             "_original_source": source,
         }
