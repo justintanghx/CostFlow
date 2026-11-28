@@ -9,9 +9,9 @@
 Integrates project budgets, contracts, approvals, and payments to support cost tracking, multidimensional analysis, and reconciliation.
 
 <!-- release:start -->
-**Published desktop release: [2.4.26](https://github.com/justintanghx/CostFlow/tree/v2.4.26) · Windows x64**
+**Published desktop release: [2.4.33](https://github.com/justintanghx/CostFlow/tree/v2.4.33) · Windows x64**
 
-[Download Windows installer (Full Setup)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.26.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.26)
+[Download Windows installer (Full Setup)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.33.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.33)
 
 For a new installation, use Full Setup above. For an existing installation, use the in-app update prompt.
 <!-- release:end -->
@@ -73,15 +73,12 @@ The repository is private, so source and GitHub release pages require repository
 ## Published version and direction
 
 <!-- highlights:start -->
-**Available in 2.4.26**
+**Available in 2.4.33**
 
-- Make Lark primary sign-in; move native password login into About.
-- Hide native password changes for Lark sessions without changing account permissions.
-- Refresh project type and cost-owner display without recomputing financial facts.
-- Use verified small grid deltas for Project Info and Cost Summary when the matching API is deployed; keep safe full-response fallback.
-- Recover budget preview results after timeouts or lost replies using the original request, with no duplicate import or automatic confirmation; preserve batch progress and diagnostics.
+- After sign-in, export the local view and use full local FLOW data for search and filters.
+- Lark sign-in uses the system HTTPS handler used in 2.4.26.
 
-Published source: [`36f55ef607eb`](https://github.com/justintanghx/CostFlow/commit/36f55ef607eb120d8b7337203f5581efa480f212).
+Published source: [`3429994f2924`](https://github.com/justintanghx/CostFlow/commit/3429994f2924b229e9298523d13842b4337a1d53).
 <!-- highlights:end -->
 
 **Planned work:** continue improving review clarity, large-data responsiveness, integration reliability, and account experience. Version 3.0 work is in development; it is not included in the published capabilities described here. Priorities and release timing remain subject to verification.
