@@ -75,9 +75,10 @@ def test_exact_descriptions_and_global_labels_publish_without_guessing(postgres_
                             assert [float(row["split_amount"]) for row in grouped[name]] == [31.17, 68.83], grouped
                             assert all(row["recognized_project_id"] == project for row in grouped[name])
                         mixed = grouped["mixed"]
-                        assert sum(float(row["split_amount"]) for row in mixed) == 100, grouped
-                        assert all(not row["recognized_project_id"] for row in mixed)
-                        assert any("project_unresolved" in str(row["warning_flags"]) for row in mixed)
+                        assert [float(row["split_amount"]) for row in mixed] == [31.17, 68.83]
+                        assert mixed[0]["recognized_project_id"] == "A"
+                        assert not mixed[1]["recognized_project_id"]
+                        assert "no_project_name" in mixed[1]["warning_flags"]
                         nonliteral = grouped["nonliteral"]
                         assert [float(row["split_amount"]) for row in nonliteral] == [31.17, 68.83]
                         assert all(not row["recognized_project_id"] for row in nonliteral)

@@ -863,28 +863,28 @@ _Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭).._
 | method | `SplitEngine.reset_record_to_auto` | 1206 | 返回初始(item #4 S3)：把一条流程的拆分恢复为系统自动拆分，丢弃人工拆分/识别。 |
 | method | `SplitEngine.rerecognize_unmatched` | 1211 | 第二批 ④ + ① 动态识别: 重新识别"没认出来"或"指向已删项目"的叶子行。 |
 | method | `SplitEngine._source_contract_split `(private)`` | 1259 |  |
-| method | `SplitEngine.original_flow` | 1420 |  |
-| method | `SplitEngine.auto_split` | 1461 | Build the initial tree for ``record`` (item 1, bullets ①–③). |
-| method | `SplitEngine.subtree_row_ids` | 1699 | Return ``row_id`` plus every descendant split-row id (二级/三级). |
-| method | `SplitEngine.insert_child` | 1720 |  |
-| method | `SplitEngine.delete_row` | 1757 |  |
-| method | `SplitEngine.snapshot_subtree` | 1797 | 条23: 删除某拆分行**前**, 把该行 + 其全部后代快照成 dict 列表(供恢复)。 |
-| method | `SplitEngine.restore_rows` | 1816 | 条23: 把 ``snapshot_subtree`` 的行恢复进引擎, **强制 is_user_modified=True**(否则下次 |
-| method | `SplitEngine._snapshot_to_row `(private)`` | 1841 |  |
-| method | `SplitEngine.on_cell_changed` | 1862 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
-| method | `SplitEngine.rows_to_hide_when_split_hidden` | 1991 | 工具栏「隐藏被拆分行」: 方案甲下隐藏所有"有子行的"行(流程行 + 有科目行的拆分 |
-| method | `SplitEngine._install `(private)`` | 2003 |  |
-| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 2011 |  |
-| method | `SplitEngine._split_amount_limit `(private)`` | 2019 |  |
-| method | `SplitEngine._next_sort_order `(private)`` | 2032 |  |
-| method | `SplitEngine._collect_descendants `(private)`` | 2036 |  |
-| method | `SplitEngine._next_child_index `(private)`` | 2047 | Return the next numeric suffix without reusing deleted row ids. |
-| method | `SplitEngine._row_suffix_int `(private)`` | 2065 |  |
-| method | `SplitEngine._recompute_aggregate `(private)`` | 2071 | 两层聚合: 流程行(L1) = Σ其取数叶子(无子行的行)。无需拆分行(L0)不动。 |
-| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 2093 |  |
-| method | `SplitEngine._propagate_l1_collapse `(private)`` | 2100 | Bullets ⑤ ⑥: 流程行的多项目/多科目被改回单值 → 删掉其拆分科目行(叶子)。 |
-| method | `SplitEngine.to_dict_rows` | 2128 |  |
-| method | `SplitEngine.hydrate_from_db_rows` | 2155 | Restore previously persisted split rows. |
+| method | `SplitEngine.original_flow` | 1421 |  |
+| method | `SplitEngine.auto_split` | 1462 | Build the initial tree for ``record`` (item 1, bullets ①–③). |
+| method | `SplitEngine.subtree_row_ids` | 1700 | Return ``row_id`` plus every descendant split-row id (二级/三级). |
+| method | `SplitEngine.insert_child` | 1721 |  |
+| method | `SplitEngine.delete_row` | 1758 |  |
+| method | `SplitEngine.snapshot_subtree` | 1798 | 条23: 删除某拆分行**前**, 把该行 + 其全部后代快照成 dict 列表(供恢复)。 |
+| method | `SplitEngine.restore_rows` | 1817 | 条23: 把 ``snapshot_subtree`` 的行恢复进引擎, **强制 is_user_modified=True**(否则下次 |
+| method | `SplitEngine._snapshot_to_row `(private)`` | 1842 |  |
+| method | `SplitEngine.on_cell_changed` | 1863 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
+| method | `SplitEngine.rows_to_hide_when_split_hidden` | 1992 | 工具栏「隐藏被拆分行」: 方案甲下隐藏所有"有子行的"行(流程行 + 有科目行的拆分 |
+| method | `SplitEngine._install `(private)`` | 2004 |  |
+| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 2012 |  |
+| method | `SplitEngine._split_amount_limit `(private)`` | 2020 |  |
+| method | `SplitEngine._next_sort_order `(private)`` | 2033 |  |
+| method | `SplitEngine._collect_descendants `(private)`` | 2037 |  |
+| method | `SplitEngine._next_child_index `(private)`` | 2048 | Return the next numeric suffix without reusing deleted row ids. |
+| method | `SplitEngine._row_suffix_int `(private)`` | 2066 |  |
+| method | `SplitEngine._recompute_aggregate `(private)`` | 2072 | 两层聚合: 流程行(L1) = Σ其取数叶子(无子行的行)。无需拆分行(L0)不动。 |
+| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 2094 |  |
+| method | `SplitEngine._propagate_l1_collapse `(private)`` | 2101 | Bullets ⑤ ⑥: 流程行的多项目/多科目被改回单值 → 删掉其拆分科目行(叶子)。 |
+| method | `SplitEngine.to_dict_rows` | 2129 |  |
+| method | `SplitEngine.hydrate_from_db_rows` | 2156 | Restore previously persisted split rows. |
 
 ### `costflow/text_utils.py`
 
@@ -6938,43 +6938,43 @@ _Project-level presenters and edit services for the UI redesign.._
 | function | `fixed_columns_for_view` | 1346 |  |
 | function | `project_info_values` | 1354 |  |
 | function | `_effective_show_in_cost_summary `(private)`` | 1411 |  |
-| function | `_normalize_area_type `(private)`` | 1423 |  |
-| function | `_area_type_label `(private)`` | 1432 |  |
-| function | `_project_is_sub_row `(private)`` | 1439 | 项目是否为「子行」；展示标记与真实父 UID 均须来自显式元数据。 |
-| function | `_project_master_rows `(private)`` | 1457 | 标准项目表行。``non_sub_row_only=True`` → 只返回非子行(顶层、参与识别)项目 |
-| function | `_profile_by_project `(private)`` | 1478 |  |
-| function | `_budget_totals `(private)`` | 1491 | Return each project's detail-reconciled current workbook budget. |
-| function | `_budget_ids `(private)`` | 1550 |  |
-| function | `_signed_contract_totals `(private)`` | 1564 |  |
-| function | `_signed_contract_ids `(private)`` | 1579 |  |
-| function | `ui_analysis_overrides_by_project` | 1593 | Map project_id -> cost-summary cells stored in the legacy UI override settings. |
-| function | `_cost_overrides `(private)`` | 1623 |  |
-| function | `_pending_overrides_by_project `(private)`` | 1638 | Load every active L1/L2/L3 pending lock in one query. |
-| function | `_legacy_contract_row_ids `(private)`` | 1661 |  |
-| function | `_cost_summary_cache_key `(private)`` | 1665 |  |
-| function | `_leaf_split_assignments `(private)`` | 1679 |  |
-| class | `_BucketLeaf `(private)`` | 1734 | contract_incurred_amount 只读的轻量叶子(纯 DB 无引擎)。承诺口径(v18)按 recognized_cost_code |
-| method | `_BucketLeaf.__init__ `(private)`` | 1740 |  |
-| function | `_commitment_incurred_by_project `(private)`` | 1747 | 承诺口径「已发生」(每项目) —— P1 财务单一口径(#5/#7)。 |
-| function | `_budget_own_by_project_code `(private)`` | 1928 | 每(项目,科目码)的 own 预算 ``{pid: {code: own_budget}}`` —— 与科目视角逐码预算同口径 |
-| function | `_proj_level_three `(private)`` | 1975 | Return one project's pending and independent L1 overrun/surplus totals. |
-| function | `_row_str `(private)`` | 2034 | 读 sqlite Row / dict 的列, 列缺失或空 → 空串。 |
-| function | `_assign_leaf_split `(private)`` | 2042 |  |
-| function | `_unconfirmed_assignment `(private)`` | 2192 |  |
-| function | `_flow_rows_by_record_id `(private)`` | 2214 |  |
-| function | `_presenter_flow_rows `(private)`` | 2225 | Resolve presenter rows without ever falling back in Business-API mode. |
-| function | `_project_mappings `(private)`` | 2241 |  |
-| function | `_projects_by_name `(private)`` | 2254 |  |
-| function | `_flow_unconfirmed_without_split_rows `(private)`` | 2268 |  |
-| function | `_source_tokens_from_flow `(private)`` | 2308 |  |
-| function | `_project_info_lineage `(private)`` | 2326 |  |
-| function | `_metric_or_none `(private)`` | 2353 |  |
-| function | `_summary_field_with_ui_override `(private)`` | 2358 |  |
-| function | `_to_float `(private)`` | 2368 |  |
-| function | `_number_or_none `(private)`` | 2382 |  |
-| function | `_to_int `(private)`` | 2388 |  |
-| function | `_clean_token `(private)`` | 2395 |  |
-| function | `_stringify `(private)`` | 2399 |  |
+| function | `_normalize_area_type `(private)`` | 1419 |  |
+| function | `_area_type_label `(private)`` | 1428 |  |
+| function | `_project_is_sub_row `(private)`` | 1435 | 项目是否为「子行」；展示标记与真实父 UID 均须来自显式元数据。 |
+| function | `_project_master_rows `(private)`` | 1453 | 标准项目表行。``non_sub_row_only=True`` → 只返回非子行(顶层、参与识别)项目 |
+| function | `_profile_by_project `(private)`` | 1474 |  |
+| function | `_budget_totals `(private)`` | 1487 | Return each project's detail-reconciled current workbook budget. |
+| function | `_budget_ids `(private)`` | 1546 |  |
+| function | `_signed_contract_totals `(private)`` | 1560 |  |
+| function | `_signed_contract_ids `(private)`` | 1575 |  |
+| function | `ui_analysis_overrides_by_project` | 1589 | Map project_id -> cost-summary cells stored in the legacy UI override settings. |
+| function | `_cost_overrides `(private)`` | 1619 |  |
+| function | `_pending_overrides_by_project `(private)`` | 1634 | Load every active L1/L2/L3 pending lock in one query. |
+| function | `_legacy_contract_row_ids `(private)`` | 1657 |  |
+| function | `_cost_summary_cache_key `(private)`` | 1661 |  |
+| function | `_leaf_split_assignments `(private)`` | 1675 |  |
+| class | `_BucketLeaf `(private)`` | 1730 | contract_incurred_amount 只读的轻量叶子(纯 DB 无引擎)。承诺口径(v18)按 recognized_cost_code |
+| method | `_BucketLeaf.__init__ `(private)`` | 1736 |  |
+| function | `_commitment_incurred_by_project `(private)`` | 1743 | 承诺口径「已发生」(每项目) —— P1 财务单一口径(#5/#7)。 |
+| function | `_budget_own_by_project_code `(private)`` | 1924 | 每(项目,科目码)的 own 预算 ``{pid: {code: own_budget}}`` —— 与科目视角逐码预算同口径 |
+| function | `_proj_level_three `(private)`` | 1971 | Return one project's pending and independent L1 overrun/surplus totals. |
+| function | `_row_str `(private)`` | 2030 | 读 sqlite Row / dict 的列, 列缺失或空 → 空串。 |
+| function | `_assign_leaf_split `(private)`` | 2038 |  |
+| function | `_unconfirmed_assignment `(private)`` | 2188 |  |
+| function | `_flow_rows_by_record_id `(private)`` | 2210 |  |
+| function | `_presenter_flow_rows `(private)`` | 2221 | Resolve presenter rows without ever falling back in Business-API mode. |
+| function | `_project_mappings `(private)`` | 2237 |  |
+| function | `_projects_by_name `(private)`` | 2250 |  |
+| function | `_flow_unconfirmed_without_split_rows `(private)`` | 2264 |  |
+| function | `_source_tokens_from_flow `(private)`` | 2304 |  |
+| function | `_project_info_lineage `(private)`` | 2322 |  |
+| function | `_metric_or_none `(private)`` | 2349 |  |
+| function | `_summary_field_with_ui_override `(private)`` | 2354 |  |
+| function | `_to_float `(private)`` | 2364 |  |
+| function | `_number_or_none `(private)`` | 2378 |  |
+| function | `_to_int `(private)`` | 2384 |  |
+| function | `_clean_token `(private)`` | 2391 |  |
+| function | `_stringify `(private)`` | 2395 |  |
 
 ### `costflow/services/queued_edits.py`
 

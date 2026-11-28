@@ -208,6 +208,12 @@ async def prepare_scalar_edit(cur, body, user, *, operation_id):
     if scope.global_write or scope.write_project_ids is None:
         raise ValueError("scalar preparation requires resolved leaf ownership")
     projects = scope.write_project_ids
+    from .project_rollup_jobs import hidden_cost_projects
+
+    if await hidden_cost_projects(cur, user.org_id, projects):
+        # Hidden projects may lack a financial baseline. The ordinary edit
+        # persists FLOW and recomputes any visible side of a project move.
+        return None
     job = {"job_id": "scalar:" + operation_id, "operation_id": operation_id,
         "job_type": "recalculate_project_rollups", "project_ids": list(projects),
         "_edit_mutation_scope": scope, "request_scope": {

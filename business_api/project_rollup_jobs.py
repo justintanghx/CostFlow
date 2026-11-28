@@ -55,6 +55,8 @@ class PreparedProjectRollup:
     copy_forward: bool = False
     replay: ProjectRollupResult | None = None
     financial_changed: bool = True
+    # Hidden projects have no financial value until their first visible calculation.
+    hidden_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -220,14 +222,14 @@ async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_s
     # Source changes can update total FLOW for a hidden project without
     # calculating a new cost for it. Keep its last immutable publication.
     # A visibility change selects the whole family and reads its full history.
-    selective = scoped_source_records is not None and not full_scope
-    hidden = {str(r["project_id"]) for r in source_rows if selective
-              and _effective_show_in_cost_summary(r) != YES_VALUE}
+    hidden = {str(r["project_id"]) for r in source_rows
+              if _effective_show_in_cost_summary(r) != YES_VALUE}
     active_rows = [row for row in source_rows if row["project_id"] not in hidden]
     if hidden:
         project_ids = tuple(pid for pid in project_ids if pid not in hidden)
-        if not project_ids:
-            return PreparedProjectRollup(project_ids=(), values_by_project={}, copy_forward=True)
+        if not active_rows and not project_ids:
+            return PreparedProjectRollup(project_ids=(), values_by_project={},
+                                         copy_forward=not full_scope, hidden_only=True)
     active_project_ids = tuple(
         str(row.get("project_id") or "").strip()
         for row in active_rows
@@ -316,6 +318,26 @@ def project_financial_detail_values(project_id, facts, budget_allocation, budget
     return values
 
 
+async def hidden_cost_projects(cur, org_id, project_ids):
+    """Return only known, currently hidden scopes. Unknown IDs keep normal authority checks."""
+    if not project_ids:
+        return set()
+    await cur.execute(
+        """select requested.project_id,p.show_in_cost_summary,p.cost_owner,
+                  case when m.project_id is null then '{"original_name_group":true}'::jsonb
+                       else m.raw_json::jsonb end as project_raw_json
+           from unnest(%s::text[]) as requested(project_id)
+           left join cloud_project_master m on m.org_id=%s and m.project_id=requested.project_id
+             and coalesce(m.is_deleted,0)=0
+           left join cloud_project_profile p on p.org_id=%s and p.project_id=requested.project_id
+             and coalesce(p.is_deleted,0)=0
+           where m.project_id is not null or left(requested.project_id,4)='raw:'""",
+        (list(project_ids), org_id, org_id),
+    )
+    return {row["project_id"] for row in await cur.fetchall()
+            if _effective_show_in_cost_summary(row) != YES_VALUE}
+
+
 async def _prepare_project_note_refresh(cur: Any, project_ids: tuple[str, ...]) -> PreparedProjectRollup:
     """Refresh typed note text and edit revisions on verified prior amounts."""
     if not project_ids:
@@ -334,8 +356,14 @@ async def _prepare_project_note_refresh(cur: Any, project_ids: tuple[str, ...]) 
         (ORG_ID, list(project_ids)),
     )
     rows = await cur.fetchall()
-    if {str(row["project_id"]) for row in rows} != set(project_ids):
-        raise FinancialAuthorityError("note refresh has no complete prior financial authority")
+    missing = set(project_ids) - {str(row["project_id"]) for row in rows}
+    if missing:
+        if await hidden_cost_projects(cur, ORG_ID, sorted(missing)) != missing:
+            raise FinancialAuthorityError("note refresh has no complete prior financial authority")
+        project_ids = tuple(project for project in project_ids if project not in missing)
+        if not project_ids:
+            return PreparedProjectRollup(project_ids=(), values_by_project={}, copy_forward=True,
+                                         hidden_only=True, financial_changed=False)
     values_by_project = {}
     for row in rows:
         values = deepcopy(_json_object(row["values"]))

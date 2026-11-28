@@ -1055,6 +1055,7 @@ class PostgresReadModelProvider:
             if values.get("summary_show_in_cost_summary") is False:
                 continue
             if (profile.get("display_project_uid") and "show_in_cost_summary" in profile
+                    and (profile.get("revision") or profile.get("show_in_cost_summary") or profile.get("cost_owner"))
                     and _effective_show_in_cost_summary(profile) != YES_VALUE):
                 continue
             if (
@@ -4675,10 +4676,11 @@ def _project_parent_uid(row: Mapping[str, Any]) -> str:
 
 
 def _effective_show_in_cost_summary(row: Mapping[str, Any]) -> str:
-    text = _text(row.get("show_in_cost_summary"))
-    default = YES_VALUE if (_text(row.get("cost_owner"))
-                            or _json_dict(row.get("project_raw_json")).get("original_name_group") is True) else NO_VALUE
-    return _canonical_yes_no(text, default=default)
+    from costflow.project_map import participates_in_cost_summary
+
+    visible = participates_in_cost_summary(row.get("show_in_cost_summary"), row.get("cost_owner"),
+        original_name_group=_json_dict(row.get("project_raw_json")).get("original_name_group") is True)
+    return YES_VALUE if visible else NO_VALUE
 
 
 def _canonical_yes_no(value: Any, *, default: str) -> str:

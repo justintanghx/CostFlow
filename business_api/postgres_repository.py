@@ -1296,6 +1296,14 @@ class PostgresBusinessRepository:
                 for row_id in sorted(assigned_ids.intersection(materialized_ids)):
                     await rebase_assignment_split_guard(cur, history, row_id=row_id, previous_revision=0,
                                                         desired={"is_deleted": 0}, user=user, extra_actions=history_actions or ())
+        profile_participated = None
+        if (body.entity_type == "project_profile" and body.operation == "upsert"
+                and body.payload.get("field_key") in {"cost_owner", "show_in_cost_summary"}):
+            from costflow.project_map import participates_in_cost_summary
+
+            old_profile = await read_authoritative_mutation(cur, body, user=user)
+            profile_participated = participates_in_cost_summary(
+                old_profile.get("show_in_cost_summary"), old_profile.get("cost_owner"))
         before_effects = await read_effects(cur, body, user, lock=True, before_forward=True) if history is not None else []
         if restore is None:
             if prepared_accounting is not None:
@@ -1330,6 +1338,13 @@ class PostgresBusinessRepository:
         authoritative = _normalize_authoritative_snapshot(
             await read_authoritative_mutation(cur, body, user=user)
         )
+        same_participation = (profile_participated is not None and
+                              profile_participated == participates_in_cost_summary(
+                                  authoritative.get("show_in_cost_summary"), authoritative.get("cost_owner")))
+        if same_participation:
+            from .impact import ImpactGraph
+
+            impact = ImpactGraph().resolve(body.operation, body.entity_type)
         if scalar_edit is not None:
             from .financial_edit import publish_scalar_edit, scalar_committed_delta
 
@@ -1506,7 +1521,10 @@ class PostgresBusinessRepository:
         )
         if body.entity_type in {"contract_ledger", "contract_ledger_line"}:
             contract_projects.update(await contract_project_scope(cur, body, user))
-        project_ids, request_scope = await _derive_mutation_job_scope(cur, body=body, authoritative=authoritative)
+        if same_participation:
+            project_ids, request_scope = list(_job_project_ids(body)), {}
+        else:
+            project_ids, request_scope = await _derive_mutation_job_scope(cur, body=body, authoritative=authoritative)
         held_scope = getattr(cur.connection, "_costflow_dependency_scope", None)
         if held_scope and held_scope[1].write_project_ids is not None:
             exact = held_scope[1]
@@ -1519,11 +1537,11 @@ class PostgresBusinessRepository:
                                  comparison_project_ids=list(exact.comparison_project_ids or ()))
         from .dependency_scopes import mutation_changes_candidates
 
-        request_scope["candidate_change"] = mutation_changes_candidates(body)
+        request_scope["candidate_change"] = not same_participation and mutation_changes_candidates(body)
         request_scope["mutation_entity_type"] = body.entity_type
         from .impact import mutation_changes_financial_values
 
-        request_scope["financial_change"] = mutation_changes_financial_values(body)
+        request_scope["financial_change"] = not same_participation and mutation_changes_financial_values(body)
         request_scope["requires_supplier_rollup"] = "recalculate_supplier_rollups" in impact.compute_jobs
         publication_projects = contract_projects | (set(project_ids) if body.entity_type == "split_row" else set())
         if scalar_edit is not None:

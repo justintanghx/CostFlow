@@ -1409,15 +1409,11 @@ def project_info_values(project: Mapping[str, Any], profile: Mapping[str, Any]) 
 
 
 def _effective_show_in_cost_summary(profile: Mapping[str, Any]) -> str:
-    text = str((profile or {}).get("show_in_cost_summary") or "").strip()
-    if text in {"是", "否"}:
-        return text
-    folded = text.casefold()
-    if folded in {"yes", "y", "true", "1"}:
-        return "是"
-    if folded in {"no", "n", "false", "0"}:
-        return "否"
-    return "是" if str((profile or {}).get("cost_owner") or "").strip() else "否"
+    from costflow.project_map import participates_in_cost_summary
+
+    profile = profile or {}
+    visible = participates_in_cost_summary(profile.get("show_in_cost_summary"), profile.get("cost_owner"))
+    return "是" if visible else "否"
 
 
 def _normalize_area_type(value: Any) -> str:

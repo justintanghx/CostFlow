@@ -30,7 +30,7 @@ def test_eager_multi_contract_publication_reaches_two_native_clients(
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "eager")
     inputs, leaf = allocation_inputs()
     allocation = {"allocations": leaf["contract_allocations_json"]} if manual_choice else {}
-    expected_paid = [30, 120] if manual_choice else [75, 75]
+    expected_paid = [30, 120] if manual_choice else [50, 100]
     expected_incurred = 220 if manual_choice else 200
 
     async def scenario():
@@ -83,12 +83,12 @@ def test_eager_multi_contract_publication_reaches_two_native_clients(
                     leaves = await cur.fetchall()
                     assert sum(row["split_amount"] for row in leaves) == 150
                     if original_source:
-                        assert len(leaves) == 2 and all(row["split_amount"] == 75 for row in leaves)
+                        assert sorted(row["split_amount"] for row in leaves) == [50, 100]
                         assert all(not row["is_user_modified"] for row in leaves)
                         assert {row["contract_allocation"]["contract_id"] for row in leaves} == {
                             row["contract_id"] for row in inputs.contract_rows}
                         assert all(row["contract_allocation"]["source_item_id"] == "ramp:allocation-payment:0"
-                                   and row["contract_allocation"]["assumed_average"] for row in leaves)
+                                   and not row["contract_allocation"]["assumed_average"] for row in leaves)
                         await cur.execute("select count(*) as count from split_rows")
                         assert (await cur.fetchone())["count"] == 0
                     elif not manual_choice:
@@ -110,9 +110,10 @@ def test_eager_multi_contract_publication_reaches_two_native_clients(
                         assert sorted(json.loads(attribution["contract_ids_json"])) == sorted(
                             row["contract_id"] for row in inputs.contract_rows)
                         allocations = json.loads(attribution["allocations_json"])
-                        expected_allocations = [{**item, "amount_minor": 7500,
-                            "basis": "equal_contract_then_code:exact_cost_code", "assumed_average": True}
-                            for item in leaf["contract_allocations_json"]]
+                        expected_allocations = [{**item, "amount_minor": share,
+                            "basis": "remaining_contract_amount:exact_cost_code", "assumed_average": False}
+                            for item, share in zip(sorted(leaf["contract_allocations_json"], key=lambda a: a["contract_id"]),
+                                                   (10000, 5000), strict=True)]
                         assert sorted(allocations, key=lambda item: item["contract_id"]) == sorted(
                             expected_allocations, key=lambda item: item["contract_id"])
                         assert sum(item["amount_minor"] for item in allocations) == 15000

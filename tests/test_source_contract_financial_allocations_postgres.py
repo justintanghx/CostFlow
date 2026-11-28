@@ -366,6 +366,9 @@ async def seed(cur, contracts, *, project, code, vendor, amount, original_source
     for project_id in projects:
         await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                           "values('local',%s,%s) on conflict(org_id,project_id) do nothing", (project_id, project_id))
+        await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                          "values('local',%s,'yes') on conflict(org_id,project_id) do update "
+                          "set show_in_cost_summary=excluded.show_in_cost_summary", (project_id,))
     await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) "
                       "values('local',%s,'Scope',3)", (code,))
     await cur.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) "
@@ -402,6 +405,53 @@ async def seed(cur, contracts, *, project, code, vendor, amount, original_source
         %s,'Supplier','confirmed',1,1)""", (vendor,))
 
 
+@pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
+def test_first_hidden_project_retains_source_and_calculates_history_when_shown(postgres_dsn):
+    from business_api.impact import ImpactGraph
+    from business_api.models import ComputeJobStartRequest, MutationDryRunRequest, UserContext
+
+    expected, manual = allocation_inputs()
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        actor = UserContext(user_id="admin", role="super_admin")
+        try:
+            async with repository._pool.connection() as connection:
+                async with connection.cursor() as cur:
+                    await seed(cur, expected.contract_rows, project="project-1", code=manual["cost_code"],
+                               vendor="supplier-1", amount=150, original_source=True)
+                    await cur.execute("update cloud_project_master set project_name='project-1' where project_id='project-1'")
+                    await cur.execute("update cloud_project_profile set show_in_cost_summary='no' where project_id='project-1'")
+            for kind in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution",
+                         "recalculate_supplier_rollups", "recalculate_contract_rollups", "recalculate_project_rollups"):
+                await repository.queue_compute_job(ComputeJobStartRequest(job_type=kind, idempotency_key="hidden-"+kind,
+                    source_key="ramp" if kind in {"fingerprint_source_rows", "rebuild_split_rows"} else ""),
+                    user=actor, operation_id="hidden", diagnostics_id="hidden")
+                done = await repository.run_queued_compute_jobs(max_jobs=1)
+                assert done.completed == 1, done.model_dump()
+            async with repository._pool.connection() as conn:
+                assert await (await conn.execute("select 1 from business_project_financial_current_read "
+                    "where project_id='project-1'")).fetchone() is None
+                assert (await (await conn.execute("select sum(split_amount) as total from "
+                    "business_flow_projection_leaf_rows where is_leaf")).fetchone())["total"] == 150
+            change = MutationDryRunRequest(operation="upsert", entity_type="project_profile", entity_id="project-1",
+                expected_revision=0, client_mutation_id=uuid.uuid4().hex,
+                payload={"field_key":"show_in_cost_summary","new_value":"yes","project_id":"project-1"})
+            await repository.commit_mutation(change, user=actor, impact=ImpactGraph().resolve_mutation(change),
+                                             operation_id="show-history", diagnostics_id="show-history")
+            done = await repository.run_queued_compute_jobs(max_jobs=20)
+            assert done.completed and done.completed == done.attempted, done.model_dump()
+            async with repository._pool.connection() as conn:
+                shown = await (await conn.execute("select values from business_project_financial_current_read "
+                    "where org_id='local' and project_id='project-1'")).fetchone()
+                assert shown["values"]["summary_paid_amount"] == 150
+                assert shown["values"]["summary_incurred_cost"] == 200
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 async def facts(cur, project):
     inputs = await load_project_financial_inputs(cur, (project,))
     return inputs, compute_project_financial_facts(inputs)[0][project]
@@ -418,15 +468,15 @@ def test_persisted_allocations_reach_real_financial_and_scalar_loaders(postgres_
                 async with connection.cursor() as cur:
                     await seed(cur, expected.contract_rows, project="project-1", code=manual["cost_code"],
                                vendor="supplier-1", amount=150)
-                    # An old manually retained leaf may receive a server-proven
-                    # automatic average. Consume that persisted decision, not a new average.
+                    # Use the persisted remaining-balance allocation for an unassigned manual leaf.
                     await _rebuild_contract_attributions(cur, project_ids=("project-1",), output_revision=1)
                     _, automatic = await facts(cur, "project-1")
                     assert automatic.paid == 150 and automatic.incurred == 200
                     await cur.execute("select allocations_json from business_contract_attribution_rows")
                     allocated = json.loads((await cur.fetchone())["allocations_json"])
-                    assert [item["amount_minor"] for item in allocated] == [7500, 7500]
-                    assert all(item["assumed_average"] for item in allocated)
+                    assert [item["amount_minor"] for item in allocated] == [10000, 5000]
+                    assert all(not item["assumed_average"] and item["basis"] == "remaining_contract_amount:exact_cost_code"
+                               for item in allocated)
 
                     # A real persisted manual 120/30 distribution must remain
                     # 120/30, including its overrun, through the same actual writer.
@@ -497,6 +547,8 @@ def test_typed_multi_allocation_edit_jobs_and_undo(postgres_dsn, monkeypatch, ma
                                vendor="supplier-1", amount=150)
                     await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
                                       "values('local','edit-peer','Other project')")
+                    await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                      "values('local','edit-peer','yes')")
                     await cur.execute("update cloud_project_master set project_name='project-1' where project_id='project-1'")
                     await cur.execute("insert into cloud_cost_code_dict(org_id,code,description,level) "
                                       "values('local','02-00-0000','Other scope',1)")
@@ -618,7 +670,7 @@ def test_typed_automatic_contract_leaf_edit_and_undo(postgres_dsn, monkeypatch, 
     monkeypatch.setenv("BUSINESS_API_MANUAL_SOURCE_AMOUNTS_ENABLED", "0")
     expected, manual = allocation_inputs()
     original_code = manual["cost_code"]
-    selected_contract, sibling_contract = (row["contract_id"] for row in expected.contract_rows)
+    selected_contract, sibling_contract = sorted(row["contract_id"] for row in expected.contract_rows)
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
@@ -636,7 +688,7 @@ def test_typed_automatic_contract_leaf_edit_and_undo(postgres_dsn, monkeypatch, 
                                       "values('local','02-00-0000','Other scope',1)")
 
             # Generate the real source tree and its sealed financial baseline.
-            # Two native contracts produce two 75 leaves, not one 150 leaf.
+            # The first contract covers 100 and the second covers the remaining 50.
             baseline = "automatic-leaf-edit:" + uuid.uuid4().hex
             for kind in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution",
                          "recalculate_supplier_rollups", "recalculate_contract_rollups", "recalculate_project_rollups"):
@@ -666,7 +718,8 @@ def test_typed_automatic_contract_leaf_edit_and_undo(postgres_dsn, monkeypatch, 
                 async with connection.cursor() as cur:
                     original = await read_leaves(cur)
                     assert len(original) == 2
-                    assert all(row["split_amount"] == 75 and not row["is_user_modified"]
+                    assert sorted(row["split_amount"] for row in original.values()) == [50, 100]
+                    assert all(not row["is_user_modified"]
                                and row["contract_allocation"]["source_item_id"] == "ramp:allocation-payment:0"
                                for row in original.values())
                     by_contract = {row["contract_allocation"]["contract_id"]: row_id
@@ -694,10 +747,10 @@ def test_typed_automatic_contract_leaf_edit_and_undo(postgres_dsn, monkeypatch, 
                 pytest.fail("bounded automatic leaf edit jobs did not finish")
 
             async def inspect(*, edited=False):
-                amount = 160 if edited and field == "split_amount" else 75
+                amount = 160 if edited and field == "split_amount" else 100
                 code_changed = edited and field == "recognized_cost_code"
                 code = value if code_changed else original_code
-                incurred = 275 if code_changed else 260 if amount == 160 else 200
+                incurred = 300 if code_changed else 260 if amount == 160 else 200
                 async with repository._pool.connection() as connection:
                     async with connection.cursor() as cur:
                         current = await read_leaves(cur)
@@ -714,7 +767,7 @@ def test_typed_automatic_contract_leaf_edit_and_undo(postgres_dsn, monkeypatch, 
                             assert selected == original[row_id]
 
                         for identity, contract, paid in ((row_id, selected_contract, amount),
-                                                         (sibling_id, sibling_contract, 75)):
+                                                         (sibling_id, sibling_contract, 50)):
                             leaf = await read_financial_edit_leaf(cur, org_id="local", row_id=identity)
                             assert leaf["row_id"] == identity and leaf["split_amount"] == paid
                             ids = json.loads(leaf["contract_ids_json"])
@@ -733,12 +786,12 @@ def test_typed_automatic_contract_leaf_edit_and_undo(postgres_dsn, monkeypatch, 
                                 assert shares[0]["source_item_id"] == "ramp:allocation-payment:0"
 
                         _, calculated = await facts(cur, "project-1")
-                        assert calculated.paid == amount + 75 and calculated.incurred == incurred
+                        assert calculated.paid == amount + 50 and calculated.incurred == incurred
                         costs = {row["cost_code"]: row for row in calculated.cost_codes}
-                        assert costs[original_code]["own_paid_amount"] == (75 if code_changed else amount + 75)
+                        assert costs[original_code]["own_paid_amount"] == (50 if code_changed else amount + 50)
                         assert costs[original_code]["own_incurred_amount"] == (200 if code_changed else incurred)
-                        assert costs.get("02-00-0000", {}).get("own_paid_amount", 0) == (75 if code_changed else 0)
-                        assert costs.get("02-00-0000", {}).get("own_incurred_amount", 0) == (75 if code_changed else 0)
+                        assert costs.get("02-00-0000", {}).get("own_paid_amount", 0) == (100 if code_changed else 0)
+                        assert costs.get("02-00-0000", {}).get("own_incurred_amount", 0) == (100 if code_changed else 0)
                         await cur.execute("select values from business_project_financial_current_read "
                                           "where org_id='local' and project_id='project-1'")
                         terminal = (await cur.fetchone())["values"]

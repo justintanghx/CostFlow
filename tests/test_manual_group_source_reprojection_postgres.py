@@ -382,9 +382,9 @@ def test_flow_and_contract_jobs_keep_original_exact_code_or_real_manual_choice(
                         if item_amount_missing:
                             assert (projected[0]["source_key"], projected[0]["record_key"], projected[0]["record_id"]) == (
                                 source["source_key"], source["record_key"], rows[0]["record_id"])
-                            # The retained manual root keeps its stable identity;
-                            # the scalar contract writer does not invent a detail row.
-                            assert saved["source_item_id"] == allocations[0]["source_item_id"] == rows[0]["row_id"]
+                            # Row identity is retained above. Both writes refer to the same original form item.
+                            source_item_id = f"speed_lark:{source['source_record_id']}:0"
+                            assert saved["source_item_id"] == allocations[0]["source_item_id"] == source_item_id
                             assert saved["project_id"] == allocations[0]["project_id"] == "S0176"
                             assert saved["supplier_key"] == "V1"
                             assert saved["contract_line_ids"] == allocations[0]["contract_line_ids"] == [contracts[0]["line_id"]]

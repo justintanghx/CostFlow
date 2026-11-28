@@ -266,12 +266,16 @@ def test_single_project_cost_and_payment_reads_bound_their_source_lookups(postgr
 
 
 def test_same_record_projects_are_sorted_unique_and_do_not_rewrite_cost_facts(postgres_dsn):
+    from costflow.constants import EMPTY_PROJECT_BUCKET_ID
+
     async def prepare():
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
             await _seed(repository)
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
+                    await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                      "values('local','project-1','yes')")
                     await rebuild_project_analysis(cur, {
                         "job_id": uuid.uuid4().hex, "project_ids": ["project-1"],
                     })
@@ -319,5 +323,5 @@ def test_same_record_projects_are_sorted_unique_and_do_not_rewrite_cost_facts(po
             expected = dict(row)
             if row.get("source_key") == "ramp" and row.get("record_key") == "published-1":
                 assert row["record_project_ids"] == ["project-1"]
-                expected["record_project_ids"] = ["project-1", "project-2"]
+                expected["record_project_ids"] = ["project-1", "project-2", f"raw:{EMPTY_PROJECT_BUCKET_ID}"]
             assert after[row_id] == expected

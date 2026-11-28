@@ -19,8 +19,8 @@ def mutation_changes_financial_values(body) -> bool:
     if body.operation not in {"upsert", "delete", "restore"}:
         return True
     if body.entity_type == "project_profile" and body.operation == "upsert":
-        # These two fields are labels, never inputs to cost/area arithmetic.
-        # Other profile fields and imports retain full financial preparation.
+        # Project type is display-only. Participation changes are resolved
+        # against the stored profile inside the mutation transaction.
         return body.payload.get("field_key") != "project_type"
     if body.entity_type == "cell_state":
         from .postgres_mutations import _cell_state_identity

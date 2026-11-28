@@ -40,6 +40,8 @@ async def _start(dsn, *, contract=False):
     await _seed(repository)
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:
+            await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                              "values('local','project-1','yes')")
             if contract:
                 await cur.execute("insert into cloud_contract_ledger(id,org_id,contract_name,project_id,contract_amount,vendor_id) "
                                   "values('note-contract','local','Labor agreement','project-1',50,'A')")

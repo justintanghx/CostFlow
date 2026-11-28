@@ -1383,6 +1383,7 @@ class SplitEngine:
                 recognized_cost_code=allocation.code,
                 recognized_cost_code_state="confirmed" if allocation.code else "unmatched",
                 warning_flags=(["assumed_average"] if allocation.assumed_average else [])
+                    + ([] if allocation.project_id else ["no_project_name"])
                     + ([allocation.basis] if allocation.basis in SOURCE_CONTRACT_REVIEW_BASES else []))
             row.contract_allocation = asdict(allocation)
             source_item = next(item for item in source.details

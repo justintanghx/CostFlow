@@ -72,7 +72,8 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
             entry["financial_revision"] = int(entry["values"].get("financial_output_revision") or current_revision)
             legacy_versions.append(entry)
             prior[entry["project_id"]] = entry
-    if (prepared.copy_forward and prior_output is None) or (prior_output and len(prior) != prior_output["row_count"]):
+    hidden_genesis = prepared.hidden_only and current_revision == 0 and not prepared.values_by_project
+    if (prepared.copy_forward and prior_output is None and not hidden_genesis) or (prior_output and len(prior) != prior_output["row_count"]):
         raise RuntimeError("financial version copy-forward requires a complete prior output")
     if prior_output:
         if prior_output["content_hash_schema"] == REFERENCE_HASH_SCHEMA:

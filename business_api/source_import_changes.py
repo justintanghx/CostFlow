@@ -97,12 +97,7 @@ async def compare_source_inventory(cur, body, *, org_id):
             (org_id, body.source_key, list(matched), org_id, ["speed_lark", "payment_lark"]))
         matched.difference_update(row["record_key"] for row in await cur.fetchall())
     removed = sorted(set(current_rows) - incoming.keys()) if body.import_mode == "snapshot" else []
-    if removed and body.source_key in {"payment_lark","speed_lark"}:
-        from costflow.integrations.native_approval_source import SCHEMA
-        await cur.execute("""select record_key from source_transactions where org_id=%s and source_key=%s
-            and record_key=any(%s::text[]) and raw_json::jsonb->'_original_form'->>'schema'=%s""",
-            (org_id,body.source_key,removed,SCHEMA))
-        removed = sorted(set(removed)-{row["record_key"] for row in await cur.fetchall()})
+    removed = await _removable_mirror_keys(cur, org_id, body.source_key, removed)
     identity = {"protocol": body.protocol, "org_id": org_id, "source_key": body.source_key,
                 "base_revision": revision, "import_mode": body.import_mode,
                 "items": [[key, incoming[key]] for key in keys]}
@@ -338,6 +333,18 @@ class SourceImportChanges:
         return bool(self.changed_rows or self.removed_keys)
 
 
+async def _removable_mirror_keys(cur, org_id, source_key, keys):
+    if not keys or source_key not in {"payment_lark", "speed_lark"}:
+        return keys
+    from costflow.integrations.native_approval_source import SCHEMA
+
+    await cur.execute("""select record_key from source_transactions where org_id=%s and source_key=%s
+        and record_key=any(%s::text[]) and raw_json::jsonb->'_original_form'->>'schema'=%s""",
+        (org_id, source_key, keys, SCHEMA))
+    protected = {row["record_key"] for row in await cur.fetchall()}
+    return [key for key in keys if key not in protected]
+
+
 async def plan_source_import_changes(cur, body, *, existing_rows=None) -> SourceImportChanges:
     """Caller holds the source lock; optional rows are its complete locked input."""
     source_key = str(body.source_key).strip()
@@ -400,9 +407,9 @@ async def plan_source_import_changes(cur, body, *, existing_rows=None) -> Source
     removed = []
     if body.import_mode == "snapshot":
         await cur.execute("select record_key from source_transactions where source_key=%s "
-                          "and coalesce(is_deleted,0)=0 and (raw_json::jsonb->'_original_form'->>'schema') "
-                          "is distinct from 'costflow.native-approval.v1' order by record_key", (source_key,))
-        removed = [row["record_key"] for row in await cur.fetchall() if row["record_key"] not in incoming]
+                          "and coalesce(is_deleted,0)=0 order by record_key", (source_key,))
+        missing = [row["record_key"] for row in await cur.fetchall() if row["record_key"] not in incoming]
+        removed = await _removable_mirror_keys(cur, "local", source_key, missing)
     return SourceImportChanges(changed, removed, accepted, added, restored,
                                content_changed, provenance_only)
 
