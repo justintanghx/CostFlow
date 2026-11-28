@@ -1949,9 +1949,9 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
     assert not any("from split_rows" in query for query in observed_queries)
     assert any("business_project_financial_snapshot_read" in query for query in observed_queries)
     assert not any("from cloud_cost_snapshots" in query for query in observed_queries)
-    snapshot_queries = [query for query, params in observed_calls if params == ("local", "local")]
+    snapshot_queries = [query for query, params in observed_calls if params == ("local", "local", "local")]
     assert any("business_project_financial_snapshot_read" in query and "business_project_financial_heads" in query
-               for query in snapshot_queries)
+               and "cloud_project_profile" in query for query in snapshot_queries)
     assert cost_summary["hidden_columns"] == ["summary_budget_overrun"]
     assert cost_summary["entity_revisions"] == {
         "project-1:override_pending_cost": 5,
