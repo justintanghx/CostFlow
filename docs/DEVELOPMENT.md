@@ -4,6 +4,13 @@
 > [Maintenance contract](#11-maintenance-contract-read-this-first) and
 > [`AGENTS.md`](../AGENTS.md)).
 
+### 2.4.34 candidate for native approvals and contract allocation
+
+Payment and Speed approval instances use the existing guarded source import. The
+scheduler revisits creation windows for later changes. Project and supplier
+recognition, protected split cells and contract balances are applied before
+publishing financial results. See [source contracts](CONTRACT_SOURCE_REBUILD.md).
+
 The separate source-contract candidate is described in
 [`CONTRACT_SOURCE_REBUILD.md`](CONTRACT_SOURCE_REBUILD.md). Its ordinary import,
 original-form evidence and protected recovery paths do not activate nightly

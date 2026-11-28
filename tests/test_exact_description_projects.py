@@ -2,7 +2,7 @@
 import pytest
 
 from costflow.project_map import ProjectResolver, explicit_description_addresses, make_project
-from tests.test_source_project_evidence import adapt, resolver
+from tests.test_source_project_evidence import adapt, assert_no_project_expense, resolver
 
 
 @pytest.mark.parametrize("label", ["1151 Hazel", "1417 Meadow Glen", "1677 Meadowlark", "4328 Bayne"])
@@ -16,7 +16,7 @@ def test_standalone_abbreviation_requires_unique_exact_name(label):
     assert result.raw_details[0]["work_description"] == label
     duplicate = resolver([make_project("A1", label + " Avenue, One City"),
                           make_project("A2", label + " Avenue, Other City")])
-    assert not adapt("", work=label, projects=duplicate).ready
+    assert_no_project_expense(adapt("", work=label, projects=duplicate))
 
 
 @pytest.mark.parametrize("text", [
@@ -24,17 +24,19 @@ def test_standalone_abbreviation_requires_unique_exact_name(label):
     "123 Maple and 456 Birch", "123 Maple and 999 Unknown",
 ])
 def test_new_description_path_never_repairs_or_truncates(text):
-    assert not adapt("", work=text).ready
+    assert_no_project_expense(adapt("", work=text))
 
 
 def test_mixed_descriptions_keep_original_positions_amounts_and_pending():
     descriptions = "123 Maple|456 Birch St|Andres|Homero"
     result = adapt("Multiple Projects", "2146.50|8947.97|2500|2500", descriptions)
-    assert not result.ready
+    assert result.ready
     assert [item.project_id for item in result.details] == ["A", "B", "", ""]
     assert [item.amount_minor for item in result.details] == [214650, 894797, 250000, 250000]
     assert [item.work_description for item in result.details] == descriptions.split("|")
-    assert result.reasons == ("item:2:project_unresolved", "item:3:project_unresolved")
+    assert {reason for reason in result.diagnostics if reason.endswith(":no_project_name")} == {
+        "item:2:no_project_name", "item:3:no_project_name"
+    }
 
 
 @pytest.mark.parametrize("label", [
@@ -83,7 +85,7 @@ def test_exact_address_before_bounded_gas_annotation(text):
     "123 Maple - Gas for work at 456 Birch",
 ])
 def test_gas_annotation_never_hides_second_project_or_repairs_suffix(text):
-    assert not adapt("Multiple Projects", work=text).ready
+    assert_no_project_expense(adapt("Multiple Projects", work=text))
 
 
 def test_independent_exact_address_line_preserves_invoice_evidence():
@@ -102,4 +104,4 @@ def test_independent_exact_address_line_preserves_invoice_evidence():
     "Vendor\nAndres\nInvoice Amount: $11.13",
 ])
 def test_independent_lines_preserve_conflicts_and_missing_address(text):
-    assert not adapt("Multiple Projects", work=text).ready
+    assert_no_project_expense(adapt("Multiple Projects", work=text))

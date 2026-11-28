@@ -54,7 +54,8 @@ async def expand_payment_scope(cur, records, membership):
         """with recursive
       known as materialized (
         select source_key as s,record_key as r,contract_allocation->>'project_id' as p,
-               contract_allocation->>'supplier_key' as v,contract_allocation->>'contract_id' as c
+               coalesce(nullif(contract_allocation->>'supplier_key',''),contract_allocation->>'source_supplier_name') as v,
+               contract_allocation->>'contract_id' as c
         from business_flow_projection_leaf_rows
         where org_id='local' and is_leaf and nullif(contract_allocation->>'contract_id','') is not null
         union all
@@ -77,8 +78,76 @@ async def expand_payment_scope(cur, records, membership):
     return tuple((row["source_key"], row["record_key"]) for row in await cur.fetchall())
 
 
+async def edited_allocation_peers(cur, bodies, user, records):
+    """Close typed edits over payments sharing the old or newly selected contract scope."""
+    from .postgres_mutations import (
+        _descriptor_field_key,
+        _project_identity_for_name,
+        _vendor_identity_for_name,
+    )
+
+    edits = {
+        b.entity_id: b
+        for b in bodies
+        if b.entity_type == "split_row"
+        and b.operation == "update"
+        and _descriptor_field_key(b)
+        in {
+            "recognized_project_name",
+            "recognized_vendor_name",
+            "recognized_cost_code",
+            "split_amount",
+            "attributed_contract",
+            "include_in_dynamic",
+        }
+    }
+    if not edits or not records:
+        return (), ()
+    # The overlay can also serve retained schemas that predate source allocations.
+    # Reading the optional leaf field through to_jsonb keeps those paths compatible.
+    await cur.execute(
+        """select source_key,record_key,row_id,to_jsonb(l)->'contract_allocation' as allocation
+        from business_flow_projection_leaf_rows l where org_id=%s and row_id=any(%s::text[])
+        and is_leaf and to_jsonb(l)->'contract_allocation' ? 'source_item_id'""",
+        (user.org_id, sorted(edits)),
+    )
+    selected = await cur.fetchall()
+    if not selected:
+        return (), ()
+    membership = []
+    for row in selected:
+        packet = row["allocation"]
+        body = edits[row["row_id"]]
+        field, value = _descriptor_field_key(body), body.payload.get("new_value")
+        project = packet.get("project_id", "")
+        supplier = packet.get("supplier_key") or packet.get("source_supplier_name", "")
+        if field == "recognized_project_name" and value:
+            project, _ = await _project_identity_for_name(cur, value, user)
+        if field == "recognized_vendor_name" and value:
+            supplier, _ = await _vendor_identity_for_name(cur, value)
+        membership.append([row["source_key"], row["record_key"], project, supplier, ""])
+    peers = await expand_payment_scope(cur, tuple(sorted(records)), membership)
+    additional = sorted(set(peers) - set(records))
+    if not additional:
+        return (), ()
+    from .project_grouping import project_group_sql
+
+    channels, keys = zip(*additional, strict=True)
+    await cur.execute(
+        f"""select distinct {project_group_sql("l")} as project from business_flow_projection_leaf_rows l
+        join unnest(%s::text[],%s::text[]) x(s,r) on (l.source_key,l.record_key)=(x.s,x.r)
+        where org_id=%s and l.is_leaf""",
+        (list(channels), list(keys), user.org_id),
+    )
+    return additional, tuple(r["project"] for r in await cur.fetchall() if r["project"])
+
+
 def prepare_flow_scope(sources, manual_by_key, manual_by_id, engine, resolver):
+    from costflow.integrations.source_flow_evidence import source_currency_blocking_reason
+
+    from .financial_authority import p1_effective_in_dynamic
     from .flow_leaf_projection import (
+        _json_dict,
         _manual_projection_rows,
         _record_from_source,
         _stamp_record_vendor,
@@ -93,13 +162,24 @@ def prepare_flow_scope(sources, manual_by_key, manual_by_id, engine, resolver):
         if item.eligible
         for line in item.contract.details
     }
+
+    def billable_leaf(row, edits, include_source, currency_allowed):
+        cells = _json_dict(edits[row.row_id].get("leaf_overrides_json"))
+        # A present leaf cell wins even when the operator explicitly cleared it.
+        return currency_allowed and (
+            cells["include_in_dynamic"] == "yes"
+            if "include_in_dynamic" in cells
+            else include_source
+        )
+
     flows, covered, source_by_key = {}, defaultdict(int), {}
     fixed_allocations = defaultdict(list)
+    nonbilling = set()
     for source in sources:
         record = _record_from_source(source)
         _stamp_record_vendor(record, resolver)
         observed = engine.original_flow(record)
-        if not observed or not observed.ready or source.get("status") in {"Recalled", "Rejected"}:
+        if not observed or not observed.ready:
             continue
         key = (source["source_key"], source["record_key"])
         source_by_key[key] = source
@@ -133,6 +213,24 @@ def prepare_flow_scope(sources, manual_by_key, manual_by_id, engine, resolver):
                 item_id = next(iter(details))
             mapped[item_id].append(row)
         overrides = {row["row_id"]: row for row in edits}
+        currency_allowed = not source_currency_blocking_reason(
+            source.get("_original_source", source)
+        )
+        include_source = p1_effective_in_dynamic(
+            source.get("flow_type"),
+            source.get("status"),
+            source.get("_include_in_dynamic_override"),
+        )
+
+        for item_id in details:
+            leaves = mapped.get(item_id, ())
+            included = (
+                billable_leaf(leaves[0], overrides, include_source, currency_allowed)
+                if len(leaves) == 1
+                else currency_allowed and include_source
+            )
+            if not included:
+                nonbilling.add((key, item_id))
         fixed = set()
         for item_id, leaves in mapped.items():
             if item_id not in details or len(leaves) != 1:
@@ -143,11 +241,11 @@ def prepare_flow_scope(sources, manual_by_key, manual_by_id, engine, resolver):
                         "attributed_contract" in row.protected_fields
                         and not row.historical_contract_reset
                     ):
-                        from .flow_leaf_projection import _json_dict
-
                         choice = _json_dict(overrides[row.row_id].get("contract_override_raw_json"))
                         selected = lines.get(choice.get("allocation_line_id"))
-                        if selected:
+                        if selected and billable_leaf(
+                            row, overrides, include_source, currency_allowed
+                        ):
                             covered[selected] += money_minor(row.split_amount)
                 continue
             row = leaves[0]
@@ -163,15 +261,14 @@ def prepare_flow_scope(sources, manual_by_key, manual_by_id, engine, resolver):
             item = replace(details[item_id], **values)
             details[item_id] = item
             if "attributed_contract" in row.protected_fields and not row.historical_contract_reset:
-                from .flow_leaf_projection import _json_dict
-
                 choice = _json_dict(overrides[row.row_id].get("contract_override_raw_json"))
                 line_id = choice.get("allocation_line_id")
                 selected = lines.get(line_id)
                 cid, cost_code, ids = "", item.code, ()
                 if selected and selected[0] == item.project_id:
                     cid, cost_code, ids = selected[1], selected[2], (line_id,)
-                    covered[selected] += item.amount_minor
+                    if billable_leaf(row, overrides, include_source, currency_allowed):
+                        covered[selected] += item.amount_minor
                 fixed.add(item_id)
                 fixed_allocations[key].append(
                     FlowAllocation(
@@ -189,7 +286,7 @@ def prepare_flow_scope(sources, manual_by_key, manual_by_id, engine, resolver):
         ordered = tuple(details.values())
         flows[key] = tuple(d for d in ordered if d.source_item_id not in fixed)
         source["_effective_scope_details"] = ordered
-    allocated = allocate_flow_scope(flows, contracts, covered=covered)
+    allocated = allocate_flow_scope(flows, contracts, covered=covered, nonbilling=nonbilling)
     for key, allocations in allocated.items():
         source_by_key[key]["_scope_allocations"] = tuple(
             sorted((*allocations, *fixed_allocations[key]), key=lambda a: a.source_item_id)

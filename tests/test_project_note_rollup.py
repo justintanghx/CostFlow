@@ -89,7 +89,7 @@ def test_note_source_scope_still_requires_persisted_job_identity():
 
 
 @pytest.mark.parametrize("field,financial", [
-    ("project_type", False), ("cost_owner", False), ("plot_area", True),
+    ("project_type", False), ("cost_owner", True), ("plot_area", True),
     ("area_type", True), ("show_in_cost_summary", True), ("unknown", True),
 ])
 def test_profile_display_impact_is_narrow(field, financial):

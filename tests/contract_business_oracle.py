@@ -78,10 +78,7 @@ def allocation_reference(details, contracts):
 
     output = {}
 
-    def shares(total, n):
-        sign = 1 if total >= 0 else -1
-        q, r = divmod(abs(total), n)
-        return [sign * (q + (i < r)) for i in range(n)]
+    used = defaultdict(int)
 
     for detail in details:
         candidates = []
@@ -132,14 +129,22 @@ def allocation_reference(details, contracts):
                 detail.amount_minor
             )
             continue
-        ids = sorted(grouped)
-        for cid, total in zip(ids, shares(detail.amount_minor, len(ids)), strict=True):
-            codes = sorted(grouped[cid])
-            for code, amount in zip(codes, shares(total, len(codes)), strict=True):
+        capacity = defaultdict(int)
+        for contract, line in candidates:
+            capacity[contract.contract_id, line.code] += line.amount_minor
+        remaining = detail.amount_minor
+        for index, (cid, code) in enumerate(sorted(capacity)):
+            available = max(0, capacity[cid, code] - used[detail.project_id, cid, code])
+            amount = remaining if index == len(capacity) - 1 or remaining <= 0 else min(remaining, available)
+            if amount or detail.amount_minor == 0:
                 key = (detail.source_item_id, detail.project_id, code, cid)
                 if key in output:
                     raise AssertionError("duplicate source detail")
                 output[key] = amount
+                used[detail.project_id, cid, code] += amount
+            remaining -= amount
+            if remaining == 0:
+                break
     return output
 
 

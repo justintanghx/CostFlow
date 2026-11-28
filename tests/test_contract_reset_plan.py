@@ -193,7 +193,7 @@ def test_one_run_contract_overlay_preserves_three_fields_and_future_default(once
         manual.recognized_cost_code,
     )
     assert out.contract_allocation["contract_id"] == ("new" if once else "old")
-    conflict = replace(manual, split_amount=manual.split_amount + 1)
+    conflict = replace(manual, split_amount=manual.split_amount + 1, protected_fields=('split_amount',))
     out = _merge_manual_leaf(automatic, conflict)
     assert out.split_amount == conflict.split_amount
     if once:

@@ -30,19 +30,19 @@ def test_reused_matcher_has_distinct_policy_and_rejects_wrong_source_pair(monkey
     from business_api import compute_projection_jobs, postgres_repository
     from business_api import vendor_supplier_jobs as module
 
-    assert module.VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v5"
-    assert module.require_recognition_runtime_policy() == "vendor_names.v5"
-    for previous in ("vendor_names.v3", "vendor_names.v4"):
+    assert module.VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v6"
+    assert module.require_recognition_runtime_policy() == "vendor_names.v6"
+    for previous in ("vendor_names.v3", "vendor_names.v4", "vendor_names.v5"):
         with monkeypatch.context() as patch:
             patch.setattr(module, "VENDOR_RECOGNITION_SCHEMA_VERSION", previous)
             with pytest.raises(RuntimeError, match="actual matcher sources"):
                 module.require_recognition_runtime_policy()
     with monkeypatch.context() as patch:
-        patch.setattr(module, "_POLICY_MATCHER_HASHES", {"vendor_names.v5": {("0" * 64, "1" * 64)}})
+        patch.setattr(module, "_POLICY_MATCHER_HASHES", {"vendor_names.v6": {("0" * 64, "1" * 64)}})
         with pytest.raises(RuntimeError, match="actual matcher sources"):
             module.require_recognition_runtime_policy()
     with monkeypatch.context() as patch:
-        for version in ("vendor_names.v2", "vendor_names.v5"):
+        for version in ("vendor_names.v2", "vendor_names.v6"):
             _policy_runtime(patch, version)
             runner = postgres_repository.run_compute_projection_jobs
             assert runner is compute_projection_jobs.run_compute_projection_jobs
@@ -83,7 +83,7 @@ def _policy_runtime(monkeypatch, version, *, load_matcher=True):
     else:
         paths = [canonical / "costflow/project_map.py", canonical / "costflow/services/supplier_identity.py",
                  canonical / "business_api/supplier_master.py"]
-        hashes = ["dab8447006f348c1020e6b8cf03e39b1de47715638b9716974ea114271a872d8",
+        hashes = ["768c3bce7a50137a2bde5d79c70f56c3631e59b478805fac086513a8a55bd247",
                   "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f", None]
     for name, path, expected in zip(("costflow.project_map", "costflow.services.supplier_identity", "business_api.supplier_master"),
                                     paths, hashes, strict=True):
@@ -187,7 +187,7 @@ async def _policy_group_amounts(repository):
 
 
 async def _upgrade_policy(repository, monkeypatch):
-    _policy_runtime(monkeypatch, "vendor_names.v5")
+    _policy_runtime(monkeypatch, "vendor_names.v6")
     queued, jobs = await _policy_jobs(repository)
     assert queued == ("rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups")
     assert len(jobs) == 1 and jobs[0]["request_scope"]["recognition_policy_upgrade"] is True
@@ -469,7 +469,7 @@ asyncio.run(main())
             old_groups = await _policy_group_amounts(repository)
             inputs = ("source_transactions", "cloud_vendor_master", "business_flow_projection_leaf_rows", "cell_state", "split_rows")
             protected = await _business_hashes(repository, inputs)
-            new = await start(forward, "vendor_names.v5", pins("recognition-policy-forward-overlay", forward))
+            new = await start(forward, "vendor_names.v6", pins("recognition-policy-forward-overlay", forward))
             signal(new, "BOOTSTRAP")
             assert json.loads(await line(new, "BOOTSTRAP")) == [
                 "rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups"]
@@ -486,10 +486,10 @@ asyncio.run(main())
                         "recognized_vendor_state from business_vendor_resolution_rows where record_key='published-2'")).fetchone()
                 assert (row["recognized_vendor_id"], row["recognized_vendor_name"],
                         row["recognized_vendor_state"]) == ("B", "Manual Recipient B", "user")
-            _policy_runtime(monkeypatch, "vendor_names.v5")
+            _policy_runtime(monkeypatch, "vendor_names.v6")
             queued = await _queue_policy_compensation(repository, target)
             new, old = await asyncio.gather(
-                start(forward, "vendor_names.v5", pins("recognition-policy-forward-overlay", forward)),
+                start(forward, "vendor_names.v6", pins("recognition-policy-forward-overlay", forward)),
                 start(rollback, "vendor_names.v2", pins("recognition-policy-rollback-overlay", rollback)))
             for process in (new, old):
                 signal(process, "BOOTSTRAP")
@@ -675,7 +675,7 @@ def test_policy_write_failure_rolls_back_effects_rows_and_head(postgres_dsn, mon
                 _policy_runtime(monkeypatch, "vendor_names.v2")
                 target_id = jobs[0].job_id
             else:
-                _policy_runtime(monkeypatch, "vendor_names.v5")
+                _policy_runtime(monkeypatch, "vendor_names.v6")
                 _queued, jobs = await _policy_jobs(repository)
                 target_id = jobs[0]["job_id"]
             tables = ("cloud_vendor_master", "source_transactions", "cell_state", "split_rows", "business_vendor_resolution_rows",
@@ -701,7 +701,7 @@ def test_policy_upgrade_does_not_create_unknown_suppliers_or_accept_old_job_scop
         try:
             await _seed_old_policy(repository, monkeypatch, payee="Uncatalogued Fixture Recipient")
             before = await _business_hashes(repository, ("cloud_vendor_master", "source_transactions", "cell_state"))
-            _policy_runtime(monkeypatch, "vendor_names.v5")
+            _policy_runtime(monkeypatch, "vendor_names.v6")
             old_jobs = await _queue_policy_compensation(repository, "old-unaudited-job", scope={"bootstrap": True})
             rejected = await repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(old_jobs[0].job_id,))
             assert rejected.items[0].status == "failed"

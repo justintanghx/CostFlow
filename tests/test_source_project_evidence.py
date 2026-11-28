@@ -14,6 +14,13 @@ from costflow.project_map import (
 from costflow.services.source_flow_details import adapt_source_transaction
 
 
+def assert_no_project_expense(result):
+    assert result.ready and len(result.details) == 1
+    assert result.details[0].project_id == ""
+    assert result.details[0].amount_minor == result.total_minor
+    assert "item:0:no_project_name" in result.diagnostics
+
+
 def resolver(extra=()):
     return ProjectResolver(ProjectIndex([
         make_project("A", "123 Maple Avenue, Example City"),
@@ -50,7 +57,7 @@ def test_label_annotations_preserve_original_item_amounts(count):
 
 def test_empty_middle_position_is_not_annotation():
     result = adapt("123 Maple Ave||456 Birch St", "11|22|33")
-    assert not result.ready
+    assert result.ready and "item:1:no_project_name" in result.diagnostics
     assert [item.project_id for item in result.details] == ["A", "", "B"]
 
 
@@ -69,7 +76,7 @@ def test_placeholder_is_never_fuzzy_project_but_explicit_authority_is_preserved(
     assert ProjectResolver(index, ignores=["Multiple Projects"]).resolve_token("Multiple Projects").state == "ignored"
     exact = resolver([make_project("EXACT", "Multiple Projects")])
     assert exact.resolve_token("Multiple Projects").project_id == "EXACT"
-    assert not adapt("Multiple Projects").ready
+    assert_no_project_expense(adapt("Multiple Projects"))
 
 
 def test_thirteen_real_items_use_their_own_unique_address():
@@ -93,7 +100,11 @@ def test_missing_project_single_item_reason_can_identify_unique_address():
     ("Labor", "1 day at 123 Maple Ave"),
 ])
 def test_description_fallback_rejects_conflicts_and_explicit_project_failures(project, work):
-    assert not adapt(project, work=work).ready
+    result = adapt(project, work=work)
+    if project:
+        assert not result.ready and not any(d.project_id for d in result.details)
+    else:
+        assert_no_project_expense(result)
 
 
 def test_unknown_explicit_project_keeps_original_name_not_description_project():
@@ -105,7 +116,7 @@ def test_unknown_explicit_project_keeps_original_name_not_description_project():
 
 def test_amount_or_description_position_conflicts_remain_pending():
     assert not adapt("Multiple Projects", "11|22", "123 Maple Ave|456 Birch St", total="40").ready
-    assert not adapt("Multiple Projects", "11", "123 Maple Ave|456 Birch St").ready
+    assert_no_project_expense(adapt("Multiple Projects", "11", "123 Maple Ave|456 Birch St"))
 
 
 def test_compact_address_uses_unique_exact_core_not_fuzzy_guess():

@@ -458,7 +458,7 @@ def allocate_original_flow(
     return allocate_flow_scope({0: details}, eligible_contracts, covered=covered)[0]
 
 
-def allocate_flow_scope(flows, eligible_contracts, *, covered=None):
+def allocate_flow_scope(flows, eligible_contracts, *, covered=None, nonbilling=frozenset()):
     """Reserve explicit items across all parents before spending their common balances."""
     balances = defaultdict(int, covered or {})
     selected = defaultdict(list)
@@ -485,7 +485,7 @@ def allocate_flow_scope(flows, eligible_contracts, *, covered=None):
     def reserve(key, rows):
         selected[key].extend(rows)
         for row in rows:
-            if row.contract_id:
+            if row.contract_id and (key, row.source_item_id) not in nonbilling:
                 balances[row.project_id, row.contract_id, row.code] += row.amount_minor
 
     for key in sorted(flows):

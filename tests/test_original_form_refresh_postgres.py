@@ -163,8 +163,8 @@ def test_contract_balance_across_projected_batches(postgres_dsn, specific_first)
                         (c["line_id"],c["contract_id"],c["scope_cost_code"],project["project_id"]))
                 async def insert(key, money, code):
                     await cur.execute("""insert into source_transactions(source_key,record_key,source_record_id,request_no,
-                        amount,sw_project_addr,sw_cost_code,payee,status,raw_json)
-                        values('speed_lark',%s,%s,%s,%s,%s,%s,'Supplier','Approved','{}')""",
+                        amount,sw_project_addr,sw_cost_code,payee,status,flow_type,raw_json)
+                        values('speed_lark',%s,%s,%s,%s,%s,%s,'Supplier','Approved','Speed Lark','{}')""",
                         (key,key,key,str(money),project["project_name"],code))
                 async def project_rows(keys):
                     await rebuild_flow_leaf_projection(cur,source_key="speed_lark",output_revision=1,
@@ -194,6 +194,27 @@ def test_contract_balance_across_projected_batches(postgres_dsn, specific_first)
                 await project_rows(["z-specific","a-other"])
                 assert await read() == expected
 
+                # An edit of one allocation must fence and recalculate competing payments.
+                from types import SimpleNamespace
+
+                from business_api.flow_contract_scope import edited_allocation_peers
+                await cur.execute("select row_id from business_flow_projection_leaf_rows where record_key='z-specific' and is_leaf")
+                leaf_id = (await cur.fetchone())["row_id"]
+                mutation = SimpleNamespace(entity_id=leaf_id, entity_type="split_row", operation="update",
+                                           payload={"field_key": "include_in_dynamic", "new_value": "no"})
+                peers, owners = await edited_allocation_peers(cur, [mutation], SimpleNamespace(org_id="local"),
+                                                             {("speed_lark","z-specific")})
+                assert peers == [("speed_lark","a-other")]
+                assert set(owners) == {project["project_id"]}
+
+                # A saved non-billing application is visible but cannot spend a cost-bearing balance.
+                await cur.execute("update source_transactions set flow_type='Payment - Entity Expense' where record_key='z-specific'")
+                await project_rows(["a-other", "z-specific"])
+                assert await read() == [("a-other", first, 15000), ("z-specific", first, 8000)]
+                await cur.execute("update source_transactions set flow_type='Speed Lark' where record_key='z-specific'")
+                await project_rows(["a-other", "z-specific"])
+                assert await read() == expected
+
                 # Restore the three independently protected cells on the specific payment.
                 # The credit must move to the other agreement and leave the first available.
                 other_code = next(c["scope_cost_code"] for c in contracts if c["contract_id"] == second)
@@ -208,8 +229,6 @@ def test_contract_balance_across_projected_batches(postgres_dsn, specific_first)
                 await project_rows(["z-specific","a-other"])
                 assert await read() == [("a-other",first,15000),("z-specific",second,7000)]
                 if specific_first:
-                    from types import SimpleNamespace
-
                     from business_api.postgres_repository import _derive_mutation_job_scope
                     parent, child = project["project_id"], "child-B"
                     await cur.execute("""insert into cloud_project_master(org_id,project_id,project_name,raw_json)

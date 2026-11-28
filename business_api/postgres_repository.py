@@ -1510,6 +1510,9 @@ class PostgresBusinessRepository:
         held_scope = getattr(cur.connection, "_costflow_dependency_scope", None)
         if held_scope and held_scope[1].write_project_ids is not None:
             exact = held_scope[1]
+            if body.entity_type == "split_row" and "source_records" in request_scope:
+                request_scope["source_records"] = [dict(source_key=s, record_key=k) for s, k in
+                    sorted(set(exact.source_records) | _source_record_pairs(request_scope["source_records"]))]
             project_ids = list(exact.write_project_ids)
             request_scope.update(scope_version=2, scope_kind="records", global_reason=None,
                                  write_project_ids=project_ids,

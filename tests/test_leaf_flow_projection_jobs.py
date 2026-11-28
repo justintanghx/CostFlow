@@ -142,6 +142,9 @@ class _Cursor:
             # These source-tree fixtures retain projected leaves; no source
             # has an explicit complete-tree deletion to publish here.
             return []
+        if normalized.startswith("with recursive known as materialized"):
+            # This cursor has only the selected source records and no queued peers.
+            return [{"source_key": source, "record_key": key} for source, key in self.calls[-1][1][1].obj]
         if "from cloud_project_mapping" in normalized:
             return []
         if "from source_transactions" in normalized:

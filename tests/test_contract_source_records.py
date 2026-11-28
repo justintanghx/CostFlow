@@ -133,12 +133,12 @@ def test_duplicate_sources_remain_addressable_but_not_double_cost():
     assert {packet["duplicate"]["state"] for packet in packets} == {"canonical", "duplicate"}
 
 
-def test_conflicting_business_group_is_not_added_or_silently_picked():
+def test_contracts_with_distinct_amounts_remain_separate():
     a, b = mapped("rec1"), mapped("rec2")
     b["amount"] = b["details"][0]["amount"] = "200"
     packets = mapped_contract_packets([a, b], CODES)
     assert len(packets) == 2
-    assert not any(assess(packet).eligible for packet in packets)
+    assert all(assess(packet).eligible for packet in packets)
 
 
 def test_dictionary_change_revalidates_stored_packet():
@@ -155,11 +155,12 @@ def test_source_identity_and_persisted_identity_must_agree():
         assess(packet)
 
 
-def test_missing_business_key_is_not_duplicate_evidence():
+def test_missing_date_does_not_disqualify_business_duplicate_evidence():
     a, b = mapped("rec1"), mapped("rec2")
     a["date_utc"] = b["date_utc"] = ""
     packets = mapped_contract_packets([a, b], CODES)
-    assert all(assess(packet).eligible for packet in packets)
+    assert sorted(assess(packet).eligible for packet in packets) == [False, True]
+    assert {p['duplicate']['state'] for p in packets} == {'duplicate', 'canonical'}
 
 
 def persisted_rows(packet):

@@ -26,12 +26,12 @@ def leaf(**updates):
     return FlowLeafProjectionRow(**values)
 
 
-def test_manual_code_locks_related_amount_but_project_can_refresh(monkeypatch):
+def test_manual_code_preserves_only_code_while_amount_and_project_refresh(monkeypatch):
     monkeypatch.setenv('BUSINESS_API_MANUAL_SOURCE_AMOUNTS_ENABLED','1')
     manual=leaf(recognized_cost_code_state='user')
     automatic=leaf(split_amount=300.0,recognized_cost_code='08-00-0000',recognized_project_id='p2')
     result=_merge_manual_leaf(automatic,manual)
-    assert result.split_amount==100.0 and result.recognized_cost_code=='03-00-0000'
+    assert result.split_amount==300.0 and result.recognized_cost_code=='03-00-0000'
     assert result.recognized_project_id=='p2'
 
 
@@ -119,7 +119,7 @@ def test_contract_override_clear_survives_packed_worker_input(packed,monkeypatch
     manual=_manual_projection_rows(source,record_id=1,manual_rows=[selected],output_revision=2)[0]
     assert manual.attribution_locked
     result=_merge_manual_leaf(leaf(split_amount=300.0),manual)
-    assert result.recognized_cost_code=='' and result.split_amount==100.0
+    assert not result.contract_allocation.get('contract_id') and result.split_amount==300.0
 
 
 def test_explicit_manual_project_clear_preserves_empty_only(monkeypatch):
@@ -144,7 +144,7 @@ def test_unrelated_automatic_sibling_refreshes_after_manual_merge(monkeypatch):
     manual=leaf(recognized_cost_code_state='user')
     sibling=replace(leaf(split_amount=200.0),row_id='1-L2',sort_order=2,is_user_modified=False)
     rows=_merge_manual_projection_rows([leaf(split_amount=300.0),sibling],[manual])
-    assert [r.split_amount for r in rows]==[100.0,200.0]
+    assert [r.split_amount for r in rows]==[300.0,200.0]
 
 
 def test_source_mode_never_reuses_legacy_automatic_payment_tree():

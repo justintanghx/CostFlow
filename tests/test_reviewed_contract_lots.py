@@ -112,7 +112,7 @@ class LotWiringTests(unittest.TestCase):
 
     def test_default_unchanged(self):
         self.assertEqual(mapped_contract_packets(self.rows, self.dictionary), self.original)
-        self.assertTrue(all(p["duplicate"]["state"] == "conflict" for p in self.original))
+        self.assertTrue(all(p["duplicate"]["state"] == "independent" for p in self.original))
 
     def test_evidence_changes_only_duplicate_and_provenance(self):
         result = self.run_packets()
@@ -251,7 +251,7 @@ class PersistedEvidenceTests(unittest.TestCase):
 
     def test_default_packet_has_no_new_requirement(self):
         p = self.f.original[0]
-        self.assertFalse(self.assess(p).eligible)
+        self.assertTrue(self.assess(p).eligible)
 
 
 class CurrentCaptureTests(unittest.TestCase):

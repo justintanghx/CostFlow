@@ -547,6 +547,10 @@ async def mutation_scope(cur, bodies, user, *, extra_project_ids=()):
           where split.org_id=%s and (split.record_id=any(%s::bigint[]) or split.row_id=any(%s::text[]))""",
           (user.org_id, sorted(ids), sorted(row_ids), user.org_id, sorted(ids), sorted(row_ids)))
         records.update((r["source_key"], r["record_key"]) for r in await cur.fetchall())
+    from .flow_contract_scope import edited_allocation_peers
+    peers, peer_projects = await edited_allocation_peers(cur, bodies, user, records)
+    records.update(peers)
+    projects.update(peer_projects)
     classification_only = bool(bodies) and all(
         (body.entity_type, body.operation, _descriptor_field_key(body)) in {
             ("split_row", "update", "recognized_cost_code"), ("split_row", "update", "remark"),
@@ -559,6 +563,7 @@ async def mutation_scope(cur, bodies, user, *, extra_project_ids=()):
                                 comparison_write=comparison_write, candidate_dependencies=not classification_only)
     leaf_writes = await _leaf_value_write_projects(cur, bodies, user)
     if leaf_writes is not None:
+        leaf_writes = tuple(sorted(set(leaf_writes) | set(peer_projects)))
         if extra_project_ids and any(body.entity_type == "split_row" and body.operation == "update"
                 and _descriptor_field_key(body) == "recognized_project_name" for body in bodies):
             # Internal history restoration supplies already-authorized original

@@ -1661,6 +1661,8 @@ async def _apply_source_overrides(
         if (source is not None and field in {"recognized_vendor_id", "recognized_vendor_name"}
                 and _int(row.get("is_user_modified")) == 1):
             source.setdefault("_manual_vendor_override", {})[field] = row.get("value")
+        if source is not None and field == "include_in_dynamic":
+            source["_include_in_dynamic_override"] = row.get("value")
         if source is not None and field in editable_fields:
             source[field] = row.get("value")
             if field == "amount":

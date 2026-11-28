@@ -196,8 +196,10 @@ async def prepare_scalar_edit(cur, body, user, *, operation_id):
         raise ValueError("scalar preparation requires a supported deployment leaf edit")
     from .contract_allocation_edits import ALLOCATION_INPUT_FIELDS, requires_contract_reattribution
 
-    if field in ALLOCATION_INPUT_FIELDS | {"recognized_vendor_name"}:
+    if field in ALLOCATION_INPUT_FIELDS | {"recognized_vendor_name", "attributed_contract", "include_in_dynamic"}:
         candidate = await read_financial_edit_leaf(cur, org_id=user.org_id, row_id=body.entity_id)
+        if field in {"attributed_contract", "include_in_dynamic"} and (candidate.get("contract_allocation") or {}).get("source_item_id"):
+            return None
         if requires_contract_reattribution(candidate, field, body.payload.get("new_value")):
             # Keep the typed transaction/history intact and let its existing
             # bounded jobs rebuild attribution before publishing financials.

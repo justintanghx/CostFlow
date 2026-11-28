@@ -46,6 +46,10 @@ class _ComboPanel:
 
 
 class _FlowFilterHarness(FilteringMixin):
+    def _v2_bind_local_view(self, mode):
+        # This fixture exercises the incomplete online surface without a bundled local database.
+        return False
+
     def __init__(self) -> None:
         self._v2_view_mode = ViewMode.FLOW
         self._v2_project_filter = _ProjectFilter(_ProjectState())
@@ -99,15 +103,15 @@ class _FlowFilterHarness(FilteringMixin):
         return set(self._statuses)
 
 
-def test_incomplete_flow_project_filter_queries_complete_revision_instead_of_first_page():
+def test_incomplete_flow_project_filter_requires_complete_local_view():
     window = _FlowFilterHarness()
     window._v2_project_filter = _ProjectFilter(_ProjectState("Later project"))
 
     assert window._v2_apply_cloud_filters_locally()
 
     assert window.applied_row_ids == []
-    assert len(window.query_requests) == 1
-    filters = window.query_requests[0]["header_filters"]
+    assert not window.query_requests and window.banners
+    filters = window._v2_flow_server_query_filters()
     assert filters["recognized_project_name"].selected_values == {"Later project"}
 
 
@@ -207,7 +211,8 @@ def test_incomplete_flow_source_and_status_compile_to_raw_server_columns():
     assert window._v2_apply_cloud_filters_locally()
 
     assert window.applied_row_ids == []
-    filters = window.query_requests[0]["header_filters"]
+    assert not window.query_requests and window.banners
+    filters = window._v2_flow_server_query_filters()
     source = filters["flow_type"]
     assert (source.text_mode, source.text_query) == ("contains", "speed request")
     assert (source.text_mode2, source.text_query2) == ("equals", "Ramp")
@@ -272,11 +277,12 @@ def test_complete_flow_keeps_instant_local_filtering():
     assert window.applied_row_ids == [{"loaded-first-page"}]
 
 
-def test_clearing_filters_restores_base_instead_of_leaving_prior_query_surface():
+def test_clearing_filters_cannot_restore_an_incomplete_base():
     window = _FlowFilterHarness()
     window._v2_cloud_flow_query_hash = "prior-query"
 
     assert window._v2_apply_cloud_filters_locally()
 
     assert window.applied_row_ids == []
-    assert window.query_requests == [{"search": "", "header_filters": {}}]
+    assert not window.query_requests and window.banners
+    assert window._v2_flow_server_query_filters() == {}
