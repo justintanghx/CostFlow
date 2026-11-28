@@ -78,7 +78,11 @@ codes. Migration 096 persists the cursor, unread instance codes and application
 result. A window retains both upstream read failures and instances whose
 business import failed. A retry that rereads an already captured form counts
 the successful upstream read once. The configured Payment and Speed workers revisit creation windows to
-observe changes to older approvals. They apply each page through the existing
+observe changes to older approvals. Their background identity check sends the exact
+source ID (`payment` or `speed_lark`) to the same dedicated reader as SFH. The
+reader accepts only the configured administrator in the explicitly recorded local
+organization. Each source still requires its own current import grant.
+They apply each page through the existing
 source import transaction before advancing the cursor. That transaction reconciles
 the tenant instance with the existing request, protects manual cells and queues
 recognition and financial work when the effective input changes.

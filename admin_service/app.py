@@ -230,7 +230,7 @@ async def read_current_sfh_identity(
     body: SourceIdentityReadRequest,
     read_token: str | None = Header(default=None, alias="X-CostFlow-Source-Identity-Token"),
 ) -> dict[str, Any]:
-    """Dedicated read-only identity proof for the one explicitly configured SFH actor."""
+    """Verify the single configured import actor for contracts and native approvals."""
     import re
 
     verifier, actor = SOURCE_IDENTITY_SFH_TOKEN_SHA256, SOURCE_IDENTITY_SFH_ACTOR_ID
@@ -245,7 +245,7 @@ async def read_current_sfh_identity(
     if (type(read_token) is not str or not re.fullmatch("[0-9a-f]{64}", read_token)
             or not hmac.compare_digest(hashlib.sha256(read_token.encode("ascii")).hexdigest(), verifier)):
         raise HTTPException(401, detail={"code": "source_identity_reader_unauthorized"})
-    if body.source_id != "sfh_contracts" or body.org_id != "local" or body.user_id != actor:
+    if body.source_id not in {"sfh_contracts", "payment", "speed_lark"} or body.org_id != "local" or body.user_id != actor:
         raise HTTPException(403, detail={"code": "source_identity_scope_denied"})
     try:
         user = await current_user_by_id(actor, require_explicit_scope=True)

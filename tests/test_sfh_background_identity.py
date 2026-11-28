@@ -120,6 +120,15 @@ def test_sfh_uses_only_bound_current_actor_and_revocation(monkeypatch, tmp_path,
             assert legacy == user and seen[-1][0].endswith("/source-identities/current")
             assert seen[-1][1] == VENDOR_KEY and seen[-1][2]["source_id"] == "vendor_master"
             assert len(authoritative) == 2
+            for source_id in ("payment", "speed_lark"):
+                assert await backend.current_native_user_by_id(source_id, ACTOR) == user
+                assert seen[-1] == (endpoint.replace("https://isolated.test", ""), SYNTHETIC_KEY,
+                                    body | {"source_id": source_id})
+                for patch in ({"org_id": "foreign"}, {"user_id": WRONG}):
+                    response = await client.post(endpoint, headers={"X-CostFlow-Source-Identity-Token": SYNTHETIC_KEY},
+                                                 json=body | {"source_id": source_id} | patch)
+                    assert response.status_code == 403
+            assert len(authoritative) == 4
 
             if revoked == "role":
                 imports["app_metadata"]["role"] = "editor"
@@ -133,6 +142,9 @@ def test_sfh_uses_only_bound_current_actor_and_revocation(monkeypatch, tmp_path,
                 imports["deleted_at"] = "2025-01-01T00:00:00Z"
             else:
                 imports["user_metadata"]["force_password_change"] = True
+            for source_id in ("payment", "speed_lark"):
+                with pytest.raises(AuthError):
+                    await backend.current_native_user_by_id(source_id, ACTOR)
             with pytest.raises(AuthError) as err:
                 await backend.current_sfh_user_by_id(ACTOR)
             if revoked == "org_missing":
@@ -140,10 +152,10 @@ def test_sfh_uses_only_bound_current_actor_and_revocation(monkeypatch, tmp_path,
                 assert err.value.code == "backend_current_identity_unavailable"
             else:
                 assert type(err.value) is ScheduledSfhActorRevoked and err.value.actor_id == ACTOR
-            assert len(authoritative) == 3
+            assert len(authoritative) == 7
             monkeypatch.setattr(admin, "SOURCE_IDENTITY_SFH_TOKEN_SHA256", sha(VENDOR_KEY))
             response = await client.post(endpoint, headers={"X-CostFlow-Source-Identity-Token":VENDOR_KEY}, json=body)
-            assert response.status_code == 503 and len(authoritative) == 3
+            assert response.status_code == 503 and len(authoritative) == 7
     asyncio.run(scenario())
 
 def test_sfh_scope_requires_fixed_endpoint_and_distinct_file(monkeypatch, tmp_path):
