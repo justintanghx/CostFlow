@@ -3245,7 +3245,9 @@ class PostgresBusinessRepository:
                         write_project_ids=[], comparison_project_ids=source_comparison_projects, financial_scope_pending=True)
                 vendor_repair_scope = False
                 refresh_jobs = impact.compute_jobs if business_changed else ()
-                if not business_changed:
+                # Native pages already enqueue supplier resolution on actual input changes.
+                # Replaying one page must not repair unrelated records across the source.
+                if not business_changed and native_batch is None:
                     from .supplier_master import supplement_refresh_suppliers
 
                     repair_job = {"job_id": operation_id, "operation_id": operation_id,

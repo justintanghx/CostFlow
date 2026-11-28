@@ -81,7 +81,14 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
             first = await run()
             assert first.changed_record_keys == ["speed_lark:request:t123"] and first.queued_jobs
             assert not first.authoritative_readback["native_approval_failures"]
-            second = await run()
+            # A replay must not supplement suppliers from unrelated approvals
+            # in the same source, even before the preceding jobs have finished.
+            async def unrelated_supplier_scan(*args, **kwargs):
+                raise AssertionError("unexpected source-wide supplier repair on native page replay")
+
+            with monkeypatch.context() as patch:
+                patch.setattr("business_api.supplier_master.supplement_refresh_suppliers", unrelated_supplier_scan)
+                second = await run()
             assert not second.business_changed and not second.queued_jobs
             data["status"] = "REVERTED"
             data["form"][0]["value"] = data["form"][-1]["value"][0][0]["value"] = 55

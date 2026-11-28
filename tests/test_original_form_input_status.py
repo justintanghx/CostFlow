@@ -227,3 +227,59 @@ def test_empty_ledger_api_engine_uses_actual_project_uids_for_original_form():
     assert [(row.recognized_project_id, row.split_amount) for row in leaves] == [("S0047", 30), ("S0048", 70)]
     assert all(row.contract_allocation["project_id"] == row.recognized_project_id and not row.contract_allocation["contract_id"] for row in leaves)
     assert source["amount"] == "100" and source["payee"] == "Keep recipient"
+
+
+def test_native_legacy_speed_descriptive_rows_share_one_actual_amount():
+    from costflow.integrations.native_approval_source import native_source_values
+
+    instance = {
+        "approval_code": "ea761c59-6afc-4c28-80e0-ebbbcc799443",
+        "instance_code": "00000000-0000-0000-0000-000000000001",
+        "serial_number": "S1",
+        "status": "APPROVED",
+        "form": [
+            {"name": "Amount(Please enter)", "id": "total", "type": "number", "value": 0},
+            {"name": "Currency", "value": ["USD"]},
+            {"name": "Project (Street #+Street Name Only)", "value": "Example Lot 2"},
+            {"name": "Payee's full name", "value": "Sample Vendor"},
+            {"name": "Details", "type": "fieldList", "value": [
+                [{"name": "Type", "value": "Labor"}, {"name": "Breakdown/Detail", "value": "First"}],
+                [{"name": "Memo", "value": "Second"}],
+            ]},
+        ],
+    }
+    row = native_source_values(instance, "tenant")
+    result = bind_original_form_input(row)
+    assert row["payee"] == result.contract_supplier == "Sample Vendor"
+    assert result.native_instance and result.total_minor == 0
+    assert result.structured_details == [{
+        "source_item_id": "total", "amount": 0, "project": "Example Lot 2",
+        "work_description": "First\nSecond",
+    }]
+
+
+def test_native_historical_payment_keeps_declined_face_amount_and_currency_state():
+    from costflow.integrations.native_approval_source import native_source_values
+
+    instance = {
+        "approval_code": "bd3715b7-879f-4014-b3cb-43d3eff9fdb5",
+        "instance_code": "00000000-0000-0000-0000-000000000002",
+        "serial_number": "P1",
+        "status": "REJECTED",
+        "form": [{"name": "Payment Details", "id": "lines", "type": "fieldList", "value": [
+            [{"name": "Amount", "type": "number", "value": 10}],
+            [{"name": "Amount", "type": "number", "value": 20}],
+        ]}],
+    }
+    row = native_source_values(instance, "tenant")
+    assert row["amount"] == "30.00" and row["status"] == "Rejected"
+    assert row["raw_json"]["_original_form"]["currency"] == ""
+    bound = bind_original_form_input(row)
+    assert bound.native_instance and [item["amount"] for item in bound.structured_details] == [10, 20]
+    assert bind_original_form_input({**row, "status": "Approved"}).reasons
+    instance["status"] = "APPROVED"
+    with pytest.raises(ValueError, match="native_approval_currency_requires_review"):
+        native_source_values(instance, "tenant")
+    instance["form"].append({"name": "Currency", "value": ["EUR"]})
+    with pytest.raises(ValueError, match="native_approval_currency_requires_review"):
+        native_source_values(instance, "tenant")

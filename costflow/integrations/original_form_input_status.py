@@ -94,9 +94,12 @@ def bind_original_form_input(source):
             packet = raw.get("_original_form") if isinstance(raw, dict) else None
         from .native_approval_source import CHANNELS, SCHEMA
         if isinstance(packet, dict) and packet.get("schema") == SCHEMA:
+            unmarked_inactive = (packet.get("unmarked_inactive_amount") is True and packet.get("currency") == ""
+                                 and source.get("status") in {"Rejected", "Recalled"})
             if (packet.get("source_identity") != list(identity) or CHANNELS.get(packet.get("approval_code")) != channel
                     or packet.get("request_no") != source.get("request_no") or packet.get("total_minor") != total
-                    or not packet.get("instance_code") or not packet.get("tenant_key") or packet.get("currency") != "USD"):
+                    or not packet.get("instance_code") or not packet.get("tenant_key")
+                    or (packet.get("currency") != "USD" and not unmarked_inactive)):
                 return pending("original_form_binding_unverified")
             return OriginalFormInput(identity, total, source, packet["native_details"], packet["contract_supplier"],
                                      native_instance=True)

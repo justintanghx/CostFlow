@@ -24,6 +24,68 @@ STATES = {
 }
 
 
+def _legacy_amount_controls(form, control, channel):
+    """Read the earlier flat Speed amount or the monetary rows on a Payment form."""
+    total = control("Amount", "Amount(Please enter)")
+    groups = [c for c in form if c.get("type") == "fieldList" and c.get("value")]
+    if groups and all(g.get("name") == "Payment Details" for g in groups):
+        details = native_speed_details(form)
+        amounts = [
+            cell
+            for group in groups
+            for row in group["value"]
+            for cell in row
+            if isinstance(cell, dict)
+            and cell.get("name") == "Amount"
+            and cell.get("value") not in ("", None)
+        ]
+        return total, details, [*amounts, *([total] if total else [])]
+    if (
+        channel != "speed_lark"
+        or not total.get("id")
+        or total.get("type") not in {"number", "amount"}
+        or any(group.get("name") != "Details" for group in groups)
+    ):
+        raise ValueError("native_approval_detail_layout_requires_review")
+    descriptions = [control("Reason for payment").get("value")]
+    # The original work schedule has no monetary rows. Only its description
+    # belongs with the actual top-level amount, regardless of its row count.
+    for group in groups:
+        for row in group["value"]:
+            if not isinstance(row, list):
+                raise ValueError("native_approval_detail_layout_requires_review")
+            for cell in row:
+                if not isinstance(cell, dict):
+                    raise ValueError("native_approval_detail_layout_requires_review")
+                name = cell.get("name")
+                if name in {"Work Schedule", "Breakdown/Detail", "Memo"}:
+                    value = cell.get("value")
+                    if isinstance(value, str) and value.strip():
+                        descriptions.append(value.strip())
+                elif name != "Type" and cell.get("value") not in (None, "", []):
+                    raise ValueError("native_approval_detail_layout_requires_review")
+    detail = {
+        "source_item_id": total["id"],
+        "amount": total["value"],
+        "work_description": "\n".join(
+            dict.fromkeys(x for x in descriptions if isinstance(x, str) and x.strip())
+        ),
+    }
+    for label in (
+        "Cost Code Detail",
+        "Cost Code Level 3",
+        "Cost Code Level 2",
+        "Cost Code Level 1",
+        "Hard Cost Cost Code",
+        "Cost Code",
+    ):
+        original_code = control(label).get("value")
+        if original_code:
+            detail["code"] = original_code
+            break
+    return total, [detail], [total]
+
+
 def native_source_values(instance, tenant_key, previous=None):
     template = str(UUID(instance["approval_code"]))
     channel = CHANNELS[template]
@@ -34,7 +96,7 @@ def native_source_values(instance, tenant_key, previous=None):
     form = instance["form"]
     if isinstance(form, str):
         form = json.loads(form)
-    if not isinstance(form, list):
+    if not isinstance(form, list) or not all(isinstance(c, dict) for c in form):
         raise ValueError("native_approval_form_invalid")
 
     def control(*names):
@@ -47,26 +109,76 @@ def native_source_values(instance, tenant_key, previous=None):
             raise ValueError("native_approval_control_ambiguous")
         return matches[0] if matches else {}
 
-    total = control("Confirm Total Amount")
-    cents = money_minor(total.get("value"))
-    currency = (total.get("ext") or {}).get("currency") or ""
-    if currency != "USD":
-        raise ValueError("native_approval_currency_requires_review")
-    if instance.get("status") not in STATES:
+    status = STATES.get(instance.get("status"))
+    if not status:
         raise ValueError("native_approval_status_requires_review")
-    details = (
-        native_payment_details(instance)
-        if channel == "payment_lark"
-        else native_speed_details(form)
-    )
+    total = control("Confirm Total Amount")
+    legacy = not total
+    if legacy:
+        total, details, amount_controls = _legacy_amount_controls(form, control, channel)
+    else:
+        details = (
+            native_payment_details(instance)
+            if channel == "payment_lark"
+            else native_speed_details(form)
+        )
+        amount_controls = [total]
     if not details:
-        # Another revision of the template may carry its money in different controls.
         raise ValueError("native_approval_detail_layout_requires_review")
+    if total:
+        cents = money_minor(total.get("value"))
+    elif all(item.get("amount") not in (None, "") for item in details):
+        cents = sum(money_minor(item["amount"]) for item in details)
+    else:
+        raise ValueError("native_approval_total_requires_review")
+    declared = control("Currency").get("value") or []
+    currencies = {
+        str(value).strip().upper()
+        for value in (declared if isinstance(declared, list) else [declared])
+    }
+    for cell in amount_controls:
+        ext = cell.get("ext") or {}
+        if not isinstance(ext, dict):
+            raise ValueError("native_approval_currency_requires_review")
+        currencies.add(str(ext.get("currency") or "").strip().upper())
+    currencies.discard("")
+    currency = "USD" if currencies == {"USD"} else ""
+    # A declined or withdrawn historical form still belongs in FLOW. A bare
+    # numeric control preserves its face amount without declaring a currency.
+    unmarked_inactive = (
+        legacy
+        and not currencies
+        and status in {"Rejected", "Recalled"}
+        and bool(amount_controls)
+        and all(c.get("type") == "number" for c in amount_controls)
+    )
+    if not currency and not unmarked_inactive:
+        raise ValueError("native_approval_currency_requires_review")
     vendor = str(
-        control("Vendor ID and name").get("value") or control("Vendor Name").get("value") or ""
+        control("Vendor ID and name").get("value")
+        or control("Vendor Name", "Vendor").get("value")
+        or ""
     )
     vendor = re.sub(r"^VEN[0-9]+\s*\|\s*", "", vendor, flags=re.I).strip()
-    project = str(control("Project Name", "Project ID and Name").get("value") or "")
+    payee = (
+        control("Payee's full name", "Payee's full name (who will receive the payment)").get(
+            "value"
+        )
+        if legacy and channel == "speed_lark"
+        else ""
+    )
+    project_value = control(
+        "Project Name",
+        "Project ID and Name",
+        "Project",
+        "Project (Street #+Street Name Only)",
+        "Project (Street #+Street Name Only) If it's for ADU, need to specific ADU",
+    ).get("value")
+    if isinstance(project_value, list) and all(isinstance(v, str) for v in project_value):
+        project_value = " | ".join(project_value)
+    if project_value is not None and not isinstance(project_value, str):
+        raise ValueError("native_approval_project_requires_review")
+    project = project_value or ""
     for item in details:
         if project and not item.get("project"):
             item["project"] = project
@@ -82,9 +194,11 @@ def native_source_values(instance, tenant_key, previous=None):
         "request_no": number,
         "total_minor": cents,
         "currency": currency,
-        "contract_supplier": vendor,
+        "contract_supplier": vendor or payee or "",
         "native_details": details,
     }
+    if unmarked_inactive:
+        packet["unmarked_inactive_amount"] = True
     raw = old.get("raw_json") or {}
     if isinstance(raw, str):
         raw = json.loads(raw)
@@ -115,7 +229,7 @@ def native_source_values(instance, tenant_key, previous=None):
         "source_record_id": physical_id,
         "request_no": number,
         "flow_type": flow_type,
-        "status": STATES[instance["status"]],
+        "status": status,
         "amount": format(Decimal(cents).scaleb(-2), "f"),
         "sw_project_addr": " | ".join(dict.fromkeys(projects)),
         "sw_cost_code": " | ".join(dict.fromkeys(codes)),
@@ -123,5 +237,5 @@ def native_source_values(instance, tenant_key, previous=None):
         "raw_json": {**raw, "_original_form": packet},
     }
     if channel == "speed_lark" or not old:
-        values["payee"] = vendor
+        values["payee"] = packet["contract_supplier"]
     return values
