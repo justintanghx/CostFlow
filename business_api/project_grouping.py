@@ -6,9 +6,11 @@ Recognition and manual split fields remain untouched.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from costflow.constants import EMPTY_PROJECT_BUCKET_ID
+from costflow.cost_logic import participates_in_cost_summary
 
 
 def project_group_sql(alias: str = "leaf") -> str:
@@ -19,6 +21,12 @@ def project_group_sql(alias: str = "leaf") -> str:
             f"case when coalesce({alias}.recognized_project_state,'')<>'ignored' "
             f"then case when nullif(btrim({alias}.project_name),'') is null "
             f"then 'raw:{EMPTY_PROJECT_BUCKET_ID}' else 'raw:' || btrim({alias}.project_name) end end)")
+
+
+def project_profile_participates(row: Mapping, *, original_name_group: bool = False) -> bool:
+    """Interpret the persisted profile identically for mutations, attribution and reads."""
+    return participates_in_cost_summary(row.get("show_in_cost_summary"), row.get("cost_owner"),
+                                        original_name_group=original_name_group)
 
 
 def cost_project_directory_sql() -> str:

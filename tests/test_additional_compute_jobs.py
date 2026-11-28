@@ -1309,7 +1309,8 @@ def test_contract_rollup_persists_shared_matcher_leaf_attribution() -> None:
     assert "cell.column='include_in_dynamic'" in attribution_query
     assert "'confirmed','suggested','manual_override','user'" in attribution_query
     assert "nullif(vendor.recognized_vendor_name,'')" in attribution_query
-    assert "speed request" not in attribution_query
+    assert "speed request" in attribution_query
+    assert "as participates_in_cost" in attribution_query
     assert "not in ('rejected','recalled')" not in attribution_query
 
 
@@ -1611,22 +1612,22 @@ def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> Non
     assert "insert into business_project_rollup_outputs" in sql
 
 
-def test_project_rollup_keeps_hidden_project_financial_authority() -> None:
+def test_hidden_project_retains_source_without_creating_a_financial_value() -> None:
     source = _project_source_row()
     source["cost_owner"] = ""
     source["show_in_cost_summary"] = "否"
     cursor = _Cursor(
-        fetchones=[None, {"revision": 4}],
-        fetchalls=_project_rollup_fetchalls(source),
+        fetchones=[None, {"revision": 0}],
+        fetchalls=[[source]],
     )
 
     result = asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
 
-    assert result == ProjectRollupResult(output_revision=5, row_count=1)
-    values = _published_project_values(cursor)
-    assert values["summary_project_id"] == "project-1"
-    assert values["summary_show_in_cost_summary"] is False
-    assert values["financial_authority_profile"] == "calculation_2_2_0_p1"
+    assert result == ProjectRollupResult(output_revision=1, row_count=0)
+    statements = [sql.lower() for sql, _ in cursor.calls]
+    assert any("insert into business_project_rollup_outputs" in sql for sql in statements)
+    assert not any("insert into business_project_financial_versions" in sql or
+                   "delete from source_transactions" in sql for sql in statements)
 
 
 def test_project_rollup_fails_closed_with_multiple_current_budget_versions() -> None:

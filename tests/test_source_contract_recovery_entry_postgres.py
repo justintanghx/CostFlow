@@ -266,6 +266,8 @@ def test_normal_replacement_receipt_job_entry(import_dsn, monkeypatch, revoked_b
         try:
             async with repo._pool.connection() as conn:
                 await conn.execute("insert into cloud_project_master(org_id,project_id,project_number,project_name) values('local','S0047','S0047','975 Berry Ave')")
+                await conn.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                   "values('local','S0047','yes')")
                 await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level,sort_index) values('local','06-11-0030','Framing',3,0)")
                 await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values('local','V1','Contract Supplier'),('local','V2','Supplier')")
                 await conn.execute("insert into source_transactions(record_key,source_key,source_record_id,request_no,amount,payee,raw_json) values(%s,%s,%s,%s,%s,%s,%s::jsonb)",

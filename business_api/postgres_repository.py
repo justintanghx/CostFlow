@@ -1299,11 +1299,10 @@ class PostgresBusinessRepository:
         profile_participated = None
         if (body.entity_type == "project_profile" and body.operation == "upsert"
                 and body.payload.get("field_key") in {"cost_owner", "show_in_cost_summary"}):
-            from costflow.cost_logic import participates_in_cost_summary
+            from .project_grouping import project_profile_participates
 
             old_profile = await read_authoritative_mutation(cur, body, user=user)
-            profile_participated = participates_in_cost_summary(
-                old_profile.get("show_in_cost_summary"), old_profile.get("cost_owner"))
+            profile_participated = project_profile_participates(old_profile)
         before_effects = await read_effects(cur, body, user, lock=True, before_forward=True) if history is not None else []
         if restore is None:
             if prepared_accounting is not None:
@@ -1339,8 +1338,7 @@ class PostgresBusinessRepository:
             await read_authoritative_mutation(cur, body, user=user)
         )
         same_participation = (profile_participated is not None and
-                              profile_participated == participates_in_cost_summary(
-                                  authoritative.get("show_in_cost_summary"), authoritative.get("cost_owner")))
+                              profile_participated == project_profile_participates(authoritative))
         if same_participation:
             from .impact import ImpactGraph
 

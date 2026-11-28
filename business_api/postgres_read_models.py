@@ -47,7 +47,7 @@ from .project_analysis_outputs import (
     read_contract_links,
     read_project_analysis_page,
 )
-from .project_grouping import project_directory_sql, project_group_sql
+from .project_grouping import project_directory_sql, project_group_sql, project_profile_participates
 from .read_models import InvalidReadModelCursor, ReadModelPending, ReadModelUnavailable
 from .widget_projections import (
     cost_report_widget_payload,
@@ -4696,9 +4696,7 @@ def _project_parent_uid(row: Mapping[str, Any]) -> str:
 
 
 def _effective_show_in_cost_summary(row: Mapping[str, Any]) -> str:
-    from costflow.cost_logic import participates_in_cost_summary
-
-    visible = participates_in_cost_summary(row.get("show_in_cost_summary"), row.get("cost_owner"),
+    visible = project_profile_participates(row,
         original_name_group=_json_dict(row.get("project_raw_json")).get("original_name_group") is True)
     return YES_VALUE if visible else NO_VALUE
 

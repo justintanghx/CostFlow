@@ -2208,13 +2208,13 @@ def _project_from_row(row: dict[str, Any]) -> Project:
     project_number = _text(row.get("project_number"))
     raw = _json_dict(row.get("raw_json"))
     parent_override = raw.get("parent_id") if "parent_id" in raw else None
-    from costflow.cost_logic import participates_in_cost_summary
+    from .project_grouping import project_profile_participates
     return make_project(
         project_id,
         _text(row.get("project_name")),
         parent_override,
         project_number=project_number or project_id,
-        participates_in_cost=participates_in_cost_summary(row.get("show_in_cost_summary"), row.get("cost_owner")),
+        participates_in_cost=project_profile_participates(row),
     )
 
 
