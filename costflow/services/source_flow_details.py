@@ -101,7 +101,7 @@ def _complete_entry_amounts(entries, total):
 
 def _original_project_key(value, resolved):
     """An explicit single original name is a scope, not a standard project ID."""
-    name = str(value or "").strip()
+    name = getattr(resolved, "original_name", "") or str(value or "").strip()
     if (not resolved.project_id and resolved.state != "ignored" and name
             and "|" not in name and not is_project_placeholder(name)
             and name.casefold() != "labor" and len(expanded_address_cores(name)) <= 1):

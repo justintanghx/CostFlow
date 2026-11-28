@@ -75,7 +75,9 @@ and creation period one provider page at a time with
 `POST /source/refresh/native-approvals`. Each response gives the next cursor,
 the listed and distinct counts, the successful reads and the failed instance
 codes. Migration 096 persists the cursor, unread instance codes and application
-result. The configured Payment and Speed workers revisit creation windows to
+result. A window retains both upstream read failures and instances whose
+business import failed. A retry that rereads an already captured form counts
+the successful upstream read once. The configured Payment and Speed workers revisit creation windows to
 observe changes to older approvals. They apply each page through the existing
 source import transaction before advancing the cursor. That transaction reconciles
 the tenant instance with the existing request, protects manual cells and queues
@@ -88,6 +90,16 @@ Use the normal source import permission and active administrator session at
 `/api-sources/{source}/native-approvals/nightly` to read status (GET) or set
 the schedule (PUT). POST to its `runs/{request_id}` child to trigger the same
 worker. The status includes archive, applied, review and window read counts.
+Unattended import verifies the configured actor with the exact Payment or Speed
+source and its active import grant. An identity service that only supports SFH
+or suppliers cannot authorize those imports.
+
+Recognized contract and flow lines share the project directory aliases and
+current parent accounting selections. For unmatched captions the source
+spelling stays in the original record. A match against a known original-name
+bucket retains that bucket's spelling and compares the full address including
+the house number and Unit or Lot.
+
 Within a project and supplier, explicit payment lines reserve contract capacity
 before ambiguous lines spend it in stable order across source batches.
 Source commit success does not claim complete original-form verification. This

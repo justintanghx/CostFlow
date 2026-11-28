@@ -298,6 +298,8 @@ class SplitEngine:
         rec = recognize_split_project(self._ensure_project_resolver(), row.project_name)
         row.recognized_project_id = rec.project_id or ""
         row.recognized_project_state = rec.state or ""
+        if not rec.project_id and rec.project_name and rec.state != "ignored":
+            row.project_name = rec.project_name
         row.recognized_project_name = rec.project_name or (row.project_name or "")
 
     def _recognize_cost_code_row(self, row: SplitRow, record=None) -> None:

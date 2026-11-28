@@ -68,9 +68,20 @@ async def process_window_page(repo, user, session, period, check_actor, *, sched
         retry_codes=retry,
         with_digest=True,
     )
-    for code in retry or ():
-        del pending[code]
-    pending.update((f["instance_code"], f) for f in result["failed"])
+    # A successful provider read and a committed business row are distinct.
+    # Keep both stages under the original window cursor, including retries
+    # after an identity conflict or an incomplete provider form is corrected.
+    already_read = {code for code in retry or () if pending.pop(code).get("provider_read")}
+    read_failures = {f["instance_code"]: dict(f) for f in result["failed"]}
+    for code in already_read.intersection(read_failures):
+        read_failures[code]["provider_read"] = True
+    pending.update(read_failures)
+    business_errors = result.get("processing_errors", {})
+    pending.update(
+        (code, {"instance_code": code, "reason": reason, "provider_read": True})
+        for code, reason in business_errors.items()
+    )
+    new_reads = result["read"] - len(already_read.difference(read_failures))
     listing_complete = not result["has_more"]
     next_token = result["page_token"] or ""
     complete = listing_complete and not pending
@@ -95,7 +106,7 @@ async def process_window_page(repo, user, session, period, check_actor, *, sched
                     Jsonb(list(pending.values())),
                     observed_digest,
                     result["listed"],
-                    result["read"],
+                    new_reads,
                     *key,
                     current,
                     row["last_read"],
@@ -109,7 +120,7 @@ async def process_window_page(repo, user, session, period, check_actor, *, sched
         "has_more": not complete,
         "pending_reads": len(pending),
         "observed_digest": observed_digest,
-        "retry_failed": bool(retry and result["failed"]),
+        "retry_failed": bool(retry and (read_failures or business_errors)),
         "complete": complete,
     }
 

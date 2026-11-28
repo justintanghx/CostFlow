@@ -233,7 +233,7 @@ async def verify_current_capture(parsed):
 
 def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=None):
     """One mapper for interactive imports and an authorized future source worker."""
-    from costflow.project_map import ProjectResolution, ProjectResolver, is_project_placeholder
+    from costflow.project_map import ProjectResolver, is_project_placeholder
     from costflow.services.supplier_identity import supplier_resolver
 
     from .flow_leaf_projection import (
@@ -258,8 +258,8 @@ def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=Non
                 result, project_id=identity["project_id"], project_name=identity["project_name"]
             )
             if identity
-            else (replace(result, project_id=ProjectResolution(raw_token=token.strip()).key, project_name=token.strip())
-                  if token.strip() and result.state != "ignored" and not is_project_placeholder(token) else result)
+            else (replace(result, project_id=result.key, project_name=result.original_name or token.strip())
+                  if token.strip() and result.state != "ignored" and not is_project_placeholder(result.original_name or token) else result)
         )
 
     vendor_resolver = supplier_resolver(vendors, prefer_standard=True)
@@ -302,7 +302,7 @@ async def _mapping_masters(cur):
         _vendor_authority_rows,
     )
 
-    return {"projects": await _project_authority_rows(cur),
+    return {"projects": await _project_authority_rows(cur, include_original_names=True),
             "vendors": await _vendor_authority_rows(cur), "codes": await _cost_code_rows(cur)}
 
 

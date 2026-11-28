@@ -185,7 +185,7 @@ async def rebuild_flow_leaf_projection(
     )
     runtime_job = job or {}
     total_sources = max(1, len(sources))
-    project_rows = await _project_authority_rows(cur)
+    project_rows = await _project_authority_rows(cur, include_original_names=True)
     _project_index, project_identities = _project_recognition_authority_from_rows(project_rows)
     cost_code_rows = await _cost_code_rows(cur)
     vendor_rows = await _vendor_authority_rows(cur)
@@ -569,7 +569,7 @@ async def stage_cost_code_projection_candidates(
         if manual_by_key.get(record.record_key) or manual_by_record_id.get(record.record_id):
             continue
         automatic_sources.append((index, source))
-    project_rows = await _project_authority_rows(cur)
+    project_rows = await _project_authority_rows(cur, include_original_names=True)
     _project_index, project_identities = _project_recognition_authority_from_rows(project_rows)
     cost_code_rows = await _cost_code_rows(cur)
     vendor_rows = await _vendor_authority_rows(cur)
@@ -1834,7 +1834,7 @@ async def _project_authority(
     return _project_authority_from_rows(await _project_authority_rows(cur))
 
 
-async def _project_authority_rows(cur: Any) -> list[dict[str, Any]]:
+async def _project_authority_rows(cur: Any, *, include_original_names=False) -> list[dict[str, Any]]:
     await cur.execute(
         """select m.project_id,m.project_number,m.project_name,m.raw_json,p.show_in_cost_summary,p.cost_owner
         from cloud_project_master m left join cloud_project_profile p
@@ -1843,7 +1843,32 @@ async def _project_authority_rows(cur: Any) -> list[dict[str, Any]]:
         order by coalesce(nullif(m.project_number,''),m.project_id),m.project_name""",
         (ORG_ID,),
     )
-    return [dict(row) for row in await cur.fetchall()]
+    rows = [dict(row) for row in await cur.fetchall()]
+    if include_original_names:
+        # Carry a stable representative of each existing original-name scope
+        # into the same input snapshot and serialized projection workers.
+        # A budget-bound caption precedes a named contract, then a flow caption.
+        await cur.execute(
+            """select caption as original_name from (
+                 select substring(project_id from 5) caption, 0 priority from cloud_project_budget_versions
+                   where org_id=%(org)s and left(project_id,4)='raw:' and coalesce(is_deleted,0)=0
+                 union all select substring(project_id from 5),1 from cloud_contract_ledger
+                   where org_id=%(org)s and left(project_id,4)='raw:' and coalesce(is_deleted,0)=0
+                 union all select substring(l.project_id from 5),1 from cloud_contract_ledger_lines l
+                   join cloud_contract_ledger h on (l.org_id,l.contract_id)=(h.org_id,h.id)
+                   where l.org_id=%(org)s and left(l.project_id,4)='raw:'
+                     and coalesce(l.is_deleted,0)=0 and coalesce(h.is_deleted,0)=0
+                 union all select distinct btrim(l.project_name),2 from business_flow_projection_leaf_rows l
+                   where l.org_id=%(org)s and l.is_leaf and nullif(btrim(l.recognized_project_id),'') is null
+                     and coalesce(l.recognized_project_state,'')<>'ignored' and nullif(btrim(l.project_name),'') is not null
+                     and exists(select 1 from source_transactions s where (s.org_id,s.source_key,s.record_key)
+                       =(l.org_id,l.source_key,l.record_key) and coalesce(s.is_deleted,0)=0)
+            ) names where caption<>'' and position('|' in caption)=0
+            group by caption order by min(priority),caption collate "C" """,
+            {"org": ORG_ID},
+        )
+        rows.extend(dict(row) for row in await cur.fetchall())
+    return rows
 
 
 def _project_authority_from_rows(
@@ -1874,7 +1899,8 @@ def _project_recognition_authority_from_rows(
     rows: list[dict[str, Any]],
 ) -> tuple[ProjectIndex, dict[str, dict[str, Any]]]:
     """Build the exact 2.1.27 name/address index without treating display numbers as identity."""
-    source_projects = [_project_from_row(row) for row in rows]
+    original_names = [row["original_name"] for row in rows if "original_name" in row]
+    source_projects = [_project_from_row(row) for row in rows if "original_name" not in row]
     stable_ids = [project.project_id for project in source_projects]
     if len(stable_ids) != len(set(stable_ids)):
         raise RuntimeError("duplicate project_id in project recognition authority")
@@ -1902,7 +1928,9 @@ def _project_recognition_authority_from_rows(
             "project_id": project.project_id,
             "project_name": project.name,
         }
-    return ProjectIndex(projects, legacy_fuzzy_identity_labels=True), identities
+    alias_owners = {alias: compatibility_ids[uid] for alias, uid in project_source_alias_owners(rows).items()}
+    return ProjectIndex(projects, legacy_fuzzy_identity_labels=True, original_names=original_names,
+                        source_aliases=alias_owners), identities
 
 
 async def _project_index(cur: Any) -> ProjectIndex:
@@ -2123,7 +2151,11 @@ def _projection_engine_from_rows(
         cost_code_index=cost_code_index,
         vendor_resolver=vendor_resolver,
     )
-    source_project_index = ProjectIndex([_project_from_row(row) for row in project_rows])
+    source_project_index = ProjectIndex(
+        [_project_from_row(row) for row in project_rows if "original_name" not in row],
+        original_names=(row["original_name"] for row in project_rows if "original_name" in row),
+        source_aliases=project_source_alias_owners(project_rows),
+    )
     if contract_index.source_mode:
         # Source packets carry real project UIDs. The legacy name-compatibility
         # index uses synthetic ids and cannot be used for exact attribution.

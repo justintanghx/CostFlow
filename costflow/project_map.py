@@ -292,12 +292,13 @@ class ProjectResolution:
     method: str = ""
     score: float = 0.0
     candidates: List[Project] = field(default_factory=list)
+    original_name: str = ""
 
     @property
     def key(self) -> str:
         if self.project_id:
             return self.project_id
-        return f"raw:{self.raw_token}".strip()
+        return f"raw:{self.original_name or self.raw_token}".strip()
 
 
 @dataclass
@@ -430,6 +431,15 @@ def _address_tokens(text: str) -> List[str]:
     return [_normalize_token(t) for t in raw if t]
 
 
+def _original_caption_key(text: str) -> tuple[str, ...]:
+    # Numeric ranges, fractional doors and standalone suite numbers carry
+    # identity even when ordinary address punctuation is interchangeable.
+    text = re.sub(r"(?<=\d)\s*-\s*(?=\d)", " addressrange ", text)
+    text = re.sub(r"(?<=\d)\s*/\s*(?=\d)", " addressfraction ", text)
+    text = re.sub(r"\b(unit|lot|suite|apt)\s*#\s*", r"\1 ", text, flags=re.I)
+    return tuple(_address_tokens(text.replace("#", " unit ")))
+
+
 def _door_number(text: str) -> str:
     m = _DOOR_RE.match(_spaced_address_door(_name_key(text)))
     return m.group(1).lower() if m else ""
@@ -479,6 +489,11 @@ def expanded_address_cores(text: str) -> List[str]:
     ``1152 Pierce St`` or ``1172 Pierce St``. For matching, both should point
     back to the same parent project.
     """
+    label = _PROJECT_NUMBER_LABEL.fullmatch(text or "")
+    if label:
+        # A directory number and caption are one identity. The caller resolves
+        # the complete label, preserving Unit/Lot and number/name conflicts.
+        return [normalize_address_core(label[2])]
     core = normalize_address_core(text)
     embedded = [normalize_address_core(match.group(0)) for match in _ADDRESS_DOOR_RE.finditer(_name_key(text))]
     if not core:
@@ -552,7 +567,17 @@ class ProjectIndex:
         projects: Sequence[Project],
         *,
         legacy_fuzzy_identity_labels: bool = False,
+        original_names: Iterable[str] = (),
+        source_aliases: dict[str, str] | None = None,
     ):
+        self.source_aliases = source_aliases or {}
+        # Ordered financial captions are fallback scopes only. They never
+        # become fuzzy master candidates or acquire a standard project ID.
+        self.original_names = {}
+        for caption in original_names:
+            key = _original_caption_key(caption)
+            if key:
+                self.original_names.setdefault(key, caption)
         self.all: List[Project] = list(projects)
         self.legacy_fuzzy_identity_labels = bool(legacy_fuzzy_identity_labels)
         self.by_id: Dict[str, Project] = {p.project_id.upper(): p for p in self.all if p.project_id}
@@ -918,7 +943,7 @@ class ProjectResolver:
         ignores: Optional[Iterable[str]] = None,
     ):
         self.index = index or ProjectIndex([])
-        self.aliases, self._alias_conflicts = _name_aliases(aliases)
+        self.aliases, self._alias_conflicts = _name_aliases({**self.index.source_aliases, **(aliases or {})})
         self.ignores = {_name_key(v) for v in (ignores or [])}
         self._cache: Dict[str, ProjectResolution] = {}
 
@@ -940,6 +965,9 @@ class ProjectResolver:
         if alias_pid:
             project = self.index.by_id.get(alias_pid.upper())
             if project is not None:
+                parent = self.index.child_to_parent.get(project.project_id.upper())
+                if parent and parent.participates_in_cost and not project.participates_in_cost:
+                    project = parent
                 res = self._from_project(raw, project, "alias", 1.0, "confirmed")
                 self._cache[cache_key] = res
                 return res
@@ -968,6 +996,10 @@ class ProjectResolver:
             res = ProjectResolution(
                 raw_token=raw, state="unmatched", method=match.method, score=match.score
             )
+        if not res.project_id and res.state != "ignored":
+            key = _original_caption_key(raw)
+            if key and "|" not in raw:
+                res.original_name = self.index.original_names.get(key, raw)
         self._cache[cache_key] = res
         return res
 
@@ -1038,7 +1070,7 @@ def recognize_split_project(
     needs_confirm = res.state in {"ambiguous", "unmatched"} or res.state == "suggested" and res.method != "door"
     return SplitProjectRecognition(
         project_id=res.project_id or "",
-        project_name=res.project_name or "",
+        project_name=res.project_name or (res.original_name if res.original_name != res.raw_token else ""),
         state=res.state,
         needs_confirm=needs_confirm,
     )

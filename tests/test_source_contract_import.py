@@ -415,7 +415,8 @@ def test_actual_apply_dispatch_writes_source_head_and_true_line_once(monkeypatch
         assert publications[-2:] == ["contract_ledger", "contract_ledger_line"]
         return await original_finish(*args, **kwargs)
 
-    async def projects(cur):
+    async def projects(cur, *, include_original_names):
+        assert include_original_names
         return PROJECTS
 
     async def vendors(cur):
@@ -552,6 +553,58 @@ def test_original_project_name_import_uses_raw_group_without_master_mutation():
     assert packet["display"]["project_names"] == {"raw:345 Morse": "345 Morse"}
     assert projects == PROJECTS
     assert packet["raw_record"] == parsed.rows[0]
+
+
+def test_same_original_scope_for_contract_and_payment_without_master_ids():
+    from business_api.flow_leaf_projection import _project_recognition_authority_from_rows
+    from costflow.project_map import ProjectResolver
+    from costflow.services.source_flow_details import adapt_source_transaction
+    from tests.test_source_flow_details import INDEX, source
+    from tests.test_source_flow_details import VENDORS as flow_vendors
+
+    names = [{"original_name":"881 Alder Ave Unit 2"}, {"original_name":"881 Alder Ave Unit 3"}]
+    index, ids = _project_recognition_authority_from_rows(names)
+    resolver = ProjectResolver(index)
+    assert not ids and not index.by_id
+    for supplied, expected in [
+        ("P0922 | 881 ALDER AVENUE, Unit 2", "881 Alder Ave Unit 2"),
+        ("881 Alder Ave. unit 3", "881 Alder Ave Unit 3"),
+        ("881 Alder Ave Lot 2", "881 Alder Ave Lot 2"),
+        ("882 Alder Ave Unit 2", "882 Alder Ave Unit 2"),
+    ]:
+        data = manifest()
+        data["capture"]["records"][0]["fields"]["project"] = supplied
+        parsed = parse(data)
+        packet = prepare_packets(parsed.rows, parsed.source_metadata["schema"],
+                                 projects=names,vendors=VENDORS,codes=CODES)[0]
+        assert packet["source_contract"]["projects"] == ("raw:"+expected,)
+        flow = source()
+        flow["sw_project_addr"] = supplied
+        details = adapt_source_transaction(flow,project_resolver=resolver,vendor_resolver=flow_vendors,code_index=INDEX)
+        assert details.ready and {d.project_id for d in details.details} == {"raw:"+expected}
+        assert details.raw_source["sw_project_addr"] == supplied
+
+
+def test_provider_project_alias_uses_the_same_accounting_parent_for_contract_and_flow():
+    from business_api.flow_leaf_projection import _project_recognition_authority_from_rows
+    from costflow.project_map import ProjectResolver
+
+    rows = [
+        {"project_id":"PARENT","project_name":"85 Lake St","show_in_cost_summary":True,"raw_json":{}},
+        {"project_id":"CHILD","project_name":"85 Lake St Unit 2","show_in_cost_summary":False,
+         "raw_json":{"parent_id":"PARENT","_api_name_aliases":["Old unit office"]}},
+    ]
+    for expected in ("PARENT","CHILD"):
+        resolver, ids = _project_recognition_authority_from_rows(rows)
+        match = ProjectResolver(resolver).resolve_token("OLD UNIT OFFICE")
+        assert match.method == "alias" and ids[match.project_id]["project_id"] == expected
+        data = manifest()
+        data["capture"]["records"][0]["fields"]["project"] = "Old unit office"
+        parsed = parse(data)
+        mapped = prepare_packets(parsed.rows,parsed.source_metadata["schema"],projects=rows,vendors=VENDORS,codes=CODES)[0]
+        assert mapped["source_contract"]["projects"] == (expected,)
+        rows[0]["show_in_cost_summary"] = False
+        rows[1]["show_in_cost_summary"] = True
 
 
 def test_original_project_import_does_not_invent_placeholder_groups():

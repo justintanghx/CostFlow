@@ -95,6 +95,47 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
                 assert float(row["amount"]) == 55 and row["status"] == "Recalled"
                 assert row["raw_json"]["_original_form"]["native_details"][0]["amount"] == 55
 
+            if not nightly:
+                from types import SimpleNamespace
+
+                from business_api import native_approval_instances as native
+                from business_api.lark_provider import LarkSettings
+                from business_api.native_approval_schedule import process_window_page
+                from business_api.source_refresh_router import NativeApprovalPage
+
+                settings = SimpleNamespace(org_id=user.org_id, tenant_key="tenant")
+                reads = []
+                class Reader:
+                    provider = SimpleNamespace(settings=settings)
+                    async def __aenter__(self): return self
+                    async def __aexit__(self, *args): pass
+                    async def request(self, method, path, *, params, body=None):
+                        reads.append(method)
+                        if method == "POST":
+                            return {"data":{"instance_list":[{"instance":{"code":code}}],"has_more":False}}
+                        document = dict(data)
+                        if reads.count("GET") < 3:
+                            document["serial_number"] = ""
+                        return {"data":document}
+
+                monkeypatch.setattr(LarkSettings,"from_env",lambda:settings)
+                monkeypatch.setattr(native,"LarkReadTransport",Reader)
+                window = NativeApprovalPage(approval_code=template,start_time=1,end_time=1000)
+                async def advance():
+                    return await process_window_page(repo,user,"test-session",window,check)
+                failed = await advance()
+                assert not failed["complete"] and failed["pending_reads"] == 1 and code in failed["processing_errors"]
+                assert (await advance())["retry_failed"]
+                finished = await advance()
+                assert finished["complete"] and finished["pending_reads"] == 0
+                assert reads == ["POST","GET","GET","GET"]
+                async with repo._pool.connection() as conn:
+                    coverage = await (await conn.execute("select listed,read_count,failed from business_native_approval_windows")).fetchone()
+                    assert dict(coverage) == {"listed":1,"read_count":1,"failed":[]}
+                    applied = await (await conn.execute("select applied,processing_error from business_native_approval_instances")).fetchone()
+                    assert applied["applied"] and applied["processing_error"] is None
+                    assert (await (await conn.execute("select count(*) as n from source_transactions where request_no='T123'")).fetchone())["n"] == 1
+
             if nightly:
                 from types import SimpleNamespace
 

@@ -469,6 +469,8 @@ async def supports_resolved_source_scope(cur, *, org_id, source_key, record_keys
 
 async def incoming_project_candidates(cur, *, source_key, rows, allocation_groups=None):
     """Read fences only: final financial ownership comes from resolved deltas."""
+    from costflow.constants import EMPTY_PROJECT_BUCKET_ID
+
     from .flow_leaf_projection import (
         _contract_authority_rows,
         _cost_code_rows,
@@ -481,7 +483,7 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
 
     if not rows:
         return ()
-    projects = await _project_authority_rows(cur)
+    projects = await _project_authority_rows(cur, include_original_names=True)
     _, identities = _project_recognition_authority_from_rows(projects)
     codes = await _cost_code_rows(cur)
     vendors = await _vendor_authority_rows(cur)
@@ -501,6 +503,12 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
                     if leaf.is_leaf and packet.get("contract_id"):
                         supplier = packet.get("supplier_key") or packet.get("source_supplier_name") or ""
                         allocation_groups.add((rows[offset+index]["record_key"],packet["project_id"],supplier,packet["contract_id"]))
-        candidates.update(row.recognized_project_id for _, leaves in projected
-                          for row in leaves if row.is_leaf and row.recognized_project_id)
+        for _, leaves in projected:
+            for row in leaves:
+                if not row.is_leaf:
+                    continue
+                if row.recognized_project_id:
+                    candidates.add(row.recognized_project_id)
+                elif row.recognized_project_state != "ignored":
+                    candidates.add("raw:" + (row.project_name.strip() or EMPTY_PROJECT_BUCKET_ID))
     return tuple(sorted(candidates))
