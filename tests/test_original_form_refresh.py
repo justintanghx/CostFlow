@@ -217,6 +217,7 @@ def test_native_payment_projection_preserves_form_row_boundaries():
 
 def test_native_window_counts_partial_reads_and_returns_provider_cursor(monkeypatch):
     from uuid import UUID
+
     from business_api import native_approval_instances as native
     from business_api.source_refresh_router import NativeApprovalPage
 

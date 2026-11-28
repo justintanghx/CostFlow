@@ -3,7 +3,24 @@
 from collections import defaultdict
 from dataclasses import replace
 
-from costflow.services.contract_source_allocation import allocate_flow_scope, money_minor
+from costflow.services.contract_source_allocation import (
+    FlowAllocation,
+    allocate_flow_scope,
+    money_minor,
+)
+
+
+async def accounting_family(cur, project_id):
+    await cur.execute(
+        """with directory as (select project_id,
+            nullif(raw_json::jsonb->>'parent_id','') as parent from cloud_project_master
+            where org_id='local' and coalesce(is_deleted,0)=0),
+        root as (select coalesce(nullif(parent,'__child__'),project_id) as id
+            from directory where project_id=%s)
+        select project_id from directory,root where project_id=root.id or parent=root.id""",
+        (project_id,),
+    )
+    return {project_id, *(r["project_id"] for r in await cur.fetchall())}
 
 
 async def has_projected_contracts(cur, records):
@@ -15,10 +32,13 @@ async def has_projected_contracts(cur, records):
     if not (await cur.fetchone())["supported"]:
         return False
     sources, keys = zip(*records, strict=True)
-    await cur.execute("""select exists(select 1 from business_flow_projection_leaf_rows l
+    await cur.execute(
+        """select exists(select 1 from business_flow_projection_leaf_rows l
         join unnest(%s::text[], %s::text[]) x(s,r) on (l.source_key,l.record_key)=(x.s,x.r)
         where l.org_id='local' and l.is_leaf and nullif(l.contract_allocation->>'contract_id','') is not null)
-        as linked""", (list(sources), list(keys)))
+        as linked""",
+        (list(sources), list(keys)),
+    )
     return (await cur.fetchone())["linked"]
 
 
@@ -74,6 +94,7 @@ def prepare_flow_scope(sources, manual_by_key, manual_by_id, engine, resolver):
         for line in item.contract.details
     }
     flows, covered, source_by_key = {}, defaultdict(int), {}
+    fixed_allocations = defaultdict(list)
     for source in sources:
         record = _record_from_source(source)
         _stamp_record_vendor(record, resolver)
@@ -114,20 +135,20 @@ def prepare_flow_scope(sources, manual_by_key, manual_by_id, engine, resolver):
         overrides = {row["row_id"]: row for row in edits}
         fixed = set()
         for item_id, leaves in mapped.items():
-            for row in leaves:
-                if (
-                    "attributed_contract" not in row.protected_fields
-                    or row.historical_contract_reset
-                ):
-                    continue
-                from .flow_leaf_projection import _json_dict
+            if item_id not in details or len(leaves) != 1:
+                # An unbound legacy subtree keeps its own topology, but its
+                # explicit amounts still reserve capacity for other payments.
+                for row in leaves:
+                    if (
+                        "attributed_contract" in row.protected_fields
+                        and not row.historical_contract_reset
+                    ):
+                        from .flow_leaf_projection import _json_dict
 
-                choice = _json_dict(overrides[row.row_id].get("contract_override_raw_json"))
-                selected = lines.get(choice.get("allocation_line_id"))
-                if selected:
-                    covered[selected] += money_minor(row.split_amount)
-                fixed.add(item_id)
-            if item_id not in details or len(leaves) != 1 or item_id in fixed:
+                        choice = _json_dict(overrides[row.row_id].get("contract_override_raw_json"))
+                        selected = lines.get(choice.get("allocation_line_id"))
+                        if selected:
+                            covered[selected] += money_minor(row.split_amount)
                 continue
             row = leaves[0]
             values = {}
@@ -139,16 +160,37 @@ def prepare_flow_scope(sources, manual_by_key, manual_by_id, engine, resolver):
                 values.update(code=row.recognized_cost_code, code_protected=True)
             if "split_amount" in row.protected_fields or row.amount_origin == "manual":
                 values["amount_minor"] = money_minor(row.split_amount)
-            details[item_id] = replace(details[item_id], **values)
-        # A retained manual tree owns its topology. Reserve its explicit choices;
-        # never count its preceding automatic choices as current payments.
-        if fixed or any(
-            item_id not in details or len(leaves) != 1 for item_id, leaves in mapped.items()
-        ):
+            item = replace(details[item_id], **values)
+            details[item_id] = item
+            if "attributed_contract" in row.protected_fields and not row.historical_contract_reset:
+                from .flow_leaf_projection import _json_dict
+
+                choice = _json_dict(overrides[row.row_id].get("contract_override_raw_json"))
+                line_id = choice.get("allocation_line_id")
+                selected = lines.get(line_id)
+                cid, cost_code, ids = "", item.code, ()
+                if selected and selected[0] == item.project_id:
+                    cid, cost_code, ids = selected[1], selected[2], (line_id,)
+                    covered[selected] += item.amount_minor
+                fixed.add(item_id)
+                fixed_allocations[key].append(
+                    FlowAllocation(
+                        item_id,
+                        item.project_id,
+                        cost_code,
+                        item.amount_minor,
+                        cid,
+                        ids,
+                        "manual_contract_override",
+                    )
+                )
+        if any(item_id not in details or len(leaves) != 1 for item_id, leaves in mapped.items()):
             continue
         ordered = tuple(details.values())
-        flows[key] = ordered
+        flows[key] = tuple(d for d in ordered if d.source_item_id not in fixed)
         source["_effective_scope_details"] = ordered
     allocated = allocate_flow_scope(flows, contracts, covered=covered)
     for key, allocations in allocated.items():
-        source_by_key[key]["_scope_allocations"] = allocations
+        source_by_key[key]["_scope_allocations"] = tuple(
+            sorted((*allocations, *fixed_allocations[key]), key=lambda a: a.source_item_id)
+        )

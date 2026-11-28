@@ -12,6 +12,8 @@ create table public.business_native_approval_windows (
     org_id text not null check (org_id='local'), tenant_key text not null, approval_code uuid not null,
     start_ms bigint not null, end_ms bigint not null, page_token text not null default '',
     complete boolean not null default false, last_read timestamptz,
+    observed_digest text not null default '',
+    listing_complete boolean not null default false,
     failed jsonb not null default '[]', listed bigint not null default 0, read_count bigint not null default 0,
     primary key(org_id,tenant_key,approval_code,start_ms,end_ms),
     check (start_ms>=0 and end_ms>start_ms and end_ms-start_ms<=2592000000)

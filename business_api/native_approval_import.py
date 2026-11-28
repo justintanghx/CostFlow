@@ -82,6 +82,55 @@ class NativeBatch:
         }
 
 
+async def linked_payment_vendor(cur, instance, batch, org_id):
+    from costflow.integrations.payment_original_source import verified_payment_contract_supplier
+
+    from .native_approval_instances import payment_vendor_links
+    from .original_form_approval import _controls
+
+    refs = payment_vendor_links(instance)
+    if not refs:
+        return ""
+    await cur.execute(
+        """select instance from business_native_approval_instances
+        where org_id=%s and tenant_key=%s and instance_code=%s""",
+        (org_id, batch.tenant_key, refs[0]),
+    )
+    row = await cur.fetchone()
+    if not row:
+        return ""
+    linked = row["instance"]
+    request, code = instance["serial_number"], instance["instance_code"]
+    controls = _controls(instance["form"])
+    proof = {
+        "kind": "supplier_evidence",
+        "provider": "lark_approval",
+        "request_no": request,
+        "payment_instance_code": code,
+        "serial_verified": True,
+        "serial_number": request,
+        "direct_controls": [c for c in controls if "value" in c],
+        "connect_controls": [c for c in controls if "instance_codes" in c],
+        "associated": [
+            {
+                "instance_code": refs[0],
+                "instance_verified": True,
+                "approval_code": linked.get("approval_code"),
+                "approval_name": linked.get("approval_name"),
+                "vendor_controls": [c for c in _controls(linked["form"]) if "value" in c],
+            }
+        ],
+        "status": "verified",
+    }
+    try:
+        return verified_payment_contract_supplier(
+            proof, {"kind": "index", "request_no": request, "instance_codes": [code]}, request
+        )
+    except ValueError:
+        # Preserve the payment without a supplier when the link is ambiguous.
+        return ""
+
+
 async def apply_archived_batch(cur, batch, body, changes, *, user):
     if (
         type(batch) is not NativeBatch
@@ -142,7 +191,10 @@ async def apply_archived_batch(cur, batch, body, changes, *, user):
                 and (
                     parents[0]["source_key"] != body.source_key
                     or parents[0]["is_deleted"]
-                    or parents[0]["request_no"].strip() != number
+                    or (
+                        parents[0]["request_no"].strip() != number
+                        and parents[0]["record_key"] != doc["applied_record_key"]
+                    )
                 )
                 or doc["applied_record_key"]
                 and not parents
@@ -157,6 +209,11 @@ async def apply_archived_batch(cur, batch, body, changes, *, user):
                 raise ValueError("native_approval_serial_ambiguous")
             old = dict(parents[0]) if parents else None
             row = native_source_values(instance, batch.tenant_key, old)
+            packet = row["raw_json"]["_original_form"]
+            if body.source_key == "payment_lark" and not packet["contract_supplier"]:
+                packet["contract_supplier"] = await linked_payment_vendor(
+                    cur, instance, batch, user.org_id
+                )
         except (KeyError, TypeError, ValueError) as exc:
             reason = str(exc)
             if not reason.startswith("native_approval_") or not reason.replace("_", "").isalnum():

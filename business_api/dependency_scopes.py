@@ -510,6 +510,10 @@ async def mutation_scope(cur, bodies, user, *, extra_project_ids=()):
         "off_process_cost", "off_process_payment"} for body in bodies)
     for body in bodies:
         projects.update(await accounting_mutation_projects(cur, body, user))
+        if (body.entity_type == "project_profile" and body.operation == "upsert"
+                and body.payload.get("field_key") in {"show_in_cost_summary", "cost_owner"}):
+            from .flow_contract_scope import accounting_family
+            projects.update(await accounting_family(cur, body.entity_id))
         if body.entity_type == "cell_state":
             ids.add(_cell_state_identity(body)[0])
         elif body.entity_type == "vendor_resolution_override":
@@ -570,6 +574,9 @@ async def mutation_scope(cur, bodies, user, *, extra_project_ids=()):
 def mutation_changes_candidates(body):
     from .postgres_mutations import _descriptor_field_key
 
+    if (body.entity_type == "project_profile" and body.operation == "upsert"
+            and body.payload.get("field_key") in {"show_in_cost_summary", "cost_owner"}):
+        return True
     if body.entity_type in {"vendor_master", "vendor_resolution_override", "project_master", "project_mapping", "financial_ledger"}:
         return True
     if body.entity_type == "split_row":

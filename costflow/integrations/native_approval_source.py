@@ -97,13 +97,24 @@ def native_source_values(instance, tenant_key, previous=None):
     projects = [str(i.get("project") or "") for i in details]
     codes = [str(i.get("code") or "") for i in details]
     reasons = [str(i.get("work_description") or "") for i in details]
+    from costflow.schema import PAYMENT_LARK_LABEL, SPEED_LARK_LABEL
+
+    if channel == "payment_lark":
+        from costflow.integrations.source_ingestion import PAYMENT_LEVEL_TO_FLOW_TYPE
+
+        level = str(control("Level").get("value") or "").strip().casefold()
+        flow_type = (
+            PAYMENT_LEVEL_TO_FLOW_TYPE.get(level) or old.get("flow_type") or PAYMENT_LARK_LABEL
+        )
+    else:
+        flow_type = old.get("flow_type") or SPEED_LARK_LABEL
     values = {
         **old,
         "record_key": key,
         "source_key": channel,
         "source_record_id": physical_id,
         "request_no": number,
-        "flow_type": old.get("flow_type") or ("Payment" if channel == "payment_lark" else "Speed"),
+        "flow_type": flow_type,
         "status": STATES[instance["status"]],
         "amount": format(Decimal(cents).scaleb(-2), "f"),
         "sw_project_addr": " | ".join(dict.fromkeys(projects)),

@@ -296,12 +296,14 @@ async def refresh_original_forms(repository, *, user, session_id, source_key,
                     await save_instance(cur, org_id=user.org_id, tenant_key=settings.tenant_key,
                                         code=code, instance=data, observed_at=observed_at)
 
+        import os
+        archive = archive_instance if os.environ.get("BUSINESS_API_NATIVE_APPROVAL_RUNTIME_ENABLED") == "1" else None
         if source_key == "payment_lark":
             from .original_form_approval import verify_payment_packets
-            await verify_payment_packets(packets, archive_instance=archive_instance)
+            await verify_payment_packets(packets, archive_instance=archive)
         if source_key == "speed_lark":
             from .original_form_speed_approval import verify_speed_currency_packets
-            await verify_speed_currency_packets(packets, archive_instance=archive_instance)
+            await verify_speed_currency_packets(packets, archive_instance=archive)
         receipt = _OfficialReceipt(_SEAL, user=user, session=session_id, run=run,
             snapshots={r["record_key"]: source_content_hash(r, source_key) for r in rows}, packets=packets,
             source_proof=source_proof, remainder_hash=remainder,

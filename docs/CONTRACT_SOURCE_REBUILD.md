@@ -74,10 +74,22 @@ organization, tenant and instance code. An administrator can read a template
 and creation period one provider page at a time with
 `POST /source/refresh/native-approvals`. Each response gives the next cursor,
 the listed and distinct counts, the successful reads and the failed instance
-codes. The same period can be read again to pick up later status or form edits.
-An authorized administrator can retrieve the stored full instance with
-`GET /source/refresh/native-approvals/{instance_code}`. This capture alone
-does not publish financial results.
+codes. Migration 096 persists the cursor, unread instance codes and application
+result. The configured Payment and Speed workers revisit creation windows to
+observe changes to older approvals. They apply each page through the existing
+source import transaction before advancing the cursor. That transaction reconciles
+the tenant instance with the existing request, protects manual cells and queues
+recognition and financial work when the effective input changes.
+
+An authorized administrator can retrieve the full document with
+`GET /source/refresh/native-approvals/{instance_code}`. After 095 and 096,
+`BUSINESS_API_NATIVE_APPROVAL_RUNTIME_ENABLED=1` installs the two workers.
+Use the normal source import permission and active administrator session at
+`/api-sources/{source}/native-approvals/nightly` to read status (GET) or set
+the schedule (PUT). POST to its `runs/{request_id}` child to trigger the same
+worker. The status includes archive, applied, review and window read counts.
+Within a project and supplier, explicit payment lines reserve contract capacity
+before ambiguous lines spend it in stable order across source batches.
 Source commit success does not claim complete original-form verification. This
 candidate includes an opt-in SFH nightly route and runtime, but does not deploy
 or enable them. Production SFH identity/transport wiring and migration 093

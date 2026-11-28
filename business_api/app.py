@@ -3623,7 +3623,7 @@ def create_app(
             return None
         async with app.state.repository._pool.connection() as conn:
             async with conn.cursor() as cur:
-                await cur.execute("select instance from public.business_native_approval_instances "
+                await cur.execute("select instance from business_native_approval_instances "
                                   "where org_id=%s and tenant_key=%s and instance_code=%s",
                                   (user.org_id, settings.tenant_key, code))
                 row = await cur.fetchone()

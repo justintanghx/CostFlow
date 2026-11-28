@@ -891,6 +891,16 @@ async def _derive_mutation_job_scope(
                 for source_key, record_key in records
             ]
         }
+    if (entity_type == "project_profile"
+            and body.payload.get("field_key") in {"show_in_cost_summary", "cost_owner"}):
+        # A child's current projections can still live under the parent. Recover
+        # both sides using the same hidden UIDs as the recognition candidate set.
+        from .flow_contract_scope import accounting_family
+        family = sorted(set(project_ids) | await accounting_family(cur,body.entity_id))
+        await cur.execute("""select distinct source_key,record_key from business_flow_projection_leaf_rows
+            where org_id='local' and recognized_project_id=any(%s::text[]) order by source_key,record_key""",
+            (family,))
+        return family, {"source_records": [dict(r) for r in await cur.fetchall()]}
     if entity_type not in {"project_mapping", "project_master"}:
         return project_ids, {}
 

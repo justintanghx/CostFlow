@@ -1003,7 +1003,8 @@ class PostgresReadModelProvider:
         # token in this read transaction; never rebase a stale display silently.
         profiles = {row["project_id"]: row for row in self._fetchall(
             """select ids.project_id,coalesce(r.revision,pp.revision,0) as revision,
-                      pp.project_type,pp.cost_owner,pp.latest_progress,pp.area_type,pp.is_deleted,
+                      pp.project_type,pp.cost_owner,pp.latest_progress,pp.area_type,pp.is_deleted,pp.show_in_cost_summary,
+                      pm.raw_json as project_raw_json,
                       pm.project_id as display_project_uid,pm.project_number as display_project_number,
                       pm.project_name as display_project_name
                from unnest(%s::text[]) as ids(project_id)
@@ -1052,6 +1053,9 @@ class PostgresReadModelProvider:
             # this explicit presentation flag; only the Cost Summary view
             # filters it out.
             if values.get("summary_show_in_cost_summary") is False:
+                continue
+            if (profile.get("display_project_uid") and "show_in_cost_summary" in profile
+                    and _effective_show_in_cost_summary(profile) != YES_VALUE):
                 continue
             if (
                 requested_project_types

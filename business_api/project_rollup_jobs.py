@@ -30,7 +30,6 @@ from .postgres_read_models import (
     YES_VALUE,
     _effective_show_in_cost_summary,
     _project_info_values,
-    _project_is_sub_row,
     _summary_values,
 )
 from .project_grouping import project_directory_sql, project_group_sql
@@ -218,12 +217,17 @@ async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_s
         ),
     )
     source_rows = [dict(row) for row in await cur.fetchall()]
-    # The persisted project rollup is shared financial authority for FLOW,
-    # payment, metrics and every project-scoped view.  ``show_in_cost_summary``
-    # is a presentation choice, not permission to omit a project from that
-    # authority.  Persist every active project (including project sub-rows) and
-    # let ``cost_summary()`` apply the display flag when it publishes that view.
-    active_rows = source_rows
+    # Source changes can update total FLOW for a hidden project without
+    # calculating a new cost for it. Keep its last immutable publication.
+    # A visibility change selects the whole family and reads its full history.
+    selective = scoped_source_records is not None and not full_scope
+    hidden = {str(r["project_id"]) for r in source_rows if selective
+              and _effective_show_in_cost_summary(r) != YES_VALUE}
+    active_rows = [row for row in source_rows if row["project_id"] not in hidden]
+    if hidden:
+        project_ids = tuple(pid for pid in project_ids if pid not in hidden)
+        if not project_ids:
+            return PreparedProjectRollup(project_ids=(), values_by_project={}, copy_forward=True)
     active_project_ids = tuple(
         str(row.get("project_id") or "").strip()
         for row in active_rows
@@ -265,8 +269,7 @@ async def prepare_project_rollup_inputs(cur: Any, job: dict[str, Any], *, full_s
             pending_cost_note=row.get("override_pending_cost_note"),
         )
         values["summary_show_in_cost_summary"] = bool(
-            not _project_is_sub_row(row)
-            and _effective_show_in_cost_summary(row) == YES_VALUE
+            _effective_show_in_cost_summary(row) == YES_VALUE
         )
         values["summary_source_project_tokens"] = list(
             source_tokens_by_project.get(project_id, ())
@@ -359,8 +362,7 @@ async def _prepare_project_note_refresh(cur: Any, project_ids: tuple[str, ...]) 
         values["summary_project_type"] = info["project_type"]
         values["summary_cost_owner"] = info["project_cost_owner"]
         values["summary_show_in_cost_summary"] = bool(
-            not _project_is_sub_row(profiles[project_id])
-            and _effective_show_in_cost_summary(profiles[project_id]) == YES_VALUE)
+            _effective_show_in_cost_summary(profiles[project_id]) == YES_VALUE)
     await cur.execute(
         """select project_id,override_value from cloud_project_cost_overrides
         where org_id=%s and project_id=any(%s::text[])

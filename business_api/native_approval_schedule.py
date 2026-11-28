@@ -38,7 +38,9 @@ async def process_window_page(repo, user, session, period, check_actor, *, sched
         )
         row = await (
             await conn.execute(
-                "select page_token,complete from business_native_approval_windows " + predicate, key
+                "select page_token,complete,listing_complete,failed,last_read,observed_digest from business_native_approval_windows "
+                + predicate,
+                key,
             )
         ).fetchone()
     if period.page_token and period.page_token != row["page_token"]:
@@ -46,6 +48,7 @@ async def process_window_page(repo, user, session, period, check_actor, *, sched
     if row["complete"]:
         return {
             "complete": True,
+            "observed_digest": row["observed_digest"],
             "has_more": False,
             "page_token": None,
             "listed": 0,
@@ -53,6 +56,8 @@ async def process_window_page(repo, user, session, period, check_actor, *, sched
             "failed": [],
         }
     current = row["page_token"]
+    pending = {f["instance_code"]: f for f in row["failed"]}
+    retry = list(pending)[: period.page_size] if row["listing_complete"] else None
     result = await capture_page(
         repo,
         user,
@@ -60,10 +65,16 @@ async def process_window_page(repo, user, session, period, check_actor, *, sched
         check_actor,
         session_id=session,
         scheduled_claim=scheduled_claim,
+        retry_codes=retry,
+        with_digest=True,
     )
-    failed = result["failed"]
-    next_token = current if failed else result["page_token"] or ""
-    complete = not failed and not result["has_more"]
+    for code in retry or ():
+        del pending[code]
+    pending.update((f["instance_code"], f) for f in result["failed"])
+    listing_complete = not result["has_more"]
+    next_token = result["page_token"] or ""
+    complete = listing_complete and not pending
+    observed_digest = digest([row["observed_digest"], result["page_digest"]])
     await check_actor()
     async with repo._pool.connection() as conn:
         async with conn.cursor() as cur:
@@ -74,17 +85,20 @@ async def process_window_page(repo, user, session, period, check_actor, *, sched
                 )
             await cur.execute(
                 """update business_native_approval_windows set page_token=%s,complete=%s,last_read=now(),
-                failed=%s,listed=listed+%s,read_count=read_count+%s """
+                listing_complete=%s,failed=%s,observed_digest=%s,listed=listed+%s,read_count=read_count+%s """
                 + predicate
-                + " and page_token=%s and not complete",
+                + " and page_token=%s and last_read is not distinct from %s and not complete",
                 (
                     next_token,
                     complete,
-                    Jsonb(failed),
-                    0 if failed else result["listed"],
-                    0 if failed else result["read"],
+                    listing_complete,
+                    Jsonb(list(pending.values())),
+                    observed_digest,
+                    result["listed"],
+                    result["read"],
                     *key,
                     current,
+                    row["last_read"],
                 ),
             )
             if not cur.rowcount:
@@ -93,6 +107,9 @@ async def process_window_page(repo, user, session, period, check_actor, *, sched
         **result,
         "page_token": next_token or None,
         "has_more": not complete,
+        "pending_reads": len(pending),
+        "observed_digest": observed_digest,
+        "retry_failed": bool(retry and result["failed"]),
         "complete": complete,
     }
 
@@ -130,26 +147,37 @@ def install_native_schedule(app, authenticate, source_id, template):
                     (actor.org_id, settings.tenant_key, template, *recent),
                 )
             ).fetchone()
-        windows = [recent]
-        if old:
-            windows.append((old["start_ms"], old["end_ms"]))
-        return {
-            "source_id": source_id,
-            "claim_id": claim.claim_id,
-            "batch_id": claim.run_id,
-            "source_hash": digest([template, windows, claim.run_id]),
-            "base_version": str(claim.config_revision),
-            "dependency_versions": {"template": template},
-            "windows": windows,
-        }
+            # Fill missed schedule days from the first recorded coverage. A
+            # later successful day must not advance past an unvisited gap.
+            gap = await (
+                await conn.execute(
+                    """with w as (select start_ms,end_ms from business_native_approval_windows
+                    where org_id=%s and tenant_key=%s and approval_code=%s),
+                    spans as (select start_ms,end_ms,max(end_ms) over(order by start_ms,end_ms
+                        rows between unbounded preceding and current row) as stop from w),
+                    gaps as (select stop,lead(start_ms,1,%s::bigint) over(order by start_ms,end_ms) as next
+                        from spans)
+                    select stop as start_ms,least(next,stop+86400000) as end_ms from gaps
+                    where stop<next and stop<%s order by stop limit 1""",
+                    (actor.org_id, settings.tenant_key, template, recent[0], recent[0]),
+                )
+            ).fetchone()
+        windows = list(
+            dict.fromkeys([recent, *((r["start_ms"], r["end_ms"]) for r in (gap, old) if r)])
+        )
+        # Capture pages under the worker's renewable capture deadline. Each
+        # committed page is resumable; only the small completion receipt uses
+        # the shorter publication deadline.
+        user = actor
 
-    async def publish(*, claim, captured, receipt, user, mark_published):
         async def check():
             await schedule.require_backend_import_authorization(source_id, user=user, claim=claim)
 
         await check()
         settings = LarkSettings.from_env()
-        for start, end in captured["windows"]:
+        unresolved = False
+        proofs = []
+        for start, end in windows:
             # Reopen a previously completed historical window once per run.
             async with repo._pool.connection() as conn:
                 async with conn.cursor() as cur:
@@ -157,8 +185,8 @@ def install_native_schedule(app, authenticate, source_id, template):
                         source_id, user=user, claim=claim, cursor=cur
                     )
                     await cur.execute(
-                        """update business_native_approval_windows set complete=false,page_token='',
-                        listed=0,read_count=0 where org_id=%s and tenant_key=%s and approval_code=%s
+                        """update business_native_approval_windows set complete=false,listing_complete=false,page_token='',
+                        listed=0,read_count=0,observed_digest='' where org_id=%s and tenant_key=%s and approval_code=%s
                         and start_ms=%s and end_ms=%s and complete and last_read < %s""",
                         (
                             user.org_id,
@@ -176,10 +204,24 @@ def install_native_schedule(app, authenticate, source_id, template):
                 page = await process_window_page(
                     repo, user, "", period, check, scheduled_claim=(schedule, claim)
                 )
-                if page["failed"]:
-                    raise SourceRetryableError("capture_failed")
-                if page["complete"]:
+                if page.get("retry_failed"):
+                    unresolved = True
                     break
+                if page["complete"]:
+                    proofs.append((start, end, page["observed_digest"]))
+                    break
+        if unresolved:
+            raise SourceRetryableError("capture_failed")
+        return {
+            "source_id": source_id,
+            "claim_id": claim.claim_id,
+            "batch_id": claim.run_id,
+            "source_hash": digest(proofs),
+            "base_version": str(claim.config_revision),
+            "dependency_versions": {"template": template},
+        }
+
+    async def publish(*, claim, captured, receipt, user, mark_published):
         async with repo._pool.connection() as conn:
             async with conn.cursor() as cur:
                 await schedule.require_backend_import_authorization(
@@ -220,9 +262,47 @@ def install_native_schedule(app, authenticate, source_id, template):
             session_id=request.headers.get("X-CostFlow-Actor-Session-Id", ""),
         )
 
+    @router.get("")
+    async def status(request: Request, user=Depends(authenticate)):
+        await session(request, user)
+        settings = LarkSettings.from_env()
+        if user.org_id != settings.org_id:
+            raise ValueError("native_approval_org_mismatch")
+        state = await schedule.status(source_id, user=user)
+        async with repo._pool.connection() as conn:
+            scope = (user.org_id, settings.tenant_key, template)
+            counts = await (
+                await conn.execute(
+                    """select count(*) as archived,
+                count(*) filter(where applied) as applied,
+                count(*) filter(where not applied and processing_error is not null) as pending_review
+                from business_native_approval_instances where org_id=%s and tenant_key=%s and approval_code=%s""",
+                    scope,
+                )
+            ).fetchone()
+            windows = await (
+                await conn.execute(
+                    """select start_ms,end_ms,complete,listed,read_count,
+                jsonb_array_length(failed) as unread from business_native_approval_windows
+                where org_id=%s and tenant_key=%s and approval_code=%s order by start_ms,end_ms""",
+                    scope,
+                )
+            ).fetchall()
+        return {
+            **state,
+            "instances": dict(counts),
+            "windows": windows,
+            "worker_state": "running" if task is not None and not task.done() else "stopped",
+            "worker_result": worker.last_result,
+        }
+
     @router.put("")
     async def configure(body: NativeScheduleConfig, request: Request, user=Depends(authenticate)):
         active = await session(request, user)
+        if body.enabled and (task is None or task.done()):
+            from fastapi import HTTPException
+
+            raise HTTPException(503, detail={"code": "native_approval_worker_not_running"})
         await schedule.configure(
             source_id,
             user=user,
@@ -242,3 +322,4 @@ def install_native_schedule(app, authenticate, source_id, template):
         )
 
     app.include_router(router)
+    return worker

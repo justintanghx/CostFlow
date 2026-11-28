@@ -22,8 +22,11 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
     from psycopg.types.json import Jsonb
 
     from business_api.native_approval_import import import_archived_page
-    from tests.test_source_generation_lease_postgres import _install_refresh_schema, _refresh_test_admin
     from tests.test_business_api_postgres_roundtrip import _schema_scoped_sql
+    from tests.test_source_generation_lease_postgres import (
+        _install_refresh_schema,
+        _refresh_test_admin,
+    )
 
     _install_refresh_schema(postgres_dsn)
     with _refresh_test_admin(postgres_dsn) as conn:
@@ -46,6 +49,7 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
         if nightly:
             from datetime import time
             from uuid import uuid4
+
             from business_api.api_source_nightly_schedule import ApiSourceNightlySchedule
             from business_api.native_approval_import import NativeSchedulePage
             for name in ("BUSINESS_API_LARK_API_SYNC_ENABLED","BUSINESS_API_LARK_SOURCE_NIGHTLY_ENABLED",
@@ -85,6 +89,45 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
                 row = await (await conn.execute("select amount,status,raw_json from source_transactions where request_no='T123'")).fetchone()
                 assert float(row["amount"]) == 55 and row["status"] == "Recalled"
                 assert row["raw_json"]["_original_form"]["native_details"][0]["amount"] == 55
+
+            if nightly:
+                from types import SimpleNamespace
+
+                from fastapi import FastAPI
+
+                from business_api import native_approval_instances as native
+                from business_api.lark_provider import LarkSettings
+                from business_api.native_approval_schedule import install_native_schedule
+                from costflow.integrations.lark_read_transport import LarkReadError
+                settings = SimpleNamespace(org_id=user.org_id,tenant_key="tenant")
+                app = FastAPI()
+                app.state.repository = repo
+                app.state.scheduled_original_import_authorizer = schedule.require_backend_import_authorization
+                worker = install_native_schedule(app, lambda: user, "speed_lark", template)
+                await schedule.fail(claim, user=user, failure_code="capture_failed",retryable=False)
+                await schedule.request_update("speed_lark",str(uuid4()),user=user,requested_by=user,actor_session_id="test-session")
+                reads = []
+                class Reader:
+                    provider = SimpleNamespace(settings=settings)
+                    async def __aenter__(self): return self
+                    async def __aexit__(self,*args): pass
+                    async def request(self, method, path, *, params, body=None):
+                        if method == "POST":
+                            assert path.endswith("/instances/query") and body["with_revoked_instance"]
+                            reads.append("list")
+                            return {"data":{"instance_list":[{"instance":{"code":code}}],"has_more":False}}
+                        reads.append("read")
+                        if reads.count("read") == 1:
+                            raise LarkReadError("lark_read_temporarily_unavailable")
+                        return {"data":data}
+                monkeypatch.setattr(LarkSettings,"from_env",lambda:settings)
+                monkeypatch.setattr(native,"LarkReadTransport",Reader)
+                result = await worker.run_once()
+                assert result["status"] == "published", result
+                assert reads == ["list","read","read"]
+                async with repo._pool.connection() as conn:
+                    coverage=await (await conn.execute("select complete,listed,read_count,failed from business_native_approval_windows")).fetchone()
+                    assert dict(coverage)=={"complete":True,"listed":1,"read_count":1,"failed":[]}
         finally:
             await repo._pool.close()
     _run_async(scenario())
@@ -92,8 +135,10 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
-def test_contract_balance_across_projected_batches(postgres_dsn):
+@pytest.mark.parametrize("specific_first", [True, False])
+def test_contract_balance_across_projected_batches(postgres_dsn, specific_first):
     import json
+
     from business_api.flow_leaf_projection import rebuild_flow_leaf_projection
     from tests.test_manual_group_source_reprojection import retained_exact_code_inputs
 
@@ -130,14 +175,65 @@ def test_contract_balance_across_projected_batches(postgres_dsn):
                     return [(r["record_key"],r["cid"],r["split_amount"]) for r in await cur.fetchall()]
                 first,second = sorted(c["contract_id"] for c in contracts)
                 explicit_code = next(c["scope_cost_code"] for c in contracts if c["contract_id"]==first)
-                await insert("z-specific",8000,explicit_code)
-                await project_rows(["z-specific"])
-                await insert("a-other",15000,"")
-                await project_rows(["a-other"])
+                from business_api.flow_contract_scope import expand_payment_scope
+                from business_api.source_import_changes import incoming_project_candidates
+
+                for key, amount, code in ([("z-specific",8000,explicit_code),("a-other",15000,"")]
+                                         if specific_first else [("a-other",15000,""),("z-specific",8000,explicit_code)]):
+                    await insert(key,amount,code)
+                    await cur.execute("select * from source_transactions where record_key=%s",(key,))
+                    incoming = dict(await cur.fetchone())
+                    groups = set()
+                    await incoming_project_candidates(cur,source_key="speed_lark",rows=[incoming],allocation_groups=groups)
+                    assert groups
+                    records = await expand_payment_scope(cur, [("speed_lark",key)],
+                                                       [("speed_lark",*item) for item in groups])
+                    await project_rows([changed for _,changed in records])
                 expected = [("a-other",first,12000),("a-other",second,3000),("z-specific",first,8000)]
                 assert await read() == expected
                 await project_rows(["z-specific","a-other"])
                 assert await read() == expected
+
+                # Restore the three independently protected cells on the specific payment.
+                # The credit must move to the other agreement and leave the first available.
+                other_code = next(c["scope_cost_code"] for c in contracts if c["contract_id"] == second)
+                await cur.execute("""insert into split_rows(org_id,row_id,record_id,record_key,level,sort_order,
+                    project_name,recognized_project_id,recognized_project_name,recognized_project_state,
+                    recognized_cost_code,recognized_cost_code_state,split_amount,is_user_modified,leaf_overrides_json)
+                    select org_id,row_id,record_id,record_key,level,sort_order,project_name,recognized_project_id,
+                    recognized_project_name,'user',%s,'user',7000,1,%s
+                    from business_flow_projection_leaf_rows where record_key='z-specific' and is_leaf""",
+                    (other_code,json.dumps({"recognized_project_id":project["project_id"],
+                                          "recognized_cost_code":other_code,"split_amount":7000})))
+                await project_rows(["z-specific","a-other"])
+                assert await read() == [("a-other",first,15000),("z-specific",second,7000)]
+                if specific_first:
+                    from types import SimpleNamespace
+
+                    from business_api.postgres_repository import _derive_mutation_job_scope
+                    parent, child = project["project_id"], "child-B"
+                    await cur.execute("""insert into cloud_project_master(org_id,project_id,project_name,raw_json)
+                        values('local',%s,'1981 Test Avenue Lot 2',%s)""",(child,json.dumps({"parent_id":parent})))
+                    await cur.execute("""insert into cloud_project_profile(org_id,project_id,show_in_cost_summary)
+                        values('local',%s,'Yes'),('local',%s,'No')""",(parent, child))
+                    await insert("lot-payment",30,explicit_code)
+                    await cur.execute("update source_transactions set sw_project_addr='1981 Test Avenue Lot 2' where record_key='lot-payment'")
+                    await project_rows(["lot-payment"])
+                    async def owner():
+                        await cur.execute("""select recognized_project_id from business_flow_projection_leaf_rows
+                            where record_key='lot-payment' and is_leaf""")
+                        return (await cur.fetchone())["recognized_project_id"]
+                    assert await owner() == parent
+                    await cur.execute("""update cloud_project_profile set show_in_cost_summary =
+                        case when project_id=%s then 'Yes' else 'No' end where project_id=any(%s)""",(child,[parent,child]))
+                    family, affected = await _derive_mutation_job_scope(cur,
+                        body=SimpleNamespace(entity_type="project_profile",operation="upsert",entity_id=child,
+                                             payload={"field_key":"show_in_cost_summary"}),authoritative={})
+                    assert set(family) == {parent,child}
+                    keys = [r["record_key"] for r in affected["source_records"]]
+                    assert "lot-payment" in keys
+                    await project_rows(keys)
+                    assert await owner() == child
         await repo._pool.close()
     _run_async(scenario())
 
