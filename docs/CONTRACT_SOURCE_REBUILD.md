@@ -70,7 +70,11 @@ legacy transformer is unchanged.
 The explicit `/source/refresh/original-forms` entry and existing source-import
 continuation retain normal session, lease, receipt, audit and bounded batching.
 Migration 095 adds private storage for complete native instances keyed by
-organization, tenant and instance code. An administrator can read a template
+organization, tenant and instance code. A provider-linked, approved amendment updates
+the original flow. An approved withdrawal recalls it and preserves its face amount.
+Replaying an older instance preserves the effective version. An unrelated instance
+with the same serial number remains available in the archive for reconciliation.
+An administrator can read a template
 and creation period one provider page at a time with
 `POST /source/refresh/native-approvals`. Each response gives the next cursor,
 the listed and distinct counts, the successful reads and the failed instance

@@ -553,3 +553,88 @@ def test_actual_original_form_refresh_transaction(postgres_dsn, monkeypatch, cha
         finally:
             await repo._pool.close()
     _run_async(scenario())
+
+
+
+@pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
+def test_linked_approval_amendment_recall_and_old_page_replay(postgres_dsn):
+    from uuid import UUID
+
+    from psycopg.types.json import Jsonb
+
+    from business_api.native_approval_import import import_archived_page
+    from tests.test_business_api_postgres_roundtrip import _schema_scoped_sql
+    from tests.test_source_generation_lease_postgres import (
+        _install_refresh_schema,
+        _refresh_test_admin,
+    )
+
+    _install_refresh_schema(postgres_dsn)
+    with _refresh_test_admin(postgres_dsn) as conn:
+        schema = conn.execute("select current_schema()").fetchone()[0]
+        for name in ("095_native_approval_instances", "096_native_approval_progress"):
+            conn.execute(_schema_scoped_sql("business_api/sql/" + name + ".sql", schema))
+
+    async def scenario():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        repo.source_refresh = PostgresSourceRefresh(repo._pool)
+        user = UserContext(user_id="native-test", role="admin")
+        template = "ea761c59-6afc-4c28-80e0-ebbbcc799443"
+        original, amendment, withdrawal, unrelated = [str(UUID(int=i)) for i in range(301, 305)]
+
+        async def check():
+            pass
+
+        async def save(code, amount, status, **links):
+            document = dict(instance_code=code, approval_code=template, serial_number="L123",
+                            status=status, form=[
+                                {"name": "Confirm Total Amount", "value": amount, "ext": {"currency": "USD"}},
+                                {"name": "Payment Details", "type": "fieldList", "id": "detail", "value": [
+                                    [{"name": "Amount", "value": amount}, {"name": "Project Name", "value": "Test"}]
+                                ]},
+                            ], **links)
+            async with repo._pool.connection() as conn:
+                await conn.execute("""insert into business_native_approval_instances
+                    (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                    values('local','tenant',%s,%s,'L123',%s,now())
+                    on conflict(org_id,tenant_key,instance_code) do update
+                    set instance=excluded.instance,applied=false""", (code, template, Jsonb(document)))
+
+        async def apply(*codes):
+            return await import_archived_page(repo, user, "test-session", "tenant", template, list(codes), check)
+
+        async def row():
+            async with repo._pool.connection() as conn:
+                rows = await (await conn.execute("""select record_key,source_record_id,amount,status,
+                    raw_json->'_original_form'->>'instance_code' as effective
+                    from source_transactions where request_no='L123' and is_deleted=0""")).fetchall()
+            assert len(rows) == 1
+            return rows[0]
+
+        try:
+            await save(original, 40, "APPROVED")
+            assert (await apply(original)).queued_jobs
+            before = await row()
+            await save(amendment, 55, "APPROVED", modified_instance_code=original.upper())
+            update = await apply(amendment)
+            assert update.changed_record_keys == [before["record_key"]] and update.queued_jobs
+            after = await row()
+            assert after["source_record_id"] == before["source_record_id"]
+            assert after["effective"] == amendment and after["amount"] == "55.00"
+            assert not (await apply(original, amendment)).queued_jobs
+            await save(withdrawal, 0, "PENDING", reverted_instance_code=amendment)
+            assert not (await apply(withdrawal)).queued_jobs
+            assert (await row())["status"] == "Approved"
+            await save(withdrawal, 0, "APPROVED", reverted_instance_code=amendment)
+            assert (await apply(withdrawal)).queued_jobs
+            recalled = await row()
+            assert recalled["status"] == "Recalled" and recalled["amount"] == "55.00"
+            assert not (await apply(original)).queued_jobs
+            await save(unrelated, 100, "APPROVED")
+            conflict = await apply(unrelated)
+            assert conflict.authoritative_readback["native_approval_failures"][unrelated] == "native_approval_serial_ambiguous"
+            assert not conflict.queued_jobs and (await row()) == recalled
+        finally:
+            await repo._pool.close()
+
+    _run_async(scenario())

@@ -86,7 +86,7 @@ def _legacy_amount_controls(form, control, channel):
     return total, [detail], [total]
 
 
-def native_source_values(instance, tenant_key, previous=None):
+def native_source_values(instance, tenant_key, previous=None, *, related_instances=()):
     template = str(UUID(instance["approval_code"]))
     channel = CHANNELS[template]
     code = str(UUID(instance["instance_code"]))
@@ -204,9 +204,9 @@ def native_source_values(instance, tenant_key, previous=None):
         raw = json.loads(raw)
     existing = raw.get("_original_form") or {}
     if existing.get("schema") == SCHEMA and (
-        existing.get("instance_code"),
-        existing.get("tenant_key"),
-    ) != (code, tenant_key):
+        existing.get("tenant_key") != tenant_key
+        or existing.get("instance_code") not in {code, *related_instances}
+    ):
         raise ValueError("native_approval_instance_conflict")
     projects = [str(i.get("project") or "") for i in details]
     codes = [str(i.get("code") or "") for i in details]
