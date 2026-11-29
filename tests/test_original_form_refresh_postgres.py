@@ -203,7 +203,7 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
-@pytest.mark.parametrize(("untouched_peer", "global_vendor"), [(False, False), (True, False), (True, True), (True, "recover"), (True, "mixed"), (True, "successor")])
+@pytest.mark.parametrize(("untouched_peer", "global_vendor"), [(False, False), (True, False), (True, True), (True, "recover"), (True, "mixed"), (True, "successor"), (False, "other_source")])
 def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postgres_dsn, monkeypatch, untouched_peer, global_vendor):
     from uuid import UUID
 
@@ -309,6 +309,66 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                     where l.is_leaf and l.source_key='speed_lark' and l.record_key='speed_lark:request:s1'""")).fetchone()
                 assert pair and pair["ids"] == [pair["assigned"]] == [matched["contract_id"]]
                 assert pair["split_amount"] == 40
+            if global_vendor == "other_source":
+                for prior in pages:
+                    await execute(prior["recalculate_supplier_rollups"])
+                    await execute(prior["recalculate_project_rollups"])
+                payment_template = "bd3715b7-879f-4014-b3cb-43d3eff9fdb5"
+                payment_code = str(UUID(int=44))
+                payment = {"instance_code": payment_code, "approval_code": payment_template, "serial_number": "P44",
+                           "status": "APPROVED", "form": [
+                               {"name": "Confirm Total Amount", "value": 22, "type": "amount", "ext": {"currency": "USD"}},
+                               {"name": "Vendor Name", "value": "Supplier"},
+                               {"name": "Level", "value": "Project Expense (Hard Cost)"},
+                               {"id": "widget17685074295810001", "type": "fieldList", "value": [[
+                                   {"id": "widget17891538221160001", "type": "radioV2", "value": sites[0]["project_name"]},
+                                   {"id": "widget17685074301300001", "type": "amount", "value": 22}]]}]}
+                async with repo._pool.connection() as conn:
+                    await conn.execute("""insert into business_native_approval_instances
+                        (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                        values('local','tenant',%s,%s,'P44',%s,now())""", (payment_code, payment_template, Jsonb(payment)))
+                    before = await (await conn.execute("""select output_revision,row_fingerprint from
+                        business_source_fingerprint_rows where source_key='speed_lark' and record_key='speed_lark:request:s1'""")).fetchone()
+                async def import_payment():
+                    return await import_archived_page(repo, user, "test-session", "tenant", payment_template, [payment_code], check)
+                page = await import_payment()
+                jobs = {j.job_type: j.job_id for j in page.queued_jobs}
+                async with repo._pool.connection() as conn, conn.cursor() as cur:
+                    from copy import deepcopy
+
+                    from business_api.authority_jobs import fingerprint_source_rows
+
+                    original = await (await cur.execute("select * from business_compute_jobs where job_id=%s",
+                                                        (jobs["fingerprint_source_rows"],))).fetchone()
+                    assert {row["source_key"] for row in original["request_scope"]["source_records"]} == {"speed_lark", "payment_lark"}
+                    forged = deepcopy(original)
+                    forged["request_scope"]["source_records"].append({"source_key": "ramp", "record_key": "unowned"})
+                    with pytest.raises(RuntimeError, match="scope must match"):
+                        await fingerprint_source_rows(cur, forged)
+                for stage in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution"):
+                    await execute(jobs[stage])
+                async with repo._pool.connection() as conn:
+                    completed = await (await conn.execute("""select row_count from business_source_fingerprint_outputs
+                        where job_id=%s""", (jobs["fingerprint_source_rows"],))).fetchone()
+                    assert completed["row_count"] == 1
+                    after = await (await conn.execute("""select output_revision,row_fingerprint from
+                        business_source_fingerprint_rows where source_key='speed_lark' and record_key='speed_lark:request:s1'""")).fetchone()
+                    assert before == after and before
+                    contract = await (await conn.execute("""select job_id from business_compute_jobs where job_type=
+                        'recalculate_contract_rollups' and source_batch_id=%s""", (page.source_batch_id,))).fetchone()
+                await execute(contract["job_id"])
+                async with repo._pool.connection() as conn:
+                    leaves = await (await conn.execute("""select l.source_key,l.split_amount,a.contract_ids_json::jsonb as ids
+                        from business_flow_projection_leaf_rows l join business_contract_attribution_rows a using(org_id,row_id)
+                        where is_leaf and l.record_key=any(%s) order by source_key""",
+                        (["speed_lark:request:s1", "payment_lark:request:p44"],))).fetchall()
+                    assert [(r["source_key"],r["split_amount"],r["ids"]) for r in leaves] == [
+                        ("payment_lark",22,[matched["contract_id"]]), ("speed_lark",40,[matched["contract_id"]])]
+                await execute(jobs["recalculate_supplier_rollups"])
+                await execute(jobs["recalculate_project_rollups"])
+                assert not (await import_payment()).queued_jobs
+                return
+            async with repo._pool.connection() as conn:
                 first = await (await conn.execute("""select instance from business_native_approval_instances
                     where serial_number='S1'""")).fetchone()
                 third_code = str(UUID(int=3))

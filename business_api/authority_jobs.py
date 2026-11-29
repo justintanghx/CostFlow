@@ -66,10 +66,38 @@ async def fingerprint_source_rows(
     source_key = _text(job.get("source_key"))
     source_batch_id = _text(job.get("source_batch_id"))
     source_records = source_record_scope(job)
-    if source_records is not None and (
-        not source_key or any(item[0] != source_key for item in source_records)
-    ):
+    if source_records is not None and not source_key:
         raise RuntimeError("source fingerprint record scope must match its source key")
+    if source_records and any(pair[0] != source_key for pair in source_records):
+        # Allocation owns the whole cohort. Its fingerprint publication owns only
+        # physical inputs of this import, including its tombstones. Bind the
+        # persisted job scope to the import receipt before narrowing the writes.
+        from psycopg.types.json import Jsonb
+
+        await cur.execute("""select version.affected_record_keys::jsonb as keys
+            from business_mutations audit
+            join cloud_source_import_versions version on version.org_id=%s
+              and version.source_key=audit.entity_id and version.version_id=%s
+              and version.raw_json::jsonb->>'operation_id'=audit.operation_id
+            cross join lateral jsonb_array_elements(
+                audit.payload#>'{source_import_response,response,queued_jobs}') queued
+            where audit.operation_id=%s and audit.audit_id=%s and audit.operation='import'
+              and audit.entity_type='source_rows' and audit.entity_id=%s
+              and audit.payload->>'source_batch_id'=version.version_id
+              and queued->>'job_id'=%s and queued->>'job_type'=%s
+              and queued->>'source_key'=version.source_key
+              and queued->>'source_batch_id'=version.version_id
+              and queued#>'{request_scope,source_records}'=%s""",
+            (ORG_ID, source_batch_id, job.get("operation_id"), job.get("audit_id"), source_key,
+             job_id, SOURCE_FINGERPRINT_JOB_TYPE, Jsonb(job["request_scope"]["source_records"])))
+        versions = await cur.fetchall()
+        keys = versions[0]["keys"] if len(versions) == 1 else None
+        if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k for k in keys):
+            raise RuntimeError("source fingerprint record scope must match its source key")
+        imported = tuple(sorted({(source_key, key) for key in keys}))
+        if not set(imported).issubset(source_records):
+            raise RuntimeError("source fingerprint scope is missing imported records")
+        source_records = imported
     await checkpoint_job(job, stage="fingerprint_source_rows", current=0, total=1)
     await cur.execute(
         """select output_revision,row_count from business_source_fingerprint_outputs

@@ -336,6 +336,9 @@ checks the vendor output for the individual source record and its current split
 before accepting the newer attribution. If a later contract assignment updates only some
 of a record's split lines, all billable lines must still have the same completed
 contract publication. The unchanged lines keep their split revision.
+When multiple sources share a contract, the import fingerprints its own changed
+physical records. Split, supplier, contract and financial jobs retain all affected
+payments, including those from the other source.
 
 Historical Payment expense lines may store a project as typed text. Each line
 keeps its own project and amount. In the earlier Payment form, the Amount(USD)
