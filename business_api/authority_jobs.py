@@ -496,16 +496,21 @@ async def _require_ordinary_source_attribution_input(cur, job, source_records):
             select output_revision,request_scope from business_compute_jobs
             where audit_id=%s and operation_id=%s and source_batch_id=%s
               and job_type='rebuild_split_rows' and status='succeeded'),
-        leaves as (
-            select key.source_key,key.record_key,source.source_batch_id as record_batch,min(l.output_revision) as revision
+        record_revisions as (
+            select key.source_key,key.record_key,source.source_batch_id as record_batch,
+                   array_agg(distinct l.output_revision order by l.output_revision) as revisions,
+                   max(l.output_revision) as current_revision,old.output_revision as original_revision
             from jsonb_to_recordset(%s) key(source_key text,record_key text)
             join source_transactions source using(source_key,record_key)
             join business_flow_projection_leaf_rows l using(org_id,source_key,record_key) cross join old
             where source.org_id=%s and source.is_deleted=0
               and old.request_scope->'source_records' @> jsonb_build_array(to_jsonb(key))
             group by key.source_key,key.record_key,source.source_batch_id,old.output_revision
-            having min(l.output_revision)=max(l.output_revision) and min(l.output_revision)>old.output_revision
+            having min(l.output_revision)>old.output_revision and bool_or(l.is_leaf)
                and bool_and(l.source_batch_id is not distinct from source.source_batch_id)),
+        leaves as (
+            select source_key,record_key,record_batch,current_revision as revision from record_revisions
+            where cardinality(revisions)=1),
         producers as (
             select leaf.source_key,leaf.record_key,leaf.revision,flow.audit_id,flow.operation_id,flow.source_batch_id,
                    flow.source_key as import_source,flow.request_scope as scope,vendor.output_revision as record_vendor_revision,
@@ -577,8 +582,47 @@ async def _require_ordinary_source_attribution_input(cur, job, source_records):
           and contract.request_scope->>'source_contract_rebuild'='true'
           and contract.request_scope->>'scope_kind'='global'
           and leaf.scope->'source_schedule_import'->>'source_id'='sfh_contracts'
-          and contract.request_scope->'source_schedule_import'=leaf.scope->'source_schedule_import'""",
-        (job["audit_id"], job["operation_id"], job["source_batch_id"], scope, ORG_ID, ORG_ID),
+          and contract.request_scope->'source_schedule_import'=leaf.scope->'source_schedule_import'
+        union all
+        -- A contract correction advances only the leaves whose assignment changed.
+        -- All billable siblings must carry that same completed attribution receipt.
+        select r.source_key,r.record_key,contract.status,true from record_revisions r
+        join business_compute_jobs contract on contract.job_type='recalculate_contract_rollups'
+          and contract.status='succeeded' and contract.cancel_requested_at is null
+          and contract.request_scope->>'source_contract_attribution_stage'='true'
+          and contract.output_detail#>>'{source_contract_attribution,flow_successor_revision}'=r.current_revision::text
+          and contract.request_scope->'source_records' @> jsonb_build_array(jsonb_build_object(
+              'source_key',r.source_key,'record_key',r.record_key))
+        join business_contract_rollup_outputs published on published.job_id=contract.job_id
+          and published.output_revision=contract.output_revision
+        join business_mutations a using(audit_id,operation_id)
+        join business_compute_jobs f on (f.audit_id,f.operation_id,f.source_batch_id,f.source_key)=
+          (contract.audit_id,contract.operation_id,contract.source_batch_id,contract.source_key)
+          and f.job_type='rebuild_split_rows' and f.status='succeeded' and f.cancel_requested_at is null
+          and f.request_scope->'source_records' @> jsonb_build_array(jsonb_build_object(
+              'source_key',r.source_key,'record_key',r.record_key))
+        join business_flow_projection_outputs split on split.output_revision=f.output_revision
+          and split.source_batch_id=f.source_batch_id and split.source_key=f.source_key
+        join business_flow_projection_outputs successor on successor.output_revision=r.current_revision
+          and successor.source_key='' and successor.source_batch_id=''
+        join business_vendor_resolution_rows vr on vr.org_id=%s and (vr.source_key,vr.record_key)=(r.source_key,r.record_key)
+          and vr.source_batch_id=r.record_batch and vr.flow_output_revision=r.current_revision
+        join business_compute_jobs v on (v.audit_id,v.operation_id,v.source_batch_id,v.source_key)=
+          (f.audit_id,f.operation_id,f.source_batch_id,f.source_key) and v.job_type='rebuild_vendor_resolution'
+          and v.status='succeeded' and v.cancel_requested_at is null and vr.output_revision=v.output_revision
+          and (v.output_detail->>'source_contract_attribution_job_id'=contract.job_id
+               or contract.request_scope->>'source_global_vendor_job_id'=v.job_id)
+        join business_vendor_resolution_outputs vp on vp.job_id=v.job_id and vp.output_revision=v.output_revision
+          and vp.source_batch_id=v.source_batch_id and vp.flow_output_revision>=f.output_revision
+        where a.operation='import' and a.entity_type='source_rows' and a.entity_id=f.source_key
+          and a.payload->>'source_batch_id'=f.source_batch_id
+          and r.original_revision<f.output_revision and f.output_revision<r.current_revision
+          and r.revisions <@ array[f.output_revision,r.current_revision]
+          and not exists(select 1 from business_flow_projection_leaf_rows l
+              left join business_contract_attribution_rows att on att.org_id=l.org_id and att.row_id=l.row_id
+              where l.org_id=vr.org_id and (l.source_key,l.record_key)=(r.source_key,r.record_key) and l.is_leaf
+                and att.output_revision is distinct from contract.output_revision)""",
+        (job["audit_id"], job["operation_id"], job["source_batch_id"], scope, ORG_ID, ORG_ID, ORG_ID),
     )
     completed = set()
     for row in await cur.fetchall():

@@ -333,7 +333,9 @@ attribution has written its own receipt. An already completed global vendor job
 can supply the original identity for recovering a missing contract child.
 When one vendor run covers multiple split revisions, the earlier contract task
 checks the vendor output for the individual source record and its current split
-before accepting the newer attribution.
+before accepting the newer attribution. If a later contract assignment updates only some
+of a record's split lines, all billable lines must still have the same completed
+contract publication. The unchanged lines keep their split revision.
 
 Historical Payment expense lines may store a project as typed text. Each line
 keeps its own project and amount. In the earlier Payment form, the Amount(USD)

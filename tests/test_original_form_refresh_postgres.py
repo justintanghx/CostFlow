@@ -203,7 +203,7 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
-@pytest.mark.parametrize(("untouched_peer", "global_vendor"), [(False, False), (True, False), (True, True), (True, "recover"), (True, "mixed")])
+@pytest.mark.parametrize(("untouched_peer", "global_vendor"), [(False, False), (True, False), (True, True), (True, "recover"), (True, "mixed"), (True, "successor")])
 def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postgres_dsn, monkeypatch, untouched_peer, global_vendor):
     from uuid import UUID
 
@@ -313,6 +313,12 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                     where serial_number='S1'""")).fetchone()
                 third_code = str(UUID(int=3))
                 third = {**first["instance"], "serial_number": "S3", "instance_code": third_code}
+                if global_vendor == "successor":
+                    from copy import deepcopy
+
+                    lines = third["form"][-1]["value"]
+                    lines.append(deepcopy(lines[0]))
+                    lines[0][0]["value"], lines[1][0]["value"] = 10, 30
                 await conn.execute("""insert into business_native_approval_instances
                     (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
                     values('local','tenant',%s,%s,'S3',%s,now())""", (third_code, template, Jsonb(third)))
@@ -420,6 +426,42 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                 later_child = await (await conn.execute("""select job_id from business_compute_jobs where
                     source_batch_id=%s and job_type='recalculate_contract_rollups'""", (later.source_batch_id,))).fetchone()
             await execute(later_child["job_id"])
+            if global_vendor == "successor":
+                # Reproduce an already published partial correction. Its unchanged
+                # sibling retains the original split revision. Both financial rows
+                # must still belong to the same completed contract publication.
+                from business_api.authority_jobs import _require_ordinary_source_attribution_input
+                from business_api.flow_leaf_projection import source_record_scope
+                from business_api.flow_projection_jobs import (
+                    _next_flow_revision,
+                    _publish_flow_output,
+                )
+
+                async with repo._pool.connection() as conn, conn.cursor() as cur:
+                    actual = await (await cur.execute("""select l.row_id, l.output_revision, a.output_revision as assigned
+                        from business_flow_projection_leaf_rows l join business_contract_attribution_rows a using(org_id,row_id)
+                        where l.is_leaf and l.record_key='speed_lark:request:s3' order by l.row_id""")).fetchall()
+                    assert len(actual) == 2 and len({v["output_revision"] for v in actual}) == 1
+                    newer = await (await cur.execute("select * from business_compute_jobs where job_id=%s",
+                                                     (later_child["job_id"],))).fetchone()
+                    assert all(v["assigned"] == newer["output_revision"] for v in actual)
+                    successor = await _next_flow_revision(cur)
+                    await cur.execute("update business_flow_projection_leaf_rows set output_revision=%s where row_id=%s",
+                                      (successor, actual[0]["row_id"]))
+                    await cur.execute("""update business_vendor_resolution_rows set flow_output_revision=%s
+                        where org_id='local' and record_key='speed_lark:request:s3'""", (successor,))
+                    await _publish_flow_output(cur, output_revision=successor, source_key="", source_batch_id="",
+                                               detail_rows=1, rollup_rows=1, leaf_rows=1)
+                    await cur.execute("""update business_compute_jobs set output_detail=output_detail ||
+                        jsonb_build_object('source_contract_attribution',jsonb_build_object('flow_successor_revision',%s::bigint))
+                        where job_id=%s""", (successor, later_child["job_id"]))
+                async with repo._pool.connection() as conn, conn.transaction(force_rollback=True), conn.cursor() as cur:
+                    original = await (await cur.execute("select * from business_compute_jobs where job_id=%s",
+                                                        (previous_child,))).fetchone()
+                    await cur.execute("update business_contract_attribution_rows set output_revision=output_revision+1 where row_id=%s",
+                                      (actual[1]["row_id"],))
+                    with pytest.raises(ValueError, match="input was superseded"):
+                        await _require_ordinary_source_attribution_input(cur, original, source_record_scope(original))
             async with repo._pool.connection() as conn:
                 await conn.execute("update business_compute_jobs set not_before=clock_timestamp() where job_id=%s",
                                    (previous_child,))
@@ -441,7 +483,8 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                     from business_flow_projection_leaf_rows l join business_contract_attribution_rows a using(org_id,row_id)
                     where l.is_leaf and l.record_key=any(%s)""",
                     (["speed_lark:request:s1", "speed_lark:request:s3"],))).fetchall()
-                assert len(matches) == 2 and all(row["ids"] == [matched["contract_id"]] for row in matches)
+                assert len(matches) == (3 if global_vendor == "successor" else 2)
+                assert all(row["ids"] == [matched["contract_id"]] for row in matches)
         finally:
             await repo._pool.close()
 
@@ -785,7 +828,10 @@ def test_earlier_payment_rows_reach_official_import_without_duplicate_cost(postg
 
     from business_api.native_approval_import import import_archived_page
     from tests.test_business_api_postgres_roundtrip import _schema_scoped_sql
-    from tests.test_source_generation_lease_postgres import _install_refresh_schema, _refresh_test_admin
+    from tests.test_source_generation_lease_postgres import (
+        _install_refresh_schema,
+        _refresh_test_admin,
+    )
 
     _install_refresh_schema(postgres_dsn)
     with _refresh_test_admin(postgres_dsn) as conn:
