@@ -203,7 +203,7 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
-@pytest.mark.parametrize(("untouched_peer", "global_vendor"), [(False, False), (True, False), (True, True), (True, "recover")])
+@pytest.mark.parametrize(("untouched_peer", "global_vendor"), [(False, False), (True, False), (True, True), (True, "recover"), (True, "mixed")])
 def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postgres_dsn, monkeypatch, untouched_peer, global_vendor):
     from uuid import UUID
 
@@ -347,7 +347,7 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                     (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
                     values('local','tenant',%s,%s,'S4',%s,now())""",
                     (fourth["instance_code"], template, Jsonb(fourth)))
-            if global_vendor:
+            if global_vendor in (True, "recover"):
                 # An existing posted cost has no sealed financial baseline. The
                 # vendor fallback stays global; its sibling split still owns an
                 # exact record list and must publish its contract decisions.
@@ -357,7 +357,15 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                     return False
 
                 monkeypatch.setattr(source_import_changes, "supports_resolved_source_scope", unsealed_baseline)
-            later = await import_archived_page(repo, user, "test-session", "tenant", template, [fourth["instance_code"]], check)
+            later_codes = [fourth["instance_code"]]
+            if global_vendor == "mixed":
+                sixth = {**other, "instance_code": str(UUID(int=6)), "serial_number": "S6"}
+                async with repo._pool.connection() as conn:
+                    await conn.execute("""insert into business_native_approval_instances
+                        (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                        values('local','tenant',%s,%s,'S6',%s,now())""", (sixth["instance_code"], template, Jsonb(sixth)))
+                later_codes.append(sixth["instance_code"])
+            later = await import_archived_page(repo, user, "test-session", "tenant", template, later_codes, check)
             from business_api import vendor_supplier_jobs
             from business_api.dependency_scopes import lock_projection_scope
 
@@ -369,6 +377,28 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                 monkeypatch.setattr(vendor_supplier_jobs, "_queue_scoped_source_contract_attribution", previous_global_vendor)
             for stage in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution"):
                 await execute(next(j.job_id for j in later.queued_jobs if j.job_type == stage))
+                if global_vendor == "mixed" and stage == "rebuild_split_rows":
+                    # A newer split changes just the unrelated record before this
+                    # vendor job runs. Its receipt now spans two FLOW revisions.
+                    sixth["form"][0]["value"] = sixth["form"][-1]["value"][0][0]["value"] = 51
+                    async with repo._pool.connection() as conn:
+                        await conn.execute("update business_native_approval_instances set instance=%s,applied=false where instance_code=%s",
+                                           (Jsonb(sixth), sixth["instance_code"]))
+                    newest = await import_archived_page(repo, user, "test-session", "tenant", template, [sixth["instance_code"]], check)
+                    for earlier in ("fingerprint_source_rows", "rebuild_split_rows"):
+                        await execute(next(j.job_id for j in newest.queued_jobs if j.job_type == earlier))
+            if global_vendor == "mixed":
+                await execute(next(j.job_id for j in newest.queued_jobs if j.job_type == "rebuild_vendor_resolution"))
+                async with repo._pool.connection() as conn:
+                    marks = await (await conn.execute("""select r.flow_output_revision, vr.flow_output_revision as head,
+                        r.output_revision=vr.output_revision as owned from business_vendor_resolution_rows r
+                        join business_vendor_resolution_outputs vr on vr.source_batch_id=%s
+                        where r.record_key='speed_lark:request:s1'""",(later.source_batch_id,))).fetchone()
+                    assert marks["owned"] and marks["head"] > marks["flow_output_revision"]
+                    newest_child = await (await conn.execute("""select job_id from business_compute_jobs where
+                        source_batch_id=%s and job_type='recalculate_contract_rollups'""", (newest.source_batch_id,))).fetchone()
+                if newest_child:
+                    await execute(newest_child["job_id"])
             if global_vendor == "recover":
                 # Already completed global work keeps its receipt. Recover the
                 # missing child against the same original split and vendor.
@@ -393,6 +423,18 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
             async with repo._pool.connection() as conn:
                 await conn.execute("update business_compute_jobs set not_before=clock_timestamp() where job_id=%s",
                                    (previous_child,))
+            if global_vendor == "mixed":
+                from business_api.authority_jobs import _require_ordinary_source_attribution_input
+                from business_api.flow_leaf_projection import source_record_scope
+
+                async with repo._pool.connection() as conn, conn.transaction(force_rollback=True), conn.cursor() as cur:
+                    owner = await (await cur.execute("select * from business_compute_jobs where job_id=%s",
+                                                     (previous_child,))).fetchone()
+                    await cur.execute("""update business_vendor_resolution_rows set output_revision=output_revision+100
+                        where org_id='local' and record_key='speed_lark:request:s1'""")
+                    assert cur.rowcount == 1
+                    with pytest.raises(ValueError, match="input was superseded"):
+                        await _require_ordinary_source_attribution_input(cur, owner, source_record_scope(owner))
             await execute(previous_child)
             async with repo._pool.connection() as conn:
                 matches = await (await conn.execute("""select l.record_key,a.contract_ids_json::jsonb as ids

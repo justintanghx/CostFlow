@@ -331,3 +331,6 @@ original split records. Contract attribution uses that record list and the affec
 projects. Overlapping work keeps its financial publication fence until the newer
 attribution has written its own receipt. An already completed global vendor job
 can supply the original identity for recovering a missing contract child.
+When one vendor run covers multiple split revisions, the earlier contract task
+checks the vendor output for the individual source record and its current split
+before accepting the newer attribution.

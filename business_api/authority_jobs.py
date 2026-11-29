@@ -497,29 +497,33 @@ async def _require_ordinary_source_attribution_input(cur, job, source_records):
             where audit_id=%s and operation_id=%s and source_batch_id=%s
               and job_type='rebuild_split_rows' and status='succeeded'),
         leaves as (
-            select key.source_key,key.record_key,min(l.output_revision) as revision
+            select key.source_key,key.record_key,source.source_batch_id as record_batch,min(l.output_revision) as revision
             from jsonb_to_recordset(%s) key(source_key text,record_key text)
             join source_transactions source using(source_key,record_key)
             join business_flow_projection_leaf_rows l using(org_id,source_key,record_key) cross join old
             where source.org_id=%s and source.is_deleted=0
               and old.request_scope->'source_records' @> jsonb_build_array(to_jsonb(key))
-            group by key.source_key,key.record_key,old.output_revision
+            group by key.source_key,key.record_key,source.source_batch_id,old.output_revision
             having min(l.output_revision)=max(l.output_revision) and min(l.output_revision)>old.output_revision
                and bool_and(l.source_batch_id is not distinct from source.source_batch_id)),
         producers as (
             select leaf.source_key,leaf.record_key,leaf.revision,flow.audit_id,flow.operation_id,flow.source_batch_id,
-                   flow.source_key as import_source,flow.request_scope as scope,
+                   flow.source_key as import_source,flow.request_scope as scope,vendor.output_revision as record_vendor_revision,
                    jsonb_build_array(jsonb_build_object('source_key',leaf.source_key,'record_key',leaf.record_key)) as pair
             from leaves leaf join business_compute_jobs flow on flow.output_revision=leaf.revision
               and flow.job_type='rebuild_split_rows' and flow.status='succeeded' and flow.cancel_requested_at is null
               and flow.request_scope->'source_records' @> jsonb_build_array(jsonb_build_object(
                   'source_key',leaf.source_key,'record_key',leaf.record_key))
             join business_flow_projection_outputs split on split.output_revision=leaf.revision
-              and split.source_key=flow.source_key and split.source_batch_id=flow.source_batch_id)
+              and split.source_key=flow.source_key and split.source_batch_id=flow.source_batch_id
+            left join business_vendor_resolution_rows vendor on vendor.org_id=%s
+              and (vendor.source_key,vendor.record_key)=(leaf.source_key,leaf.record_key)
+              and vendor.source_batch_id=leaf.record_batch and vendor.flow_output_revision=leaf.revision)
         select leaf.source_key,leaf.record_key,
                case when v.status='succeeded' and v.output_detail->>'source_contract_attribution_job_id' is not null
                     then contract.status else v.status end as owner_state,
-               v.status='succeeded' and vendor_receipt.flow_output_revision=leaf.revision and
+               v.status='succeeded' and (vendor_receipt.flow_output_revision=leaf.revision
+                 or (vendor_receipt.flow_output_revision>leaf.revision and leaf.record_vendor_revision=v.output_revision)) and
                  (v.output_detail->>'source_contract_attribution_job_id' is null
                   or (contract.status='succeeded' and receipt.output_revision>0)) as settled
         from producers leaf
@@ -549,7 +553,8 @@ async def _require_ordinary_source_attribution_input(cur, job, source_records):
           and v.cancel_requested_at is null and v.source_key=leaf.import_source
           and v.request_scope->'source_records'='[]'::jsonb
         join business_vendor_resolution_outputs vr on vr.job_id=v.job_id and vr.output_revision=v.output_revision
-          and vr.source_batch_id=v.source_batch_id and vr.flow_output_revision>=leaf.revision
+          and vr.source_batch_id=v.source_batch_id and (vr.flow_output_revision=leaf.revision
+            or (vr.flow_output_revision>leaf.revision and leaf.record_vendor_revision=v.output_revision))
         join business_compute_jobs contract on contract.audit_id=v.audit_id and contract.operation_id=v.operation_id
           and contract.source_batch_id=v.source_batch_id and contract.source_key=v.source_key
           and contract.job_type='recalculate_contract_rollups' and contract.cancel_requested_at is null
@@ -573,7 +578,7 @@ async def _require_ordinary_source_attribution_input(cur, job, source_records):
           and contract.request_scope->>'scope_kind'='global'
           and leaf.scope->'source_schedule_import'->>'source_id'='sfh_contracts'
           and contract.request_scope->'source_schedule_import'=leaf.scope->'source_schedule_import'""",
-        (job["audit_id"], job["operation_id"], job["source_batch_id"], scope, ORG_ID),
+        (job["audit_id"], job["operation_id"], job["source_batch_id"], scope, ORG_ID, ORG_ID),
     )
     completed = set()
     for row in await cur.fetchall():
