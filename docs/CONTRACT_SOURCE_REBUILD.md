@@ -355,3 +355,6 @@ contract refreshes both financial owners. An unpaid contract can refresh its
 project without creating payment jobs. Unchanged input produces no new jobs.
 When a contract correction advances FLOW, supplier resolution verifies the
 original split, contract and vendor publications for the full set of siblings.
+Scheduled SFH corrections record the FLOW revision they publish. For an older
+scheduled receipt that omitted that revision, the contract and FLOW output
+must share their original database transaction and creation time.

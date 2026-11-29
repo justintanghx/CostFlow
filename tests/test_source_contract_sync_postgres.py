@@ -122,7 +122,7 @@ def test_source_schedule_persistent_claim_competition_expiry_and_cancellation(po
 
 
 @pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
-@pytest.mark.parametrize("receipt_shape", ["current", "legacy-supplier-first", "interleaved-257"])
+@pytest.mark.parametrize("receipt_shape", ["current", "legacy-supplier-first", "interleaved-257", "contract-correction"])
 def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(
         postgres_dsn, import_dsn, gates, monkeypatch, receipt_shape):
     data = manifest()
@@ -294,6 +294,19 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(
             # A first pass can legitimately defer the older project's publish
             # while the newer import's inputs are still queued. The original
             # periodic consumer revisits the same durable receipts, not new runs.
+            if receipt_shape == "contract-correction":
+                from business_api import authority_jobs
+
+                recalculate = authority_jobs._rebuild_contract_attributions
+
+                async def legacy_unassigned_leaf(cur, **kwargs):
+                    # Older FLOW can have the correct scope but no saved contract
+                    # allocation. Exercise its correction by the real SFH writer.
+                    await cur.execute("""update business_flow_projection_leaf_rows set contract_allocation='{}'
+                        where source_key='ramp' and record_key='schedule-flow' and is_leaf""")
+                    return await recalculate(cur, **kwargs)
+
+                monkeypatch.setattr(authority_jobs, "_rebuild_contract_attributions", legacy_unassigned_leaf)
             completed = await adapter.reconcile_pending()
             for _ in range(len(pending)):
                 if completed["status"] == "succeeded":
@@ -382,6 +395,28 @@ def test_scheduled_sfh_upserts_commit_run_receipt_and_requeue_flow_jobs(
                     assert facts.paid == expected_paid
                     assert facts.incurred == max(150, expected_paid)
                     assert facts.dynamic == max(150, expected_paid)
+                    if receipt_shape == "contract-correction":
+                        from business_api.flow_attribution_provenance import (
+                            proven_vendor_input_corrections,
+                        )
+
+                        record = {"source_key": "ramp", "record_key": "schedule-flow", "required_revision": 1}
+                        expected = {("ramp", "schedule-flow")}
+                        assert await proven_vendor_input_corrections(cur, [record], "local") == expected
+                        writer = await (await cur.execute("""select j.job_id,j.output_detail from business_compute_jobs j
+                            join business_contract_attribution_rows a on a.output_revision=j.output_revision
+                            join business_flow_projection_leaf_rows l using(org_id,row_id)
+                            where j.job_type='recalculate_contract_rollups' and l.record_key='schedule-flow' and l.is_leaf
+                              and j.output_detail#>>'{source_contract_attribution,flow_successor_revision}'=l.output_revision::text""")).fetchone()
+                        assert writer
+                        async with conn.transaction(force_rollback=True):
+                            await cur.execute("""update business_compute_jobs set output_detail=output_detail-'source_contract_attribution'
+                                where job_id=%s""", (writer["job_id"],))
+                            assert await proven_vendor_input_corrections(cur, [record], "local") == expected
+                            await cur.execute("""update business_compute_jobs set output_detail=output_detail ||
+                                '{"source_contract_attribution":{"flow_successor_revision":0}}'::jsonb where job_id=%s""",
+                                (writer["job_id"],))
+                            assert not await proven_vendor_input_corrections(cur, [record], "local")
             for result in imported:
                 async with repo._pool.connection() as conn:
                     saved = await (await conn.execute("select result from file_import_runs where result->>'audit_id'=%s",

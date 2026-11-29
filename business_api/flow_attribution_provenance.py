@@ -7,10 +7,6 @@ COMPLETED_ATTRIBUTION_SUCCESSORS_SQL = """
         select r.source_key,r.record_key,contract.status,true from record_revisions r
         join business_compute_jobs contract on contract.job_type='recalculate_contract_rollups'
           and contract.status='succeeded' and contract.cancel_requested_at is null
-          and contract.request_scope->>'source_contract_attribution_stage'='true'
-          and contract.output_detail#>>'{source_contract_attribution,flow_successor_revision}'=r.current_revision::text
-          and contract.request_scope->'source_records' @> jsonb_build_array(jsonb_build_object(
-              'source_key',r.source_key,'record_key',r.record_key))
         join business_contract_rollup_outputs published on published.job_id=contract.job_id
           and published.output_revision=contract.output_revision
         join business_mutations a using(audit_id,operation_id)
@@ -28,12 +24,36 @@ COMPLETED_ATTRIBUTION_SUCCESSORS_SQL = """
         join business_compute_jobs v on (v.audit_id,v.operation_id,v.source_batch_id,v.source_key)=
           (f.audit_id,f.operation_id,f.source_batch_id,f.source_key) and v.job_type='rebuild_vendor_resolution'
           and v.status='succeeded' and v.cancel_requested_at is null and vr.output_revision=v.output_revision
-          and (v.output_detail->>'source_contract_attribution_job_id'=contract.job_id
-               or contract.request_scope->>'source_global_vendor_job_id'=v.job_id)
         join business_vendor_resolution_outputs vp on vp.job_id=v.job_id and vp.output_revision=v.output_revision
           and vp.source_batch_id=v.source_batch_id and vp.flow_output_revision>=f.output_revision
-        where a.operation='import' and a.entity_type='source_rows' and a.entity_id=f.source_key
-          and a.payload->>'source_batch_id'=f.source_batch_id
+        where a.operation='import' and (
+            (a.entity_type='source_rows' and a.entity_id=f.source_key
+             and a.payload->>'source_batch_id'=f.source_batch_id
+             and contract.request_scope->>'source_contract_attribution_stage'='true'
+             and contract.request_scope->'source_records' @> jsonb_build_array(jsonb_build_object(
+                 'source_key',r.source_key,'record_key',r.record_key))
+             and contract.output_detail#>>'{source_contract_attribution,flow_successor_revision}'=r.current_revision::text
+             and (v.output_detail->>'source_contract_attribution_job_id'=contract.job_id
+                  or contract.request_scope->>'source_global_vendor_job_id'=v.job_id))
+            or (a.entity_type='contract_ledger' and a.entity_id='contract_ledger'
+                and contract.request_scope->>'source_contract_rebuild'='true'
+                and f.request_scope->>'source_contract_rebuild'='true'
+                and v.request_scope=f.request_scope
+                and contract.request_scope#>>'{source_schedule_import,source_id}'='sfh_contracts'
+                and contract.request_scope->'source_schedule_import'=f.request_scope->'source_schedule_import'
+                and contract.request_scope->>'scope_kind'=f.request_scope->>'scope_kind'
+                and ((contract.request_scope->>'scope_kind'='global'
+                      and contract.request_scope->>'global_reason'='explicit_repair')
+                     or (contract.request_scope->>'scope_kind'='records'
+                         and contract.request_scope->'source_contract_changed_ids'=f.request_scope->'source_contract_changed_ids'
+                         and contract.request_scope->'source_records' @> jsonb_build_array(jsonb_build_object(
+                             'source_key',r.source_key,'record_key',r.record_key))))
+                and (contract.output_detail#>>'{source_contract_attribution,flow_successor_revision}'=r.current_revision::text
+                     or (not (contract.output_detail ? 'source_contract_attribution')
+                         -- Older receipts omitted the successor. Both immutable manifests
+                         -- must originate from the very same PostgreSQL transaction.
+                         and published.xmin=successor.xmin and published.xmin::text not in ('0','1','2')
+                         and published.created_at=successor.created_at))))
           and r.minimum_split_revision<=f.output_revision and f.output_revision<r.current_revision
           and r.revisions <@ array[f.output_revision,r.current_revision]
           and not exists(select 1 from business_flow_projection_leaf_rows l

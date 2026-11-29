@@ -1767,13 +1767,16 @@ async def complete_compute_job(
 
         output_detail_sql += " || %s::jsonb"
         output_params = (*output_params, Jsonb({"source_contract_attribution_job_id": attribution_child}))
+    scope = job.get("request_scope") or {}
+    successor = job.get("_automatic_allocation_flow_revision")
     if (job_type == CONTRACT_ROLLUP_JOB_TYPE
-            and (job.get("request_scope") or {}).get("source_contract_attribution_stage") is True):
+            and (scope.get("source_contract_attribution_stage") is True
+                 or (scope.get("source_contract_rebuild") is True and successor))):
         from psycopg.types.json import Jsonb
 
         output_detail_sql += " || %s::jsonb"
         output_params = (*output_params, Jsonb({"source_contract_attribution": {
-            "flow_successor_revision": job.get("_automatic_allocation_flow_revision")}}))
+            "flow_successor_revision": successor}}))
     dependency_step = await source_flow_dependency_step(cur, job)
     if (job_type == VENDOR_RESOLUTION_JOB_TYPE and job.get("_resolved_financial_leaf_difference") is not None
             and (job.get("request_scope") or {}).get("work_counts_version") == 1):
