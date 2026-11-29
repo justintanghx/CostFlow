@@ -154,17 +154,31 @@ async def _approval_revision(cur, doc, org_id, batch, number):
         links = [str(UUID(ref)) for ref in (version["amended"], version["withdrawn"]) if ref]
         if not links:
             roots.append(code)
-        elif len(links) != 1 or links[0] in children or links[0] not in versions:
+        elif len(links) != 1 or links[0] not in versions:
             raise ValueError("native_approval_serial_ambiguous")
         else:
-            children[links[0]] = code
+            children.setdefault(links[0], []).append(code)
     if len(roots) != 1 or len(owners) > 1:
         raise ValueError("native_approval_serial_ambiguous")
     root = effective = current = roots[0]
     seen = {root}
     recalled = versions[root]["reverted"] is True
     while current in children:
-        current = children[current]
+        following = children[current]
+        if len(following) > 1:
+            # A declined or cancelled proposal with no descendants never amended the parent.
+            inactive = {
+                code for code in following
+                if code not in children and versions[code]["status"] in {"CANCELED", "REJECTED"}
+                and versions[code]["reverted"] is not True
+            }
+            seen.update(inactive)
+            following = [code for code in following if code not in inactive]
+            if not following:
+                break
+            if len(following) != 1:
+                raise ValueError("native_approval_serial_ambiguous")
+        current = following[0]
         if current in seen:
             raise ValueError("native_approval_serial_ambiguous")
         seen.add(current)

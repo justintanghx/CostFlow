@@ -677,7 +677,17 @@ def test_linked_approval_amendment_recall_and_old_page_replay(postgres_dsn, with
             after = await row()
             assert after["source_record_id"] == before["source_record_id"]
             assert after["effective"] == amendment and after["amount"] == "55.00"
-            assert not (await apply(original, amendment)).queued_jobs
+            cancelled = str(UUID(int=305))
+            await save(cancelled, 90, "CANCELED", modified_instance_code=original)
+            no_change = await apply(cancelled, original, amendment)
+            assert not no_change.authoritative_readback["native_approval_failures"]
+            assert not no_change.queued_jobs and (await row()) == after
+            await save(cancelled, 90, "APPROVED", modified_instance_code=original)
+            competing = await apply(cancelled)
+            assert competing.authoritative_readback["native_approval_failures"][cancelled] == "native_approval_serial_ambiguous"
+            assert not competing.queued_jobs and (await row()) == after
+            await save(cancelled, 90, "REJECTED", modified_instance_code=original)
+            assert not (await apply(cancelled, original, amendment)).queued_jobs
             await save(withdrawal, 0, "PENDING", reverted_instance_code=amendment)
             assert not (await apply(withdrawal)).queued_jobs
             assert (await row())["status"] == "Approved"
