@@ -347,3 +347,11 @@ the archived approval.
 For the historical project-expense template, accounting-only continuation rows
 stay in the archive. Client refunds keep their original project, refund reason and
 amount in FLOW and use the existing non-hard-cost Payment classification.
+
+Daily SFH upserts compare the former and current owners of changed contracts.
+The import queues payments for the matching project and supplier, including
+existing assignments and records awaiting their first FLOW publication. A moved
+contract refreshes both financial owners. An unpaid contract can refresh its
+project without creating payment jobs. Unchanged input produces no new jobs.
+When a contract correction advances FLOW, supplier resolution verifies the
+original split, contract and vendor publications for the full set of siblings.

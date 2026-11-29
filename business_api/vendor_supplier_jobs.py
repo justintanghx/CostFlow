@@ -283,7 +283,13 @@ async def _require_record_flow_provenance(cur, job, records):
             or any(int(row.get('required_revision') or 0) <= 0 for row in rows)):
         raise RuntimeError("vendor resolution requires this operation's persisted flow projection for every selected record")
     stale = sum(int(row['stale_leaf_count']) for row in rows)
-    unproven = sum(int(row['unproven_leaf_count']) for row in rows)
+    missing_proof = [r for r in rows if r["unproven_leaf_count"]]
+    if missing_proof and not stale:
+        from .flow_attribution_provenance import proven_vendor_input_corrections
+
+        corrected = await proven_vendor_input_corrections(cur, missing_proof, ORG_ID)
+        missing_proof = [r for r in missing_proof if (r["source_key"], r["record_key"]) not in corrected]
+    unproven = sum(int(row["unproven_leaf_count"]) for row in missing_proof)
     if stale or unproven:
         raise RuntimeError("vendor resolution requires current proven flow leaves for every selected record "
                            f"(stale={stale}, unproven={unproven})")

@@ -518,8 +518,14 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                 async with repo._pool.connection() as conn, conn.transaction(force_rollback=True), conn.cursor() as cur:
                     original = await (await cur.execute("select * from business_compute_jobs where job_id=%s",
                                                         (previous_child,))).fetchone()
+                    from business_api.vendor_supplier_jobs import _require_record_flow_provenance
+
+                    selected = (("speed_lark", "speed_lark:request:s3"),)
+                    assert await _require_record_flow_provenance(cur, original, selected) > 0
                     await cur.execute("update business_contract_attribution_rows set output_revision=output_revision+1 where row_id=%s",
                                       (actual[1]["row_id"],))
+                    with pytest.raises(RuntimeError, match="unproven="):
+                        await _require_record_flow_provenance(cur, original, selected)
                     with pytest.raises(ValueError, match="input was superseded"):
                         await _require_ordinary_source_attribution_input(cur, original, source_record_scope(original))
             async with repo._pool.connection() as conn:

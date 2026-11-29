@@ -295,7 +295,12 @@ async def recalculate_contract_rollups(
     project_ids = _project_ids(job)
     request = job.get("request_scope") or {}
     source_contract_stage = request.get("source_contract_attribution_stage") is True
-    source_records = source_record_scope(job) if source_contract_stage else None
+    changed_contracts = request.get("source_contract_changed_ids")
+    if changed_contracts is not None and (not isinstance(changed_contracts, list) or not changed_contracts
+            or request.get("source_contract_rebuild") is not True or request.get("scope_kind") != "records"
+            or not all(isinstance(cid, str) and cid for cid in changed_contracts) or "source_records" not in request):
+        raise ValueError("incremental contract attribution requires audited source scope")
+    source_records = source_record_scope(job) if source_contract_stage or changed_contracts is not None else None
     if source_contract_stage:
         from .dependency_scopes import ScopeGuard, validate_projection_scope
 
@@ -349,6 +354,7 @@ async def recalculate_contract_rollups(
                     coalesce(sum(coalesce(l.split_amount,0)),0) as source_allocated_amount
              from cloud_contract_ledger_lines l
              where l.org_id=%s and coalesce(l.is_deleted,0)=0
+               and (%s::text[] is null or l.contract_id=any(%s::text[]))
              group by l.org_id,l.contract_id
            )
            select c.id as contract_id,c.project_id,c.contract_no,c.contract_name,
@@ -382,8 +388,9 @@ async def recalculate_contract_rollups(
             and imported_vendor.vendor_id=c.vendor_id
             and coalesce(imported_vendor.is_deleted,0)=0
            where c.org_id=%s and coalesce(c.is_deleted,0)=0
+             and (%s::text[] is null or c.id=any(%s::text[]))
            order by c.project_id,c.id""",
-        (ORG_ID, ORG_ID),
+        (ORG_ID, changed_contracts, changed_contracts, ORG_ID, changed_contracts, changed_contracts),
     )
     rows = []
     project_scope = set(project_ids)
@@ -398,7 +405,7 @@ async def recalculate_contract_rollups(
                 "ignored",
             }:
                 project_token = resolution.project_id
-        if project_scope and project_token not in project_scope:
+        if changed_contracts is None and project_scope and project_token not in project_scope:
             continue
         row["project_id"] = project_token
         rows.append(row)
@@ -418,7 +425,10 @@ async def recalculate_contract_rollups(
         await _publish_resolved_leaf_difference(cur, job, guard, source_key=job["source_key"],
             source_records=source_records, repairing=False, source_contract_stage=True)
         await validate_projection_scope(cur, guard)
-    if project_ids:
+    if changed_contracts is not None:
+        await cur.execute("delete from business_contract_rollup_rows where org_id=%s and contract_id=any(%s)",
+                          (ORG_ID, changed_contracts))
+    elif project_ids:
         scoped_contract_ids = {
             _text(row.get("contract_id"))
             for row in rows
@@ -512,6 +522,8 @@ async def recalculate_contract_rollups(
 
 async def _require_ordinary_source_attribution_input(cur, job, source_records):
     """Only publish records still owned by this split, preserving newer completed work."""
+    from .flow_attribution_provenance import COMPLETED_ATTRIBUTION_SUCCESSORS_SQL
+
     if await _ordinary_attribution_matches(cur, job, source_records):
         return source_records
     from psycopg.types.json import Jsonb
@@ -527,7 +539,7 @@ async def _require_ordinary_source_attribution_input(cur, job, source_records):
         record_revisions as (
             select key.source_key,key.record_key,source.source_batch_id as record_batch,
                    array_agg(distinct l.output_revision order by l.output_revision) as revisions,
-                   max(l.output_revision) as current_revision,old.output_revision as original_revision
+                   max(l.output_revision) as current_revision,old.output_revision+1 as minimum_split_revision
             from jsonb_to_recordset(%s) key(source_key text,record_key text)
             join source_transactions source using(source_key,record_key)
             join business_flow_projection_leaf_rows l using(org_id,source_key,record_key) cross join old
@@ -608,48 +620,15 @@ async def _require_ordinary_source_attribution_input(cur, job, source_records):
           and audit.entity_id='contract_ledger' and leaf.scope->>'source_contract_rebuild'='true'
           and contract.job_type='recalculate_contract_rollups'
           and contract.request_scope->>'source_contract_rebuild'='true'
-          and contract.request_scope->>'scope_kind'='global'
-          and leaf.scope->'source_schedule_import'->>'source_id'='sfh_contracts'
-          and contract.request_scope->'source_schedule_import'=leaf.scope->'source_schedule_import'
+          and ((contract.request_scope->>'scope_kind'='global'
+            and leaf.scope->'source_schedule_import'->>'source_id'='sfh_contracts'
+            and contract.request_scope->'source_schedule_import'=leaf.scope->'source_schedule_import')
+          or (contract.request_scope->>'scope_kind'='records'
+            and contract.request_scope->'source_contract_changed_ids'=leaf.scope->'source_contract_changed_ids'
+            and contract.request_scope->'source_records' @> leaf.pair
+            and contract.request_scope->'source_schedule_import' is not distinct from leaf.scope->'source_schedule_import'))
         union all
-        -- A contract correction advances only the leaves whose assignment changed.
-        -- All billable siblings must carry that same completed attribution receipt.
-        select r.source_key,r.record_key,contract.status,true from record_revisions r
-        join business_compute_jobs contract on contract.job_type='recalculate_contract_rollups'
-          and contract.status='succeeded' and contract.cancel_requested_at is null
-          and contract.request_scope->>'source_contract_attribution_stage'='true'
-          and contract.output_detail#>>'{source_contract_attribution,flow_successor_revision}'=r.current_revision::text
-          and contract.request_scope->'source_records' @> jsonb_build_array(jsonb_build_object(
-              'source_key',r.source_key,'record_key',r.record_key))
-        join business_contract_rollup_outputs published on published.job_id=contract.job_id
-          and published.output_revision=contract.output_revision
-        join business_mutations a using(audit_id,operation_id)
-        join business_compute_jobs f on (f.audit_id,f.operation_id,f.source_batch_id,f.source_key)=
-          (contract.audit_id,contract.operation_id,contract.source_batch_id,contract.source_key)
-          and f.job_type='rebuild_split_rows' and f.status='succeeded' and f.cancel_requested_at is null
-          and f.request_scope->'source_records' @> jsonb_build_array(jsonb_build_object(
-              'source_key',r.source_key,'record_key',r.record_key))
-        join business_flow_projection_outputs split on split.output_revision=f.output_revision
-          and split.source_batch_id=f.source_batch_id and split.source_key=f.source_key
-        join business_flow_projection_outputs successor on successor.output_revision=r.current_revision
-          and successor.source_key='' and successor.source_batch_id=''
-        join business_vendor_resolution_rows vr on vr.org_id=%s and (vr.source_key,vr.record_key)=(r.source_key,r.record_key)
-          and vr.source_batch_id=r.record_batch and vr.flow_output_revision=r.current_revision
-        join business_compute_jobs v on (v.audit_id,v.operation_id,v.source_batch_id,v.source_key)=
-          (f.audit_id,f.operation_id,f.source_batch_id,f.source_key) and v.job_type='rebuild_vendor_resolution'
-          and v.status='succeeded' and v.cancel_requested_at is null and vr.output_revision=v.output_revision
-          and (v.output_detail->>'source_contract_attribution_job_id'=contract.job_id
-               or contract.request_scope->>'source_global_vendor_job_id'=v.job_id)
-        join business_vendor_resolution_outputs vp on vp.job_id=v.job_id and vp.output_revision=v.output_revision
-          and vp.source_batch_id=v.source_batch_id and vp.flow_output_revision>=f.output_revision
-        where a.operation='import' and a.entity_type='source_rows' and a.entity_id=f.source_key
-          and a.payload->>'source_batch_id'=f.source_batch_id
-          and r.original_revision<f.output_revision and f.output_revision<r.current_revision
-          and r.revisions <@ array[f.output_revision,r.current_revision]
-          and not exists(select 1 from business_flow_projection_leaf_rows l
-              left join business_contract_attribution_rows att on att.org_id=l.org_id and att.row_id=l.row_id
-              where l.org_id=vr.org_id and (l.source_key,l.record_key)=(r.source_key,r.record_key) and l.is_leaf
-                and att.output_revision is distinct from contract.output_revision)""",
+""" + COMPLETED_ATTRIBUTION_SUCCESSORS_SQL,
         (job["audit_id"], job["operation_id"], job["source_batch_id"], scope, ORG_ID, ORG_ID, ORG_ID),
     )
     completed = set()

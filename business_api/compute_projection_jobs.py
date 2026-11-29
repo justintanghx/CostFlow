@@ -1262,10 +1262,28 @@ async def claim_compute_job(
         "select pg_try_advisory_xact_lock(hashtextextended('costflow:compute-job-claim',0)) as acquired"
     )
     claim_lock = await cur.fetchone()
-    if not claim_lock or not claim_lock.get("acquired"):
-        return None
-    lease_token = uuid.uuid4().hex
     clean_target = str(target_job_id or "").strip()
+    if not claim_lock or not claim_lock.get("acquired"):
+        if not (allow_scheduled_source and clean_target):
+            return None
+        # Two ordinary scanners can alternate ownership while both find no work.
+        # Give the already-authorized exact publication a turn in PostgreSQL's
+        # lock queue. The claim below still checks all leases and dependencies.
+        from psycopg.errors import LockNotAvailable
+
+        try:
+            async with cur.connection.transaction():
+                await cur.execute("select current_setting('lock_timeout') old_timeout, "
+                                  "coalesce(nullif(setting::integer,0),30000) timeout_ms "
+                                  "from pg_settings where name='lock_timeout'")
+                settings = await cur.fetchone()
+                await cur.execute("select set_config('lock_timeout',%s,true)",
+                                  (f"{min(settings['timeout_ms'], 30000)}ms",))
+                await cur.execute("select pg_advisory_xact_lock(hashtextextended('costflow:compute-job-claim',0))")
+                await cur.execute("select set_config('lock_timeout',%s,true)", (settings["old_timeout"],))
+        except LockNotAvailable:
+            return None
+    lease_token = uuid.uuid4().hex
     terminal_gate = (
         "true"
         if bypass_terminal_gate
