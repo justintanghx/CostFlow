@@ -2866,8 +2866,8 @@ _Offline minimal original Payment form decoding; no identity rekeying or writes.
 | method | `PaymentOriginalAdapter.__init__ `(private)`` | 29 |  |
 | method | `PaymentOriginalAdapter.decode` | 61 |  |
 | function | `native_payment_details` | 123 | Project registered Payment line items and optionally return their source amount controls. |
-| function | `verified_payment_contract_supplier` | 197 | Read a minimal, serial-checked original approval projection. |
-| function | `bind_existing_payment_source` | 297 | Caller first proves a unique Request No match on both complete datasets. |
+| function | `verified_payment_contract_supplier` | 209 | Read a minimal, serial-checked original approval projection. |
+| function | `bind_existing_payment_source` | 309 | Caller first proves a unique Request No match on both complete datasets. |
 
 ### `costflow/integrations/ramp_canonical.py`
 

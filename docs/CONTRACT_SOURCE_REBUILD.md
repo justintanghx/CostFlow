@@ -344,3 +344,6 @@ Historical Payment expense lines may store a project as typed text. Each line
 keeps its own project and amount. In the earlier Payment form, the Amount(USD)
 column supplies the currency; payee instructions and attachment tables remain in
 the archived approval.
+For the historical project-expense template, accounting-only continuation rows
+stay in the archive. Client refunds keep their original project, refund reason and
+amount in FLOW and use the existing non-hard-cost Payment classification.

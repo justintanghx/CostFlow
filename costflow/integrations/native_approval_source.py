@@ -235,9 +235,10 @@ def native_source_values(instance, tenant_key, previous=None, *, related_instanc
         from costflow.integrations.source_ingestion import PAYMENT_LEVEL_TO_FLOW_TYPE
 
         level = str(control("Level").get("value") or "").strip().casefold()
-        flow_type = (
-            PAYMENT_LEVEL_TO_FLOW_TYPE.get(level) or old.get("flow_type") or PAYMENT_LARK_LABEL
-        )
+        flow_type = PAYMENT_LEVEL_TO_FLOW_TYPE.get(level)
+        if not flow_type:
+            # A client refund has its own detail group and is outside hard costs.
+            flow_type = PAYMENT_LARK_LABEL if level == "client refund" else old.get("flow_type") or PAYMENT_LARK_LABEL
     else:
         flow_type = old.get("flow_type") or SPEED_LARK_LABEL
     values = {

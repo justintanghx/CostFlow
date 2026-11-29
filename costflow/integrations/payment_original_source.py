@@ -139,6 +139,7 @@ def native_payment_details(instance, *, amount_controls=None):
         "widget17677488583790001": ("widget17891537855200001", ("widget17677489238850001","widget17677489410120001"),
                                     "widget17677488584280001", "widget17677488584760001"),
         "widget16794530484870001": (None, (), "widget0", "widget17674123004970001"),
+        "widget17849130294380001": ("widget17849130829200001", (), "widget17849131739050001", "widget17849131551240001"),
     }
     rows = []
     seen = set()
@@ -157,7 +158,7 @@ def native_payment_details(instance, *, amount_controls=None):
         fields = {code:("code","radioV2") for code in codes}
         fields.update({reason:("work_description","textarea"),amount:("amount","amount")})
         if project:
-            fields[project] = ("project","radioV2")
+            fields[project] = ("project", "input" if gid == "widget17849130294380001" else "radioV2")
         for ordinal, controls in enumerate(group["value"]):
             if not isinstance(controls,list):
                 raise ValueError("native_payment_detail_row_invalid")
@@ -189,6 +190,17 @@ def native_payment_details(instance, *, amount_controls=None):
                     amount_controls.append(control)
                 row[key] = value
             if len(row) == 1:
+                # This historical expense layout also emitted an accounting-only
+                # continuation row. Keep it in the archive. It has no payment
+                # identity or amount to distribute alongside the actual detail.
+                accounting_fields = {
+                    ("widget17677591611150001", "COA DR"), ("widget17704158839770001", "COA CR"),
+                    ("widget17779151509310001", "Class"), ("widget17694925417050001", "1099 Type"),
+                }
+                if (gid == "widget17674121858430001" and controls
+                        and all(isinstance(c, dict) and c.get("type") == "radioV2"
+                                and (c.get("id"), c.get("name")) in accounting_fields for c in controls)):
+                    continue
                 raise ValueError("native_payment_no_recognized_detail")
             rows.append(row)
     return rows or None
