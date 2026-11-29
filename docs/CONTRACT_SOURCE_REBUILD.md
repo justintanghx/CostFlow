@@ -361,3 +361,6 @@ must share their original database transaction and creation time.
 If a queued financial job revisits a raw project group after another job
 retired it, the publisher checks its historical publication and its absence
 from the current project directory. The group stays absent from the result.
+A name may appear and disappear between two approval pages before its first
+cost publication. In that case the financial job verifies the group against
+the same import's completed supplier output and original receipt.

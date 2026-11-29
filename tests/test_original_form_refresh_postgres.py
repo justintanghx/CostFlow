@@ -203,7 +203,7 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
-@pytest.mark.parametrize(("untouched_peer", "global_vendor"), [(False, False), (True, False), (True, True), (True, "recover"), (True, "mixed"), (True, "successor"), (False, "other_source")])
+@pytest.mark.parametrize(("untouched_peer", "global_vendor"), [(False, False), (True, False), (True, True), (True, "recover"), (True, "mixed"), (True, "successor"), (False, "other_source"), (False, "transient")])
 def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postgres_dsn, monkeypatch, untouched_peer, global_vendor):
     from uuid import UUID
 
@@ -276,8 +276,9 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                             {"type": "fieldList", "id": "details", "name": "Payment Details",
                              "value": [[{"name": "Amount", "value": 40}, {"name": "Project Name", "value": project}]]}]}
                 async with repo._pool.connection() as conn:
-                    await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local',%s,%s)",
-                                       (project_id, project))
+                    if index == 1 or global_vendor != "transient":
+                        await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local',%s,%s)",
+                                           (project_id, project))
                     await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values('local',%s,%s)",
                                        (vendor_id, vendor))
                     await conn.execute("""insert into business_native_approval_instances
@@ -309,6 +310,38 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                     where l.is_leaf and l.source_key='speed_lark' and l.record_key='speed_lark:request:s1'""")).fetchone()
                 assert pair and pair["ids"] == [pair["assigned"]] == [matched["contract_id"]]
                 assert pair["split_amount"] == 40
+            if global_vendor == "transient":
+                from business_api.project_financial_versions import (
+                    _original_source_financial_groups,
+                )
+
+                await execute(pages[0]["recalculate_supplier_rollups"])
+                await execute(pages[0]["recalculate_project_rollups"])
+                await execute(pages[1]["recalculate_supplier_rollups"])
+                original = pages[1]["recalculate_project_rollups"]
+                async with repo._pool.connection() as conn, conn.cursor() as cur:
+                    await cur.execute("select project_ids from business_compute_jobs where job_id=%s", (original,))
+                    old_groups = (await cur.fetchone())["project_ids"]
+                    assert len(old_groups) == 1 and old_groups[0].startswith("raw:")
+                    assert await _original_source_financial_groups(cur, original, old_groups + ["raw:Never Published"]) == set(old_groups)
+                    await cur.execute("select 1 from business_project_financial_publications where project_id=%s", (old_groups[0],))
+                    assert await cur.fetchone() is None
+                    data["form"][-1]["value"][0][-1]["value"] = sites[0]["project_name"]
+                    await cur.execute("update business_native_approval_instances set instance=%s,applied=false where instance_code=%s",
+                                      (Jsonb(data), code))
+                changed = await import_archived_page(repo, user, "test-session", "tenant", template, [code], check)
+                jobs = {entry.job_type: entry.job_id for entry in changed.queued_jobs}
+                for stage in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution"):
+                    await execute(jobs[stage])
+                await execute(jobs["recalculate_supplier_rollups"])
+                await execute(original)
+                await execute(jobs["recalculate_project_rollups"])
+                async with repo._pool.connection() as conn, conn.cursor() as cur:
+                    await cur.execute("select 1 from business_project_financial_current_read where project_id=%s", (old_groups[0],))
+                    assert await cur.fetchone() is None
+                    await cur.execute("select split_amount,recognized_project_id from business_flow_projection_leaf_rows where is_leaf and record_key='speed_lark:request:s2'")
+                    assert await cur.fetchone() == {"split_amount": 40, "recognized_project_id": sites[0]["project_id"]}
+                return
             if global_vendor == "other_source":
                 for prior in pages:
                     await execute(prior["recalculate_supplier_rollups"])
