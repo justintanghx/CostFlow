@@ -190,6 +190,35 @@ async def _approval_revision(cur, doc, org_id, batch, number):
     return instance, owners[0] if owners else root, seen
 
 
+async def _verified_legacy_parent(cur, parents, *, org_id, source, number):
+    """Follow the original ledger import's recorded survivor for retired source versions."""
+    if len(parents) <= 1:
+        return parents
+    live = [row for row in parents if not row["is_deleted"]]
+    if len(live) != 1 or any(
+        row["source_key"] != source or row["request_no"].strip() != number for row in parents
+    ):
+        return parents
+
+    from psycopg.types.json import Jsonb
+
+    evidence = {
+        "reason": "same_lark_parent_source_versions",
+        "request_no": number.casefold(),
+        "retained_key": live[0]["record_key"],
+        "retired_keys": [row["record_key"] for row in parents if row["is_deleted"]],
+    }
+    await cur.execute(
+        """select 1 from business_mutations audit
+           join source_import_batches batch on batch.source_batch_id=audit.payload->>'source_batch_id'
+             and batch.org_id=%s and batch.source_key=audit.entity_id
+           where audit.operation='import' and audit.entity_type='source_rows' and audit.entity_id=%s
+             and audit.payload->'source_identity_mappings' @> %s limit 1""",
+        (org_id, source, Jsonb([evidence])),
+    )
+    return live if await cur.fetchone() else parents
+
+
 async def apply_archived_batch(cur, batch, body, changes, *, user):
     if (
         type(batch) is not NativeBatch
@@ -240,7 +269,9 @@ async def apply_archived_batch(cur, batch, body, changes, *, user):
                 f"{body.source_key}:request:{number.casefold()}",
             ),
         )
-        parents = await cur.fetchall()
+        parents = await _verified_legacy_parent(
+            cur, await cur.fetchall(), org_id=user.org_id, source=body.source_key, number=number
+        )
         try:
             if (
                 not number

@@ -595,7 +595,8 @@ def test_actual_original_form_refresh_transaction(postgres_dsn, monkeypatch, cha
 
 
 @pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
-def test_linked_approval_amendment_recall_and_old_page_replay(postgres_dsn):
+@pytest.mark.parametrize("with_retired_alias", [False, True])
+def test_linked_approval_amendment_recall_and_old_page_replay(postgres_dsn, with_retired_alias):
     from uuid import UUID
 
     from psycopg.types.json import Jsonb
@@ -651,6 +652,23 @@ def test_linked_approval_amendment_recall_and_old_page_replay(postgres_dsn):
 
         try:
             await save(original, 40, "APPROVED")
+            if with_retired_alias:
+                from tests.test_lark_parent_identity_postgres import commit, seed_legacy, test_row
+
+                legacy = test_row("L123", amount="27")
+                alias = dict(legacy, record_key=legacy["record_key"] + ":dup:historical")
+                await seed_legacy(repo, [legacy, alias])
+                refused = await apply(original)
+                assert refused.authoritative_readback["native_approval_failures"] == {
+                    original: "native_approval_legacy_identity_conflict"
+                }
+                # Reproduce the historical ledger import that recorded this parent mapping.
+                historical = PostgresBusinessRepository(postgres_dsn)
+                try:
+                    merged, _, _ = await commit(historical, [legacy], refused.revision)
+                finally:
+                    await historical._pool.close()
+                assert merged.source_identity_mappings[0]["retired_keys"] == [alias["record_key"]]
             assert (await apply(original)).queued_jobs
             before = await row()
             await save(amendment, 55, "APPROVED", modified_instance_code=original.upper())

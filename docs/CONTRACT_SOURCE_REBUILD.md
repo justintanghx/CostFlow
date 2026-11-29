@@ -323,3 +323,5 @@ module is part of the original source-bound operational qualification, not an
 independent authorization flag.
 
 Overlapping approval imports retain the contract assignments of a newer completed split. The earlier contract task waits for the newer attribution output and processes only records still owned by its original split. Historical Speed forms keep the payee information table in the archived form and use the payment amount for cost allocation.
+
+When a historical ledger import recorded a surviving approval and its retired aliases, native approval replay uses that recorded survivor. The source, organization, request number and every retired key must match the original import receipt. Multiple live parents or an unverified alias remain reviewable.
