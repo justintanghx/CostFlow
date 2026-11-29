@@ -103,13 +103,25 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
         retired = {row["project_id"] for row in await cur.fetchall()}
         # Raw groups have no master tombstone. Only retire a previously
         # published raw bucket once its last active leaf/contract disappears.
-        raw_omitted = [project for project in omitted if project.startswith("raw:") and project in prior]
+        raw_omitted = [project for project in omitted if project.startswith("raw:")]
         if raw_omitted:
             await cur.execute(f"select project_id from {project_directory_sql()} project where org_id=%s "
                               "and project_id=any(%s::text[]) and coalesce(is_deleted,0)=0",
                               (org_id, raw_omitted))
             active_raw = {row["project_id"] for row in await cur.fetchall()}
-            retired.update(set(raw_omitted) - active_raw)
+            absent = set(raw_omitted) - active_raw
+            retired.update(absent.intersection(prior))
+            earlier = sorted(absent.difference(prior))
+            if earlier:
+                # Another committed publication can retire this raw bucket while
+                # its original scoped job is queued. Require an actual older
+                # published reference before treating that retirement as settled.
+                await cur.execute("""select id as project_id from unnest(%s::text[]) wanted(id)
+                    where exists(select 1 from business_project_financial_publications p
+                        join business_project_rollup_outputs o using(output_revision)
+                        where p.org_id=%s and p.project_id=wanted.id and p.output_revision<%s)""",
+                    (earlier, org_id, current_revision))
+                retired.update(row["project_id"] for row in await cur.fetchall())
         if retired != set(omitted):
             raise RuntimeError("scoped financial publication omitted an active or unknown project")
         for project_id in retired:

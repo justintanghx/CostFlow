@@ -782,6 +782,24 @@ def test_unpaid_contract_moves_between_raw_projects_without_flow_jobs(postgres_d
                     assert len(rows) == 1 and rows[0]["values"]["summary_dynamic_cost"] == 100
                     assert not previous & owners
                     assert set(jobs[-1]["request_scope"]["write_project_ids"]) == previous | owners
+                    if previous:
+                        from business_api.project_rollup_jobs import rebuild_project_rollup
+
+                        historical = next(iter(previous))
+                        for target in (historical, "raw:Never Published"):
+                            job = {"job_id": uuid4().hex, "job_type": "recalculate_project_rollups",
+                                   "project_ids": [target], "request_scope": {"scope_kind": "projects",
+                                   "scope_version": 2, "write_project_ids": [target], "comparison_project_ids": [target]}}
+                            async with repo._pool.connection() as retry_conn, retry_conn.transaction(force_rollback=True), retry_conn.cursor() as cur:
+                                if target == historical:
+                                    output = await rebuild_project_rollup(cur, job)
+                                    assert output.row_count == 1
+                                    await cur.execute("select project_id,values from business_project_financial_current_read")
+                                    assert [(r["project_id"], r["values"]["summary_dynamic_cost"]) for r in
+                                            await cur.fetchall()] == [(next(iter(owners)), 100)]
+                                else:
+                                    with pytest.raises(RuntimeError, match="omitted an active or unknown project"):
+                                        await rebuild_project_rollup(cur, job)
                     previous = owners
         finally:
             await repo._pool.close()

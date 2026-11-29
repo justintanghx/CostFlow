@@ -358,3 +358,6 @@ original split, contract and vendor publications for the full set of siblings.
 Scheduled SFH corrections record the FLOW revision they publish. For an older
 scheduled receipt that omitted that revision, the contract and FLOW output
 must share their original database transaction and creation time.
+If a queued financial job revisits a raw project group after another job
+retired it, the publisher checks its historical publication and its absence
+from the current project directory. The group stays absent from the result.
