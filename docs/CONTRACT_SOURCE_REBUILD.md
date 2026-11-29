@@ -334,3 +334,8 @@ can supply the original identity for recovering a missing contract child.
 When one vendor run covers multiple split revisions, the earlier contract task
 checks the vendor output for the individual source record and its current split
 before accepting the newer attribution.
+
+Historical Payment expense lines may store a project as typed text. Each line
+keeps its own project and amount. In the earlier Payment form, the Amount(USD)
+column supplies the currency; payee instructions and attachment tables remain in
+the archived approval.

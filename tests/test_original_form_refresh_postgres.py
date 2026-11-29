@@ -777,3 +777,54 @@ def test_linked_approval_amendment_recall_and_old_page_replay(postgres_dsn, with
             await repo._pool.close()
 
     _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
+def test_earlier_payment_rows_reach_official_import_without_duplicate_cost(postgres_dsn):
+    from psycopg.types.json import Jsonb
+
+    from business_api.native_approval_import import import_archived_page
+    from tests.test_business_api_postgres_roundtrip import _schema_scoped_sql
+    from tests.test_source_generation_lease_postgres import _install_refresh_schema, _refresh_test_admin
+
+    _install_refresh_schema(postgres_dsn)
+    with _refresh_test_admin(postgres_dsn) as conn:
+        schema = conn.execute("select current_schema()").fetchone()[0]
+        for name in ("095_native_approval_instances", "096_native_approval_progress"):
+            conn.execute(_schema_scoped_sql("business_api/sql/" + name + ".sql", schema))
+
+    async def scenario():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        repo.source_refresh = PostgresSourceRefresh(repo._pool)
+        user = UserContext(user_id="native-test", role="admin")
+        code, template = "00000000-0000-0000-0000-000000000044", "bd3715b7-879f-4014-b3cb-43d3eff9fdb5"
+        data = {"instance_code": code, "approval_code": template, "serial_number": "P44", "status": "APPROVED",
+                "form": [{"name": "Confirm Total Amount", "type": "amount", "value": 22, "ext": {"currency":"USD"}},
+                         {"id": "widget17674121858430001", "type": "fieldList", "value": [[
+                             {"id":"widget17613514268730001","name":"Project","type":"input","value":"Oak Unit 3"},
+                             {"id":"widget17674122606190001","name":"Amount","type":"amount","value":22}]]}]}
+
+        async def check():
+            pass
+
+        try:
+            async with repo._pool.connection() as conn:
+                await conn.execute("""insert into business_native_approval_instances
+                    (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                    values('local','tenant',%s,%s,'P44',%s,now())""", (code, template, Jsonb(data)))
+            first = await import_archived_page(repo, user, "test-session", "tenant", template, [code], check)
+            assert first.changed_record_keys and first.queued_jobs
+            second = await import_archived_page(repo, user, "test-session", "tenant", template, [code], check)
+            assert not second.changed_record_keys and not second.queued_jobs
+            async with repo._pool.connection() as conn:
+                rows = await (await conn.execute("""select sw_project_addr, amount,
+                    raw_json->'_original_form'->'native_details' as details from source_transactions
+                    where org_id='local' and source_key='payment_lark' and request_no='P44' and is_deleted=0""")).fetchall()
+                assert len(rows) == 1
+                row = rows[0]
+                assert row["sw_project_addr"] == "Oak Unit 3" and row["amount"] == "22.00"
+                assert [(x["project"], x["amount"]) for x in row["details"]] == [("Oak Unit 3", 22)]
+        finally:
+            await repo._pool.close()
+
+    _run_async(scenario())

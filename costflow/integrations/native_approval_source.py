@@ -24,7 +24,7 @@ STATES = {
 }
 
 
-def _legacy_amount_controls(form, control, channel):
+def _legacy_amount_controls(instance, form, control, channel):
     """Read the earlier flat Speed amount or the monetary rows on a Payment form."""
     total = control("Amount", "Amount(Please enter)")
     groups = [c for c in form if c.get("type") == "fieldList" and c.get("value")]
@@ -37,6 +37,12 @@ def _legacy_amount_controls(form, control, channel):
                 "Payee's info (Only for New Vendors)",
             }
         ]
+    if channel == "payment_lark" and any(g.get("id") == "widget16794530484870001" for g in groups):
+        amounts = []
+        details = native_payment_details(instance, amount_controls=amounts)
+        if not details or (not total and len(amounts) != len(details)):
+            raise ValueError("native_approval_total_requires_review")
+        return total, details, [*amounts, *([total] if total else [])]
     if groups and all(g.get("name") == "Payment Details" for g in groups):
         details = native_speed_details(form)
         amounts = [
@@ -124,7 +130,7 @@ def native_source_values(instance, tenant_key, previous=None, *, related_instanc
     total = control("Confirm Total Amount")
     legacy = not total
     if legacy:
-        total, details, amount_controls = _legacy_amount_controls(form, control, channel)
+        total, details, amount_controls = _legacy_amount_controls(instance, form, control, channel)
     else:
         details = (
             native_payment_details(instance)
@@ -150,6 +156,9 @@ def native_source_values(instance, tenant_key, previous=None, *, related_instanc
         if not isinstance(ext, dict):
             raise ValueError("native_approval_currency_requires_review")
         currencies.add(str(ext.get("currency") or "").strip().upper())
+        if (channel == "payment_lark" and cell.get("id") == "widget16413479611470001"
+                and cell.get("name") == "Amount(USD)" and cell.get("type") == "number"):
+            currencies.add("USD")
     currencies.discard("")
     currency = "USD" if currencies == {"USD"} else ""
     # A declined or withdrawn historical form still belongs in FLOW. A bare

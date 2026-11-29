@@ -120,8 +120,8 @@ class PaymentOriginalAdapter:
         )
 
 
-def native_payment_details(instance):
-    """Project actual monetary rows of the known hard-cost form, keeping their order."""
+def native_payment_details(instance, *, amount_controls=None):
+    """Project registered Payment line items and optionally return their source amount controls."""
     if str(instance.get("approval_code") or "").lower() != "bd3715b7-879f-4014-b3cb-43d3eff9fdb5":
         return None
     form = instance.get("form")
@@ -163,14 +163,30 @@ def native_payment_details(instance):
                 raise ValueError("native_payment_detail_row_invalid")
             row = {"source_item_id": f"{gid}:{ordinal}"}
             for control in controls:
-                if not isinstance(control,dict) or control.get("id") not in fields:
+                if not isinstance(control, dict):
                     continue
-                key, kind = fields[control["id"]]
                 value = control.get("value")
-                if value in ("",None):
+                if value in ("", None):
                     continue
-                if key in row or control.get("type") != kind or isinstance(value,(dict,list,bool)):
+                field = fields.get(control.get("id"))
+                if field is None:
+                    name, kind = control.get("name"), control.get("type")
+                    # Earlier versions of the same project-expense groups used a
+                    # text input for the project before the directory picker.
+                    if project and name == "Project" and kind in {"input", "radioV2"}:
+                        field = ("project", kind)
+                    elif codes and name in {"Cost Code", "A&E Cost Code", "Muni Fee Cost Code"} and kind == "radioV2":
+                        field = ("code", kind)
+                    elif (gid == "widget16794530484870001" and group.get("name") == "Payment Details"
+                          and control.get("id") == "widget16413479611470001" and name == "Amount(USD)"):
+                        field = ("amount", "number")
+                    else:
+                        continue
+                key, kind = field
+                if key in row or control.get("type") != kind or isinstance(value, (dict, list, bool)):
                     raise ValueError("native_payment_control_invalid")
+                if key == "amount" and amount_controls is not None:
+                    amount_controls.append(control)
                 row[key] = value
             if len(row) == 1:
                 raise ValueError("native_payment_no_recognized_detail")

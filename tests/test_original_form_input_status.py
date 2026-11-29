@@ -290,3 +290,45 @@ def test_native_historical_payment_keeps_declined_face_amount_and_currency_state
     instance["form"].append({"name": "Currency", "value": ["EUR"]})
     with pytest.raises(ValueError, match="native_approval_currency_requires_review"):
         native_source_values(instance, "tenant")
+
+
+def test_historical_payment_usd_rows_preserve_amount_without_payee_details():
+    from costflow.integrations.native_approval_source import native_source_values
+
+    rows = [[{"id": "widget16413479611470001", "name": "Amount(USD)", "type": "number", "value": v}]
+            for v in (0, 123)]
+    instance = {"approval_code": "bd3715b7-879f-4014-b3cb-43d3eff9fdb5",
+                "instance_code": "00000000-0000-0000-0000-000000000002", "serial_number": "P2",
+                "status": "REJECTED", "form": [
+                    {"name": "Project", "type": "input", "value": "123 Sample"},
+                    {"id": "widget16794530484870001", "type": "fieldList", "name": "Payment Details", "value": rows},
+                    {"name": "Payee Details", "type": "fieldList",
+                     "value": [[{"type": "textarea", "name": "Wire Instruction", "value": "private"}]]}]}
+    result = native_source_values(instance, "tenant")
+    packet = result["raw_json"]["_original_form"]
+    assert result["status"] == "Rejected" and result["amount"] == "123.00" and packet["currency"] == "USD"
+    assert [(x["project"], x["amount"]) for x in packet["native_details"]] == [("123 Sample", 0), ("123 Sample", 123)]
+    assert "private" not in str(packet)
+    instance["form"].append({"name": "Currency", "value": "EUR"})
+    with pytest.raises(ValueError, match="currency_requires_review"):
+        native_source_values(instance, "tenant")
+
+
+def test_payment_preserves_earlier_project_input_on_each_expense_line():
+    from costflow.integrations.payment_original_source import native_payment_details
+
+    def row(name, amount):
+        return [{"id": "widget17613514268730001", "name": "Project", "type": "input", "value": name},
+                {"id": "widget17674122606190001", "name": "Amount", "type": "amount", "value": amount},
+                {"id": "widget17677591611150001", "name": "COA with ID", "type": "radioV2", "value": "Other"}]
+
+    rows = [row("A Lot 3", 10), row("B", 20)]
+    instance = {"approval_code": "bd3715b7-879f-4014-b3cb-43d3eff9fdb5", "form": [
+        {"id": "widget17674121858430001", "name": "Payment Details (Project Expense - Holding Cost)",
+         "type": "fieldList", "value": rows}]}
+    details = native_payment_details(instance)
+    assert [(v["project"], v["amount"]) for v in details] == [("A Lot 3", 10), ("B", 20)]
+    assert all("code" not in v for v in details)
+    rows[0].append({"id": "widget17891537419350001", "name": "Project", "type": "radioV2", "value": "C"})
+    with pytest.raises(ValueError, match="control_invalid"):
+        native_payment_details(instance)
