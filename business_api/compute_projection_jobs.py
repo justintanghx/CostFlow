@@ -279,8 +279,12 @@ async def _defer_project_publication(cur: Any, job: Mapping[str, Any]) -> bool:
         "started_at=case when attempts=1 then null else started_at end,finished_at=null,"
         "lease_owner=null,lease_token=null,lease_expires_at=null,last_error=null,"
         "heartbeat_at=clock_timestamp(),progress_stage='queued',progress_current=0,"
-        "progress_total=4,progress_updated_at=clock_timestamp() "
-        "where job_id=%s and job_type in ('recalculate_project_rollups','materialize_project_facts') and status='running' "
+        "progress_total=4,progress_updated_at=clock_timestamp(), "
+        "not_before=case when job_type='recalculate_contract_rollups' then clock_timestamp()+interval '5 seconds' "
+        "else not_before end "
+        "where job_id=%s and (job_type in ('recalculate_project_rollups','materialize_project_facts') "
+        "or (job_type='recalculate_contract_rollups' and request_scope->>'source_contract_attribution_stage'='true' "
+        "and request_scope->>'scope_kind'='records')) and status='running' "
         "and lease_token=%s and attempts=%s and attempts>0 and cancel_requested_at is null "
         "and lease_expires_at>clock_timestamp()",
         (str(job["job_id"]), str(job.get("lease_token") or ""), int(job.get("attempts") or 0)),

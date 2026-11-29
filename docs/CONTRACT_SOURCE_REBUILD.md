@@ -321,3 +321,5 @@ RLS, runtime's three privileges, policy, trigger and original 091/092 SQL remain
 unchanged. No database grant or default privilege change is required. The shared
 module is part of the original source-bound operational qualification, not an
 independent authorization flag.
+
+Overlapping approval imports retain the contract assignments of a newer completed split. The earlier contract task waits for the newer attribution output and processes only records still owned by its original split. Historical Speed forms keep the payee information table in the archived form and use the payment amount for cost allocation.

@@ -292,7 +292,7 @@ async def recalculate_contract_rollups(
         )
 
     if source_contract_stage:
-        await _require_ordinary_source_attribution_input(cur, job, source_records)
+        source_records = await _require_ordinary_source_attribution_input(cur, job, source_records)
     output_revision = await _next_projection_revision(cur, CONTRACT_ROLLUP_KEY)
     await cur.execute(
         """select project_id,project_number,project_name,raw_json
@@ -374,15 +374,16 @@ async def recalculate_contract_rollups(
             continue
         row["project_id"] = project_token
         rows.append(row)
-    await _rebuild_contract_attributions(
-        cur,
-        project_ids=project_ids,
-        output_revision=output_revision,
-        project_resolver=project_resolver,
-        project_name_by_id={project.project_id: project.name for project in projects},
-        job=job,
-        source_records=source_records,
-    )
+    if source_records != ():
+        await _rebuild_contract_attributions(
+            cur,
+            project_ids=project_ids,
+            output_revision=output_revision,
+            project_resolver=project_resolver,
+            project_name_by_id={project.project_id: project.name for project in projects},
+            job=job,
+            source_records=source_records,
+        )
     if source_contract_stage:
         from .vendor_supplier_jobs import _publish_resolved_leaf_difference
 
@@ -482,7 +483,89 @@ async def recalculate_contract_rollups(
 
 
 async def _require_ordinary_source_attribution_input(cur, job, source_records):
-    """Retried jobs may not attach current leaves to a superseded source batch."""
+    """Only publish records still owned by this split, preserving newer completed work."""
+    if await _ordinary_attribution_matches(cur, job, source_records):
+        return source_records
+    from psycopg.types.json import Jsonb
+
+    from .project_publication_inputs import ProjectPublicationInputsChanged
+
+    scope = Jsonb([{"source_key": src, "record_key": key} for src, key in source_records])
+    await cur.execute(
+        """with old as (
+            select output_revision,request_scope from business_compute_jobs
+            where audit_id=%s and operation_id=%s and source_batch_id=%s
+              and job_type='rebuild_split_rows' and status='succeeded'),
+        leaves as (
+            select key.source_key,key.record_key,min(l.output_revision) as revision
+            from jsonb_to_recordset(%s) key(source_key text,record_key text)
+            join source_transactions source using(source_key,record_key)
+            join business_flow_projection_leaf_rows l using(org_id,source_key,record_key) cross join old
+            where source.org_id=%s and source.is_deleted=0
+              and old.request_scope->'source_records' @> jsonb_build_array(to_jsonb(key))
+            group by key.source_key,key.record_key,old.output_revision
+            having min(l.output_revision)=max(l.output_revision) and min(l.output_revision)>old.output_revision
+               and bool_and(l.source_batch_id is not distinct from source.source_batch_id)),
+        producers as (
+            select leaf.source_key,leaf.record_key,leaf.revision,flow.audit_id,flow.operation_id,flow.source_batch_id,
+                   flow.source_key as import_source,flow.request_scope as scope,
+                   jsonb_build_array(jsonb_build_object('source_key',leaf.source_key,'record_key',leaf.record_key)) as pair
+            from leaves leaf join business_compute_jobs flow on flow.output_revision=leaf.revision
+              and flow.job_type='rebuild_split_rows' and flow.status='succeeded'
+              and flow.request_scope->'source_records' @> jsonb_build_array(jsonb_build_object(
+                  'source_key',leaf.source_key,'record_key',leaf.record_key))
+            join business_flow_projection_outputs split on split.output_revision=leaf.revision
+              and split.source_key=flow.source_key and split.source_batch_id=flow.source_batch_id)
+        select leaf.source_key,leaf.record_key,
+               case when v.status='succeeded' and v.output_detail->>'source_contract_attribution_job_id' is not null
+                    then contract.status else v.status end as owner_state,
+               v.status='succeeded' and vendor_receipt.flow_output_revision=leaf.revision and
+                 (v.output_detail->>'source_contract_attribution_job_id' is null
+                  or (contract.status='succeeded' and receipt.output_revision>0)) as settled
+        from producers leaf
+        join business_mutations audit on (audit.audit_id,audit.operation_id)=(leaf.audit_id,leaf.operation_id)
+          and audit.operation='import' and audit.entity_type='source_rows' and audit.entity_id=leaf.import_source
+          and audit.payload->>'source_batch_id'=leaf.source_batch_id and leaf.scope->>'scope_kind'='records'
+        join business_compute_jobs v on (v.audit_id,v.operation_id,v.source_batch_id)=
+            (leaf.audit_id,leaf.operation_id,leaf.source_batch_id) and v.job_type='rebuild_vendor_resolution'
+          and v.request_scope->'source_records' @> leaf.pair
+        left join business_vendor_resolution_outputs vendor_receipt on vendor_receipt.job_id=v.job_id
+          and vendor_receipt.output_revision=v.output_revision and vendor_receipt.source_batch_id=v.source_batch_id
+        left join business_compute_jobs contract on contract.job_id=v.output_detail->>'source_contract_attribution_job_id'
+          and contract.operation_id=v.operation_id and contract.audit_id=v.audit_id
+          and contract.source_batch_id=v.source_batch_id and contract.job_type='recalculate_contract_rollups'
+          and contract.request_scope->>'source_contract_attribution_stage'='true'
+          and contract.request_scope->'source_records' @> leaf.pair
+        left join business_contract_rollup_outputs receipt on receipt.job_id=contract.job_id
+          and receipt.output_revision=contract.output_revision
+        union all
+        select leaf.source_key,leaf.record_key,contract.status,contract.status='succeeded' and receipt.output_revision>0
+        from producers leaf join business_mutations audit using(audit_id,operation_id)
+        join business_compute_jobs contract using(audit_id,operation_id)
+        left join business_contract_rollup_outputs receipt on receipt.job_id=contract.job_id
+          and receipt.output_revision=contract.output_revision
+        where audit.operation='import' and audit.entity_type='contract_ledger'
+          and audit.entity_id='contract_ledger' and leaf.scope->>'source_contract_rebuild'='true'
+          and contract.job_type='recalculate_contract_rollups'
+          and contract.request_scope->>'source_contract_rebuild'='true'
+          and contract.request_scope->>'scope_kind'='global'
+          and leaf.scope->'source_schedule_import'->>'source_id'='sfh_contracts'
+          and contract.request_scope->'source_schedule_import'=leaf.scope->'source_schedule_import'""",
+        (job["audit_id"], job["operation_id"], job["source_batch_id"], scope, ORG_ID),
+    )
+    completed = set()
+    for row in await cur.fetchall():
+        if row["settled"]:
+            completed.add((row["source_key"], row["record_key"]))
+        elif row["owner_state"] in {"queued", "leased", "running", "failed"}:
+            raise ProjectPublicationInputsChanged("waiting for the newer source attribution")
+    remaining = tuple(pair for pair in source_records if pair not in completed)
+    if not completed or not await _ordinary_attribution_matches(cur, job, remaining):
+        raise ValueError("ordinary source contract attribution input was superseded")
+    return remaining
+
+
+async def _ordinary_attribution_matches(cur, job, source_records):
     keys, records = [r[0] for r in source_records], [r[1] for r in source_records]
     await cur.execute("""with scoped(source_key,record_key) as (
         select * from unnest(%s::text[],%s::text[])),
@@ -532,8 +615,7 @@ async def _require_ordinary_source_attribution_input(cur, job, source_records):
           where leaf.org_id=%s and leaf.output_revision<>upstream.output_revision) as matches""",
         (keys, records, job["audit_id"], job["operation_id"], job["source_key"],
          job["source_batch_id"], job["source_key"], job["source_batch_id"], ORG_ID, ORG_ID))
-    if not (await cur.fetchone() or {}).get("matches"):
-        raise ValueError("ordinary source contract attribution input was superseded")
+    return bool((await cur.fetchone() or {}).get("matches"))
 
 
 def _project_resolver_from_rows(rows: Any) -> tuple[ProjectResolver, list[Any]]:

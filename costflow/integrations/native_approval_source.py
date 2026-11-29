@@ -28,6 +28,12 @@ def _legacy_amount_controls(form, control, channel):
     """Read the earlier flat Speed amount or the monetary rows on a Payment form."""
     total = control("Amount", "Amount(Please enter)")
     groups = [c for c in form if c.get("type") == "fieldList" and c.get("value")]
+    # Earlier Speed templates have a separate, non-monetary payee-information table.
+    if channel == "speed_lark":
+        groups = [
+            g for g in groups
+            if " ".join(str(g.get("name") or "").split()) != "Payee's info (First payment, must offer the info)"
+        ]
     if groups and all(g.get("name") == "Payment Details" for g in groups):
         details = native_speed_details(form)
         amounts = [

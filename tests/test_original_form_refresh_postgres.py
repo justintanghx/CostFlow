@@ -203,7 +203,8 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
-def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postgres_dsn, monkeypatch):
+@pytest.mark.parametrize("untouched_peer", [False, True])
+def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postgres_dsn, monkeypatch, untouched_peer):
     from uuid import UUID
 
     from psycopg.types.json import Jsonb
@@ -315,16 +316,53 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                 await conn.execute("""insert into business_native_approval_instances
                     (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
                     values('local','tenant',%s,%s,'S3',%s,now())""", (third_code, template, Jsonb(third)))
-            page = await import_archived_page(repo, user, "test-session", "tenant", template, [third_code], check)
+                original_codes = [third_code]
+                expected_keys = {"speed_lark:request:s1", "speed_lark:request:s3"}
+                if untouched_peer:
+                    extra = await (await conn.execute("""select instance from business_native_approval_instances
+                        where serial_number='S2'""")).fetchone()
+                    other = {**extra["instance"], "serial_number": "S5", "instance_code": str(UUID(int=5))}
+                    await conn.execute("""insert into business_native_approval_instances
+                        (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                        values('local','tenant',%s,%s,'S5',%s,now())""",
+                        (other["instance_code"], template, Jsonb(other)))
+                    original_codes.append(other["instance_code"])
+                    expected_keys.add("speed_lark:request:s5")
+            page = await import_archived_page(repo, user, "test-session", "tenant", template, original_codes, check)
             for stage in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution"):
                 await execute(next(j.job_id for j in page.queued_jobs if j.job_type == stage))
             async with repo._pool.connection() as conn:
                 child = await (await conn.execute("""select job_id,request_scope from business_compute_jobs
                     where source_batch_id=%s and job_type='recalculate_contract_rollups'""",
                     (page.source_batch_id,))).fetchone()
-                assert {r["record_key"] for r in child["request_scope"]["source_records"]} == {
-                    "speed_lark:request:s1", "speed_lark:request:s3"}
-            await execute(child["job_id"])
+                assert expected_keys <= {r["record_key"] for r in child["request_scope"]["source_records"]}
+                if not untouched_peer:
+                    assert len(child["request_scope"]["source_records"]) == len(expected_keys)
+            # A later page for the same contract can publish a new split for the
+            # prior page's peers before its contract job gets a worker.
+            previous_child = child["job_id"]
+            fourth = {**third, "instance_code": str(UUID(int=4)), "serial_number": "S4"}
+            async with repo._pool.connection() as conn:
+                await conn.execute("""insert into business_native_approval_instances
+                    (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                    values('local','tenant',%s,%s,'S4',%s,now())""",
+                    (fourth["instance_code"], template, Jsonb(fourth)))
+            later = await import_archived_page(repo, user, "test-session", "tenant", template, [fourth["instance_code"]], check)
+            for stage in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution"):
+                await execute(next(j.job_id for j in later.queued_jobs if j.job_type == stage))
+            deferred = await repo.run_queued_compute_jobs(max_jobs=1, target_job_ids=(previous_child,))
+            assert not deferred.items
+            async with repo._pool.connection() as conn:
+                waiting = await (await conn.execute("select status,attempts from business_compute_jobs where job_id=%s",
+                                                     (previous_child,))).fetchone()
+                assert waiting == {"status": "queued", "attempts": 0}
+                later_child = await (await conn.execute("""select job_id from business_compute_jobs where
+                    source_batch_id=%s and job_type='recalculate_contract_rollups'""", (later.source_batch_id,))).fetchone()
+            await execute(later_child["job_id"])
+            async with repo._pool.connection() as conn:
+                await conn.execute("update business_compute_jobs set not_before=clock_timestamp() where job_id=%s",
+                                   (previous_child,))
+            await execute(previous_child)
             async with repo._pool.connection() as conn:
                 matches = await (await conn.execute("""select l.record_key,a.contract_ids_json::jsonb as ids
                     from business_flow_projection_leaf_rows l join business_contract_attribution_rows a using(org_id,row_id)

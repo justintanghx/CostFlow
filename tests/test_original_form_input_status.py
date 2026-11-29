@@ -243,6 +243,8 @@ def test_native_legacy_speed_descriptive_rows_share_one_actual_amount(group_name
             {"name": "Currency", "value": ["USD"]},
             {"name": "Project (Street #+Street Name Only)", "value": "Example Lot 2"},
             {"name": "Payee's full name", "value": "Sample Vendor"},
+            {"name": "Payee's info (First payment, must offer the  info)", "type": "fieldList",
+             "value": [[{"name": "Type", "value": "Bank"}, {"name": "Number", "value": "999"}]]},
             {"name": group_name, "type": "fieldList", "value": [
                 [{"name": "Type", "value": "Labor"}, {"name": "Breakdown/Detail", "value": "First"}],
                 [{"name": "Memo", "value": "Second"}],
