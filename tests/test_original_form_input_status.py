@@ -229,8 +229,12 @@ def test_empty_ledger_api_engine_uses_actual_project_uids_for_original_form():
     assert source["amount"] == "100" and source["payee"] == "Keep recipient"
 
 
-@pytest.mark.parametrize("group_name", ["Details", "明细"])
-def test_native_legacy_speed_descriptive_rows_share_one_actual_amount(group_name):
+@pytest.mark.parametrize(("group_name", "payee_group"), [
+    ("Details", "Payee's info (First payment, must offer the  info)"),
+    ("明细", "Payee's info (First payment, must offer the  info)"),
+    ("Details", "Payee's info (Only for New Vendors)"),
+])
+def test_native_legacy_speed_descriptive_rows_share_one_actual_amount(group_name, payee_group):
     from costflow.integrations.native_approval_source import native_source_values
 
     instance = {
@@ -243,7 +247,7 @@ def test_native_legacy_speed_descriptive_rows_share_one_actual_amount(group_name
             {"name": "Currency", "value": ["USD"]},
             {"name": "Project (Street #+Street Name Only)", "value": "Example Lot 2"},
             {"name": "Payee's full name", "value": "Sample Vendor"},
-            {"name": "Payee's info (First payment, must offer the  info)", "type": "fieldList",
+            {"name": payee_group, "type": "fieldList",
              "value": [[{"name": "Type", "value": "Bank"}, {"name": "Number", "value": "999"}]]},
             {"name": group_name, "type": "fieldList", "value": [
                 [{"name": "Type", "value": "Labor"}, {"name": "Breakdown/Detail", "value": "First"}],

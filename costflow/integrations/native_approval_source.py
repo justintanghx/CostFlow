@@ -32,7 +32,10 @@ def _legacy_amount_controls(form, control, channel):
     if channel == "speed_lark":
         groups = [
             g for g in groups
-            if " ".join(str(g.get("name") or "").split()) != "Payee's info (First payment, must offer the info)"
+            if " ".join(str(g.get("name") or "").split()) not in {
+                "Payee's info (First payment, must offer the info)",
+                "Payee's info (Only for New Vendors)",
+            }
         ]
     if groups and all(g.get("name") == "Payment Details" for g in groups):
         details = native_speed_details(form)

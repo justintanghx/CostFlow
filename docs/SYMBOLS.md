@@ -2816,7 +2816,7 @@ _Project only financial observations from registered native approval templates..
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
 | function | `_legacy_amount_controls `(private)`` | 27 | Read the earlier flat Speed amount or the monetary rows on a Payment form. |
-| function | `native_source_values` | 95 |  |
+| function | `native_source_values` | 98 |  |
 
 ### `costflow/integrations/original_form_evidence_binding.py`
 
