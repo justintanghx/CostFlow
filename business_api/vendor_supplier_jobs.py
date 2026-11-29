@@ -1010,14 +1010,49 @@ async def _queue_scoped_source_contract_attribution(cur, job, guard, *, source_k
     from .impact import ImpactGraph
 
     request = job.get("request_scope") or {}
-    if (request.get("scope_version") != 2 or request.get("scope_kind") != "records"
-            or request.get("financial_scope_pending") is not True
-            or request.get("source_contract_followup_v1") is not True or not job.get("source_batch_id")
-            or not source_records or not source_key or request.get("vendor_input_repair")
-            or request.get("source_contract_rebuild") or "source_schedule_import" in request):
+    if not job.get("source_batch_id") or request.get("vendor_input_repair") or request.get(
+            "source_contract_rebuild") or "source_schedule_import" in request:
         return None
-    if guard.scope.global_write or not set(source_records) <= set(guard.scope.source_records):
-        raise ValueError("ordinary contract attribution outside its source guard")
+    global_import = guard.scope.global_write and request.get("scope_version") is None
+    if global_import:
+        # The vendor job repairs the whole legacy baseline. Its sibling split,
+        # however, owns exact records. Use the audited import, never the global
+        # repair's empty record list, to decide which contracts to publish.
+        if job.get("job_type") != VENDOR_RESOLUTION_JOB_TYPE or request.get("source_records") != []:
+            return None
+        await cur.execute("""select f.request_scope from business_compute_jobs f
+            join business_mutations m using(audit_id,operation_id)
+            join business_flow_projection_outputs o on o.output_revision=f.output_revision
+              and o.source_key=f.source_key and o.source_batch_id=f.source_batch_id
+            where f.audit_id=%s and f.operation_id=%s and f.source_key=%s and f.source_batch_id=%s
+              and f.job_type='rebuild_split_rows' and f.status='succeeded' and f.cancel_requested_at is null
+              and f.request_scope->>'scope_version' is null and f.request_scope ? 'source_records'
+              and m.operation='import' and m.entity_type='source_rows' and m.entity_id=f.source_key
+              and m.payload->>'source_batch_id'=f.source_batch_id""",
+            (job["audit_id"], job["operation_id"], job["source_key"], job["source_batch_id"]))
+        split = await cur.fetchone()
+        if not split:
+            return None
+        request = split["request_scope"]
+        source_records = source_record_scope({"request_scope": request})
+        source_key = job["source_key"]
+        if not source_records:
+            return None
+        await cur.execute("select to_regclass('business_source_contract_rebuilds') is not null as supported")
+        if not (await cur.fetchone())["supported"]:
+            return None
+        await cur.execute("""select exists(select 1 from cloud_contract_ledger where org_id=%s
+            and coalesce(is_deleted,0)=0 and nullif(raw_json::text,'')::jsonb ? '_source_contract') as active""",
+            (guard.scope.org_id,))
+        if not (await cur.fetchone())["active"]:
+            return None
+    else:
+        if (request.get("scope_version") != 2 or request.get("scope_kind") != "records"
+                or request.get("financial_scope_pending") is not True
+                or request.get("source_contract_followup_v1") is not True or not source_records or not source_key):
+            return None
+        if guard.scope.global_write or not set(source_records) <= set(guard.scope.source_records):
+            raise ValueError("ordinary contract attribution outside its source guard")
     await validate_projection_scope(cur, guard)
     keys, records = [x[0] for x in source_records], [x[1] for x in source_records]
     await cur.execute("""with scoped(source_key,record_key) as (
@@ -1034,7 +1069,7 @@ async def _queue_scoped_source_contract_attribution(cur, job, guard, *, source_k
         return None
     from .flow_contract_scope import has_projected_contracts
 
-    if not await has_projected_contracts(cur, source_records):
+    if not global_import and not await has_projected_contracts(cur, source_records):
         # A replacement split can retire the last assigned leaf. Its recorded
         # fingerprint still identifies the old attribution that must be cleared.
         await cur.execute("""select exists(select 1 from business_flow_leaf_financial_fingerprints f
@@ -1050,6 +1085,8 @@ async def _queue_scoped_source_contract_attribution(cur, job, guard, *, source_k
         "write_project_ids": projects, "comparison_project_ids": comparison,
         "financial_scope_pending": False, "source_contract_attribution_stage": True,
     }
+    if global_import:
+        attribution_request["source_global_vendor_job_id"] = job["job_id"]
     # Vendor job replay normally exits before scheduling. Reuse only its exact
     # prior child if an idempotent recovery nevertheless reaches this point.
     await cur.execute("""select job_id,request_scope,project_ids
@@ -1094,18 +1131,20 @@ async def _publish_resolved_leaf_difference(cur, job, guard, *, source_key, sour
     if baseline.missing_leaf_count:
         await publish_financial_leaf_baseline(cur, org_id=guard.scope.org_id,
             source_key=source_key, source_records=source_records, before=baseline)
-    if not repairing and not source_contract_stage:
+    if not source_contract_stage and (not repairing or guard.scope.global_write):
         attribution_job_id = await _queue_scoped_source_contract_attribution(
             cur, job, guard, source_key=source_key, source_records=source_records)
         if attribution_job_id:
             # Keep the old resolved fingerprint/tombstone until attribution and
             # leaf code are both current, then finalize the changed projects once.
             job["_source_contract_attribution_job_id"] = attribution_job_id
-            return
+            if not guard.scope.global_write:
+                return
     job["_resolved_financial_leaf_difference"] = await publish_resolved_financial_leaf_outputs(
         cur, org_id=guard.scope.org_id, source_key=source_key, source_records=source_records)
     request = job.get("request_scope") or {}
-    if request.get("scope_version") == 2 and (request.get("financial_scope_pending") or source_contract_stage):
+    if (request.get("scope_version") == 2 and not request.get("source_global_vendor_job_id")
+            and (request.get("financial_scope_pending") or source_contract_stage)):
         from psycopg.types.json import Jsonb
 
         difference = job["_resolved_financial_leaf_difference"]

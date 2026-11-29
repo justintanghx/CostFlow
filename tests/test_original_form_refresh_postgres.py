@@ -203,8 +203,8 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
-@pytest.mark.parametrize("untouched_peer", [False, True])
-def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postgres_dsn, monkeypatch, untouched_peer):
+@pytest.mark.parametrize(("untouched_peer", "global_vendor"), [(False, False), (True, False), (True, True), (True, "recover")])
+def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postgres_dsn, monkeypatch, untouched_peer, global_vendor):
     from uuid import UUID
 
     from psycopg.types.json import Jsonb
@@ -347,9 +347,40 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                     (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
                     values('local','tenant',%s,%s,'S4',%s,now())""",
                     (fourth["instance_code"], template, Jsonb(fourth)))
+            if global_vendor:
+                # An existing posted cost has no sealed financial baseline. The
+                # vendor fallback stays global; its sibling split still owns an
+                # exact record list and must publish its contract decisions.
+                from business_api import source_import_changes
+
+                async def unsealed_baseline(*args, **kwargs):
+                    return False
+
+                monkeypatch.setattr(source_import_changes, "supports_resolved_source_scope", unsealed_baseline)
             later = await import_archived_page(repo, user, "test-session", "tenant", template, [fourth["instance_code"]], check)
+            from business_api import vendor_supplier_jobs
+            from business_api.dependency_scopes import lock_projection_scope
+
+            queue_attribution = vendor_supplier_jobs._queue_scoped_source_contract_attribution
+            if global_vendor == "recover":
+                async def previous_global_vendor(*args, **kwargs):
+                    return None
+
+                monkeypatch.setattr(vendor_supplier_jobs, "_queue_scoped_source_contract_attribution", previous_global_vendor)
             for stage in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution"):
                 await execute(next(j.job_id for j in later.queued_jobs if j.job_type == stage))
+            if global_vendor == "recover":
+                # Already completed global work keeps its receipt. Recover the
+                # missing child against the same original split and vendor.
+                monkeypatch.setattr(vendor_supplier_jobs, "_queue_scoped_source_contract_attribution", queue_attribution)
+                async with repo._pool.connection() as conn, conn.cursor() as cur:
+                    vendor = await (await cur.execute("""select * from business_compute_jobs where source_batch_id=%s
+                        and job_type='rebuild_vendor_resolution' and status='succeeded'""",(later.source_batch_id,))).fetchone()
+                    assert vendor["output_detail"].get("source_contract_attribution_job_id") is None
+                    guard = await lock_projection_scope(cur, vendor)
+                    recovered = await queue_attribution(cur, vendor, guard, source_key=vendor["source_key"], source_records=None)
+                    assert recovered and await queue_attribution(cur, vendor, guard, source_key=vendor["source_key"], source_records=None) == recovered
+
             deferred = await repo.run_queued_compute_jobs(max_jobs=1, target_job_ids=(previous_child,))
             assert not deferred.items
             async with repo._pool.connection() as conn:

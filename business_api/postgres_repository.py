@@ -3679,7 +3679,7 @@ class PostgresBusinessRepository:
             "financial_changed_leaf_rows", "work_counts_version", "recognition_policy_upgrade",
             "recognition_compensates_job_id", "recognition_runtime_policy", "source_records",
             "split_compensation", "source_schedule_import", "source_contract_followup_v1",
-            "source_contract_attribution_stage"} & body.scope.keys():
+            "source_contract_attribution_stage", "source_global_vendor_job_id"} & body.scope.keys():
             raise MutationRejected(400, "invalid_compute_scope", "dependency classification is server-owned")
         project_ids = _trusted_compute_job_project_ids(body, user)
         if clean_job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE:

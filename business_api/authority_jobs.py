@@ -511,7 +511,7 @@ async def _require_ordinary_source_attribution_input(cur, job, source_records):
                    flow.source_key as import_source,flow.request_scope as scope,
                    jsonb_build_array(jsonb_build_object('source_key',leaf.source_key,'record_key',leaf.record_key)) as pair
             from leaves leaf join business_compute_jobs flow on flow.output_revision=leaf.revision
-              and flow.job_type='rebuild_split_rows' and flow.status='succeeded'
+              and flow.job_type='rebuild_split_rows' and flow.status='succeeded' and flow.cancel_requested_at is null
               and flow.request_scope->'source_records' @> jsonb_build_array(jsonb_build_object(
                   'source_key',leaf.source_key,'record_key',leaf.record_key))
             join business_flow_projection_outputs split on split.output_revision=leaf.revision
@@ -538,6 +538,28 @@ async def _require_ordinary_source_attribution_input(cur, job, source_records):
           and contract.request_scope->'source_records' @> leaf.pair
         left join business_contract_rollup_outputs receipt on receipt.job_id=contract.job_id
           and receipt.output_revision=contract.output_revision
+        union all
+        select leaf.source_key,leaf.record_key,contract.status,
+               contract.status='succeeded' and receipt.output_revision>0
+        from producers leaf
+        join business_mutations audit using(audit_id,operation_id)
+        join business_compute_jobs v on (v.audit_id,v.operation_id,v.source_batch_id)=
+          (leaf.audit_id,leaf.operation_id,leaf.source_batch_id)
+          and v.job_type='rebuild_vendor_resolution' and v.status='succeeded'
+          and v.cancel_requested_at is null and v.source_key=leaf.import_source
+          and v.request_scope->'source_records'='[]'::jsonb
+        join business_vendor_resolution_outputs vr on vr.job_id=v.job_id and vr.output_revision=v.output_revision
+          and vr.source_batch_id=v.source_batch_id and vr.flow_output_revision>=leaf.revision
+        join business_compute_jobs contract on contract.audit_id=v.audit_id and contract.operation_id=v.operation_id
+          and contract.source_batch_id=v.source_batch_id and contract.source_key=v.source_key
+          and contract.job_type='recalculate_contract_rollups' and contract.cancel_requested_at is null
+          and contract.request_scope->>'source_global_vendor_job_id'=v.job_id
+          and contract.request_scope->>'source_contract_attribution_stage'='true'
+          and contract.request_scope->'source_records'=leaf.scope->'source_records'
+        left join business_contract_rollup_outputs receipt on receipt.job_id=contract.job_id
+          and receipt.output_revision=contract.output_revision
+        where leaf.scope->>'scope_version' is null and audit.operation='import' and audit.entity_type='source_rows'
+          and audit.entity_id=leaf.import_source and audit.payload->>'source_batch_id'=leaf.source_batch_id
         union all
         select leaf.source_key,leaf.record_key,contract.status,contract.status='succeeded' and receipt.output_revision>0
         from producers leaf join business_mutations audit using(audit_id,operation_id)
