@@ -2175,8 +2175,11 @@ class PostgresBusinessRepository:
                                            record_key=str(action["record_key"]))
                                       for action in changed_actions if action.get("input_index") is not None]
                     incoming_groups = set()
+                    recognition_peers = set()
                     incoming_projects = await incoming_project_candidates(
-                        cur, source_key=SOURCE_RAMP, rows=changed_inputs, allocation_groups=incoming_groups)
+                        cur, source_key=SOURCE_RAMP, rows=changed_inputs, allocation_groups=incoming_groups,
+                        recognition_peers=recognition_peers)
+                    record_scope = tuple(sorted(set(record_scope) | recognition_peers))
                     needs_contract_attribution = bool(incoming_groups) or await has_projected_contracts(cur, record_scope)
                     if needs_contract_attribution:
                         from .flow_contract_scope import expand_payment_scope
@@ -2837,8 +2840,10 @@ class PostgresBusinessRepository:
                     if source_scope_v2 or has_contracts:
                         from .source_import_changes import incoming_project_candidates
                         incoming_groups = set()
+                        recognition_peers = set()
                         incoming_projects = await incoming_project_candidates(cur,source_key=source_key,
-                            rows=changes.changed_rows,allocation_groups=incoming_groups)
+                            rows=changes.changed_rows,allocation_groups=incoming_groups, recognition_peers=recognition_peers)
+                        record_scope = tuple(sorted(set(record_scope) | recognition_peers))
                         if has_contracts:
                             from .flow_contract_scope import expand_payment_scope
                             membership = [(source_key,*item) for item in sorted(incoming_groups)]

@@ -11,6 +11,7 @@ from costflow.integrations.lark_business_mapping import (
     bind_fields,
     lark_text_value,
 )
+from costflow.project_addresses import form_project_text
 from costflow.services.contract_source_allocation import money_minor
 from costflow.services.source_values import money_cell
 
@@ -311,5 +312,7 @@ def native_speed_details(form):
             row[key] = value
         if not set(roles.values()).intersection(row):
             raise ValueError("native_speed_no_recognized_detail")
+        if evidence := form_project_text(cells):
+            row["project_evidence"] = evidence
         rows.append(row)
     return rows

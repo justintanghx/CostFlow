@@ -233,7 +233,9 @@ async def verify_current_capture(parsed):
 
 def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=None):
     """One mapper for interactive imports and an authorized future source worker."""
-    from costflow.project_map import ProjectResolver, is_project_placeholder
+    from costflow.integrations.lark_business_mapping import bind_fields
+    from costflow.integrations.sfh_contract_mapping import SFH_BINDINGS
+    from costflow.project_map import ProjectResolution, ProjectResolver
     from costflow.services.supplier_identity import supplier_resolver
 
     from .flow_leaf_projection import (
@@ -246,21 +248,29 @@ def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=Non
         if type(reviewed_lots) is not ReviewedLotRegistry:
             raise ValueError("reviewed_lot_registry_type")
         reviewed_lots.bind_source(rows, schema)
-    index, identities = _project_recognition_authority_from_rows(projects)
+    field = bind_fields(schema, SFH_BINDINGS)["project"]
+    captions = {(row.get("fields") or {}).get(field) for row in rows
+                if isinstance(row.get("fields"), dict) and isinstance(row["fields"].get(field), str)}
+    index, identities = _project_recognition_authority_from_rows(
+        [*projects, *({"original_name": caption} for caption in sorted(captions))])
     resolver = ProjectResolver(index)
 
     @cache
+    def field_projects(token, *, project_field=True):
+        results = []
+        for result in resolver.field_projects(token, project_field=project_field):
+            identity = identities.get(result.project_id)
+            if identity:
+                results.append(replace(result, project_id=identity["project_id"], project_name=identity["project_name"]))
+            elif result.original_name:
+                results.append(replace(result, project_id=result.key, project_name=result.original_name))
+        return results
+
     def resolve_project(token):
-        result = resolver.resolve_token(token)
-        identity = identities.get(result.project_id)
-        return (
-            replace(
-                result, project_id=identity["project_id"], project_name=identity["project_name"]
-            )
-            if identity
-            else (replace(result, project_id=result.key, project_name=result.original_name or token.strip())
-                  if token.strip() and result.state != "ignored" and not is_project_placeholder(result.original_name or token) else result)
-        )
+        matches = field_projects(token)
+        if len(matches) == 1:
+            return matches[0]
+        return ProjectResolution(raw_token=token, state="ambiguous" if matches else "unmatched")
 
     vendor_resolver = supplier_resolver(vendors, prefer_standard=True)
 
@@ -272,7 +282,7 @@ def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=Non
     mapper = SFHContractMapper(
         TARGET,
         schema,
-        project_resolver=SimpleNamespace(resolve_token=resolve_project, index=index, authority_identities=identities),
+        project_resolver=SimpleNamespace(resolve_token=resolve_project, field_projects=field_projects, index=index, authority_identities=identities),
         vendor_resolver=SimpleNamespace(resolve=resolve_vendor),
         code_index=dictionary,
     )

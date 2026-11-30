@@ -60,7 +60,8 @@ def project_directory_sql() -> str:
       from (
         select leaf.org_id,{project_group_sql()} as project_id
           from business_flow_projection_leaf_rows leaf
-          where leaf.is_leaf=true and nullif(btrim(leaf.recognized_project_id),'') is null
+          where leaf.is_leaf=true and (nullif(btrim(leaf.recognized_project_id),'') is null
+            or left(leaf.recognized_project_id,4)='raw:')
             and exists(select 1 from source_transactions source
               where source.org_id=leaf.org_id and source.source_key=leaf.source_key
                 and source.record_key=leaf.record_key and coalesce(source.is_deleted,0)=0)

@@ -193,6 +193,9 @@ async def _project_source_rows(cur, sources, *, source_key, source_records, outp
     runtime_job = job or {}
     total_sources = max(1, len(sources))
     project_rows = await _project_authority_rows(cur, include_original_names=True)
+    from costflow.services.source_flow_details import source_project_captions
+
+    project_rows.extend({"original_name": value} for value in sorted(source_project_captions(sources)))
     _project_index, project_identities = _project_recognition_authority_from_rows(project_rows)
     cost_code_rows = await _cost_code_rows(cur)
     vendor_rows = await _vendor_authority_rows(cur)
@@ -583,6 +586,9 @@ async def stage_cost_code_projection_candidates(
             continue
         automatic_sources.append((index, source))
     project_rows = await _project_authority_rows(cur, include_original_names=True)
+    from costflow.services.source_flow_details import source_project_captions
+
+    project_rows.extend({"original_name": value} for value in sorted(source_project_captions(sources)))
     _project_index, project_identities = _project_recognition_authority_from_rows(project_rows)
     cost_code_rows = await _cost_code_rows(cur)
     vendor_rows = await _vendor_authority_rows(cur)
@@ -1868,7 +1874,7 @@ async def _project_authority_rows(cur: Any, *, include_original_names=False) -> 
         # into the same input snapshot and serialized projection workers.
         # A budget-bound caption precedes a named contract, then a flow caption.
         await cur.execute(
-            """select caption as original_name from (
+            """select caption as original_name,min(priority) as original_priority from (
                  select substring(project_id from 5) caption, 0 priority from cloud_project_budget_versions
                    where org_id=%(org)s and left(project_id,4)='raw:' and coalesce(is_deleted,0)=0
                  union all select substring(project_id from 5),1 from cloud_contract_ledger
@@ -1877,12 +1883,15 @@ async def _project_authority_rows(cur: Any, *, include_original_names=False) -> 
                    join cloud_contract_ledger h on (l.org_id,l.contract_id)=(h.org_id,h.id)
                    where l.org_id=%(org)s and left(l.project_id,4)='raw:'
                      and coalesce(l.is_deleted,0)=0 and coalesce(h.is_deleted,0)=0
+                 union all select distinct observed.caption,3 from source_transactions s
+                   cross join lateral (values (s.sw_project_addr),(s.desc_project_addr),(s.desc_project)) observed(caption)
+                   where s.org_id=%(org)s and coalesce(s.is_deleted,0)=0 and nullif(btrim(observed.caption),'') is not null
                  union all select distinct btrim(l.project_name),2 from business_flow_projection_leaf_rows l
                    where l.org_id=%(org)s and l.is_leaf and nullif(btrim(l.recognized_project_id),'') is null
                      and coalesce(l.recognized_project_state,'')<>'ignored' and nullif(btrim(l.project_name),'') is not null
                      and exists(select 1 from source_transactions s where (s.org_id,s.source_key,s.record_key)
                        =(l.org_id,l.source_key,l.record_key) and coalesce(s.is_deleted,0)=0)
-            ) names where caption<>'' and position('|' in caption)=0
+            ) names where caption<>''
             group by caption order by min(priority),caption collate "C" """,
             {"org": ORG_ID},
         )
@@ -1949,6 +1958,7 @@ def _project_recognition_authority_from_rows(
         }
     alias_owners = {alias: compatibility_ids[uid] for alias, uid in project_source_alias_owners(rows).items()}
     return ProjectIndex(projects, legacy_fuzzy_identity_labels=True, original_names=original_names,
+                        original_scopes=(r["original_name"] for r in rows if r.get("original_priority", 3) < 2),
                         source_aliases=alias_owners), identities
 
 
@@ -2173,6 +2183,7 @@ def _projection_engine_from_rows(
     source_project_index = ProjectIndex(
         [_project_from_row(row) for row in project_rows if "original_name" not in row],
         original_names=(row["original_name"] for row in project_rows if "original_name" in row),
+        original_scopes=(r["original_name"] for r in project_rows if r.get("original_priority", 3) < 2),
         source_aliases=project_source_alias_owners(project_rows),
     )
     if contract_index.source_mode:
@@ -2592,6 +2603,9 @@ def _merge_manual_leaf(automatic: FlowLeafProjectionRow, manual: FlowLeafProject
                     or manual.automatic_contract_attribution else ())
     return replace(
         manual,
+        project_name=(automatic.project_name if not project_is_manual
+                      and "project_name" not in manual.protected_fields and automatic.contract_allocation.get("source_item_id")
+                      else manual.project_name),
         split_amount=amount,
         recognized_project_id=(
             manual.recognized_project_id
@@ -2767,6 +2781,9 @@ def _merge_manual_projection_rows(
             project_id, state, name = (manual.recognized_project_id,
                 manual.recognized_project_state, manual.recognized_project_name)
         else:
+            if row.contract_allocation.get("project_evidence") and row.contract_allocation.get("source_item_id"):
+                refreshed.append(row)
+                continue
             recognized = recognize_split_project(resolver, row.project_name)
             identity = identities.get(recognized.project_id, {})
             project_id = _text(identity.get("project_id")) or recognized.project_id

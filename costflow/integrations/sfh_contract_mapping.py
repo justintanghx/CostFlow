@@ -516,6 +516,9 @@ def _source_single_lot(value, raw_project, resolver):
 
 def source_project_resolutions(token, resolver):
     """Group match aliases for one complete source address, not extra projects."""
+    if hasattr(resolver, "field_projects"):
+        results = resolver.field_projects(token, project_field=True)
+        return [(result.raw_token, result) for result in results] or [(token, None)]
     variants = expanded_address_cores(token)
     if len(variants) <= 1:
         # This was already one original probe: preserve its exact raw identity.

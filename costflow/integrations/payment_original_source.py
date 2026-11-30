@@ -10,6 +10,7 @@ from costflow.integrations.lark_business_mapping import (
     lark_text_value,
     payment_record_details,
 )
+from costflow.project_addresses import form_project_text
 from costflow.services.contract_source_allocation import money_minor
 from costflow.services.source_values import money_cell
 
@@ -202,6 +203,8 @@ def native_payment_details(instance, *, amount_controls=None):
                                 and (c.get("id"), c.get("name")) in accounting_fields for c in controls)):
                     continue
                 raise ValueError("native_payment_no_recognized_detail")
+            if evidence := form_project_text(controls):
+                row["project_evidence"] = evidence
             rows.append(row)
     return rows or None
 

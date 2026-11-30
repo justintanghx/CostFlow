@@ -269,6 +269,14 @@ class SplitEngine:
     def set_contract_index(self, contract_index) -> None:
         """注入/刷新已签合同索引(ContractIndex)。台账变了重建后调本方法即可重对齐(配合 re_recognize_flows)。"""
         self.contract_index = contract_index
+        self._bound_original_scopes = {
+            pid.removeprefix("raw:") for assessment in getattr(contract_index, "source_eligibilities", ())
+            for pid in assessment.contract.projects if pid.startswith("raw:")
+        }
+        if self._bound_original_scopes:
+            for index in (self.project_index, self._source_project_index):
+                if index is not None:
+                    index.bind_original_scopes(sorted(self._bound_original_scopes))
 
     def set_source_project_index(self, project_index) -> None:
         """Bind actual master UIDs for original-form rows in a mixed legacy batch."""
@@ -1269,6 +1277,19 @@ class SplitEngine:
 
         contract_index = self.contract_index or ContractIndex([])
         project_index = self._source_project_index or self.project_index
+        if getattr(self, "_bound_original_scopes", None):
+            # A caller may supply details parsed before the ledger was bound.
+            # Bind only unresolved raw sites; keep every actual master identity.
+            from .project_addresses import site_mentions
+
+            def bind_detail(detail):
+                if detail.project_id.startswith("raw:"):
+                    sites = site_mentions(detail.project_id[4:], project_field=True)
+                    if len(sites) == 1:
+                        return replace(detail, project_id="raw:" + project_index.original_caption(sites[0]))
+                return detail
+
+            source = replace(source, details=tuple(bind_detail(detail) for detail in source.details))
         derived = record.derived or {}
         if derived.get("recognized_vendor_state") == "user" or derived.get("vendor_is_manual") is True:
             # Explicit manual blank is authority, not absence. Only supplier
@@ -1402,6 +1423,9 @@ class SplitEngine:
                 row.contract_allocation["observed_source_total_minor"] = observed_total_minor
                 row.contract_allocation["effective_source_total_minor"] = source.total_minor
                 row.contract_allocation["manual_source_delta_minor"] = source.total_minor - observed_total_minor
+            if source_item.project_evidence:
+                field_name, extracted = source_item.project_evidence
+                row.contract_allocation["project_evidence"] = {"field": field_name, "extracted": extracted}
             row.contract_allocation["supplier_key"] = source_item.supplier_key
             rows.append(row)
         for rid in mapped:
@@ -1486,7 +1510,27 @@ class SplitEngine:
                     row.warning_flags.append("source_currency_unsupported_or_ambiguous")
             record.derived["source_currency_blocking_reason"] = reason
             return rows
-        proj_raw = split_multi_token(record.get("sw_project_addr"))
+        from .project_map import project_label_positions
+        from .services.source_flow_details import _item_project_evidence
+
+        resolver = self._ensure_project_resolver()
+        labels = project_label_positions(record.get("sw_project_addr"), resolver)
+        columns = {key: str(record.get(key) or "").split("|") for key in
+                   ("desc_project_addr", "desc_project", "desc_details", "desc_reason", "remark")}
+        money_slots = str(record.get("flow_split_amount") or "").split("|")
+        slots = max(len(labels), len(money_slots))
+        proj_raw = []
+        for pos in range(slots):
+            explicit = labels[pos] if len(labels) == slots else labels[0] if len(labels) == 1 else ""
+            related = {key: values[pos] for key, values in columns.items() if len(values) == slots}
+            entry = {"project": explicit, "project_evidence": related,
+                     "amount": money_slots[pos] if len(money_slots) == slots else record.get("amount")}
+            matches = _item_project_evidence(entry, record.raw, resolver, single_item=slots == 1)
+            names = [result.project_name or result.original_name for _, result in matches]
+            if names:
+                proj_raw.extend(names)
+            elif slots > 1:
+                proj_raw.append("")
         code_raw = source_cost_code_items(record.get("sw_cost_code"))
         projects = list(dict.fromkeys(proj_raw))
         codes = list(dict.fromkeys(code_raw))

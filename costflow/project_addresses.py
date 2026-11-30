@@ -1,0 +1,172 @@
+"""Extract site evidence from one source field at a time."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass, replace
+from difflib import SequenceMatcher
+
+SUFFIXES = {
+    "avenue": "ave", "av": "ave", "boulevard": "blvd", "circle": "cir",
+    "court": "ct", "drive": "dr", "drv": "dr", "lane": "ln", "parkway": "pkwy",
+    "place": "pl", "road": "rd", "street": "st", "str": "st", "terrace": "ter",
+    "loop": "loop", "expressway": "expy", "crossing": "xing", "ridge": "rdg", "trace": "trce",
+    "terr": "ter", "plaza": "plz", "highlands": "hlds", "trail": "trl", "highway": "hwy", "way": "way", "square": "sq",
+}
+SUFFIXES.update({short: short for short in tuple(SUFFIXES.values())})
+DIRECTIONS = dict(zip("north south east west northeast northwest southeast southwest".split(),
+                      "n s e w ne nw se sw".split(), strict=True))
+DIRECTIONS.update({short: short for short in tuple(DIRECTIONS.values())})
+WORD = r"(?:[^\W\d_]+(?:['’-][^\W\d_]+)*|\d+(?:st|nd|rd|th))"
+DOOR = r"\d{1,6}[a-z]?(?:[-/]\d{1,5}[a-z]?)?"
+SUFFIX = "(?:" + "|".join(sorted(SUFFIXES, key=len, reverse=True)) + ")"
+START = r"(?<![\w$#.,/:-])"
+ADDRESS = re.compile(START + rf"(?P<door>{DOOR})\s+(?P<street>(?:{WORD}\.?\s+){{1,5}}?)(?P<suffix>{SUFFIX})\b", re.I)
+SHORT = re.compile(rf"^(?P<door>{DOOR})\s+(?P<street>{WORD}(?:\s+{WORD}){{0,5}})$", re.I)
+UNIT = re.compile(r"^\s*[,]?\s*[-]?\s*(?P<kind>lots?|units?|suite|ste|apt|apartment|#)\s*#?\s*(?P<number>[a-z]?\d+[a-z]?|[a-z])\b", re.I)
+NEXT_PART = re.compile(r"^\s*(?:,|&|and|/)\s*(?:(lot|unit|suite|apt)\s*#?\s*)?([a-z]?\d+[a-z]?)\b(?=\s*(?:$|,|&|and\b|/|;))", re.I)
+LOCALITY = re.compile(r"^\s*,?\s*([a-z]+(?:\s+[a-z]+){0,3}?)\s*,\s*([a-z]{2})\b(?:\s+\d{5})?|^\s*,?\s*([a-z]+(?:\s+[a-z]+){0,3}?)\s+(?:CA\s+)?\d{5}\b", re.I)
+SITE = re.compile(rf"^(?:{WORD}\s+){{1,4}}(?:warehouse|showroom|campus|townhomes|subdivision|yard|mall|commons|plaza|apartments|estates)$", re.I)
+LABELED = re.compile(r"(?:^|\b)(?:project(?: name)?|job\s*site|property(?: address)?|work\s*site|site address)\s*[:=]\s*",re.I)
+WRONG_ADDRESS = re.compile(r"\b(?:supplier|vendor|billing|mailing|registered|remit(?:tance)?|payee|office)\s+(?:registered\s+)?address\b|\b(?:bill|remit|mail)\s+to\b", re.I)
+NON_SITE = re.compile(r"\b(?:invoice|budget|amount|payment|balance|salary|payroll|reimbursement|stipend|hours?|days?|dollars?|usd|sqft|sf|square feet|commission|bonus|mileage|per diem|tax|bathroom|kitchen|drywall|framing|refund|install(?:ation)?|repair|concrete|contractor|plumbing|delivery|story|stories|lumber|hours?|inspection|install|build|approved|labor|materials?|work|phase|months?|weeks?|years?|feet|ft|links?|report|rent|deposit|per|at|for|units?\s+of)\b",re.I)
+DOC_NUMBER = re.compile(r"(?:\b(?:invoice|inv|order|receipt|budget|po|check|amount|date)\s*(?:id|no\.?|number)?\s*[#:=-]?\s*|\$\s*)$",re.I)
+SPLIT = re.compile(r"[\n;|，；]+|\s+/\s+|\s+(?:and|&)\s+(?=\d+\s+\D)", re.I)
+
+
+@dataclass(frozen=True)
+class Site:
+    door: str
+    street: str
+    suffix: str = ""
+    part: str = ""
+    city: str = ""
+
+    @property
+    def caption(self):
+        street = " ".join(v.upper() if v in DIRECTIONS else (v if v[0].isdigit() else v.title()) for v in self.street.split())
+        return " ".join(x for x in (self.door, street, self.suffix.title(), self.part.title()) if x)
+
+    @property
+    def direction(self):
+        return tuple(w for w in self.street.split() if w in DIRECTIONS)
+
+    def same_street(self, other, *, approximate=False):
+        if self.door != other.door or self.part != other.part:
+            return False
+        if self.city and other.city and self.city != other.city:
+            return False
+        if self.suffix and other.suffix and self.suffix != other.suffix:
+            return False
+        if self.direction and other.direction and self.direction != other.direction:
+            return False
+        a, b = (''.join(w for w in site.street.split() if w not in DIRECTIONS) for site in (self, other))
+        if not a or not b:
+            return False
+        if a == b:
+            return True
+        if not approximate:
+            return False
+        similarity = SequenceMatcher(None, a, b).ratio()
+        return min(len(a), len(b)) >= 4 and similarity >= (0.76 if self.suffix and self.suffix == other.suffix else 0.84)
+
+
+_EVIDENCE_LABELS = {
+    "project details", "project address", "project location", "job site", "site address",
+    "work description", "scope of work", "remarks", "remark", "memo", "notes",
+    "payment reason", "reason for payment", "description of work",
+}
+
+
+def form_project_text(controls):
+    """Keep each text control with its own label and detail row."""
+    fields = {}
+    for control in controls:
+        if not isinstance(control, dict):
+            continue
+        label, value = control.get("name"), control.get("value")
+        if isinstance(label, str) and label.strip().casefold() in _EVIDENCE_LABELS and isinstance(value, str) and value.strip():
+            fields[label] = value
+    return fields
+
+
+def _site(match, tail):
+    words = match["street"].lower().replace(".", "").split()
+    words = [DIRECTIONS.get(word, word) for word in words]
+    if not words or NON_SITE.search(" ".join(words)):
+        return None
+    tail = tail.lstrip(".")
+    direction = re.match(r"^\s+(north(?:east|west)?|south(?:east|west)?|east|west|ne|nw|se|sw|n|s|e|w)\b\.?(?=\s|,|$)", tail, re.I)
+    if direction:
+        words.append(DIRECTIONS[direction[1].casefold()])
+        tail = tail[direction.end():]
+    part = UNIT.match(tail)
+    city = LOCALITY.match(tail[part.end():] if part else tail)
+    qualifier = ""
+    if part:
+        kind = {"#": "unit", "lots": "lot", "units": "unit", "ste": "suite", "apartment": "apt"}.get(part["kind"].lower(), part["kind"].lower())
+        qualifier = f"{kind} {part['number'].upper()}"
+    return Site(match["door"].lower(), " ".join(words), SUFFIXES.get((match.groupdict().get("suffix") or "").lower(), ""),
+                qualifier, (city[1] or city[3]).lower() if city else "")
+
+
+def site_mentions(value, *, project_field):
+    text = unicodedata.normalize("NFKC", str(value or "")).strip()
+    text = text.replace("_", " - ")
+    mentions = []
+    for segment in SPLIT.split(text):
+        segment = segment.strip()
+        if not segment:
+            continue
+        labeled = LABELED.search(segment)
+        if labeled:
+            segment = segment[labeled.end():].strip()
+        elif WRONG_ADDRESS.search(segment):
+            continue
+        series = re.fullmatch(r"(.+?)\s*[-,]?\s+\b(lots?|units?)\s*#?\s*([a-z]?\d+[a-z]?(?:\s*(?:,|&|and|/)\s*(?:(?:lot|unit)\s*)?#?\s*[a-z]?\d+[a-z]?)+)", segment, re.I)
+        if series:
+            street, kind, numbers = series.groups()
+            for number in re.findall(r"[a-z]?\d+[a-z]?", numbers, re.I):
+                mentions.extend(site_mentions(f"{street} {kind.rstrip('sS')} {number}", project_field=project_field))
+            continue
+        matches = list(ADDRESS.finditer(segment))
+        for match in matches:
+            if DOC_NUMBER.search(segment[:match.start()]):
+                continue
+            tail = segment[match.end():]
+            site = _site(match, tail)
+            if site:
+                mentions.append(site)
+                if site.part:
+                    first = UNIT.match(tail.lstrip("."))
+                    rest = tail.lstrip(".")[first.end():] if first else ""
+                    while more := NEXT_PART.match(rest):
+                        kind, number = more.groups()
+                        kind = (kind or site.part.split()[0]).lower()
+                        mentions.append(replace(site, part=f"{kind} {number.upper()}"))
+                        rest = rest[more.end():]
+        if matches:
+            continue
+        label = re.split(r"\s*[,;:]\s*|\s+-\s+|[()]", segment, maxsplit=1)[0].strip(" .-")
+        # Keep a site qualifier after the common "street - Lot #3" notation.
+        if re.search(r"\s+-\s+(?:lot|unit|suite|apt)\b", segment, re.I):
+            label = re.split(r"[,;(]", segment, maxsplit=1)[0].strip()
+        part = re.search(r"\s*[-,]?\s+(?:lot|unit|suite|apt)\s*#?\s*[\w]+\b", label, re.I)
+        short = SHORT.fullmatch(label[:part.start()] if part else label)
+        if short and (project_field or labeled or label == segment) and not NON_SITE.search(label):
+            site = _site(short, segment[short.end():])
+            if site:
+                mentions.append(site)
+        elif (street := re.fullmatch(rf"(?P<street>(?:{WORD}\.?\s+){{1,4}})(?P<suffix>{SUFFIX})\.?", label[:part.start()].strip(" .-") if part else label, re.I)):
+            bare = " ".join(DIRECTIONS.get(w, w) for w in street["street"].lower().replace(".", "").split())
+            qualifier = UNIT.match(segment[street.end():].lstrip("."))
+            if qualifier or project_field:
+                mentions.append(Site("", bare, SUFFIXES[street["suffix"].lower()],
+                                     (qualifier["kind"] + " " + qualifier["number"]).lower() if qualifier else ""))
+        elif (SITE.fullmatch(label) or
+              (project_field and re.fullmatch(r"(?:project|job site|campus) [a-z][\w-]*(?: [a-z][\w-]*){0,2}", label, re.I)
+               and not re.search(r"\b(?:unknown|none|na|address|name|id|multiple|pending|not|tbd|details)\b", label, re.I)
+               and not NON_SITE.search(label))):
+            mentions.append(Site("", label.casefold()))
+    return list(dict.fromkeys(mentions))

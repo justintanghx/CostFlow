@@ -353,7 +353,7 @@ class Cursor:
     async def execute(self, sql, params=()):
         sql = sql if isinstance(sql, str) else sql.as_string()
         self.result = []
-        if sql.startswith("select id,org_id,raw_json"):
+        if sql.startswith("select id,org_id,project_id,vendor_id,vendor_name,raw_json"):
             self.result = [
                 {"id": key, "org_id": "local", "raw_json": row[-1]}
                 for key, row in self.heads.items()

@@ -474,7 +474,7 @@ async def supports_resolved_source_scope(cur, *, org_id, source_key, record_keys
     return bool((await cur.fetchone())["supported"])
 
 
-async def incoming_project_candidates(cur, *, source_key, rows, allocation_groups=None, contract_candidates=None):
+async def incoming_project_candidates(cur, *, source_key, rows, allocation_groups=None, contract_candidates=None, recognition_peers=None):
     """Read fences only: final financial ownership comes from resolved deltas."""
     from costflow.constants import EMPTY_PROJECT_BUCKET_ID
 
@@ -491,16 +491,41 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
     if not rows:
         return ()
     projects = await _project_authority_rows(cur, include_original_names=True)
+    from costflow.project_addresses import site_mentions
+    from costflow.services.source_flow_details import source_project_captions
+
+    incoming = [source_business_values(row, source_key) for row in rows]
+    observed = source_project_captions(incoming)
+    prior = [row["original_name"] for row in projects if row.get("original_priority", 3) == 2]
+    projects.extend({"original_name": value} for value in sorted(observed))
     _, identities = _project_recognition_authority_from_rows(projects)
     codes = await _cost_code_rows(cur)
     vendors = await _vendor_authority_rows(cur)
     contracts = await _contract_authority_rows(cur)
     engine, resolver = _projection_engine_from_rows(project_rows=projects,
         cost_code_rows=codes, vendor_rows=vendors, contract_rows=contracts)
+    if recognition_peers is not None:
+        # A better spelling in this capture can change a previous raw identity.
+        # Include the previous rows in the existing guarded job before allocating costs.
+        touched = {site.door for value in observed for site in site_mentions(value, project_field=True)}
+        directory = engine._source_project_resolver
+        changed_names = []
+        for name in prior:
+            sites = site_mentions(name, project_field=True)
+            if len(sites) != 1 or sites[0].door not in touched:
+                continue
+            matches = directory.field_projects(name, project_field=True)
+            if len(matches) == 1 and matches[0].key != "raw:" + name:
+                changed_names.append(name)
+        if changed_names:
+            await cur.execute("""select distinct source_key,record_key from business_flow_projection_leaf_rows
+                where org_id='local' and is_leaf and coalesce(recognized_project_id,'')=''
+                  and coalesce(recognized_project_state,'') not in ('user','manual_override','ignored')
+                  and project_name=any(%s::text[])""", (changed_names,))
+            recognition_peers.update((row["source_key"],row["record_key"]) for row in await cur.fetchall())
     candidates = set()
     for offset in range(0, len(rows), 128):
-        sources = [(index, source_business_values(row, source_key))
-                   for index, row in enumerate(rows[offset:offset + 128])]
+        sources = list(enumerate(incoming[offset:offset + 128]))
         projected = await _run_inline_projection_chunk(
             (sources, projects, codes, vendors, contracts, identities, 0, engine, resolver))
         if allocation_groups is not None:

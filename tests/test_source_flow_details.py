@@ -489,3 +489,46 @@ def test_allocation_ambiguity_keeps_manual_leaf_and_markers():
     result = engine.auto_split(record)
     assert result == [before]
     assert parsed.raw_source == row
+
+
+def test_invalid_header_uses_only_its_own_detail_evidence_and_preserves_money():
+    row = source()
+    row.update(amount="100", sw_project_addr="Multiple Projects")
+    entries = [
+        {"source_item_id": "a", "project": "NA", "work_description": "Frame walls at 975 Berry Avenue", "amount": "60"},
+        {"source_item_id": "b", "project": "payroll", "project_evidence": {"Remarks": "Job site: 1035 Walsh Ave"}, "amount": "30"},
+        {"source_item_id": "c", "project": "NA", "work_description": "Vendor address: 975 Berry Ave", "amount": "10"},
+    ]
+    result = adapt(row, structured_details=entries)
+    assert result.ready
+    assert [(item.project_id, item.amount_minor) for item in result.details] == [
+        ("P1", 6000), ("raw:1035 Walsh Ave", 3000), ("", 1000)]
+    assert result.details[1].project_evidence == ("Remarks", "1035 Walsh Ave")
+    assert result.raw_details == tuple(entries)
+
+
+def test_one_amount_counts_each_distinct_site_once_and_retains_independent_lots():
+    row = source()
+    row.update(sw_project_addr="975 Berry Ave|975 Berry Avenue|100 Test Ave",
+               amount="10.01", flow_split_amount="", desc_reason="", sw_cost_code="")
+    result = adapt(row)
+    assert result.ready
+    assert len(result.details) == 2 and {d.project_id for d in result.details} == {"P1", "P2"}
+    assert sorted(d.amount_minor for d in result.details) == [500, 501]
+    details = [{"source_item_id": "a", "project": "125 Main St Lots 2 and 3", "amount": "10.01"}]
+    result = adapt(row, structured_details=details)
+    assert result.ready
+    assert {d.project_id for d in result.details} == {"raw:125 Main St Lot 2", "raw:125 Main St Lot 3"}
+    assert sum(d.amount_minor for d in result.details) == 1001
+
+
+def test_directory_alias_and_undocumented_address_variants_are_order_independent():
+    names = ["1035 WALSH", "1035 Walsh Avenue, Santa Clara, CA 95050", "1035 Walsh Ave"]
+    for vocabulary in (names, list(reversed(names))):
+        resolver = ProjectResolver(ProjectIndex([Project("S", "1116 Orchid Drive (1114 Orchid), Sunnyvale CA 94086")],
+                                                original_names=vocabulary))
+        for value in names:
+            assert [r.key for r in resolver.field_projects(value, project_field=True)] == ["raw:1035 Walsh Ave"]
+        assert [r.project_id for r in resolver.field_projects("Repairs at 1114 Orchid Dr", project_field=False)] == ["S"]
+        for text in ("Invoice #1035", "NA", "$1,035", "Payroll - John Smith", "2026-09-15", "Vendor address: 1114 Orchid Dr"):
+            assert not resolver.field_projects(text, project_field=True)

@@ -197,9 +197,15 @@ def native_source_values(instance, tenant_key, previous=None, *, related_instanc
     if project_value is not None and not isinstance(project_value, str):
         raise ValueError("native_approval_project_requires_review")
     project = project_value or ""
+    from costflow.project_addresses import form_project_text
+
     for item in details:
         if project and not item.get("project"):
             item["project"] = project
+            if item.get("source_item_id") != "total":
+                item["header_project"] = project
+        if len(details) == 1 and (header_fields := form_project_text(form)):
+            item["header_text"] = header_fields
     old = previous or {}
     key = old.get("record_key") or f"{channel}:request:{number.casefold()}"
     physical_id = str(old.get("source_record_id") or code)
@@ -226,7 +232,7 @@ def native_source_values(instance, tenant_key, previous=None, *, related_instanc
         or existing.get("instance_code") not in {code, *related_instances}
     ):
         raise ValueError("native_approval_instance_conflict")
-    projects = [str(i.get("project") or "") for i in details]
+    projects = [str(i.get("project") or i.get("header_project") or "") for i in details]
     codes = [str(i.get("code") or "") for i in details]
     reasons = [str(i.get("work_description") or "") for i in details]
     from costflow.schema import PAYMENT_LARK_LABEL, SPEED_LARK_LABEL

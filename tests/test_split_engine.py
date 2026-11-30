@@ -390,7 +390,7 @@ class SplitEngineTest(unittest.TestCase):
         leaves = _leaves(rows)
         self.assertEqual(
             [r.project_name for r in leaves],
-            ["1585", "374 s", "15851 Izorah way", "906"],
+            ["1585", "374 S", "15851 Izorah Way", "906"],
         )
 
     def test_multi_project_without_breakdown_flags_assumed_average(self):

@@ -4,6 +4,7 @@ This adapter never loads split_rows or inferred prior allocations. A caller may
 supply structured rows only after decoding a verified upstream detail schema.
 """
 
+import json
 import re
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -11,10 +12,8 @@ from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from costflow.project_map import (
+    ProjectResolution,
     expanded_address_cores,
-    explicit_description_addresses,
-    is_project_placeholder,
-    numbered_address_parts,
     project_label_address,
     project_label_positions,
 )
@@ -100,26 +99,86 @@ def _complete_entry_amounts(entries, total):
 
 
 def _original_project_key(value, resolved):
-    """An explicit single original name is a scope, not a standard project ID."""
-    name = getattr(resolved, "original_name", "") or str(value or "").strip()
-    if (not resolved.project_id and resolved.state != "ignored" and name
-            and "|" not in name and not is_project_placeholder(name)
-            and name.casefold() != "labor" and len(expanded_address_cores(name)) <= 1):
-        return "raw:" + name
-    return ""
+    caption = getattr(resolved, "original_name", "")
+    return "raw:" + caption if caption and not resolved.project_id and resolved.state != "ignored" else ""
 
 
-def _description_project(work, resolver):
-    mentions = explicit_description_addresses(work, resolver)
-    if not mentions:
-        return ""
-    resolved = [resolver.resolve_token(mention) for mention in mentions]
-    allowed = {"exact_name", "norm_core", "prefix_core", "alias", "site_part"}
-    if not all(item.project_id and item.state in {"confirmed", "suggested"}
-               and item.method in allowed for item in resolved):
-        return ""
-    ids = {item.project_id for item in resolved}
-    return next(iter(ids)) if len(ids) == 1 else ""
+def source_project_captions(sources):
+    """Build one vocabulary before resolving any monetary row in a capture."""
+    from costflow.project_addresses import site_mentions
+
+    names = set()
+    for source in sources:
+        raw = source.get("raw_json") or {}
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                raw = {}
+        packet = (raw.get("_original_form") or {}) if isinstance(raw, dict) else {}
+        fields = [(source.get(key), True) for key in ("sw_project_addr", "desc_project", "desc_project_addr")]
+        fields.extend((source.get(key), False) for key in ("desc_details", "desc_reason", "remark"))
+        for item in packet.get("native_details") or () if isinstance(packet, dict) else ():
+            if isinstance(item, dict):
+                fields.extend(((item.get("project"), True), (item.get("work_description"), False)))
+                fields.extend((text, False) for text in (item.get("project_evidence") or {}).values())
+        for value, explicit in fields:
+            if not isinstance(value, str) or not value:
+                continue
+            if explicit:
+                names.add(value)
+            else:
+                names.update(site.caption for site in site_mentions(value, project_field=False)
+                             if site.suffix or not site.door)
+    return names
+
+
+def _item_project_evidence(entry, source, resolver, *, single_item):
+    fields = [] if entry.get("header_project") else [("project", entry.get("project"), True)]
+    for field in ("project_details", "work_description", "payment_reason", "remark"):
+        fields.append((field, entry.get(field), field == "project_details"))
+    for field, value in (entry.get("project_evidence") or {}).items():
+        fields.append((field, value, field.casefold() in {
+            "desc_project", "desc_project_addr", "project address", "job site", "site address"}))
+    fields.append(("header_project", entry.get("header_project"), True))
+    if single_item:
+        fields.extend((field, text, False) for field, text in (entry.get("header_text") or {}).items())
+        fields.extend((field, source.get(field), field in {"sw_project_addr", "desc_project_addr", "desc_project"})
+                      for field in ("sw_project_addr", "desc_project_addr", "desc_project", "desc_details", "desc_reason", "remark"))
+    fallback = []
+    door_only = []
+    for field, value, project_field in fields:
+        if field == "header_project" and fallback:
+            return fallback
+        if not value:
+            continue
+        if project_field and " ".join(str(value).casefold().split()) in resolver.ignores:
+            return []
+        projects = resolver.field_projects(value, project_field=project_field)
+        if not projects and field == "project" and re.fullmatch(r"[1-9]\d{0,4}", str(value).strip()):
+            door = str(value).strip()
+            labels = project_label_positions(source.get("sw_project_addr"), resolver)
+            declared = len(labels) > 1 and door in [str(label).strip() for label in labels]
+            if declared or re.search(r"\bat\s+" + door + r"\b", str(entry.get("work_description") or ""), re.I):
+                projects = [ProjectResolution(door, original_name=door)]
+        if not projects:
+            continue
+        found = [(field, item) for item in projects]
+        if str(value).strip().isdigit():
+            # A bare number can support an otherwise unambiguous project column.
+            # Prefer a named site; never adopt the detail's monetary amount as its door.
+            try:
+                same_amount = money_minor(value) == money_minor(entry.get("amount"))
+            except ValueError:
+                same_amount = False
+            if not same_amount and not door_only:
+                door_only = found
+            continue
+        if any(item.project_id for item in projects) or len(projects) > 1:
+            return found
+        if not fallback:
+            fallback = found
+    return fallback or door_only
 
 
 def _explicit_daily_items(entries, total, resolver):
@@ -234,13 +293,24 @@ def adapt_source_transaction(
             # These are scope labels on one observed amount, not monetary rows.
             # Keep every code/work hint for the existing contract allocator.
             if len(projects) > 1:
-                matches = [project_resolver.resolve_token(
-                    project_label_address(str(value or ""), project_resolver)) for value in projects]
-                keys = [match.project_id if match.state in {"confirmed", "suggested"}
-                        else _original_project_key(value, match)
-                        for value, match in zip(projects, matches, strict=True)]
-                if all(keys) and len(set(keys)) == 1:
-                    projects = [projects[0]]
+                positions = {}
+                for pos, value in enumerate(projects):
+                    matches = project_resolver.field_projects(value, project_field=True)
+                    if not matches and len(codes) == len(projects) and str(value or "").strip():
+                        # Its distinct code slot is real even if its project text is unusable.
+                        positions[("unidentified", pos)] = (value, pos)
+                    for match in matches:
+                        key = match.project_id or _original_project_key(value, match)
+                        if key:
+                            positions.setdefault(key, (match.raw_token, pos))
+                if positions:
+                    if len(codes) == len(projects):
+                        codes = [codes[pos] for _, pos in positions.values()]
+                    if len(work) == len(projects):
+                        work = [work[pos] for _, pos in positions.values()]
+                    projects = [token for token, _ in positions.values()]
+                else:
+                    projects = []
             # A single source amount can cover several separately named
             # projects. Keep positional code/work evidence attached to each.
             if len(projects) > 1 and all(str(project or "").strip() for project in projects):
@@ -302,6 +372,15 @@ def adapt_source_transaction(
         ]
         if len(work) not in (0, 1, count):
             reasons.append("description_amount_position_conflict")
+    if structured_details is None and len(entries) > 1:
+        # Only positionally bound source columns can contribute to a detail.
+        # An unaligned header or another line's description is not evidence.
+        for field in ("desc_project_addr", "desc_project", "desc_details", "desc_reason", "remark"):
+            values = _positions(source.get(field))
+            if len(values) == len(entries):
+                for entry, value in zip(entries, values, strict=True):
+                    if value:
+                        entry.setdefault("project_evidence", {}).setdefault(field, value)
     if structured_details is not None and not reasons:
         entries = _explicit_daily_items(entries, total, project_resolver)
     raw_entries = tuple(deepcopy(entries))
@@ -310,33 +389,29 @@ def adapt_source_transaction(
             _complete_entry_amounts(entries, total)
         except ValueError as exc:
             reasons.append(str(exc))
-    positions_valid = not reasons
     expanded = []
     for entry in entries:
-        label = str(entry.get("project") or "")
-        parts = numbered_address_parts(label)
-        if len(parts) == 1 or not entry.get("source_item_id"):
-            expanded.append(entry)
+        projects = _item_project_evidence(entry, source, project_resolver, single_item=len(entries) == 1)
+        if not projects:
+            expanded.append((entry, "", "", ""))
             continue
-        owners = {}
-        for part in parts:
-            owner = project_resolver.resolve_token(part)
-            owners.setdefault(owner.project_id or part, part)
-        if len(owners) == 1:
-            expanded.append({**entry, "project": next(iter(owners.values()))})
+        identities = [(field, project.raw_token, project.project_id or _original_project_key(project.raw_token, project))
+                      for field, project in projects]
+        if len(identities) == 1:
+            expanded.append((entry, *identities[0]))
             continue
         try:
-            amounts = cent_shares(money_minor(entry.get("amount")), len(owners))
+            shares = cent_shares(money_minor(entry.get("amount")), len(identities))
         except ValueError:
-            expanded.append(entry)
+            expanded.append((entry, "", "", ""))
             continue
-        for (key, part), cents in zip(sorted(owners.items()), amounts, strict=True):
-            expanded.append({**entry, "source_item_id": f"{entry['source_item_id']}:project:{key}",
-                             "project": part, "amount": str(Decimal(cents).scaleb(-2))})
-    entries = expanded
+        for (field, caption, key), cents in zip(sorted(identities, key=lambda item: item[2]), shares, strict=True):
+            child = {**entry, "source_item_id": f"{entry['source_item_id']}:project:{key}",
+                     "amount": str(Decimal(cents).scaleb(-2))}
+            expanded.append((child, field, caption, key))
     details = []
     item_ids = set()
-    for pos, entry in enumerate(entries):
+    for pos, (entry, project_field, project_caption, project_id) in enumerate(expanded):
         item_id = str(entry.get("source_item_id") or "")
         if not item_id or item_id in item_ids:
             reasons.append(f"item:{pos}:identity_missing_or_duplicate")
@@ -346,40 +421,10 @@ def adapt_source_transaction(
         except ValueError:
             reasons.append(f"item:{pos}:amount_missing_or_invalid")
             continue
-        project_raw = str(entry.get("project") or "")
-        project_probe = project_label_address(project_raw, project_resolver)
-        variants = expanded_address_cores(project_probe)
-        probes = variants if len(variants) > 1 else [project_probe]
-        resolved = [project_resolver.resolve_token(probe) for probe in probes]
-        project_ids = {
-            result.project_id
-            for result in resolved
-            if result.state in {"confirmed", "suggested"} and result.project_id
-        }
-        complete = all(
-            result.state in {"confirmed", "suggested"} and result.project_id for result in resolved
-        )
-        project_id = next(iter(project_ids)) if len(project_ids) == 1 and complete else ""
-        fallback_allowed = not project_raw.strip() or (
-            is_project_placeholder(project_raw)
-            and all(item.method == "project_placeholder" for item in resolved)
-        )
-        if fallback_allowed and positions_valid:
-            # Use only the description belonging to this real monetary item.
-            # Positional conflicts, explicit project failures and Labor headings
-            # never fall back to text, nor may text create extra amount rows.
-            project_id = _description_project(str(entry.get("work_description") or ""), project_resolver)
-        if not project_id and len(probes) == 1:
-            project_id = _original_project_key(project_raw, resolved[0])
-            if project_id:
-                diagnostics.append(f"item:{pos}:project_original_name")
-        if len(project_ids) > 1:
-            reasons.append(f"item:{pos}:multiple_projects_without_item_amounts")
         if not project_id:
-            if fallback_allowed:
-                diagnostics.append(f"item:{pos}:no_project_name")
-            else:
-                reasons.append(f"item:{pos}:project_unresolved")
+            diagnostics.append(f"item:{pos}:no_project_name")
+        elif project_id.startswith("raw:"):
+            diagnostics.append(f"item:{pos}:project_original_name")
         raw_supplier = entry.get("supplier") or vendor_raw
         vendor = vendor_resolver.resolve(str(raw_supplier))
         vendor_id = vendor.vendor_id if vendor.state == "confirmed" else ""
@@ -412,6 +457,7 @@ def adapt_source_transaction(
                 amount,
                 code,
                 work,
+                project_evidence=(project_field, project_caption) if project_field else (),
                 source_supplier_name=raw_supplier if isinstance(raw_supplier, str) and vendor.state == "unmatched" else "",
             )
         )

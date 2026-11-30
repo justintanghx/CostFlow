@@ -39,6 +39,8 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import pandas as pd
 
+from costflow.project_addresses import DOC_NUMBER, WRONG_ADDRESS, site_mentions
+
 try:
     from rapidfuzz import fuzz
     from rapidfuzz import process as _rf_process
@@ -399,8 +401,17 @@ def _streets_compatible(first: str, second: str) -> bool:
     return (compound_head(left[0], right) or compound_head(right[0], left)
             or SequenceMatcher(None, "".join(left), "".join(right)).ratio() >= 0.86)
 
+def _directory_address_cores(name: str) -> list[str]:
+    """A parenthesis in a directory caption can explicitly name another address."""
+    cores = expanded_address_cores(name)
+    for alternate in re.findall(r"\(([^()]+)\)", name):
+        if re.fullmatch(r"\d+[a-z]?\s+[\w .'-]+", alternate.strip(), re.I):
+            cores.extend(expanded_address_cores(alternate))
+    return list(dict.fromkeys(cores))
+
+
 def _project_name_doors(name: str) -> set[str]:
-    doors = {_door_number(core) for core in expanded_address_cores(name)} - {""}
+    doors = {_door_number(core) for core in _directory_address_cores(name)} - {""}
     doors.update(match.group(1) for match in _ADDRESS_DOOR_RE.finditer(_name_key(name)))
     return doors
 
@@ -569,15 +580,19 @@ class ProjectIndex:
         legacy_fuzzy_identity_labels: bool = False,
         original_names: Iterable[str] = (),
         source_aliases: dict[str, str] | None = None,
+        original_scopes: Iterable[str] = (),
     ):
         self.source_aliases = source_aliases or {}
         # Ordered financial captions are fallback scopes only. They never
         # become fuzzy master candidates or acquire a standard project ID.
-        self.original_names = {}
-        for caption in original_names:
-            key = _original_caption_key(caption)
-            if key:
-                self.original_names.setdefault(key, caption)
+        self.original_sites = {}
+        self.site_observations = {}
+        for caption in sorted(set(original_names)):
+            for site in site_mentions(caption, project_field=True):
+                self.original_sites.setdefault(site.door, set()).add(site)
+                self.site_observations[site] = self.site_observations.get(site, 0) + 1
+        self.original_scopes = {}
+        self.bind_original_scopes(original_scopes)
         self.all: List[Project] = list(projects)
         self.legacy_fuzzy_identity_labels = bool(legacy_fuzzy_identity_labels)
         self.by_id: Dict[str, Project] = {p.project_id.upper(): p for p in self.all if p.project_id}
@@ -614,7 +629,7 @@ class ProjectIndex:
         self._fuzzy_choice_labels = [choice for choice, _project in self._fuzzy_choices]
         self._norm_core_choices: List[Tuple[str, Project]] = [
             (core, p) for p in self.all if sum(character.isalnum() for character in _name_key(p.name)) >= 3
-            for core in expanded_address_cores(p.name)
+            for core in _directory_address_cores(p.name)
         ]
         self._norm_core_choice_labels = [choice for choice, _project in self._norm_core_choices]
         self._exact_core_projects: dict[str, list[Project]] = {}
@@ -637,12 +652,81 @@ class ProjectIndex:
             else:
                 self._norm_core_doorless.append((_core, _p))
         self._lock = threading.RLock()
+        self.catalog_sites = {}
+        for project in self.all:
+            # Directory evidence may include an alternate door in parentheses.
+            for label in [project.name, *_directory_address_cores(project.name)]:
+                for site in site_mentions(label, project_field=True):
+                    if site.door:
+                        self.catalog_sites.setdefault(site.door, {}).setdefault(project.project_id, set()).add(site)
         self._site_parts = {}
         for project in self.all:
             for component in re.split(r"\s*/\s*|\s*\(", project.name):
                 key = _site_part_key(component)
                 if key and project not in self._site_parts.get(key, ()):
                     self._site_parts.setdefault(key, []).append(project)
+
+    def match_site(self, site):
+        owners = self.catalog_sites.get(site.door, {})
+        if not owners:
+            return None
+        for approximate in (False, True):
+            matches = []
+            for uid, labels in owners.items():
+                if site.city and any(label.city for label in labels) and not any(
+                        label.city == site.city for label in labels):
+                    continue
+                if any(label.part for label in labels) and not site.part:
+                    # A bare base address does not select a specific accounting unit.
+                    continue
+                if any(site.same_street(label, approximate=approximate) for label in labels):
+                    matches.append(self.by_id[uid.upper()])
+            if len(matches) == 1:
+                return self._wrap(site.caption, matches[0], "address_evidence", 1.0 if not approximate else 0.85)
+            if matches:
+                return ProjectMatch(token=site.caption, matched=None, method="address_evidence", ambiguous=matches)
+        return None
+
+    def bind_original_scopes(self, names):
+        for name in names:
+            sites = site_mentions(name, project_field=True)
+            if len(sites) != 1:
+                continue
+            site = sites[0]
+            # An established financial key may retain historical punctuation.
+            # Do not adopt a whole invoice narrative as a project's display name.
+            if _original_caption_key(name) != _original_caption_key(site.caption):
+                continue
+            self.original_scopes.setdefault(site.door, {}).setdefault(site, name)
+            self.original_sites.setdefault(site.door, set()).add(site)
+
+    def original_caption(self, site):
+        # Resolve against the whole source vocabulary, independent of row order.
+        neighbors = self.original_sites.get(site.door, ())
+        conflicting_cities = {other.city for other in neighbors if other.city and
+                              site.same_street(replace(other, city=site.city), approximate=bool(site.door))}
+        if len(conflicting_cities) > 1:
+            return site.caption + (", " + site.city.title() if site.city else "")
+        candidates = [other for other in neighbors
+                      if site.same_street(other, approximate=bool(site.door))]
+        if not candidates:
+            return site.caption
+        qualifiers = [{getattr(other, field) for other in candidates if getattr(other, field)}
+                      for field in ("suffix", "city", "direction")]
+        if any(len(values) > 1 for values in qualifiers):
+            return site.caption + (", " + site.city.title() if site.city else "")
+        # A spelling must be compatible with every member; an ambiguous bridge
+        # between distinct streets cannot make them aliases of each other.
+        if any(not left.same_street(right, approximate=bool(site.door))
+               for i, left in enumerate(candidates) for right in candidates[i+1:]):
+            return site.caption
+        winner = min([site, *candidates],
+                     key=lambda row: (not row.suffix, not row.direction,
+                         -sum(self.site_observations.get(c, 0) for c in candidates if c.street == row.street),
+                         not row.city, row.caption))
+        bound = self.original_scopes.get(site.door, {})
+        return next((bound[c] for c in sorted(candidates, key=lambda c: (c != winner, c.caption, c.city))
+                     if c in bound), winner.caption)
 
     # ---- single-token resolution ---------------------------------------
     def resolve_one(self, token: str) -> ProjectMatch:
@@ -945,6 +1029,12 @@ class ProjectResolver:
         self.index = index or ProjectIndex([])
         self.aliases, self._alias_conflicts = _name_aliases({**self.index.source_aliases, **(aliases or {})})
         self.ignores = {_name_key(v) for v in (ignores or [])}
+        named = {name for name in (*self.index.by_name_lower, *self.aliases)
+                 if not re.search(r"\d", name) and len(name) >= 4
+                 and name not in {"all project", "all projects", "multiple projects"}
+                 and name not in self.ignores and name not in self._alias_conflicts}
+        self.named_mentions = (re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, sorted(named, key=lambda name: (-len(name), name)))) + r")(?!\w)", re.I)
+                               if named else None)
         self._cache: Dict[str, ProjectResolution] = {}
 
     def resolve_token(self, token: str) -> ProjectResolution:
@@ -999,9 +1089,127 @@ class ProjectResolver:
         if not res.project_id and res.state != "ignored":
             key = _original_caption_key(raw)
             if key and "|" not in raw:
-                res.original_name = self.index.original_names.get(key, raw)
+                sites = site_mentions(raw, project_field=True)
+                if len(sites) == 1:
+                    res.original_name = self.index.original_caption(sites[0])
         self._cache[cache_key] = res
         return res
+
+    def _door_site(self, door):
+        known = self.resolve_token(door)
+        if known.state == "ignored":
+            return None
+        if known.project_id:
+            return known
+        if known.candidates or self.index.catalog_sites.get(door):
+            return None
+        names = {self.index.original_caption(site) for site in self.index.original_sites.get(door, ())
+                 if site.street and not site.part}
+        if len(names) == 1 and all(not site.part for site in self.index.original_sites[door]):
+            return ProjectResolution(door, original_name=names.pop())
+        return None
+
+    def _known_street_mentions(self, line):
+        """Recover abbreviated addresses embedded in prose using corroborated street text."""
+        found = []
+        for door in re.finditer(r"(?<![\w#$.,:/-])(\d{1,6}[a-z]?)\s+", line, re.I):
+            if DOC_NUMBER.search(line[:door.start()]):
+                continue
+            number = door[1].lower()
+            observed = set(self.index.original_sites.get(number, ()))
+            for entries in self.index.catalog_sites.get(number, {}).values():
+                observed.update(entries)
+            words = []
+            for word in re.finditer(r"\S+", line[door.end():]):
+                literal = word[0].strip(".,:;()").casefold()
+                if len(words) == 6 or not literal or not literal.replace("-", "").isalnum():
+                    break
+                words.append(literal)
+                if word[0].endswith((",", ":", ";")):
+                    break
+            options = []
+            for size in range(len(words), 0, -1):
+                part = f"{number} {' '.join(words[:size])}"
+                options = [site for site in site_mentions(part, project_field=True)
+                           if any(site.same_street(other) for other in observed)]
+                if options:
+                    break
+            found.extend(options)
+        return found
+
+    def field_projects(self, value, *, project_field):
+        """Return distinct project evidence from a single project or narrative field."""
+        text = _name_text(value)
+        if not text:
+            return []
+        results = {}
+        for component in project_label_positions(text, self):
+            for label in numbered_address_parts(str(component or "")):
+                label = label.strip()
+                if not label or is_project_placeholder(label):
+                    continue
+                key = _name_key(label)
+                if project_field and re.fullmatch(r"[1-9]\d{0,4}(?:\s*[,，&、]\s*[1-9]\d{0,4})*", key):
+                    numbers = re.findall(r"\d+", key)
+                    if not (len(numbers) > 1 and re.fullmatch(r"\d{1,3}(?:,\d{3})+", key)):
+                        for number in numbers:
+                            if owner := self._door_site(number):
+                                results.setdefault(owner.key, owner)
+                    continue
+                coded = _PROJECT_NUMBER_LABEL.fullmatch(label)
+                if key in self.ignores:
+                    continue
+                direct = (coded or key in self.aliases or key in self.index.by_name_lower
+                          or (project_field and re.fullmatch(r"\d{1,5}[a-z]?", key)))
+                if direct:
+                    resolved = self.resolve_token(label)
+                    if resolved.state == "ignored" or resolved.method == "number_name_conflict":
+                        continue
+                    if resolved.project_id and (
+                        coded or key in self.aliases or key in self.index.by_name_lower
+                        or (resolved.method == "door" and project_field)
+                    ):
+                        results.setdefault(resolved.project_id, resolved)
+                        continue
+                probe = coded[2] if coded else label
+                for line in probe.splitlines():
+                    if WRONG_ADDRESS.search(line):
+                        continue
+                    if self.named_mentions:
+                        for found in self.named_mentions.finditer(_name_key(line)):
+                            known = self.resolve_token(found[0])
+                            if known.project_id:
+                                results.setdefault(known.project_id, known)
+                    part = _site_part_key(line.strip())
+                    if part:
+                        known = self.resolve_token(line.strip())
+                        if known.project_id:
+                            results.setdefault(known.project_id, known)
+                sites = []
+                for line in probe.splitlines():
+                    if WRONG_ADDRESS.search(line) and not re.search(r"\b(?:job site|project|work site)\s*:", line, re.I):
+                        continue
+                    mentions = site_mentions(_spaced_address_door(line), project_field=project_field)
+                    sites.extend(mentions or self._known_street_mentions(line))
+                for site in sites:
+                    caption = site.caption
+                    if _name_key(caption) in self.ignores:
+                        continue
+                    match = self.index.match_site(site) if site.door else None
+                    if match and match.is_matched:
+                        resolved = self._from_project(caption, match.matched, match.method, match.score, "suggested")
+                    elif site.door and self.index.catalog_sites.get(site.door) and _name_key(caption) not in self.aliases:
+                        resolved = ProjectResolution(caption, state="ambiguous" if match else "unmatched")
+                    else:
+                        resolved = self.resolve_token(caption)
+                    if not resolved.project_id:
+                        if not project_field and site.door and not site.suffix and not any(
+                            site.same_street(candidate) for candidate in self.index.original_sites.get(site.door, ())
+                        ):
+                            continue
+                        resolved = replace(resolved, original_name=self.index.original_caption(site))
+                    results.setdefault(resolved.project_id or resolved.original_name, resolved)
+        return list(results.values())
 
     def resolve_text(self, text: str) -> List[ProjectResolution]:
         tokens = [t.strip() for t in project_label_positions(_name_text(text), self) if t.strip()]

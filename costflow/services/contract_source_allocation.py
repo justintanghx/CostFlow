@@ -134,6 +134,7 @@ class FlowDetail:
     invoice_relation_state: str = ""
     source_supplier_name: str = ""
     code_protected: bool = False
+    project_evidence: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

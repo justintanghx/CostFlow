@@ -432,7 +432,7 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
             raise ValueError("allocation_invalid")
         allocation = FlowAllocation(**{key: item for key, item in value.items() if key not in {
             "supplier_key", "amount_origin", "observed_source_total_minor",
-            "effective_source_total_minor", "manual_source_delta_minor", "source_work", "pre_physical_code"}})
+            "effective_source_total_minor", "manual_source_delta_minor", "source_work", "project_evidence", "pre_physical_code"}})
         if (type(allocation.amount_minor) is not int
                 or not isinstance(allocation.contract_id, str)
                 or not isinstance(allocation.source_item_id, str) or not allocation.source_item_id
