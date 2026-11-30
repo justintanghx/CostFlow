@@ -474,7 +474,7 @@ async def supports_resolved_source_scope(cur, *, org_id, source_key, record_keys
     return bool((await cur.fetchone())["supported"])
 
 
-async def incoming_project_candidates(cur, *, source_key, rows, allocation_groups=None, contract_candidates=None, recognition_peers=None):
+async def incoming_project_candidates(cur, *, source_key, rows, allocation_groups=None, contract_candidates=None, recognition_peers=None, persisted=False):
     """Read fences only: final financial ownership comes from resolved deltas."""
     from costflow.constants import EMPTY_PROJECT_BUCKET_ID
 
@@ -494,7 +494,9 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
     from costflow.project_addresses import site_mentions
     from costflow.services.source_flow_details import source_project_captions
 
-    incoming = [source_business_values(row, source_key) for row in rows]
+    # Database-loaded rows retain the original amount and cell override provenance
+    # needed to validate a bound form after a manual amount edit.
+    incoming = rows if persisted else [source_business_values(row, source_key) for row in rows]
     observed = source_project_captions(incoming)
     prior = [row["original_name"] for row in projects if row.get("original_priority", 3) == 2]
     projects.extend({"original_name": value} for value in sorted(observed))

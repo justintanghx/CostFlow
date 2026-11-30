@@ -103,7 +103,7 @@ async def incremental_contract_scope(cur, owners):
             inputs[row["source_key"]].append(row)
         for source, rows in inputs.items():
             candidates = set()
-            await incoming_project_candidates(cur, source_key=source, rows=rows, contract_candidates=candidates)
+            await incoming_project_candidates(cur, source_key=source, rows=rows, contract_candidates=candidates, persisted=True)
             for key, project, vendor, name, contract_id in candidates:
                 if contract_id in owners or matches(project, vendor, name):
                     keys.add((source, key))

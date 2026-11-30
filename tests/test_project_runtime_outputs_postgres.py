@@ -261,7 +261,8 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
                                       "select 'local','directory-peer-'||i,'Peer '||i from generate_series(1,8) i")
                     await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
                                       "select org_id,project_id,'yes' from cloud_project_master where org_id='local'")
-                    await cur.execute("update source_transactions set sw_project_addr='Published project', "
+                    await cur.execute("update cloud_project_master set project_name='286 Cedar Spur Rd' where project_id='project-1'")
+                    await cur.execute("update source_transactions set sw_project_addr='286 Cedar Spur Rd', "
                                       "sw_cost_code='01-01-0010' where record_key in ('published-1','published-2')")
                     await cur.execute("insert into source_transactions(source_key,record_key,request_no,payee,amount,flow_type,status,"
                                       "sw_project_addr,sw_cost_code) select 'ramp','directory-'||i,i::text,'Recipient A','1',"
@@ -289,7 +290,7 @@ def test_directory_change_reuses_many_project_facts_and_publishes_matching_clien
             assert completed.completed == 4, completed
             assert compact_fact_bodies
             # Renaming the only matching master moves its original-text payments into a new group.
-            raw_group = "raw:Published project"
+            raw_group = "raw:286 Cedar Spur Rd"
             assert {pid for pid, kind in encoded_fact_bodies if kind == "compact"} == {"project-1", raw_group}
             assert sorted(pid for pid, kind in encoded_fact_bodies if kind == "full") == sorted((*projects, raw_group))
             assert len(encoded_shared_directories) == 1

@@ -7,6 +7,7 @@ from business_api.compute_projection_jobs import run_compute_projection_jobs
 from business_api.models import ComputeJobStartRequest, UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.project_grouping import project_group_sql
+from costflow.constants import EMPTY_PROJECT_BUCKET_ID
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 from tests.test_source_flow_evidence import payment_source
@@ -83,8 +84,8 @@ def test_exact_descriptions_and_global_labels_publish_without_guessing(postgres_
                         assert [float(row["split_amount"]) for row in nonliteral] == [31.17, 68.83]
                         assert all(not row["recognized_project_id"] for row in nonliteral)
                         assert all(row["recognized_project_state"] == "unmatched" for row in nonliteral)
-                        assert all(row["project_name"] == "All Day Inspections" for row in nonliteral)
-                        assert all(row["project_group"] == "raw:All Day Inspections" for row in nonliteral)
+                        assert all(not row["project_name"] for row in nonliteral)
+                        assert all(row["project_group"] == "raw:" + EMPTY_PROJECT_BUCKET_ID for row in nonliteral)
                         assert all(row["project_group"] not in {"A", "ALL"} for row in nonliteral)
                         # Source-item/work evidence may remain; no contract may be invented.
                         assert all(not row["contract_allocation"].get("contract_id") for row in nonliteral)

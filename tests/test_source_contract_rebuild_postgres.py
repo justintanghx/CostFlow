@@ -17,7 +17,7 @@ from business_api.source_contract_rebuild import (
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 from tests.test_project_analysis_outputs_postgres import _show_fixture_projects_in_cost_summary
-from tests.test_source_contract_import import parse
+from tests.test_source_contract_import import manifest, parse
 
 postgres_dsn = _postgres_dsn
 
@@ -161,7 +161,9 @@ def test_source_amount_override_reaches_actual_flow_job_and_keeps_original(postg
                     ("record_key", "source_key", "source_record_id", "request_no", "amount")) + (json.dumps(source["raw_json"]),))
                 await conn.execute("insert into cell_state(record_id,\"column\",value,is_user_modified,updated_at) "
                                    "values(%s,'amount','70',1,0)", (record_id_for_key(source["record_key"]),))
-            response = await apply_business_file_import(repo, parse(), user=UserContext(user_id="actor", role="super_admin"),
+            capture = manifest()
+            capture["capture"]["records"][0]["fields"]["vendor"] = "Contract Supplier"
+            response = await apply_business_file_import(repo, parse(capture), user=UserContext(user_id="actor", role="super_admin"),
                 impact=ImpactGraph().resolve("import", "contract_ledger"), operation_id="manual-source-amount",
                 diagnostics_id="manual-source-amount", actor_session_id="test-session")
             job = next(j for j in response["queued_jobs"] if j["job_type"] == "rebuild_split_rows")
@@ -498,7 +500,7 @@ def test_actual_import_enqueues_and_executes_bounded_flow_job(
         user = UserContext(user_id="official-import-actor", role="super_admin")
         source = payment_source()
         source["raw_json"]["_original_form"]["record"]["fields"][
-            "Payment Details (Project Expense - Hard Cost)-Project"] = "New raw group"
+            "Payment Details (Project Expense - Hard Cost)-Project"] = "348 Garden Way"
         manual_key = "speed:manual"
         manual_id = record_id_for_key(manual_key)
         try:
@@ -507,7 +509,7 @@ def test_actual_import_enqueues_and_executes_bounded_flow_job(
                     f"select project_id from {project_directory_sql()} p where org_id='local' "
                     "and coalesce(is_deleted,0)=0")).fetchall()}
                 assert "project-1" in baseline_projects
-                assert baseline_projects.isdisjoint({"S0047", "raw:345 Morse", "raw:New raw group"})
+                assert baseline_projects.isdisjoint({"S0047", "raw:345 Morse", "raw:348 Garden Way"})
                 await conn.execute(
                     "insert into cloud_project_master(org_id,project_id,project_number,project_name,raw_json) "
                     "values('local','S0047','S0047','975 Berry Ave','{}')"
@@ -558,9 +560,15 @@ def test_actual_import_enqueues_and_executes_bounded_flow_job(
             async with repo._pool.connection() as conn:
                 result = await run_compute_projection_jobs(conn, max_jobs=1, target_job_id=fingerprint.job_id)
                 assert result.completed == 1 and result.failed == 0, result.model_dump()
+            async with repo._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    snapshot = await read_rebuild_snapshot(cur, org_id="local")
+            capture = manifest()
+            capture.update(mode="replace_all_recoverable", operation_scope="organization",
+                           expected_ledger_hash=ledger_snapshot_hash(snapshot))
             response = await apply_business_file_import(
                 repo,
-                parse(),
+                parse(capture),
                 user=user,
                 impact=ImpactGraph().resolve("import", "contract_ledger"),
                 operation_id="official-source-import",
@@ -708,16 +716,16 @@ def test_actual_import_enqueues_and_executes_bounded_flow_job(
                     await cur.execute("select project_id,values from business_project_financial_snapshot_read "
                                       "where output_revision=(select max(output_revision) from business_project_rollup_outputs)")
                     values = {row["project_id"]: row["values"] for row in await cur.fetchall()}
-                    assert set(values) == baseline_projects | {"S0047", "raw:345 Morse", "raw:New raw group"}
+                    assert set(values) == baseline_projects | {"S0047", "raw:345 Morse", "raw:348 Garden Way"}
                     for project_id, baseline in baseline_values.items():
                         assert {key: values[project_id][key] for key in baseline} == baseline
-                    for project_id, amount in (("raw:345 Morse", 1755.29), ("raw:New raw group", 100)):
+                    for project_id, amount in (("raw:345 Morse", 1755.29), ("raw:348 Garden Way", 100)):
                         assert values[project_id]["summary_incurred_cost"] == amount
                         assert values[project_id]["summary_paid_amount"] == amount
                     await cur.execute("select project_id,sum(split_amount) as amount from business_supplier_rollup_rows "
                                       "where project_id like 'raw:%%' group by project_id")
                     assert {row["project_id"]: row["amount"] for row in await cur.fetchall()} == {
-                        "raw:345 Morse": Decimal("1755.29"), "raw:New raw group": Decimal("100")}
+                        "raw:345 Morse": Decimal("1755.29"), "raw:348 Garden Way": Decimal("100")}
                     await cur.execute("select * from split_rows order by row_id")
                     assert await cur.fetchall() == manual_before
                     await cur.execute("select * from source_transactions order by record_key")

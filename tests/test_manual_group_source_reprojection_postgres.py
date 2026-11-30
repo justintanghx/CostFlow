@@ -14,7 +14,7 @@ from tests.test_manual_group_source_reprojection import (
     retained_project_name_inputs,
     retained_unsplit_speed_tree,
 )
-from tests.test_source_contract_import import parse
+from tests.test_source_contract_import import manifest, parse
 from tests.test_source_flow_evidence import payment_source
 
 postgres_dsn = _postgres_dsn
@@ -73,7 +73,9 @@ def test_actual_flow_job_preserves_partial_manual_group_and_independent_refresh(
                             "values('local',%s,'[]','{}')", (chosen["row_id"],))
                     await cur.execute("select to_jsonb(s) as value from split_rows s order by row_id")
                     before = await cur.fetchall()
-            response = await apply_business_file_import(repo, parse(),
+            capture = manifest()
+            capture["capture"]["records"][0]["fields"]["vendor"] = "Contract Supplier"
+            response = await apply_business_file_import(repo, parse(capture),
                 user=UserContext(user_id="actor", role="super_admin"),
                 impact=ImpactGraph().resolve("import", "contract_ledger"),
                 operation_id="partial-manual-source-group", diagnostics_id="partial-manual-source-group",
