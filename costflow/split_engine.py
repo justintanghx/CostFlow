@@ -1668,17 +1668,20 @@ class SplitEngine:
                 len(detail_projects) == len(code_raw)
                 or (len(code_raw) <= 1 and len(detail_projects) == len(proj_raw))
             )
-            row_projects = detail_projects if order_source_ok else proj_raw
-            # 二级行名字一律显示 L1(sw_project_addr) 的干净项目名 (item 1C)。当
-            # row_projects 取自 desc_details 时，其文本带 "N days at <项目>" 措辞，
-            # 这里把每段映射回对应的 L1 token；金额/成本码仍按 row_projects 顺序配对
-            # （顺序与配对关系完全不变，只替换显示名）。order_source_ok 为 False 时
-            # row_projects 已是 proj_raw(干净 L1)，无需映射。
-            display_projects = (
-                [project_name_from_detail(seg, proj_raw) for seg in row_projects]
-                if order_source_ok
-                else row_projects
-            )
+            display_projects = list(proj_raw)
+            if order_source_ok:
+                mapped = []
+                for detail in detail_projects:
+                    label = project_name_from_detail(detail, proj_raw)
+                    if label not in proj_raw:
+                        matches = resolver.field_projects(detail, project_field=False)
+                        label = (matches[0].project_name or matches[0].original_name) if len(matches) == 1 else ""
+                    mapped.append(label)
+                if all(label and label in proj_raw for label in mapped):
+                    display_projects = mapped
+                else:
+                    order_source_ok = False
+            row_projects = display_projects
 
             if len(codes) <= 1 and not (
                 has_entry_amounts and len(code_raw) == len(row_projects)

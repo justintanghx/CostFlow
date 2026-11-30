@@ -312,7 +312,7 @@ def native_speed_details(form):
             row[key] = value
         if not set(roles.values()).intersection(row):
             raise ValueError("native_speed_no_recognized_detail")
-        if evidence := form_project_text(cells):
+        if evidence := form_project_text(cells, observed_work=row.get("work_description")):
             row["project_evidence"] = evidence
         rows.append(row)
     return rows

@@ -587,10 +587,8 @@ class ProjectIndex:
         # become fuzzy master candidates or acquire a standard project ID.
         self.original_sites = {}
         self.site_observations = {}
-        for caption in sorted(set(original_names)):
-            for site in site_mentions(caption, project_field=True):
-                self.original_sites.setdefault(site.door, set()).add(site)
-                self.site_observations[site] = self.site_observations.get(site, 0) + 1
+        self.observed_captions = set()
+        self.observe_original_names(original_names)
         self.original_scopes = {}
         self.bind_original_scopes(original_scopes)
         self.all: List[Project] = list(projects)
@@ -686,6 +684,13 @@ class ProjectIndex:
             if matches:
                 return ProjectMatch(token=site.caption, matched=None, method="address_evidence", ambiguous=matches)
         return None
+
+    def observe_original_names(self, names):
+        for caption in sorted(set(names) - self.observed_captions):
+            self.observed_captions.add(caption)
+            for site in site_mentions(caption, project_field=True):
+                self.original_sites.setdefault(site.door, set()).add(site)
+                self.site_observations[site] = self.site_observations.get(site, 0) + 1
 
     def bind_original_scopes(self, names):
         for name in names:

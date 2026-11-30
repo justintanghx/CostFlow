@@ -27,6 +27,39 @@ def payment_vendor_links(instance):
     return (str(UUID(links[0]["instance_codes"][0])),)
 
 
+async def reproject_archived_page(repository, user, session_id, period, check_actor):
+    """Use the authorized import path on a bounded selection of already captured forms."""
+    from costflow.integrations.native_approval_source import CHANNELS
+
+    from .lark_provider import LarkSettings
+    from .native_approval_import import import_archived_page
+
+    await check_actor()
+    settings = LarkSettings.from_env()
+    template = str(period.approval_code)
+    codes = list(dict.fromkeys(period.archived_instance_codes))
+    if settings.org_id != user.org_id or template not in CHANNELS:
+        raise ValueError("native_approval_archive_scope_invalid")
+    if (not codes or len(codes) > period.page_size or period.page_token or
+            not 0 < period.end_time - period.start_time <= 30 * 86400000):
+        raise ValueError("native_approval_archive_selection_invalid")
+    async with repository._pool.connection() as conn, conn.cursor() as cur:
+        await cur.execute("""select instance_code,instance->>'start_time' as started
+            from business_native_approval_instances where org_id=%s and tenant_key=%s
+            and approval_code=%s and instance_code=any(%s::uuid[])""",
+            (user.org_id, settings.tenant_key, period.approval_code, codes))
+        stored = await cur.fetchall()
+    if len(stored) != len(codes) or any(
+            not str(row["started"] or "").isdigit()
+            or not period.start_time <= int(row["started"]) <= period.end_time for row in stored):
+        raise ValueError("native_approval_archive_selection_changed")
+    result = await import_archived_page(repository, user, session_id, settings.tenant_key,
+                                        template, [str(code) for code in codes], check_actor)
+    return {"archived": len(stored), "source_batch_id": result.source_batch_id,
+            "changed_record_keys": result.changed_record_keys, "queued_jobs": result.queued_jobs,
+            "processing_errors": result.authoritative_readback.get("native_approval_failures", {})}
+
+
 async def capture_page(
     repository,
     user,

@@ -39,7 +39,7 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
         user = UserContext(user_id="native-test", role="admin")
         template = "ea761c59-6afc-4c28-80e0-ebbbcc799443"
         code = str(UUID(int=123))
-        data = {"instance_code":code,"approval_code":template,"serial_number":"T123",
+        data = {"instance_code":code,"approval_code":template,"serial_number":"T123","start_time":"10",
                 "status":"APPROVED","form":[{"name":"Confirm Total Amount","value":40,"ext":{"currency":"USD"}},
                 {"name":"Vendor Name","value":"Test Vendor"},{"type":"fieldList","id":"details","name":"Payment Details",
                  "value":[[{"name":"Amount","value":40},{"name":"Project Name","value":"Test"}]]}]}
@@ -128,6 +128,12 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
                 monkeypatch.setattr(LarkSettings,"from_env",lambda:settings)
                 monkeypatch.setattr(native,"LarkReadTransport",Reader)
                 window = NativeApprovalPage(approval_code=template,start_time=1,end_time=1000)
+                selected = window.model_copy(update={"archived_instance_codes": [UUID(code)]})
+                archive = await native.reproject_archived_page(repo, user, "test-session", selected, check)
+                assert archive["archived"] == 1 and not archive["queued_jobs"] and not reads
+                with pytest.raises(ValueError, match="archive_selection_changed"):
+                    await native.reproject_archived_page(repo, user, "test-session",
+                        selected.model_copy(update={"start_time": 11}), check)
                 async def advance():
                     return await process_window_page(repo,user,"test-session",window,check)
                 failed = await advance()

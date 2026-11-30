@@ -91,6 +91,14 @@ source import transaction before advancing the cursor. That transaction reconcil
 the tenant instance with the existing request, protects manual cells and queues
 recognition and financial work when the effective input changes.
 
+For historical project recognition, the same administrator endpoint accepts
+`archived_instance_codes` in a page for the original template and time range.
+It reads the organization's stored instances, reuses the authorized incremental
+import, and returns the source batch, changed keys and processing errors.
+Provider capture remains available for missing instances. Archive replay leaves
+the nightly cursor intact.
+
+
 An authorized administrator can retrieve the full document with
 `GET /source/refresh/native-approvals/{instance_code}`. After 095 and 096,
 `BUSINESS_API_NATIVE_APPROVAL_RUNTIME_ENABLED=1` installs the two workers.

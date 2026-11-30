@@ -36,6 +36,7 @@ class NativeApprovalPage(BaseModel):
     end_time: int = Field(gt=0)
     page_size: int = Field(default=20, ge=1, le=100)
     page_token: str = Field(default="", max_length=4096)
+    archived_instance_codes: list[UUID] = Field(default_factory=list, max_length=100)
 
 
 def create_source_refresh_router(authority, original_form_handler=None, native_handler=None, native_read=None):

@@ -757,8 +757,12 @@ class WorkbookMixin:
             else:
                 # Explicit local rescue/test mode retains the legacy engine.
                 try:
+                    from costflow.services.source_flow_details import source_project_captions
                     from costflow.split_engine import SplitEngine
 
+                    target_index = split_engine.project_index if split_engine is not None else self._costflow_projects
+                    if target_index is not None:
+                        target_index.observe_original_names(source_project_captions(rec.raw for rec in records))
                     if split_engine is not None:
                         self._costflow_split_engine = split_engine
                     else:

@@ -3622,6 +3622,10 @@ def create_app(
             operation_id=operation_id, diagnostics_id=diagnostics_id, before_commit=before_commit)
 
     async def native_approval_handler(user, session, body, check_actor):
+        if body.archived_instance_codes:
+            from .native_approval_instances import reproject_archived_page
+
+            return await reproject_archived_page(app.state.repository, user, session, body, check_actor)
         from .native_approval_schedule import process_window_page
         return await process_window_page(app.state.repository, user, session, body, check_actor)
 

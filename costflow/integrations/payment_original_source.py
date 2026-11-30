@@ -203,7 +203,7 @@ def native_payment_details(instance, *, amount_controls=None):
                                 and (c.get("id"), c.get("name")) in accounting_fields for c in controls)):
                     continue
                 raise ValueError("native_payment_no_recognized_detail")
-            if evidence := form_project_text(controls):
+            if evidence := form_project_text(controls, observed_work=row.get("work_description")):
                 row["project_evidence"] = evidence
             rows.append(row)
     return rows or None
