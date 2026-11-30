@@ -110,3 +110,35 @@ def test_independent_lines_keep_verified_sites_and_ignore_invoice_amount(sites, 
     result = adapt("Multiple Projects", work=f"Vendor\n{sites}\nInvoice Amount: $11.13")
     assert result.ready and [item.project_id for item in result.details] == expected
     assert [item.amount_minor for item in result.details] == ([557, 556] if len(expected) == 2 else [1113])
+
+
+
+def test_address_lists_preserve_distinct_dwelling_and_unit_evidence():
+    projects = resolver([make_project("BASE", "74 River Way Concord CA 94518"),
+                         make_project("ADU", "74 River Way (ADU)"),
+                         make_project("OTHER", "509 Walnut Drive")])
+    def resolved(text):
+        return [item.project_id or item.original_name
+                for item in projects.field_projects(text, project_field=True)]
+    assert resolved("74 River Wy,Concord, CA 94518") == ["BASE"]
+    assert resolved("74 River Way (ADU)") == ["ADU"]
+    assert resolved("74 River Way, Concord, CA 94518 – Unit B") == ["74 River Way Unit B"]
+    assert resolved("74 River Way B, Concord CA 94518") == ["74 River Way Unit B"]
+    assert resolved("74 River Wy,509 Walnut Drive, 2879 Vine") == ["BASE", "OTHER", "2879 Vine"]
+
+
+
+def test_ocr_street_variant_uses_the_same_door_and_road_type():
+    projects = resolver([make_project("R", "780 Garnet Way")])
+    assert [item.project_id for item in projects.field_projects("780 Gamet Wy", project_field=True)] == ["R"]
+    assert all(not item.project_id for item in projects.field_projects("780 Gamet Road", project_field=True))
+
+
+
+@pytest.mark.parametrize("parent_cost,child_cost,expected", [(True, False, "P"), (False, True, "CH")])
+def test_directory_lot_child_supplies_the_parent_address(parent_cost, child_cost, expected):
+    projects = resolver([make_project("P", "999 Silver Way, Fremont, CA 94538", participates_in_cost=parent_cost),
+                         make_project("CH", "Lot 7", parent_id="P", participates_in_cost=child_cost)])
+    result = projects.field_projects("999 Silver Wy, Fremont CA 94538 - Lot 7", project_field=True)
+    assert [item.project_id for item in result] == [expected]
+    assert not projects.field_projects("18 working", project_field=True)

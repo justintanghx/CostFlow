@@ -651,10 +651,27 @@ class ProjectIndex:
         self.catalog_sites = {}
         for project in self.all:
             # Directory evidence may include an alternate door in parentheses.
-            for label in [project.name, *_directory_address_cores(project.name)]:
-                for site in site_mentions(label, project_field=True):
-                    if site.door:
-                        self.catalog_sites.setdefault(site.door, {}).setdefault(project.project_id, set()).add(site)
+            full_sites = site_mentions(project.name, project_field=True)
+            alternatives = (site for label in _directory_address_cores(project.name)
+                            for site in site_mentions(label, project_field=True)
+                            if not any(replace(site, part=full.part).same_street(full)
+                                       for full in full_sites))
+            for site in (*full_sites, *alternatives):
+                if site.door:
+                    self.catalog_sites.setdefault(site.door, {}).setdefault(project.project_id, set()).add(site)
+        # A directory child may be named only "Lot 12". Its explicit parent
+        # supplies the address; _wrap selects the configured accounting owner.
+        for project in self.all:
+            parent = self.child_to_parent.get(project.project_id.upper())
+            unit = re.fullmatch(r"(lot|unit|suite|apt)\s*#?\s*([a-z]?\d+[a-z]?|[a-z])",
+                                project.name.strip(), re.I)
+            if parent and unit:
+                qualifier = unit[1].lower() + " " + unit[2].upper()
+                for owners in self.catalog_sites.values():
+                    base = owners.get(parent.project_id, ())
+                    if base:
+                        owners.setdefault(project.project_id, set()).update(
+                            replace(site, part=qualifier) for site in base if not site.part)
         self.directory_cities = {site.city for owners in self.catalog_sites.values()
                                  for sites in owners.values() for site in sites if site.city}
         self.city_cache = {}

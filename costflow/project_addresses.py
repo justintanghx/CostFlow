@@ -33,6 +33,7 @@ SUFFIXES = {
     "trail": "trl",
     "highway": "hwy",
     "way": "way",
+    "wy": "way",
     "square": "sq",
 }
 SUFFIXES.update({short: short for short in tuple(SUFFIXES.values())})
@@ -77,14 +78,20 @@ WRONG_ADDRESS = re.compile(
     re.I,
 )
 NON_SITE = re.compile(
-    r"\b(?:invoice|budget|amount|payment|balance|salary|payroll|reimbursement|stipend|hours?|days?|dollars?|usd|sqft|sf|square feet|commission|bonus|mileage|per diem|tax|bathroom|kitchen|drywall|framing|refund|install(?:ation)?|repair|concrete|contractor|plumbing|delivery|story|stories|lumber|hours?|sides?|pieces?|pcs|inspection|install|build|approved|labor|materials?|work|phase|months?|weeks?|years?|feet|ft|links?|report|rent|deposit|per|at|for|units?\s+of)\b",
+    r"\b(?:invoice|budget|amount|payment|balance|salary|payroll|reimbursement|stipend|hours?|days?|dollars?|usd|sqft|sf|square feet|commission|bonus|mileage|per diem|tax|bathroom|kitchen|drywall|framing|refund|install(?:ation)?|repair|concrete|contractor|plumbing|delivery|story|stories|lumber|hours?|sides?|pieces?|pcs|inspection|install|build|approved|labor|materials?|work(?:ing)?|phase|months?|weeks?|years?|feet|ft|links?|report|rent|deposit|per|at|for|units?\s+of)\b",
     re.I,
 )
 DOC_NUMBER = re.compile(
     r"(?:\b(?:invoice|inv|order|receipt|budget|po|check|amount|date)\s*(?:id|no\.?|number)?\s*[#:=-]?\s*|\$\s*)$",
     re.I,
 )
-SPLIT = re.compile(r"[\n;|，；]+|\s+/\s+|\s+(?:and|&)\s+(?=\d+\s+\D)", re.I)
+SPLIT = re.compile(
+    rf"[\n;|，；]+|\s+/\s+|\s+(?:and|&)\s+(?=\d+\s+\D)"
+    rf"|(?:,(?=\s)|(?<!\d),)\s*(?={DOOR}\s+{WORD}\b)", re.I,
+)
+UNIT_AFTER_CITY = re.compile(r"^\s*[,;–—-]?\s*(?=(?:unit|lot|suite|apt|apartment)\b)", re.I)
+DWELLING = re.compile(r"^\s*(?:[-–—(]\s*)?(j?adu)\b(?=\s*(?:\)|,|$))", re.I)
+UNIT_LETTER = re.compile(r"^\s+([a-z])(?=\s*(?:,|$))", re.I)
 
 
 @dataclass(frozen=True)
@@ -102,7 +109,8 @@ class Site:
             v.upper() if v in DIRECTIONS else (v if v[0].isdigit() else re.sub(r"^Mc([a-z])", lambda m: "Mc" + m[1].upper(), v.title()))
             for v in self.street.split()
         )
-        return " ".join(x for x in (self.door, street, self.suffix.title(), self.part.title()) if x)
+        part = self.part.upper() if self.part in {"adu", "jadu"} else self.part.title()
+        return " ".join(x for x in (self.door, street, self.suffix.title(), part) if x)
 
     @property
     def direction(self):
@@ -126,6 +134,9 @@ class Site:
             return True
         if not approximate:
             return False
+        if (self.suffix and self.suffix == other.suffix and min(len(a), len(b)) >= 4
+                and a.replace("rn", "m") == b.replace("rn", "m")):
+            return True
         similarity = SequenceMatcher(None, a, b).ratio()
         return min(len(a), len(b)) >= 4 and similarity >= (
             0.76 if self.suffix and self.suffix == other.suffix else 0.84
@@ -189,6 +200,11 @@ def _site(match, tail):
         plain_city = re.fullmatch(r"\s*,\s*([a-z]+(?:[ -][a-z]+){0,3})\s*", tail[part.end():] if part else tail, re.I)
         if plain_city and not NON_SITE.search(plain_city[1]):
             city_name = re.sub(r"\s+ca$", "", plain_city[1].casefold())
+    if city and not part:
+        remaining = tail[city.end():]
+        separator = UNIT_AFTER_CITY.match(remaining)
+        if separator:
+            part = UNIT.match(remaining[separator.end():])
     qualifier = ""
     if part:
         kind = {
@@ -199,6 +215,12 @@ def _site(match, tail):
             "apartment": "apt",
         }.get(part["kind"].lower(), part["kind"].lower())
         qualifier = f"{kind} {part['number'].upper()}"
+    elif building := DWELLING.match(tail):
+        qualifier = building[1].lower()
+    elif letter := UNIT_LETTER.match(tail):
+        qualifier = f"unit {letter[1].upper()}"
+        if next_city := LOCALITY.match(tail[letter.end():]):
+            city_name = (next_city[1] or next_city[3]).lower()
     return Site(
         match["door"].lower(),
         " ".join(words),
