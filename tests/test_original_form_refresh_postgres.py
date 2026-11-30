@@ -202,6 +202,394 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
 
 
 
+@pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
+@pytest.mark.parametrize(("untouched_peer", "global_vendor"), [(False, False), (True, False), (True, True), (True, "recover"), (True, "mixed"), (True, "successor"), (False, "other_source"), (False, "transient")])
+def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postgres_dsn, monkeypatch, untouched_peer, global_vendor):
+    from uuid import UUID
+
+    from psycopg.types.json import Jsonb
+
+    from business_api.native_approval_import import import_archived_page
+    from business_api.vendor_supplier_jobs import (
+        VENDOR_RESOLUTION_COVERAGE_SQL,
+        validate_vendor_resolution_coverage,
+    )
+    from tests.test_business_api_postgres_roundtrip import _schema_scoped_sql
+    from tests.test_source_generation_lease_postgres import (
+        _install_refresh_schema,
+        _refresh_test_admin,
+    )
+
+    monkeypatch.setenv("BUSINESS_SOURCE_FLOW_DELTAS", "1")
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+    _install_refresh_schema(postgres_dsn)
+    with _refresh_test_admin(postgres_dsn) as conn:
+        schema = conn.execute("select current_schema()").fetchone()[0]
+        for name in ("095_native_approval_instances", "096_native_approval_progress"):
+            conn.execute(_schema_scoped_sql(f"business_api/sql/{name}.sql", schema))
+
+    async def scenario():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        repo.source_refresh = PostgresSourceRefresh(repo._pool)
+        user = UserContext(user_id="native-test", role="admin")
+        template = "ea761c59-6afc-4c28-80e0-ebbbcc799443"
+        pages = []
+
+        async def check():
+            pass
+
+        async def execute(job_id):
+            result = await repo.run_queued_compute_jobs(max_jobs=1, target_job_ids=(job_id,))
+            assert [(item.job_id, item.status) for item in result.items] == [(job_id, "succeeded")], result
+
+        try:
+            from tests.test_projection_project_concurrency_postgres import _queue_job
+
+            async with repo._pool.connection() as conn:
+                await _queue_job(conn, "native-prior-financial", [], request_scope={"publication_mode": "deferred_v1"})
+            await execute("native-prior-financial")
+            from tests.test_manual_group_source_reprojection import retained_exact_code_inputs
+
+            _, _, sites, codes, _, source_contracts = retained_exact_code_inputs("07-25-0030")
+            matched = source_contracts[0]
+            async with repo._pool.connection() as conn:
+                for item in codes:
+                    await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values('local',%s,%s,%s)",
+                                       (item["code"], item["description"], item["level"]))
+                await conn.execute("""insert into cloud_contract_ledger(id,org_id,project_id,contract_name,
+                    vendor_id,vendor_name,contract_amount,raw_json) values(%s,'local',%s,%s,'V1','Supplier',20000,%s)""",
+                    (matched["contract_id"], sites[0]["project_id"], matched["contract_name"],
+                     Jsonb(matched["contract_raw_json"])))
+                await conn.execute("""insert into cloud_contract_ledger_lines(id,org_id,contract_id,scope_cost_code,
+                    project_id,split_amount) values(%s,'local',%s,%s,%s,20000)""",
+                    (matched["line_id"], matched["contract_id"], matched["scope_cost_code"], sites[0]["project_id"]))
+            for index in (1, 2):
+                code = str(UUID(int=index))
+                serial, vendor, project = f"S{index}", f"Historic Vendor {index}", f"Historic Site {index}"
+                project_id, vendor_id = f"native-site-{index}", f"native-vendor-{index}"
+                if index == 1:
+                    project_id, vendor_id, project, vendor = sites[0]["project_id"], "V1", sites[0]["project_name"], "Supplier"
+                data = {"instance_code": code, "approval_code": template, "serial_number": serial,
+                        "status": "APPROVED", "form": [
+                            {"name": "Confirm Total Amount", "value": 40, "ext": {"currency": "USD"}},
+                            {"name": "Vendor Name", "value": vendor},
+                            {"type": "fieldList", "id": "details", "name": "Payment Details",
+                             "value": [[{"name": "Amount", "value": 40}, {"name": "Project Name", "value": project}]]}]}
+                async with repo._pool.connection() as conn:
+                    if index == 1 or global_vendor != "transient":
+                        await conn.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local',%s,%s)",
+                                           (project_id, project))
+                    await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values('local',%s,%s)",
+                                       (vendor_id, vendor))
+                    await conn.execute("""insert into business_native_approval_instances
+                        (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                        values('local','tenant',%s,%s,%s,%s,now())""", (code, template, serial, Jsonb(data)))
+                page = await import_archived_page(repo, user, "test-session", "tenant", template, [code], check)
+                jobs = {entry.job_type: entry.job_id for entry in page.queued_jobs}
+                pages.append(jobs)
+                for stage in ("fingerprint_source_rows", "rebuild_split_rows"):
+                    await execute(jobs[stage])
+            await execute(pages[0]["rebuild_vendor_resolution"])
+            async with repo._pool.connection() as conn:
+                coverage = await (await conn.execute(VENDOR_RESOLUTION_COVERAGE_SQL, ("local",))).fetchone()
+                with pytest.raises(RuntimeError, match="missing=1"):
+                    validate_vendor_resolution_coverage(coverage)
+            await execute(pages[1]["rebuild_vendor_resolution"])
+            async with repo._pool.connection() as conn:
+                coverage = await (await conn.execute(VENDOR_RESOLUTION_COVERAGE_SQL, ("local",))).fetchone()
+                assert validate_vendor_resolution_coverage(coverage)["current_resolution_count"] == 2
+                child = await (await conn.execute("""select job_id,operation_id from business_compute_jobs
+                    where job_type='recalculate_contract_rollups' and request_scope->>'source_contract_attribution_stage'='true'"""
+                )).fetchall()
+                assert len(child) == 1
+            await execute(child[0]["job_id"])
+            async with repo._pool.connection() as conn:
+                pair = await (await conn.execute("""select a.contract_ids_json::jsonb as ids,
+                    l.contract_allocation->>'contract_id' as assigned,l.split_amount
+                    from business_flow_projection_leaf_rows l join business_contract_attribution_rows a using(org_id,row_id)
+                    where l.is_leaf and l.source_key='speed_lark' and l.record_key='speed_lark:request:s1'""")).fetchone()
+                assert pair and pair["ids"] == [pair["assigned"]] == [matched["contract_id"]]
+                assert pair["split_amount"] == 40
+            if global_vendor == "transient":
+                from business_api.project_financial_versions import (
+                    _original_source_financial_groups,
+                )
+
+                await execute(pages[0]["recalculate_supplier_rollups"])
+                await execute(pages[0]["recalculate_project_rollups"])
+                await execute(pages[1]["recalculate_supplier_rollups"])
+                original = pages[1]["recalculate_project_rollups"]
+                async with repo._pool.connection() as conn, conn.cursor() as cur:
+                    await cur.execute("select project_ids from business_compute_jobs where job_id=%s", (original,))
+                    old_groups = (await cur.fetchone())["project_ids"]
+                    assert len(old_groups) == 1 and old_groups[0].startswith("raw:")
+                    assert await _original_source_financial_groups(cur, original, old_groups + ["raw:Never Published"]) == set(old_groups)
+                    await cur.execute("select 1 from business_project_financial_publications where project_id=%s", (old_groups[0],))
+                    assert await cur.fetchone() is None
+                    data["form"][-1]["value"][0][-1]["value"] = sites[0]["project_name"]
+                    await cur.execute("update business_native_approval_instances set instance=%s,applied=false where instance_code=%s",
+                                      (Jsonb(data), code))
+                changed = await import_archived_page(repo, user, "test-session", "tenant", template, [code], check)
+                jobs = {entry.job_type: entry.job_id for entry in changed.queued_jobs}
+                for stage in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution"):
+                    await execute(jobs[stage])
+                await execute(jobs["recalculate_supplier_rollups"])
+                await execute(original)
+                await execute(jobs["recalculate_project_rollups"])
+                async with repo._pool.connection() as conn, conn.cursor() as cur:
+                    await cur.execute("select 1 from business_project_financial_current_read where project_id=%s", (old_groups[0],))
+                    assert await cur.fetchone() is None
+                    await cur.execute("select split_amount,recognized_project_id from business_flow_projection_leaf_rows where is_leaf and record_key='speed_lark:request:s2'")
+                    assert await cur.fetchone() == {"split_amount": 40, "recognized_project_id": sites[0]["project_id"]}
+                return
+            if global_vendor == "other_source":
+                for prior in pages:
+                    await execute(prior["recalculate_supplier_rollups"])
+                    await execute(prior["recalculate_project_rollups"])
+                payment_template = "bd3715b7-879f-4014-b3cb-43d3eff9fdb5"
+                payment_code = str(UUID(int=44))
+                payment = {"instance_code": payment_code, "approval_code": payment_template, "serial_number": "P44",
+                           "status": "APPROVED", "form": [
+                               {"name": "Confirm Total Amount", "value": 22, "type": "amount", "ext": {"currency": "USD"}},
+                               {"name": "Vendor Name", "value": "Supplier"},
+                               {"name": "Level", "value": "Project Expense (Hard Cost)"},
+                               {"id": "widget17685074295810001", "type": "fieldList", "value": [[
+                                   {"id": "widget17891538221160001", "type": "radioV2", "value": sites[0]["project_name"]},
+                                   {"id": "widget17685074301300001", "type": "amount", "value": 22}]]}]}
+                async with repo._pool.connection() as conn:
+                    await conn.execute("""insert into business_native_approval_instances
+                        (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                        values('local','tenant',%s,%s,'P44',%s,now())""", (payment_code, payment_template, Jsonb(payment)))
+                    before = await (await conn.execute("""select output_revision,row_fingerprint from
+                        business_source_fingerprint_rows where source_key='speed_lark' and record_key='speed_lark:request:s1'""")).fetchone()
+                async def import_payment():
+                    return await import_archived_page(repo, user, "test-session", "tenant", payment_template, [payment_code], check)
+                page = await import_payment()
+                jobs = {j.job_type: j.job_id for j in page.queued_jobs}
+                async with repo._pool.connection() as conn, conn.cursor() as cur:
+                    from copy import deepcopy
+
+                    from business_api.authority_jobs import fingerprint_source_rows
+
+                    original = await (await cur.execute("select * from business_compute_jobs where job_id=%s",
+                                                        (jobs["fingerprint_source_rows"],))).fetchone()
+                    assert {row["source_key"] for row in original["request_scope"]["source_records"]} == {"speed_lark", "payment_lark"}
+                    forged = deepcopy(original)
+                    forged["request_scope"]["source_records"].append({"source_key": "ramp", "record_key": "unowned"})
+                    with pytest.raises(RuntimeError, match="scope must match"):
+                        await fingerprint_source_rows(cur, forged)
+                for stage in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution"):
+                    await execute(jobs[stage])
+                async with repo._pool.connection() as conn:
+                    completed = await (await conn.execute("""select row_count from business_source_fingerprint_outputs
+                        where job_id=%s""", (jobs["fingerprint_source_rows"],))).fetchone()
+                    assert completed["row_count"] == 1
+                    after = await (await conn.execute("""select output_revision,row_fingerprint from
+                        business_source_fingerprint_rows where source_key='speed_lark' and record_key='speed_lark:request:s1'""")).fetchone()
+                    assert before == after and before
+                    contract = await (await conn.execute("""select job_id from business_compute_jobs where job_type=
+                        'recalculate_contract_rollups' and source_batch_id=%s""", (page.source_batch_id,))).fetchone()
+                await execute(contract["job_id"])
+                async with repo._pool.connection() as conn:
+                    leaves = await (await conn.execute("""select l.source_key,l.split_amount,a.contract_ids_json::jsonb as ids
+                        from business_flow_projection_leaf_rows l join business_contract_attribution_rows a using(org_id,row_id)
+                        where is_leaf and l.record_key=any(%s) order by source_key""",
+                        (["speed_lark:request:s1", "payment_lark:request:p44"],))).fetchall()
+                    assert [(r["source_key"],r["split_amount"],r["ids"]) for r in leaves] == [
+                        ("payment_lark",22,[matched["contract_id"]]), ("speed_lark",40,[matched["contract_id"]])]
+                await execute(jobs["recalculate_supplier_rollups"])
+                await execute(jobs["recalculate_project_rollups"])
+                assert not (await import_payment()).queued_jobs
+                return
+            async with repo._pool.connection() as conn:
+                first = await (await conn.execute("""select instance from business_native_approval_instances
+                    where serial_number='S1'""")).fetchone()
+                third_code = str(UUID(int=3))
+                third = {**first["instance"], "serial_number": "S3", "instance_code": third_code}
+                if global_vendor == "successor":
+                    from copy import deepcopy
+
+                    lines = third["form"][-1]["value"]
+                    lines.append(deepcopy(lines[0]))
+                    lines[0][0]["value"], lines[1][0]["value"] = 10, 30
+                await conn.execute("""insert into business_native_approval_instances
+                    (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                    values('local','tenant',%s,%s,'S3',%s,now())""", (third_code, template, Jsonb(third)))
+                original_codes = [third_code]
+                expected_keys = {"speed_lark:request:s1", "speed_lark:request:s3"}
+                if untouched_peer:
+                    extra = await (await conn.execute("""select instance from business_native_approval_instances
+                        where serial_number='S2'""")).fetchone()
+                    other = {**extra["instance"], "serial_number": "S5", "instance_code": str(UUID(int=5))}
+                    await conn.execute("""insert into business_native_approval_instances
+                        (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                        values('local','tenant',%s,%s,'S5',%s,now())""",
+                        (other["instance_code"], template, Jsonb(other)))
+                    original_codes.append(other["instance_code"])
+                    expected_keys.add("speed_lark:request:s5")
+            page = await import_archived_page(repo, user, "test-session", "tenant", template, original_codes, check)
+            for stage in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution"):
+                await execute(next(j.job_id for j in page.queued_jobs if j.job_type == stage))
+            async with repo._pool.connection() as conn:
+                child = await (await conn.execute("""select job_id,request_scope from business_compute_jobs
+                    where source_batch_id=%s and job_type='recalculate_contract_rollups'""",
+                    (page.source_batch_id,))).fetchone()
+                assert expected_keys <= {r["record_key"] for r in child["request_scope"]["source_records"]}
+                if not untouched_peer:
+                    assert len(child["request_scope"]["source_records"]) == len(expected_keys)
+            # A later page for the same contract can publish a new split for the
+            # prior page's peers before its contract job gets a worker.
+            previous_child = child["job_id"]
+            fourth = {**third, "instance_code": str(UUID(int=4)), "serial_number": "S4"}
+            async with repo._pool.connection() as conn:
+                await conn.execute("""insert into business_native_approval_instances
+                    (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                    values('local','tenant',%s,%s,'S4',%s,now())""",
+                    (fourth["instance_code"], template, Jsonb(fourth)))
+            if global_vendor in (True, "recover"):
+                # An existing posted cost has no sealed financial baseline. The
+                # vendor fallback stays global; its sibling split still owns an
+                # exact record list and must publish its contract decisions.
+                from business_api import source_import_changes
+
+                async def unsealed_baseline(*args, **kwargs):
+                    return False
+
+                monkeypatch.setattr(source_import_changes, "supports_resolved_source_scope", unsealed_baseline)
+            later_codes = [fourth["instance_code"]]
+            if global_vendor == "mixed":
+                sixth = {**other, "instance_code": str(UUID(int=6)), "serial_number": "S6"}
+                async with repo._pool.connection() as conn:
+                    await conn.execute("""insert into business_native_approval_instances
+                        (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                        values('local','tenant',%s,%s,'S6',%s,now())""", (sixth["instance_code"], template, Jsonb(sixth)))
+                later_codes.append(sixth["instance_code"])
+            later = await import_archived_page(repo, user, "test-session", "tenant", template, later_codes, check)
+            from business_api import vendor_supplier_jobs
+            from business_api.dependency_scopes import lock_projection_scope
+
+            queue_attribution = vendor_supplier_jobs._queue_scoped_source_contract_attribution
+            if global_vendor == "recover":
+                async def previous_global_vendor(*args, **kwargs):
+                    return None
+
+                monkeypatch.setattr(vendor_supplier_jobs, "_queue_scoped_source_contract_attribution", previous_global_vendor)
+            for stage in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution"):
+                await execute(next(j.job_id for j in later.queued_jobs if j.job_type == stage))
+                if global_vendor == "mixed" and stage == "rebuild_split_rows":
+                    # A newer split changes just the unrelated record before this
+                    # vendor job runs. Its receipt now spans two FLOW revisions.
+                    sixth["form"][0]["value"] = sixth["form"][-1]["value"][0][0]["value"] = 51
+                    async with repo._pool.connection() as conn:
+                        await conn.execute("update business_native_approval_instances set instance=%s,applied=false where instance_code=%s",
+                                           (Jsonb(sixth), sixth["instance_code"]))
+                    newest = await import_archived_page(repo, user, "test-session", "tenant", template, [sixth["instance_code"]], check)
+                    for earlier in ("fingerprint_source_rows", "rebuild_split_rows"):
+                        await execute(next(j.job_id for j in newest.queued_jobs if j.job_type == earlier))
+            if global_vendor == "mixed":
+                await execute(next(j.job_id for j in newest.queued_jobs if j.job_type == "rebuild_vendor_resolution"))
+                async with repo._pool.connection() as conn:
+                    marks = await (await conn.execute("""select r.flow_output_revision, vr.flow_output_revision as head,
+                        r.output_revision=vr.output_revision as owned from business_vendor_resolution_rows r
+                        join business_vendor_resolution_outputs vr on vr.source_batch_id=%s
+                        where r.record_key='speed_lark:request:s1'""",(later.source_batch_id,))).fetchone()
+                    assert marks["owned"] and marks["head"] > marks["flow_output_revision"]
+                    newest_child = await (await conn.execute("""select job_id from business_compute_jobs where
+                        source_batch_id=%s and job_type='recalculate_contract_rollups'""", (newest.source_batch_id,))).fetchone()
+                if newest_child:
+                    await execute(newest_child["job_id"])
+            if global_vendor == "recover":
+                # Already completed global work keeps its receipt. Recover the
+                # missing child against the same original split and vendor.
+                monkeypatch.setattr(vendor_supplier_jobs, "_queue_scoped_source_contract_attribution", queue_attribution)
+                async with repo._pool.connection() as conn, conn.cursor() as cur:
+                    vendor = await (await cur.execute("""select * from business_compute_jobs where source_batch_id=%s
+                        and job_type='rebuild_vendor_resolution' and status='succeeded'""",(later.source_batch_id,))).fetchone()
+                    assert vendor["output_detail"].get("source_contract_attribution_job_id") is None
+                    guard = await lock_projection_scope(cur, vendor)
+                    recovered = await queue_attribution(cur, vendor, guard, source_key=vendor["source_key"], source_records=None)
+                    assert recovered and await queue_attribution(cur, vendor, guard, source_key=vendor["source_key"], source_records=None) == recovered
+
+            deferred = await repo.run_queued_compute_jobs(max_jobs=1, target_job_ids=(previous_child,))
+            assert not deferred.items
+            async with repo._pool.connection() as conn:
+                waiting = await (await conn.execute("select status,attempts from business_compute_jobs where job_id=%s",
+                                                     (previous_child,))).fetchone()
+                assert waiting == {"status": "queued", "attempts": 0}
+                later_child = await (await conn.execute("""select job_id from business_compute_jobs where
+                    source_batch_id=%s and job_type='recalculate_contract_rollups'""", (later.source_batch_id,))).fetchone()
+            await execute(later_child["job_id"])
+            if global_vendor == "successor":
+                # Reproduce an already published partial correction. Its unchanged
+                # sibling retains the original split revision. Both financial rows
+                # must still belong to the same completed contract publication.
+                from business_api.authority_jobs import _require_ordinary_source_attribution_input
+                from business_api.flow_leaf_projection import source_record_scope
+                from business_api.flow_projection_jobs import (
+                    _next_flow_revision,
+                    _publish_flow_output,
+                )
+
+                async with repo._pool.connection() as conn, conn.cursor() as cur:
+                    actual = await (await cur.execute("""select l.row_id, l.output_revision, a.output_revision as assigned
+                        from business_flow_projection_leaf_rows l join business_contract_attribution_rows a using(org_id,row_id)
+                        where l.is_leaf and l.record_key='speed_lark:request:s3' order by l.row_id""")).fetchall()
+                    assert len(actual) == 2 and len({v["output_revision"] for v in actual}) == 1
+                    newer = await (await cur.execute("select * from business_compute_jobs where job_id=%s",
+                                                     (later_child["job_id"],))).fetchone()
+                    assert all(v["assigned"] == newer["output_revision"] for v in actual)
+                    successor = await _next_flow_revision(cur)
+                    await cur.execute("update business_flow_projection_leaf_rows set output_revision=%s where row_id=%s",
+                                      (successor, actual[0]["row_id"]))
+                    await cur.execute("""update business_vendor_resolution_rows set flow_output_revision=%s
+                        where org_id='local' and record_key='speed_lark:request:s3'""", (successor,))
+                    await _publish_flow_output(cur, output_revision=successor, source_key="", source_batch_id="",
+                                               detail_rows=1, rollup_rows=1, leaf_rows=1)
+                    await cur.execute("""update business_compute_jobs set output_detail=output_detail ||
+                        jsonb_build_object('source_contract_attribution',jsonb_build_object('flow_successor_revision',%s::bigint))
+                        where job_id=%s""", (successor, later_child["job_id"]))
+                async with repo._pool.connection() as conn, conn.transaction(force_rollback=True), conn.cursor() as cur:
+                    original = await (await cur.execute("select * from business_compute_jobs where job_id=%s",
+                                                        (previous_child,))).fetchone()
+                    from business_api.vendor_supplier_jobs import _require_record_flow_provenance
+
+                    selected = (("speed_lark", "speed_lark:request:s3"),)
+                    assert await _require_record_flow_provenance(cur, original, selected) > 0
+                    await cur.execute("update business_contract_attribution_rows set output_revision=output_revision+1 where row_id=%s",
+                                      (actual[1]["row_id"],))
+                    with pytest.raises(RuntimeError, match="unproven="):
+                        await _require_record_flow_provenance(cur, original, selected)
+                    with pytest.raises(ValueError, match="input was superseded"):
+                        await _require_ordinary_source_attribution_input(cur, original, source_record_scope(original))
+            async with repo._pool.connection() as conn:
+                await conn.execute("update business_compute_jobs set not_before=clock_timestamp() where job_id=%s",
+                                   (previous_child,))
+            if global_vendor == "mixed":
+                from business_api.authority_jobs import _require_ordinary_source_attribution_input
+                from business_api.flow_leaf_projection import source_record_scope
+
+                async with repo._pool.connection() as conn, conn.transaction(force_rollback=True), conn.cursor() as cur:
+                    owner = await (await cur.execute("select * from business_compute_jobs where job_id=%s",
+                                                     (previous_child,))).fetchone()
+                    await cur.execute("""update business_vendor_resolution_rows set output_revision=output_revision+100
+                        where org_id='local' and record_key='speed_lark:request:s1'""")
+                    assert cur.rowcount == 1
+                    with pytest.raises(ValueError, match="input was superseded"):
+                        await _require_ordinary_source_attribution_input(cur, owner, source_record_scope(owner))
+            await execute(previous_child)
+            async with repo._pool.connection() as conn:
+                matches = await (await conn.execute("""select l.record_key,a.contract_ids_json::jsonb as ids
+                    from business_flow_projection_leaf_rows l join business_contract_attribution_rows a using(org_id,row_id)
+                    where l.is_leaf and l.record_key=any(%s)""",
+                    (["speed_lark:request:s1", "speed_lark:request:s3"],))).fetchall()
+                assert len(matches) == (3 if global_vendor == "successor" else 2)
+                assert all(row["ids"] == [matched["contract_id"]] for row in matches)
+        finally:
+            await repo._pool.close()
+
+    _run_async(scenario())
+
+
 @pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
 @pytest.mark.parametrize("specific_first", [True, False])
 def test_contract_balance_across_projected_batches(postgres_dsn, specific_first):
@@ -417,4 +805,198 @@ def test_actual_original_form_refresh_transaction(postgres_dsn, monkeypatch, cha
                         assert (await cur.fetchone())["state"]["status"] == "succeeded"
         finally:
             await repo._pool.close()
+    _run_async(scenario())
+
+
+
+@pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
+@pytest.mark.parametrize("with_retired_alias", [False, True])
+def test_linked_approval_amendment_recall_and_old_page_replay(postgres_dsn, with_retired_alias):
+    from uuid import UUID
+
+    from psycopg.types.json import Jsonb
+
+    from business_api.native_approval_import import import_archived_page
+    from tests.test_business_api_postgres_roundtrip import _schema_scoped_sql
+    from tests.test_source_generation_lease_postgres import (
+        _install_refresh_schema,
+        _refresh_test_admin,
+    )
+
+    _install_refresh_schema(postgres_dsn)
+    with _refresh_test_admin(postgres_dsn) as conn:
+        schema = conn.execute("select current_schema()").fetchone()[0]
+        for name in ("095_native_approval_instances", "096_native_approval_progress"):
+            conn.execute(_schema_scoped_sql("business_api/sql/" + name + ".sql", schema))
+
+    async def scenario():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        repo.source_refresh = PostgresSourceRefresh(repo._pool)
+        user = UserContext(user_id="native-test", role="admin")
+        template = "ea761c59-6afc-4c28-80e0-ebbbcc799443"
+        original, amendment, withdrawal, unrelated = [str(UUID(int=i)) for i in range(301, 305)]
+
+        async def check():
+            pass
+
+        async def save(code, amount, status, **links):
+            document = dict(instance_code=code, approval_code=template, serial_number="L123",
+                            status=status, form=[
+                                {"name": "Confirm Total Amount", "value": amount, "ext": {"currency": "USD"}},
+                                {"name": "Payment Details", "type": "fieldList", "id": "detail", "value": [
+                                    [{"name": "Amount", "value": amount}, {"name": "Project Name", "value": "Test"}]
+                                ]},
+                            ], **links)
+            async with repo._pool.connection() as conn:
+                await conn.execute("""insert into business_native_approval_instances
+                    (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                    values('local','tenant',%s,%s,'L123',%s,now())
+                    on conflict(org_id,tenant_key,instance_code) do update
+                    set instance=excluded.instance,applied=false""", (code, template, Jsonb(document)))
+
+        async def apply(*codes):
+            return await import_archived_page(repo, user, "test-session", "tenant", template, list(codes), check)
+
+        async def row():
+            async with repo._pool.connection() as conn:
+                rows = await (await conn.execute("""select record_key,source_record_id,amount,status,
+                    raw_json->'_original_form'->>'instance_code' as effective
+                    from source_transactions where request_no='L123' and is_deleted=0""")).fetchall()
+            assert len(rows) == 1
+            return rows[0]
+
+        try:
+            await save(original, 40, "APPROVED")
+            if with_retired_alias:
+                from tests.test_lark_parent_identity_postgres import commit, seed_legacy, test_row
+
+                legacy = test_row("L123", amount="27")
+                alias = dict(legacy, record_key=legacy["record_key"] + ":dup:historical")
+                await seed_legacy(repo, [legacy, alias])
+                refused = await apply(original)
+                assert refused.authoritative_readback["native_approval_failures"] == {
+                    original: "native_approval_legacy_identity_conflict"
+                }
+                # Reproduce the historical ledger import that recorded this parent mapping.
+                historical = PostgresBusinessRepository(postgres_dsn)
+                try:
+                    merged, _, _ = await commit(historical, [legacy], refused.revision)
+                finally:
+                    await historical._pool.close()
+                assert merged.source_identity_mappings[0]["retired_keys"] == [alias["record_key"]]
+            assert (await apply(original)).queued_jobs
+            before = await row()
+            await save(amendment, 55, "APPROVED", modified_instance_code=original.upper())
+            update = await apply(amendment)
+            assert update.changed_record_keys == [before["record_key"]] and update.queued_jobs
+            after = await row()
+            assert after["source_record_id"] == before["source_record_id"]
+            assert after["effective"] == amendment and after["amount"] == "55.00"
+            cancelled = str(UUID(int=305))
+            await save(cancelled, 90, "CANCELED", modified_instance_code=original)
+            no_change = await apply(cancelled, original, amendment)
+            assert not no_change.authoritative_readback["native_approval_failures"]
+            assert not no_change.queued_jobs and (await row()) == after
+            await save(cancelled, 90, "APPROVED", modified_instance_code=original)
+            competing = await apply(cancelled)
+            assert competing.authoritative_readback["native_approval_failures"][cancelled] == "native_approval_serial_ambiguous"
+            assert not competing.queued_jobs and (await row()) == after
+            await save(cancelled, 90, "REJECTED", modified_instance_code=original)
+            assert not (await apply(cancelled, original, amendment)).queued_jobs
+            await save(withdrawal, 0, "PENDING", reverted_instance_code=amendment)
+            assert not (await apply(withdrawal)).queued_jobs
+            assert (await row())["status"] == "Approved"
+            await save(withdrawal, 0, "APPROVED", reverted_instance_code=amendment)
+            assert (await apply(withdrawal)).queued_jobs
+            recalled = await row()
+            assert recalled["status"] == "Recalled" and recalled["amount"] == "55.00"
+            assert not (await apply(original)).queued_jobs
+            await save(unrelated, 100, "APPROVED")
+            conflict = await apply(unrelated)
+            assert conflict.authoritative_readback["native_approval_failures"][unrelated] == "native_approval_serial_ambiguous"
+            assert not conflict.queued_jobs and (await row()) == recalled
+        finally:
+            await repo._pool.close()
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
+@pytest.mark.parametrize("layout", ["earlier", "accounting", "refund", "bare_rejected"])
+def test_earlier_payment_rows_reach_official_import_without_duplicate_cost(postgres_dsn, layout):
+    from psycopg.types.json import Jsonb
+
+    from business_api.native_approval_import import import_archived_page
+    from tests.test_business_api_postgres_roundtrip import _schema_scoped_sql
+    from tests.test_source_generation_lease_postgres import (
+        _install_refresh_schema,
+        _refresh_test_admin,
+    )
+
+    _install_refresh_schema(postgres_dsn)
+    with _refresh_test_admin(postgres_dsn) as conn:
+        schema = conn.execute("select current_schema()").fetchone()[0]
+        for name in ("095_native_approval_instances", "096_native_approval_progress"):
+            conn.execute(_schema_scoped_sql("business_api/sql/" + name + ".sql", schema))
+
+    async def scenario():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        repo.source_refresh = PostgresSourceRefresh(repo._pool)
+        user = UserContext(user_id="native-test", role="admin")
+        code, template = "00000000-0000-0000-0000-000000000044", "bd3715b7-879f-4014-b3cb-43d3eff9fdb5"
+        data = {"instance_code": code, "approval_code": template, "serial_number": "P44", "status": "APPROVED",
+                "form": [{"name": "Confirm Total Amount", "type": "amount", "value": 22, "ext": {"currency":"USD"}},
+                         {"id": "widget17674121858430001", "type": "fieldList", "value": [[
+                             {"id":"widget17613514268730001","name":"Project","type":"input","value":"Oak Unit 3"},
+                             {"id":"widget17674122606190001","name":"Amount","type":"amount","value":22}]]}]}
+
+        if layout == "bare_rejected":
+            data["status"] = "REJECTED"
+            data["form"] = [{"name": "Project", "type": "input", "value": "Oak Unit 3"},
+                            {"id": "widget16794530484870001", "type": "fieldList", "name": "Payment Details",
+                             "value": [[{"id": "widget16413479611470001", "type": "number", "name": "Amount", "value": 22}]]}]
+        elif layout == "accounting":
+            data["form"][-1]["value"].append([
+                {"id": "widget17677591611150001", "type": "radioV2", "name": "COA DR", "value": "General Ledger"},
+                {"id": "widget17779151509310001", "type": "radioV2", "name": "Class", "value": "Building"}])
+        elif layout == "refund":
+            data["form"][1:] = [{"name": "Level", "type": "radioV2", "value": "Client Refund"},
+                                {"id": "widget17849130294380001", "type": "fieldList", "name": "Client Refund Details",
+                                 "value": [[{"id": "widget17849130829200001", "type": "input", "value": "Oak Unit 3"},
+                                            {"id": "widget17849131009290001", "type": "input", "value": "Client name"},
+                                            {"id": "widget17849131551240001", "type": "amount", "value": 22}]]}]
+
+        async def check():
+            pass
+
+        try:
+            async with repo._pool.connection() as conn:
+                await conn.execute("""insert into business_native_approval_instances
+                    (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
+                    values('local','tenant',%s,%s,'P44',%s,now())""", (code, template, Jsonb(data)))
+            first = await import_archived_page(repo, user, "test-session", "tenant", template, [code], check)
+            assert first.changed_record_keys and first.queued_jobs
+            second = await import_archived_page(repo, user, "test-session", "tenant", template, [code], check)
+            assert not second.changed_record_keys and not second.queued_jobs
+            async with repo._pool.connection() as conn:
+                rows = await (await conn.execute("""select sw_project_addr, amount, flow_type, status,
+                    raw_json->'_original_form'->'native_details' as details from source_transactions
+                    where org_id='local' and source_key='payment_lark' and request_no='P44' and is_deleted=0""")).fetchall()
+                assert len(rows) == 1
+                row = rows[0]
+                if layout == "bare_rejected":
+                    from business_api.financial_authority import p1_effective_in_dynamic
+
+                    assert row["status"] == "Rejected"
+                    assert not p1_effective_in_dynamic(row["flow_type"], row["status"])
+                if layout == "refund":
+                    from business_api.financial_authority import p1_effective_in_dynamic
+
+                    assert row["flow_type"] == "Payment Lark"
+                    assert not p1_effective_in_dynamic(row["flow_type"], "Approved")
+                assert row["sw_project_addr"] == "Oak Unit 3" and row["amount"] == "22.00"
+                assert [(x["project"], x["amount"]) for x in row["details"]] == [("Oak Unit 3", 22)]
+        finally:
+            await repo._pool.close()
+
     _run_async(scenario())

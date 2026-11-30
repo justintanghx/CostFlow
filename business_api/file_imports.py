@@ -671,6 +671,7 @@ async def apply_business_file_import(
     changed_master_rows: list[str] | None = (
         [] if native_contract or parsed.import_type in {"project_master", "vendor_master", "cost_code_dict"} else None
     )
+    changed_contract_owners = {} if native_contract and parsed.source_metadata.get("mode") == "upsert" else None
     audit_id = uuid.uuid4().hex
     pool = getattr(repository, "_pool", None)
     if pool is None:
@@ -695,7 +696,7 @@ async def apply_business_file_import(
                     changed_budget_projects = []
                 else:
                     await lock_global_scope(cur, org_id=user.org_id)
-            elif changed_master_rows is None or native_contract:
+            elif changed_master_rows is None or (native_contract and changed_contract_owners is None):
                 await lock_global_scope(cur, org_id=user.org_id)
             else:
                 # Serialize comparison with all business writers without making
@@ -743,7 +744,7 @@ async def apply_business_file_import(
                 rows_imported = await _apply_rows(
                     cur, parsed, user=user, changed_master_rows=changed_master_rows,
                     changed_budget_projects=changed_budget_projects,
-                    source_contract_preparation=source_contract_preparation,
+                    source_contract_preparation=source_contract_preparation, changed_contract_owners=changed_contract_owners,
                 )
             business_changed = (changed_master_rows is None or bool(changed_master_rows)
                                 or directory_result.get("source_owner_changed",False))
@@ -752,13 +753,20 @@ async def apply_business_file_import(
                 business_changed = bool(project_ids)
                 request_scope = {"scope_version": 2, "scope_kind": "projects",
                                  "write_project_ids": project_ids, "comparison_project_ids": project_ids}
-            if changed_master_rows is not None and business_changed:
+            contract_scope = None
+            if changed_contract_owners is not None and business_changed:
+                from .dependency_scopes import acquire_scope
+                from .source_contract_changes import incremental_contract_scope
+                contract_projects, contract_records = await incremental_contract_scope(cur, changed_contract_owners)
+                contract_scope = DependencyScope(org_id=user.org_id, project_ids=contract_projects, source_records=contract_records)
+                await acquire_scope(cur, contract_scope)
+            elif changed_master_rows is not None and business_changed:
                 await lock_global_scope(cur, org_id=user.org_id)
             if business_changed:
                 input_scope = (DependencyScope(org_id=user.org_id, project_ids=tuple(project_ids))
                                if changed_budget_projects is not None
                                else DependencyScope(org_id=user.org_id, global_write=True))
-                await advance_input_revision(cur, input_scope)
+                await advance_input_revision(cur, contract_scope or input_scope)
             revision = current_revision + int(business_changed)
             change_summary = (
                 {}
@@ -845,6 +853,8 @@ async def apply_business_file_import(
                 from .source_contract_rebuild import queue_source_contract_projection_jobs
                 queue_jobs = queue_source_contract_projection_jobs
                 queue_scope = {"historical_reset_rebuild_id": parsed.source_metadata.get("historical_reset_rebuild_id")}
+                if contract_scope is not None:
+                    queue_scope.update(incremental_scope=contract_scope, changed_contract_ids=sorted(changed_contract_owners))
                 if scheduled_contract_import is not None:
                     # A restriction, not an authorization grant: ordinary queue consumers
                     # must leave these jobs to the same-run current-actor consumer.
@@ -1134,6 +1144,7 @@ async def _apply_rows(
     changed_master_rows: list[str] | None = None,
     changed_budget_projects: list[str] | None = None,
     source_contract_preparation=None,
+    changed_contract_owners=None,
 ) -> int:
     if parsed.import_type == "contract_ledger" and parsed.source_kind == "reviewed_lark_contracts":
         raise ValueError("reviewed_contract_native_sync_unavailable")
@@ -1142,7 +1153,7 @@ async def _apply_rows(
         if changed_master_rows is None:
             raise ValueError("source_contract_change_tracking_required")
         return await apply_source_contract_rows(cur, parsed, user=user, changed_rows=changed_master_rows,
-                                               prepared=source_contract_preparation)
+                                               prepared=source_contract_preparation, changed_owners=changed_contract_owners)
     if parsed.import_type == "project_master":
         return await _apply_project_master(cur, parsed.rows, changed_rows=changed_master_rows)
     if parsed.import_type == "vendor_master":

@@ -45,6 +45,29 @@ async def _load_prior_values(cur, org_id, output_revision, prior, projects):
         entry["values"] = row["values"]
 
 
+async def _original_source_financial_groups(cur, job_id, missing):
+    """Identify transient raw groups from a committed import's supplier publication."""
+    await cur.execute("""select wanted.id as project_id from business_compute_jobs j
+        join business_mutations a using(audit_id,operation_id)
+        join business_compute_jobs supplier on (supplier.audit_id,supplier.operation_id,supplier.source_key,supplier.source_batch_id)
+            =(j.audit_id,j.operation_id,j.source_key,j.source_batch_id)
+            and supplier.job_type='recalculate_supplier_rollups' and supplier.status='succeeded'
+            and supplier.cancel_requested_at is null and supplier.project_ids=j.project_ids
+            and supplier.request_scope->'source_records'=j.request_scope->'source_records'
+        join business_supplier_rollup_outputs receipt on receipt.job_id=supplier.job_id
+            and receipt.output_revision=supplier.output_revision and receipt.job_type=supplier.job_type
+            and receipt.project_ids=supplier.project_ids
+        cross join unnest(%s::text[]) wanted(id)
+        where j.job_id=%s and j.job_type='recalculate_project_rollups' and j.cancel_requested_at is null
+            and a.operation='import' and a.entity_type='source_rows' and a.entity_id=j.source_key
+            and a.payload->>'source_batch_id'=j.source_batch_id and jsonb_array_length(j.request_scope->'source_records')>0
+            and a.payload#>'{source_import_response,response,queued_jobs}' @> jsonb_build_array(
+                jsonb_build_object('job_id',j.job_id,'job_type',j.job_type,'source_batch_id',j.source_batch_id),
+                jsonb_build_object('job_id',supplier.job_id,'job_type',supplier.job_type,'source_batch_id',j.source_batch_id))
+            and receipt.project_ids ? wanted.id""", (missing, job_id))
+    return {row["project_id"] for row in await cur.fetchall()}
+
+
 async def publish_versions(cur, *, job_id, prepared, seals, current_revision, output_revision, seal_page_bytes=None):
     org_id = "local"
     await cur.execute("select storage_schema,row_count,content_hash,content_hash_schema from business_project_rollup_outputs "
@@ -103,13 +126,28 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
         retired = {row["project_id"] for row in await cur.fetchall()}
         # Raw groups have no master tombstone. Only retire a previously
         # published raw bucket once its last active leaf/contract disappears.
-        raw_omitted = [project for project in omitted if project.startswith("raw:") and project in prior]
+        raw_omitted = [project for project in omitted if project.startswith("raw:")]
         if raw_omitted:
             await cur.execute(f"select project_id from {project_directory_sql()} project where org_id=%s "
                               "and project_id=any(%s::text[]) and coalesce(is_deleted,0)=0",
                               (org_id, raw_omitted))
             active_raw = {row["project_id"] for row in await cur.fetchall()}
-            retired.update(set(raw_omitted) - active_raw)
+            absent = set(raw_omitted) - active_raw
+            retired.update(absent.intersection(prior))
+            earlier = sorted(absent.difference(prior))
+            if earlier:
+                # Another committed publication can retire this raw bucket while
+                # its original scoped job is queued. Require an actual older
+                # published reference before treating that retirement as settled.
+                await cur.execute("""select id as project_id from unnest(%s::text[]) wanted(id)
+                    where exists(select 1 from business_project_financial_publications p
+                        join business_project_rollup_outputs o using(output_revision)
+                        where p.org_id=%s and p.project_id=wanted.id and p.output_revision<%s)""",
+                    (earlier, org_id, current_revision))
+                retired.update(row["project_id"] for row in await cur.fetchall())
+                unsettled = sorted(set(earlier) - retired)
+                if unsettled:
+                    retired.update(await _original_source_financial_groups(cur, job_id, unsettled))
         if retired != set(omitted):
             raise RuntimeError("scoped financial publication omitted an active or unknown project")
         for project_id in retired:

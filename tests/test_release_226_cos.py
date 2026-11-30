@@ -608,6 +608,53 @@ def test_control_inspect_rejects_etag_drift_between_head_and_get() -> None:
         store.inspect("releases.win.json")
 
 
+@pytest.mark.parametrize("completion_lost", [False, True])
+def test_multipart_retries_only_the_identical_private_part(tmp_path, monkeypatch, completion_lost):
+    from qcloud_cos.cos_exception import CosClientError
+
+    module = _load_module()
+    client = LockCosClient()
+    store = module.TencentCosObjectStore(client, "release-bucket-123", region="ap-shanghai", environment="staging")
+    store.acquire_lock("probe/release-promotion.lock.json", _lock_owner())
+    source = tmp_path / "asset.bin"
+    source.write_bytes(b"abcdefg")
+    monkeypatch.setattr(module, "_MULTIPART_THRESHOLD", 5)
+    monkeypatch.setattr(module, "_PART_SIZE", 4)
+    attempts, completions = [], []
+
+    def initiate(**kwargs):
+        assert kwargs["IfNoneMatch"] == "*" and kwargs["Metadata"]["x-cos-forbid-overwrite"] == "true"
+        return {"UploadId": "own-session"}
+
+    def part(**kwargs):
+        assert kwargs["UploadId"] == "own-session" and kwargs["EnableMD5"]
+        attempts.append((kwargs["PartNumber"], kwargs["Body"]))
+        if len(attempts) == 1:
+            raise CosClientError("interrupted")
+        return {"ETag": str(kwargs["PartNumber"])}
+
+    def finish(**kwargs):
+        assert kwargs["IfNoneMatch"] == "*" and kwargs["Metadata"]["x-cos-forbid-overwrite"] == "true"
+        assert kwargs["MultipartUpload"]["Part"] == [{"PartNumber": 1, "ETag": "1"}, {"PartNumber": 2, "ETag": "2"}]
+        completions.append(kwargs["UploadId"])
+        if completion_lost:
+            raise CosClientError("outcome unknown")
+        return {"ETag": "final", "x-cos-hash-crc64ecma": _crc64(b"abcdefg")}
+
+    monkeypatch.setattr(client, "create_multipart_upload", initiate, raising=False)
+    monkeypatch.setattr(client, "upload_part", part, raising=False)
+    monkeypatch.setattr(client, "complete_multipart_upload", finish, raising=False)
+    if completion_lost:
+        with pytest.raises(module.CosObjectStoreError, match="upload failed"):
+            store.upload_if_unchanged(source, "probe/asset.bin", expected_remote_sha256=None)
+        with pytest.raises(module.CosObjectStoreError, match="already attempted"):
+            store.upload_if_unchanged(source, "probe/asset.bin", expected_remote_sha256=None)
+    else:
+        store.upload_if_unchanged(source, "probe/asset.bin", expected_remote_sha256=None)
+    assert attempts == [(1, b"abcd"), (1, b"abcd"), (2, b"efg")]
+    assert completions == ["own-session"]
+
+
 def test_create_upload_is_atomic_and_marks_the_object_non_overwritable(tmp_path: Path) -> None:
     module = _load_module()
     client = FakeCosClient()

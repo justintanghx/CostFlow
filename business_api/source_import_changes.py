@@ -474,7 +474,7 @@ async def supports_resolved_source_scope(cur, *, org_id, source_key, record_keys
     return bool((await cur.fetchone())["supported"])
 
 
-async def incoming_project_candidates(cur, *, source_key, rows, allocation_groups=None):
+async def incoming_project_candidates(cur, *, source_key, rows, allocation_groups=None, contract_candidates=None):
     """Read fences only: final financial ownership comes from resolved deltas."""
     from costflow.constants import EMPTY_PROJECT_BUCKET_ID
 
@@ -510,12 +510,18 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
                     if leaf.is_leaf and packet.get("contract_id"):
                         supplier = packet.get("supplier_key") or packet.get("source_supplier_name") or ""
                         allocation_groups.add((rows[offset+index]["record_key"],packet["project_id"],supplier,packet["contract_id"]))
-        for _, leaves in projected:
+        for index, leaves in projected:
             for row in leaves:
-                if not row.is_leaf:
+                if not row.is_leaf or (not row.recognized_project_id and row.recognized_project_state == "ignored"):
                     continue
-                if row.recognized_project_id:
-                    candidates.add(row.recognized_project_id)
-                elif row.recognized_project_state != "ignored":
-                    candidates.add("raw:" + (row.project_name.strip() or EMPTY_PROJECT_BUCKET_ID))
+                project = row.recognized_project_id or "raw:" + (row.project_name.strip() or EMPTY_PROJECT_BUCKET_ID)
+                candidates.add(project)
+                if contract_candidates is not None:
+                    from costflow.integrations.source_flow_evidence import source_supplier_name
+
+                    source = sources[index][1]
+                    allocation = row.contract_allocation or {}
+                    name = allocation.get("source_supplier_name") or source_supplier_name(source)
+                    contract_candidates.add((source["record_key"], project, allocation.get("supplier_key") or "",
+                                             name or "", allocation.get("contract_id") or ""))
     return tuple(sorted(candidates))

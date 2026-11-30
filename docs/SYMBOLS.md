@@ -2816,7 +2816,7 @@ _Project only financial observations from registered native approval templates..
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
 | function | `_legacy_amount_controls `(private)`` | 27 | Read the earlier flat Speed amount or the monetary rows on a Payment form. |
-| function | `native_source_values` | 89 |  |
+| function | `native_source_values` | 104 |  |
 
 ### `costflow/integrations/original_form_evidence_binding.py`
 
@@ -2865,9 +2865,9 @@ _Offline minimal original Payment form decoding; no identity rekeying or writes.
 | class | `PaymentOriginalAdapter` | 28 |  |
 | method | `PaymentOriginalAdapter.__init__ `(private)`` | 29 |  |
 | method | `PaymentOriginalAdapter.decode` | 61 |  |
-| function | `native_payment_details` | 123 | Project actual monetary rows of the known hard-cost form, keeping their order. |
-| function | `verified_payment_contract_supplier` | 181 | Read a minimal, serial-checked original approval projection. |
-| function | `bind_existing_payment_source` | 281 | Caller first proves a unique Request No match on both complete datasets. |
+| function | `native_payment_details` | 123 | Project registered Payment line items and optionally return their source amount controls. |
+| function | `verified_payment_contract_supplier` | 209 | Read a minimal, serial-checked original approval projection. |
+| function | `bind_existing_payment_source` | 309 | Caller first proves a unique Request No match on both complete datasets. |
 
 ### `costflow/integrations/ramp_canonical.py`
 

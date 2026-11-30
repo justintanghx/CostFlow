@@ -120,8 +120,8 @@ class PaymentOriginalAdapter:
         )
 
 
-def native_payment_details(instance):
-    """Project actual monetary rows of the known hard-cost form, keeping their order."""
+def native_payment_details(instance, *, amount_controls=None):
+    """Project registered Payment line items and optionally return their source amount controls."""
     if str(instance.get("approval_code") or "").lower() != "bd3715b7-879f-4014-b3cb-43d3eff9fdb5":
         return None
     form = instance.get("form")
@@ -139,6 +139,7 @@ def native_payment_details(instance):
         "widget17677488583790001": ("widget17891537855200001", ("widget17677489238850001","widget17677489410120001"),
                                     "widget17677488584280001", "widget17677488584760001"),
         "widget16794530484870001": (None, (), "widget0", "widget17674123004970001"),
+        "widget17849130294380001": ("widget17849130829200001", (), "widget17849131739050001", "widget17849131551240001"),
     }
     rows = []
     seen = set()
@@ -157,22 +158,49 @@ def native_payment_details(instance):
         fields = {code:("code","radioV2") for code in codes}
         fields.update({reason:("work_description","textarea"),amount:("amount","amount")})
         if project:
-            fields[project] = ("project","radioV2")
+            fields[project] = ("project", "input" if gid == "widget17849130294380001" else "radioV2")
         for ordinal, controls in enumerate(group["value"]):
             if not isinstance(controls,list):
                 raise ValueError("native_payment_detail_row_invalid")
             row = {"source_item_id": f"{gid}:{ordinal}"}
             for control in controls:
-                if not isinstance(control,dict) or control.get("id") not in fields:
+                if not isinstance(control, dict):
                     continue
-                key, kind = fields[control["id"]]
                 value = control.get("value")
-                if value in ("",None):
+                if value in ("", None):
                     continue
-                if key in row or control.get("type") != kind or isinstance(value,(dict,list,bool)):
+                field = fields.get(control.get("id"))
+                if field is None:
+                    name, kind = control.get("name"), control.get("type")
+                    # Earlier versions of the same project-expense groups used a
+                    # text input for the project before the directory picker.
+                    if project and name == "Project" and kind in {"input", "radioV2"}:
+                        field = ("project", kind)
+                    elif codes and name in {"Cost Code", "A&E Cost Code", "Muni Fee Cost Code"} and kind == "radioV2":
+                        field = ("code", kind)
+                    elif (gid == "widget16794530484870001" and group.get("name") == "Payment Details"
+                          and control.get("id") == "widget16413479611470001" and name in {"Amount", "Amount(USD)"}):
+                        field = ("amount", "number")
+                    else:
+                        continue
+                key, kind = field
+                if key in row or control.get("type") != kind or isinstance(value, (dict, list, bool)):
                     raise ValueError("native_payment_control_invalid")
+                if key == "amount" and amount_controls is not None:
+                    amount_controls.append(control)
                 row[key] = value
             if len(row) == 1:
+                # This historical expense layout also emitted an accounting-only
+                # continuation row. Keep it in the archive. It has no payment
+                # identity or amount to distribute alongside the actual detail.
+                accounting_fields = {
+                    ("widget17677591611150001", "COA DR"), ("widget17704158839770001", "COA CR"),
+                    ("widget17779151509310001", "Class"), ("widget17694925417050001", "1099 Type"),
+                }
+                if (gid == "widget17674121858430001" and controls
+                        and all(isinstance(c, dict) and c.get("type") == "radioV2"
+                                and (c.get("id"), c.get("name")) in accounting_fields for c in controls)):
+                    continue
                 raise ValueError("native_payment_no_recognized_detail")
             rows.append(row)
     return rows or None

@@ -131,6 +131,108 @@ async def linked_payment_vendor(cur, instance, batch, org_id):
         return ""
 
 
+async def _approval_revision(cur, doc, org_id, batch, number):
+    """Resolve only amendments or withdrawals explicitly linked by the provider."""
+    await cur.execute(
+        """select instance_code,approval_code,applied_record_key,
+                  instance->>'modified_instance_code' as amended,
+                  instance->>'reverted_instance_code' as withdrawn,
+                  instance->>'status' as status,instance->'reverted' as reverted
+           from business_native_approval_instances
+           where org_id=%s and tenant_key=%s and approval_code=any(%s::uuid[]) and serial_number=%s""",
+        (org_id, batch.tenant_key, list(CHANNELS), number),
+    )
+    versions = {str(r["instance_code"]): r for r in await cur.fetchall()}
+    roots = []
+    children = {}
+    owners = []
+    for code, version in versions.items():
+        if str(version["approval_code"]) != batch.template:
+            raise ValueError("native_approval_serial_ambiguous")
+        if version["applied_record_key"]:
+            owners.append(code)
+        links = [str(UUID(ref)) for ref in (version["amended"], version["withdrawn"]) if ref]
+        if not links:
+            roots.append(code)
+        elif len(links) != 1 or links[0] not in versions:
+            raise ValueError("native_approval_serial_ambiguous")
+        else:
+            children.setdefault(links[0], []).append(code)
+    if len(roots) != 1 or len(owners) > 1:
+        raise ValueError("native_approval_serial_ambiguous")
+    root = effective = current = roots[0]
+    seen = {root}
+    recalled = versions[root]["reverted"] is True
+    while current in children:
+        following = children[current]
+        if len(following) > 1:
+            # A declined or cancelled proposal with no descendants never amended the parent.
+            inactive = {
+                code for code in following
+                if code not in children and versions[code]["status"] in {"CANCELED", "REJECTED"}
+                and versions[code]["reverted"] is not True
+            }
+            seen.update(inactive)
+            following = [code for code in following if code not in inactive]
+            if not following:
+                break
+            if len(following) != 1:
+                raise ValueError("native_approval_serial_ambiguous")
+        current = following[0]
+        if current in seen:
+            raise ValueError("native_approval_serial_ambiguous")
+        seen.add(current)
+        version = versions[current]
+        if version["status"] == "APPROVED":
+            if version["withdrawn"]:
+                recalled = True
+            else:
+                effective = current
+                recalled = recalled or version["reverted"] is True
+    if seen != versions.keys():
+        raise ValueError("native_approval_serial_ambiguous")
+    instance = doc["instance"]
+    if effective != str(doc["instance_code"]):
+        await cur.execute(
+            """select instance from business_native_approval_instances
+               where org_id=%s and tenant_key=%s and approval_code=%s and instance_code=%s""",
+            (org_id, batch.tenant_key, batch.template, effective),
+        )
+        instance = (await cur.fetchone())["instance"]
+    if recalled:
+        instance = {**instance, "status": "REVERTED"}
+    return instance, owners[0] if owners else root, seen
+
+
+async def _verified_legacy_parent(cur, parents, *, org_id, source, number):
+    """Follow the original ledger import's recorded survivor for retired source versions."""
+    if len(parents) <= 1:
+        return parents
+    live = [row for row in parents if not row["is_deleted"]]
+    if len(live) != 1 or any(
+        row["source_key"] != source or row["request_no"].strip() != number for row in parents
+    ):
+        return parents
+
+    from psycopg.types.json import Jsonb
+
+    evidence = {
+        "reason": "same_lark_parent_source_versions",
+        "request_no": number.casefold(),
+        "retained_key": live[0]["record_key"],
+        "retired_keys": [row["record_key"] for row in parents if row["is_deleted"]],
+    }
+    await cur.execute(
+        """select 1 from business_mutations audit
+           join source_import_batches batch on batch.source_batch_id=audit.payload->>'source_batch_id'
+             and batch.org_id=%s and batch.source_key=audit.entity_id
+           where audit.operation='import' and audit.entity_type='source_rows' and audit.entity_id=%s
+             and audit.payload->'source_identity_mappings' @> %s limit 1""",
+        (org_id, source, Jsonb([evidence])),
+    )
+    return live if await cur.fetchone() else parents
+
+
 async def apply_archived_batch(cur, batch, body, changes, *, user):
     if (
         type(batch) is not NativeBatch
@@ -181,11 +283,12 @@ async def apply_archived_batch(cur, batch, body, changes, *, user):
                 f"{body.source_key}:request:{number.casefold()}",
             ),
         )
-        parents = await cur.fetchall()
+        parents = await _verified_legacy_parent(
+            cur, await cur.fetchall(), org_id=user.org_id, source=body.source_key, number=number
+        )
         try:
             if (
                 not number
-                or number in owned
                 or len(parents) > 1
                 or parents
                 and (
@@ -200,15 +303,9 @@ async def apply_archived_batch(cur, batch, body, changes, *, user):
                 and not parents
             ):
                 raise ValueError("native_approval_legacy_identity_conflict")
-            await cur.execute(
-                """select count(*) as n from business_native_approval_instances
-                where org_id=%s and tenant_key=%s and approval_code=any(%s::uuid[]) and serial_number=%s""",
-                (user.org_id, batch.tenant_key, list(CHANNELS), number),
-            )
-            if (await cur.fetchone())["n"] != 1:
-                raise ValueError("native_approval_serial_ambiguous")
+            instance, key_owner, revisions = await _approval_revision(cur, doc, user.org_id, batch, number)
             old = dict(parents[0]) if parents else None
-            row = native_source_values(instance, batch.tenant_key, old)
+            row = native_source_values(instance, batch.tenant_key, old, related_instances=revisions)
             packet = row["raw_json"]["_original_form"]
             if body.source_key == "payment_lark" and not packet["contract_supplier"]:
                 packet["contract_supplier"] = await linked_payment_vendor(
@@ -225,17 +322,17 @@ async def apply_archived_batch(cur, batch, body, changes, *, user):
                 (reason, user.org_id, batch.tenant_key, code),
             )
             continue
-        owned.add(number)
-        if not old or source_content_hash(row, body.source_key) != source_content_hash(
-            old, body.source_key
+        if number not in owned and (
+            not old or source_content_hash(row, body.source_key) != source_content_hash(old, body.source_key)
         ):
             changed.append(row)
             added += int(old is None)
+        owned.add(number)
         await cur.execute(
             """update business_native_approval_instances
             set applied=true, applied_record_key=%s,processing_error=null
             where org_id=%s and tenant_key=%s and instance_code=%s""",
-            (row["record_key"], user.org_id, batch.tenant_key, code),
+            (row["record_key"] if code == key_owner else None, user.org_id, batch.tenant_key, code),
         )
     return SourceImportChanges(
         changed, [], len(owned), added_count=added, content_changed_count=len(changed) - added

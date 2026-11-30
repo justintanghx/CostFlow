@@ -70,7 +70,11 @@ legacy transformer is unchanged.
 The explicit `/source/refresh/original-forms` entry and existing source-import
 continuation retain normal session, lease, receipt, audit and bounded batching.
 Migration 095 adds private storage for complete native instances keyed by
-organization, tenant and instance code. An administrator can read a template
+organization, tenant and instance code. A provider-linked, approved amendment updates
+the original flow. An approved withdrawal recalls it and preserves its face amount.
+Replaying an older instance preserves the effective version. An unrelated instance
+with the same serial number remains available in the archive for reconciliation.
+An administrator can read a template
 and creation period one provider page at a time with
 `POST /source/refresh/native-approvals`. Each response gives the next cursor,
 the listed and distinct counts, the successful reads and the failed instance
@@ -317,3 +321,47 @@ RLS, runtime's three privileges, policy, trigger and original 091/092 SQL remain
 unchanged. No database grant or default privilege change is required. The shared
 module is part of the original source-bound operational qualification, not an
 independent authorization flag.
+
+Overlapping approval imports retain the contract assignments of a newer completed split. The earlier contract task waits for the newer attribution output and processes only records still owned by its original split. Historical Speed forms keep the payee information table in the archived form and use the payment amount for cost allocation.
+
+When a historical ledger import recorded a surviving approval and its retired aliases, native approval replay uses that recorded survivor. The source, organization, request number and every retired key must match the original import receipt. Multiple live parents or an unverified alias remain reviewable. A cancelled or rejected amendment without descendants does not compete with the approved successor of the same original approval. Competing approved successors retain their conflict.
+
+An ordinary import that must repair the global supplier baseline still owns its
+original split records. Contract attribution uses that record list and the affected
+projects. Overlapping work keeps its financial publication fence until the newer
+attribution has written its own receipt. An already completed global vendor job
+can supply the original identity for recovering a missing contract child.
+When one vendor run covers multiple split revisions, the earlier contract task
+checks the vendor output for the individual source record and its current split
+before accepting the newer attribution. If a later contract assignment updates only some
+of a record's split lines, all billable lines must still have the same completed
+contract publication. The unchanged lines keep their split revision.
+When multiple sources share a contract, the import fingerprints its own changed
+physical records. Split, supplier, contract and financial jobs retain all affected
+payments, including those from the other source.
+
+Historical Payment expense lines may store a project as typed text. Each line
+keeps its own project and amount. In the earlier Payment form, the Amount(USD)
+column supplies the currency. When the same numeric control is labeled Amount,
+it preserves the line value. An approved payment still needs an explicit
+currency. Payee instructions and attachment tables remain in the archived approval.
+For the historical project-expense template, accounting-only continuation rows
+stay in the archive. Client refunds keep their original project, refund reason and
+amount in FLOW and use the existing non-hard-cost Payment classification.
+
+Daily SFH upserts compare the former and current owners of changed contracts.
+The import queues payments for the matching project and supplier, including
+existing assignments and records awaiting their first FLOW publication. A moved
+contract refreshes both financial owners. An unpaid contract can refresh its
+project without creating payment jobs. Unchanged input produces no new jobs.
+When a contract correction advances FLOW, supplier resolution verifies the
+original split, contract and vendor publications for the full set of siblings.
+Scheduled SFH corrections record the FLOW revision they publish. For an older
+scheduled receipt that omitted that revision, the contract and FLOW output
+must share their original database transaction and creation time.
+If a queued financial job revisits a raw project group after another job
+retired it, the publisher checks its historical publication and its absence
+from the current project directory. The group stays absent from the result.
+A name may appear and disappear between two approval pages before its first
+cost publication. In that case the financial job verifies the group against
+the same import's completed supplier output and original receipt.

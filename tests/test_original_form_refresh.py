@@ -178,6 +178,20 @@ def test_payment_official_verifier_uses_requester_query_serial_and_minimal_proje
     assert len(calls) == 3
 
 
+def test_payment_connect_controls_keep_uuid_values_and_ignore_nested_scalar_options():
+    import json
+
+    from business_api.native_approval_instances import payment_vendor_links
+
+    linked = "00000000-0000-0000-0000-000000000011"
+    form = [
+        {"type": "fieldList", "value": [[{"type": "radioV2", "option": {"en_us": ["Street"]}}]]},
+        {"type": "connect", "name": "Approved Vendor Info", "id": "widget17678306027200001",
+         "value": [linked]},
+    ]
+    assert payment_vendor_links({"form": json.dumps(form)}) == (linked,)
+
+
 def test_payment_permission_denial_aborts_instead_of_claiming_missing(monkeypatch):
     from business_api import original_form_approval as approval
     from costflow.integrations.lark_read_transport import LarkReadError

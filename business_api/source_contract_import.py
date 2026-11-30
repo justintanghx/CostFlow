@@ -322,7 +322,7 @@ async def prepare_source_contract_import(repository, parsed):
                                    registry, registry.registry_sha256 if registry else None)
 
 
-async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepared=None):
+async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepared=None, changed_owners=None):
     """Upsert every source head; pending evidence is retained without invented lines.
 
     Ordinary imports update source-owned rows. An explicit replacement mode
@@ -332,7 +332,7 @@ async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepare
     from costflow.services.contract_source_records import assess_source_contract_packet
 
     from .contract_edit_history import publish_cascade_line_revisions
-    from .dependency_scopes import lock_global_scope
+    from .dependency_scopes import lock_global_scope, lock_source_import_inputs
     from .models import UserContext
     from .source_contract_rebuild import begin_replacement, finish_replacement
 
@@ -349,7 +349,10 @@ async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepare
     # This complete replacement is already a global input mutation. Acquire
     # the same guard here for direct callers too; avoid per-contract scope
     # discovery while retaining the shared writer fence and current masters.
-    await lock_global_scope(cur, org_id=user.org_id)
+    if changed_owners is None:
+        await lock_global_scope(cur, org_id=user.org_id)
+    else:
+        await lock_source_import_inputs(cur, org_id=user.org_id)
     masters = await _mapping_masters(cur)
     if prepared is None:
         if parsed.source_metadata.get("reviewed_lot_registry_sha256") is not None:
@@ -391,12 +394,16 @@ async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepare
         packet["source_contract"]["contract_id"]: packet["source_identity"] for packet in packets
     }
     await cur.execute(
-        "select id,org_id,raw_json from cloud_contract_ledger where id=any(%s::text[]) for update",
+        "select id,org_id,project_id,vendor_id,vendor_name,raw_json from cloud_contract_ledger where id=any(%s::text[]) for update",
         (contract_ids,),
     )
+    from .source_contract_changes import contract_owners
+    old_owners = {}
     for old in await cur.fetchall():
         raw = old.get("raw_json") or {}
         raw = json.loads(raw) if isinstance(raw, str) else raw
+        if changed_owners is not None:
+            old_owners[old["id"]] = contract_owners(old, raw.get("_source_contract") or {})
         identity = (raw.get("_source_contract") or {}).get("source_identity") or raw.get(
             "source_identity"
         )
@@ -460,6 +467,12 @@ async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepare
     changed_rows.extend(row["contract_id"] for row in line_changes)
     await publish_cascade_line_revisions(cur, head_changes, entity_type="contract_ledger")
     await publish_cascade_line_revisions(cur, line_changes, entity_type="contract_ledger_line")
+    if changed_owners is not None:
+        changed_ids = set(changed_rows)
+        for packet, head in zip(packets, heads, strict=True):
+            cid = head["id"]
+            if cid in changed_ids:
+                changed_owners[cid] = old_owners.get(cid, set()) | contract_owners(head, packet)
     del heads, lines, head_changes, line_changes
     await finish_replacement(
         cur, replacement, packets, dictionary, user=user, changed_rows=changed_rows

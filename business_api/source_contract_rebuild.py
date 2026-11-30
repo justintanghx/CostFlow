@@ -544,6 +544,8 @@ async def queue_source_contract_projection_jobs(
     batch_size=256,
     historical_reset_rebuild_id=None,
     source_schedule_import=None,
+    incremental_scope=None,
+    changed_contract_ids=None,
 ):
     """Use existing leased jobs, with exact bounded source transactions.
 
@@ -555,12 +557,19 @@ async def queue_source_contract_projection_jobs(
 
     if type(batch_size) is not int or not 1 <= batch_size <= 512:
         raise ValueError("source_contract_rebuild_batch_size_invalid")
-    await cur.execute(
-        """select source_key,record_key from source_transactions where org_id='local'
-        and coalesce(is_deleted,0)=0 and source_key=any(%s::text[]) order by source_key,record_key""",
-        (["payment_lark", "speed_lark", "ramp"],),
-    )
-    records = [dict(row) for row in await cur.fetchall()]
+    if incremental_scope is None:
+        await cur.execute(
+            """select source_key,record_key from source_transactions where org_id='local'
+            and coalesce(is_deleted,0)=0 and source_key=any(%s::text[]) order by source_key,record_key""",
+            (["payment_lark", "speed_lark", "ramp"],),
+        )
+        records = [dict(row) for row in await cur.fetchall()]
+        projects = []
+    else:
+        if historical_reset_rebuild_id or not changed_contract_ids:
+            raise ValueError("incremental_contract_change_scope_invalid")
+        projects = list(incremental_scope.project_ids)
+        records = [{"source_key": src, "record_key": key} for src, key in incremental_scope.source_records]
     common = dict(
         audit_id=audit_id,
         operation_id=operation_id,
@@ -569,6 +578,8 @@ async def queue_source_contract_projection_jobs(
         rows_imported=rows_imported,
         rows_skipped=rows_skipped,
     )
+    if incremental_scope is not None:
+        common["project_ids"] = projects
     queued = []
     for offset in range(0, len(records), batch_size):
         scoped = records[offset : offset + batch_size]
@@ -585,6 +596,10 @@ async def queue_source_contract_projection_jobs(
             "source_contract_rebuild": True,
             "candidate_change": True,
         }
+        if incremental_scope is not None:
+            del request["global_reason"]
+            request.update(scope_kind="records", write_project_ids=projects, comparison_project_ids=projects,
+                           source_contract_changed_ids=changed_contract_ids)
         if historical_reset_rebuild_id:
             request["historical_reset_rebuild_id"] = historical_reset_rebuild_id
         if source_schedule_import is not None:
@@ -613,20 +628,34 @@ async def queue_source_contract_projection_jobs(
     }
     if source_schedule_import is not None:
         request["source_schedule_import"] = dict(source_schedule_import)
-    queued.extend(
-        await _queue_jobs(
-            cur,
-            impact.model_copy(
-                update={
-                    "compute_jobs": [
-                        "recalculate_contract_rollups",
-                        "recalculate_supplier_rollups",
-                        "recalculate_project_rollups",
-                    ]
-                }
-            ),
-            **common,
-            request_scope=request,
-        )
-    )
+    if incremental_scope is None:
+        final_types = ["recalculate_contract_rollups", "recalculate_supplier_rollups", "recalculate_project_rollups"]
+    else:
+        del request["global_reason"]
+        request.update(scope_kind="records", write_project_ids=projects, comparison_project_ids=projects,
+                       source_records=records, source_contract_changed_ids=changed_contract_ids)
+        final_types = ["recalculate_contract_rollups"]
+        if records:
+            final_types.append("recalculate_supplier_rollups")
+        if projects:
+            from .project_grouping import cost_project_directory_sql, project_directory_sql
+
+            # The financial writer retires a departed raw group's current pointer.
+            # Hidden but still active projects keep their last publication.
+            await cur.execute(f"""select p.project_id from {cost_project_directory_sql()} p
+                where p.org_id='local' and p.project_id=any(%s)
+                union select r.project_id from business_project_financial_current_read r
+                where r.org_id='local' and r.project_id=any(%s) and left(r.project_id,4)='raw:'
+                  and not exists(select 1 from {project_directory_sql()} p
+                      where (p.org_id,p.project_id)=(r.org_id,r.project_id) and coalesce(p.is_deleted,0)=0)
+                order by project_id""", (projects, projects))
+            visible = [row["project_id"] for row in await cur.fetchall()]
+        else:
+            visible = []
+    queued.extend(await _queue_jobs(cur, impact.model_copy(update={"compute_jobs": final_types}),
+                                    **common, request_scope=request))
+    if incremental_scope is not None and visible:
+        queued.extend(await _queue_jobs(cur, impact.model_copy(update={"compute_jobs": ["recalculate_project_rollups"]}),
+            **{**common, "project_ids": visible}, request_scope={**request, "write_project_ids": visible,
+            "requires_supplier_rollup": bool(records)}))
     return queued

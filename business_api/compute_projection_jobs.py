@@ -279,8 +279,12 @@ async def _defer_project_publication(cur: Any, job: Mapping[str, Any]) -> bool:
         "started_at=case when attempts=1 then null else started_at end,finished_at=null,"
         "lease_owner=null,lease_token=null,lease_expires_at=null,last_error=null,"
         "heartbeat_at=clock_timestamp(),progress_stage='queued',progress_current=0,"
-        "progress_total=4,progress_updated_at=clock_timestamp() "
-        "where job_id=%s and job_type in ('recalculate_project_rollups','materialize_project_facts') and status='running' "
+        "progress_total=4,progress_updated_at=clock_timestamp(), "
+        "not_before=case when job_type='recalculate_contract_rollups' then clock_timestamp()+interval '5 seconds' "
+        "else not_before end "
+        "where job_id=%s and (job_type in ('recalculate_project_rollups','materialize_project_facts') "
+        "or (job_type='recalculate_contract_rollups' and request_scope->>'source_contract_attribution_stage'='true' "
+        "and request_scope->>'scope_kind'='records')) and status='running' "
         "and lease_token=%s and attempts=%s and attempts>0 and cancel_requested_at is null "
         "and lease_expires_at>clock_timestamp()",
         (str(job["job_id"]), str(job.get("lease_token") or ""), int(job.get("attempts") or 0)),
@@ -1258,10 +1262,28 @@ async def claim_compute_job(
         "select pg_try_advisory_xact_lock(hashtextextended('costflow:compute-job-claim',0)) as acquired"
     )
     claim_lock = await cur.fetchone()
-    if not claim_lock or not claim_lock.get("acquired"):
-        return None
-    lease_token = uuid.uuid4().hex
     clean_target = str(target_job_id or "").strip()
+    if not claim_lock or not claim_lock.get("acquired"):
+        if not (allow_scheduled_source and clean_target):
+            return None
+        # Two ordinary scanners can alternate ownership while both find no work.
+        # Give the already-authorized exact publication a turn in PostgreSQL's
+        # lock queue. The claim below still checks all leases and dependencies.
+        from psycopg.errors import LockNotAvailable
+
+        try:
+            async with cur.connection.transaction():
+                await cur.execute("select current_setting('lock_timeout') old_timeout, "
+                                  "coalesce(nullif(setting::integer,0),30000) timeout_ms "
+                                  "from pg_settings where name='lock_timeout'")
+                settings = await cur.fetchone()
+                await cur.execute("select set_config('lock_timeout',%s,true)",
+                                  (f"{min(settings['timeout_ms'], 30000)}ms",))
+                await cur.execute("select pg_advisory_xact_lock(hashtextextended('costflow:compute-job-claim',0))")
+                await cur.execute("select set_config('lock_timeout',%s,true)", (settings["old_timeout"],))
+        except LockNotAvailable:
+            return None
+    lease_token = uuid.uuid4().hex
     terminal_gate = (
         "true"
         if bypass_terminal_gate
@@ -1745,13 +1767,16 @@ async def complete_compute_job(
 
         output_detail_sql += " || %s::jsonb"
         output_params = (*output_params, Jsonb({"source_contract_attribution_job_id": attribution_child}))
+    scope = job.get("request_scope") or {}
+    successor = job.get("_automatic_allocation_flow_revision")
     if (job_type == CONTRACT_ROLLUP_JOB_TYPE
-            and (job.get("request_scope") or {}).get("source_contract_attribution_stage") is True):
+            and (scope.get("source_contract_attribution_stage") is True
+                 or (scope.get("source_contract_rebuild") is True and successor))):
         from psycopg.types.json import Jsonb
 
         output_detail_sql += " || %s::jsonb"
         output_params = (*output_params, Jsonb({"source_contract_attribution": {
-            "flow_successor_revision": job.get("_automatic_allocation_flow_revision")}}))
+            "flow_successor_revision": successor}}))
     dependency_step = await source_flow_dependency_step(cur, job)
     if (job_type == VENDOR_RESOLUTION_JOB_TYPE and job.get("_resolved_financial_leaf_difference") is not None
             and (job.get("request_scope") or {}).get("work_counts_version") == 1):

@@ -24,10 +24,25 @@ STATES = {
 }
 
 
-def _legacy_amount_controls(form, control, channel):
+def _legacy_amount_controls(instance, form, control, channel):
     """Read the earlier flat Speed amount or the monetary rows on a Payment form."""
     total = control("Amount", "Amount(Please enter)")
     groups = [c for c in form if c.get("type") == "fieldList" and c.get("value")]
+    # Earlier Speed templates have a separate, non-monetary payee-information table.
+    if channel == "speed_lark":
+        groups = [
+            g for g in groups
+            if " ".join(str(g.get("name") or "").split()) not in {
+                "Payee's info (First payment, must offer the info)",
+                "Payee's info (Only for New Vendors)",
+            }
+        ]
+    if channel == "payment_lark" and any(g.get("id") == "widget16794530484870001" for g in groups):
+        amounts = []
+        details = native_payment_details(instance, amount_controls=amounts)
+        if not details or (not total and len(amounts) != len(details)):
+            raise ValueError("native_approval_total_requires_review")
+        return total, details, [*amounts, *([total] if total else [])]
     if groups and all(g.get("name") == "Payment Details" for g in groups):
         details = native_speed_details(form)
         amounts = [
@@ -44,7 +59,7 @@ def _legacy_amount_controls(form, control, channel):
         channel != "speed_lark"
         or not total.get("id")
         or total.get("type") not in {"number", "amount"}
-        or any(group.get("name") != "Details" for group in groups)
+        or any(group.get("name") not in {"Details", "明细"} for group in groups)
     ):
         raise ValueError("native_approval_detail_layout_requires_review")
     descriptions = [control("Reason for payment").get("value")]
@@ -86,7 +101,7 @@ def _legacy_amount_controls(form, control, channel):
     return total, [detail], [total]
 
 
-def native_source_values(instance, tenant_key, previous=None):
+def native_source_values(instance, tenant_key, previous=None, *, related_instances=()):
     template = str(UUID(instance["approval_code"]))
     channel = CHANNELS[template]
     code = str(UUID(instance["instance_code"]))
@@ -115,7 +130,7 @@ def native_source_values(instance, tenant_key, previous=None):
     total = control("Confirm Total Amount")
     legacy = not total
     if legacy:
-        total, details, amount_controls = _legacy_amount_controls(form, control, channel)
+        total, details, amount_controls = _legacy_amount_controls(instance, form, control, channel)
     else:
         details = (
             native_payment_details(instance)
@@ -141,6 +156,9 @@ def native_source_values(instance, tenant_key, previous=None):
         if not isinstance(ext, dict):
             raise ValueError("native_approval_currency_requires_review")
         currencies.add(str(ext.get("currency") or "").strip().upper())
+        if (channel == "payment_lark" and cell.get("id") == "widget16413479611470001"
+                and cell.get("name") == "Amount(USD)" and cell.get("type") == "number"):
+            currencies.add("USD")
     currencies.discard("")
     currency = "USD" if currencies == {"USD"} else ""
     # A declined or withdrawn historical form still belongs in FLOW. A bare
@@ -204,9 +222,9 @@ def native_source_values(instance, tenant_key, previous=None):
         raw = json.loads(raw)
     existing = raw.get("_original_form") or {}
     if existing.get("schema") == SCHEMA and (
-        existing.get("instance_code"),
-        existing.get("tenant_key"),
-    ) != (code, tenant_key):
+        existing.get("tenant_key") != tenant_key
+        or existing.get("instance_code") not in {code, *related_instances}
+    ):
         raise ValueError("native_approval_instance_conflict")
     projects = [str(i.get("project") or "") for i in details]
     codes = [str(i.get("code") or "") for i in details]
@@ -217,9 +235,10 @@ def native_source_values(instance, tenant_key, previous=None):
         from costflow.integrations.source_ingestion import PAYMENT_LEVEL_TO_FLOW_TYPE
 
         level = str(control("Level").get("value") or "").strip().casefold()
-        flow_type = (
-            PAYMENT_LEVEL_TO_FLOW_TYPE.get(level) or old.get("flow_type") or PAYMENT_LARK_LABEL
-        )
+        flow_type = PAYMENT_LEVEL_TO_FLOW_TYPE.get(level)
+        if not flow_type:
+            # A client refund has its own detail group and is outside hard costs.
+            flow_type = PAYMENT_LARK_LABEL if level == "client refund" else old.get("flow_type") or PAYMENT_LARK_LABEL
     else:
         flow_type = old.get("flow_type") or SPEED_LARK_LABEL
     values = {

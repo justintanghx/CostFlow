@@ -2177,7 +2177,8 @@ class PostgresBusinessRepository:
                     incoming_groups = set()
                     incoming_projects = await incoming_project_candidates(
                         cur, source_key=SOURCE_RAMP, rows=changed_inputs, allocation_groups=incoming_groups)
-                    if incoming_groups or await has_projected_contracts(cur, record_scope):
+                    needs_contract_attribution = bool(incoming_groups) or await has_projected_contracts(cur, record_scope)
+                    if needs_contract_attribution:
                         from .flow_contract_scope import expand_payment_scope
                         membership = [(SOURCE_RAMP, *item) for item in sorted(incoming_groups)]
                         record_scope = await expand_payment_scope(cur, record_scope, membership)
@@ -2582,6 +2583,7 @@ class PostgresBusinessRepository:
                                                for sk, key in sorted(set(record_scope) |
                                                    {(SOURCE_RAMP, k) for k in affected_record_keys})],
                             "allocation_membership": membership,
+                            "source_contract_followup_v1": needs_contract_attribution,
                             "write_project_ids": [], "comparison_project_ids": comparison_projects,
                             "financial_scope_pending": True,
                         }
@@ -3242,7 +3244,8 @@ class PostgresBusinessRepository:
                     request_scope["allocation_membership"] = membership
                 if source_scope_v2:
                     request_scope.update(scope_version=2, scope_kind="records", global_reason=None,
-                        write_project_ids=[], comparison_project_ids=source_comparison_projects, financial_scope_pending=True)
+                        write_project_ids=[], comparison_project_ids=source_comparison_projects,
+                        financial_scope_pending=True, source_contract_followup_v1=has_contracts)
                 vendor_repair_scope = False
                 refresh_jobs = impact.compute_jobs if business_changed else ()
                 # Native pages already enqueue supplier resolution on actual input changes.
@@ -3675,7 +3678,8 @@ class PostgresBusinessRepository:
             "comparison_project_ids", "global_reason", "financial_scope_pending", "vendor_input_repair",
             "financial_changed_leaf_rows", "work_counts_version", "recognition_policy_upgrade",
             "recognition_compensates_job_id", "recognition_runtime_policy", "source_records",
-            "split_compensation", "source_schedule_import"} & body.scope.keys():
+            "split_compensation", "source_schedule_import", "source_contract_followup_v1",
+            "source_contract_attribution_stage", "source_global_vendor_job_id", "source_contract_changed_ids"} & body.scope.keys():
             raise MutationRejected(400, "invalid_compute_scope", "dependency classification is server-owned")
         project_ids = _trusted_compute_job_project_ids(body, user)
         if clean_job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE:
