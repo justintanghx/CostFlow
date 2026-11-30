@@ -26,6 +26,8 @@ except ImportError:  # Direct ``python scripts/release_226_cos.py`` execution.
 
 
 _CHUNK_SIZE = 1024 * 1024
+_MULTIPART_THRESHOLD = 128 * 1024 * 1024
+_PART_SIZE = 16 * 1024 * 1024
 _MAX_CONTROL_BYTES = 2 * 1024 * 1024
 OBJECT_VERIFICATION_SCHEMA = "costflow.cos_object_verification.v1"
 FULL_VERIFY_CONFIRMATION = "VERIFY ONE FULL COS OBJECT"
@@ -76,8 +78,12 @@ def _file_identity(path: Path) -> tuple[int, ...]:
 class CosObjectStoreError(RuntimeError):
     """Sanitized, fail-closed COS release operation error."""
 
+    http_status: int | None = None
+
 
 def _status_code(exc: BaseException) -> int | None:
+    if isinstance(exc, CosObjectStoreError):
+        return exc.http_status
     getter = getattr(exc, "get_status_code", None)
     if not callable(getter):
         return None
@@ -242,10 +248,12 @@ class TencentCosObjectStore:
 
             def strict_send(method: str, *args: Any, **kwargs: Any) -> Any:
                 response = send_request(method, *args, **kwargs)
-                expected = {"PUT": 200, "DELETE": 204, "GET": 200, "HEAD": 200}.get(method.upper())
+                expected = {"PUT": 200, "POST": 200, "DELETE": 204, "GET": 200, "HEAD": 200}.get(method.upper())
                 if expected is not None and getattr(response, "status_code", None) != expected:
                     status = getattr(response, "status_code", "unknown")
-                    raise CosObjectStoreError(f"COS {method} failed (status {status})")
+                    error = CosObjectStoreError(f"COS {method} failed (status {status})")
+                    error.http_status = status if isinstance(status, int) else None
+                    raise error
                 return response
 
             client.send_request = strict_send
@@ -585,6 +593,53 @@ class TencentCosObjectStore:
         self._inspection_cache[key] = {"etag": etag, "sha256": sha256, "bytes": size}
         return {"bytes": size, "sha256": sha256}
 
+    def _upload_immutable_parts(self, key: str, source: Path, headers: dict[str, Any]) -> Mapping[str, Any]:
+        from qcloud_cos.cos_exception import CosClientError
+
+        lock_key = release_226_tail._remote_key(key.rpartition("/")[0], release_226_tail.PROMOTION_LOCK_NAME)
+        if lock_key not in self._owned_locks:
+            raise CosObjectStoreError("COS multipart publication requires the owned channel lock")
+        owner = json.loads(self._owned_locks[lock_key])
+        self.assert_lock_owned(lock_key, owner)
+        target = {"Bucket": self._bucket, "Key": key}
+        initiated = self._client.create_multipart_upload(**target, **headers)
+        upload_id = initiated.get("UploadId")
+        if not upload_id:
+            raise CosObjectStoreError("COS multipart initiation returned no upload ID")
+        target["UploadId"] = upload_id
+        parts = []
+        digest = hashlib.sha256()
+        try:
+            with source.open("rb") as stream:
+                while chunk := stream.read(_PART_SIZE):
+                    number = len(parts) + 1
+                    digest.update(chunk)
+                    # Repeating the same bytes in the same private part slot is
+                    # idempotent. Initiation and final publication are one-shot.
+                    for attempt in range(3):
+                        try:
+                            part = self._client.upload_part(**target, PartNumber=number, Body=chunk, EnableMD5=True)
+                            break
+                        except CosClientError:
+                            if attempt == 2:
+                                raise
+                    parts.append({"PartNumber": number, "ETag": _header(part, "ETag")})
+            if digest.hexdigest() != self._local_assets[key]["sha256"]:
+                raise CosObjectStoreError("COS multipart bytes differ from the signed asset")
+            self.assert_lock_owned(lock_key, owner)
+        except BaseException:
+            self._client.abort_multipart_upload(**target)
+            raise
+        try:
+            return self._client.complete_multipart_upload(
+                **target, MultipartUpload={"Part": parts}, IfNoneMatch="*",
+                Metadata={"x-cos-forbid-overwrite": "true"},
+            )
+        except Exception as exc:
+            if _status_code(exc) in {304, 409, 412}:
+                self._client.abort_multipart_upload(**target)
+            raise
+
     def upload_if_unchanged(
         self,
         source: Path,
@@ -650,13 +705,11 @@ class TencentCosObjectStore:
         try:
             if payload:
                 self._upload_attempted.add(key)
-            with source_path.open("rb") as body:
-                response = self._client.put_object(
-                    Bucket=self._bucket,
-                    Body=body,
-                    Key=key,
-                    **headers,
-                )
+            if payload and local["bytes"] >= _MULTIPART_THRESHOLD:
+                response = self._upload_immutable_parts(key, source_path, headers)
+            else:
+                with source_path.open("rb") as body:
+                    response = self._client.put_object(Bucket=self._bucket, Body=body, Key=key, **headers)
         except Exception as exc:
             status = _status_code(exc)
             operation = "conditional upload rejected" if status in {409, 412} else "upload"

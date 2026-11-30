@@ -32,6 +32,12 @@ remain in force. It does not change how the client verifies update packages.
 
 ## Reusable evidence
 
+Immutable payloads of 128 MiB and above use sequential 16 MiB parts under the
+existing channel lock. A transport interruption can retry the same bytes and
+part number in that upload. The publisher rechecks the signed SHA-256 and lock
+ownership before completing the object with overwrite protection. An uncertain
+completion requires reconciliation. Feed and lock writes remain one-shot.
+
 `--verification-receipt <path>` may be supplied to baseline/promotion commands.
 Only explicitly selected, trusted local receipts are loaded. New promotion
 receipts preserve per-object verification details, so future runs can recheck
