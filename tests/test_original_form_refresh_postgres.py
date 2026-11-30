@@ -922,7 +922,7 @@ def test_linked_approval_amendment_recall_and_old_page_replay(postgres_dsn, with
 
 
 @pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
-@pytest.mark.parametrize("layout", ["earlier", "accounting", "refund"])
+@pytest.mark.parametrize("layout", ["earlier", "accounting", "refund", "bare_rejected"])
 def test_earlier_payment_rows_reach_official_import_without_duplicate_cost(postgres_dsn, layout):
     from psycopg.types.json import Jsonb
 
@@ -950,7 +950,12 @@ def test_earlier_payment_rows_reach_official_import_without_duplicate_cost(postg
                              {"id":"widget17613514268730001","name":"Project","type":"input","value":"Oak Unit 3"},
                              {"id":"widget17674122606190001","name":"Amount","type":"amount","value":22}]]}]}
 
-        if layout == "accounting":
+        if layout == "bare_rejected":
+            data["status"] = "REJECTED"
+            data["form"] = [{"name": "Project", "type": "input", "value": "Oak Unit 3"},
+                            {"id": "widget16794530484870001", "type": "fieldList", "name": "Payment Details",
+                             "value": [[{"id": "widget16413479611470001", "type": "number", "name": "Amount", "value": 22}]]}]
+        elif layout == "accounting":
             data["form"][-1]["value"].append([
                 {"id": "widget17677591611150001", "type": "radioV2", "name": "COA DR", "value": "General Ledger"},
                 {"id": "widget17779151509310001", "type": "radioV2", "name": "Class", "value": "Building"}])
@@ -974,11 +979,16 @@ def test_earlier_payment_rows_reach_official_import_without_duplicate_cost(postg
             second = await import_archived_page(repo, user, "test-session", "tenant", template, [code], check)
             assert not second.changed_record_keys and not second.queued_jobs
             async with repo._pool.connection() as conn:
-                rows = await (await conn.execute("""select sw_project_addr, amount, flow_type,
+                rows = await (await conn.execute("""select sw_project_addr, amount, flow_type, status,
                     raw_json->'_original_form'->'native_details' as details from source_transactions
                     where org_id='local' and source_key='payment_lark' and request_no='P44' and is_deleted=0""")).fetchall()
                 assert len(rows) == 1
                 row = rows[0]
+                if layout == "bare_rejected":
+                    from business_api.financial_authority import p1_effective_in_dynamic
+
+                    assert row["status"] == "Rejected"
+                    assert not p1_effective_in_dynamic(row["flow_type"], row["status"])
                 if layout == "refund":
                     from business_api.financial_authority import p1_effective_in_dynamic
 

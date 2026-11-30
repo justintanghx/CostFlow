@@ -179,7 +179,7 @@ def native_payment_details(instance, *, amount_controls=None):
                     elif codes and name in {"Cost Code", "A&E Cost Code", "Muni Fee Cost Code"} and kind == "radioV2":
                         field = ("code", kind)
                     elif (gid == "widget16794530484870001" and group.get("name") == "Payment Details"
-                          and control.get("id") == "widget16413479611470001" and name == "Amount(USD)"):
+                          and control.get("id") == "widget16413479611470001" and name in {"Amount", "Amount(USD)"}):
                         field = ("amount", "number")
                     else:
                         continue
