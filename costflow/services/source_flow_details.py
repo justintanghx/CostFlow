@@ -303,6 +303,11 @@ def adapt_source_transaction(
                         key = match.project_id or _original_project_key(value, match)
                         if key:
                             positions.setdefault(key, (match.raw_token, pos))
+                global_labels = {"all project", "all projects", "multiple projects"}
+                if any(str(value).strip().casefold() not in global_labels for value, _ in positions.values()):
+                    positions = {key: pair for key, pair in positions.items()
+                                 if str(pair[0]).strip().casefold() not in global_labels
+                                 or str(pair[0]).strip().casefold() in project_resolver.aliases}
                 if positions:
                     if len(codes) == len(projects):
                         codes = [codes[pos] for _, pos in positions.values()]
@@ -382,7 +387,16 @@ def adapt_source_transaction(
                     if value:
                         entry.setdefault("project_evidence", {}).setdefault(field, value)
     if structured_details is not None and not reasons:
-        entries = _explicit_daily_items(entries, total, project_resolver)
+        expanded_days = _explicit_daily_items(entries, total, project_resolver)
+        if expanded_days is entries and len(entries) == 1:
+            item = entries[0]
+            schedule = str(item.get("work_description") or "")
+            if (item.get("source_item_id") == "original-total"
+                    and str(item.get("project") or "").strip().casefold() == "labor"
+                    and re.search(r"\bdays?\s*\*", schedule, re.I)
+                    and re.search(r"\b(?:days?|hours?|h)\s+at\b", schedule, re.I)):
+                reasons.append("daily_schedule_amounts_or_projects_unresolved")
+        entries = expanded_days
     raw_entries = tuple(deepcopy(entries))
     if total is not None and not reasons and entries:
         try:

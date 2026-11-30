@@ -19,12 +19,15 @@ def test_standalone_abbreviation_requires_unique_exact_name(label):
     assert_no_project_expense(adapt("", work=label, projects=duplicate))
 
 
-@pytest.mark.parametrize("text", [
-    "123 Maple Street", "123 Mople", "123", "Andres", "Homero",
-    "123 Maple and 456 Birch", "123 Maple and 999 Unknown",
+@pytest.mark.parametrize("text,expected", [
+    ("123 Maple Street", ["raw:123 Maple St"]), ("123 Mople", [""]), ("123", [""]),
+    ("Andres", [""]), ("Homero", [""]), ("123 Maple and 456 Birch", ["A", "B"]),
+    ("123 Maple and 999 Unknown", ["A"]),
 ])
-def test_new_description_path_never_repairs_or_truncates(text):
-    assert_no_project_expense(adapt("", work=text))
+def test_address_evidence_in_description(text, expected):
+    result = adapt("", work=text)
+    assert result.ready and [item.project_id for item in result.details] == expected
+    assert [item.amount_minor for item in result.details] == ([557, 556] if len(expected) == 2 else [1113])
 
 
 def test_mixed_descriptions_keep_original_positions_amounts_and_pending():
@@ -49,17 +52,17 @@ def test_nonliteral_global_bucket_requires_manual_authority(label):
     assert result.ready, result.reasons
     assert result.source_identity == ("speed_lark", "anonymous-source")
     assert len(result.details) == 1
-    assert result.details[0].project_id == "raw:" + label
+    assert result.details[0].project_id == ""
     assert result.details[0].project_id not in {"A", "B", "ALL"}
     assert result.details[0].amount_minor == result.total_minor == 1113
     assert result.raw_details[0]["project"] == label
-    assert "item:0:project_original_name" in result.diagnostics
+    assert "item:0:no_project_name" in result.diagnostics
     manual = ProjectResolver(projects.index, aliases={label: "ALL"})
     assert adapt(label, projects=manual).details[0].project_id == "ALL"
     ignored = ProjectResolver(projects.index, ignores=[label])
     assert ignored.resolve_token(label).state == "ignored"
     ignored_result = adapt(label, projects=ignored)
-    assert not ignored_result.ready
+    assert ignored_result.ready
     assert all(not item.project_id for item in ignored_result.details)
     assert ignored_result.source_identity == result.source_identity
     assert ignored_result.total_minor == 1113
@@ -77,15 +80,17 @@ def test_exact_address_before_bounded_gas_annotation(text):
     assert result.details[0].work_description == text
 
 
-@pytest.mark.parametrize("text", [
-    "123 Maple and 456 Birch - Gas for Example Person",
-    "123 Maple Ave and 456 Birch - Gas for Example Person",
-    "123 Maple Street - Gas for Example Person",
-    "123 Mople - Gas for Example Person",
-    "123 Maple - Gas for work at 456 Birch",
+@pytest.mark.parametrize("text,expected", [
+    ("123 Maple and 456 Birch - Gas for Example Person", ["A", "B"]),
+    ("123 Maple Ave and 456 Birch - Gas for Example Person", ["A", "B"]),
+    ("123 Maple Street - Gas for Example Person", ["raw:123 Maple St"]),
+    ("123 Mople - Gas for Example Person", [""]),
+    ("123 Maple - Gas for work at 456 Birch", ["A", "B"]),
 ])
-def test_gas_annotation_never_hides_second_project_or_repairs_suffix(text):
-    assert_no_project_expense(adapt("Multiple Projects", work=text))
+def test_embedded_sites_keep_both_addresses_and_street_suffix(text, expected):
+    result = adapt("Multiple Projects", work=text)
+    assert result.ready and [item.project_id for item in result.details] == expected
+    assert [item.amount_minor for item in result.details] == ([557, 556] if len(expected) == 2 else [1113])
 
 
 def test_independent_exact_address_line_preserves_invoice_evidence():
@@ -97,11 +102,11 @@ def test_independent_exact_address_line_preserves_invoice_evidence():
     assert result.details[0].work_description == text
 
 
-@pytest.mark.parametrize("text", [
-    "Vendor\n123 Maple\n456 Birch\nInvoice Amount: $11.13",
-    "Vendor\n123 Maple\n999 Unknown\nInvoice Amount: $11.13",
-    "Vendor\n123 Maple Street\nInvoice Amount: $11.13",
-    "Vendor\nAndres\nInvoice Amount: $11.13",
+@pytest.mark.parametrize("sites,expected", [
+    ("123 Maple\n456 Birch", ["A", "B"]), ("123 Maple\n999 Unknown", ["A"]),
+    ("123 Maple Street", ["raw:123 Maple St"]), ("Andres", [""]),
 ])
-def test_independent_lines_preserve_conflicts_and_missing_address(text):
-    assert_no_project_expense(adapt("Multiple Projects", work=text))
+def test_independent_lines_keep_verified_sites_and_ignore_invoice_amount(sites, expected):
+    result = adapt("Multiple Projects", work=f"Vendor\n{sites}\nInvoice Amount: $11.13")
+    assert result.ready and [item.project_id for item in result.details] == expected
+    assert [item.amount_minor for item in result.details] == ([557, 556] if len(expected) == 2 else [1113])

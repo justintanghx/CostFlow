@@ -17,6 +17,11 @@ class _ProvenanceCursor:
         self.rows = rows
 
     async def execute(self, sql, params):
+        if "minimum_split_revision" in sql and "business_flow_projection_leaf_rows" in sql:
+            # No completed contract-attribution successor exists for this fixture.
+            assert params[1:] == ("local", "local")
+            self.rows = []
+            return
         assert "vendor_record_flow_provenance" in sql
         assert params[3:5] == ("rebuild", "rebuild")
 

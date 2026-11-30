@@ -325,7 +325,7 @@ class SplitCacheServiceTest(unittest.TestCase):
                     "record_key": "speed_lark:request:UM1",
                     "source_key": "speed_lark",
                     "request_no": "UM1",
-                    "sw_project_addr": "P1 | P2 | P3",
+                    "sw_project_addr": "10 Maple Ave | 20 Pine St | 30 Oak Rd",
                     "sw_cost_code": "01-00-0000",
                     "amount": "300",
                     "flow_split_amount": "100|100|100",
@@ -336,7 +336,7 @@ class SplitCacheServiceTest(unittest.TestCase):
         )
         rid = record_id_for_key("speed_lark:request:UM1")
         eff = {
-            "sw_project_addr": "P1 | P2 | P3",
+            "sw_project_addr": "10 Maple Ave | 20 Pine St | 30 Oak Rd",
             "sw_cost_code": "01-00-0000",
             "amount": "300",
             "flow_split_amount": "100|100|100",
@@ -377,24 +377,24 @@ class SplitCacheServiceTest(unittest.TestCase):
         engine = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
         engine.auto_split(rec)
         self.service.store_all(self.excel_path, "fp1", engine)
-        # 真实应用行为：只编辑 P2 金额（合法 50，合计 250<300），引擎只标记这一行。
-        # 两层: 金额落在叶子(拆分科目行 L3); 改 P2 叶子, 流程行重算总额。
+        # 真实应用行为：只编辑 20 Pine St 金额（合法 50，合计 250<300），引擎只标记这一行。
+        # 两层: 金额落在叶子(拆分科目行 L3); 改 20 Pine St 叶子, 流程行重算总额。
         engine.on_cell_changed(f"{rid}-L3-1", "split_amount", "100", "50")
         self.service.update_for_records(self.excel_path, engine, [rid])
         self._simulate_reimport_rebuild([rec])
-        # 兄弟 P1/P3 必须保留，且 P2 的编辑值保留（不塌成只剩 P2）。
-        self.assertEqual(self._leaf_rows(rid), [("P1", 100.0), ("P2", 50.0), ("P3", 100.0)])
+        # 兄弟 10 Maple Ave/30 Oak Rd 必须保留，且 20 Pine St 的编辑值保留（不塌成只剩 20 Pine St）。
+        self.assertEqual(self._leaf_rows(rid), [("10 Maple Ave", 100.0), ("20 Pine St", 50.0), ("30 Oak Rd", 100.0)])
 
     def test_user_delete_sticks_across_reimport(self):
         rec, rid = self._user_edit_flow_record()
         engine = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
         engine.auto_split(rec)
         self.service.store_all(self.excel_path, "fp1", engine)
-        engine.delete_row(f"{rid}-L3-2")  # 删除 P3 叶子
+        engine.delete_row(f"{rid}-L3-2")  # 删除 30 Oak Rd 叶子
         self.service.update_for_records(self.excel_path, engine, [rid])
         self._simulate_reimport_rebuild([rec])
-        # P3 不复活。
-        self.assertEqual([n for n, _ in self._leaf_rows(rid)], ["P1", "P2"])
+        # 30 Oak Rd 不复活。
+        self.assertEqual([n for n, _ in self._leaf_rows(rid)], ["10 Maple Ave", "20 Pine St"])
 
     def test_v10_old_flat_user_rows_degrade_to_valid_leaves(self):
         # C9: v10 重算只清自动行(安全阀保留用户行); 旧扁平形态用户行(流程行+项目叶子带成本码,

@@ -1529,6 +1529,9 @@ class SplitEngine:
             names = [result.project_name or result.original_name for _, result in matches]
             if names:
                 proj_raw.extend(names)
+            elif str(explicit or "").strip().isdigit() and resolver.resolve_token(explicit).candidates:
+                # Preserve ambiguous door evidence for directory changes without selecting an owner.
+                proj_raw.append(str(explicit).strip())
             elif slots > 1:
                 proj_raw.append("")
         code_raw = source_cost_code_items(record.get("sw_cost_code"))

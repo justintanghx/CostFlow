@@ -767,6 +767,12 @@ class ProjectIndex:
         if _spaced_address_door(_name_key(token)) != _name_key(token):
             # A missing lexical boundary is not permission to use fuzzy names.
             hits = self._exact_core_projects.get(normalize_address_core(token), [])
+            if len(hits) > 1:
+                sites = site_mentions(_spaced_address_door(token), project_field=True)
+                if len(sites) == 1 and sites[0].city:
+                    located = self.match_site(sites[0])
+                    if located and located.is_matched and located.matched in hits:
+                        return located
             if len(hits) == 1:
                 return self._wrap(token, hits[0], "norm_core", 0.92)
             match = ProjectMatch(token=token, matched=None, method="norm_core")
@@ -1147,6 +1153,15 @@ class ProjectResolver:
         text = _name_text(value)
         if not text:
             return []
+        authority_key = _name_key(text)
+        if authority_key in self.ignores:
+            return []
+        if authority_key in self.aliases:
+            explicit = self.resolve_token(text)
+            return [explicit] if explicit.project_id else []
+        if project_field and authority_key in {"all project", "all projects"}:
+            explicit = self.resolve_token(text)
+            return [explicit] if explicit.project_id else []
         results = {}
         for component in project_label_positions(text, self):
             for label in numbered_address_parts(str(component or "")):
@@ -1195,7 +1210,12 @@ class ProjectResolver:
                     if WRONG_ADDRESS.search(line) and not re.search(r"\b(?:job site|project|work site)\s*:", line, re.I):
                         continue
                     mentions = site_mentions(_spaced_address_door(line), project_field=project_field)
-                    sites.extend(mentions or self._known_street_mentions(line))
+                    sites.extend(mentions)
+                    # A complete address elsewhere in this field does not invalidate
+                    # a separate abbreviated site. Never strip a known lot or suffix.
+                    occupied = {site.door for site in mentions}
+                    sites.extend(site for site in self._known_street_mentions(line)
+                                 if site.door not in occupied)
                 for site in sites:
                     caption = site.caption
                     if _name_key(caption) in self.ignores:

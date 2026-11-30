@@ -61,12 +61,16 @@ def test_empty_middle_position_is_not_annotation():
     assert [item.project_id for item in result.details] == ["A", "", "B"]
 
 
-@pytest.mark.parametrize("label", [
-    "123 Maple Ave || 456 Birch St", "123 Maple Ave || All projects",
-    "123 Maple Ave || Multiple Projects", "123 Maple Ave||New Construction",
+@pytest.mark.parametrize("label,expected", [
+    ("123 Maple Ave || 456 Birch St", [("A", 557), ("B", 556)]),
+    ("123 Maple Ave || All projects", [("A", 1113)]),
+    ("123 Maple Ave || Multiple Projects", [("A", 1113)]),
+    ("123 Maple Ave||New Construction", [("A", 1113)]),
 ])
-def test_ambiguous_or_project_annotations_do_not_create_assignment(label):
-    assert not adapt(label).ready
+def test_scope_labels_split_only_distinct_sites(label, expected):
+    result = adapt(label)
+    assert result.ready
+    assert [(item.project_id, item.amount_minor) for item in result.details] == expected
 
 
 def test_placeholder_is_never_fuzzy_project_but_explicit_authority_is_preserved():
@@ -93,30 +97,24 @@ def test_missing_project_single_item_reason_can_identify_unique_address():
     assert result.details[0].project_id == "A"
 
 
-@pytest.mark.parametrize("project,work", [
-    ("", "123 Maple Ave and 456 Birch St"),
-    ("", "123 Maple Ave and 999 Unknown St"),
-    ("", "Invoice 123 for work"),
-    ("Labor", "1 day at 123 Maple Ave"),
+@pytest.mark.parametrize("project,work,expected", [
+    ("", "123 Maple Ave and 456 Birch St", [("A", 557), ("B", 556)]),
+    ("", "123 Maple Ave and 999 Unknown St", [("A", 557), ("raw:999 Unknown St", 556)]),
+    ("", "Invoice 123 for work", [("", 1113)]),
+    ("Labor", "1 day at 123 Maple Ave", [("A", 1113)]),
+    ("Unknown Explicit Project", "123 Maple Ave", [("A", 1113)]),
 ])
-def test_description_fallback_rejects_conflicts_and_explicit_project_failures(project, work):
+def test_detail_sites_and_invalid_project_field(project, work, expected):
     result = adapt(project, work=work)
-    if project:
-        assert not result.ready and not any(d.project_id for d in result.details)
-    else:
-        assert_no_project_expense(result)
+    assert result.ready
+    assert [(item.project_id, item.amount_minor) for item in result.details] == expected
 
 
-def test_unknown_explicit_project_keeps_original_name_not_description_project():
-    result = adapt("Unknown Explicit Project", work="123 Maple Ave")
-    assert result.ready, result.reasons
-    assert result.details[0].project_id == "raw:Unknown Explicit Project"
-    assert "item:0:project_original_name" in result.diagnostics
-
-
-def test_amount_or_description_position_conflicts_remain_pending():
+def test_mismatched_total_stays_pending_but_multiple_sites_share_one_total():
     assert not adapt("Multiple Projects", "11|22", "123 Maple Ave|456 Birch St", total="40").ready
-    assert_no_project_expense(adapt("Multiple Projects", "11", "123 Maple Ave|456 Birch St"))
+    result = adapt("Multiple Projects", "11", "123 Maple Ave|456 Birch St")
+    assert result.ready
+    assert [(item.project_id, item.amount_minor) for item in result.details] == [("A", 550), ("B", 550)]
 
 
 def test_compact_address_uses_unique_exact_core_not_fuzzy_guess():
@@ -126,10 +124,11 @@ def test_compact_address_uses_unique_exact_core_not_fuzzy_guess():
     assert result.project_id == "A" and result.raw_token == original
     assert adapt(original).details[0].project_id == "A"
     duplicate = resolver([make_project("DUPLICATE", "123 Maple Avenue, Other City")])
-    assert duplicate.resolve_token(original).state == "ambiguous"
+    assert duplicate.resolve_token(original).project_id == "A"
+    assert duplicate.resolve_token("123Maple Ave").state == "ambiguous"
     unrecognized = adapt(original, projects=duplicate)
     assert unrecognized.ready, unrecognized.reasons
-    assert unrecognized.details[0].project_id == "raw:" + original
+    assert unrecognized.details[0].project_id == "A"
     assert not projects.resolve_token("123Mople Ave").project_id
 
 
@@ -145,7 +144,7 @@ def test_source_placeholder_and_label_keep_manual_alias_and_ignore():
         manual = ProjectResolver(resolver().index, aliases={token: "B"})
         assert adapt(token, work="123 Maple Ave", projects=manual).details[0].project_id == "B"
         ignored = ProjectResolver(resolver().index, ignores=[token])
-        assert not adapt(token, work="123 Maple Ave", projects=ignored).ready
+        assert_no_project_expense(adapt(token, work="123 Maple Ave", projects=ignored))
 
 
 def test_contract_mapper_uses_same_labels_and_whole_contract_gate():

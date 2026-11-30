@@ -1,6 +1,6 @@
-"""P3 增量重识别(替代「导入完成」全量重拆) oracle + 集成测试(增补15/16)。
+"""30 Oak Rd 增量重识别(替代「导入完成」全量重拆) oracle + 集成测试(增补15/16)。
 
-owner #3 红线 = 正确(永远最新, 不漏拆/不旧数据)> 快。P3 的核心不变量(已码证):
+owner #3 红线 = 正确(永远最新, 不漏拆/不旧数据)> 快。30 Oak Rd 的核心不变量(已码证):
 split_rows 的**结构字段**(level/parent/project_name/cost_code/split_amount/basis/flags)只由流程记录内容
 经 ``auto_split`` 派生, **不依赖**科目字典/合同台账; 后两者**只**影响识别字段(recognized_cost_code/
 _state/_desc)。∴ 字典/台账变时, 「对全部非冻结 record 就地重识别(``re_recognize_flows``)」与「全量
@@ -104,7 +104,7 @@ def _ledger(signed=True):
             contract_id="C1",
             name="Framing Sub",
             vendor="ACME Framing",
-            project="P1",
+            project="10 Maple Ave",
             amount=10000.0,
             award_status="已中标" if signed else "在投标中",
             contract_method="分包",
@@ -122,7 +122,7 @@ def _flow_record():
     key = "speed::frame1"
     rid = record_id_for_key(key)
     eff = {
-        "sw_project_addr": "P1",
+        "sw_project_addr": "10 Maple Ave",
         "sw_cost_code": "06-11-0010",
         "amount": "300",
         "payee": "ACME Framing",
@@ -403,7 +403,7 @@ def _seed_window_engine(window):
                 "source_row": 1,
                 "imported_at": 1.0,
                 "request_no": "REQ-1",
-                "sw_project_addr": "P1",
+                "sw_project_addr": "10 Maple Ave",
                 "sw_cost_code": "06-11-0010",
                 "amount": "300",
                 "payee": "ACME Framing",

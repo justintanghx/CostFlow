@@ -4,6 +4,13 @@
 > [Maintenance contract](#11-maintenance-contract-read-this-first) and
 > [`AGENTS.md`](../AGENTS.md)).
 
+### 2.4.35 candidate for project recognition
+
+Payment detail fields supply project evidence for both historical and incremental
+recognition. Flow leaves and contract lines share the project directory. Unregistered
+sites use the same grouping across batches. An expense without a project remains
+in FLOW with its original amount.
+
 ### 2.4.34 candidate for native approvals and contract allocation
 
 Payment and Speed approval instances use the existing guarded source import. The

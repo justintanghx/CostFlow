@@ -2784,7 +2784,8 @@ def _merge_manual_projection_rows(
             if row.contract_allocation.get("project_evidence") and row.contract_allocation.get("source_item_id"):
                 refreshed.append(row)
                 continue
-            recognized = recognize_split_project(resolver, row.project_name)
+            recognized = recognize_split_project(resolver, manual.project_name)
+            row = replace(row, project_name=manual.project_name)
             identity = identities.get(recognized.project_id, {})
             project_id = _text(identity.get("project_id")) or recognized.project_id
             state = recognized.state

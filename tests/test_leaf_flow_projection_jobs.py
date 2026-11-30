@@ -440,7 +440,7 @@ def test_flow_projection_persists_exact_local_oracle_leaf_tree() -> None:
     assert output[0]["leaf_rows"] == len(oracle)
 
 
-def test_name_authority_does_not_override_a_blank_split_token_from_other_source_columns() -> None:
+def test_blank_project_field_uses_exact_project_from_same_source_detail() -> None:
     source = {
         **_source_row(),
         "source_key": "ramp",
@@ -482,9 +482,9 @@ def test_name_authority_does_not_override_a_blank_split_token_from_other_source_
 
     persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
     assert persisted
-    assert {row["recognized_project_id"] for row in persisted} == {""}
-    assert {row["recognized_project_state"] for row in persisted} == {"unmatched"}
-    assert {row["recognized_project_name"] for row in persisted} == {""}
+    assert {row["recognized_project_id"] for row in persisted} == {"golden-222-project"}
+    assert {row["recognized_project_state"] for row in persisted} == {"confirmed"}
+    assert {row["recognized_project_name"] for row in persisted} == {"Golden Cloud 2.2.2"}
 
 
 def test_exact_project_fallback_does_not_override_a_multi_leaf_split() -> None:

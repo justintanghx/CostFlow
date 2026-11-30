@@ -707,7 +707,7 @@ _Extract site evidence from one source field at a time.._
 | method | `Site.same_street` | 110 |  |
 | function | `form_project_text` | 152 | Keep each text control with its own label and detail row. |
 | function | `_site `(private)`` | 170 |  |
-| function | `site_mentions` | 205 |  |
+| function | `site_mentions` | 210 |  |
 
 ### `costflow/project_map.py`
 
@@ -758,45 +758,45 @@ _Project sheet loader + fuzzy address-to-Name resolver.._
 | method | `ProjectIndex.bind_original_scopes` | 695 |  |
 | method | `ProjectIndex.original_caption` | 708 |  |
 | method | `ProjectIndex.resolve_one` | 737 |  |
-| method | `ProjectIndex._normalized_core_hits `(private)`` | 862 |  |
-| method | `ProjectIndex._prefix_core_hits `(private)`` | 901 |  |
-| method | `ProjectIndex._fuzzy_lookup `(private)`` | 918 |  |
-| method | `ProjectIndex._wrap `(private)`` | 978 |  |
-| method | `ProjectIndex.resolve` | 995 |  |
-| method | `ProjectIndex.dropdown_options` | 1001 | Strings shown in the project filter dropdown. |
-| method | `ProjectIndex.parent_projects` | 1005 |  |
-| class | `ProjectResolver` | 1019 | Resolve messy project tokens into Project-sheet canonical keys. |
-| method | `ProjectResolver.__init__ `(private)`` | 1027 |  |
-| method | `ProjectResolver.resolve_token` | 1045 |  |
-| method | `ProjectResolver._door_site `(private)`` | 1103 |  |
-| method | `ProjectResolver._known_street_mentions `(private)`` | 1117 | Recover abbreviated addresses embedded in prose using corroborated street text. |
-| method | `ProjectResolver.field_projects` | 1145 | Return distinct project evidence from a single project or narrative field. |
-| method | `ProjectResolver.resolve_text` | 1219 |  |
-| method | `ProjectResolver._from_project `(private)`` | 1223 |  |
-| method | `ProjectResolver._state_for_match `(private)`` | 1235 |  |
-| class | `SplitProjectRecognition` | 1257 | Recognition of ONE 二级行's project token (item 1C-2). |
-| function | `recognize_split_project` | 1272 | Recognize a 二级行's already-split project name against the master Project |
-| function | `_near_token_overlap `(private)`` | 1324 | 近似 token 重叠数（条11 后续·owner 2026-06-15「加强识别机制」）。 |
-| function | `_vendor_profile `(private)`` | 1367 |  |
-| class | `VendorIndex` | 1388 | Recognition-safe by default; legacy weak lookup requires explicit opt-in. |
-| method | `VendorIndex.__init__ `(private)`` | 1391 |  |
-| method | `VendorIndex.resolve_one` | 1413 |  |
-| method | `VendorIndex._profile_score `(private)`` | 1476 |  |
-| method | `VendorIndex._legal_conflict `(private)`` | 1522 |  |
-| method | `VendorIndex._wrap `(private)`` | 1527 |  |
-| function | `_shared_vendor_resolve_memo `(private)`` | 1558 | 按 (供应商 id+名, 别名, 模糊排除 token) 内容指纹返回进程级共享 resolve memo。指纹算不出 → 退回 |
-| class | `VendorResolver` | 1595 |  |
-| method | `VendorResolver.__init__ `(private)`` | 1596 |  |
-| method | `VendorResolver._fuzzy_blocked `(private)`` | 1620 | raw 名(已 casefold)含任一排除标记 token → 不接受模糊命中。 |
-| method | `VendorResolver._effective_resolution `(private)`` | 1624 |  |
-| method | `VendorResolver.resolve` | 1635 |  |
-| function | `_resolve_column `(private)`` | 1682 |  |
-| function | `_project_workbook_path `(private)`` | 1690 | Prefer the shared Master Data workbook for Project definitions. |
-| function | `make_project` | 1704 | Build a ``Project`` from a raw id + name (deriving door_number / street |
-| function | `make_vendor` | 1739 | Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders). |
-| function | `load_projects` | 1746 | Read project names and display numbers from the Project sheet. |
-| function | `load_vendors` | 1795 | Read the Vendor sheet from Master Data. |
-| function | `resolve_record_addresses` | 1851 | Resolve a multi-token address field. Returns ``(matches, unmatched_tokens)``. |
+| method | `ProjectIndex._normalized_core_hits `(private)`` | 868 |  |
+| method | `ProjectIndex._prefix_core_hits `(private)`` | 907 |  |
+| method | `ProjectIndex._fuzzy_lookup `(private)`` | 924 |  |
+| method | `ProjectIndex._wrap `(private)`` | 984 |  |
+| method | `ProjectIndex.resolve` | 1001 |  |
+| method | `ProjectIndex.dropdown_options` | 1007 | Strings shown in the project filter dropdown. |
+| method | `ProjectIndex.parent_projects` | 1011 |  |
+| class | `ProjectResolver` | 1025 | Resolve messy project tokens into Project-sheet canonical keys. |
+| method | `ProjectResolver.__init__ `(private)`` | 1033 |  |
+| method | `ProjectResolver.resolve_token` | 1051 |  |
+| method | `ProjectResolver._door_site `(private)`` | 1109 |  |
+| method | `ProjectResolver._known_street_mentions `(private)`` | 1123 | Recover abbreviated addresses embedded in prose using corroborated street text. |
+| method | `ProjectResolver.field_projects` | 1151 | Return distinct project evidence from a single project or narrative field. |
+| method | `ProjectResolver.resolve_text` | 1239 |  |
+| method | `ProjectResolver._from_project `(private)`` | 1243 |  |
+| method | `ProjectResolver._state_for_match `(private)`` | 1255 |  |
+| class | `SplitProjectRecognition` | 1277 | Recognition of ONE 二级行's project token (item 1C-2). |
+| function | `recognize_split_project` | 1292 | Recognize a 二级行's already-split project name against the master Project |
+| function | `_near_token_overlap `(private)`` | 1344 | 近似 token 重叠数（条11 后续·owner 2026-06-15「加强识别机制」）。 |
+| function | `_vendor_profile `(private)`` | 1387 |  |
+| class | `VendorIndex` | 1408 | Recognition-safe by default; legacy weak lookup requires explicit opt-in. |
+| method | `VendorIndex.__init__ `(private)`` | 1411 |  |
+| method | `VendorIndex.resolve_one` | 1433 |  |
+| method | `VendorIndex._profile_score `(private)`` | 1496 |  |
+| method | `VendorIndex._legal_conflict `(private)`` | 1542 |  |
+| method | `VendorIndex._wrap `(private)`` | 1547 |  |
+| function | `_shared_vendor_resolve_memo `(private)`` | 1578 | 按 (供应商 id+名, 别名, 模糊排除 token) 内容指纹返回进程级共享 resolve memo。指纹算不出 → 退回 |
+| class | `VendorResolver` | 1615 |  |
+| method | `VendorResolver.__init__ `(private)`` | 1616 |  |
+| method | `VendorResolver._fuzzy_blocked `(private)`` | 1640 | raw 名(已 casefold)含任一排除标记 token → 不接受模糊命中。 |
+| method | `VendorResolver._effective_resolution `(private)`` | 1644 |  |
+| method | `VendorResolver.resolve` | 1655 |  |
+| function | `_resolve_column `(private)`` | 1702 |  |
+| function | `_project_workbook_path `(private)`` | 1710 | Prefer the shared Master Data workbook for Project definitions. |
+| function | `make_project` | 1724 | Build a ``Project`` from a raw id + name (deriving door_number / street |
+| function | `make_vendor` | 1759 | Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders). |
+| function | `load_projects` | 1766 | Read project names and display numbers from the Project sheet. |
+| function | `load_vendors` | 1815 | Read the Vendor sheet from Master Data. |
+| function | `resolve_record_addresses` | 1871 | Resolve a multi-token address field. Returns ``(matches, unmatched_tokens)``. |
 
 ### `costflow/schema.py`
 
@@ -887,26 +887,26 @@ _Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭).._
 | method | `SplitEngine._source_contract_split `(private)`` | 1267 |  |
 | method | `SplitEngine.original_flow` | 1445 |  |
 | method | `SplitEngine.auto_split` | 1486 | Build the initial tree for ``record`` (item 1, bullets ①–③). |
-| method | `SplitEngine.subtree_row_ids` | 1747 | Return ``row_id`` plus every descendant split-row id (二级/三级). |
-| method | `SplitEngine.insert_child` | 1768 |  |
-| method | `SplitEngine.delete_row` | 1805 |  |
-| method | `SplitEngine.snapshot_subtree` | 1845 | 条23: 删除某拆分行**前**, 把该行 + 其全部后代快照成 dict 列表(供恢复)。 |
-| method | `SplitEngine.restore_rows` | 1864 | 条23: 把 ``snapshot_subtree`` 的行恢复进引擎, **强制 is_user_modified=True**(否则下次 |
-| method | `SplitEngine._snapshot_to_row `(private)`` | 1889 |  |
-| method | `SplitEngine.on_cell_changed` | 1910 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
-| method | `SplitEngine.rows_to_hide_when_split_hidden` | 2039 | 工具栏「隐藏被拆分行」: 方案甲下隐藏所有"有子行的"行(流程行 + 有科目行的拆分 |
-| method | `SplitEngine._install `(private)`` | 2051 |  |
-| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 2059 |  |
-| method | `SplitEngine._split_amount_limit `(private)`` | 2067 |  |
-| method | `SplitEngine._next_sort_order `(private)`` | 2080 |  |
-| method | `SplitEngine._collect_descendants `(private)`` | 2084 |  |
-| method | `SplitEngine._next_child_index `(private)`` | 2095 | Return the next numeric suffix without reusing deleted row ids. |
-| method | `SplitEngine._row_suffix_int `(private)`` | 2113 |  |
-| method | `SplitEngine._recompute_aggregate `(private)`` | 2119 | 两层聚合: 流程行(L1) = Σ其取数叶子(无子行的行)。无需拆分行(L0)不动。 |
-| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 2141 |  |
-| method | `SplitEngine._propagate_l1_collapse `(private)`` | 2148 | Bullets ⑤ ⑥: 流程行的多项目/多科目被改回单值 → 删掉其拆分科目行(叶子)。 |
-| method | `SplitEngine.to_dict_rows` | 2176 |  |
-| method | `SplitEngine.hydrate_from_db_rows` | 2203 | Restore previously persisted split rows. |
+| method | `SplitEngine.subtree_row_ids` | 1750 | Return ``row_id`` plus every descendant split-row id (二级/三级). |
+| method | `SplitEngine.insert_child` | 1771 |  |
+| method | `SplitEngine.delete_row` | 1808 |  |
+| method | `SplitEngine.snapshot_subtree` | 1848 | 条23: 删除某拆分行**前**, 把该行 + 其全部后代快照成 dict 列表(供恢复)。 |
+| method | `SplitEngine.restore_rows` | 1867 | 条23: 把 ``snapshot_subtree`` 的行恢复进引擎, **强制 is_user_modified=True**(否则下次 |
+| method | `SplitEngine._snapshot_to_row `(private)`` | 1892 |  |
+| method | `SplitEngine.on_cell_changed` | 1913 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
+| method | `SplitEngine.rows_to_hide_when_split_hidden` | 2042 | 工具栏「隐藏被拆分行」: 方案甲下隐藏所有"有子行的"行(流程行 + 有科目行的拆分 |
+| method | `SplitEngine._install `(private)`` | 2054 |  |
+| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 2062 |  |
+| method | `SplitEngine._split_amount_limit `(private)`` | 2070 |  |
+| method | `SplitEngine._next_sort_order `(private)`` | 2083 |  |
+| method | `SplitEngine._collect_descendants `(private)`` | 2087 |  |
+| method | `SplitEngine._next_child_index `(private)`` | 2098 | Return the next numeric suffix without reusing deleted row ids. |
+| method | `SplitEngine._row_suffix_int `(private)`` | 2116 |  |
+| method | `SplitEngine._recompute_aggregate `(private)`` | 2122 | 两层聚合: 流程行(L1) = Σ其取数叶子(无子行的行)。无需拆分行(L0)不动。 |
+| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 2144 |  |
+| method | `SplitEngine._propagate_l1_collapse `(private)`` | 2151 | Bullets ⑤ ⑥: 流程行的多项目/多科目被改回单值 → 删掉其拆分科目行(叶子)。 |
+| method | `SplitEngine.to_dict_rows` | 2179 |  |
+| method | `SplitEngine.hydrate_from_db_rows` | 2206 | Restore previously persisted split rows. |
 
 ### `costflow/text_utils.py`
 

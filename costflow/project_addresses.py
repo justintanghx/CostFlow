@@ -98,7 +98,7 @@ class Site:
     @property
     def caption(self):
         street = " ".join(
-            v.upper() if v in DIRECTIONS else (v if v[0].isdigit() else v.title())
+            v.upper() if v in DIRECTIONS else (v if v[0].isdigit() else re.sub(r"^Mc([a-z])", lambda m: "Mc" + m[1].upper(), v.title()))
             for v in self.street.split()
         )
         return " ".join(x for x in (self.door, street, self.suffix.title(), self.part.title()) if x)
@@ -183,6 +183,11 @@ def _site(match, tail):
         tail = tail[direction.end() :]
     part = UNIT.match(tail)
     city = LOCALITY.match(tail[part.end() :] if part else tail)
+    city_name = (city[1] or city[3]).lower() if city else ""
+    if not city_name:
+        plain_city = re.fullmatch(r"\s*,\s*([a-z]+(?:[ -][a-z]+){0,3})\s*", tail[part.end():] if part else tail, re.I)
+        if plain_city and not NON_SITE.search(plain_city[1]):
+            city_name = plain_city[1].casefold()
     qualifier = ""
     if part:
         kind = {
@@ -198,7 +203,7 @@ def _site(match, tail):
         " ".join(words),
         SUFFIXES.get((match.groupdict().get("suffix") or "").lower(), ""),
         qualifier,
-        (city[1] or city[3]).lower() if city else "",
+        city_name,
     )
 
 
