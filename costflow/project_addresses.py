@@ -77,7 +77,7 @@ WRONG_ADDRESS = re.compile(
     re.I,
 )
 NON_SITE = re.compile(
-    r"\b(?:invoice|budget|amount|payment|balance|salary|payroll|reimbursement|stipend|hours?|days?|dollars?|usd|sqft|sf|square feet|commission|bonus|mileage|per diem|tax|bathroom|kitchen|drywall|framing|refund|install(?:ation)?|repair|concrete|contractor|plumbing|delivery|story|stories|lumber|hours?|inspection|install|build|approved|labor|materials?|work|phase|months?|weeks?|years?|feet|ft|links?|report|rent|deposit|per|at|for|units?\s+of)\b",
+    r"\b(?:invoice|budget|amount|payment|balance|salary|payroll|reimbursement|stipend|hours?|days?|dollars?|usd|sqft|sf|square feet|commission|bonus|mileage|per diem|tax|bathroom|kitchen|drywall|framing|refund|install(?:ation)?|repair|concrete|contractor|plumbing|delivery|story|stories|lumber|hours?|sides?|pieces?|pcs|inspection|install|build|approved|labor|materials?|work|phase|months?|weeks?|years?|feet|ft|links?|report|rent|deposit|per|at|for|units?\s+of)\b",
     re.I,
 )
 DOC_NUMBER = re.compile(
@@ -94,6 +94,7 @@ class Site:
     suffix: str = ""
     part: str = ""
     city: str = ""
+    city_hint: bool = False
 
     @property
     def caption(self):
@@ -187,7 +188,7 @@ def _site(match, tail):
     if not city_name:
         plain_city = re.fullmatch(r"\s*,\s*([a-z]+(?:[ -][a-z]+){0,3})\s*", tail[part.end():] if part else tail, re.I)
         if plain_city and not NON_SITE.search(plain_city[1]):
-            city_name = plain_city[1].casefold()
+            city_name = re.sub(r"\s+ca$", "", plain_city[1].casefold())
     qualifier = ""
     if part:
         kind = {
@@ -204,6 +205,7 @@ def _site(match, tail):
         SUFFIXES.get((match.groupdict().get("suffix") or "").lower(), ""),
         qualifier,
         city_name,
+        city is None and bool(city_name),
     )
 
 

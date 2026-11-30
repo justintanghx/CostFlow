@@ -588,9 +588,7 @@ class ProjectIndex:
         self.original_sites = {}
         self.site_observations = {}
         self.observed_captions = set()
-        self.observe_original_names(original_names)
         self.original_scopes = {}
-        self.bind_original_scopes(original_scopes)
         self.all: List[Project] = list(projects)
         self.legacy_fuzzy_identity_labels = bool(legacy_fuzzy_identity_labels)
         self.by_id: Dict[str, Project] = {p.project_id.upper(): p for p in self.all if p.project_id}
@@ -657,6 +655,11 @@ class ProjectIndex:
                 for site in site_mentions(label, project_field=True):
                     if site.door:
                         self.catalog_sites.setdefault(site.door, {}).setdefault(project.project_id, set()).add(site)
+        self.directory_cities = {site.city for owners in self.catalog_sites.values()
+                                 for sites in owners.values() for site in sites if site.city}
+        self.city_cache = {}
+        self.observe_original_names(original_names)
+        self.bind_original_scopes(original_scopes)
         self._site_parts = {}
         for project in self.all:
             for component in re.split(r"\s*/\s*|\s*\(", project.name):
@@ -664,7 +667,25 @@ class ProjectIndex:
                 if key and project not in self._site_parts.get(key, ()):
                     self._site_parts.setdefault(key, []).append(project)
 
+    def _located_site(self, site):
+        if not site.city:
+            return site
+        key = (site.city, site.city_hint)
+        if key not in self.city_cache:
+            city = site.city
+            if city not in self.directory_cities:
+                near = [known for known in self.directory_cities
+                        if len(city) >= 5 and SequenceMatcher(None, city, known).ratio() >= 0.90]
+                if len(near) == 1:
+                    city = near[0]
+                elif site.city_hint:
+                    # A trailing note is a city only when corroborated by the directory.
+                    city = ""
+            self.city_cache[key] = city
+        return replace(site, city=self.city_cache[key], city_hint=False)
+
     def match_site(self, site):
+        site = self._located_site(site)
         owners = self.catalog_sites.get(site.door, {})
         if not owners:
             return None
@@ -689,6 +710,7 @@ class ProjectIndex:
         for caption in sorted(set(names) - self.observed_captions):
             self.observed_captions.add(caption)
             for site in site_mentions(caption, project_field=True):
+                site = self._located_site(site)
                 self.original_sites.setdefault(site.door, set()).add(site)
                 self.site_observations[site] = self.site_observations.get(site, 0) + 1
 
@@ -697,7 +719,7 @@ class ProjectIndex:
             sites = site_mentions(name, project_field=True)
             if len(sites) != 1:
                 continue
-            site = sites[0]
+            site = self._located_site(sites[0])
             # An established financial key may retain historical punctuation.
             # Do not adopt a whole invoice narrative as a project's display name.
             if _original_caption_key(name) != _original_caption_key(site.caption):
@@ -707,11 +729,16 @@ class ProjectIndex:
 
     def original_caption(self, site):
         # Resolve against the whole source vocabulary, independent of row order.
+        site = self._located_site(site)
         neighbors = self.original_sites.get(site.door, ())
         conflicting_cities = {other.city for other in neighbors if other.city and
                               site.same_street(replace(other, city=site.city), approximate=bool(site.door))}
+        city_suffix = ""
         if len(conflicting_cities) > 1:
-            return site.caption + (", " + site.city.title() if site.city else "")
+            if not site.city:
+                return site.caption
+            city_suffix = ", " + site.city.title()
+            neighbors = [other for other in neighbors if other.city == site.city]
         candidates = [other for other in neighbors
                       if site.same_street(other, approximate=bool(site.door))]
         if not candidates:
@@ -730,6 +757,8 @@ class ProjectIndex:
                          -sum(self.site_observations.get(c, 0) for c in candidates if c.street == row.street),
                          not row.city, row.caption))
         bound = self.original_scopes.get(site.door, {})
+        if city_suffix:
+            return winner.caption + city_suffix
         return next((bound[c] for c in sorted(candidates, key=lambda c: (c != winner, c.caption, c.city))
                      if c in bound), winner.caption)
 
@@ -1127,7 +1156,7 @@ class ProjectResolver:
             if DOC_NUMBER.search(line[:door.start()]):
                 continue
             number = door[1].lower()
-            observed = set(self.index.original_sites.get(number, ()))
+            observed = {site for site in self.index.original_sites.get(number, ()) if site.suffix or site.city}
             for entries in self.index.catalog_sites.get(number, {}).values():
                 observed.update(entries)
             words = []

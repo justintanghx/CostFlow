@@ -532,3 +532,14 @@ def test_directory_alias_and_undocumented_address_variants_are_order_independent
         assert [r.project_id for r in resolver.field_projects("Repairs at 1114 Orchid Dr", project_field=False)] == ["S"]
         for text in ("Invoice #1035", "NA", "$1,035", "Payroll - John Smith", "2026-09-15", "Vendor address: 1114 Orchid Dr"):
             assert not resolver.field_projects(text, project_field=True)
+
+
+def test_uncatalogued_city_hint_needs_location_evidence():
+    names = ["950 Cedar Ln, Fremont CA", "950 Cedar Lane, Fremont, CA 94536",
+             "950 Cedar Ln, etc", "950 Cedar Lane, Main", "1 Side"]
+    resolver = ProjectResolver(ProjectIndex([Project("D", "1 Other Ave, Fremont, CA 94536")],
+                                             original_names=names))
+    for name in names[:-1]:
+        assert [p.key for p in resolver.field_projects(name, project_field=True)] == ["raw:950 Cedar Ln"]
+    rows = resolver.field_projects("Print 1 Side for 950 Cedar Ln", project_field=False)
+    assert [p.key for p in rows] == ["raw:950 Cedar Ln"]
