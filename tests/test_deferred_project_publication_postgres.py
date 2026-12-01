@@ -152,12 +152,30 @@ def test_cost_summary_request_reuses_only_the_same_verified_snapshot(postgres_ds
         try:
             await _initial_financial(repository)
             with publication.financial_generation_read_scope(enabled=True):
-                first = await read("project-1")
-                before = len(verified)
-                assert await read("project-1") == first and len(verified) == before
-                # A separate request and a separate project each verify independently.
-                with publication.financial_generation_read_scope(enabled=True):
-                    assert await read("project-1") == first and len(verified) == before + 1
+                # Different pooled reads may legitimately see different MVCC
+                # snapshots when a background transaction advances the cluster.
+                # Import one actual snapshot to exercise cross-connection reuse.
+                from psycopg import sql
+
+                async with repository._pool.connection() as exporter:
+                    await exporter.execute("set transaction isolation level repeatable read read only")
+                    exported = await (await exporter.execute("select pg_export_snapshot() as token")).fetchone()
+                    statement = sql.SQL("set transaction snapshot {}").format(sql.Literal(exported["token"]))
+                    read_consistently = provider._read_consistently
+
+                    def in_snapshot(callback):
+                        def imported():
+                            provider._read_context.connection.execute(statement)
+                            return callback()
+                        return read_consistently(imported)
+
+                    with monkeypatch.context() as scope:
+                        scope.setattr(provider, "_read_consistently", in_snapshot)
+                        first = await read("project-1")
+                        before = len(verified)
+                        assert await read("project-1") == first and len(verified) == before
+                        with publication.financial_generation_read_scope(enabled=True):
+                            assert await read("project-1") == first and len(verified) == before + 1
                 assert (await read("deferred-peer"))[0][0] == "deferred-peer"
                 assert await read("project-1") == first
                 async with repository._pool.connection() as conn:

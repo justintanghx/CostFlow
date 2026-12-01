@@ -496,7 +496,18 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
 
     # Database-loaded rows retain the original amount and cell override provenance
     # needed to validate a bound form after a manual amount edit.
-    incoming = rows if persisted else [source_business_values(row, source_key) for row in rows]
+    incoming = []
+    for row in rows:
+        if not persisted:
+            incoming.append(source_business_values(row, source_key))
+        elif row.get("source_record_id"):
+            incoming.append(row)
+        else:
+            # Legacy workbook rows can predate physical source IDs. Use the
+            # same key-derived identity as ordinary ingestion for both views.
+            physical_id = str(record_id_for_key(row["record_key"]))
+            original = dict(row["_original_source"], source_record_id=physical_id)
+            incoming.append(dict(row, source_record_id=physical_id, _original_source=original))
     observed = source_project_captions(incoming)
     prior = [row["original_name"] for row in projects if row.get("original_priority", 3) == 2]
     projects.extend({"original_name": value} for value in sorted(observed))
