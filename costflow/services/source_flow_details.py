@@ -103,10 +103,20 @@ def _original_project_key(value, resolved):
     return "raw:" + caption if caption and not resolved.project_id and resolved.state != "ignored" else ""
 
 
-def source_project_captions(sources):
-    """Build one vocabulary before resolving any monetary row in a capture."""
+def project_field_captions(value, *, declared):
+    """Only independent site text can teach the resolver a new address."""
     from costflow.project_addresses import site_mentions
 
+    if not isinstance(value, str) or not value.strip():
+        return ()
+    if declared:
+        return (value,)
+    return tuple(site.caption for site in site_mentions(value, project_field=False)
+                 if site.suffix or not site.door)
+
+
+def source_project_captions(sources):
+    """Build one vocabulary before resolving any monetary row in a capture."""
     names = set()
     for source in sources:
         raw = source.get("raw_json") or {}
@@ -116,20 +126,14 @@ def source_project_captions(sources):
             except ValueError:
                 raw = {}
         packet = (raw.get("_original_form") or {}) if isinstance(raw, dict) else {}
-        fields = [(source.get(key), True) for key in ("sw_project_addr", "desc_project", "desc_project_addr")]
-        fields.extend((source.get(key), False) for key in ("desc_details", "desc_reason", "remark"))
+        fields = [(source.get(key), True) for key in ("sw_project_addr", "desc_project")]
+        fields.extend((source.get(key), False) for key in ("desc_details", "desc_reason", "remark", "desc_project_addr"))
         for item in packet.get("native_details") or () if isinstance(packet, dict) else ():
             if isinstance(item, dict):
                 fields.extend(((item.get("project"), True), (item.get("work_description"), False)))
                 fields.extend((text, False) for text in (item.get("project_evidence") or {}).values())
         for value, explicit in fields:
-            if not isinstance(value, str) or not value:
-                continue
-            if explicit:
-                names.add(value)
-            else:
-                names.update(site.caption for site in site_mentions(value, project_field=False)
-                             if site.suffix or not site.door)
+            names.update(project_field_captions(value, declared=explicit))
     return names
 
 
@@ -139,12 +143,12 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
         fields.append((field, entry.get(field), field == "project_details"))
     for field, value in (entry.get("project_evidence") or {}).items():
         fields.append((field, value, field.casefold() in {
-            "desc_project", "desc_project_addr", "project address", "job site", "site address"}))
+            "desc_project", "project address", "job site", "site address"}))
     fields.append(("header_project", entry.get("header_project"), True))
     if single_item:
         fields.extend((field, text, False) for field, text in (entry.get("header_text") or {}).items())
-        fields.extend((field, source.get(field), field in {"sw_project_addr", "desc_project_addr", "desc_project"})
-                      for field in ("sw_project_addr", "desc_project_addr", "desc_project", "desc_details", "desc_reason", "remark"))
+        fields.extend((field, source.get(field), field in {"sw_project_addr", "desc_project"})
+                      for field in ("sw_project_addr", "desc_project", "desc_details", "desc_reason", "remark", "desc_project_addr"))
     fallback = []
     door_only = []
     for field, value, project_field in fields:

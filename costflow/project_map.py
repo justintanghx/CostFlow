@@ -90,6 +90,11 @@ _STREET_SUFFIX_VALUES = frozenset(_STREET_SUFFIX_MAP.values())
 _DESCRIPTION_ADDRESS_LABEL_RE = re.compile(
     r"\d+[a-z]? (?:[^\W\d_]+|\d+(?:st|nd|rd|th))(?: (?:[^\W\d_]+|\d+(?:st|nd|rd|th))){0,7}"
 )
+_LOCATED_DOOR_RE = re.compile(
+    r"\b(?:at|for)\s+(?P<place>[1-9]\d{0,4})\s+(?:job ?site|work ?site|office|property|building)\b"
+    r"|\b(?:job ?site|work ?site|property address|project address)\s*[:=]\s*(?P<label>[1-9]\d{0,4})(?=\s*(?:$|[;,]))",
+    re.I,
+)
 _ADDRESS_DOOR_RE = re.compile(
     r"(?<!\w)(\d+[a-z]?)\s+(?:(?:[^\W\d_]+|\d+(?:st|nd|rd|th))\.?\s+){1,8}(?:"
     + "|".join(sorted(_STREET_SUFFIX_MAP, key=len, reverse=True)) + r")\b"
@@ -1241,6 +1246,9 @@ class ProjectResolver:
                 for line in probe.splitlines():
                     if WRONG_ADDRESS.search(line):
                         continue
+                    for reference in _LOCATED_DOOR_RE.finditer(line):
+                        if owner := self._door_site(reference["place"] or reference["label"]):
+                            results.setdefault(owner.key, owner)
                     if self.named_mentions:
                         for found in self.named_mentions.finditer(_name_key(line)):
                             known = self.resolve_token(found[0])

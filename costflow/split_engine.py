@@ -1399,7 +1399,7 @@ class SplitEngine:
                 project_name=project_name, cost_code=allocation.code,
                 split_amount=allocation.amount_minor / 100, split_basis=allocation.basis,
                 recognized_project_id="" if allocation.project_id.startswith("raw:") else allocation.project_id,
-                recognized_project_name=project_name if project else "",
+                recognized_project_name=project_name,
                 recognized_project_state="confirmed" if allocation.project_id and not allocation.project_id.startswith("raw:") else "unmatched",
                 recognized_cost_code=allocation.code,
                 recognized_cost_code_state="confirmed" if allocation.code else "unmatched",

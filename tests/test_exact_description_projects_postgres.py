@@ -29,6 +29,7 @@ def test_exact_descriptions_and_global_labels_publish_without_guessing(postgres_
                 for name, label, work in (
                     ("exact", "Multiple Projects", "1151 Hazel|1151 Hazel"),
                     ("mixed", "Multiple Projects", "1151 Hazel|Andres"),
+                    ("raw", "Multiple Projects", "Work at 1035 Walsh Ave|Paint at 1035 Walsh Avenue"),
                     ("literal", "All Projects", "First work|Second work"),
                     ("nonliteral", "All Day Inspections", "First work|Second work"),
                 ):
@@ -64,17 +65,21 @@ def test_exact_descriptions_and_global_labels_publish_without_guessing(postgres_
                     assert done.completed == 1 and not done.failed, done.model_dump_json()
                 async with repo._pool.connection() as conn:
                     async with conn.cursor() as cur:
-                        await cur.execute("select record_key,recognized_project_id,recognized_project_state,project_name,"
+                        await cur.execute("select record_key,recognized_project_id,recognized_project_state,recognized_project_name,project_name,"
                                           "split_amount,contract_allocation,warning_flags,"
                                           f"{project_group_sql()} as project_group "
                                           "from business_flow_projection_leaf_rows leaf where is_leaf "
                                           "order by record_key,sort_order,row_id")
                         leaves = await cur.fetchall()
                         grouped = {name: [row for row in leaves if row["record_key"] == "payment_lark:" + name]
-                                   for name in ("exact", "mixed", "literal", "nonliteral")}
+                                   for name in ("exact", "mixed", "raw", "literal", "nonliteral")}
                         for name, project in (("exact", "A"), ("literal", "ALL")):
                             assert [float(row["split_amount"]) for row in grouped[name]] == [31.17, 68.83], grouped
                             assert all(row["recognized_project_id"] == project for row in grouped[name])
+                        raw = grouped["raw"]
+                        assert [float(r["split_amount"]) for r in raw] == [31.17, 68.83]
+                        assert all(r["recognized_project_name"] == r["project_name"] == "1035 Walsh Ave" for r in raw)
+                        assert all(r["project_group"] == r["contract_allocation"]["project_id"] == "raw:1035 Walsh Ave" for r in raw)
                         mixed = grouped["mixed"]
                         assert [float(row["split_amount"]) for row in mixed] == [31.17, 68.83]
                         assert mixed[0]["recognized_project_id"] == "A"

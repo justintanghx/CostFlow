@@ -5542,8 +5542,11 @@ def _flow_query_cell_sql(
         )
     if key == "recognized_project_name":
         return (
-            f"coalesce(nullif(({recognized_project_name_sql}), ''), "
-            f"{_flow_query_cell_sql('project_name')})"
+            f"case when leaf.recognized_project_state in ('user','manual_override','ignored') "
+            f"then coalesce(({recognized_project_name_sql}), '') "
+            f"else coalesce(nullif(({recognized_project_name_sql}), ''), "
+            f"case when leaf.is_leaf then coalesce(leaf.project_name,'') "
+            f"else {_flow_query_cell_sql('project_name')} end) end"
         )
     if key == "split_basis":
         return _published_allocation_basis_sql(split_amount_sql=split_amount_sql)

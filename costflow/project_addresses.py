@@ -78,11 +78,11 @@ WRONG_ADDRESS = re.compile(
     re.I,
 )
 NON_SITE = re.compile(
-    r"\b(?:invoice|budget|amount|payment|balance|salary|payroll|reimbursement|stipend|hours?|days?|dollars?|usd|sqft|sf|square feet|commission|bonus|mileage|per diem|tax|bathroom|kitchen|drywall|framing|refund|install(?:ation)?|repair|concrete|contractor|plumbing|delivery|story|stories|lumber|hours?|sides?|pieces?|pcs|inspection|install|build|approved|labor|materials?|work(?:ing)?|phase|months?|weeks?|years?|feet|ft|links?|report|rent|deposit|per|at|for|units?\s+of)\b",
+    r"\b(?:invoice|receipts?|rcpts?|budget|amount|payment|balance|salary|payroll|reimbursement|stipend|hours?|days?|dollars?|usd|sqft|sf|square feet|commission|bonus|mileage|per diem|tax|bathroom|kitchen|drywall|framing|refund|install(?:ation)?|repair|concrete|contractor|plumbing|delivery|story|stories|lumber|hours?|sides?|pieces?|pcs|inspection|install|build|approved|labor|materials?|work(?:ing)?|phase|months?|weeks?|years?|feet|ft|links?|report|rent|deposit|per|at|for|units?\s+of)\b",
     re.I,
 )
 DOC_NUMBER = re.compile(
-    r"(?:\b(?:invoice|inv|order|receipt|budget|po|check|amount|date)\s*(?:id|no\.?|number)?\s*[#:=-]?\s*|\$\s*)$",
+    r"(?:\b(?:invoice|inv|order|receipt|rcpt|budget|po|check|amount|date)\s*(?:id|no\.?|number)?\s*[#:=-]?\s*|\$\s*)$",
     re.I,
 )
 SPLIT = re.compile(

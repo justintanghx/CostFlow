@@ -1539,6 +1539,15 @@ def flow_display_aliases(
     return {field: aliases[field] for field in COST_CODE_DISPLAY_FIELDS[17:] if field != "flow_ledger_comparison"}
 
 
+def _recognized_project_display(values: Mapping[str, Any]) -> str:
+    name = _text(values.get("recognized_project_name"))
+    if name or values.get("recognized_project_state") in {"user", "manual_override", "ignored"}:
+        return name
+    if values.get("row_kind") == "detail" and "split_project_name" in values:
+        return _text(values["split_project_name"])
+    return _text(values.get("project_name"))
+
+
 def _recognized_vendor_display(values: Mapping[str, Any]) -> str:
     name = _text(values.get("recognized_vendor_name") or values.get("vendor_name"))
     state = _text(values.get("recognized_vendor_state") or values.get("vendor_state"))
@@ -1886,8 +1895,7 @@ def cost_code_display_aliases(
         "payee": values.get("payee") or values.get("vendor_name", ""),
         "recognized_vendor_name": _recognized_vendor_display(values),
         "project_name": values.get("project_name", ""),
-        "recognized_project_name": values.get("recognized_project_name")
-        or values.get("project_name", ""),
+        "recognized_project_name": _recognized_project_display(values),
         "flow_type": values.get("flow_type", ""),
         "request_no": values.get("request_no", ""),
         "flow_status": values.get("flow_status", ""),
@@ -2045,8 +2053,7 @@ def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, An
         "payee": values.get("payee") or values.get("vendor_name", ""),
         "recognized_vendor_name": _recognized_vendor_display(values),
         "project_name": values.get("project_name", ""),
-        "recognized_project_name": values.get("recognized_project_name")
-        or values.get("project_name", ""),
+        "recognized_project_name": _recognized_project_display(values),
         "flow_type": values.get("flow_type", ""),
         "request_no": values.get("request_no", ""),
         "flow_status": values.get("flow_status", ""),

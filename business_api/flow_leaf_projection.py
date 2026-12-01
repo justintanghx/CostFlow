@@ -1883,8 +1883,9 @@ async def _project_authority_rows(cur: Any, *, include_original_names=False) -> 
                    join cloud_contract_ledger h on (l.org_id,l.contract_id)=(h.org_id,h.id)
                    where l.org_id=%(org)s and left(l.project_id,4)='raw:'
                      and coalesce(l.is_deleted,0)=0 and coalesce(h.is_deleted,0)=0
-                 union all select distinct observed.caption,3 from source_transactions s
-                   cross join lateral (values (s.sw_project_addr),(s.desc_project_addr),(s.desc_project)) observed(caption)
+                 union all select distinct observed.caption,observed.priority from source_transactions s
+                   cross join lateral (values (s.sw_project_addr,3),(s.desc_project,3),(s.desc_project_addr,4))
+                     observed(caption,priority)
                    where s.org_id=%(org)s and coalesce(s.is_deleted,0)=0 and nullif(btrim(observed.caption),'') is not null
                  union all select distinct btrim(l.project_name),2 from business_flow_projection_leaf_rows l
                    where l.org_id=%(org)s and l.is_leaf and nullif(btrim(l.recognized_project_id),'') is null
@@ -1895,7 +1896,15 @@ async def _project_authority_rows(cur: Any, *, include_original_names=False) -> 
             group by caption order by min(priority),caption collate "C" """,
             {"org": ORG_ID},
         )
-        rows.extend(dict(row) for row in await cur.fetchall())
+        from costflow.services.source_flow_details import project_field_captions
+
+        for name in await cur.fetchall():
+            if name["original_priority"] == 4:
+                # The legacy VBA address column is derived from narrative, including invoice references.
+                rows.extend({"original_name": caption, "original_priority": 3}
+                            for caption in project_field_captions(name["original_name"], declared=False))
+            else:
+                rows.append(dict(name))
     return rows
 
 

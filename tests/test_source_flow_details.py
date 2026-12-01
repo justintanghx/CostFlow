@@ -543,3 +543,37 @@ def test_uncatalogued_city_hint_needs_location_evidence():
         assert [p.key for p in resolver.field_projects(name, project_field=True)] == ["raw:950 Cedar Ln"]
     rows = resolver.field_projects("Print 1 Side for 950 Cedar Ln", project_field=False)
     assert [p.key for p in rows] == ["raw:950 Cedar Ln"]
+
+def test_derived_address_hint_does_not_promote_receipt_numbers_or_standalone_digits():
+    resolver = ProjectResolver(ProjectIndex(
+        [Project("P25", "25 Cedar St"), Project("P14", "14 Oak Rd")],
+        original_names=["7490 Rcpt"],
+    ))
+    row = {**source(), "sw_project_addr": "", "desc_reason": "",
+           "desc_project_addr": "1 Tue Digital Marketing | 7490 rcpt | 25", "amount": "1600"}
+    entries = [{"source_item_id": "item", "amount": "1600", "work_description": "Marketing invoice, Visa 7490 rcpt"}]
+    def resolve():
+        result = adapt_source_transaction(row, structured_details=entries, project_resolver=resolver,
+                                          vendor_resolver=VENDORS, code_index=INDEX)
+        assert result.ready, result.reasons
+        return [(d.project_id, d.amount_minor) for d in result.details]
+    assert resolve() == [("", 160000)]
+    row["desc_project_addr"] += " | 14 Oak Road"
+    assert resolve() == [("P14", 160000)]
+    row.update(desc_project_addr="25")
+    entries[0]["work_description"] = "Unclogging the sink for 25 office."
+    assert resolve() == [("P25", 160000)]
+    entries[0]["work_description"] = "Reimbursement at 25 percent"
+    assert resolve() == [("", 160000)]
+    row.update(desc_project_addr="", desc_project="25")
+    assert resolve() == [("P25", 160000)]
+
+
+def test_unregistered_and_empty_leaf_display_uses_the_authoritative_detail_name():
+    from costflow.services.runtime_presentation import flow_display_aliases
+    common = {"row_kind": "detail", "is_leaf": True, "level": 1, "project_name": "Multiple Projects",
+              "recognized_project_state": "unmatched", "recognized_project_name": ""}
+    for split, expected in (("1035 Walsh Ave", "1035 Walsh Ave"), ("", "")):
+        assert flow_display_aliases({**common, "split_project_name": split})["recognized_project_name"] == expected
+    assert flow_display_aliases({**common, "split_project_name": "Old Street",
+                                 "recognized_project_state": "manual_override"})["recognized_project_name"] == ""
