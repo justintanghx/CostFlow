@@ -5611,6 +5611,12 @@ def _flow_canonical_row_sql(
         "entity_type": "'split_row'",
         "entity_id": "leaf.row_id",
         "recognized_project_id": recognized_project_sql,
+        # Existing clients hash the preserved source fields even when the
+        # presentation shows the resolved leaf caption or an explicit clear.
+        "recognized_project_name": (
+            f"coalesce(nullif(({recognized_project_name_sql}), ''), "
+            f"{_flow_query_cell_sql('project_name')})"
+        ),
     }
     expressions = []
     values = []

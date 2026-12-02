@@ -107,23 +107,29 @@ def test_flow_project_sql_digest_uses_visible_source_fallback(postgres_dsn):
     from costflow.services.runtime_presentation import flow_display_aliases
 
     with connect(postgres_dsn, row_factory=dict_row) as conn:
-        for recognized, source, leaf, expected in (
-            ("", "Multiple Projects", "", "Multiple Projects"),
-            ("", "Original project", "Split project", "Original project"),
-            ("Recognized project", "Original project", "Split project", "Recognized project"),
-            ("", "", "Split project", ""),
+        for recognized, source, leaf, state, is_leaf, expected in (
+            ("", "Multiple Projects", "", "", True, ""),
+            ("", "Original project", "Split project", "", True, "Split project"),
+            ("Recognized project", "Original project", "Split project", "", True, "Recognized project"),
+            ("", "", "Split project", "", True, "Split project"),
+            ("", "Original project", "Split project", "user", True, ""),
+            ("", "Original project", "Split project", "", False, "Original project"),
         ):
-            detail = _flow_detail({"is_leaf": True, "include_in_dynamic": "yes", "recognized_project_name": recognized,
-                                   "sw_project_addr": source, "project_name": source,
-                                   "split_project_name": leaf})
+            detail = _flow_detail({"is_leaf": is_leaf, "include_in_dynamic": "yes",
+                                   "recognized_project_name": recognized, "recognized_project_state": state,
+                                   "sw_project_addr": source, "project_name": source, "split_project_name": leaf})
             displayed = {**detail, **flow_display_aliases(detail)}
             query = "select " + _flow_query_cell_sql("recognized_project_name") + " as value from " + (
-                "(values(%s::text,%s::text)) leaf(recognized_project_name,project_name) "
+                "(values(%s::text,%s::text,%s::text,%s::boolean)) "
+                "leaf(recognized_project_name,project_name,recognized_project_state,is_leaf) "
                 "cross join (values(%s::text,''::text,''::text)) source(sw_project_addr,desc_project_addr,desc_project)"
             )
-            actual = conn.execute(query, (recognized, leaf, source)).fetchone()["value"]
+            actual = conn.execute(query, (recognized, leaf, state, is_leaf, source)).fetchone()["value"]
+            assert actual == displayed["recognized_project_name"] == expected
+            displayed.update(_source_project_name=source, _source_recognized_project_name=recognized)
             canonical = _decode_flow_inventory_values(_canonical_flow_row_bytes(displayed).decode())
-            assert actual == canonical["recognized_project_name"] == expected
+            assert canonical["recognized_project_name"] == (recognized or source)
+
 
 POSTGRES_DSN = str(os.environ.get("COSTFLOW_TEST_POSTGRES_DSN") or "").strip()
 POSTGRES_ADMIN_DSN = str(os.environ.get("COSTFLOW_TEST_POSTGRES_ADMIN_DSN") or "").strip()
