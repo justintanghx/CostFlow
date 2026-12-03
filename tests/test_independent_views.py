@@ -66,7 +66,12 @@ def test_independent_window_preserves_edit_path_without_closing_login(loaded_win
     window._v2_on_cloud_session_lost("session_expired")
     assert child._v2_cloud_session_loss_applied and child._v2_cloud_snapshot is None
     window.close()
-    assert _wait_until(qapp, lambda: not window._v2_independent_views)
+    # The owner can finish closing on a Qt timer after the last child exits.
+    assert _wait_until(
+        qapp,
+        lambda: not window._v2_independent_views and not window.isVisible()
+        and not getattr(window, "_v2_close_retry_scheduled", False),
+    )
     assert runtime.closed == 1
 
 
