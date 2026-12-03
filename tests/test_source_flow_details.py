@@ -542,6 +542,8 @@ def test_short_work_order_address_does_not_adopt_the_job_as_a_street():
             assert [r.key for r in resolver.field_projects(name, project_field=project_field)] == ["raw:" + expected]
     assert not resolver.field_projects("Fix shower handle", project_field=False)
     assert not resolver.field_projects("Invoice 173 Fix shower handle", project_field=False)
+    for caption in ("1 UNIT REMOVE ALL ROOF", "4 Extra Trusses and Engineering fix for Truss T2B Fee"):
+        assert not resolver.field_projects(caption, project_field=True)
     assert [r.key for r in resolver.field_projects("144 Fix Mill Rd", project_field=True)] == ["raw:144 Fix Mill Rd"]
 
 

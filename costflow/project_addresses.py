@@ -280,7 +280,13 @@ def site_mentions(value, *, project_field):
         # A work order can start with a short address followed by an instruction.
         # Parse complete street names above before considering that boundary.
         if segment[:1].isdigit() and (instruction := WORK_INSTRUCTION.search(segment)):
-            segment = segment[:instruction.start()].rstrip()
+            prefix = segment[:instruction.start()].rstrip()
+            # A quantity followed by a unit or quantity modifier is a work item.
+            # An instruction in a later comma-delimited clause belongs to that clause.
+            if not re.search(r"[,;:()]", prefix):
+                if re.match(rf"^{DOOR}\s+(?:units?|lots?|pieces?|sets?|extra|additional|spare)\b", prefix, re.I):
+                    continue
+                segment = prefix
         label = re.split(r"\s*[,;:]\s*|\s+-\s+|[()]", segment, maxsplit=1)[0].strip(" .-")
         # Keep a site qualifier after the common "street - Lot #3" notation.
         if re.search(r"\s+-\s+(?:lot|unit|suite|apt)\b", segment, re.I):
