@@ -4,6 +4,12 @@
 > [Maintenance contract](#11-maintenance-contract-read-this-first) and
 > [`AGENTS.md`](../AGENTS.md)).
 
+### 2.4.36 candidate for project recognition
+
+When a payment description starts with an abbreviated street address followed by
+a repair instruction, the shared project matcher keeps the address as the project
+name. The source description and the amount remain available on the payment.
+
 ### 2.4.35 candidate for project recognition
 
 Payment detail fields supply project evidence for both historical and incremental
