@@ -701,13 +701,13 @@ _Extract site evidence from one source field at a time.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `Site` | 98 |  |
-| method | `Site.caption` | 107 |  |
-| method | `Site.direction` | 116 |  |
-| method | `Site.same_street` | 119 |  |
-| function | `form_project_text` | 164 | Keep each text control with its own label and detail row. |
-| function | `_site `(private)`` | 182 |  |
-| function | `site_mentions` | 234 |  |
+| class | `Site` | 99 |  |
+| method | `Site.caption` | 108 |  |
+| method | `Site.direction` | 117 |  |
+| method | `Site.same_street` | 120 |  |
+| function | `form_project_text` | 165 | Keep each text control with its own label and detail row. |
+| function | `_site `(private)`` | 183 |  |
+| function | `site_mentions` | 235 |  |
 
 ### `costflow/project_map.py`
 

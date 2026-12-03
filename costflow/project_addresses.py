@@ -53,6 +53,7 @@ ADDRESS = re.compile(
     START + rf"(?P<door>{DOOR})\s+(?P<street>(?:{WORD}\.?\s+){{1,5}}?)(?P<suffix>{SUFFIX})\b", re.I
 )
 SHORT = re.compile(rf"^(?P<door>{DOOR})\s+(?P<street>{WORD}(?:\s+{WORD}){{0,5}})$", re.I)
+WORK_INSTRUCTION = re.compile(r"\s+(?:fix|repair|replace|install|remove)\s+(?=[^\W\d_])", re.I)
 UNIT = re.compile(
     r"^\s*[,]?\s*[-]?\s*(?P<kind>lots?|units?|suite|ste|apt|apartment|#)\s*#?\s*(?P<number>[a-z]?\d+[a-z]?|[a-z])\b",
     re.I,
@@ -276,6 +277,10 @@ def site_mentions(value, *, project_field):
                         rest = rest[more.end() :]
         if matches:
             continue
+        # A work order can start with a short address followed by an instruction.
+        # Parse complete street names above before considering that boundary.
+        if segment[:1].isdigit() and (instruction := WORK_INSTRUCTION.search(segment)):
+            segment = segment[:instruction.start()].rstrip()
         label = re.split(r"\s*[,;:]\s*|\s+-\s+|[()]", segment, maxsplit=1)[0].strip(" .-")
         # Keep a site qualifier after the common "street - Lot #3" notation.
         if re.search(r"\s+-\s+(?:lot|unit|suite|apt)\b", segment, re.I):

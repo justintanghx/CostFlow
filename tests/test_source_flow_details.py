@@ -534,6 +534,17 @@ def test_directory_alias_and_undocumented_address_variants_are_order_independent
             assert not resolver.field_projects(text, project_field=True)
 
 
+def test_short_work_order_address_does_not_adopt_the_job_as_a_street():
+    names = ["173 Escuela Fix shower handle", "921 North Cedar Lot 3 replace the windows"]
+    resolver = ProjectResolver(ProjectIndex([], original_names=names))
+    for name, expected in zip(names, ("173 Escuela", "921 N Cedar Lot 3"), strict=True):
+        for project_field in (True, False):
+            assert [r.key for r in resolver.field_projects(name, project_field=project_field)] == ["raw:" + expected]
+    assert not resolver.field_projects("Fix shower handle", project_field=False)
+    assert not resolver.field_projects("Invoice 173 Fix shower handle", project_field=False)
+    assert [r.key for r in resolver.field_projects("144 Fix Mill Rd", project_field=True)] == ["raw:144 Fix Mill Rd"]
+
+
 def test_uncatalogued_city_hint_needs_location_evidence():
     names = ["950 Cedar Ln, Fremont CA", "950 Cedar Lane, Fremont, CA 94536",
              "950 Cedar Ln, etc", "950 Cedar Lane, Main", "1 Side"]
