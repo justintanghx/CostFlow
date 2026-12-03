@@ -30,6 +30,8 @@ def test_custom_columns_keep_value_and_only_declared_edit_capability(qtbot, mode
     grid.apply_authoritative_rows(rows=[row], mode=mode, columns=hidden, flat_layout=True)
     assert "custom_note" not in {column.key for column in model.columns()}
 
+# Showing the editor schedules native header paints that need an isolated Qt event loop.
+@pytest.mark.gate_b
 @pytest.mark.parametrize("edited,writable", [(True, True), (False, True), (True, False)])
 def test_project_cell_text_during_authoritative_row_update(qtbot, edited, writable):
     from PyQt6.QtTest import QTest
