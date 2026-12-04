@@ -85,7 +85,7 @@ class RecoveryCluster:
             )
         return result
 
-    def identity(self, database: str = "postgres"):
+    def capture_identity(self, database: str = "postgres") -> str:
         result = self.sql(deploy._database_recovery_capture_sql(database))
         assert FAKE_SECRET not in result.stdout + result.stderr
         capture = json.loads(result.stdout)
@@ -93,7 +93,10 @@ class RecoveryCluster:
             assert type(capture[key]) is int, (
                 f"SQL capture {key} type is {type(capture[key]).__name__}"
             )
-        return deploy._parse_database_recovery_identity(result.stdout)
+        return result.stdout
+
+    def identity(self, database: str = "postgres"):
+        return deploy._parse_database_recovery_identity(self.capture_identity(database))
 
     def wait_ready(self):
         def wait_unless_exited(seconds):
@@ -213,11 +216,16 @@ def recovery_db(recovery_cluster):
     )
     deadline = time.monotonic() + 12
     while True:
-        workers = cluster.identity()["workers"]
-        if len(workers) == 2:
+        raw = cluster.capture_identity()
+        state = json.loads(raw)
+        # A starting extension worker can connect before it sets application_name.
+        # Apply the production identity check to the same sample that became ready.
+        if state["unknown_backends"] == 0 and len(state["workers"]) == 2:
+            deploy._parse_database_recovery_identity(raw)
             break
         if time.monotonic() >= deadline:
-            pytest.fail("private PG15 must run both real pg_cron and pg_net workers")
+            pytest.fail(f"private PG15 recovery fixture did not settle: "
+                        f"known workers={len(state['workers'])}, unknown backends={state['unknown_backends']}")
         time.sleep(0.2)
     yield cluster, token
     # Successful cutback deliberately retains the failed database. Test cleanup
