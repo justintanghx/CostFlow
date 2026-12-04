@@ -235,7 +235,7 @@ def create_record_router(require_user):
             cache = (
                 catalogs if item.operation == "roots" else request.app.state.runtime_snapshot_cache
             )
-            wrapped, _, _, _ = await cache.get_or_load(identity, build)
+            wrapped, _, _, _ = await cache.get_or_load(identity, build, use="background_records")
         except (ValueError, TypeError) as exc:
             raise HTTPException(400, detail={"code": "invalid_business_record_identity"}) from exc
         if item.operation == "roots":

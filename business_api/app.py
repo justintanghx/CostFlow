@@ -1096,19 +1096,18 @@ async def _runtime_materialized_snapshot(
             return {**metadata, PAYLOAD_GZIP_KEY: encoded}, content_hash, revision, generated_at
         return materialized
 
-    cache_reader = cache.get_or_load if include_preferences else cache.get_manifest_or_load
-    requested = cache_reader(cache_key, materialize)
     if flow_parts_identity:
         # Scope and revision checks consume the same desktop request budget.
         # Enter the cache even if the deadline just expired: a hit is immediate
         # and a miss starts a shielded build before the first suspension.
         try:
             async with asyncio.timeout_at(flow_parts_deadline):
-                return await requested
+                return await cache.get_or_load(cache_key, materialize, use="flow_parts")
         except TimeoutError as exc:
             raise HTTPException(503, detail={"code": "runtime_transfer_pending"},
                                 headers={"Retry-After": "3"}) from exc
-    payload, content_hash, revision, generated_at = await requested
+    cache_reader = cache.get_or_load if include_preferences else cache.get_manifest_or_load
+    payload, content_hash, revision, generated_at = await cache_reader(cache_key, materialize)
     if include_preferences:
         # Hashing already excludes preferences. Keep the large immutable row set
         # shared and attach only this request's own small preference envelope.

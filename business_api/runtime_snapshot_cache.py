@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Literal
 
 from .cache_memory import retained_payload_bytes
 from .read_models import ReadModelUnavailable
 
 MaterializedSnapshot = tuple[dict[str, Any], str, str, str]
+CacheUse = Literal["view", "flow_parts", "background_records"]
 
 
 class RuntimeSnapshotCache:
@@ -29,6 +30,7 @@ class RuntimeSnapshotCache:
         self._max_entries = max(1, int(max_entries))
         self._bytes = 0
         self._entries: OrderedDict[tuple, tuple[MaterializedSnapshot, int]] = OrderedDict()
+        self._flow_parts_key: tuple | None = None
         self._pending: dict[tuple, asyncio.Task[MaterializedSnapshot]] = {}
         self._max_pending = max(1, int(max_pending))
         self._slots = asyncio.Semaphore(max(1, int(max_constructions)))
@@ -48,6 +50,8 @@ class RuntimeSnapshotCache:
         # reader's retained indexes; eviction releases both index and lookup.
         for key, (snapshot, _) in self._entries.items():
             if key[0] == identity and snapshot[0].get("root") == root:
+                self._entries.move_to_end(key)
+                self._flow_parts_key = key
                 return snapshot
         return None
 
@@ -100,16 +104,20 @@ class RuntimeSnapshotCache:
         self,
         key: tuple,
         loader: Callable[[], Awaitable[MaterializedSnapshot]],
+        *,
+        use: CacheUse = "view",
     ) -> MaterializedSnapshot:
         cached = self._entries.get(key)
         if cached is not None:
             self._entries.move_to_end(key)
+            if use == "flow_parts":
+                self._flow_parts_key = key
             return cached[0]
         pending = self._pending.get(key)
         if pending is None:
             if len(self._pending) >= self._max_pending:
                 raise ReadModelUnavailable("snapshot request capacity is busy; retry")
-            pending = asyncio.create_task(self._load(key, loader))
+            pending = asyncio.create_task(self._load(key, loader, use))
             self._pending[key] = pending
             pending.add_done_callback(self._finished)
         # One disconnected reader must not cancel construction shared by others.
@@ -124,6 +132,7 @@ class RuntimeSnapshotCache:
         self,
         key: tuple,
         loader: Callable[[], Awaitable[MaterializedSnapshot]],
+        use: CacheUse,
     ) -> MaterializedSnapshot:
         acquired = False
         try:
@@ -138,9 +147,18 @@ class RuntimeSnapshotCache:
             if size <= self._max_bytes:
                 self._entries[key] = (loaded, size)
                 self._bytes += size
+                if use == "flow_parts":
+                    self._flow_parts_key = key
                 while len(self._entries) > self._max_entries or self._bytes > self._max_bytes:
-                    _old_key, (_old_payload, old_size) = self._entries.popitem(last=False)
+                    # A directory scan can touch hundreds of distinct keys while the
+                    # desktop verifies one FLOW transfer. Admit background records only
+                    # in the space left by that transfer. Foreground views can evict it.
+                    if use == "background_records" and next(iter(self._entries)) == self._flow_parts_key:
+                        self._entries.move_to_end(self._flow_parts_key)
+                    old_key, (_old_payload, old_size) = self._entries.popitem(last=False)
                     self._bytes -= old_size
+                    if old_key == self._flow_parts_key:
+                        self._flow_parts_key = None
             return loaded
         finally:
             self._pending.pop(key, None)

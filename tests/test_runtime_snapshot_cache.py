@@ -7,6 +7,35 @@ from business_api.read_models import ReadModelUnavailable
 from business_api.runtime_snapshot_cache import RuntimeSnapshotCache
 
 
+@pytest.mark.parametrize("record_bytes", [80, 6000])
+def test_background_records_cannot_displace_a_live_flow_transfer(record_bytes):
+    async def run():
+        cache = RuntimeSnapshotCache(max_entries=2, max_bytes=9000)
+        reader = ("snapshot-parts", "org", "alice")
+        key = (reader, "preferences", "generation")
+
+        async def flow_index():
+            return {"root": "flow-root", "nodes": bytes(4000)}, "hash", "r1", ""
+
+        async def record_index():
+            return {"nodes": bytes(record_bytes)}, "record-hash", "r1", ""
+
+        original = await cache.get_or_load(key, flow_index, use="flow_parts")
+        for bucket in range(20):
+            record = await cache.get_or_load(("business-record", bucket), record_index, use="background_records")
+            assert len(record[0]["nodes"]) == record_bytes
+        assert cache.peek_parts(reader, "flow-root") is original
+        assert cache.peek_parts(("snapshot-parts", "org", "bob"), "flow-root") is None
+        assert cache.peek_parts(reader, "different-root") is None
+        assert len(cache._entries) <= 2 and cache._bytes <= 9000
+
+        for project in ("p1", "p2"):
+            await cache.get_or_load(("view", project), record_index)
+        assert cache.peek_parts(reader, "flow-root") is None
+
+    asyncio.run(run())
+
+
 def test_cancelled_reader_does_not_cancel_other_readers_shared_construction() -> None:
     async def scenario():
         cache = RuntimeSnapshotCache()
