@@ -147,14 +147,23 @@ def create_snapshot_parts_router(require_user):
                 except TimeoutError as exc:
                     raise HTTPException(503, detail={"code": "runtime_transfer_pending"},
                                         headers={"Retry-After": "3"}) from exc
+            elif flow:
+                cached = cache.peek_parts(identity, body.root) if body.root else None
+                if cached is None:
+                    cached = await _runtime_materialized_snapshot(
+                        cache, provider, view_key=view_key, scope_key=scope, user=user, event_sequence=sequence,
+                        event_scope_keys=keys, source_keys=tuple(source_keys), project_ids=tuple(project_ids),
+                        limit=limit, presentation_contract_version=contract, complete_flow=True, flow_bundle=True,
+                        flow_root=True, flow_bucket_rows=True, flow_row_hash_schema=row_schema,
+                        flow_parts_identity=identity, flow_content_repository=state.repository,
+                        project_facts_schema=facts_schema, flow_parts_wait_seconds=body.wait_seconds or 20,
+                    )
             else:
                 cached = cache.peek((*identity, body.root)) if body.root else None
                 if cached is None:
                     snapshot = await _runtime_materialized_snapshot(cache, provider, view_key=view_key, scope_key=scope, user=user,
                         event_sequence=sequence, event_scope_keys=keys, source_keys=tuple(source_keys), project_ids=tuple(project_ids),
-                        limit=limit, presentation_contract_version=contract, complete_flow=flow, flow_bundle=flow,
-                        flow_root=flow, flow_bucket_rows=flow, flow_row_hash_schema=row_schema, flow_parts=flow,
-                        flow_content_repository=state.repository, project_facts_schema=facts_schema)
+                        limit=limit, presentation_contract_version=contract, project_facts_schema=facts_schema)
                     result = await run_in_threadpool(_index, snapshot, view_key, scope, sequence)
 
                     async def retained():

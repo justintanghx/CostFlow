@@ -121,3 +121,68 @@ def test_large_scoped_index_uses_bounded_storage_and_keeps_identical_wire_bytes(
     assert read_changed_payload(None, expected_root, lambda keys: _encoded_parts(stored, keys)) == payload
     with pytest.raises(KeyError):
         stored[bytes(32)]
+
+
+def test_flow_root_discovery_retries_share_index_and_observe_new_inputs(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from business_api import runtime_snapshot_parts
+    from business_api.change_events import InMemoryChangeEventStore
+    from costflow.services.cloud_runtime import canonical_content_hash, canonical_flow_content_hash
+    from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+    from tests.test_business_api_runtime_events import _client, _headers, _Provider
+
+    class Provider(_Provider):
+        generation = 1
+
+        def require_runtime_project_inputs(self, query):
+            return (self.generation,)
+
+        def read_complete_flow_projection_at_event(self, *, project_ids, event_sequence):
+            revision = "1"
+            footer = dict(schema_version="flow_footer.v1", projection_revision=revision,
+                          scope_hash=canonical_content_hash(sorted(project_ids)), query_hash="", total_count=0,
+                          result_content_hash=canonical_flow_content_hash([]), values={})
+            return dict(details=[], project_ids=list(project_ids), source_complete=True,
+                        empty_authority_verified=True, projection_revision=revision, output_revision=revision,
+                        authoritative_footer={**footer, "content_hash": canonical_content_hash(footer)},
+                        total_count=0, logical_hash=revision, full_content_hash=canonical_flow_content_hash([]),
+                        has_more=False, next_cursor="")
+
+    provider = Provider()
+    started, release = Event(), Event()
+    calls = []
+    index = runtime_snapshot_parts._index
+
+    def delayed_index(*args):
+        calls.append(args[0][2])
+        started.set()
+        assert release.wait(10)
+        return index(*args)
+
+    monkeypatch.setattr(runtime_snapshot_parts, "_index", delayed_index)
+    with _client(InMemoryChangeEventStore(), provider=provider) as client, ThreadPoolExecutor(1) as executor:
+        def post(body):
+            return client.post("/runtime/snapshots/parts", params={"view_key": "flow", "scope_key": "p1"},
+                               headers={**_headers(), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION},
+                               json=body)
+
+        pending = executor.submit(post, {})
+        try:
+            assert started.wait(6), pending.result(timeout=1).text
+            retry = post({"wait_seconds": 1})
+            assert retry.status_code == 503 and retry.json()["code"] == "runtime_transfer_pending"
+        finally:
+            release.set()
+        ready = pending.result()
+        assert ready.status_code == 200, ready.text
+        root = ready.json()["root"]
+        assert post({}).json()["root"] == root
+        assert root in post({"root": root, "parts": [root]}).json()["parts"]
+        assert len(calls) == 1
+        provider.generation += 1
+        refreshed = post({})
+        assert refreshed.status_code == 200, refreshed.text
+        assert refreshed.json()["root"] == root
+        assert len(calls) == 2

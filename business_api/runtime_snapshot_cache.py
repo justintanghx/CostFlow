@@ -43,6 +43,14 @@ class RuntimeSnapshotCache:
         entry = self._entries.get(key)
         return entry[0] if entry is not None else None
 
+    def peek_parts(self, identity: tuple, root: str) -> MaterializedSnapshot | None:
+        # Continuations already name the immutable bytes. Look only among this
+        # reader's retained indexes; eviction releases both index and lookup.
+        for key, (snapshot, _) in self._entries.items():
+            if key[0] == identity and snapshot[0].get("root") == root:
+                return snapshot
+        return None
+
     async def get_manifest_or_load(
         self,
         key: tuple,

@@ -15,7 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from costflow.services.cloud_runtime import canonical_snapshot_content_hash
+from costflow.services.cloud_runtime import canonical_content_hash, canonical_snapshot_content_hash
 from costflow.services.runtime_presentation import (
     DISPLAY_DERIVATION_VERSION,
     LEGACY_PRESENTATION_CONTRACT_VERSION,
@@ -803,7 +803,8 @@ async def _runtime_materialized_snapshot(
     flow_row_hash_schema: str = "",
     flow_row_encoding: str = "normalized-row-arrays.v3",
     flow_chunk_sink: Any = None,
-    flow_parts: bool = False,
+    flow_parts_identity: tuple = (),
+    flow_parts_wait_seconds: int = 20,
     flow_content_repository: Any = None,
     project_facts_schema: str = "project_facts.v2",
 ) -> tuple[dict[str, Any], str, str, str]:
@@ -958,12 +959,15 @@ async def _runtime_materialized_snapshot(
         generation,
         complete_flow,
         flow_bundle,
-        flow_parts,
+        flow_parts_identity,
         flow_root,
         row_checksum,
         flow_row_encoding,
         flow_read.input_hash if flow_read is not None else None,
     )
+    if flow_parts_identity:
+        preferences = normalize_runtime_preferences(clean_view, preferences)
+        cache_key = (flow_parts_identity, canonical_content_hash(preferences), cache_key)
     async def materialize():
         payload = await _runtime_complete_snapshot_payload(
             provider,
@@ -1061,10 +1065,19 @@ async def _runtime_materialized_snapshot(
                     from_thread.run(require_registration)
 
             try:
-                if flow_parts:
+                if flow_parts_identity:
                     if registration is not None:
                         await registration
-                    return materialized
+                    from .runtime_snapshot_parts import _index
+
+                    # Build and retain the compact part index under the same freshness
+                    # fence and construction slot as the rows, including on a retry.
+                    del buckets
+                    indexed_payload = {**payload, "preferences": preferences}
+                    return await run_in_threadpool(
+                        _index, (indexed_payload, content_hash, revision, generated_at),
+                        clean_view, scope_key, event_sequence,
+                    )
                 encoded = await run_in_threadpool(lambda: encode_flow_bundle(
                     binding, payload, bucket_index=buckets, row_encoding=flow_row_encoding,
                     **({"before_end": before_end} if before_end is not None else {}),
@@ -1084,7 +1097,16 @@ async def _runtime_materialized_snapshot(
         return materialized
 
     cache_reader = cache.get_or_load if include_preferences else cache.get_manifest_or_load
-    payload, content_hash, revision, generated_at = await cache_reader(cache_key, materialize)
+    requested = cache_reader(cache_key, materialize)
+    if flow_parts_identity:
+        # Start waiting only after the authoritative key is known. A slow
+        # freshness check must not cancel the build before it enters the cache.
+        try:
+            return await asyncio.wait_for(requested, flow_parts_wait_seconds)
+        except TimeoutError as exc:
+            raise HTTPException(503, detail={"code": "runtime_transfer_pending"},
+                                headers={"Retry-After": "3"}) from exc
+    payload, content_hash, revision, generated_at = await requested
     if include_preferences:
         # Hashing already excludes preferences. Keep the large immutable row set
         # shared and attach only this request's own small preference envelope.
