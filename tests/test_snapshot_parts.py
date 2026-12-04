@@ -123,6 +123,25 @@ def test_large_scoped_index_uses_bounded_storage_and_keeps_identical_wire_bytes(
         stored[bytes(32)]
 
 
+def test_disk_index_shares_compression_across_distinct_wire_parts():
+    import hashlib
+    import random
+    import zlib
+
+    from business_api.runtime_snapshot_parts import _DiskParts
+
+    common = random.Random(415).randbytes(900)
+    fragments = [common + i.to_bytes(4, "big") for i in range(2048)]
+    digests = [hashlib.sha256(data).digest() for data in fragments]
+    storage = _DiskParts()
+    for digest, data in zip(digests, fragments):
+        storage.setdefault(digest, data)
+        storage.setdefault(digest, data)
+    storage.finish()
+    assert storage.size < sum(len(zlib.compress(data)) for data in fragments) // 2
+    assert storage.get_many(digests[::47]) == dict(zip(digests[::47], fragments[::47]))
+
+
 def test_flow_root_discovery_retries_share_index_and_observe_new_inputs(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event

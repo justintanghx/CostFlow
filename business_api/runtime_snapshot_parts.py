@@ -32,18 +32,38 @@ class PartRequest(BaseModel):
 class _DiskParts:
     """A private temporary database whose lifetime matches the retained publication."""
 
+    block_size = 65536
+
     def __init__(self):
         self.db = sqlite3.connect("", check_same_thread=False)
         self._close = weakref.finalize(self, self.db.close)
         self.db.execute("PRAGMA journal_mode=OFF")
         self.db.execute("PRAGMA cache_size=-2048")
-        self.db.execute("CREATE TABLE parts(digest BLOB PRIMARY KEY, content BLOB NOT NULL) WITHOUT ROWID")
+        self.db.execute("CREATE TABLE parts(digest BLOB PRIMARY KEY, position INTEGER NOT NULL) WITHOUT ROWID")
+        self.db.execute("CREATE TABLE blocks(id INTEGER PRIMARY KEY, content BLOB NOT NULL)")
+        self.block = bytearray()
+        self.block_id = 0
         self.size = 0
 
     def setdefault(self, digest, content):
-        self.db.execute("INSERT OR IGNORE INTO parts VALUES (?,?)", (digest, zlib.compress(content, 1)))
+        # Neighbouring wire fragments share field names and values. Compress
+        # them together while preserving every individual content digest.
+        if len(self.block) + len(content) + 2 > self.block_size:
+            self._flush_block()
+        position = self.block_id * self.block_size + len(self.block)
+        added = self.db.execute("INSERT OR IGNORE INTO parts VALUES (?,?)", (digest, position))
+        if added.rowcount:
+            self.block.extend(len(content).to_bytes(2, "big"))
+            self.block.extend(content)
+
+    def _flush_block(self):
+        if self.block:
+            self.db.execute("INSERT INTO blocks VALUES (?,?)", (self.block_id, zlib.compress(self.block)))
+            self.block_id += 1
+            self.block.clear()
 
     def finish(self):
+        self._flush_block()
         self.db.commit()
         self.size = self.db.execute("PRAGMA page_size").fetchone()[0] * self.db.execute("PRAGMA page_count").fetchone()[0]
 
@@ -53,13 +73,28 @@ class _DiskParts:
         return object.__sizeof__(self) + self.size
 
     def __getitem__(self, digest):
-        row = self.db.execute("SELECT content FROM parts WHERE digest=?", (digest,)).fetchone()
-        if row is None:
-            raise KeyError(digest)
-        return zlib.decompress(row[0])
+        return self.get_many([digest])[digest]
+
+    def get_many(self, digests):
+        blocks = {}
+        result = {}
+        for digest in digests:
+            row = self.db.execute("SELECT position FROM parts WHERE digest=?", (digest,)).fetchone()
+            if row is None:
+                raise KeyError(digest)
+            block_id, offset = divmod(row[0], self.block_size)
+            if block_id not in blocks:
+                packed = self.db.execute("SELECT content FROM blocks WHERE id=?", (block_id,)).fetchone()
+                blocks[block_id] = zlib.decompress(packed[0])
+            block = blocks[block_id]
+            length = int.from_bytes(block[offset:offset + 2], "big")
+            result[digest] = block[offset + 2:offset + 2 + length]
+        return result
 
 
 def _encoded_parts(nodes, keys):
+    if isinstance(nodes, _DiskParts):
+        nodes = nodes.get_many(bytes.fromhex(key) for key in keys)
     return {key: base64.b64encode(nodes[bytes.fromhex(key)]).decode("ascii") for key in keys}
 
 
