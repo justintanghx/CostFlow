@@ -143,9 +143,11 @@ def test_disk_index_shares_compression_across_distinct_wire_parts():
 
 
 def test_flow_root_discovery_retries_share_index_and_observe_new_inputs(monkeypatch):
+    import asyncio
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
+    from business_api import app as app_module
     from business_api import runtime_snapshot_parts
     from business_api.change_events import InMemoryChangeEventStore
     from costflow.services.cloud_runtime import canonical_content_hash, canonical_flow_content_hash
@@ -171,6 +173,20 @@ def test_flow_root_discovery_retries_share_index_and_observe_new_inputs(monkeypa
 
     provider = Provider()
     started, release = Event(), Event()
+    slow_retry_scope = Event()
+    read_scopes = app_module._runtime_event_scope_keys
+
+    async def read_scopes_with_delay(*args, **kwargs):
+        scopes = await read_scopes(*args, **kwargs)
+        if slow_retry_scope.is_set():
+            slow_retry_scope.clear()
+            await asyncio.sleep(1.05)
+            # The build completes shortly after the retry's budget expires.
+            # A fresh waiting period after the scope read would return 200.
+            asyncio.get_running_loop().call_later(0.5, release.set)
+        return scopes
+
+    monkeypatch.setattr(app_module, "_runtime_event_scope_keys", read_scopes_with_delay)
     calls = []
     index = runtime_snapshot_parts._index
 
@@ -190,6 +206,7 @@ def test_flow_root_discovery_retries_share_index_and_observe_new_inputs(monkeypa
         pending = executor.submit(post, {})
         try:
             assert started.wait(6), pending.result(timeout=1).text
+            slow_retry_scope.set()
             retry = post({"wait_seconds": 1})
             assert retry.status_code == 503 and retry.json()["code"] == "runtime_transfer_pending"
         finally:

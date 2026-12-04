@@ -138,6 +138,7 @@ def create_snapshot_parts_router(require_user):
                          flow_row_hash_schema: str = "flow_row_buckets.v1",
                          source_keys: list[str] = Query(default_factory=list), project_ids: list[str] = Query(default_factory=list),
                          limit: int = Query(default=1000, ge=1, le=1000), user: UserContext = Depends(require_user)):
+        deadline = asyncio.get_running_loop().time() + (body.wait_seconds or 20)
         from costflow.services.cloud_runtime import (
             CLOUD_AUTHORITY_SNAPSHOT_KEYS,
             uses_original_group_rows,
@@ -191,7 +192,7 @@ def create_snapshot_parts_router(require_user):
                         limit=limit, presentation_contract_version=contract, complete_flow=True, flow_bundle=True,
                         flow_root=True, flow_bucket_rows=True, flow_row_hash_schema=row_schema,
                         flow_parts_identity=identity, flow_content_repository=state.repository,
-                        project_facts_schema=facts_schema, flow_parts_wait_seconds=body.wait_seconds or 20,
+                        project_facts_schema=facts_schema, flow_parts_deadline=deadline,
                     )
             else:
                 cached = cache.peek((*identity, body.root)) if body.root else None

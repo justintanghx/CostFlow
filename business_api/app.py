@@ -804,7 +804,7 @@ async def _runtime_materialized_snapshot(
     flow_row_encoding: str = "normalized-row-arrays.v3",
     flow_chunk_sink: Any = None,
     flow_parts_identity: tuple = (),
-    flow_parts_wait_seconds: int = 20,
+    flow_parts_deadline: float | None = None,
     flow_content_repository: Any = None,
     project_facts_schema: str = "project_facts.v2",
 ) -> tuple[dict[str, Any], str, str, str]:
@@ -1099,10 +1099,12 @@ async def _runtime_materialized_snapshot(
     cache_reader = cache.get_or_load if include_preferences else cache.get_manifest_or_load
     requested = cache_reader(cache_key, materialize)
     if flow_parts_identity:
-        # Start waiting only after the authoritative key is known. A slow
-        # freshness check must not cancel the build before it enters the cache.
+        # Scope and revision checks consume the same desktop request budget.
+        # Enter the cache even if the deadline just expired: a hit is immediate
+        # and a miss starts a shielded build before the first suspension.
         try:
-            return await asyncio.wait_for(requested, flow_parts_wait_seconds)
+            async with asyncio.timeout_at(flow_parts_deadline):
+                return await requested
         except TimeoutError as exc:
             raise HTTPException(503, detail={"code": "runtime_transfer_pending"},
                                 headers={"Retry-After": "3"}) from exc
