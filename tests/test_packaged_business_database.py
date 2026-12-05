@@ -27,7 +27,12 @@ def test_paged_publications_keep_individual_bytes_and_overlay_precedence():
 
     from costflow.services.business_collections import bucket_for
     from costflow.services.business_edition_crypto import (
-        FINANCIAL_HISTORY, HISTORY_PAGE, financial_history_page, lookup, read_entry, write_entry,
+        FINANCIAL_HISTORY,
+        HISTORY_PAGE,
+        financial_history_page,
+        lookup,
+        read_entry,
+        write_entry,
     )
     from scripts.export_business_database import _seal_rows
 

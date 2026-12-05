@@ -268,7 +268,11 @@ def export_database(output: Path, org: str, captured_at: datetime | None, *, con
 
 
 def _seal_rows(source, table, put, buckets):
-    from costflow.services.business_edition_crypto import FINANCIAL_HISTORY, HISTORY_PAGE, financial_history_page
+    from costflow.services.business_edition_crypto import (
+        FINANCIAL_HISTORY,
+        HISTORY_PAGE,
+        financial_history_page,
+    )
 
     if table == FINANCIAL_HISTORY:
         source.create_function("financial_history_page", 1, financial_history_page, deterministic=True)

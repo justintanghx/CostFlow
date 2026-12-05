@@ -1145,7 +1145,11 @@ def test_source_status_reads_small_snapshot_without_business_record_catchup(tmp_
 
 @pytest.mark.parametrize("online", (True, False))
 def test_record_catchup_starts_after_foreground_read(tmp_path, monkeypatch, online):
-    from costflow.services.cloud_runtime import CloudRuntimeError, HttpCloudRuntime, VerifiedSnapshotStore
+    from costflow.services.cloud_runtime import (
+        CloudRuntimeError,
+        HttpCloudRuntime,
+        VerifiedSnapshotStore,
+    )
 
     scope = _scope(view_key="project_info")
     data = _ui_payload([{"project_name": "Current"}], view_key="project_info")

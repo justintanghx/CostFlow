@@ -7,7 +7,11 @@ import zipfile
 from contextlib import ExitStack, closing
 from pathlib import Path
 
-from costflow.services.business_edition_crypto import SUPPORTED_FORMATS, edition_part_name, edition_root
+from costflow.services.business_edition_crypto import (
+    SUPPORTED_FORMATS,
+    edition_part_name,
+    edition_root,
+)
 
 
 def _open_readonly(path):
