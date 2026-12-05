@@ -22,7 +22,7 @@ def test_bulk_publication_reads_shared_directories_once(postgres_dsn, monkeypatc
     from business_api.postgres_read_models import PostgresReadModelProvider
 
     calls = []
-    reader = PostgresReadModelProvider.contract_ledger
+    reader = PostgresReadModelProvider._contract_ledger_page
     identity_queries = []
     fetchall = PostgresReadModelProvider._fetchall
 
@@ -30,7 +30,7 @@ def test_bulk_publication_reads_shared_directories_once(postgres_dsn, monkeypatc
         calls.append(kwargs.get("project_ids"))
         return reader(self, **kwargs)
 
-    monkeypatch.setattr(PostgresReadModelProvider, "contract_ledger", counted)
+    monkeypatch.setattr(PostgresReadModelProvider, "_contract_ledger_page", counted)
 
     def counted_identities(self, sql, params):
         if "count(distinct (leaf.source_key, leaf.record_key))" in sql:

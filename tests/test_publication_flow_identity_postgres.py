@@ -1345,7 +1345,11 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
     async def one_frame(*args, **kwargs):
         stream = actual_stream(*args, **kwargs)
         try:
-            yield await anext(stream)
+            if kwargs.get("through_event_id") is None:
+                yield await anext(stream)
+            else:
+                async for frame in stream:
+                    yield frame
         finally:
             await stream.aclose()
     monkeypatch.setattr(api, "sse_event_stream", one_frame)
@@ -1760,8 +1764,9 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                                 race_runtime.close()
                     peer_event, = list(_iter_sse_events(wire.iter_lines(), scope=peer_scope, stop_event=None))
                     peer_adapter.event_streams.append([peer_event])
+                    peer_base = peer_cache.load_current(peer_scope)
                     stream = peer_runtime.subscribe_scope_changes(peer_scope,
-                        last_event_id=peer_cache.load_current(peer_scope).manifest.event_sequence)
+                        last_event_id=peer_base.manifest.event_sequence)
                     received = next(stream)
                     stream.close()
                     assert received.event_type == "snapshot_reloaded" and received.content_hash == loaded.manifest.content_hash
@@ -1769,7 +1774,18 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     assert peer_current.payload["rows"].bucket_index.root == loaded.manifest.content_hash
                     from costflow.services.source_flow_delta import replay_flow_snapshot
 
-                    replayed = replay_flow_snapshot(peer_first, peer_current.manifest, [peer_event])
+                    with monkeypatch.context() as replay_check:
+                        replay_check.setattr(provider, "complete_flow_projection_at_event", no_complete_read)
+                        history = client.get("/events", params={
+                            "scope_key": peer_scope.project_id, "view_key": "flow",
+                            "project_ids": list(peer_scope.project_ids),
+                            "last_event_id": peer_base.manifest.event_sequence,
+                            "through_event_id": peer_current.manifest.event_sequence,
+                        }, headers=peer_headers)
+                    assert history.status_code == 200 and history.headers["X-CostFlow-Event-Replay"] == "range.v1"
+                    events = list(_iter_sse_events(history.iter_lines(), scope=peer_scope, stop_event=None))
+                    assert events and events[-1].operation_id == peer_event.operation_id
+                    replayed = replay_flow_snapshot(peer_base, peer_current.manifest, events)
                     assert replayed is not None and replayed.manifest == peer_current.manifest
                     assert (peer_adapter.manifest_calls, peer_adapter.snapshot_calls) == (1, 1)
                     assert runtime._try_apply_scalar_flow_event(flow_scope, event) == ()
