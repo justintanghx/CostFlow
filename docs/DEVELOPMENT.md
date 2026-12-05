@@ -13,6 +13,11 @@ A missing or incompatible series uses the existing authenticated snapshot transp
 The server and desktop can negotiate larger, row-aligned blocks. Clients without
 this capability continue to use the previous protocol.
 
+Build a refreshed desktop baseline from a restored database with the production
+PostgreSQL collation and locale library. The order of project IDs on a multi-project
+FLOW row contributes to its content hash. Compare the exported organization FLOW
+root with the registered cloud head for the same scope, revision and event cursor.
+
 Payment and Speed native approval imports let the scheduler renew its lease while
 the import is running. The transaction checks the active claim, administrator
 identity and source grant again before committing rows and downstream work.

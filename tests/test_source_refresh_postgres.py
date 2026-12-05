@@ -733,7 +733,8 @@ def test_single_leaf_edit_produces_and_publishes_only_its_financial_project(
     _run_async(scenario())
 
 
-def _complete_source_flow(dsn, user, scope_key, *, event_after=None, event_count=1, row_hash_schema="flow_row_buckets.v1"):
+def _complete_source_flow(dsn, user, scope_key, *, event_after=None, event_count=1, row_hash_schema="flow_row_buckets.v1",
+                          reopen_base=None):
     import selectors
 
     from business_api.change_events import PostgresChangeEventStore
@@ -755,6 +756,18 @@ def _complete_source_flow(dsn, user, scope_key, *, event_after=None, event_count
     try:
         with _client(events, repository=reader_repository, provider=provider, auth_backend=Auth(),
                 backend_options={"loop_factory": lambda: asyncio.SelectorEventLoop(selectors.SelectSelector())}) as client:
+            if reopen_base is not None:
+                from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter, SessionReady
+
+                paths = []
+                client.event_hooks["request"].append(lambda request: paths.append(request.url.path))
+                active = SessionReady(user.user_id, headers["X-CostFlow-Actor-Session-Id"], True)
+                adapter = HttpxCloudRuntimeAdapter(base_url=str(client.base_url), client=client,
+                    token_provider=lambda: headers["Authorization"].removeprefix("Bearer "),
+                    session_id_provider=lambda: active.session_id, session_registrar=lambda: active,
+                    flow_bundle_enabled=True, flow_root_enabled=True, flow_bucket_rows_enabled=True)
+                envelope = adapter.fetch_changed_snapshot(reopen_base.manifest.scope, reopen_base)
+                return envelope, paths
             if event_after is not None:
                 from unittest.mock import patch
 
@@ -1472,6 +1485,11 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                 assert confirmed.payload["rows"].bucket_index.root == candidate.manifest.content_hash
                 assert replay_flow_snapshot(baseline, head, notifications[:-1]) is None
                 assert replay_flow_snapshot(baseline, head, notifications[1:]) is None
+                if automatic == "completion-prepared":
+                    reopened, paths = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1",
+                        reopen_base=baseline)
+                    assert reopened.manifest == head
+                    assert paths == ["/runtime/snapshots/manifest", "/events", "/runtime/flow/preferences"]
 
                 if automatic == "completion-prepared":
                     from costflow.services.scalar_edit_delta import value_hash
