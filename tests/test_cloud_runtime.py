@@ -1125,6 +1125,24 @@ def _envelope(manifest, payload):
     return SnapshotEnvelope(manifest=manifest, payload=payload)
 
 
+def test_source_status_reads_small_snapshot_without_business_record_catchup(tmp_path, monkeypatch):
+    from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
+
+    scope = _scope(project_id="__org__", view_key="source_metadata")
+    data = _ui_payload([{"source_key": "payment"}], project_id="__org__", view_key="source_metadata")
+    manifest = _manifest("r1", data, 1, scope=scope)
+    adapter = _Adapter([manifest], [_envelope(manifest, data)])
+    runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(tmp_path / "status.sqlite", protector=_Protector()))
+    monkeypatch.setattr(runtime, "_uses_packaged_database", lambda _: True)
+    for method in ("_read_packaged_edition", "_read_cloud_changes", "_schedule_business_records"):
+        monkeypatch.setattr(runtime, method, lambda *args: pytest.fail("status opened the business records path"))
+    try:
+        assert runtime.load_authoritative_snapshot(scope).payload == data
+        assert (adapter.manifest_calls, adapter.snapshot_calls) == (1, 1)
+    finally:
+        runtime.close()
+
+
 @pytest.mark.parametrize("online", (True, False))
 def test_record_catchup_starts_after_foreground_read(tmp_path, monkeypatch, online):
     from costflow.services.cloud_runtime import CloudRuntimeError, HttpCloudRuntime, VerifiedSnapshotStore

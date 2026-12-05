@@ -2360,13 +2360,14 @@ class HttpCloudRuntime:
             authorized_project_ids=self._authorized_project_ids,
         )
         try:
-            return self._load_authorized_view(scope)
+            return self._load_authorized_view(scope, ready)
         finally:
             # Let the visible read have the connection first. An unsuccessful
             # foreground read still schedules the ordinary record catch-up.
-            self._schedule_business_records(scope)
+            if scope.view_key != "source_metadata":
+                self._schedule_business_records(scope)
 
-    def _load_authorized_view(self, scope: CloudScope) -> SnapshotEnvelope:
+    def _load_authorized_view(self, scope: CloudScope, ready: SessionReady) -> SnapshotEnvelope:
         invalidation_version, validation_version = self._scope_versions(scope)
         if (
             invalidation_version == validation_version
@@ -2567,7 +2568,11 @@ class HttpCloudRuntime:
             return cached
         cycle = getattr(self._snapshot_load_local, "cycle", None)
         packaged = cycle.get("edition_base") if cycle is not None else None
-        if packaged is None or packaged.manifest.scope != scope:
+        if scope.view_key == "source_metadata":
+            # The status labels have a small certified snapshot of their own.
+            # Fetch a changed label set directly without indexing business rows.
+            packaged = None
+        elif packaged is None or packaged.manifest.scope != scope:
             packaged = self._read_packaged_edition(scope)
         if packaged is not None:
             # A complete local edition is the baseline. Revalidate it against
@@ -2588,7 +2593,7 @@ class HttpCloudRuntime:
                 else:
                     return self._activate_downloaded_snapshot(scope, bound, manifest, invalidation_version)
             return self._read_cloud_changes(scope, packaged, invalidation_version)
-        if self._uses_packaged_database(scope):
+        if scope.view_key != "source_metadata" and self._uses_packaged_database(scope):
             return self._read_cloud_changes(scope, None, invalidation_version)
         profile_fetch = getattr(self._adapter, "fetch_profile_snapshot", None)
         if scope.view_key in {"project_info", "cost_summary"} and callable(profile_fetch):
