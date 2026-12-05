@@ -1009,9 +1009,6 @@ def _configure_cloud_authority(window, cloud, login_result: dict[str, object]) -
         # verified organization snapshot supplies the readable project catalog.
         authorized_project_ids=project_ids,
     )
-    request_source_status = getattr(window, "_v2_request_source_status", None)
-    if callable(request_source_status):
-        request_source_status(force=True)
 
 
 def run_login_gate(window, *, login_parent="use_window") -> bool:

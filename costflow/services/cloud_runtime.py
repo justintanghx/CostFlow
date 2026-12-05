@@ -2359,7 +2359,14 @@ class HttpCloudRuntime:
             ready_user_id=ready.user_id,
             authorized_project_ids=self._authorized_project_ids,
         )
-        self._schedule_business_records(scope)
+        try:
+            return self._load_authorized_view(scope)
+        finally:
+            # Let the visible read have the connection first. An unsuccessful
+            # foreground read still schedules the ordinary record catch-up.
+            self._schedule_business_records(scope)
+
+    def _load_authorized_view(self, scope: CloudScope) -> SnapshotEnvelope:
         invalidation_version, validation_version = self._scope_versions(scope)
         if (
             invalidation_version == validation_version

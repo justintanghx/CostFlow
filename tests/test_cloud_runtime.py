@@ -1125,6 +1125,29 @@ def _envelope(manifest, payload):
     return SnapshotEnvelope(manifest=manifest, payload=payload)
 
 
+@pytest.mark.parametrize("online", (True, False))
+def test_record_catchup_starts_after_foreground_read(tmp_path, monkeypatch, online):
+    from costflow.services.cloud_runtime import CloudRuntimeError, HttpCloudRuntime, VerifiedSnapshotStore
+
+    scope = _scope(view_key="project_info")
+    data = _ui_payload([{"project_name": "Current"}], view_key="project_info")
+    manifest = _manifest("r1", data, 1, scope=scope)
+    adapter = _Adapter([manifest if online else CloudRuntimeError("offline")], [_envelope(manifest, data)])
+    runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(tmp_path / "foreground.sqlite", protector=_Protector()))
+    scheduled = []
+    monkeypatch.setattr(runtime, "_schedule_business_records",
+                        lambda given: scheduled.append((given, adapter.manifest_calls, adapter.snapshot_calls)))
+    try:
+        if online:
+            assert runtime.load_authoritative_snapshot(scope).manifest == manifest
+        else:
+            with pytest.raises(CloudRuntimeError):
+                runtime.load_authoritative_snapshot(scope)
+        assert scheduled == [(scope, 1, int(online))]
+    finally:
+        runtime.close()
+
+
 def test_retained_ui_generation_respects_runtime_invalidation_without_io(tmp_path):
     from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
 
