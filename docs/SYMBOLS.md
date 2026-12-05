@@ -4400,30 +4400,30 @@ _Pure binding from one verified cloud snapshot to every financial surface.._
 | class | `CloudFinancialDisplayError` | 46 | Raised when a cloud financial display cannot be bound safely. |
 | class | `CloudFinancialDisplay` | 51 | One immutable result reused by footer, status, cards and export. |
 | function | `build_cloud_financial_display` | 75 | Validate the server contract and bind one complete authoritative total. |
-| function | `cloud_fixed_scope_summary_text` | 335 | Format the filter-invariant status for one verified scope revision. |
-| function | `cloud_financial_summary_text` | 356 | Describe the authoritative row hierarchy without flattening its meaning. |
-| function | `_validated_authoritative_footer `(private)`` | 380 |  |
-| function | `validate_cloud_composite_financial_metrics` | 423 | Reject composite same-name totals that diverge from the contract. |
-| function | `_validated_contract `(private)`` | 456 |  |
-| function | `_validated_scope_status_summary `(private)`` | 487 | Validate the fixed status identity without importing the server package. |
-| function | `_sum_authoritative_column `(private)`` | 557 |  |
-| function | `_split_parent_ids `(private)`` | 660 |  |
-| function | `_unique_rows `(private)`` | 679 |  |
-| function | `_merge_identity `(private)`` | 691 |  |
-| function | `_footer_own `(private)`` | 698 |  |
-| function | `_flow_identity `(private)`` | 707 |  |
-| function | `_row_identity `(private)`` | 717 |  |
-| function | `_row_kind `(private)`` | 721 |  |
-| function | `_cost_code_source_row_identity `(private)`` | 726 |  |
-| function | `_raw_value `(private)`` | 735 |  |
-| function | `_row_is_deleted `(private)`` | 743 |  |
-| function | `_raw_cells `(private)`` | 750 |  |
-| function | `_decimal `(private)`` | 757 |  |
-| function | `_float `(private)`` | 766 |  |
-| function | `_format_amount `(private)`` | 770 |  |
-| function | `_mapping `(private)`` | 774 |  |
-| function | `_sum_mapping_values `(private)`` | 778 |  |
-| function | `_canonical_hash `(private)`` | 785 |  |
+| function | `cloud_fixed_scope_summary_text` | 339 | Format the filter-invariant status for one verified scope revision. |
+| function | `cloud_financial_summary_text` | 360 | Describe the authoritative row hierarchy without flattening its meaning. |
+| function | `_validated_authoritative_footer `(private)`` | 384 |  |
+| function | `validate_cloud_composite_financial_metrics` | 427 | Reject composite same-name totals that diverge from the contract. |
+| function | `_validated_contract `(private)`` | 460 |  |
+| function | `_validated_scope_status_summary `(private)`` | 491 | Validate the fixed status identity without importing the server package. |
+| function | `_sum_authoritative_column `(private)`` | 561 |  |
+| function | `_split_parent_ids `(private)`` | 664 |  |
+| function | `_unique_rows `(private)`` | 683 |  |
+| function | `_merge_identity `(private)`` | 695 |  |
+| function | `_footer_own `(private)`` | 702 |  |
+| function | `_flow_identity `(private)`` | 711 |  |
+| function | `_row_identity `(private)`` | 721 |  |
+| function | `_row_kind `(private)`` | 725 |  |
+| function | `_cost_code_source_row_identity `(private)`` | 730 |  |
+| function | `_raw_value `(private)`` | 739 |  |
+| function | `_row_is_deleted `(private)`` | 747 |  |
+| function | `_raw_cells `(private)`` | 754 |  |
+| function | `_decimal `(private)`` | 761 |  |
+| function | `_float `(private)`` | 770 |  |
+| function | `_format_amount `(private)`` | 774 |  |
+| function | `_mapping `(private)`` | 778 |  |
+| function | `_sum_mapping_values `(private)`` | 782 |  |
+| function | `_canonical_hash `(private)`` | 789 |  |
 
 ### `costflow/services/cloud_migration_bundle_verify.py`
 
@@ -7353,19 +7353,19 @@ _Revision-bound fixed status summary identity for one runtime scope.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `ScopeStatusSummaryError` | 16 | The fixed status summary cannot be trusted for the requested scope. |
-| function | `build_flow_only_status_summary` | 20 | A complete FLOW identity with explicitly unavailable financial totals. |
-| function | `validate_flow_only_status_summary` | 33 |  |
-| function | `build_scope_status_summary` | 45 | Bind distinct flow count to the exact flow and financial revisions. |
-| function | `validate_scope_status_summary` | 93 | Return a copy only when all scope and revision identities still hash. |
-| function | `_validated_scope `(private)`` | 131 |  |
-| function | `_canonical_project_ids `(private)`` | 144 |  |
-| function | `_required_revision `(private)`` | 148 |  |
-| function | `_nonnegative_int `(private)`` | 155 |  |
-| function | `_required_hash `(private)`` | 167 |  |
-| function | `_mapping `(private)`` | 174 |  |
-| function | `_text `(private)`` | 178 |  |
-| function | `_canonical_hash `(private)`` | 182 |  |
+| class | `ScopeStatusSummaryError` | 20 | The fixed status summary cannot be trusted for the requested scope. |
+| function | `build_flow_only_status_summary` | 24 | A complete FLOW identity with explicitly unavailable financial totals. |
+| function | `validate_flow_only_status_summary` | 41 |  |
+| function | `build_scope_status_summary` | 53 | Bind distinct flow count to the exact flow and financial revisions. |
+| function | `validate_scope_status_summary` | 101 | Return a copy only when all scope and revision identities still hash. |
+| function | `_validated_scope `(private)`` | 139 |  |
+| function | `_canonical_project_ids `(private)`` | 152 |  |
+| function | `_required_revision `(private)`` | 156 |  |
+| function | `_nonnegative_int `(private)`` | 163 |  |
+| function | `_required_hash `(private)`` | 175 |  |
+| function | `_mapping `(private)`` | 182 |  |
+| function | `_text `(private)`` | 186 |  |
+| function | `_canonical_hash `(private)`` | 190 |  |
 
 ### `costflow/services/scoped_views.py`
 

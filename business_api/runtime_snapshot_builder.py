@@ -19,6 +19,7 @@ from costflow.services.cloud_dropdown_candidates import (
     unavailable_source_payload,
 )
 from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
+from costflow.services.scope_status_summary import HIDDEN_PROJECT_SOURCE_VIEWS
 
 from .analysis_projections import ANALYSIS_VIEW_KEYS
 from .change_events import ORG_SCOPE_KEY, canonical_content_hash
@@ -752,7 +753,9 @@ async def _runtime_complete_snapshot_payload(
     if callable(hidden_reader):
         hidden = await run_in_threadpool(lambda: hidden_reader(project_ids))
         financial_projects = tuple(project for project in project_ids if project not in hidden)
-    hidden_display = bool(project_ids and not financial_projects and clean_view in {"project_info", "flow", "cost_summary"})
+    hidden_display = bool(project_ids and not financial_projects
+                          and (clean_view in {"project_info", "flow", "cost_summary"}
+                               or clean_view in HIDDEN_PROJECT_SOURCE_VIEWS))
     try:
         financial = None if hidden_display else await run_in_threadpool(
             lambda: provider.financial_summary(
@@ -818,6 +821,7 @@ async def _runtime_complete_snapshot_payload(
         from costflow.services.scope_status_summary import build_flow_only_status_summary
 
         merged["scope_status_summary"] = build_flow_only_status_summary(scope_key=scope_key,
+            view_key=clean_view if clean_view in HIDDEN_PROJECT_SOURCE_VIEWS else "",
             authorized_project_ids=project_ids, flow_identity=flow_identity)
     else:
         merged["scope_status_summary"] = build_scope_status_summary(scope_key=scope_key,

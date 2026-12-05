@@ -3672,7 +3672,10 @@ class PostgresReadModelProvider:
                     selected = tuple(project for project in selected
                                      if project not in owners or owners[project] not in published
                                      or owners[project] not in selected)
-            if query.get("view_key") in {"flow", "cost_summary", "project_info"}:
+            view = query.get("view_key")
+            if view in {"flow", "cost_summary", "project_info"} or (
+                len(selected) > 1 and view in {"cost_code", "fee_category"}
+            ):
                 hidden = self.hidden_financial_projects(selected)
                 selected = tuple(p for p in selected if p not in hidden)
             return selected
@@ -3806,6 +3809,13 @@ class PostgresReadModelProvider:
             return self._read_consistently(lambda: self._scoped_analysis_projection(
                 view_key=view_key, project_ids=project_ids, limit=limit, cursor=cursor, granularity=granularity,
                 record_keys=record_keys, max_limit=max_limit, _include_payment_widget=_include_payment_widget))
+        if len(project_ids) > 1 and view_key in {"cost_code", "fee_category"}:
+            # This is still a multi-project aggregate even if just one member
+            # participates. Keep the single-project facts publication independent.
+            hidden = self.hidden_financial_projects(project_ids)
+            project_ids = tuple(project for project in project_ids if project not in hidden)
+            if not project_ids:
+                raise ReadModelUnavailable("financial calculation is disabled for this selection")
         if deferred_publication_enabled() and self._query_runner is None:
             self.require_runtime_project_inputs({"scope_key": "__org__", "project_ids": project_ids})
         try:

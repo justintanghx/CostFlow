@@ -95,11 +95,15 @@ def build_cloud_financial_display(
     omit it only when ``rows`` is itself the complete verified working set.
     """
     flow_only_status = None
-    if financial_contract is None and view_key in {"flow", "project_info", "cost_summary"}:
+    if financial_contract is None and (
+        view_key in {"flow", "project_info", "cost_summary"}
+        or _mapping(scope_status_summary).get("view_key") == view_key
+    ):
         from .scope_status_summary import ScopeStatusSummaryError, validate_flow_only_status_summary
 
         try:
             flow_only_status = validate_flow_only_status_summary(scope_status_summary,
+                view_key="" if view_key in {"flow", "project_info", "cost_summary"} else view_key,
                 scope_key=scope_key, flow_revision=(snapshot_revision if view_key == "flow" else
                     _mapping(scope_status_summary).get("flow_projection_revision")))
         except ScopeStatusSummaryError as exc:

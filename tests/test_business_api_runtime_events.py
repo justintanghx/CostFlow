@@ -2811,3 +2811,33 @@ def test_split_compensation_claim_barrier_covers_global_ready_and_exact_target()
     assert "business_flow_projection_outputs output" in sql
     assert asyncio.run(_validated_compute_job_target_order(cur, target_job_ids=["old-vendor"])) == ()
     assert _split_compensation_ready_sql("job") in cur.queries[-1]
+
+
+def test_hidden_project_keeps_source_rows_and_reports_unavailable_costs():
+    from costflow.services.cloud_financial_display import (
+        CloudFinancialDisplayError,
+        build_cloud_financial_display,
+    )
+
+    class HiddenProject(_Provider):
+        def hidden_financial_projects(self, project_ids):
+            return set(project_ids) & {"p1"}
+
+        def financial_summary(self, **kwargs):
+            raise AssertionError("a hidden project has no published cost")
+
+    snapshot = asyncio.run(_runtime_complete_snapshot_payload(
+        HiddenProject(), view_key="off_process_cost", scope_key="p1",
+        user=UserContext(user_id="u1", role="editor"), preferences={},
+    ))
+    assert len(snapshot["rows"]) == 1
+    metadata = snapshot["presentation"]["metadata"]
+    summary = metadata["scope_status_summary"]
+    options = dict(rows=(), columns=(), view_key="off_process_cost", scope_key="p1",
+                   snapshot_revision="1", financial_contract=None)
+    display = build_cloud_financial_display(**options, scope_status_summary=summary)
+    assert not display.financial_available and not display.contract_revision
+    with pytest.raises(CloudFinancialDisplayError):
+        build_cloud_financial_display(**options, scope_status_summary={**summary, "flow_count": -1})
+    with pytest.raises(CloudFinancialDisplayError):
+        build_cloud_financial_display(**{**options, "view_key": "contract_ledger"}, scope_status_summary=summary)

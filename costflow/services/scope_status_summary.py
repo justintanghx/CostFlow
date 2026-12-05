@@ -11,13 +11,17 @@ from .financial_contract import validate_financial_contract
 
 ORG_SCOPE_KEY = "__org__"
 SCHEMA_VERSION = "scope_status_summary.v1"
+# These pages have independent source rows even when this project's cost calculation is off.
+HIDDEN_PROJECT_SOURCE_VIEWS = frozenset({
+    "contract_ledger", "cost_code_dict", "cost_report", "metrics", "off_process_cost", "project_budget",
+})
 
 
 class ScopeStatusSummaryError(ValueError):
     """The fixed status summary cannot be trusted for the requested scope."""
 
 
-def build_flow_only_status_summary(*, scope_key, authorized_project_ids, flow_identity):
+def build_flow_only_status_summary(*, scope_key, authorized_project_ids, flow_identity, view_key=""):
     """A complete FLOW identity with explicitly unavailable financial totals."""
     scope, projects = _validated_scope(scope_key, authorized_project_ids)
     if (flow_identity.get("scope_key") != scope or
@@ -27,14 +31,18 @@ def build_flow_only_status_summary(*, scope_key, authorized_project_ids, flow_id
         "scope": {"scope_key": scope, "authorized_project_ids": list(projects)},
         "flow_projection_revision": _required_revision(flow_identity.get("flow_projection_revision")),
         "flow_count": _nonnegative_int(flow_identity.get("flow_count")), "financial_state": "unavailable"}
+    if view_key:
+        if view_key not in HIDDEN_PROJECT_SOURCE_VIEWS:
+            raise ScopeStatusSummaryError("this view requires a financial publication")
+        identity["view_key"] = view_key
     return {**identity, "content_hash": _canonical_hash(identity)}
 
 
-def validate_flow_only_status_summary(summary, *, scope_key, flow_revision):
+def validate_flow_only_status_summary(summary, *, scope_key, flow_revision, view_key=""):
     if not isinstance(summary, Mapping):
         raise ScopeStatusSummaryError("flow-only status summary is missing")
     scope = _mapping(summary.get("scope"))
-    expected = build_flow_only_status_summary(scope_key=scope_key,
+    expected = build_flow_only_status_summary(scope_key=scope_key, view_key=view_key,
         authorized_project_ids=scope.get("authorized_project_ids") or (), flow_identity={
             **scope, "flow_projection_revision": flow_revision, "flow_count": summary.get("flow_count")})
     if dict(summary) != expected:
