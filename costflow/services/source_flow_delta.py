@@ -163,6 +163,10 @@ def replay_flow_snapshot(base, head, events):
         try:
             patch = source_flow_event_patch(head.scope, event)
             if patch is not None:
+                # The same organization stream can include publications for several
+                # read profiles. Apply only a receipt over this verified base.
+                if patch["receipt"]["base_root"] != candidate.manifest.content_hash:
+                    continue
                 candidate = prepare_source_flow_candidate(candidate, patch, operation_id=event.operation_id,
                                                           event_sequence=cursor)
             elif (event.entity_type == "split_row" and event.client_mutation_id
@@ -182,5 +186,5 @@ def replay_flow_snapshot(base, head, events):
         if candidate is None:
             return None
     if cursor == head.event_sequence and replace(candidate.manifest, event_sequence=cursor) == head:
-        return candidate
+        return replace(candidate, manifest=head)
     return None

@@ -1464,6 +1464,12 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                 replayed = replay_flow_snapshot(baseline, head, notifications)
                 assert replayed is not None and replayed.manifest == head
                 assert replayed.payload["rows"].bucket_index.root == candidate.manifest.content_hash
+                # A second profile can publish the same change at the next cursor.
+                next_head = replace(head, event_sequence=head.event_sequence + 1)
+                same_change = replace(notifications[-1], sequence=next_head.event_sequence)
+                confirmed = replay_flow_snapshot(baseline, next_head, [*notifications, same_change])
+                assert confirmed is not None and confirmed.manifest == next_head
+                assert confirmed.payload["rows"].bucket_index.root == candidate.manifest.content_hash
                 assert replay_flow_snapshot(baseline, head, notifications[:-1]) is None
                 assert replay_flow_snapshot(baseline, head, notifications[1:]) is None
 
