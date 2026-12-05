@@ -270,13 +270,14 @@ def test_previously_unlocked_profile_requires_new_login(qapp, monkeypatch):
     from PyQt6.QtWidgets import QPushButton
 
     from costflow.services.business_api_read_cache import DpapiPayloadProtector
+    from costflow.services.business_edition_crypto import FORMAT
     from costflow.services.session import SessionContext
     from costflow.views.cloud_login_dialog import run_login_gate
     from costflow.views.shell.login_window import LoginWindow
     from tests.test_cloud_runtime import _Protector
 
     protector = DpapiPayloadProtector() if os.name == "nt" else _Protector()
-    identity = json.dumps([packaged_business_database.FORMAT, "viewer", "org"]).encode()
+    identity = json.dumps([FORMAT, "viewer", "org"]).encode()
     settings = {packaged_business_database.OFFLINE_READER_SETTING:
                 base64.b64encode(protector.protect(identity)).decode()}
     cleared = []
