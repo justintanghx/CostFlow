@@ -78,7 +78,20 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
                 await conn.execute("""insert into business_native_approval_instances
                     (org_id,tenant_key,instance_code,approval_code,serial_number,instance,observed_at)
                     values('local','tenant',%s,%s,'T123',%s,now())""",(code,template,Jsonb(data)))
-            first = await run()
+            if nightly:
+                import asyncio
+
+                finish = repo.source_refresh.finish
+                async def finish_while_renewing(cur, context, **kwargs):
+                    # Use another actual connection while all the import writes are pending.
+                    await asyncio.wait_for(schedule.heartbeat(claim, user=user), timeout=5)
+                    return await finish(cur, context, **kwargs)
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(repo.source_refresh, "finish", finish_while_renewing)
+                    first = await run()
+            else:
+                first = await run()
             assert first.changed_record_keys == ["speed_lark:request:t123"] and first.queued_jobs
             assert not first.authoritative_readback["native_approval_failures"]
             # A replay must not supplement suppliers from unrelated approvals
@@ -202,6 +215,29 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
                     revisited = await (await conn.execute("""select complete,read_count from business_native_approval_windows
                         where start_ms=%s""",(start-2*day,))).fetchone()
                     assert revisited["complete"] and revisited["read_count"] == 1
+                await schedule.request_update("speed_lark",str(uuid4()),user=user,requested_by=user,actor_session_id="test-session")
+                claim = await schedule.claim("speed_lark",user=user)
+                assert claim
+                page = NativeSchedulePage(schedule, claim, template, "tenant", (code,))
+                data["form"][0]["value"] = data["form"][-1]["value"][0][0]["value"] = 88
+                async with repo._pool.connection() as conn:
+                    await conn.execute("update business_native_approval_instances set instance=%s where instance_code=%s",
+                                       (Jsonb(data), code))
+                    prior_jobs = (await (await conn.execute("select count(*) as n from business_compute_jobs")).fetchone())["n"]
+
+                async def lose_claim_before_commit(cur, context, **kwargs):
+                    await asyncio.wait_for(schedule.fail(claim, user=user, failure_code="capture_failed",
+                                                          retryable=False), timeout=5)
+                    return await finish(cur, context, **kwargs)
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(repo.source_refresh, "finish", lose_claim_before_commit)
+                    with pytest.raises(ValueError, match="claim_expired"):
+                        await run()
+                async with repo._pool.connection() as conn:
+                    original = await (await conn.execute("select amount from source_transactions where request_no='T123'")).fetchone()
+                    assert float(original["amount"]) == 55
+                    assert (await (await conn.execute("select count(*) as n from business_compute_jobs")).fetchone())["n"] == prior_jobs
         finally:
             await repo._pool.close()
     _run_async(scenario())

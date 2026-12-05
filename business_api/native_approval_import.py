@@ -35,7 +35,7 @@ class NativeSchedulePage:
             "codes": list(self.codes),
         }
 
-    async def require_authorized(self, store, *, user, session_id, source_key, cursor, lease=None):
+    async def require_authorized(self, store, *, user, session_id, source_key, cursor, lease=None, admission=False):
         from .api_source_nightly_schedule import ApiSourceNightlySchedule, SourceClaim
         from .postgres_repository import PostgresBusinessRepository
 
@@ -57,11 +57,8 @@ class NativeSchedulePage:
         ):
             raise ValueError("native_approval_schedule_denied")
         await self.schedule.require_backend_import_authorization(
-            self.claim.source_id, user=user, claim=self.claim, cursor=cursor
+            self.claim.source_id, user=user, claim=self.claim, cursor=cursor, native_page_admission=admission
         )
-        slot = await self.schedule._locked_claim(cursor, self.claim, user.org_id)
-        if slot["state"] != "running":
-            raise ValueError("native_approval_schedule_claim_inactive")
 
 
 @dataclass(frozen=True)

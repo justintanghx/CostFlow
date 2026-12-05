@@ -148,11 +148,11 @@ class PostgresSourceRefresh:
     def __init__(self, pool):
         self.pool = pool
 
-    async def _require_owner(self, cur, *, user, session_id, source_key, capability=None, lease=None):
+    async def _require_owner(self, cur, *, user, session_id, source_key, capability=None, lease=None, admission=False):
         if capability is not None:
             from .original_form_authorization import require_scheduled_owner
             await require_scheduled_owner(capability, self, user=user, session_id=session_id,
-                source_key=source_key, cursor=cur, lease=lease)
+                source_key=source_key, cursor=cur, lease=lease, admission=admission)
         elif not session_id or lease is not None and lease.scheduled_authorization is not None:
             raise RefreshRejected("source_refresh_session_required")
 
@@ -280,7 +280,7 @@ class PostgresSourceRefresh:
         capture = getattr(body, "capture", None)
         if scheduled_original_forms is not None or capture is not None and not session_id:
             await self._require_owner(cur, user=user, session_id=session_id, source_key=body.source_key,
-                                      capability=scheduled_original_forms)
+                                      capability=scheduled_original_forms, admission=lock and not seal)
         head = await self._head(cur, user.org_id, body.source_key, lock=lock)
         now = await self._clock(cur)
         if capture is None:
@@ -296,7 +296,7 @@ class PostgresSourceRefresh:
             raise RefreshRejected("source_refresh_incremental_required")
         lease = await self._run(cur, user.org_id, body.source_key, capture.run_id)
         await self._require_owner(cur, user=user, session_id=session_id, source_key=body.source_key,
-                                  capability=scheduled_original_forms, lease=lease)
+                                  capability=scheduled_original_forms, lease=lease, admission=lock and not seal)
         inventory = getattr(body, "inventory", body)
         if not hasattr(inventory, "items") or not hasattr(inventory, "protocol"):
             raise RefreshRejected("source_refresh_delta_required")

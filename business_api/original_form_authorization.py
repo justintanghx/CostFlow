@@ -77,10 +77,15 @@ class ScheduledOriginalForms:
         return scope
 
 
-async def require_scheduled_owner(capability, store, *, user, session_id, source_key, cursor, lease=None):
+async def require_scheduled_owner(capability, store, *, user, session_id, source_key, cursor, lease=None, admission=False):
     """A request body, callable or stored marker cannot substitute for this check."""
     from .native_approval_import import NativeSchedulePage
-    if type(capability) not in {ScheduledOriginalForms, NativeSchedulePage}:
+    if type(capability) is NativeSchedulePage:
+        # The writer holds the source head. Its independent heartbeat must be able to renew
+        # the schedule slot until finish() takes the exclusive claim fence before commit.
+        return await capability.require_authorized(store, user=user, session_id=session_id,
+            source_key=source_key, cursor=cursor, lease=lease, admission=admission)
+    if type(capability) is not ScheduledOriginalForms:
         raise ValueError(DENIED)
     return await capability.require_authorized(store, user=user, session_id=session_id,
         source_key=source_key, cursor=cursor, lease=lease)

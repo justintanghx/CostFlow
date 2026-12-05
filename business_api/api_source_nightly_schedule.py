@@ -487,13 +487,16 @@ class ApiSourceNightlySchedule:
         return resolved
 
     async def require_backend_import_authorization(self, source_id, *, user, claim=None,
-            request=None, cursor=None, job_types=()):
+            request=None, cursor=None, job_types=(), native_page_admission=None):
         """Recheck the real configurer, source configuration and persistent run in the writer transaction."""
         if cursor is None:
             async with self.pool.connection() as conn:
                 async with conn.cursor() as cur:
                     return await self.require_backend_import_authorization(source_id,user=user,
-                        claim=claim,request=request,cursor=cur,job_types=job_types)
+                        claim=claim,request=request,cursor=cur,job_types=job_types,
+                        native_page_admission=native_page_admission)
+        if native_page_admission and (source_id not in _NATIVE_SOURCES or claim is None or request or job_types):
+            raise ValueError(ORIGINAL_IMPORT_DENIED)
         cur=cursor
         actual=await self.configured_import_actor(source_id,cursor=cur)
         if actual is None or _actor_snapshot(actual)!=_actor_snapshot(user):
@@ -578,7 +581,9 @@ class ApiSourceNightlySchedule:
                     or origin["config_revision"]!=claim.config_revision or origin["generation"]>claim.generation
                     or origin["generation"]==claim.generation and origin["claim_id"]!=claim.claim_id)):
                 raise ValueError(ORIGINAL_IMPORT_DENIED)
-            slot=await self._locked_claim(cur,claim,user.org_id)
+            slot=await self._locked_claim(cur,claim,user.org_id, for_update=not native_page_admission)
+            if native_page_admission is not None and slot["state"] != "running":
+                raise ValueError("native_approval_schedule_claim_inactive")
             if slot["state"]=="published":
                 receipt=slot.get("publication_receipt")
                 if (not isinstance(receipt,dict)
@@ -1154,7 +1159,7 @@ class ApiSourceNightlySchedule:
         _authorize(user)
         return await self._locked_claim(cur, claim, user.org_id)
 
-    async def _locked_claim(self, cur, claim: SourceClaim, org_id):
+    async def _locked_claim(self, cur, claim: SourceClaim, org_id, *, for_update=True):
         _source(claim.source_id)
         await cur.execute(
             "select enabled,publish_enabled,config_revision "
@@ -1163,7 +1168,7 @@ class ApiSourceNightlySchedule:
         )
         config = await cur.fetchone()
         where,args = self._slot_identity(claim,org_id)
-        await cur.execute("select * from business_api_source_schedule_slots where "+where+" for update",args)
+        await cur.execute("select * from business_api_source_schedule_slots where "+where+(" for update" if for_update else ""),args)
         slot = await cur.fetchone()
         if not slot or slot["generation"] != claim.generation or str(slot["claim_id"]) != claim.claim_id:
             raise ValueError("api_source_schedule_stale_claim")
