@@ -3687,6 +3687,11 @@ class PostgresReadModelProvider:
                     cached = memo.get(key)
                     if cached is not None:
                         return cached
+                conn = getattr(self._read_context, "connection", None)
+                if conn is not None and self._query_runner is None:
+                    # The interactive financial guard runs once per read snapshot.
+                    # Compiling its coverage query costs more than executing it.
+                    conn.execute("set local jit=off")
                 statuses = read_project_input_statuses(self._fetchall, org_id=self._org_id,
                     project_ids=selected, include_financial_values=False)
                 require_ready_project_inputs(statuses)
