@@ -12,6 +12,26 @@ from contextlib import closing
 from pathlib import Path
 
 FORMAT = "costflow.business-edition.v1"
+PAGED_FORMAT = "costflow.business-edition.v2"
+SUPPORTED_FORMATS = frozenset((FORMAT, PAGED_FORMAT))
+FINANCIAL_HISTORY = "business_project_financial_publications"
+HISTORY_PAGE = "financial_publication_page.v1"
+
+
+def financial_history_page(identity):
+    """Locate a publication in a stable block of 256 revisions for one project."""
+    try:
+        values = json.loads(identity)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(values, list) or len(values) != 3:
+        return None
+    org, revision, project = values
+    if not isinstance(org, str) or not org or not isinstance(project, str) or not project:
+        return None
+    if type(revision) is not int or revision < 0:
+        return None
+    return json.dumps([org, project, revision // 256], ensure_ascii=False, separators=(",", ":"))
 
 
 def key_id(key: bytes) -> str:
@@ -64,6 +84,19 @@ def read_entry(db, key, *parts):
     identity = lookup(key, *parts)
     row = db.execute("SELECT body,digest FROM entries WHERE name=?", (identity,)).fetchone()
     if row is None:
+        if len(parts) == 3 and parts[:2] == ("row", FINANCIAL_HISTORY):
+            page = financial_history_page(parts[2])
+            if page is not None:
+                packed = read_entry(db, key, HISTORY_PAGE, page)
+                if packed is not None:
+                    records = json.loads(packed)
+                    if not isinstance(records, dict):
+                        raise ValueError("invalid financial publication page")
+                    if parts[2] in records:
+                        record = records[parts[2]]
+                        if not isinstance(record, str):
+                            raise ValueError("invalid financial publication record")
+                        return record.encode()
         return None
     body, digest = row
     if body is None:

@@ -7,7 +7,7 @@ import zipfile
 from contextlib import ExitStack, closing
 from pathlib import Path
 
-from costflow.services.business_edition_crypto import FORMAT, edition_part_name, edition_root
+from costflow.services.business_edition_crypto import SUPPORTED_FORMATS, edition_part_name, edition_root
 
 
 def _open_readonly(path):
@@ -26,7 +26,7 @@ def split_edition(source, output):
     with closing(_open_readonly(source)) as original, closing(sqlite3.connect(catalog)) as index:
         original.execute("BEGIN")
         metadata = original.execute("SELECT format,key_id,root,sequence FROM edition_format").fetchall()
-        if len(metadata) != 1 or metadata[0][0] != FORMAT:
+        if len(metadata) != 1 or metadata[0][0] not in SUPPORTED_FORMATS:
             raise ValueError("invalid sealed release database")
         tables = {r[0] for r in original.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
         if tables != {"entries", "edition_format"}:
@@ -60,7 +60,8 @@ def edition_files(catalog):
     """Enumerate only the sealed database inputs named by the build catalog."""
     with closing(_open_readonly(catalog)) as db:
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-        if catalog.name != "business.sqlite" or db.execute("SELECT format FROM edition_format").fetchall() != [(FORMAT,)]:
+        formats = db.execute("SELECT format FROM edition_format").fetchall()
+        if catalog.name != "business.sqlite" or len(formats) != 1 or formats[0][0] not in SUPPORTED_FORMATS:
             raise ValueError("invalid release database format")
         if tables != {"entries", "edition_format", "edition_files"}:
             raise ValueError("release database contains unexpected tables")

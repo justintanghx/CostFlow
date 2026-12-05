@@ -18,14 +18,62 @@ from scripts.export_business_database import (
 from tests.test_project_facts_runtime import _runtime
 
 
+def test_paged_publications_keep_individual_bytes_and_overlay_precedence():
+    import hashlib
+    from contextlib import closing
+
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESSIV
+
+    from costflow.services.business_collections import bucket_for
+    from costflow.services.business_edition_crypto import (
+        FINANCIAL_HISTORY, HISTORY_PAGE, financial_history_page, lookup, read_entry, write_entry,
+    )
+    from scripts.export_business_database import _seal_rows
+
+    keys = [json.dumps([org, revision, project]) for org, revision, project in (
+        ("org", 254, "project"), ("org", 255, "project"), ("org", 256, "project"),
+        ("other", 255, "project"), ("org", 255, "other"),
+    )] + ["legacy-key"]
+    records = {identity: json.dumps({"identity": identity, "value": i}, indent=2) for i, identity in enumerate(keys)}
+    key = bytes(range(64))
+    cipher = AESSIV(key)
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute(f'CREATE TABLE "{FINANCIAL_HISTORY}" (identity TEXT PRIMARY KEY,record TEXT)')
+        db.executemany(f'INSERT INTO "{FINANCIAL_HISTORY}" VALUES (?,?)', records.items())
+        db.execute("CREATE TABLE entries(name BLOB PRIMARY KEY,body BLOB,digest BLOB)")
+        buckets = [{} for _ in range(256)]
+
+        def put(parts, raw):
+            write_entry(db, cipher, key, raw, *parts)
+
+        assert _seal_rows(db, FINANCIAL_HISTORY, put, buckets) == len(records)
+        assert db.execute("SELECT count(*) FROM entries").fetchone() == (5,)
+        for identity, record in records.items():
+            assert read_entry(db, key, "row", FINANCIAL_HISTORY, identity) == record.encode()
+            assert buckets[bucket_for(identity)][identity] == hashlib.sha256(record.encode()).hexdigest()
+        assert read_entry(db, key, "row", FINANCIAL_HISTORY, json.dumps(["org", 253, "project"])) is None
+        put(("row", FINANCIAL_HISTORY, keys[0]), b"")
+        put(("row", FINANCIAL_HISTORY, keys[2]), b"updated")
+        assert read_entry(db, key, "row", FINANCIAL_HISTORY, keys[0]) == b""
+        assert read_entry(db, key, "row", FINANCIAL_HISTORY, keys[2]) == b"updated"
+        page_name = lookup(key, HISTORY_PAGE, financial_history_page(keys[1]))
+        db.execute("UPDATE entries SET body=zeroblob(length(body)) WHERE name=?", (page_name,))
+        with pytest.raises(InvalidTag):
+            read_entry(db, key, "row", FINANCIAL_HISTORY, keys[1])
+
+
 @pytest.mark.parametrize("installed_parts", [False, True])
 def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_path, monkeypatch, installed_parts):
+    from costflow.services.business_edition_crypto import FINANCIAL_HISTORY, read_entry
+
     runtime, adapter, _, scope = _runtime(tmp_path)
     facts = adapter.bundle
     manifest = adapter.fetch_snapshot_manifest(replace(scope, view_key="project_facts"))
     data = json.dumps(facts, ensure_ascii=False).encode()
     project = scope.project_id
     edition_rows = {
+        FINANCIAL_HISTORY: [{"project_id": project, "output_revision": 257, "financial_revision": 11}],
         "cloud_project_master": [{"project_id": project, "is_deleted": 0}],
         "business_project_analysis_heads": [{"project_id": project, "revision": facts["revision"],
                                              "manifest": {"facts": {"content_hash": manifest.content_hash}}}],
@@ -41,7 +89,9 @@ def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_p
     for table in BUSINESS_TABLES:
         rows = edition_rows.get(table, ())
         records.append(("table", table, len(rows)))
-        records.extend(("row", table, str(i), json.dumps(row)) for i, row in enumerate(rows))
+        for i, row in enumerate(rows):
+            identity = json.dumps([scope.org_id, 257, project]) if table == FINANCIAL_HISTORY else str(i)
+            records.append(("row", table, identity, json.dumps(row)))
     with sqlite3.connect(db_path) as conn:
         import_stream([*records, ("end",)], conn, scope.org_id)
         index_project_facts(conn)
@@ -83,6 +133,9 @@ def test_fresh_profile_opens_all_project_fact_views_from_packaged_database(tmp_p
 
         package = split_edition(package, tmp_path / "installed")
         verify_edition(package, package.parent)
+    with sqlite3.connect(package) as sealed:
+        raw = read_entry(sealed, key, "row", FINANCIAL_HISTORY, json.dumps([scope.org_id, 257, project]))
+        assert json.loads(raw) == edition_rows[FINANCIAL_HISTORY][0]
     fetches = []
     def unlock(account, expected):
         fetches.append(account)

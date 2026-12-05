@@ -16,6 +16,7 @@ import tempfile
 import zlib
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
+from itertools import groupby
 from pathlib import Path
 
 from business_api.desktop_business_views import edition_read_model_provider, verified_view
@@ -266,12 +267,38 @@ def export_database(output: Path, org: str, captured_at: datetime | None, *, con
         os.link(candidate, output)
 
 
+def _seal_rows(source, table, put, buckets):
+    from costflow.services.business_edition_crypto import FINANCIAL_HISTORY, HISTORY_PAGE, financial_history_page
+
+    if table == FINANCIAL_HISTORY:
+        source.create_function("financial_history_page", 1, financial_history_page, deterministic=True)
+        query = f'SELECT financial_history_page(identity) AS page,identity,record FROM "{table}" ORDER BY page,identity'
+    else:
+        query = f'SELECT NULL,identity,record FROM "{table}" ORDER BY identity'
+    rows = source.execute(query)
+    count = 0
+    for page, members in groupby(rows, key=lambda row: row[0]):
+        packed = {}
+        for _, identity, record in members:
+            raw = record.encode()
+            buckets[bucket_for(identity)][identity] = hashlib.sha256(raw).hexdigest()
+            if page is None:
+                put(("row", table, identity), raw)
+            else:
+                packed[identity] = record
+            count += 1
+        if packed:
+            put((HISTORY_PAGE, page), directory_bytes(packed))
+    return count
+
+
 def seal_database(source: Path, target: Path, key: bytes) -> None:
     """Create a fresh sealed SQLite file; plaintext SQLite free pages never enter it."""
     from cryptography.hazmat.primitives.ciphers.aead import AESSIV
 
     from costflow.services.business_edition_crypto import (
         FORMAT,
+        PAGED_FORMAT,
         content_digest,
         edition_root,
         frame,
@@ -310,15 +337,8 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
                 if set(counts) != set(BUSINESS_TABLES):
                     raise ValueError("business collections are incomplete")
                 for name, count in sorted(counts.items()):
-                    # Each source row has its own cryptographic boundary.
-                    # Equal content keeps the same ciphertext between releases.
-                    row_count = 0
                     buckets = [{} for _ in range(256)]
-                    for identity, record in original.execute(f'SELECT identity,record FROM "{name}" ORDER BY identity'):
-                        row_count += 1
-                        raw = record.encode()
-                        put(("row", name, identity), raw)
-                        buckets[bucket_for(identity)][identity] = hashlib.sha256(raw).hexdigest()
+                    row_count = _seal_rows(original, name, put, buckets)
                     for number, entries in enumerate(buckets):
                         if entries:
                             put(("record_directory", name, str(number)), directory_bytes(entries))
@@ -374,11 +394,11 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
                     reports.append(summary)
                     put(("report", org, report_id), frame(summary, payload.encode()))
                 put(("report_history", org), json.dumps(reports, ensure_ascii=False).encode())
-                put(("edition", org), frame([FORMAT, sequence, projects, counts, view_count], b""))
+                put(("edition", org), frame([PAGED_FORMAT, sequence, projects, counts, view_count], b""))
                 # Patch verification walks the identity/digest directory without
                 # faulting the B-tree leaves that hold the encrypted business rows.
                 db.execute("CREATE INDEX entries_content_directory ON entries(name,digest)")
-                db.execute("INSERT INTO edition_format VALUES (?,?,?,?)", (FORMAT, key_id(key), edition_root(db), generation))
+                db.execute("INSERT INTO edition_format VALUES (?,?,?,?)", (PAGED_FORMAT, key_id(key), edition_root(db), generation))
             os.link(candidate, target)
 
 

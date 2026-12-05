@@ -14,7 +14,7 @@ from pathlib import Path
 
 from costflow.paths import asset_path, state_dir
 
-from .business_edition_crypto import FORMAT, decode_key, key_id, read_entry, unframe
+from .business_edition_crypto import SUPPORTED_FORMATS, decode_key, key_id, read_entry, unframe
 
 
 class EditionKeyCache:
@@ -86,7 +86,7 @@ def installed_edition_key_id():
         return None
     with closing(sqlite3.connect(seed.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         fmt, expected = db.execute("SELECT format,key_id FROM edition_format").fetchone()
-        if fmt != FORMAT:
+        if fmt not in SUPPORTED_FORMATS:
             raise ValueError("unsupported installed business edition")
     return expected
 
@@ -184,7 +184,7 @@ def read_prepared_flow(path, scope, keys):
         db.execute("BEGIN")
         fmt, expected = db.execute("SELECT format,key_id FROM edition_format").fetchone()
         key = keys.get(scope.org_id, scope.account_id, expected, cached_only=True)
-        if fmt != FORMAT or key is None:
+        if fmt not in SUPPORTED_FORMATS or key is None:
             return None
         selected = json.dumps(sorted(scope.project_ids), separators=(",", ":"))
         try:
@@ -217,7 +217,7 @@ def read_packaged_snapshot(path: Path, scope, *, keys=None, records=None, cached
         selection = json.dumps(sorted(selected), separators=(",", ":"))
         if keys is not None:
             format_id, expected_key = conn.execute("SELECT format,key_id FROM edition_format").fetchone()
-            if format_id != FORMAT:
+            if format_id not in SUPPORTED_FORMATS:
                 raise ValueError("unsupported business database format")
             key = keys.get(scope.org_id, scope.account_id, expected_key, cached_only=cached_only)
             if key is None:
@@ -225,7 +225,9 @@ def read_packaged_snapshot(path: Path, scope, *, keys=None, records=None, cached
             entry = read_entry(conn, key, "edition", scope.org_id)
             if entry is None:
                 return None
-            (_, sequence, *_), _ = unframe(entry)
+            (authenticated_format, sequence, *_), _ = unframe(entry)
+            if authenticated_format != format_id:
+                raise ValueError("business edition format mismatch")
             updated = records.project_publication(conn, scope) if records and scope.view_key == "project_facts" else None
             if updated is not None:
                 header, compressed = updated
