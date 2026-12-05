@@ -3234,6 +3234,14 @@ class PostgresReadModelProvider:
     def contract_ledger(
         self, *, project_ids: tuple[str, ...], limit: int = 200, cursor: str = ""
     ) -> dict[str, Any]:
+        return self._contract_ledger_page(project_ids=project_ids, limit=limit, cursor=cursor, max_limit=250)
+
+    def contract_candidate_page(self, *, project_ids, cursor):
+        # Complete FLOW needs every candidate. Reuse the scoped line/override reader
+        # in larger bounded pages, without changing pagination for UI callers.
+        return self._contract_ledger_page(project_ids=project_ids, limit=2048, cursor=cursor, max_limit=2048)
+
+    def _contract_ledger_page(self, *, project_ids, limit, cursor, max_limit):
         project_scope = tuple(sorted({_text(value) for value in project_ids if _text(value)}))
         header_scope_sql = (
             """ and (
@@ -3290,6 +3298,7 @@ class PostgresReadModelProvider:
         payload = self._project_scoped_page(
             read_model="contract_ledger",
             project_ids=project_ids,
+            max_limit=max_limit,
             limit=limit,
             cursor=cursor,
             table="cloud_contract_ledger",
@@ -3526,9 +3535,10 @@ class PostgresReadModelProvider:
         projection_revision: str = "",
         scope_clause: str = "",
         scope_values: tuple[Any, ...] = (),
+        max_limit: int = 250,
     ) -> dict[str, Any]:
         project_scope = tuple(sorted({_text(value) for value in project_ids if _text(value)}))
-        clean_limit = max(1, min(int(limit or 200), 250))
+        clean_limit = max(1, min(int(limit or 200), max_limit))
         scope_sql = scope_clause or (" and project_id=any(%s)" if project_scope else "")
         effective_scope_values = (
             scope_values if scope_clause else ((list(project_scope),) if project_scope else ())

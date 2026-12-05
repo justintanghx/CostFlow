@@ -535,6 +535,20 @@ def test_lark_guest_cannot_write_even_when_legacy_personal_rule_allows(monkeypat
         records = client.post("/runtime/business-edition/records", headers=headers(receipt), json={"operation": "state"})
         assert records.status_code == 200, records.text
         assert records.json()["tables"] == states
+        from costflow.services.snapshot_parts import index_payload, read_changed_payload
+
+        directory = {"sample": "b" * 64}
+        monkeypatch.setattr(desktop_record_reads, "read_postgres", lambda *args: directory)
+        old_nodes = index_payload({}, blocks=True)[1]
+        response = client.post("/runtime/business-edition/records", headers=headers(receipt), json={
+            "operation": "directory", "table": "cloud_project_profile", "state": "a" * 64,
+            "row_blocks": True, "known_parts": [key.hex() for key in old_nodes],
+        })
+        assert response.status_code == 200, response.text
+        packet = response.json()
+        assert packet["part_encoding"] == "row_blocks.v2"
+        assert read_changed_payload({}, packet["root"], lambda keys: {k: packet["parts"][k] for k in keys},
+                                    blocks=True) == directory
         read_parts = client.post("/runtime/snapshots/parts", params={"scope_key":"p1", "view_key":"project_budget"},
                                  headers={**headers(receipt), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION},
                                  json={})

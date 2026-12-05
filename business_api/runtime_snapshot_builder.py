@@ -477,10 +477,12 @@ async def _runtime_contract_candidate_payload(provider, *, project_ids):
     if project_ids == ():
         return {"source_complete": True, "projection_revision": "0"}
     pages, cursor, seen = [], "", {""}
+    reader = getattr(provider, "contract_candidate_page", None)
+    if not callable(reader):
+        def reader(*, project_ids, cursor):
+            return provider.contract_ledger(project_ids=project_ids, limit=1000, cursor=cursor)
     for _ in range(10_000):
-        page = await run_in_threadpool(
-            lambda cursor=cursor: provider.contract_ledger(project_ids=project_ids or (), limit=1000, cursor=cursor)
-        )
+        page = await run_in_threadpool(reader, project_ids=project_ids or (), cursor=cursor)
         if not isinstance(page, dict):
             return {}
         pages.append(page)

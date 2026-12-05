@@ -10,15 +10,16 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, StringConstraints
 
 from costflow.services.snapshot_parts import BATCH, index_payload
 
+from .deferred_project_publication import financial_generation_read_scope
 from .file_imports import ORG_ID
 from .models import UserContext
 from .read_models import ReadModelUnavailable
-from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY
+from .runtime_snapshot_transfer import PAYLOAD_GZIP_KEY, accepts_gzip
 
 Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
@@ -98,7 +99,7 @@ def _encoded_parts(nodes, keys):
     return {key: base64.b64encode(nodes[bytes.fromhex(key)]).decode("ascii") for key in keys}
 
 
-def _index(snapshot, view, scope, sequence):
+def _index(snapshot, view, scope, sequence, *, blocks=False):
     payload, content_hash, revision, _ = snapshot
     metadata = payload
     if PAYLOAD_GZIP_KEY in payload:
@@ -117,7 +118,7 @@ def _index(snapshot, view, scope, sequence):
                     next_cursor=paging.get("next_cursor", ""), preferences=payload.get("preferences", {}),
                     authoritative_footer=((payload.get("presentation") or {}).get("metadata") or {}).get("authoritative_footer", {}))
     storage = _DiskParts() if len(payload.get("rows") or ()) > 1000 else None
-    root, nodes = index_payload(payload, nodes=storage)
+    root, nodes = index_payload(payload, nodes=storage, blocks=blocks)
     if storage is not None:
         storage.finish()
     return dict(root=root, nodes=nodes, manifest=manifest), content_hash, revision, ""
@@ -148,6 +149,7 @@ def create_snapshot_parts_router(require_user):
             raise HTTPException(403, detail={"code": "runtime_parts_organization_mismatch"})
         if view_key not in CLOUD_AUTHORITY_SNAPSHOT_KEYS or (body.parts and not body.root):
             raise HTTPException(400, detail={"code": "invalid_runtime_parts_request"})
+        blocks = request.query_params.get("part_encoding") == "row_blocks.v2"
         state = request.app.state
         scope = _require_runtime_scope_access(scope_key, user)
         provider = state.read_model_provider
@@ -160,6 +162,8 @@ def create_snapshot_parts_router(require_user):
             sequence = await state.change_event_store.latest_event_sequence(scope_key=scope, scope_keys=keys)
             identity = ("snapshot-parts", user.org_id, user.user_id, user.role, tuple(sorted(user.project_ids)),
                         scope, view_key, tuple(project_ids), tuple(source_keys), sequence, contract, row_schema, facts_schema, limit)
+            if blocks:
+                identity = (*identity, "row_blocks.v2")
             cache = state.runtime_snapshot_cache
             if uses_original_group_rows(scope, view_key) and callable(getattr(provider, "_connection_pool", None)):
                 from .desktop_business_views import desktop_group_revision, desktop_group_snapshot
@@ -173,7 +177,7 @@ def create_snapshot_parts_router(require_user):
                         source_keys=tuple(source_keys), limit=limit, contract=contract,
                         expected_revision=source_revision, row_schema=row_schema,
                     )
-                    return await run_in_threadpool(_index, snapshot, view_key, scope, sequence)
+                    return await run_in_threadpool(_index, snapshot, view_key, scope, sequence, blocks=blocks)
 
                 requested = cache.get_or_load((*identity, "group", source_revision), load_group)
                 try:
@@ -186,21 +190,34 @@ def create_snapshot_parts_router(require_user):
             elif flow:
                 cached = cache.peek_parts(identity, body.root) if body.root else None
                 if cached is None:
-                    cached = await _runtime_materialized_snapshot(
-                        cache, provider, view_key=view_key, scope_key=scope, user=user, event_sequence=sequence,
-                        event_scope_keys=keys, source_keys=tuple(source_keys), project_ids=tuple(project_ids),
-                        limit=limit, presentation_contract_version=contract, complete_flow=True, flow_bundle=True,
-                        flow_root=True, flow_bucket_rows=True, flow_row_hash_schema=row_schema,
-                        flow_parts_identity=identity, flow_content_repository=state.repository,
-                        project_facts_schema=facts_schema, flow_parts_deadline=deadline,
-                    )
+                    # An earlier reader is already validating the same scoped publication.
+                    # Let its work finish before repeating the expensive financial checks.
+                    # A completed build is still subject to the normal input fence below.
+                    pending = cache.pending_parts(identity)
+                    if pending is not None:
+                        try:
+                            async with asyncio.timeout_at(deadline):
+                                await asyncio.shield(pending)
+                        except TimeoutError as exc:
+                            raise HTTPException(503, detail={"code": "runtime_transfer_pending"},
+                                                headers={"Retry-After": "3"}) from exc
+                    with financial_generation_read_scope(enabled=True):
+                        cached = await _runtime_materialized_snapshot(
+                            cache, provider, view_key=view_key, scope_key=scope, user=user, event_sequence=sequence,
+                            event_scope_keys=keys, source_keys=tuple(source_keys), project_ids=tuple(project_ids),
+                            limit=limit, presentation_contract_version=contract, complete_flow=True, flow_bundle=True,
+                            flow_root=True, flow_bucket_rows=True, flow_row_hash_schema=row_schema,
+                            flow_parts_identity=identity, flow_parts_blocks=blocks, flow_content_repository=state.repository,
+                            project_facts_schema=facts_schema, flow_parts_deadline=deadline,
+                        )
             else:
                 cached = cache.peek((*identity, body.root)) if body.root else None
                 if cached is None:
-                    snapshot = await _runtime_materialized_snapshot(cache, provider, view_key=view_key, scope_key=scope, user=user,
-                        event_sequence=sequence, event_scope_keys=keys, source_keys=tuple(source_keys), project_ids=tuple(project_ids),
-                        limit=limit, presentation_contract_version=contract, project_facts_schema=facts_schema)
-                    result = await run_in_threadpool(_index, snapshot, view_key, scope, sequence)
+                    with financial_generation_read_scope(enabled=view_key == "cost_summary"):
+                        snapshot = await _runtime_materialized_snapshot(cache, provider, view_key=view_key, scope_key=scope, user=user,
+                            event_sequence=sequence, event_scope_keys=keys, source_keys=tuple(source_keys), project_ids=tuple(project_ids),
+                            limit=limit, presentation_contract_version=contract, project_facts_schema=facts_schema)
+                    result = await run_in_threadpool(_index, snapshot, view_key, scope, sequence, blocks=blocks)
 
                     async def retained():
                         return result
@@ -222,6 +239,12 @@ def create_snapshot_parts_router(require_user):
         except KeyError as exc:
             raise HTTPException(404, detail={"code": "runtime_part_missing"}) from exc
         response = {"root": index["root"], "parts": parts} if body.root else {"root": index["root"], "manifest": index["manifest"]}
-        return JSONResponse(response, headers={"Cache-Control": "private, no-store"})
+        headers = {"Cache-Control": "private, no-store"}
+        if blocks and not body.root:
+            response["part_encoding"] = "row_blocks.v2"
+        if blocks and body.parts and accepts_gzip(request.headers.get("accept-encoding", "")):
+            packed = await run_in_threadpool(lambda: gzip.compress(JSONResponse(response).body, compresslevel=1))
+            return Response(packed, media_type="application/json", headers={**headers, "Content-Encoding": "gzip"})
+        return JSONResponse(response, headers=headers)
 
     return router

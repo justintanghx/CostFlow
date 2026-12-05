@@ -30,7 +30,8 @@ def test_changed_bytes_round_trip_reordering_removal_and_no_change():
         read_changed_payload(before, root, lambda keys: dict.fromkeys(keys, "YQ=="))
 
 
-def test_cloud_parts_use_the_normal_authenticated_runtime_publication():
+@pytest.mark.parametrize("blocks", [False, True])
+def test_cloud_parts_use_the_normal_authenticated_runtime_publication(blocks):
     from business_api.change_events import InMemoryChangeEventStore
     from costflow.services.cloud_runtime import canonical_snapshot_content_hash
     from tests.test_business_api_runtime_events import _client, _event, _headers
@@ -42,20 +43,45 @@ def test_cloud_parts_use_the_normal_authenticated_runtime_publication():
         hdr = {**_headers(), "X-CostFlow-Presentation-Contract": PRESENTATION_CONTRACT_VERSION}
         path = "/runtime/snapshots/parts"
         assert client.post(path, params=params, json={}).status_code in (401, 426)
+        if blocks:
+            params["part_encoding"] = "row_blocks.v2"
         first = client.post(path, headers=hdr, params=params, json={})
         assert first.status_code == 200, first.text
+        assert (first.json().get("part_encoding") == "row_blocks.v2") is blocks
         root = first.json()["root"]
         def fetch(keys):
             response = client.post(path, headers=hdr, params=params, json={"root": root, "parts": keys})
             assert response.status_code == 200
             return response.json()["parts"]
         current = client.get("/runtime/snapshots", headers=hdr, params=params).json()
-        payload = read_changed_payload(None, root, fetch)
+        payload = read_changed_payload(None, root, fetch, blocks=blocks)
         assert payload == current["payload"]
         assert canonical_snapshot_content_hash(payload) == current["content_hash"] == first.json()["manifest"]["content_hash"]
         invalid = client.post(path, headers=hdr, params=params, json={"root": root, "parts": ["0" * 64]})
         assert invalid.status_code == 404
 
+
+
+def test_row_blocks_use_identical_rows_across_batches_and_bound_large_fields():
+    from costflow.services.snapshot_parts import BLOCK_BYTES
+
+    rows = [{"row_key": str(i), "values": {"contract_override_revision": 6,
+             "amount": i, "text": "description " * 80}} for i in range(2100)]
+    before = {"view_key": "flow", "rows": rows}
+    after = copy.deepcopy(before)
+    after["rows"][25]["values"]["text"] = "长" * BLOCK_BYTES
+    for row in after["rows"]:
+        row["values"]["contract_override_revision"] = 7
+    root, cells = index_payload(after, blocks=True)
+    _, known = index_payload(before, blocks=True)
+    calls = []
+    def fetch(keys):
+        assert all(bytes.fromhex(key) not in known for key in keys)
+        calls.append(keys)
+        return {key: base64.b64encode(cells[bytes.fromhex(key)]).decode() for key in keys}
+    assert read_changed_payload(before, root, fetch, blocks=True) == after
+    assert 0 < len(calls) < 8
+    assert max(len(cell) for cell in cells.values()) <= BLOCK_BYTES + 1
 
 
 def test_direct_read_checks_organization_before_opening_any_snapshot():
@@ -190,11 +216,11 @@ def test_flow_root_discovery_retries_share_index_and_observe_new_inputs(monkeypa
     calls = []
     index = runtime_snapshot_parts._index
 
-    def delayed_index(*args):
+    def delayed_index(*args, **kwargs):
         calls.append(args[0][2])
         started.set()
         assert release.wait(10)
-        return index(*args)
+        return index(*args, **kwargs)
 
     monkeypatch.setattr(runtime_snapshot_parts, "_index", delayed_index)
     with _client(InMemoryChangeEventStore(), provider=provider) as client, ThreadPoolExecutor(1) as executor:

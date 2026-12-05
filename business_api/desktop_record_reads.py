@@ -25,6 +25,8 @@ from .runtime_snapshot_parts import Digest
 
 class RecordRead(BaseModel):
     operation: str
+    row_blocks: bool = False
+    known_parts: list[Digest] | None = Field(default=None, max_length=BATCH)
     table: str = ""
     state: Digest | None = None
     bucket: int = Field(default=0, ge=0, le=255)
@@ -209,8 +211,9 @@ def create_record_router(require_user):
             return JSONResponse(
                 {"digest": digest} if digest == item.base else {"tables": states}, headers=headers
             )
+        blocks = item.row_blocks and item.operation in {"directory", "rows"}
         identity = (
-            "business-record",
+            "business-record", blocks,
             user.org_id,
             item.table,
             item.state,
@@ -228,7 +231,7 @@ def create_record_router(require_user):
                     "",
                     "",
                 )
-            root, nodes = await run_in_threadpool(index_payload, rows)
+            root, nodes = await run_in_threadpool(index_payload, rows, blocks=blocks)
             return {"root": root, "nodes": nodes}, item.state, "", ""
 
         try:
@@ -250,6 +253,16 @@ def create_record_router(require_user):
             }
         except KeyError as exc:
             raise HTTPException(404, detail={"code": "business_record_part_missing"}) from exc
-        return JSONResponse({"root": wrapped["root"], "parts": parts}, headers=headers)
+        response = {"root": wrapped["root"], "parts": parts}
+        if blocks and not item.root:
+            response["part_encoding"] = "row_blocks.v2"
+            if item.known_parts is not None and len(wrapped["nodes"]) <= BATCH:
+                # The caller already knows its base. Inline only missing content from
+                # this exact authorized batch; a larger result uses the bounded reader.
+                known = {bytes.fromhex(h) for h in item.known_parts}
+                missing = [(key, value) for key, value in wrapped["nodes"].items() if key not in known]
+                if sum(len(value) for _, value in missing) <= 256 * 1024:
+                    response["parts"] = {key.hex(): base64.b64encode(value).decode("ascii") for key, value in missing}
+        return JSONResponse(response, headers=headers)
 
     return router

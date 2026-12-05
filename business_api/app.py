@@ -804,6 +804,7 @@ async def _runtime_materialized_snapshot(
     flow_row_encoding: str = "normalized-row-arrays.v3",
     flow_chunk_sink: Any = None,
     flow_parts_identity: tuple = (),
+    flow_parts_blocks: bool = False,
     flow_parts_deadline: float | None = None,
     flow_content_repository: Any = None,
     project_facts_schema: str = "project_facts.v2",
@@ -1076,7 +1077,7 @@ async def _runtime_materialized_snapshot(
                     indexed_payload = {**payload, "preferences": preferences}
                     return await run_in_threadpool(
                         _index, (indexed_payload, content_hash, revision, generated_at),
-                        clean_view, scope_key, event_sequence,
+                        clean_view, scope_key, event_sequence, blocks=flow_parts_blocks,
                     )
                 encoded = await run_in_threadpool(lambda: encode_flow_bundle(
                     binding, payload, bucket_index=buckets, row_encoding=flow_row_encoding,
@@ -1987,7 +1988,7 @@ def create_app(
                 scope_key=scope,
                 scope_keys=event_scope_keys,
             )
-            with financial_generation_read_scope(enabled=canonical_view_key(view_key) == "cost_summary"):
+            with financial_generation_read_scope(enabled=bool(root_protocol) or canonical_view_key(view_key) == "cost_summary"):
                 payload, content_hash, projection_revision, generated_at = await _runtime_materialized_snapshot(
                     app.state.runtime_snapshot_cache,
                     provider,
@@ -2147,29 +2148,30 @@ def create_app(
                 scope_keys=event_scope_keys,
             )
             async def load_snapshot(on_chunk=None):
-                return await _runtime_materialized_snapshot(
-                    app.state.runtime_snapshot_cache,
-                    provider,
-                    view_key=view_key,
-                    scope_key=scope,
-                    user=user,
-                    event_sequence=event_sequence,
-                    event_scope_keys=tuple(event_scope_keys),
-                    cursor=cursor,
-                    limit=limit,
-                    source_keys=tuple(source_keys),
-                    project_ids=tuple(project_ids),
-                    presentation_contract_version=presentation_contract_version,
-                    complete_flow=complete_flow,
-                    flow_bundle=bool(bundle_protocol),
-                    flow_chunk_sink=on_chunk,
-                    flow_row_encoding=row_encoding,
-                    flow_root=bool(root_protocol),
-                    flow_bucket_rows=bool(row_protocol),
-                    flow_row_hash_schema=row_protocol,
-                    flow_content_repository=app.state.repository,
-                    project_facts_schema=request.headers.get("X-CostFlow-Project-Facts", "project_facts.v1"),
-                )
+                with financial_generation_read_scope(enabled=bool(bundle_protocol) or view_key == "cost_summary"):
+                    return await _runtime_materialized_snapshot(
+                        app.state.runtime_snapshot_cache,
+                        provider,
+                        view_key=view_key,
+                        scope_key=scope,
+                        user=user,
+                        event_sequence=event_sequence,
+                        event_scope_keys=tuple(event_scope_keys),
+                        cursor=cursor,
+                        limit=limit,
+                        source_keys=tuple(source_keys),
+                        project_ids=tuple(project_ids),
+                        presentation_contract_version=presentation_contract_version,
+                        complete_flow=complete_flow,
+                        flow_bundle=bool(bundle_protocol),
+                        flow_chunk_sink=on_chunk,
+                        flow_row_encoding=row_encoding,
+                        flow_root=bool(root_protocol),
+                        flow_bucket_rows=bool(row_protocol),
+                        flow_row_hash_schema=row_protocol,
+                        flow_content_repository=app.state.repository,
+                        project_facts_schema=request.headers.get("X-CostFlow-Project-Facts", "project_facts.v1"),
+                    )
 
             if bundle_protocol:
                 from .runtime_snapshot_transfer import streaming_flow_bundle_response

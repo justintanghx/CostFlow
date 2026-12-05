@@ -20,7 +20,7 @@ from .business_collections import (
     directory_hash,
 )
 from .business_edition_crypto import frame, read_entry, unframe, write_entry
-from .snapshot_parts import read_changed_payload
+from .snapshot_parts import BATCH, index_payload, read_changed_payload
 
 _SCHEMA = "CREATE TABLE IF NOT EXISTS entries(name BLOB PRIMARY KEY, body BLOB NOT NULL, digest BLOB NOT NULL) WITHOUT ROWID"
 
@@ -414,16 +414,27 @@ class BusinessRecordSync:
             return self.fetch(scope, {"operation": operation, **kwargs})
 
         def transfer(old, operation, *, first=None, **params):
-            first = first or request(operation, **params)
+            local_nodes = None
+            if operation in {"directory", "rows"}:
+                local_nodes = index_payload(old, blocks=True)[1]
+                params["row_blocks"] = True
+                hints = {"known_parts": [k.hex() for k in local_nodes]} if len(local_nodes) <= BATCH else {}
+                first = first or request(operation, **params, **hints)
+            else:
+                first = first or request(operation, **params)
+            blocks = first.get("part_encoding") == "row_blocks.v2"
+            inline = first.get("parts") or {}
             root = first["root"]
 
             def fetch(keys):
+                if blocks and all(key in inline for key in keys):
+                    return {key: inline[key] for key in keys}
                 answer = request(operation, **params, root=root, parts=keys)
                 if answer.get("root") != root:
                     raise ValueError("business data changed during transfer")
                 return answer["parts"]
 
-            return read_changed_payload(old, root, fetch)
+            return read_changed_payload(old, root, fetch, blocks=blocks, local_nodes=local_nodes if blocks else None)
 
         with closing(sqlite3.connect(seed_path.resolve().as_uri() + "?mode=ro", uri=True)) as seed:
             binding = self._identity(seed, scope)

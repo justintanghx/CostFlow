@@ -55,6 +55,9 @@ class RuntimeSnapshotCache:
                 return snapshot
         return None
 
+    def pending_parts(self, identity: tuple):
+        return next((task for key, task in self._pending.items() if key[0] == identity), None)
+
     async def get_manifest_or_load(
         self,
         key: tuple,

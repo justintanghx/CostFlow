@@ -10,6 +10,7 @@ from .cloud_runtime import _canonical_json_bytes
 
 ATOM = re.compile(rb"[^,]{1,1024},?|,")
 BATCH = 64
+BLOCK_BYTES = 60 * 1024
 
 
 def _leaves(parts):
@@ -40,14 +41,14 @@ def _node(nodes, raw):
     return identity
 
 
-def _wire_parts(payload):
+def _wire_parts(payload, *, blocks=False):
     # Contract override revisions are repeated in every FLOW row. Keep their
     # exact presence, type and order separately so a single cloud revision
     # change does not invalidate the unchanged bytes of thousands of rows.
     field = "contract_override_revision"
-    rows = payload.get("rows") if isinstance(payload, dict) and payload.get("view_key") == "flow" else None
+    rows = payload.get("rows") if isinstance(payload, dict) else None
     runs = []
-    if isinstance(rows, list):
+    if isinstance(rows, list) and payload.get("view_key") == "flow":
         for row in rows:
             values = row.get("values", {})
             item = [values[field]] if field in values else []
@@ -58,12 +59,13 @@ def _wire_parts(payload):
                 runs[-1][0] += 1
             else:
                 runs.append([1, *item])
-    if not runs or all(len(run) == 1 for run in runs):
+    normalize = bool(runs and any(len(run) > 1 for run in runs))
+    if not normalize and not (blocks and isinstance(rows, list)):
         yield b"[null,"
         yield from _canonical_json_bytes(payload)
     else:
         yield b"["
-        yield from _canonical_json_bytes(runs)
+        yield from _canonical_json_bytes(runs if normalize else None)
         yield b",{"
         for index, key in enumerate(sorted(payload)):
             if index:
@@ -74,14 +76,20 @@ def _wire_parts(payload):
                 yield from _canonical_json_bytes(payload[key])
                 continue
             yield b"["
+            from .flow_column_values import flow_json_default
+
+            encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=flow_json_default)
             for position, row in enumerate(rows):
                 if position:
                     yield b","
-                if field in row.get("values", {}):
+                if normalize and field in row.get("values", {}):
                     values = dict(row["values"])
                     del values[field]
                     row = {**row, "values": values}
-                yield from _canonical_json_bytes(row)
+                if blocks:
+                    yield encoder.encode(row).encode("utf-8")
+                else:
+                    yield from _canonical_json_bytes(row)
             yield b"]"
         yield b"}"
     yield b"]"
@@ -106,11 +114,30 @@ def _decode_wire(raw):
     return payload
 
 
-def index_payload(payload, *, nodes=None):
+def _row_blocks(parts):
+    """Anchor boundaries on encoded rows so a local insertion only shifts nearby blocks."""
+    buffer = bytearray()
+    for part in parts:
+        if len(buffer) + len(part) > BLOCK_BYTES and buffer:
+            yield bytes(buffer)
+            buffer.clear()
+        for start in range(0, len(part) - BLOCK_BYTES + 1, BLOCK_BYTES):
+            yield part[start:start + BLOCK_BYTES]
+        buffer.extend(part[len(part) // BLOCK_BYTES * BLOCK_BYTES:])
+        if len(buffer) >= 8192 and len(part) > 16 and zlib.crc32(part) % 8 == 0:
+            yield bytes(buffer)
+            buffer.clear()
+    if buffer:
+        yield bytes(buffer)
+
+
+def index_payload(payload, *, nodes=None, blocks=False):
     """Index canonical bytes. Local and cloud storage formats can differ."""
     if nodes is None:
         nodes = {}
-    level = [_node(nodes, b"L" + leaf) for leaf in _leaves(_wire_parts(payload))]
+    wire = _wire_parts(payload, blocks=blocks)
+    leaves = _row_blocks(wire) if blocks else _leaves(wire)
+    level = [_node(nodes, b"L" + leaf) for leaf in leaves]
     while len(level) > 1:
         parents = []
         children = []
@@ -125,10 +152,11 @@ def index_payload(payload, *, nodes=None):
     return level[0].hex(), nodes
 
 
-def read_changed_payload(base, root, fetch):
+def read_changed_payload(base, root, fetch, *, blocks=False, local_nodes=None):
     if not isinstance(root, str) or not re.fullmatch("[0-9a-f]{64}", root):
         raise ValueError("invalid snapshot directory root")
-    nodes = index_payload(base)[1] if base is not None else {}
+    nodes = local_nodes if local_nodes is not None else (index_payload(base, blocks=blocks)[1] if base is not None else {})
+    max_leaf = BLOCK_BYTES + 1 if blocks else 2050
     pending = {bytes.fromhex(root)}
     seen = set()
     while pending:
@@ -152,7 +180,7 @@ def read_changed_payload(base, root, fetch):
                 if len(raw) <= 1 or len(raw) > 1025 or (len(raw) - 1) % 32:
                     raise ValueError("invalid snapshot directory")
                 children.update(raw[i:i+32] for i in range(1, len(raw), 32))
-            elif raw[:1] != b"L" or not 1 < len(raw) <= 2050:
+            elif raw[:1] != b"L" or not 1 < len(raw) <= max_leaf:
                 raise ValueError("invalid snapshot data")
         pending = children - seen
 

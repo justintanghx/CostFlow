@@ -21,7 +21,8 @@ from costflow.services.cloud_runtime import CloudScope
 from costflow.services.snapshot_parts import index_payload
 
 
-def test_changed_record_requires_verified_commit_and_survives_restart(tmp_path):
+@pytest.mark.parametrize("inline", [False, True])
+def test_changed_record_requires_verified_commit_and_survives_restart(tmp_path, inline):
     key = bytes(range(64))
     table = "cloud_project_profile"
     scope = CloudScope("reader", "local", "P", "project_info")
@@ -81,7 +82,14 @@ def test_changed_record_requires_verified_commit_and_survives_restart(tmp_path):
         else:
             assert body["table"] == table
             obj = target if op == "directory" else {identity: new}
-        root, nodes = index_payload(obj)
+        blocks = inline and op in {"directory", "rows"}
+        root, nodes = index_payload(obj, blocks=blocks)
+        if blocks:
+            assert body["row_blocks"] and "root" not in body
+            known = set(body["known_parts"])
+            return {"root": root, "part_encoding": "row_blocks.v2",
+                    "parts": {h.hex(): base64.b64encode(raw).decode() for h, raw in nodes.items()
+                              if h.hex() not in known}}
         return {
             "root": root,
             "parts": {

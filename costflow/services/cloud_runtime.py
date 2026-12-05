@@ -2406,7 +2406,7 @@ class HttpCloudRuntime:
                     or not callable(atomic_fetch)):
                 raise
             if self._uses_packaged_database(scope):
-                return self._read_cloud_changes(scope, self._read_packaged_edition(scope), invalidation_version)
+                return self._read_cloud_changes(scope, None, invalidation_version)
             downloaded = atomic_fetch(scope)
             if downloaded.manifest.content_hash_schema != "flow_bucket_root.v1":
                 raise SnapshotVerificationError("FLOW bootstrap requires complete root authority") from exc
@@ -2643,11 +2643,17 @@ class HttpCloudRuntime:
             pending.code, pending.status_code = "runtime_snapshot_pending", 503
             raise pending
         disk_before = self._cache.current_manifest(scope)
-        current = self._memory_snapshots.get(_scope_key(scope)) or self._cache.load_current(scope)
+        current = self._memory_snapshots.get(_scope_key(scope))
         if current is not None and current.manifest.state in {"ready", "verified_empty"} and (
                 base is None or current.manifest.event_sequence >= base.manifest.event_sequence):
             base = current
-        elif base is None and (background or uses_original_group_rows(scope.project_id, scope.view_key)):
+        if (disk_before is not None and disk_before.state in {"ready", "verified_empty"}
+                and (base is None or disk_before != base.manifest
+                     and disk_before.event_sequence >= base.manifest.event_sequence)):
+            current = self._cache.load_current(scope)
+            if current is not None and current.manifest == disk_before:
+                base = current
+        if base is None and (background or self._uses_packaged_database(scope) or uses_original_group_rows(scope.project_id, scope.view_key)):
             base = self._read_packaged_edition(scope)
         try:
             downloaded = read(scope, base)
@@ -2671,6 +2677,11 @@ class HttpCloudRuntime:
         _validate_authoritative_snapshot_payload(downloaded, expected_scope=scope,
                                                 authorized_project_ids=self._authorized_project_ids)
         self._require_authority_epoch(epoch, scope)
+        if (verified_base and disk_before == base.manifest
+                and downloaded.manifest.event_sequence > base.manifest.event_sequence
+                and replace(downloaded.manifest, event_sequence=base.manifest.event_sequence) == base.manifest):
+            base = self._cache.advance_metadata_cursor(base, sequence=downloaded.manifest.event_sequence)
+            disk_before = base.manifest
         if (verified_base and base.manifest == downloaded.manifest
                 and base.payload.get("preferences") == downloaded.payload.get("preferences")
                 and self._cache.current_manifest(scope) == disk_before):
@@ -4583,10 +4594,46 @@ class HttpxCloudRuntimeAdapter:
 
         if base is not None and base.manifest.scope != scope:
             raise SnapshotVerificationError("incremental read base scope differs")
+        if (base is None and scope.view_key == "flow" and not scope.project_id.startswith("raw:")
+                and self._flow_bucket_rows_enabled):
+            # With no reusable rows every byte must arrive. The existing compressed,
+            # authenticated bundle verifies the full root in one streamed response.
+            complete = self.fetch_authoritative_snapshot(scope)
+            if (complete.manifest.content_hash_schema != "flow_bucket_root.v1"
+                    or complete.manifest.authoritative_footer.get("row_content_hash_schema") != self._flow_row_hash_schema):
+                raise SnapshotVerificationError("FLOW bootstrap checksum differs from the negotiated schema")
+            _verify_snapshot(complete, expected=complete.manifest)
+            return complete
+        if (base is not None and scope.view_key == "flow"
+                and not scope.project_id.startswith("raw:") and self._flow_bucket_rows_enabled
+                and base.manifest.content_hash_schema == "flow_bucket_root.v1"):
+            # Background refreshes also have a verified baseline. Ask for the live,
+            # input-fenced head before building a transfer index for unchanged rows.
+            try:
+                head = self.fetch_snapshot_manifest(scope)
+            except CloudRuntimeError as exc:
+                if getattr(exc, "status_code", None) != 404 or getattr(exc, "code", "") != "runtime_flow_manifest_missing":
+                    raise
+            else:
+                if (head.event_sequence >= base.manifest.event_sequence
+                        and replace(head, event_sequence=base.manifest.event_sequence) == base.manifest
+                        and head.authoritative_footer.get("row_content_hash_schema") == self._flow_row_hash_schema):
+                    response = self._request("GET", "/runtime/flow/preferences",
+                        params=_snapshot_scope_params(scope, complete_flow=True), expected_user_id=scope.account_id)
+                    if response.get("scope_key") != scope.project_id or response.get("view_key") != "flow":
+                        raise SnapshotVerificationError("FLOW preference scope mismatch")
+                    preferences = response.get("preferences") or {}
+                    payload = base.payload
+                    if preferences != payload.get("preferences", {}):
+                        payload = {**payload, "preferences": preferences}
+                    envelope = SnapshotEnvelope(replace(head, preferences=preferences), payload)
+                    _verify_snapshot(envelope, expected=envelope.manifest)
+                    return envelope
         params = _snapshot_scope_params(scope, complete_flow=True)
+        items = params.items() if isinstance(params, dict) else params
+        params = [*items, ("part_encoding", "row_blocks.v2")]
         if scope.view_key == "flow":
-            items = params.items() if isinstance(params, dict) else params
-            params = [*items, ("flow_row_hash_schema", self._flow_row_hash_schema)]
+            params.append(("flow_row_hash_schema", self._flow_row_hash_schema))
 
         def request(body):
             return self._request("POST", "/runtime/snapshots/parts", params=params, json_body=body,
@@ -4617,7 +4664,8 @@ class HttpxCloudRuntimeAdapter:
             return response.get("parts")
 
         try:
-            payload = read_changed_payload(base.payload if base else None, root, fetch)
+            payload = read_changed_payload(base.payload if base else None, root, fetch,
+                                           blocks=first.get("part_encoding") == "row_blocks.v2")
             if manifest.content_hash_schema == "flow_bucket_root.v1":
                 from .flow_bucket_hash import bundle_root_context
                 from .flow_row_store import FlowRowStore
