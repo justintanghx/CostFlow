@@ -811,6 +811,26 @@ def presentation_state(
     if empty_policy == "never":
         return "incomplete", ("empty.not_allowed",)
     if empty_policy == "catalog_empty_only" and _expected_project_ids(native):
+        # Metrics are published for the financial catalog. A disabled project
+        # still belongs to the source directory and can have many FLOW rows.
+        if view == "metrics" and native.get("source_complete") is True:
+            from .scope_status_summary import (
+                ScopeStatusSummaryError,
+                validate_flow_only_status_summary,
+            )
+
+            summary = native.get("scope_status_summary")
+            if isinstance(summary, Mapping) and summary.get("view_key") == view:
+                try:
+                    status = validate_flow_only_status_summary(
+                        summary, scope_key=native.get("project_id") or "__org__",
+                        flow_revision=summary.get("flow_projection_revision"), view_key=view,
+                    )
+                except ScopeStatusSummaryError:
+                    pass
+                else:
+                    if tuple(status["scope"]["authorized_project_ids"]) == _expected_project_ids(native):
+                        return "verified_empty", ()
         return "incomplete", ("empty.active_scope_missing_rows",)
     return "verified_empty", ()
 

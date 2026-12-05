@@ -7272,41 +7272,41 @@ _Strict, transport-neutral presentation rows for cloud business snapshots.._
 | function | `missing_presentation_requirements` | 643 | Return stable missing-field identifiers without interpreting business values. |
 | function | `_presentation_value_is_empty `(private)`` | 761 |  |
 | function | `presentation_state` | 771 | Resolve an explicit or derived state while keeping missing evidence observable. |
-| function | `semantic_presentation_total_count` | 818 | Return the user-visible authority count for one normalized snapshot. |
-| function | `_expected_project_ids `(private)`` | 840 |  |
-| function | `_row_project_ids `(private)`` | 856 |  |
-| function | `_widget_consistency_requirements `(private)`` | 886 |  |
-| class | `RuntimePresentationError` | 1005 | A runtime row cannot be published without changing its meaning. |
-| function | `normalize_runtime_presentation_row` | 1009 | Return top-level presentation fields and complete display values. |
-| function | `_door_only_name `(private)`` | 1214 |  |
-| function | `_runtime_style_defaults `(private)`` | 1218 | Fill transport-neutral visual semantics without changing business values. |
-| function | `flow_display_aliases` | 1527 | Return the exact visible FLOW cells derived by the desktop presenter. |
-| function | `_recognized_project_display `(private)`` | 1542 |  |
-| function | `_recognized_vendor_display `(private)`` | 1551 |  |
-| function | `_effective_in_dynamic_token `(private)`` | 1560 |  |
-| function | `_legacy_yes_no `(private)`` | 1583 |  |
-| function | `_legacy_sub_row `(private)`` | 1589 |  |
-| function | `_apply_legacy_runtime_display_aliases `(private)`` | 1596 | Restore the released 2.2.3 display literals at the v1 wire boundary. |
-| function | `validate_runtime_presentation_rows` | 1622 | Validate identities and hierarchy for one ordered snapshot page. |
-| function | `_contract_attribution_alias `(private)`` | 1741 |  |
-| function | `cost_code_display_aliases` | 1749 | Return the complete Cost Code desktop display contract. |
-| function | `raw_flow_cost_code` | 1925 | Return the first supplied source field verbatim, including an empty value. |
-| function | `_legacy_cost_code_display_aliases `(private)`` | 1934 | Reproduce the released 2.2.3 display wire for an unnegotiated client. |
-| function | `_presentation_contract_version `(private)`` | 2083 |  |
-| function | `fee_category_display_aliases` | 2090 |  |
-| function | `_validate_cost_code_row `(private)`` | 2125 |  |
-| function | `_validate_fee_category_row `(private)`` | 2178 |  |
-| function | `_lookup `(private)`` | 2216 |  |
-| function | `_canonical_structure_value `(private)`` | 2227 |  |
-| function | `_integer `(private)`` | 2241 |  |
-| function | `_string_list `(private)`` | 2252 |  |
-| function | `_string_mapping `(private)`` | 2261 |  |
-| function | `_object_mapping `(private)`` | 2270 |  |
-| function | `_number_mapping `(private)`` | 2279 |  |
-| function | `_joined `(private)`` | 2296 |  |
-| function | `_missing_alias_value `(private)`` | 2302 |  |
-| function | `_cost_code_with_english `(private)`` | 2306 | Render the sole visible Cost Code identity without changing its raw key. |
-| function | `_text `(private)`` | 2315 |  |
+| function | `semantic_presentation_total_count` | 838 | Return the user-visible authority count for one normalized snapshot. |
+| function | `_expected_project_ids `(private)`` | 860 |  |
+| function | `_row_project_ids `(private)`` | 876 |  |
+| function | `_widget_consistency_requirements `(private)`` | 906 |  |
+| class | `RuntimePresentationError` | 1025 | A runtime row cannot be published without changing its meaning. |
+| function | `normalize_runtime_presentation_row` | 1029 | Return top-level presentation fields and complete display values. |
+| function | `_door_only_name `(private)`` | 1234 |  |
+| function | `_runtime_style_defaults `(private)`` | 1238 | Fill transport-neutral visual semantics without changing business values. |
+| function | `flow_display_aliases` | 1547 | Return the exact visible FLOW cells derived by the desktop presenter. |
+| function | `_recognized_project_display `(private)`` | 1562 |  |
+| function | `_recognized_vendor_display `(private)`` | 1571 |  |
+| function | `_effective_in_dynamic_token `(private)`` | 1580 |  |
+| function | `_legacy_yes_no `(private)`` | 1603 |  |
+| function | `_legacy_sub_row `(private)`` | 1609 |  |
+| function | `_apply_legacy_runtime_display_aliases `(private)`` | 1616 | Restore the released 2.2.3 display literals at the v1 wire boundary. |
+| function | `validate_runtime_presentation_rows` | 1642 | Validate identities and hierarchy for one ordered snapshot page. |
+| function | `_contract_attribution_alias `(private)`` | 1761 |  |
+| function | `cost_code_display_aliases` | 1769 | Return the complete Cost Code desktop display contract. |
+| function | `raw_flow_cost_code` | 1945 | Return the first supplied source field verbatim, including an empty value. |
+| function | `_legacy_cost_code_display_aliases `(private)`` | 1954 | Reproduce the released 2.2.3 display wire for an unnegotiated client. |
+| function | `_presentation_contract_version `(private)`` | 2103 |  |
+| function | `fee_category_display_aliases` | 2110 |  |
+| function | `_validate_cost_code_row `(private)`` | 2145 |  |
+| function | `_validate_fee_category_row `(private)`` | 2198 |  |
+| function | `_lookup `(private)`` | 2236 |  |
+| function | `_canonical_structure_value `(private)`` | 2247 |  |
+| function | `_integer `(private)`` | 2261 |  |
+| function | `_string_list `(private)`` | 2272 |  |
+| function | `_string_mapping `(private)`` | 2281 |  |
+| function | `_object_mapping `(private)`` | 2290 |  |
+| function | `_number_mapping `(private)`` | 2299 |  |
+| function | `_joined `(private)`` | 2316 |  |
+| function | `_missing_alias_value `(private)`` | 2322 |  |
+| function | `_cost_code_with_english `(private)`` | 2326 | Render the sole visible Cost Code identity without changing its raw key. |
+| function | `_text `(private)`` | 2335 |  |
 
 ### `costflow/services/scalar_edit_delta.py`
 

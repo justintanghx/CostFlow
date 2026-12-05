@@ -1544,3 +1544,19 @@ def test_metrics_retained_edits_have_cloud_only_typed_handlers() -> None:
     contract_sql = " ".join(query for query, _ in contract_cursor.calls)
     assert "update cloud_contract_ledger set remark=%s" in contract_sql
     assert "insert into cloud_contract_ledger" not in contract_sql
+
+
+def test_empty_metrics_require_the_same_disabled_financial_scope():
+    from costflow.services.runtime_presentation import presentation_state
+    from costflow.services.scope_status_summary import build_flow_only_status_summary
+
+    scope = {"scope_key": "p1", "authorized_project_ids": ["p1"]}
+    summary = build_flow_only_status_summary(
+        **scope, view_key="metrics", flow_identity={**scope, "flow_projection_revision": "3", "flow_count": 19}
+    )
+    native = dict(project_id="p1", view_key="metrics", scope_status_summary=summary,
+                  source_complete=True, empty_authority_verified=True)
+    assert presentation_state(native, total_count=0, missing_requirements=()) == ("verified_empty", ())
+    for change in ({"scope_status_summary": {}}, {"source_complete": False},
+                   {"scope_status_summary": {**summary, "flow_count": 20}}, {"project_id": "p2"}):
+        assert presentation_state({**native, **change}, total_count=0, missing_requirements=())[0] == "incomplete"
