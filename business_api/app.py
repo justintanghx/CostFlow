@@ -2242,6 +2242,7 @@ def create_app(
         view_key: str = "",
         project_ids: list[str] = Query(default_factory=list),
         last_event_id: int = Query(default=0, ge=0),
+        through_event_id: int | None = Query(default=None, ge=1),
         user: UserContext = Depends(_require_user),
     ) -> StreamingResponse:
         presentation_contract_version = _requested_presentation_contract_version(request)
@@ -2257,6 +2258,8 @@ def create_app(
                     "message": "Last-Event-ID must be numeric",
                 },
             ) from exc
+        if through_event_id is not None and not cursor < through_event_id <= cursor + 200:
+            raise HTTPException(status_code=400, detail={"code": "invalid_event_replay_range"})
         store: ChangeEventStore = app.state.change_event_store
         provider: ReadModelProvider = app.state.read_model_provider
         try:
@@ -2348,13 +2351,15 @@ def create_app(
                 scope_key=scope,
                 authorized_project_ids=(authorized_project_ids if scope == ORG_SCOPE_KEY else ()),
                 after_event_id=cursor,
-                event_enricher=enrich_flow_event,
+                through_event_id=through_event_id,
+                event_enricher=enrich_flow_event if through_event_id is None else None,
                 authorization_check=check_stream_authority if getattr(request.state, "lark_authenticated", False) else None,
             ),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache, no-transform",
                 "X-Accel-Buffering": "no",
+                **({"X-CostFlow-Event-Replay": "range.v1"} if through_event_id is not None else {}),
                 "Connection": "keep-alive",
             },
         )

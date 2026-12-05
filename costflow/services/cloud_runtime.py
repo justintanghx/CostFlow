@@ -4615,6 +4615,18 @@ class HttpxCloudRuntimeAdapter:
                 if getattr(exc, "status_code", None) != 404 or getattr(exc, "code", "") != "runtime_flow_manifest_missing":
                     raise
             else:
+                if (head.content_hash != base.manifest.content_hash
+                        and 0 < head.event_sequence - base.manifest.event_sequence <= 200):
+                    replay = self._stream_scope_changes(scope, last_event_id=base.manifest.event_sequence,
+                        through_event_id=head.event_sequence, stop_event=None, admission_event=None, session_retry=True)
+                    from .source_flow_delta import replay_flow_snapshot
+
+                    try:
+                        successor = replay_flow_snapshot(base, head, replay)
+                    finally:
+                        replay.close()
+                    if successor is not None:
+                        base = successor
                 if (head.event_sequence >= base.manifest.event_sequence
                         and replace(head, event_sequence=base.manifest.event_sequence) == base.manifest
                         and head.authoritative_footer.get("row_content_hash_schema") == self._flow_row_hash_schema):
@@ -4881,6 +4893,7 @@ class HttpxCloudRuntimeAdapter:
         admission_event: threading.Event | None,
         session_retry: bool,
         token_retry: bool = True,
+        through_event_id: int | None = None,
     ) -> Iterable[ChangeEvent]:
         if stop_event is not None and stop_event.is_set():
             if admission_event is not None:
@@ -4894,12 +4907,16 @@ class HttpxCloudRuntimeAdapter:
         stream = getattr(self._client, "stream", None)
         if not callable(stream):
             raise CloudRuntimeError("HTTP client does not support SSE streaming")
+        params = _scope_params(scope)
+        if through_event_id is not None:
+            items = params.items() if isinstance(params, dict) else params
+            params = [*items, ("through_event_id", str(through_event_id))]
         try:
             with stream(
                 "GET",
                 self._base_url + "/events",
                 headers=headers,
-                params=_scope_params(scope),
+                params=params,
                 timeout=self._sse_read_timeout_seconds,
             ) as response:
                 status = int(response.status_code)
@@ -4915,7 +4932,7 @@ class HttpxCloudRuntimeAdapter:
                             yield from self._stream_scope_changes(
                                 scope, last_event_id=last_event_id, stop_event=stop_event,
                                 admission_event=admission_event, session_retry=session_retry,
-                                token_retry=False,
+                                token_retry=False, through_event_id=through_event_id,
                             )
                             return
                     if (
@@ -4940,6 +4957,8 @@ class HttpxCloudRuntimeAdapter:
                     self._sse_session_retry_pending = False
                     raise self._error_from_response(status, payload)
                 self._sse_session_retry_pending = False
+                if through_event_id is not None and response.headers.get("X-CostFlow-Event-Replay") != "range.v1":
+                    return
                 if admission_event is not None:
                     admission_event.set()
                 yield from _iter_sse_events(

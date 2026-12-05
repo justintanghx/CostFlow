@@ -1765,7 +1765,12 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
                     received = next(stream)
                     stream.close()
                     assert received.event_type == "snapshot_reloaded" and received.content_hash == loaded.manifest.content_hash
-                    assert peer_cache.load_current(peer_scope).payload["rows"].bucket_index.root == loaded.manifest.content_hash
+                    peer_current = peer_cache.load_current(peer_scope)
+                    assert peer_current.payload["rows"].bucket_index.root == loaded.manifest.content_hash
+                    from costflow.services.source_flow_delta import replay_flow_snapshot
+
+                    replayed = replay_flow_snapshot(peer_first, peer_current.manifest, [peer_event])
+                    assert replayed is not None and replayed.manifest == peer_current.manifest
                     assert (peer_adapter.manifest_calls, peer_adapter.snapshot_calls) == (1, 1)
                     assert runtime._try_apply_scalar_flow_event(flow_scope, event) == ()
                     # A late ACK after SSE must retain verified freshness without

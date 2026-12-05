@@ -450,6 +450,7 @@ async def sse_event_stream(
     scope_key: str,
     authorized_project_ids: Sequence[str] = (),
     after_event_id: int,
+    through_event_id: int | None = None,
     heartbeat_seconds: float = 15.0,
     event_enricher: Callable[[ChangeEventItem], Awaitable[Mapping[str, Any]]] | None = None,
     authorization_check: Callable[[], Awaitable[bool]] | None = None,
@@ -472,6 +473,8 @@ async def sse_event_stream(
             limit=200,
         )
         for item in page.items:
+            if through_event_id is not None and item.event_sequence > through_event_id:
+                return
             previous = cursor
             cursor = item.event_sequence
             payload = item.model_dump(mode="json")
@@ -498,6 +501,8 @@ async def sse_event_stream(
                 "event: business-change\n"
                 f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n"
             )
+        if through_event_id is not None and (cursor >= through_event_id or not page.has_more):
+            return
         if page.has_more:
             continue
         changed = await store.wait_for_change(

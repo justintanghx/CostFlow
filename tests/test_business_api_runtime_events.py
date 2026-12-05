@@ -1526,6 +1526,20 @@ def test_runtime_org_scope_keeps_view_projects_broader_than_financial_projects()
     assert {row["values"]["project_id"] for row in project_info_rows} == {"p1", "p2"}
 
 
+def test_finite_event_replay_closes_at_the_observed_head():
+    store = InMemoryChangeEventStore([_event(41), _event(42), _event(43)])
+    with _client(store, provider=_Provider()) as client:
+        params = {"scope_key": "p1", "view_key": "flow", "last_event_id": 40, "through_event_id": 42}
+        response = client.get("/events", headers=_headers(), params=params)
+        assert response.status_code == 200
+        assert response.headers["X-CostFlow-Event-Replay"] == "range.v1"
+        assert [e.sequence for e in _iter_sse_events(response.text.splitlines(),
+            CloudScope("u1", "local", "p1", "flow"), stop_event=None)] == [41, 42]
+        assert client.get("/events", headers=_headers(), params={**params, "through_event_id": 241}).status_code == 400
+        empty = client.get("/events", headers=_headers(), params={**params, "last_event_id": 43, "through_event_id": 44})
+        assert empty.status_code == 200 and not empty.content
+
+
 @pytest.mark.parametrize("predecessor", [None, 0, 41])
 def test_sse_replays_last_event_id_with_durable_sequence(predecessor) -> None:
     async def scenario() -> str:

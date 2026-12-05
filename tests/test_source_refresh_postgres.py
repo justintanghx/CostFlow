@@ -1458,6 +1458,15 @@ async def _refresh(dsn, source_key, *, delta=False, expect_resolved_counts=False
                 assert [row["operation"] for row in sequence_rows] == [*prefix, "import", *["projection_job_completed"] * 5, "source_flow_published"]
                 notifications = await asyncio.to_thread(_complete_source_flow, dsn, user, "project-1",
                     event_after=baseline.manifest.event_sequence, event_count=len(sequence_rows))
+                from costflow.services.source_flow_delta import replay_flow_snapshot
+
+                head = _manifest_from_payload(scope, current)
+                replayed = replay_flow_snapshot(baseline, head, notifications)
+                assert replayed is not None and replayed.manifest == head
+                assert replayed.payload["rows"].bucket_index.root == candidate.manifest.content_hash
+                assert replay_flow_snapshot(baseline, head, notifications[:-1]) is None
+                assert replay_flow_snapshot(baseline, head, notifications[1:]) is None
+
                 if automatic == "completion-prepared":
                     from costflow.services.scalar_edit_delta import value_hash
                     from costflow.services.source_flow_delta import source_flow_preparation

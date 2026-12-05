@@ -143,3 +143,44 @@ def prepare_source_flow_candidate(snapshot, patch, *, operation_id, event_sequen
         "source_projection_coverage": freeze_flow_value(patch["source_projection_coverage"])}
     payload["presentation"] = presentation
     return assemble_flow_candidate(snapshot, patch, event_sequence=event_sequence, shared_payload=payload)
+
+
+def replay_flow_snapshot(base, head, events):
+    """Verify missed source or scalar publications in memory before activating the live head."""
+    from dataclasses import replace
+
+    from .cloud_runtime import MutationScopeEvent, SnapshotVerificationError
+    from .scalar_edit_delta import verified_scalar_delta
+    from .scalar_flow_delta import prepare_scalar_flow_candidate
+
+    cursor = base.manifest.event_sequence
+    candidate = base
+    for event in events:
+        if (event.scope != head.scope or event.sequence <= cursor or event.sequence > head.event_sequence
+                or event.sequence != cursor + 1 and event.previous_visible_sequence != cursor):
+            return None
+        cursor = event.sequence
+        try:
+            patch = source_flow_event_patch(head.scope, event)
+            if patch is not None:
+                candidate = prepare_source_flow_candidate(candidate, patch, operation_id=event.operation_id,
+                                                          event_sequence=cursor)
+            elif (event.entity_type == "split_row" and event.client_mutation_id
+                    and isinstance(event.payload, dict) and "committed_delta" in event.payload):
+                delta = verified_scalar_delta(event.payload, event.content_hash, client_mutation_id=event.client_mutation_id)
+                if delta is None or delta["operation_id"] != event.operation_id:
+                    return None
+                item = delta["projects"].get(event.scope_key)
+                if (item is None or not item.get("flow_scope_patches")
+                        or head.scope.project_id != "__org__" and set(delta["projects"]) != {head.scope.project_id}):
+                    return None
+                candidate = prepare_scalar_flow_candidate(candidate, item, operation_id=event.operation_id,
+                    publication=delta["flow_publication"],
+                    event=MutationScopeEvent(event.scope_key, cursor, event.previous_scope_sequence))
+        except (TypeError, ValueError, KeyError) as exc:
+            raise SnapshotVerificationError("FLOW replay publication failed verification") from exc
+        if candidate is None:
+            return None
+    if cursor == head.event_sequence and replace(candidate.manifest, event_sequence=cursor) == head:
+        return candidate
+    return None
