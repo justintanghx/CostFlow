@@ -3809,21 +3809,23 @@ class PostgresReadModelProvider:
             return self._read_consistently(lambda: self._scoped_analysis_projection(
                 view_key=view_key, project_ids=project_ids, limit=limit, cursor=cursor, granularity=granularity,
                 record_keys=record_keys, max_limit=max_limit, _include_payment_widget=_include_payment_widget))
+        financial_projects = project_ids
         if len(project_ids) > 1 and view_key in {"cost_code", "fee_category"}:
             # This is still a multi-project aggregate even if just one member
             # participates. Keep the single-project facts publication independent.
             hidden = self.hidden_financial_projects(project_ids)
-            project_ids = tuple(project for project in project_ids if project not in hidden)
-            if not project_ids:
+            financial_projects = tuple(project for project in project_ids if project not in hidden)
+            if not financial_projects:
                 raise ReadModelUnavailable("financial calculation is disabled for this selection")
         if deferred_publication_enabled() and self._query_runner is None:
-            self.require_runtime_project_inputs({"scope_key": "__org__", "project_ids": project_ids})
+            self.require_runtime_project_inputs({"scope_key": "__org__", "project_ids": financial_projects})
         try:
             payload = read_analysis_projection(
                 self._fetchall,
                 org_id=self._org_id,
                 view_key=view_key,
                 project_ids=project_ids,
+                financial_project_ids=financial_projects,
                 limit=limit,
                 cursor=cursor,
                 granularity=granularity,
@@ -3836,7 +3838,7 @@ class PostgresReadModelProvider:
                 max_limit=max_limit,
             )
             if view_key == "cost_code":
-                contract_links = self._contract_links(project_ids=project_ids)
+                contract_links = self._contract_links(project_ids=financial_projects)
                 base_revision = _text(payload.get("projection_revision"))
                 projection_revision = _a8_canonical_hash(
                     {

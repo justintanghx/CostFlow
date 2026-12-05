@@ -548,6 +548,7 @@ def read_analysis_projection(
     cursor: str,
     granularity: str = "month",
     record_keys: tuple[str, ...] = (),
+    financial_project_ids: tuple[str, ...] | None = None,
     derived_rows_cache: RevisionBoundAnalysisRowsCache | None = None,
     max_limit: int = 250,
 ) -> dict[str, Any]:
@@ -576,6 +577,11 @@ def read_analysis_projection(
         profile = profiles[0] if profiles else {}
         metadata["component_revisions"]["project_profile"] = _int(profile.get("revision"))
     projection_revision = _projection_revision(view_key, metadata)
+    cost_projects = clean_projects if financial_project_ids is None else tuple(sorted(set(financial_project_ids)))
+    if cost_projects != clean_projects:
+        if view_key not in {"fee_category", "cost_code"} or not cost_projects or not set(cost_projects).issubset(clean_projects):
+            raise ReadModelUnavailable("invalid financial scope for analysis projection")
+        projection_revision = _canonical_hash({"revision": projection_revision, "cost_projects": cost_projects})[:24]
     scope_hash = _scope_hash(clean_projects, clean_granularity, clean_record_keys)
     cursor_key = _decode_cursor(
         cursor,
@@ -590,7 +596,7 @@ def read_analysis_projection(
             fetched = _cost_code_rows(
                 fetchall,
                 org_id=org_id,
-                project_ids=clean_projects,
+                project_ids=cost_projects,
                 cursor_key=cursor_key,
                 limit=clean_limit + 1,
                 metadata=metadata,
@@ -612,7 +618,7 @@ def read_analysis_projection(
             fetched = _fee_category_rows(
                 fetchall,
                 org_id=org_id,
-                project_ids=clean_projects,
+                project_ids=cost_projects,
                 cursor_key=cursor_key,
                 limit=clean_limit + 1,
                 metadata=metadata,

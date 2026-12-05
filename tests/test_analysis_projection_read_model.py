@@ -3555,3 +3555,28 @@ def test_validated_cost_code_snapshot_rejects_identity_and_hierarchy_drift(
 
     with pytest.raises(SnapshotValidationError):
         validate_view_snapshot(envelope, expected_scope=scope)
+
+
+@pytest.mark.parametrize("view", ["cost_code", "fee_category"])
+def test_analysis_binds_requested_directory_and_financial_members_independently(monkeypatch, view):
+    expected = ("hidden", "visible")
+    def metadata(fetch, *, project_ids, **kwargs):
+        assert project_ids == expected
+        return {"component_revisions": {"project_count": 2}, "generated_at": "2026-12-05T00:00:00Z"}
+
+    financial_scopes = []
+    def rows(fetch, *, project_ids, **kwargs):
+        financial_scopes.append(project_ids)
+        return []
+
+    monkeypatch.setattr(analysis_projections, "_metadata", metadata)
+    monkeypatch.setattr(analysis_projections, f"_{view}_rows", rows)
+    options = dict(org_id="local", view_key=view, project_ids=expected, limit=10, cursor="")
+    mixed = read_analysis_projection(None, **options, financial_project_ids=("visible",))
+    both = read_analysis_projection(None, **options)
+    assert mixed["project_ids"] == list(expected)
+    assert mixed["component_revisions"]["project_count"] == 2
+    assert financial_scopes == [("visible",), expected]
+    assert mixed["projection_revision"] != both["projection_revision"]
+    with pytest.raises(analysis_projections.ReadModelUnavailable):
+        read_analysis_projection(None, **options, financial_project_ids=("other",))
