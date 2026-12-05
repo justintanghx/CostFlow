@@ -1,0 +1,28 @@
+{
+  "version": "2.4.37",
+  "highlights": {
+    "en": [
+      "FLOW can catch up on recent cloud changes after the desktop reopens.",
+      "Payment and Speed approval imports can renew their scheduling lease while processing."
+    ],
+    "zh-CN": [
+      "重新打开总流程后，可以补收最近的云端变更并核对完整结果。",
+      "Payment 和 Speed 定时审批同步可在入账期间续约。"
+    ]
+  },
+  "source_paths": [
+    "costflow/services/cloud_runtime.py",
+    "costflow/services/source_flow_delta.py",
+    "business_api/api_source_nightly_schedule.py",
+    "business_api/native_approval_import.py"
+  ],
+  "review_sha256": {
+    "README.md": "acf1691227a9a10dc12ef406a585035b488d44432557732cc647b1b0c13e2aa3",
+    "README.zh-CN.md": "509d9e8d8ad06d85032f6934ddb7d0541228930fd0cce7b8e00e3bae733128a2",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
+    "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
+    "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
+    "docs/assets/costflow-architecture-en.svg": "e3f32a306143579e3f0aef804bc22a1fa56c3a81106ae860f0a2dee4713eb857",
+    "docs/assets/costflow-architecture-zh.svg": "9ab738593b74235b40f376fc0daa0fc3a53326e23b9739fb094798e69c54f233"
+  }
+}
