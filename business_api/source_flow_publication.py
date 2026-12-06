@@ -292,7 +292,8 @@ async def prepare_source_flow_contexts(cur, *, admitted, changes):
                 except ReadModelUnavailable:
                     financial = None
                 try:
-                    generation = provider.require_runtime_project_inputs({"scope_key": scope.scope_key, "project_ids": selected})
+                    generation = provider.require_runtime_project_inputs({"view_key": "flow", "scope_key": scope.scope_key,
+                                                                         "project_ids": selected})
                 except ReadModelUnavailable:
                     generation = None
                 rollups = ([_flow_rollup(row) for row in provider._flow_rollup_rows(rollup_selection)]
