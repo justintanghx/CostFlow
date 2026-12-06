@@ -436,7 +436,11 @@ async def lock_projection_scope(cur, job: Mapping):
         if id(cur.connection) == existing.connection and (await cur.fetchone())["transaction_id"] == existing.transaction_id:
             return existing
     scope = await projection_scope(cur, job)
-    guard = await acquire_scope(cur, scope)
+    verify_only = (job.get("job_type") == "rebuild_vendor_resolution"
+                   and (job.get("request_scope") or {}).get("supplier_coverage_check") is True)
+    # A verified read of every supplier row holds the exclusive organization gate.
+    # Its durable coverage receipt does not itself change any financial input.
+    guard = await acquire_scope(cur, scope, write=not verify_only)
     if await projection_scope(cur, job) != scope:
         raise _rejected(409, "project_scope_changed", "Project ownership changed; retry the projection")
     if isinstance(job, dict):

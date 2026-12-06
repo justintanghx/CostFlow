@@ -845,3 +845,99 @@ def test_ramp_audit_only_refresh_keeps_dependency_generation_and_business_inputs
         finally:
             await repository._pool.close()
     _run_async(scenario())
+
+
+@pytest.mark.parametrize("previous_failure", [False, True])
+def test_invalidated_supplier_repaired_without_policy_upgrade(postgres_dsn, monkeypatch, previous_failure):
+    import asyncio
+
+    from business_api.flow_financial_changes import (
+        FinancialLeafBaseline,
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+    )
+    from tests.test_deferred_project_publication_postgres import _initial_financial
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            await _policy_jobs(repository)
+            baseline = await repository.run_queued_compute_jobs(max_jobs=30)
+            assert all(item.status == "succeeded" for item in baseline.items), baseline
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                await publish_financial_leaf_baseline(cur, org_id="local", source_key="", source_records=None,
+                    before=FinancialLeafBaseline({}, 0))
+                await publish_resolved_financial_leaf_outputs(cur, org_id="local", source_key="", source_records=None)
+                await cur.execute("update business_vendor_resolution_rows set recognition_schema_version='' "
+                                  "where source_key='ramp' and record_key='published-1'")
+                assert cur.rowcount == 1
+                if previous_failure:
+                    from business_api.compute_projection_jobs import _enqueue_projection_bootstrap
+                    from business_api.recovery_inputs import recovery_target
+
+                    # Reproduce the former scheduler's misclassification on a new
+                    # input generation. Let the normal worker record the failure.
+                    await cur.execute("""insert into business_dependency_revisions(org_id,scope_key,revision,input_revision)
+                        values('local','project:project-1',1,1) on conflict(org_id,scope_key) do update
+                        set input_revision=business_dependency_revisions.input_revision+1""")
+                    target = await recovery_target(cur)
+                    projects = ["project-1", "deferred-peer"]
+                    targets = {p: await recovery_target(cur, project_id=p) for p in projects}
+                    await _enqueue_projection_bootstrap(cur, repair_sources=[], global_job_types=[
+                        "rebuild_vendor_resolution","recalculate_supplier_rollups","recalculate_project_rollups"],
+                        project_ids=projects,policy_upgrade=True,target=target,targets=[target,*targets.values()],
+                        scoped=False,financial_targets=targets)
+                    await cur.execute("update business_compute_jobs set max_attempts=1 where operation_id=%s",
+                                      ("projection-bootstrap-"+target,))
+            if previous_failure:
+                failed = await repository.run_queued_compute_jobs(max_jobs=8)
+                assert any("recoverable previous policy" in str(i.detail) for i in failed.items), failed
+            protected = ("source_transactions", "cloud_vendor_master", "business_flow_projection_leaf_rows", "cell_state")
+            before = await _business_hashes(repository, protected)
+            queued, jobs = await _policy_jobs(repository)
+            assert queued == ("rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups")
+            assert len(jobs) == 1
+            scope = jobs[0]["request_scope"]
+            assert scope["vendor_input_repair"] and "recognition_policy_upgrade" not in scope
+            assert scope["source_records"] == [{"source_key": "ramp", "record_key": "published-1"}]
+            assert (await _policy_jobs(repository))[0] == ()
+            run = await repository.run_queued_compute_jobs(max_jobs=3)
+            assert len(run.items) == 3 and all(item.status == "succeeded" for item in run.items), run
+            async with repository._pool.connection() as conn:
+                rows = await (await conn.execute("select recognition_schema_version from business_vendor_resolution_rows "
+                                                 "where source_key='ramp' and record_key='published-1'")).fetchall()
+            assert [r["recognition_schema_version"] for r in rows] == ["vendor_names.v6"]
+            if previous_failure:
+                from business_api.postgres_read_models import PostgresReadModelProvider
+
+                follow, checks = await _policy_jobs(repository)
+                assert follow == ("rebuild_vendor_resolution","recalculate_supplier_rollups","recalculate_project_rollups")
+                assert len(checks) == 1 and checks[0]["request_scope"]["supplier_coverage_check"]
+                prior = await repository.run_queued_compute_jobs(max_jobs=8)
+                assert prior.items and all(i.status == "succeeded" for i in prior.items), prior
+                from business_api.vendor_repair_publication import verified_skipped_financial_jobs
+
+                async with repository._pool.connection() as conn, conn.cursor() as cur:
+                    skipped = await verified_skipped_financial_jobs(cur)
+                    assert len(skipped) == len(projects)
+                    await cur.execute("""select coverage.job_ids from business_project_financial_publications pub
+                        join business_project_financial_seals seal on (seal.org_id,seal.input_hash)=(pub.org_id,pub.input_hash)
+                        join business_project_terminal_coverage coverage on coverage.org_id=pub.org_id
+                          and coverage.content_hash=seal.input_proof->'publication'->>'terminal_coverage_hash'
+                        where pub.output_revision=(select max(output_revision) from business_project_rollup_outputs)
+                          and pub.project_id=any(%s::text[])""", (projects,))
+                    published = await cur.fetchall()
+                    assert len(published) == len(projects) and all(skipped <= set(r["job_ids"]) for r in published)
+                provider = PostgresReadModelProvider(postgres_dsn)
+                for project in projects:
+                    await asyncio.to_thread(provider.require_runtime_project_inputs,
+                        {"scope_key":project,"project_ids":(project,),"view_key":"cost_summary"})
+                assert (await _policy_jobs(repository))[0] == ()
+            assert await _business_hashes(repository, protected) == before
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())

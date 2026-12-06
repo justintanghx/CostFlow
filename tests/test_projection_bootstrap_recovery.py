@@ -123,6 +123,12 @@ class _RecoveryCursor:
             return [{"acquired": self.gate_acquired}]
         if statement.startswith("select pg_advisory_xact_lock"):
             return []
+        if statement.startswith("select repair.job_id,repair.project_ids from business_compute_jobs repair"):
+            # These financial histories contain no completed supplier-input repair.
+            assert "repair.status='succeeded'" in statement
+            assert "repair.request_scope->'vendor_input_repair'='true'::jsonb" in statement
+            assert len(params) == 1 and params[0].startswith("projection-bootstrap-")
+            return []
         if statement.startswith("select audit_id from business_mutations"):
             requested = set(params[0].obj)
             if len(params) == 2:

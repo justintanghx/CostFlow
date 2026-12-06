@@ -18,6 +18,10 @@ which only brokers AI calls.
 - reject oversized request bodies before auth or routing
 - temporarily lock login attempts by username/IP after repeated failures
 
+## Supplier recovery after a source update
+
+An empty supplier recognition version marks a source record for resolution against the current directory. The worker resolves those records and verifies their saved source and flow revisions. If an earlier policy bootstrap failed before its project jobs started, the worker preserves those failed jobs. It verifies the coverage of the repaired supplier output, recalculates displayed projects with changed or missing financial inputs, and carries forward existing amounts for projects whose input proofs still match. These publications share a receipt for the project jobs that never ran. A different unresolved failure keeps its own recovery requirement.
+
 ## Server environment
 
 ```text

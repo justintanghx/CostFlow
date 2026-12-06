@@ -661,8 +661,8 @@ def test_project_only_contract_job_derives_record_guard_without_writing_sibling_
         # not authorization to update or republish that leaf's project.
         return DependencyScope(project_ids=("P1", "P2"), source_records=kwargs["records"])
 
-    async def acquire(cur, scope):
-        assert not scope.global_write
+    async def acquire(cur, scope, *, write):
+        assert write and not scope.global_write
         assert scope.source_records == (("speed", "shared"),)
         assert scope.write_project_ids == ("P1",)
         assert "project:P2" in scope.keys and "project:P2" not in scope.write_keys
@@ -695,7 +695,8 @@ def test_project_contract_record_membership_change_fails_existing_lock_recheck(m
     async def expand(cur, **kwargs):
         return DependencyScope(project_ids=("P1",), source_records=kwargs["records"])
 
-    async def acquire(cur, scope):
+    async def acquire(cur, scope, *, write):
+        assert write
         return ScopeGuard(scope, (), 1, 1)
 
     monkeypatch.setattr(dependency_scopes, "_expand_scope", expand)

@@ -1526,6 +1526,28 @@ def test_runtime_org_scope_keeps_view_projects_broader_than_financial_projects()
     assert {row["values"]["project_id"] for row in project_info_rows} == {"p1", "p2"}
 
 
+@pytest.mark.parametrize("still_authorized", [True, False])
+def test_finite_replay_rechecks_authority_before_sending_batch(still_authorized):
+    store = InMemoryChangeEventStore([_event(i) for i in range(41, 130)])
+    calls = []
+
+    async def authorize():
+        calls.append(None)
+        return len(calls) == 1 or still_authorized
+
+    async def read():
+        return [chunk async for chunk in sse_event_stream(store, scope_key="p1",
+            after_event_id=40, through_event_id=129, authorization_check=authorize)]
+
+    chunks = asyncio.run(read())
+    assert len(calls) == 2
+    if still_authorized:
+        events = _iter_sse_events("".join(chunks).splitlines(), CloudScope("u1", "local", "p1", "flow"), stop_event=None)
+        assert [event.sequence for event in events] == list(range(41, 130))
+    else:
+        assert chunks == []
+
+
 def test_finite_event_replay_closes_at_the_observed_head():
     store = InMemoryChangeEventStore([_event(41), _event(42), _event(43)])
     with _client(store, provider=_Provider()) as client:

@@ -1320,6 +1320,14 @@ def test_scalar_edit_full_flow_context_binding(postgres_dsn, monkeypatch, scope_
             await _initial_financial(repository, seed_extension=seed_contract if contract_case else None)
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
+                    if mixed_scopes:
+                        # Hidden projects are searchable in FLOW even without
+                        # a financial publication. Full and incremental reads
+                        # must use the same generation for this catalog.
+                        await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) "
+                                          "values('local','hidden-site','Hidden site')")
+                        await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
+                                          "values('local','hidden-site','no')")
                     await cur.execute("update business_flow_projection_leaf_rows set warning_flags='[\"unrecognized_cost_code\"]'::jsonb "
                                       "where org_id='local' and row_id='published-1-1'")
                     await publish_financial_leaf_baseline(cur, org_id="local", source_key="", source_records=None,

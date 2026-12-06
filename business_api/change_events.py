@@ -472,9 +472,15 @@ async def sse_event_stream(
             after_event_id=cursor,
             limit=200,
         )
+        # Finite replay is one response. Authorize each bounded network write
+        # immediately before yielding it, including the final partial page.
+        frames = []
+        frame_size = 0
+        reached_end = False
         for item in page.items:
             if through_event_id is not None and item.event_sequence > through_event_id:
-                return
+                reached_end = True
+                break
             previous = cursor
             cursor = item.event_sequence
             payload = item.model_dump(mode="json")
@@ -494,14 +500,27 @@ async def sse_event_stream(
                 if enriched:
                     payload["payload"] = {**payload["payload"], **enriched}
             payload["previous_content_hash"] = ""
-            if authorization_check is not None and not await authorization_check():
-                return
-            yield (
+            frame = (
                 f"id: {cursor}\n"
                 "event: business-change\n"
                 f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n"
             )
-        if through_event_id is not None and (cursor >= through_event_id or not page.has_more):
+            if through_event_id is not None:
+                frames.append(frame)
+                frame_size += len(frame.encode("utf-8"))
+                if frame_size < 256 * 1024:
+                    continue
+                frame = "".join(frames)
+                frames.clear()
+                frame_size = 0
+            if authorization_check is not None and not await authorization_check():
+                return
+            yield frame
+        if frames:
+            if authorization_check is not None and not await authorization_check():
+                return
+            yield "".join(frames)
+        if through_event_id is not None and (reached_end or cursor >= through_event_id or not page.has_more):
             return
         if page.has_more:
             continue

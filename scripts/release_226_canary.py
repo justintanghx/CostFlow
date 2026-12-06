@@ -582,13 +582,13 @@ try {
   $failedStep = 'attended_baseline_gui'
   $env:COSTFLOW_MANIFEST_URL = ([string]$canaryInput.feed_url).Substring(0, ([string]$canaryInput.feed_url).LastIndexOf('/'))
   $instructionsPath = Join-Path $workRoot 'ATTENDED-CANARY.txt'
-  [System.IO.File]::WriteAllText($instructionsPath, (($canaryInput.operator_steps -join "`r`n") + "`r`nTimeout: 15 minutes. Only use this isolated Sandbox client."), $utf8)
+  [System.IO.File]::WriteAllText($instructionsPath, (($canaryInput.operator_steps -join "`r`n") + "`r`nTimeout: $($canaryInput.timeout_seconds) seconds. Only use this isolated Sandbox client."), $utf8)
   $canaryObservations.operator_instructions = [ordered]@{
     mode='written-file-and-attended-operator'
     sha256=(Get-FileHash -LiteralPath $instructionsPath -Algorithm SHA256).Hash.ToLowerInvariant()
   }
   $baselineProcess = Start-Process -FilePath $appExe -PassThru
-  $deadline = [DateTime]::UtcNow.AddSeconds(900)
+  $deadline = [DateTime]::UtcNow.AddSeconds([int]$canaryInput.timeout_seconds)
   $baselineHwnd = 0
   while ([DateTime]::UtcNow -lt $deadline -and $baselineHwnd -eq 0) {
     if ((Get-Version $installRoot) -ne [string]$canaryInput.previous_release_version) { throw 'baseline GUI was not witnessed before update' }
@@ -803,6 +803,7 @@ def stage_windows_sandbox(context: Mapping[str, Any]) -> dict[str, Path]:
 
     sandbox_input = {
         "schema": PLAN_SCHEMA,
+        "timeout_seconds": int(context.get("timeout_seconds", 900)),
         "baseline_only": context.get("baseline_only", False),
         "previous_release_version": context["previous_release_version"],
         "context_sha256": context["context_sha256"],
@@ -999,7 +1000,7 @@ class WindowsSandboxRunner:
             )
         updater_path = Path(str(context["updater"]["path"])).resolve()
         before_sha = _sha256(updater_path)
-        staged = stage_windows_sandbox(context)
+        staged = stage_windows_sandbox({**context, "timeout_seconds": self.timeout_seconds})
         try:
             process = subprocess.Popen(
                 [str(DEFAULT_SANDBOX_EXE), str(staged["config_path"])],
@@ -1015,6 +1016,7 @@ class WindowsSandboxRunner:
         deadline = launched_at + self.timeout_seconds
         evidence_path = staged["evidence_path"]
         session_seen = False
+        next_inventory = launched_at
 
         def owned_sessions() -> list[dict[str, Any]]:
             return [dict(row) for row in self.process_inventory()
@@ -1024,10 +1026,20 @@ class WindowsSandboxRunner:
             while time.monotonic() < deadline:
                 if evidence_path.is_file():
                     break
-                sessions = owned_sessions()
-                session_seen = session_seen or bool(sessions)
-                if process.poll() is not None and not sessions and (session_seen or time.monotonic() - launched_at >= 30):
-                    raise CanaryError("Windows Sandbox exited without a canary receipt")
+                if time.monotonic() >= next_inventory:
+                    try:
+                        sessions = owned_sessions()
+                    except subprocess.TimeoutExpired:
+                        # A host inventory timeout says nothing about the guest's state.
+                        # Wait for a fresh identity read or the original overall deadline.
+                        pass
+                    else:
+                        session_seen = session_seen or bool(sessions)
+                        if process.poll() is not None and not sessions and (
+                            session_seen or time.monotonic() - launched_at >= 30
+                        ):
+                            raise CanaryError("Windows Sandbox exited without a canary receipt")
+                    next_inventory = time.monotonic() + (30 if session_seen else 5)
                 time.sleep(1)
             else:
                 raise CanaryError("Windows Sandbox canary timed out")

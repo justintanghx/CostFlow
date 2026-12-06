@@ -67,7 +67,8 @@ async def capture_flow_change_baselines(cur, *, user, project_ids):
             try:
                 generations[generation_key] = await _build_with_transaction_reader(cur, lambda fetchall, scope=scope:
                     PostgresReadModelProvider("", org_id=user.org_id, query_runner=fetchall, query_runner_trust_jsonb=True)
-                        .require_runtime_project_inputs({"scope_key": scope.scope_key, "project_ids": scope.project_ids}))
+                        .require_runtime_project_inputs({"view_key": "flow", "scope_key": scope.scope_key,
+                                                         "project_ids": scope.project_ids}))
             except ReadModelUnavailable:
                 generations[generation_key] = None
         if scope.scope_key == "__org__":
@@ -120,7 +121,7 @@ async def publish_scalar_flow_scopes(cur, *, admitted, before_image, after_image
                 provider = PostgresReadModelProvider("", org_id=admitted[0][0].scope.org_id,
                     query_runner=fetchall, query_runner_trust_jsonb=True)
                 return (provider.financial_summary(project_ids=selected or (() if project == "__org__" else (project,)), scope_key=project),
-                    provider.require_runtime_project_inputs({"scope_key": project, "project_ids": selected}))
+                    provider.require_runtime_project_inputs({"view_key": "flow", "scope_key": project, "project_ids": selected}))
 
             financial_by_scope[(project, selected)] = await _build_with_transaction_reader(cur, read_financial)
 

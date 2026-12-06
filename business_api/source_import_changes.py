@@ -460,17 +460,16 @@ async def supports_resolved_source_scope(cur, *, org_id, source_key, record_keys
         return False
     await cur.execute(f"""with latest as (
         select max(output_revision) as revision from business_project_rollup_outputs
-      ), {canonical_flow_cost_facts_cte()}
+      ), {canonical_flow_cost_facts_cte(record_scoped=True)}
       select (select revision is not null from latest)
-        and not exists(select 1 from business_project_financial_snapshot_read snapshot,latest
-          where snapshot.org_id=%s and snapshot.output_revision=latest.revision
+        and not exists(select 1 from business_project_financial_snapshot_read snapshot
+          where snapshot.org_id=%s and snapshot.output_revision=(select revision from latest)
             and snapshot.input_proof#>>'{{inputs,rules}}' is distinct from %s)
         and not exists(select 1 from canonical_flow_cost_facts fact
           left join business_flow_leaf_financial_fingerprints baseline
             on baseline.org_id=fact.org_id and baseline.row_id=fact.row_id
-          where fact.source_key=%s and fact.record_key=any(%s::text[])
-            and fact.include_in_dynamic='yes' and baseline.output_hash is null) as supported""",
-        (org_id, org_id, _FINANCIAL_SCOPE_RULES, source_key, list(record_keys)))
+          where fact.include_in_dynamic='yes' and baseline.output_hash is null) as supported""",
+        (org_id, [source_key] * len(record_keys), list(record_keys), org_id, org_id, _FINANCIAL_SCOPE_RULES))
     return bool((await cur.fetchone())["supported"])
 
 
