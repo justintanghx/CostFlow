@@ -931,6 +931,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     retired_projects = [row["project_id"] for row in await cur.fetchall()]
     repair_projects = list(retired_projects)
     global_financial_repair = False
+    statuses = None
     if deferred:
         from .deferred_project_publication import read_project_input_statuses
         from .project_publication_inputs import global_financial_repair_required
@@ -995,7 +996,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
             repair_projects = retired_projects + [project for project in project_ids
                                if statuses[project]["state"] in {"failed", "unsealed"}]
         except ReadModelUnavailable:
-            pass  # The same invalid proof still requires the bounded global plan.
+            statuses = None  # An invalid proof cannot authorize carrying prior values forward.
     if repair_projects and global_job_types and PROJECT_ROLLUP_JOB_TYPE not in global_job_types:
         global_job_types.append(PROJECT_ROLLUP_JOB_TYPE)
 
@@ -1065,6 +1066,19 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
                     "comparison_project_ids": list(scope.project_ids), "financial_scope_pending": True,
                     "vendor_input_repair": True})
 
+    if (deferred and repair_projects and not repair_sources and not state.get("vendor_missing")
+            and not state.get("supplier_missing") and not state.get("contract_rollup_missing")
+            and statuses is not None):
+        from .vendor_repair_publication import publication_recovery_scopes
+        original = "projection-bootstrap-" + await recovery_target(cur, input_versions=input_versions)
+        plan = await publication_recovery_scopes(cur, original, statuses)
+        if plan and plan[1]:
+            recovery, scopes = plan
+            return await _enqueue_projection_bootstrap(cur, repair_sources=[], global_job_types=[
+                    VENDOR_RESOLUTION_JOB_TYPE, SUPPLIER_ROLLUP_JOB_TYPE, PROJECT_ROLLUP_JOB_TYPE],
+                project_ids=[], policy_upgrade=False, target=recovery, targets=[recovery], scoped=True,
+                financial_targets={}, supplier_publication_scopes=scopes)
+
     if repair_sources or global_job_types:
         # The operation scope is global even after one upstream stage succeeds.
         # Retain its per-project targets too, so that progress cannot re-admit
@@ -1126,7 +1140,7 @@ async def _projection_recovery_target_retained(cur, target, *, failed_only=False
 async def _enqueue_projection_bootstrap(cur, *, repair_sources, global_job_types, project_ids,
                                         policy_upgrade, target, targets, scoped, financial_targets,
                                         empty_financial=False, candidate_only=False, integrity_repair=False,
-                                        vendor_repair_scope=None):
+                                        vendor_repair_scope=None, supplier_publication_scopes=None):
     from psycopg.types.json import Jsonb
 
     # Admission and all job inserts remain in the caller's existing transaction
@@ -1202,6 +1216,19 @@ async def _enqueue_projection_bootstrap(cur, *, repair_sources, global_job_types
     )
     if not await cur.fetchone():
         return ()
+    if supplier_publication_scopes:
+        from .file_imports import _queue_jobs
+        from .impact import ImpactGraph
+        from .vendor_repair_publication import queue_coverage_check
+        base = ImpactGraph().resolve("upsert", "vendor_master")
+        await queue_coverage_check(cur, audit_id=audit_id, operation_id=operation_id, diagnostics_id=diagnostics_id,
+                                   predecessor=supplier_publication_scopes[0])
+        impact = base.model_copy(update={"compute_jobs": [PROJECT_ROLLUP_JOB_TYPE]})
+        for scope in supplier_publication_scopes:
+            await _queue_jobs(cur, impact, audit_id=audit_id, operation_id=operation_id, diagnostics_id=diagnostics_id,
+                source_detail="recover financial publication after supplier resolution", rows_imported=0, rows_skipped=0,
+                project_ids=scope["write_project_ids"], request_scope=scope)
+        return tuple(global_job_types)
     if vendor_repair_scope:
         from .file_imports import _queue_jobs
         from .impact import ImpactGraph

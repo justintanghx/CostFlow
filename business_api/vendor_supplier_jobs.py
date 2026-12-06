@@ -472,6 +472,9 @@ async def rebuild_vendor_resolution(
         require_recognition_runtime_policy()
         await _require_policy_job(cur, job)
     guard = await lock_projection_scope(cur, job)
+    if scope.get("supplier_coverage_check") is True:
+        from .vendor_repair_publication import verify_repaired_supplier_coverage
+        return await verify_repaired_supplier_coverage(cur, job, guard)
     operation_id = _text(job.get("operation_id"))
     source_key = _text(job.get("source_key"))
     source_batch_id = _text(job.get("source_batch_id"))

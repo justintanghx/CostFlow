@@ -81,6 +81,9 @@ async def prepare_deferred_publication(cur, job):
         raise ProjectPublicationInputsChanged("project publication awaits queued inputs")
     if demand:
         return await _prepare_project_materialization(cur, job, snapshot)
+    if "unchanged_supplier_inputs" in (job.get("request_scope") or {}):
+        from .vendor_repair_publication import prepare_unchanged_inputs
+        return await prepare_unchanged_inputs(cur, job, snapshot)
     return await _prepare_financial_publication(cur, job, snapshot)
 
 
@@ -210,6 +213,9 @@ async def rebuild_project_analysis(cur, job):
 
     if (job.get("request_scope") or {}).get("publication_mode") == DEFERRED_PUBLICATION_MODE:
         prepared = job.get("_deferred_prepared")
+        from .vendor_repair_publication import UnchangedSupplierInputs, publish_unchanged_inputs
+        if isinstance(prepared, UnchangedSupplierInputs):
+            return await publish_unchanged_inputs(cur, job, prepared)
         if not isinstance(prepared, PreparedFinancialPublication):
             raise ReadModelUnavailable("financial publication requires a prepared input snapshot")
         return await _publish_project_financial_inputs(cur, job, job["_dependency_guard"], prepared)
@@ -471,16 +477,21 @@ async def _publish_project_financial_inputs(cur, job, guard, plan):
         comparisons[row["project_id"]].append({**row, **{
             key: str(row[key]) if row[key] is not None else None for key in ("ledger_amount", "flow_amount")}})
     del rows
+    from .vendor_repair_publication import verified_skipped_financial_jobs
+
+    shared_skips = await verified_skipped_financial_jobs(cur) if projects else set()
     coverage_refs = {}
+    by_project = {}
     for project in projects:
-        ids = tuple(publication_terminal_coverage(terminal_jobs, project))
+        ids = tuple(sorted(shared_skips.union(publication_terminal_coverage(terminal_jobs, project))))
+        by_project[project] = ids
         if ids not in coverage_refs:
             coverage_refs[ids] = await persist_terminal_coverage(cur, org_id="local", job_ids=ids)
     publication = {project: {**plan.publication[project],
         "source_coverage": plan.source_coverage,
         "ledger_comparison_hash": comparison_content_hash(comparisons[project]),
         "ledger_comparison_input_hash": job.get("_ledger_comparison_input_hashes", {}).get(project, ""),
-        "terminal_coverage_hash": coverage_refs[tuple(publication_terminal_coverage(terminal_jobs, project))],
+        "terminal_coverage_hash": coverage_refs[by_project[project]],
     } for project in projects}
     proofs = await capture_project_input_proofs(cur, org_id="local", project_ids=projects, guard=guard,
                                                snapshot=plan.snapshot, include_hash=False, financial_only=True)
