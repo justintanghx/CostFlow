@@ -9,9 +9,9 @@
 整合项目预算、合同、审批及付款数据，支持动态成本追踪、多维度分析与成本核对。
 
 <!-- release:start -->
-**桌面端已发布版本：[2.4.36](https://github.com/justintanghx/CostFlow/tree/v2.4.36) · Windows x64**
+**桌面端已发布版本：[2.4.37](https://github.com/justintanghx/CostFlow/tree/v2.4.37) · Windows x64**
 
-[下载 Windows 安装程序（Full Setup）](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.36.exe) · [源码标签](https://github.com/justintanghx/CostFlow/tree/v2.4.36)
+[下载 Windows 安装程序（Full Setup）](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.37.exe) · [源码标签](https://github.com/justintanghx/CostFlow/tree/v2.4.37)
 
 首次安装请使用上方 Full Setup；已安装用户请使用软件内的更新提示。
 <!-- release:end -->
@@ -73,12 +73,12 @@ CostFlow 将 Lark 和 Ramp 导出的记录整理到共享成本工作台。团�
 ## 已发布版本与后续方向
 
 <!-- highlights:start -->
-**2.4.36 已发布能力**
+**2.4.37 已发布能力**
 
-- 简写地址按项目归集，紧随地址的施工指令保留在原始说明。
-- 付款明细保留原文和分项金额。
+- 重新打开总流程后，可以补收最近的云端变更并核对完整结果。
+- Payment 和 Speed 定时审批同步可在入账期间续约。
 
-已发布源码: [`533a543bd242`](https://github.com/justintanghx/CostFlow/commit/533a543bd24289c640a00f1939ec35bf96c07208).
+已发布源码: [`d942b0359136`](https://github.com/justintanghx/CostFlow/commit/d942b0359136da9400f2731ca58b0403fd7bc042).
 <!-- highlights:end -->
 
 **后续方向：** 持续改善审阅清晰度、大数据量响应、整合可靠性及账户体验。3.0 仍在开发，不属于本文列出的已发布能力；具体优先级与发版时间以验证结果为准。

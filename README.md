@@ -9,9 +9,9 @@
 Integrates project budgets, contracts, approvals, and payments to support cost tracking, multidimensional analysis, and reconciliation.
 
 <!-- release:start -->
-**Published desktop release: [2.4.36](https://github.com/justintanghx/CostFlow/tree/v2.4.36) · Windows x64**
+**Published desktop release: [2.4.37](https://github.com/justintanghx/CostFlow/tree/v2.4.37) · Windows x64**
 
-[Download Windows installer (Full Setup)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.36.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.36)
+[Download Windows installer (Full Setup)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.37.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.37)
 
 For a new installation, use Full Setup above. For an existing installation, use the in-app update prompt.
 <!-- release:end -->
@@ -73,12 +73,12 @@ The repository is private, so source and GitHub release pages require repository
 ## Published version and direction
 
 <!-- highlights:start -->
-**Available in 2.4.36**
+**Available in 2.4.37**
 
-- Short work-order addresses are grouped without the trailing repair instruction.
-- Payment details keep their original source text and amount.
+- FLOW can catch up on recent cloud changes after the desktop reopens.
+- Payment and Speed approval imports can renew their scheduling lease while processing.
 
-Published source: [`533a543bd242`](https://github.com/justintanghx/CostFlow/commit/533a543bd24289c640a00f1939ec35bf96c07208).
+Published source: [`d942b0359136`](https://github.com/justintanghx/CostFlow/commit/d942b0359136da9400f2731ca58b0403fd7bc042).
 <!-- highlights:end -->
 
 **Planned work:** continue improving review clarity, large-data responsiveness, integration reliability, and account experience. Version 3.0 work is in development; it is not included in the published capabilities described here. Priorities and release timing remain subject to verification.
