@@ -21,11 +21,11 @@ REQUIRED_KEYS = {
     "identity_contract",
     "duplicate_paths",
     "cloud_readiness",
+    "shipping_authority",
 }
 
 ALLOWED_DUPLICATE_STATUSES = {
     "keep_primary",
-    "compat_fallback",
     "legacy_pending_removal",
     "retired",
     "test_only",
@@ -33,6 +33,13 @@ ALLOWED_DUPLICATE_STATUSES = {
 }
 
 ALLOWED_CLOUD_READINESS = {"ready", "partial", "blocked"}
+
+SHIPPING_AUTHORITIES = {
+    "postgresql_api_only",
+    "verified_snapshot_client",
+    "local_private_allowlist",
+    "retired_local_architecture",
+}
 
 
 def _load_feature_map() -> list[dict]:
@@ -58,6 +65,8 @@ def test_feature_map_entries_are_complete() -> None:
         assert isinstance(entry["identity_contract"], dict)
         assert isinstance(entry["duplicate_paths"], list)
         assert entry["cloud_readiness"] in ALLOWED_CLOUD_READINESS
+        authority = entry["shipping_authority"].partition(";")[0].strip()
+        assert authority in SHIPPING_AUTHORITIES, (entry["feature_id"], authority)
 
 
 def test_feature_ids_are_unique() -> None:
