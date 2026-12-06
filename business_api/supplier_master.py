@@ -109,6 +109,7 @@ async def supplement_refresh_suppliers(cur, job, *, source_key=""):
             continue
         groups[supplier_spelling_key(name)].append(name)
     changed = []
+    changed_names = []
     for key, names in groups.items():
         identity = "supplier-auto-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
         await cur.execute(
@@ -143,13 +144,14 @@ async def supplement_refresh_suppliers(cur, job, *, source_key=""):
              Jsonb(dict(row)), revision - 1),
         )
         changed.append(identity)
+        changed_names.extend(names)
     if changed:
         # Only matching raw names need recomputation; source/flow amounts stay intact.
         await cur.execute(
             """update business_vendor_resolution_rows set recognition_schema_version=''
             where org_id=%s and raw_payee=any(%s)
             returning source_key,record_key""",
-            ("local", [name for names in groups.values() for name in names]),
+            ("local", changed_names),
         )
         job["_supplemented_source_records"] = [dict(row) for row in await cur.fetchall()]
     return changed

@@ -845,3 +845,49 @@ def test_ramp_audit_only_refresh_keeps_dependency_generation_and_business_inputs
         finally:
             await repository._pool.close()
     _run_async(scenario())
+
+
+def test_invalidated_supplier_repaired_without_policy_upgrade(postgres_dsn, monkeypatch):
+    from business_api.flow_financial_changes import (
+        FinancialLeafBaseline,
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+    )
+    from tests.test_deferred_project_publication_postgres import _initial_financial
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            await _policy_jobs(repository)
+            baseline = await repository.run_queued_compute_jobs(max_jobs=30)
+            assert all(item.status == "succeeded" for item in baseline.items), baseline
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                await publish_financial_leaf_baseline(cur, org_id="local", source_key="", source_records=None,
+                    before=FinancialLeafBaseline({}, 0))
+                await publish_resolved_financial_leaf_outputs(cur, org_id="local", source_key="", source_records=None)
+                await cur.execute("update business_vendor_resolution_rows set recognition_schema_version='' "
+                                  "where source_key='ramp' and record_key='published-1'")
+                assert cur.rowcount == 1
+            protected = ("source_transactions", "cloud_vendor_master", "business_flow_projection_leaf_rows", "cell_state")
+            before = await _business_hashes(repository, protected)
+            queued, jobs = await _policy_jobs(repository)
+            assert queued == ("rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups")
+            assert len(jobs) == 1
+            scope = jobs[0]["request_scope"]
+            assert scope["vendor_input_repair"] and "recognition_policy_upgrade" not in scope
+            assert scope["source_records"] == [{"source_key": "ramp", "record_key": "published-1"}]
+            assert (await _policy_jobs(repository))[0] == ()
+            run = await repository.run_queued_compute_jobs(max_jobs=3)
+            assert len(run.items) == 3 and all(item.status == "succeeded" for item in run.items), run
+            async with repository._pool.connection() as conn:
+                rows = await (await conn.execute("select recognition_schema_version from business_vendor_resolution_rows "
+                                                 "where source_key='ramp' and record_key='published-1'")).fetchall()
+            assert [r["recognition_schema_version"] for r in rows] == ["vendor_names.v6"]
+            assert await _business_hashes(repository, protected) == before
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
