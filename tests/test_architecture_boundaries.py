@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ast
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -61,3 +63,26 @@ def test_allowlist_entries_reference_known_features() -> None:
         assert entry["risk_level"] in {"low", "medium", "high"}
         assert str(entry["target_repository"]).strip()
         assert str(entry["planned_phase"]).strip()
+
+
+def test_costflow_package_has_no_launcher_imports() -> None:
+    violations = []
+    for path in sorted((ROOT / "costflow").rglob("*.py")):
+        tree = ast.parse(path.read_bytes(), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                modules = [node.module or ""]
+            else:
+                continue
+            if any(module.split(".")[0] == "CostFlow" for module in modules):
+                violations.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+    assert not violations, "Package imports desktop launcher: " + ", ".join(violations)
+
+
+def test_legacy_lark_ramp_transformer_is_byte_identical() -> None:
+    path = ROOT / "costflow" / "integrations" / "legacy_lark_ramp_transformer.py"
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == (
+        "7e913721ef0e7da9c399844260e20c60055ebaa21a235251bf87db782ce86f66"
+    )
