@@ -1,0 +1,18 @@
+﻿start,end,disposition,evidence or authority
+3,6,role and navigation,root / development and storage references
+10,25,authority and destructive decisions,minimal root; storage lifecycle runbook
+29,33,placement judgment,existing package structure; human architecture reference
+34,34,application path contract,costflow/paths.py; tests/test_paths.py; docs/DEVELOPMENT.md section 7
+35,35,direct absolute imports enforced,tests/test_architecture_boundaries.py::test_costflow_package_has_no_launcher_imports
+36,37,exact bytes enforced,tests/test_architecture_boundaries.py::test_legacy_lark_ramp_transformer_is_byte_identical; .gitattributes
+38,39,credential handling judgment,minimal root; docs/LARK_PRIVATE_CREDENTIAL_SETUP.md
+43,50,scope and terminal judgment,minimal root; feature-specific user-entry checks
+51,54,gate mechanics,scripts/check.ps1; scripts/phase7s_pytest_lanes.py; .github/workflows/ci.yml
+55,56,task lifecycle judgment,minimal root; docs/STORAGE_LIFECYCLE_RUNBOOK.md
+60,71,evidence selection judgment,minimal root; scripts/check.ps1 selects required lanes
+75,79,generated-doc freshness and editorial judgment,scripts/gen_docs.py --check; tests/test_gen_docs.py; minimal root
+80,82,existing gate mechanics,scripts/check.ps1; .github/workflows/ci.yml
+86,98,storage and backup operator contract,docs/STORAGE_LIFECYCLE_RUNBOOK.md; scripts/storage_lifecycle_audit.py is an inventory
+102,112,release-specific operator and gate contract,docs/BUILD_EXE.md; scripts/production_deploy_gate.py; docs/STORAGE_LIFECYCLE_RUNBOOK.md
+113,123,release publishing contract,docs/README_RELEASE_MAINTENANCE.md; scripts/publish_release_readme.py; tests/test_release_readme.py
+127,139,report / terminal judgment and repeated checklist,minimal root; candidate gate; operator documentation

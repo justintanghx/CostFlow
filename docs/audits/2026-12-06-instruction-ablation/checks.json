@@ -1,0 +1,13 @@
+{
+  "candidate": "6bf44f0d1bb46d6d82acc4e1136b9d9f7217af4d",
+  "tests": 20,
+  "failures": 0,
+  "errors": 0,
+  "skips": 0,
+  "compile_python": "3.13",
+  "ruff": "0.15.15",
+  "gen_docs_check": "passed",
+  "actions_run": "47628478310",
+  "hosted_steps_executed": 0,
+  "hosted_gate": "blocked at billing"
+}

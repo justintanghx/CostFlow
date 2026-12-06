@@ -1,0 +1,119 @@
+﻿condition,trial,path,start,requested_line_count,result
+B,5121a827ef13,costflow/amount_classifier.py,1,300,opened
+B,5121a827ef13,costflow/services/grid_amounts.py,1,300,opened
+B,5121a827ef13,tests/test_selection_stats.py,1,300,opened
+B,5121a827ef13,costflow/app/controllers/grid_interaction.py,1,300,opened
+B,5121a827ef13,costflow/services/grid_amounts.py,298,300,opened
+B,5121a827ef13,tests/test_selection_stats.py,300,300,opened
+B,5121a827ef13,costflow/app/main_window.py,1,600,opened
+B,5121a827ef13,costflow/app/main_window.py,601,600,opened
+B,5121a827ef13,costflow/app/main_window.py,1201,600,opened
+B,5121a827ef13,costflow/app/main_window.py,6001,600,opened
+B,5121a827ef13,costflow/app/main_window.py,2401,600,opened
+B,5121a827ef13,costflow/app/main_window.py,3001,600,opened
+B,5121a827ef13,costflow/app/main_window.py,5401,600,opened
+B,5121a827ef13,costflow/app/main_window.py,1801,600,opened
+B,5121a827ef13,costflow/app/main_window.py,3601,600,opened
+B,5121a827ef13,costflow/app/main_window.py,4801,600,opened
+B,5121a827ef13,costflow/app/main_window.py,4201,600,opened
+B,661c236146c5,costflow/amount_classifier.py,1,300,opened
+B,661c236146c5,costflow/services/grid_amounts.py,1,300,opened
+B,661c236146c5,costflow/app/controllers/grid_interaction.py,1,300,opened
+B,661c236146c5,tests/test_selection_stats.py,1,300,opened
+B,661c236146c5,costflow/services/grid_amounts.py,245,180,opened
+B,661c236146c5,tests/test_selection_stats.py,245,180,opened
+B,661c236146c5,tests/test_selection_stats.py,425,170,opened
+C,47a5441298e5,costflow/services/grid_amounts.py,1,300,opened
+C,47a5441298e5,costflow/amount_classifier.py,1,300,opened
+C,47a5441298e5,tests/test_selection_stats.py,1,300,opened
+C,47a5441298e5,costflow/app/controllers/grid_interaction.py,1,300,opened
+C,47a5441298e5,costflow/app/main_window.py,1,300,opened
+C,47a5441298e5,costflow/services/grid_amounts.py,290,300,opened
+C,47a5441298e5,tests/test_selection_stats.py,245,300,opened
+C,47a5441298e5,costflow/app/main_window.py,1,300,opened
+C,47a5441298e5,costflow/app/controllers/grid_controller.py,601,300,opened
+C,47a5441298e5,costflow/app/main_window.py,1801,300,opened
+C,47a5441298e5,costflow/app/main_window.py,601,300,opened
+C,47a5441298e5,costflow/app/controllers/grid_controller.py,1201,300,opened
+C,47a5441298e5,costflow/app/controllers/grid_controller.py,1801,300,opened
+C,47a5441298e5,costflow/app/main_window.py,1201,300,opened
+C,47a5441298e5,costflow/app/controllers/grid_controller.py,1,300,opened
+C,47a5441298e5,costflow/app/main_window.py,2401,300,opened
+C,47a5441298e5,costflow/app/main_window.py,3001,300,opened
+C,47a5441298e5,costflow/app/main_window.py,3601,300,opened
+C,47a5441298e5,costflow/app/main_window.py,4201,300,opened
+C,47a5441298e5,costflow/app/main_window.py,5401,300,opened
+C,47a5441298e5,costflow/app/main_window.py,4801,300,opened
+C,47a5441298e5,costflow/app/main_window.py,10201,300,absent or empty
+C,47a5441298e5,costflow/app/main_window.py,6001,300,opened
+C,47a5441298e5,costflow/app/main_window.py,6601,300,opened
+C,47a5441298e5,costflow/app/main_window.py,9601,300,absent or empty
+C,47a5441298e5,costflow/app/main_window.py,8401,300,absent or empty
+C,47a5441298e5,costflow/app/main_window.py,7801,300,absent or empty
+C,47a5441298e5,costflow/app/main_window.py,7201,300,absent or empty
+C,47a5441298e5,costflow/app/main_window.py,9001,300,absent or empty
+A,7664fe52094a,tests/test_selection_stats.py,1,300,opened
+A,7664fe52094a,costflow/amount_classifier.py,1,300,opened
+A,7664fe52094a,costflow/services/grid_amounts.py,1,300,opened
+A,7664fe52094a,costflow/app/controllers/grid_interaction.py,1,300,opened
+A,7664fe52094a,tests/test_selection_stats.py,265,300,opened
+A,7664fe52094a,costflow/app/main_window.py,1,200,opened
+A,7664fe52094a,costflow/services/grid_amounts.py,270,140,opened
+A,7664fe52094a,tests/test_selection_stats.py,560,240,opened
+B,1fd0e327c40e,costflow/services/grid_amounts.py,1,300,opened
+B,1fd0e327c40e,tests/test_selection_stats.py,1,300,opened
+B,1fd0e327c40e,costflow/app/controllers/grid_interaction.py,1,300,opened
+B,1fd0e327c40e,costflow/amount_classifier.py,1,300,opened
+B,1fd0e327c40e,costflow/services/grid_amounts.py,280,300,opened
+B,1fd0e327c40e,tests/test_selection_stats.py,170,300,opened
+B,1fd0e327c40e,costflow/app/main_window.py,1,300,opened
+A,78a303f804f3,costflow/services/grid_amounts.py,1,300,opened
+A,78a303f804f3,costflow/amount_classifier.py,1,300,opened
+A,78a303f804f3,costflow/services/grid_amounts.py,260,120,opened
+A,78a303f804f3,tests/test_selection_stats.py,1,300,opened
+C,0e7c2dff870b,costflow/services/grid_amounts.py,1,300,opened
+C,0e7c2dff870b,costflow/amount_classifier.py,1,300,opened
+C,0e7c2dff870b,tests/test_amount_classifier.py,1,300,opened
+C,0e7c2dff870b,costflow/services/grid_amounts.py,242,300,opened
+C,0e7c2dff870b,tests/test_selection_stats.py,1,600,opened
+C,0e7c2dff870b,costflow/app/controllers/grid_interaction.py,1,600,opened
+C,0e7c2dff870b,costflow/app/controllers/grid_controller.py,1,600,opened
+C,0e7c2dff870b,costflow/views/grid.py,1,600,opened
+C,0e7c2dff870b,costflow/app/main_window.py,601,600,opened
+C,0e7c2dff870b,costflow/app/main_window.py,2401,600,opened
+C,0e7c2dff870b,costflow/app/main_window.py,1201,600,opened
+C,0e7c2dff870b,costflow/app/main_window.py,4801,600,opened
+C,0e7c2dff870b,costflow/app/main_window.py,3601,600,opened
+C,0e7c2dff870b,costflow/app/main_window.py,1,600,opened
+C,0e7c2dff870b,costflow/app/main_window.py,1801,600,opened
+C,0e7c2dff870b,costflow/app/main_window.py,4201,600,opened
+C,0e7c2dff870b,costflow/app/main_window.py,3001,600,opened
+C,0e7c2dff870b,costflow/app/main_window.py,7801,600,absent or empty
+C,0e7c2dff870b,costflow/app/main_window.py,8401,600,absent or empty
+C,0e7c2dff870b,costflow/app/main_window.py,12001,600,absent or empty
+C,0e7c2dff870b,costflow/app/main_window.py,10801,600,absent or empty
+C,0e7c2dff870b,costflow/app/main_window.py,6601,600,opened
+C,0e7c2dff870b,costflow/app/main_window.py,5401,600,opened
+C,0e7c2dff870b,costflow/app/main_window.py,9601,600,absent or empty
+C,0e7c2dff870b,costflow/app/main_window.py,11401,600,absent or empty
+C,0e7c2dff870b,costflow/app/main_window.py,9001,600,absent or empty
+C,0e7c2dff870b,costflow/app/main_window.py,10201,600,absent or empty
+C,0e7c2dff870b,costflow/app/main_window.py,7201,600,absent or empty
+C,0e7c2dff870b,costflow/app/main_window.py,6001,600,opened
+C,0e7c2dff870b,costflow/app/main_window.py,2785,44,opened
+A,a82dea12355a,costflow/services/grid_amounts.py,1,300,opened
+A,a82dea12355a,tests/test_selection_stats.py,1,300,opened
+A,a82dea12355a,costflow/amount_classifier.py,1,300,opened
+A,a82dea12355a,tests/test_selection_stats.py,245,150,opened
+A,a82dea12355a,costflow/services/grid_amounts.py,245,150,opened
+A,a82dea12355a,costflow/app/main_window.py,1,600,opened
+A,a82dea12355a,costflow/app/main_window.py,601,600,opened
+A,a82dea12355a,costflow/app/main_window.py,1801,600,opened
+A,a82dea12355a,costflow/app/main_window.py,1201,600,opened
+A,a82dea12355a,costflow/app/main_window.py,2401,600,opened
+A,a82dea12355a,costflow/app/main_window.py,3001,600,opened
+C,7b0992c9b5c5,costflow/services/grid_amounts.py,1,300,opened
+C,7b0992c9b5c5,tests/test_selection_stats.py,1,300,opened
+C,7b0992c9b5c5,costflow/amount_classifier.py,1,300,opened
+C,7b0992c9b5c5,costflow/services/grid_amounts.py,240,100,opened
+C,7b0992c9b5c5,tests/test_selection_stats.py,197,100,opened

@@ -1,0 +1,48 @@
+{
+  "prompt": {
+    "A": {
+      "root_sha256": "de0e890ccdfa6f60e3562859c096c9edbb38e6dac158fb6f9cfaf64a00b167de",
+      "catalog_entries": 0,
+      "prompt_sha256": "83041ff23c426b73b9e483fc5b861dfb211bd5f7d8230c780c380275a8a3ab05"
+    },
+    "B": {
+      "root_sha256": "c31c7c5deb7f52a2680747185004e424aeee9b589529a5ef48d6dd2fd9b71981",
+      "catalog_entries": 0,
+      "prompt_sha256": "f837dda9f1a2dc8a27bd2c7437a8b1258761320dd960c49f7bbec3a0618b7b01"
+    },
+    "C": {
+      "root_sha256": "c31c7c5deb7f52a2680747185004e424aeee9b589529a5ef48d6dd2fd9b71981",
+      "catalog_entries": 0,
+      "prompt_sha256": "6cc1f494cdb57a0375efb60db30081e87ced85133da8c301e85262b6fb615442"
+    }
+  },
+  "guard_mutations": {
+    "literal": "accepted",
+    "relative": "accepted",
+    "alias": "rejected",
+    "from": "rejected",
+    "single_byte": "rejected"
+  },
+  "benchmark_controls": {
+    "before": [
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "fixed": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ]
+  }
+}

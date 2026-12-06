@@ -1,0 +1,173 @@
+﻿path,baseline_bytes,candidate_bytes,baseline_blob,role,disposition,R,M,J,H,X
+.cursor/mcp.json,177,177,d53e14c1d02aeea298c857481104fd523c626f8f,tool configuration,retained tool configuration,0,0,0,0,1
+.github/diagnostics/native-minimum-a-nodes.txt,10744,10744,731deff1a0db441e933e9b69dd1fc9a376f1ba78,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+.github/diagnostics/native-minimum-b-nodes.txt,204,204,37383dd76bd4a328416853c5696c393794914b57,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+.github/workflows/ci.yml,8619,8619,42c5a1b7d05254042f528b50cd53ceb7750f1ea6,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+.github/workflows/cloud-unsigned-generic.yml,7314,7314,a6a3189755dc4c258fb30a535c7ebef84ec67e80,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+.github/workflows/native-minimum-diagnostic.yml,10260,10260,81ed601b732538ea721be92e49cae39a84f8d5be,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+.github/workflows/native-windows-capability.yml,8767,8767,575bbc5a1f95426ff6849cfe7da27d79d1a1a6b6,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+.github/workflows/ten-service-cloud-rehearsal.yml,9415,9415,8ff142caa8301309c0737c03245ba63f3f414db7,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+.pre-commit-config.yaml,643,643,d820ce9349211d0b5e5cf90e3558a8fda1ff4d84,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+AGENTS.md,7964,828,45afe313a98808aa14764cabaaaf37d0e5b67fca,agent instructions,replaced by tested C root,1,61,13,2,0
+CHANGELOG.md,44881,44881,831cbed79b1a7b23f51c1f9fd7d133ebe26c9169,planning/history or mixed reference,retained planning/history or mixed reference,137,140,9,86,0
+CONTEXT.md,8347,8347,a795b59b63fa212bc823accb3d34d9c5b46ec0f6,human/domain or operating reference,domain vocabulary retained for independent human use; withheld in C,2,47,2,21,0
+HOTFIX_WRITE_PATH_MATRIX.md,6205,6205,aeb1c8672735cc8d2edbde7eeb07e4598df9b5d1,human/domain or operating reference,retained human/domain or operating reference,4,2,1,40,0
+README.md,8064,8064,0234a055ea17a614c9475e5f942ed4e1c751bddc,human/domain or operating reference,retained human/domain or operating reference,34,4,9,29,2
+README.zh-CN.md,6980,6980,7ef6353a687ec06fc46f4a6ecab2167615f41f98,human/domain or operating reference,retained human/domain or operating reference,31,3,9,41,2
+admin_service/README.md,3913,3913,04c851ce0c6339212e4a541dd4efc837a114bc2c,human/domain or operating reference,retained human/domain or operating reference,13,5,0,13,11
+admin_service/RUN_OCC_ON_SERVER.txt,12892,12892,dacb869484c50fbc38aeeeb6ee02f81996362724,human/domain or operating reference,retained human/domain or operating reference,1,0,0,0,0
+admin_service/ai_gateway_deploy.md,5519,5519,f745ae6143950eab8eff246e5a7408f84c5c3a8b,human/domain or operating reference,retained human/domain or operating reference,7,0,3,13,41
+admin_service/ai_quota_deploy.md,3955,3955,2f56cf4035670c1aacdba237b72862418109148e,human/domain or operating reference,retained human/domain or operating reference,11,2,1,15,5
+admin_service/requirements.txt,74,74,534f16ca7741ed2b8b1e507fc6aa5cb6859d069e,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+ai_gateway/README.md,3785,3785,7ed4816d81827d1a0cca03d3cf39196b70d621c0,human/domain or operating reference,retained human/domain or operating reference,12,9,0,3,23
+ai_gateway/requirements.txt,183,183,af57a83bfc7dd0187b709c251e787d07a677da1b,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+business_api/README.md,11319,11319,09ccea06227a3cfe6c30db9a5d94d63a9ac81dbb,human/domain or operating reference,retained human/domain or operating reference,18,61,2,0,25
+business_api/requirements.txt,190,190,099d4abf39202349d1adcea6dbf887813a97fdf9,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/ACCEPTANCE_CHECKLIST_III.md,4829,4829,d4b540208cf2fcc64783583a34c6bbfbc4421e5d,planning/history or mixed reference,retained planning/history or mixed reference,0,28,4,9,3
+docs/ADDING_A_TABLE.md,3663,3663,a374aae1ddfb7e7c49db83dd222dacc653032f7e,human/domain or operating reference,retained human/domain or operating reference,6,9,1,6,11
+docs/AMOUNT_ACK_NAVIGATION.md,2466,2466,573b721aba7f32770946d10fa02f5f9748280732,human/domain or operating reference,retained human/domain or operating reference,12,2,0,5,0
+docs/ARCHITECTURE_OVERVIEW.md,29015,29015,8407ed4e1620138e56f1e8fe80865d1b8aa1b5dd,human/domain or operating reference,retained human/domain or operating reference,63,70,11,28,13
+docs/ARCHITECTURE_REFACTOR_HANDOFF.md,2880,2880,82479eb423691acb5399712c18014106821900d7,planning/history or mixed reference,retained planning/history or mixed reference,24,6,8,12,0
+docs/BUDGET_FOOTER_CLASSIFICATION.md,5481,5481,324cd2a2c22734897d15eb77b649cb4c0e7a18c1,human/domain or operating reference,retained human/domain or operating reference,4,22,1,23,0
+docs/BUDGET_SOURCE_AUTHORITY.md,5413,5413,22cb3f5d3898e41fbd9f2e9114b652e7d2cee71c,human/domain or operating reference,retained human/domain or operating reference,16,20,3,8,0
+docs/BUDGET_WORKBOOK_LIMITS.md,5674,5674,264eaa12372c703cbff8c6b8dbcea5eeea35e6f6,human/domain or operating reference,retained human/domain or operating reference,19,26,3,3,11
+docs/BUGFIX_27_IMPLEMENTATION.md,24009,24009,152a50f76e9f1a8b2cec01472e855daea3f6b593,human/domain or operating reference,retained human/domain or operating reference,51,34,12,74,0
+docs/BUG_FIX_ACCEPTANCE_AUDIT_2026-07-03.md,8377,8377,7be7fdf26c752b61118427e7b1e35c6efcb8fc31,planning/history or mixed reference,retained planning/history or mixed reference,0,25,0,7,0
+docs/BUILD_EXE.md,27964,27964,1fa768d6cc751c832ed17acb0f7663869026f0ee,human/domain or operating reference,retained human/domain or operating reference,61,104,8,17,41
+docs/BUSINESS_API_PHASE1.md,2341,2341,2f6cbaddddec08b1f04c9533e65b89bd8f41040f,human/domain or operating reference,retained human/domain or operating reference,8,12,1,0,0
+docs/BUSINESS_API_PHASE2.md,15455,15455,7826eb7fcff1848095cd0c4a22920bad9ad6c185,human/domain or operating reference,retained human/domain or operating reference,60,12,1,5,0
+docs/CLOUD_CUTOVER_RUNBOOK.md,16284,16284,2ab565fb752d7d4773376320f6a0478451760450,human/domain or operating reference,retained human/domain or operating reference,44,52,13,53,30
+docs/CLOUD_DEPLOYMENT_HANDOFF.md,3372,3372,4e77875a683a6f8481dc50d83838797275a3f5c6,planning/history or mixed reference,retained planning/history or mixed reference,3,13,10,19,3
+docs/CLOUD_FACTS_CLIENT_VIEWS_PROPOSAL.md,24036,24036,195d4f4451a767fca0b277f422d9f7ad11bdcd44,human/domain or operating reference,retained human/domain or operating reference,61,46,11,66,16
+docs/CLOUD_MIGRATION_READINESS.md,5071,5071,d85d32b94307d5b5232681ea832f3ccae1401d7d,planning/history or mixed reference,retained planning/history or mixed reference,13,40,6,7,0
+docs/CLOUD_PERFORMANCE_232.md,77032,77032,d63c22980d689b91ae32e11599c5822aa92cb5e7,human/domain or operating reference,retained human/domain or operating reference,129,27,9,461,0
+docs/CLOUD_PUBLICATION_CLIENT_BOUNDARY.md,19442,19442,4b365a7fde39d0b0e3e6a2a1b844621e3d29d9e0,human/domain or operating reference,retained human/domain or operating reference,44,42,8,65,0
+docs/CLOUD_SECURITY_RUNBOOK.md,6286,6286,49dd1ec72b496a70d504c5e6d603864d26084a20,human/domain or operating reference,retained human/domain or operating reference,0,58,4,1,0
+docs/COLOR_LEGEND.md,2484,2484,2d88853f891e2b69c7e6491880e1bb494d044de7,human/domain or operating reference,retained human/domain or operating reference,21,0,1,4,2
+docs/CONTRACT_CONTROLLER_SOURCE_PACKAGE.md,6223,6223,89eb78496026e7575e21cefdd5179d4e4d0a7a23,human/domain or operating reference,retained human/domain or operating reference,25,5,4,18,0
+docs/CONTRACT_INTEGRATION_SCOPE.json,10284,10284,023b5f26d0521933ec63f4664a9932976ff4b32e,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/CONTRACT_RELEASE_INTEGRATION.md,22595,22595,6a41e1c2a9d1a06910dc3649d030f1aaaaa4b286,planning/history or mixed reference,retained planning/history or mixed reference,70,48,12,62,0
+docs/CONTRACT_SCHEMA_METADATA_READBACK.md,2019,2019,41c48a02d8eefc3181fa0e3caf912ee0018b6ffa,human/domain or operating reference,retained human/domain or operating reference,8,4,4,2,0
+docs/CONTRACT_SOURCE_PREFLIGHT_STAGE4.md,2812,2812,76cdbecb56684fd8317ea2a4bdcef85ced41d0e4,human/domain or operating reference,retained human/domain or operating reference,13,1,0,13,0
+docs/CONTRACT_SOURCE_REBUILD.md,24661,24661,858416dae09dc022a0de66f68a887fab69e295d3,human/domain or operating reference,retained human/domain or operating reference,85,117,9,10,0
+docs/COSTFLOW_DATA_PATH_REPAIR_V2_FEASIBILITY_REVIEW.md,11771,11771,bb3499d72dcbd90c24d1fce2dff6d02e7a48e13b,planning/history or mixed reference,retained planning/history or mixed reference,6,7,16,73,0
+docs/COSTFLOW_DATA_PATH_REPAIR_V2_P7_PLAN.md,48415,48415,c7870b6c79030b5e3bfb11e253b17f0dda59cfa4,planning/history or mixed reference,retained planning/history or mixed reference,37,128,61,99,0
+docs/COSTFLOW_DATA_PATH_REPAIR_V2_PLAN.md,49106,49106,e279edc2d54610e06e5eb2eb65da22cbb8dd5129,planning/history or mixed reference,retained planning/history or mixed reference,17,382,50,97,101
+docs/COSTFLOW_DATA_PATH_REPAIR_V2_PROGRESS.md,676689,676689,3c197332f73d9a3a1172a3b1fd4e97da8cadbba7,planning/history or mixed reference,retained planning/history or mixed reference,1915,264,152,3582,0
+docs/COSTFLOW_DATA_PATH_REPAIR_V2_STATUS.md,108007,108007,746f436b4ec0541654096344adf2bfedc84057a2,planning/history or mixed reference,retained planning/history or mixed reference,89,48,138,515,0
+docs/DEVELOPMENT.md,464719,457250,9d6b42aa994bb0baaa190551ff610409b3de5325,generated/mixed engineering reference,consolidated; inspect product diff for exact deletions,1989,811,64,256,100
+docs/FEATURE_MAP.md,6927,4488,437d2219992be878ab3d9400765bb0e911c7bc35,human/domain or operating reference,consolidated; inspect product diff for exact deletions,37,30,8,4,0
+docs/FORECAST_LEVELS.md,2726,2726,f15e3ae71c5ff62a8b415c669fc1e3538e29496a,human/domain or operating reference,retained human/domain or operating reference,4,13,2,5,0
+docs/I18N_COMPLETION_AUDIT_20260705.md,6243,6243,c085c1aca37936317e975b626224f297f36520a2,planning/history or mixed reference,retained planning/history or mixed reference,8,28,1,40,0
+docs/I18N_EXPORT_AUDIT_20260705.md,11479,11479,ca753d765cc66be45e70d2c05b2b730f67ccaf6d,planning/history or mixed reference,retained planning/history or mixed reference,20,0,1,127,0
+docs/I18N_HANDOFF_20260705.md,4473,4473,c2b8854174a37d6e1cc1db9ca20378e3717f0a22,planning/history or mixed reference,retained planning/history or mixed reference,21,1,6,42,0
+docs/IMAGE_ONLY_RELEASE_CONTROLLER.md,9794,9794,a5edd6a1c6a50178d24fb4f00587077ccbd083e6,planning/history or mixed reference,retained planning/history or mixed reference,45,10,10,19,1
+docs/LARK_BACKEND_WIRING.md,9035,9035,36f6d9d33efd5d1a2c69c7bfd0aaec90e4566123,human/domain or operating reference,retained human/domain or operating reference,16,25,15,25,0
+docs/LARK_LOGIN.md,19066,19066,446b33a93b561f369bf1bc21f613adfbdc69eb05,human/domain or operating reference,retained human/domain or operating reference,72,62,20,19,0
+docs/LARK_PRIVATE_CREDENTIAL_SETUP.md,1835,1835,a871334411c2bd92cd10cdd2aa3a9a07c473e6b4,human/domain or operating reference,retained human/domain or operating reference,3,6,6,6,0
+docs/LARK_REFRESH_GENERATIONS.md,12159,12159,5069c0bcc53f5a5f607863986d6c5800d33c8f38,human/domain or operating reference,retained human/domain or operating reference,41,46,12,16,0
+docs/LOCAL_AI_SETUP.md,6879,6879,c44ef41d84fcd323274b585443d2d6bd4408579d,human/domain or operating reference,retained human/domain or operating reference,37,7,1,6,2
+docs/MIGRATION_TO_VELOPACK.md,7448,7448,fa4b476a13cb5bd8dfed6e3e0270ec4c75c0b9ab,human/domain or operating reference,retained human/domain or operating reference,5,26,5,20,47
+docs/NEW_USER_INSTALL.md,2383,2383,26f814f9752dc6188ef59fd9ae222ded4afbdaaa,human/domain or operating reference,retained human/domain or operating reference,11,0,2,16,0
+docs/PENDING_EDIT_RECOVERY.md,3876,3876,6cdd78b40ef65a554ebbd748eb3dc6ad61a14ca6,human/domain or operating reference,retained human/domain or operating reference,11,22,0,6,0
+docs/PERF_VERIFICATION.md,2699,2699,82b17f18ab74328f376b8ff141e800d512ee39ac,human/domain or operating reference,retained human/domain or operating reference,4,0,0,18,0
+docs/PHASE9_PLAN_COMPLIANCE_REPAIR.md,68534,68534,996d620240c90c5936af86e216d0b9ee37bb92f4,human/domain or operating reference,retained human/domain or operating reference,210,65,40,303,0
+docs/QUALITY_GATE_REVIEW_20260702.md,3489,3489,468876acbc9a2b4b0336294ee7a487df65c62e3f,planning/history or mixed reference,retained planning/history or mixed reference,2,6,5,30,0
+docs/README_RELEASE_MAINTENANCE.md,9708,9708,4a6a271774d1b33ebdc9674864df54c7766d10be,planning/history or mixed reference,retained planning/history or mixed reference,35,17,8,17,6
+docs/RELEASE_2_3_2.md,2486,2486,bb4b53b380737d624d201f59a469b8745384717e,planning/history or mixed reference,retained planning/history or mixed reference,4,11,4,4,0
+docs/RELEASE_2_4_0.md,62006,62006,2809addec9595fa4869a51b59e20e823838a2100,planning/history or mixed reference,retained planning/history or mixed reference,56,55,43,362,0
+docs/RELEASE_2_4_1.md,7346,7346,aed0806f0970a3206a49c6327bee86d3cd51bba1,planning/history or mixed reference,retained planning/history or mixed reference,9,4,4,46,0
+docs/RELEASE_2_4_2.md,6033,6033,d1fcf6f89fc45c257489ec23604e104a7f9e117d,planning/history or mixed reference,retained planning/history or mixed reference,6,4,4,41,0
+docs/RELEASE_2_4_3.md,6300,6300,41d565fc971faa0bd6fe4da67fe2a4b9b57d7308,planning/history or mixed reference,retained planning/history or mixed reference,10,0,2,50,0
+docs/RELEASE_2_4_4.md,10438,10438,892d3401bb7c01a66b84917b9f86c21d383d60ae,planning/history or mixed reference,retained planning/history or mixed reference,13,6,8,72,0
+docs/RELEASE_2_4_5.md,13213,13213,acfe5eec930b6d01d50feb160e0ea8bd6720b248,planning/history or mixed reference,retained planning/history or mixed reference,27,5,10,82,0
+docs/RELEASE_2_4_6.md,7722,7722,f1997165e9f77f55ac71c1b8b4df7ccf1f221be4,planning/history or mixed reference,retained planning/history or mixed reference,5,2,1,56,0
+docs/RELEASE_2_4_7.md,4099,4099,6510ce4f9c6328a9fcdcf58946dc453b608e142f,planning/history or mixed reference,retained planning/history or mixed reference,15,8,4,7,0
+docs/RELEASE_2_4_9.md,3690,3690,54f5d56bccda7d5c610dececbfbb427098704a6a,planning/history or mixed reference,retained planning/history or mixed reference,17,9,0,7,0
+docs/RELEASE_GATE_WAIVER_20260703.md,5807,5807,fbd9fd9c0ec736ee552b38b5e7c421aaca6726a5,planning/history or mixed reference,retained planning/history or mixed reference,0,21,31,36,6
+docs/RELEASE_OBJECT_VERIFICATION.md,12312,12312,aba61acc52a3bb068fefc4d677b0b7773953c05e,planning/history or mixed reference,retained planning/history or mixed reference,43,23,17,14,20
+docs/SOURCE_CONTRACT_NIGHTLY.md,8693,8693,efd3594093265c1079054591a67edf7bbf94c08e,human/domain or operating reference,retained human/domain or operating reference,58,8,6,5,0
+docs/STORAGE_LIFECYCLE_RUNBOOK.md,15478,15478,4a1290a27695e50913356138c14e2131bf42e355,human/domain or operating reference,retained human/domain or operating reference,25,62,26,9,6
+docs/SYMBOLS.md,740191,740191,a896bc79326be7512a32a570ffd3b2c040f6433b,generated/mixed engineering reference,retained generated/mixed engineering reference,9157,1,0,1,0
+docs/SYNC_AUDIT_2026-06-26.md,27583,27583,f221310bf2e8a324a288f84f75a90dfea4385b97,planning/history or mixed reference,retained planning/history or mixed reference,114,33,21,80,0
+docs/SYNC_INVESTIGATION_20260702.md,5583,5583,804d9fbbca5879512e19e6ac9b92f4fcbbe14afb,planning/history or mixed reference,retained planning/history or mixed reference,19,3,1,41,1
+docs/SYNC_RELEASE_HANDOFF_20260702.md,3436,3436,902a3097aa73e2d4f783791fc2c59f782a37756f,planning/history or mixed reference,retained planning/history or mixed reference,14,2,6,23,0
+docs/UI_LANGUAGE_DEFAULT.md,1317,1317,45a674ed6dde36025f86d10e58ee431e24aa7573,human/domain or operating reference,retained human/domain or operating reference,0,11,0,2,0
+docs/VELOPACK_CLI.md,10086,10086,551354f75cd9568c6b533cef2a1584e1068d7526,human/domain or operating reference,retained human/domain or operating reference,22,14,4,31,65
+docs/WORKFLOW_LOAD_REPAIR.md,20702,20702,85aa949e40e2ed623a7132be1403e964ae89d962,human/domain or operating reference,retained human/domain or operating reference,80,8,2,92,0
+docs/WORKTREE_ARCHIVE_20260702.md,2348,2348,ce0eedd4a51c1f5ea43256c79957f8932c5ca61e,human/domain or operating reference,retained human/domain or operating reference,1,0,3,25,1
+docs/agents/domain.md,915,0,322b60fab456a18e67a8d60ebde72bce9c8db69b,agent instructions,removed agent-only guide,3,2,3,0,5
+docs/agents/issue-tracker.md,1179,0,000926adeaa7b310ffdb7b739efb1683b351917d,agent instructions,removed agent-only guide,10,6,0,0,0
+docs/agents/triage-labels.md,716,0,1cdba39262ac0b18636cd437e4a3faeedeebabfd,agent instructions,removed agent-only guide,7,1,0,1,0
+docs/approved-cloud-client-repair/additional-requirements.md,17816,17816,be157ea9d64356550a8de5e8134ae92d197f58ea,human/domain or operating reference,retained human/domain or operating reference,7,96,18,34,0
+docs/approved-cloud-client-repair/cpu-log-reader-recovery.md,3844,3844,b8a3dc96f0e0e350d56544b356dd8b5d142a6256,human/domain or operating reference,retained human/domain or operating reference,4,6,5,21,0
+docs/approved-cloud-client-repair/financial-ledger-design.md,26511,26511,53316707eee66a07df6d3e552d61338536844b1f,human/domain or operating reference,retained human/domain or operating reference,4,175,6,14,0
+docs/approved-cloud-client-repair/implementation.md,109961,109961,9a411d9aad647d7f0b25a10a900b1607c4372446,human/domain or operating reference,retained human/domain or operating reference,498,21,10,385,0
+docs/approved-cloud-client-repair/solution.md,33879,33879,4fb2bf0252eea142695cd5ca916255e260ab8dd2,human/domain or operating reference,retained human/domain or operating reference,8,161,17,48,0
+docs/architecture/call_graph_index.md,2086,2086,b74c67964d58187971a46f3a7ed7c636536b773e,generated/mixed engineering reference,retained generated/mixed engineering reference,10,0,1,1,0
+docs/architecture/direct_sql_allowlist.json,18149,18149,088c376b45f5569f2f29324d04cbeb5d40b45fee,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/architecture/duplicate_paths.md,2516,2516,9cba908843ff028442c5a9433a016739ce3a0153,generated/mixed engineering reference,retained generated/mixed engineering reference,2,6,5,0,0
+docs/architecture/feature_map.json,31287,31287,4efdcdeed3afe1e5c4e0c593d6b72528b20d7216,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/architecture/i18n_surface_map.md,8441,8441,be58ced314d4d0b3eb3f584b3f3aa34d4a8b5e36,generated/mixed engineering reference,retained generated/mixed engineering reference,2,42,0,4,0
+docs/architecture/test_coverage_index.md,2540,2540,23512b054d9b5aa0a1cf2f6bcef64b7dd509ad4b,generated/mixed engineering reference,retained generated/mixed engineering reference,6,10,0,0,0
+docs/assets/costflow-architecture-en.svg,3899,3899,87dca76e0ac4123a4eb4516d72b0822163fb07e3,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/assets/costflow-architecture-zh.svg,3831,3831,4d3efa3a9cda021d4a3545c3cad7997c8749679d,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/assets/costflow-overview.svg,1725,1725,d96b483f09dc2f3159442a08ced03016591bf0f3,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/assets/costflow-workflow-en.svg,3332,3332,2c65caf2495ac3869db4c71890a97f0eecb989ae,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/assets/costflow-workflow-zh.svg,3284,3284,fceb9c46efc3aa8856d3a4a68be9fb677c1d93e2,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/perf/lag-q3-findings.md,76152,76152,c19b23cbdcf8d09e0d0e8857cb7117a8c00aecf7,human/domain or operating reference,retained human/domain or operating reference,161,84,40,211,0
+docs/perf/q3-workflow-raw.json,80095,80095,ad8601c8c3968d7b6c5666d600783c6aab6fd52b,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/plans/COSTFLOW_2_2_2_EXECUTION_FAILURE_POSTMORTEM.md,14238,14238,20b317f1bb5c0e4f938f65a0969147ec2cda1d45,planning/history or mixed reference,retained planning/history or mixed reference,8,13,5,125,0
+docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md,154258,154258,30d3d0b6384f3dca5d0615a884ad85a8eb1132ba,planning/history or mixed reference,retained planning/history or mixed reference,35,1813,89,145,320
+docs/plans/COSTFLOW_2_2_2_INTERNAL_TEAM_RELEASE_PLAN.md,6153,6153,0a5b399b0e43a5e1bf59eebf351ed493debee356,planning/history or mixed reference,retained planning/history or mixed reference,2,7,24,17,23
+docs/plans/COSTFLOW_2_2_2_PLAN_ATTESTATION.md,3734,3734,c88397463196f03f89b439e0f8cc965d7073e6d3,planning/history or mixed reference,retained planning/history or mixed reference,5,2,7,13,9
+docs/plans/COSTFLOW_2_2_3_PRODUCT_RECOVERY_PLAN.md,14864,14864,257433968b979d5a9e806ce1e7cf6caef096b779,planning/history or mixed reference,retained planning/history or mixed reference,0,186,9,11,20
+docs/releases/2.4.16.json,1824,1824,f4a01b07cd9a8d6018194ad0e4c02494277957b4,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.17.json,1887,1887,5a39614e2af808025aa5c283182dbe13fa1c5fb9,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.18.json,1700,1700,d3dc00bc1eeb58c533e64d301633dd5790529bd9,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.19.json,1911,1911,a8ff879beaff90ea118b33bab6289507fc6bee95,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.20.json,2208,2208,f26df0fbce590d2061da307740fe442954d0222e,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.21.json,1592,1592,74c2ca04e5f94547834322143a561a7535d5e0df,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.22.json,1426,1426,19428e8803cc811de401fe5e65de11f9d5a6a9dd,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.23.json,1451,1451,e106bf76ca947d7c7b6758cd65fe25c8c1a87dfe,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.24.json,1663,1663,8dab572f539ada538b6ab001be9d68e796a74fd3,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.25.json,2040,2040,b8ce57434f3d17ccb8838f27ef564fc73d02eb2f,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.26.json,2542,2542,a328437d3d55fe47e23f77dd24b5c8f41afa6f12,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.27.json,1921,1921,eed3904af54cf83af8aa770753954b68a88e93ec,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.28.json,4032,4032,6a1a69bd1c55b5f8bf2cfabb5657eb0852f1e924,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.29.json,1399,1399,acf21086c929b771f18cca6edf7e5ec15ea029b4,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.30.json,1553,1553,3d112bc7db8bd0996eebcc1a90bb5634d93c8ced,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.31.json,1563,1563,e74bbf8e7bf0445fd4efc75c6d318f127e82f5d3,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.32.json,1468,1468,3bef6272bf77ca54c9893bb80e0ddac313507e33,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.33.json,1381,1381,124f0bf0ae7094ef125cb718d736288688d502a5,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.34.json,1370,1370,5c61cd3a63e69cefaf31f35bc35ec023f0153ca2,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.35.json,1392,1392,a9aad7faaf95d45d8429885efa145be2a5fed741,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.36.json,1263,1263,47f6b1d8c3f4f205e2ab4b2526118aa17f8c6b85,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/2.4.9.json,2128,2128,40811f679d361e97928595d62db38d4b7c304ed5,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/releases/published.json,274,274,7fe39ecbbc407e65fd58141e76e4187e3c0872b3,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+docs/supplier-unification/implementation.md,6879,6879,ccd53f9db1b32b84fded1447e0b24c9a7c4b9398,human/domain or operating reference,retained human/domain or operating reference,47,9,2,4,0
+docs/supplier-unification/plan.md,7348,7348,f0e87a3e34eb6b7678de5799493d26852114999c,planning/history or mixed reference,retained planning/history or mixed reference,5,49,5,3,0
+docs/supplier-unification/progress.md,14452,14452,480972f9c7eebb05f5eb1af056db39dc313506b4,planning/history or mixed reference,retained planning/history or mixed reference,38,13,5,65,0
+docs/ui_redesign/DATA_DICTIONARY.md,21847,21847,7fefe2d642238e2342d5d1fa61efd6e3317041a6,human/domain or operating reference,retained human/domain or operating reference,193,63,2,1,1
+docs/ui_redesign/FORMULAS_AND_LINEAGE.md,13934,13934,8d73de405e7c64be1d4863d12bd8fac9948c8ea7,human/domain or operating reference,retained human/domain or operating reference,16,169,1,6,0
+docs/ui_redesign/HEADLESS_BROWSER_REFRESH.md,2651,2651,baa071caad1995b869f2142c14cd5bff279f1a87,human/domain or operating reference,retained human/domain or operating reference,0,56,0,4,0
+docs/ui_redesign/IMPLEMENTATION_PHASES.md,9241,9241,f4a088e3aedd32e89e512039340ed506d3494d86,human/domain or operating reference,retained human/domain or operating reference,0,49,9,180,0
+docs/ui_redesign/PERMISSIONS.md,6217,6217,ff1b351e68f7d59961d52eef0213875b4409e409,human/domain or operating reference,retained human/domain or operating reference,13,99,3,3,0
+docs/ui_redesign/README.md,1458,1458,f0c21edbaee5396f8a8a8153936dc406e9e82221,human/domain or operating reference,retained human/domain or operating reference,0,1,1,12,0
+docs/ui_redesign/REPORTS.md,4387,4387,b0fffbd0c2b48263c918591cd2a99c31e2b7007e,human/domain or operating reference,retained human/domain or operating reference,100,31,1,2,0
+docs/ui_redesign/SOURCE_VERSIONING.md,6662,6662,794cb0deef5e89c255bbbe7f21299a3404e0815e,human/domain or operating reference,retained human/domain or operating reference,5,66,4,1,6
+docs/ui_redesign/SPECIAL_MODULES.md,4790,4790,d9da024b9437a9f3e051a530c30c99e8caf3ec7b,human/domain or operating reference,retained human/domain or operating reference,95,15,4,4,0
+docs/ui_redesign/SUPABASE_SCHEMA.md,14327,14327,62544c6c3168a927f1f1bbdc3bbfce863a1b15e3,human/domain or operating reference,retained human/domain or operating reference,204,51,1,1,14
+docs/ui_redesign/UI_ARCHITECTURE.md,14740,14740,9f4581fce2309c1c99b85fa5b9b58fdf68db3d9d,human/domain or operating reference,retained human/domain or operating reference,205,112,0,3,8
+findings.md,5704,5704,6ae5ba81ad026c0d43986b67bed06d5ebf1aa520,planning/history or mixed reference,retained planning/history or mixed reference,7,2,5,37,0
+progress.md,34875,34875,b432ea11b2ff088d86a7911ab2f5794ed0ccd5d5,planning/history or mixed reference,retained planning/history or mixed reference,28,15,18,226,0
+pyproject.toml,2372,2372,da35269a103b32479bdc4cbc90413fb3f510eb75,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+pytest_out3.txt,17423,17423,2f0f741e50b4b7d265b695242fc1e792dc69b208,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+pytest_out4.txt,17424,17424,9bd0a395d499db376b3b5b76802594f9852415ef,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+requirements-dev.txt,1257,1257,c6f25bb4941c72f2ef21b426395422fd2908f0aa,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+requirements.txt,1317,1317,13640d3df7d27f3089ca236bffb7b0d19286a284,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+scripts/release_gate_31.txt,1479,1479,ae570b62f3c458280813bb3d7135f1dcac1d4154,structured doc asset / machine input / captured output,inventory only; outside prose treatment,0,0,0,0,0
+task_plan.md,17460,17460,94796b69a4aaf36331f3adda9e5430c0e7262dd2,planning/history or mixed reference,retained planning/history or mixed reference,10,27,23,81,0
+tests/fixtures/release_222_identity/CHANGELOG.md,173,173,ac2ed2aa21d05807ea6c79c0e6c9c2facbb1f508,fixture,retained fixture,0,0,0,0,0
+tests/fixtures/retained_policy_v2/README.md,790,790,34d5e912c644b3eb6c13aa46f76fee536798f339,fixture,retained fixture,4,1,0,3,0
+velopack_poc/README.md,4635,4635,11aedb788a699e59eac2323f069a77bf4af6b14e,human/domain or operating reference,retained human/domain or operating reference,16,19,0,20,13
