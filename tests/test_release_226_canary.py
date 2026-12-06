@@ -714,8 +714,9 @@ def test_failed_sandbox_preserves_the_actual_failed_step(
         canary._validate_runner_evidence(evidence, context=context)
 
 
+@pytest.mark.parametrize("first_probe_times_out", [False, True])
 def test_sandbox_appx_launcher_exit_keeps_waiting_for_its_exact_remote_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_probe_times_out: bool,
 ) -> None:
     inputs = _fixture(tmp_path, monkeypatch)
     context = canary.build_canary_context(**_run_kwargs(inputs))
@@ -745,9 +746,18 @@ def test_sandbox_appx_launcher_exit_keeps_waiting_for_its_exact_remote_session(
         sessions.remove(identity)
 
     monkeypatch.setattr(canary.time, "sleep", publish_receipt)
-    runner = canary.WindowsSandboxRunner(process_inventory=lambda: list(sessions), stop_session=stop_session)
+    def inventory():
+        nonlocal first_probe_times_out
+        if first_probe_times_out:
+            first_probe_times_out = False
+            raise subprocess.TimeoutExpired("sandbox inventory", 30)
+        return list(sessions)
+
+    runner = canary.WindowsSandboxRunner(timeout_seconds=5400, process_inventory=inventory, stop_session=stop_session)
     result = runner(context)
 
+    staged_input = json.loads((inputs["test_root"] / "input" / "canary-input.json").read_text(encoding="utf-8"))
+    assert staged_input["timeout_seconds"] == 5400
     assert result["terminal_status"] == "passed"
     assert stopped == [1234]
     assert sessions == [other]
