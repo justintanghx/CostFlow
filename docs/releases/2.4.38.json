@@ -14,6 +14,7 @@
     "costflow/services/business_edition_crypto.py",
     "costflow/services/packaged_business_database.py",
     "costflow/services/flow_ready_grid.py",
+    "costflow/views/app_widgets.py",
     "scripts/export_business_database.py",
     "scripts/package_business_edition.py"
   ],

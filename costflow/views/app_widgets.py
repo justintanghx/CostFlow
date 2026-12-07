@@ -786,6 +786,10 @@ class SearchDialog(QDialog):
         width = len(keys)
         positions = state["matches"].positions
         try:
+            directory = state["directory"]
+            binding = directory.ready.queries if directory is not None else None
+            indexed_match = getattr(binding[1], "append_matches", None) if binding is not None and keys == binding[0] else None
+            query_utf8 = state["query_utf8"]
             while time.perf_counter() < deadline:
                 entry = next(state["rows"], None)
                 if entry is None:
@@ -805,18 +809,16 @@ class SearchDialog(QDialog):
                         self.status_label.setText(_ui_t(state["completion_message"]))
                     return
                 row_idx, row = entry
-                if type(row) is int and state["directory"] is not None:
-                    directory = state["directory"]
-                    binding = directory.ready.queries
-                    if binding is not None and keys == binding[0]:
-                        binding[1].append_matches(row, state["query_utf8"], positions, row_idx * width)
+                if type(row) is int and directory is not None:
+                    if indexed_match is not None:
+                        indexed_match(row, query_utf8, positions, row_idx * width)
                         continue
                     row = directory[row_idx]
                 if row.is_group:
                     continue
                 offset = row_idx * width
                 direct = getattr(row, "append_search_matches", None)
-                if direct is not None and direct(keys, state["query_utf8"], positions, offset):
+                if direct is not None and direct(keys, query_utf8, positions, offset):
                     continue
                 cells = row.cells
                 search_text = getattr(cells, "search_text", None)

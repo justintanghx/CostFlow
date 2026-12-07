@@ -4069,9 +4069,9 @@ _Authenticated, random-access release data. Decrypt only the requested record.._
 | function | `write_entry` | 92 |  |
 | function | `_decode_entry `(private)`` | 96 |  |
 | function | `read_entry` | 130 |  |
-| function | `edition_part_name` | 168 |  |
-| function | `decode_key` | 174 |  |
-| function | `edition_root` | 181 |  |
+| function | `edition_part_name` | 170 |  |
+| function | `decode_key` | 176 |  |
+| function | `edition_root` | 183 |  |
 
 ### `costflow/services/business_record_sync.py`
 
@@ -8136,45 +8136,45 @@ _Widget, dialog and table-model classes used by the CostFlow app shell.._
 | method | `SearchDialog._on_local_search_data_changed `(private)`` | 756 |  |
 | method | `SearchDialog._cancel_local_search `(private)`` | 767 |  |
 | method | `SearchDialog._continue_local_search `(private)`` | 775 |  |
-| method | `SearchDialog.jump_to_item` | 846 |  |
-| method | `SearchDialog.jump` | 865 |  |
-| method | `SearchDialog.replace_current` | 889 |  |
-| method | `SearchDialog.replace_all` | 908 |  |
-| method | `SearchDialog._replace_grid_matches `(private)`` | 929 | Use the same validated, atomic write boundary as grid paste. |
-| method | `SearchDialog.mutation_state_changed` | 982 | A dispatched or uncertain request is never a replacement success. |
-| method | `SearchDialog._schedule_replacement_refresh `(private)`` | 1002 |  |
-| method | `SearchDialog._refresh_replacement_results `(private)`` | 1006 |  |
-| method | `SearchDialog._replace_match `(private)`` | 1033 |  |
-| class | `ColumnFilterDialog` | 1059 |  |
-| method | `ColumnFilterDialog.__init__ `(private)`` | 1060 |  |
-| method | `ColumnFilterDialog._resolve_value_entry `(private)`` | 1156 |  |
-| method | `ColumnFilterDialog.normalize_filter` | 1162 |  |
-| method | `ColumnFilterDialog.restore_date_filter` | 1177 |  |
-| method | `ColumnFilterDialog.mark_check_state_changed` | 1187 |  |
-| method | `ColumnFilterDialog.search_terms` | 1190 |  |
-| method | `ColumnFilterDialog.item_matches_terms` | 1193 |  |
-| method | `ColumnFilterDialog.filter_values` | 1202 |  |
-| method | `ColumnFilterDialog.set_visible_checked` | 1208 |  |
-| method | `ColumnFilterDialog.invert_visible_checked` | 1215 |  |
-| method | `ColumnFilterDialog.keep_search_matches_checked` | 1223 |  |
-| method | `ColumnFilterDialog.selected_values` | 1232 |  |
-| class | `CollapsiblePanel` | 1256 |  |
-| method | `CollapsiblePanel.__init__ `(private)`` | 1259 |  |
-| method | `CollapsiblePanel.toggle_content` | 1290 |  |
-| class | `V2GridDetachedDialog` | 1305 | Phase 12 — pop-out window mirroring the main v2 grid's authority. |
-| method | `V2GridDetachedDialog.__init__ `(private)`` | 1313 |  |
-| method | `V2GridDetachedDialog._sync_grid_from_authority `(private)`` | 1397 | Refresh this detached presentation from the current main-grid authority. |
-| method | `V2GridDetachedDialog.retranslate` | 1419 | Refresh detached system chrome while preserving shared row data. |
-| class | `TableViewerDialog` | 1432 |  |
-| method | `TableViewerDialog.__init__ `(private)`` | 1433 |  |
-| method | `TableViewerDialog.retranslate` | 1500 | Refresh detached table chrome without touching the shared model. |
-| method | `TableViewerDialog.apply_auto_row_height` | 1510 |  |
-| method | `TableViewerDialog.reset_row_height` | 1516 |  |
-| method | `TableViewerDialog.refresh_row_height` | 1523 |  |
-| method | `TableViewerDialog.copy_selection` | 1527 |  |
-| method | `TableViewerDialog.update_selection_stats` | 1530 |  |
-| method | `TableViewerDialog._refresh_filter_chip `(private)`` | 1533 |  |
-| method | `TableViewerDialog.eventFilter` | 1541 |  |
+| method | `SearchDialog.jump_to_item` | 848 |  |
+| method | `SearchDialog.jump` | 867 |  |
+| method | `SearchDialog.replace_current` | 891 |  |
+| method | `SearchDialog.replace_all` | 910 |  |
+| method | `SearchDialog._replace_grid_matches `(private)`` | 931 | Use the same validated, atomic write boundary as grid paste. |
+| method | `SearchDialog.mutation_state_changed` | 984 | A dispatched or uncertain request is never a replacement success. |
+| method | `SearchDialog._schedule_replacement_refresh `(private)`` | 1004 |  |
+| method | `SearchDialog._refresh_replacement_results `(private)`` | 1008 |  |
+| method | `SearchDialog._replace_match `(private)`` | 1035 |  |
+| class | `ColumnFilterDialog` | 1061 |  |
+| method | `ColumnFilterDialog.__init__ `(private)`` | 1062 |  |
+| method | `ColumnFilterDialog._resolve_value_entry `(private)`` | 1158 |  |
+| method | `ColumnFilterDialog.normalize_filter` | 1164 |  |
+| method | `ColumnFilterDialog.restore_date_filter` | 1179 |  |
+| method | `ColumnFilterDialog.mark_check_state_changed` | 1189 |  |
+| method | `ColumnFilterDialog.search_terms` | 1192 |  |
+| method | `ColumnFilterDialog.item_matches_terms` | 1195 |  |
+| method | `ColumnFilterDialog.filter_values` | 1204 |  |
+| method | `ColumnFilterDialog.set_visible_checked` | 1210 |  |
+| method | `ColumnFilterDialog.invert_visible_checked` | 1217 |  |
+| method | `ColumnFilterDialog.keep_search_matches_checked` | 1225 |  |
+| method | `ColumnFilterDialog.selected_values` | 1234 |  |
+| class | `CollapsiblePanel` | 1258 |  |
+| method | `CollapsiblePanel.__init__ `(private)`` | 1261 |  |
+| method | `CollapsiblePanel.toggle_content` | 1292 |  |
+| class | `V2GridDetachedDialog` | 1307 | Phase 12 — pop-out window mirroring the main v2 grid's authority. |
+| method | `V2GridDetachedDialog.__init__ `(private)`` | 1315 |  |
+| method | `V2GridDetachedDialog._sync_grid_from_authority `(private)`` | 1399 | Refresh this detached presentation from the current main-grid authority. |
+| method | `V2GridDetachedDialog.retranslate` | 1421 | Refresh detached system chrome while preserving shared row data. |
+| class | `TableViewerDialog` | 1434 |  |
+| method | `TableViewerDialog.__init__ `(private)`` | 1435 |  |
+| method | `TableViewerDialog.retranslate` | 1502 | Refresh detached table chrome without touching the shared model. |
+| method | `TableViewerDialog.apply_auto_row_height` | 1512 |  |
+| method | `TableViewerDialog.reset_row_height` | 1518 |  |
+| method | `TableViewerDialog.refresh_row_height` | 1525 |  |
+| method | `TableViewerDialog.copy_selection` | 1529 |  |
+| method | `TableViewerDialog.update_selection_stats` | 1532 |  |
+| method | `TableViewerDialog._refresh_filter_chip `(private)`` | 1535 |  |
+| method | `TableViewerDialog.eventFilter` | 1543 |  |
 
 ### `costflow/views/budget_detail_dialog.py`
 
