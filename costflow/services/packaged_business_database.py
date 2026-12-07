@@ -208,7 +208,8 @@ def read_prepared_flow(path, scope, keys):
             return None
         selected = json.dumps(sorted(scope.project_ids), separators=(",", ":"))
         try:
-            return packaged_flow.read(path, db, key, scope, selected)
+            return packaged_flow.read(path, db, key, scope, selected,
+                                      load_json=_load_view_payload if fmt == SHARED_VIEW_FORMAT else json.loads)
         except (InvalidTag, ValueError, TypeError, KeyError, sqlite3.DatabaseError, zlib.error) as exc:
             import logging
 

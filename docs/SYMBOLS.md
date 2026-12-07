@@ -6368,8 +6368,8 @@ _Read an installed organization's business edition without a network dependency.
 | function | `scope_cursor` | 141 |  |
 | function | `read_packaged_report` | 168 |  |
 | function | `read_prepared_flow` | 195 | Read the release-built FLOW index using the identity established at login. |
-| function | `_load_view_payload `(private)`` | 219 |  |
-| function | `read_packaged_snapshot` | 235 | Read one verified scope from the immutable installation or an isolated build input. |
+| function | `_load_view_payload `(private)`` | 220 |  |
+| function | `read_packaged_snapshot` | 236 | Read one verified scope from the immutable installation or an isolated build input. |
 
 ### `costflow/services/packaged_flow.py`
 

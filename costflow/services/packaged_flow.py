@@ -19,7 +19,7 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
 
 
-def read(path, db, key, scope, selection):
+def read(path, db, key, scope, selection, *, load_json=json.loads):
     from .cloud_runtime import SnapshotEnvelope, _manifest_from_payload
     from .cloud_view_authority import ValidatedViewSnapshot
 
@@ -27,7 +27,7 @@ def read(path, db, key, scope, selection):
     raw = read_entry(db, key, *identity, "head")
     if raw is None:
         return None
-    header, payload, order, order_hash, index_header, pages, scalars, source_digest, sections = json.loads(raw)
+    header, payload, order, order_hash, index_header, pages, scalars, source_digest, sections = load_json(raw)
     source_name = lookup(key, "view", scope.project_id, scope.view_key, selection)
     source = db.execute("SELECT digest FROM entries WHERE name=?", (source_name,)).fetchone()
     if source is None or source[0].hex() != source_digest:
@@ -50,7 +50,7 @@ def read(path, db, key, scope, selection):
         raw = part("metadata", checksum)
         if hashlib.sha256(raw).hexdigest() != checksum:
             raise ValueError("packaged FLOW metadata generation mismatch")
-        return json.loads(raw)
+        return load_json(raw)
 
     from .flow_prepared_metadata import _DeferredFlowMap
 
@@ -67,13 +67,13 @@ def read(path, db, key, scope, selection):
         data = part("page", str(number))
         if hashlib.sha256(data).hexdigest() != pages[number]:
             raise ValueError("packaged FLOW page generation mismatch")
-        return {row["row_key"]: freeze_flow_row(row, layouts) for row in json.loads(data)}
+        return {row["row_key"]: freeze_flow_row(row, layouts) for row in load_json(data)}
 
     def load_hashes():
-        return tuple(MappingProxyType(item) for item in json.loads(part("hashes")))
+        return tuple(MappingProxyType(item) for item in load_json(part("hashes")))
 
     def load_context():
-        context = json.loads(part("context"))
+        context = load_json(part("context"))
         if context["scope_key"] != scope.project_id or context["revision"] != manifest.revision:
             raise ValueError("packaged FLOW context generation mismatch")
         return context
@@ -90,7 +90,7 @@ def read(path, db, key, scope, selection):
             directory = read_entry(source, key, *prefix, "display", config)
         if directory is None:
             return None
-        layout, columns = json.loads(directory)
+        layout, columns = load_json(directory)
 
         def read_column(name):
             packed = name + ".zst" in columns
@@ -102,7 +102,7 @@ def read(path, db, key, scope, selection):
                 from compression import zstd
 
                 raw = zstd.decompress(raw)
-            return raw if name == "search" else json.loads(raw)
+            return raw if name == "search" else load_json(raw)
 
         from .flow_search_projection import PreparedFlowLayout
 
