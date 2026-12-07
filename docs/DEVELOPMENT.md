@@ -4,6 +4,13 @@
 > [Maintenance contract](#11-maintenance-contract-read-this-first) and
 > [`AGENTS.md`](../AGENTS.md)).
 
+### 2.4.38 candidate for smaller offline business views
+
+The desktop reads every packaged view locally. Views with repeated content can
+share authenticated compression dictionaries. The release preserves each view's
+content hash and the edition's logical identity so existing verified snapshots,
+search and filter data, and locally synchronized changes can still be used.
+
 ### 2.4.37 candidate for daily refresh and native approvals
 
 On reopening FLOW, the desktop checks its latest verified local snapshot against the
