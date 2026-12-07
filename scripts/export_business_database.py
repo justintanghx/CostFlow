@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import gzip
 import hashlib
+import io
 import json
 import os
 import sqlite3
@@ -27,6 +28,12 @@ from costflow.services.business_collections import (
     configure_record_encoding,
     directory_bytes,
     directory_hash,
+)
+from costflow.services.business_edition_crypto import (
+    VIEW_DICTIONARY,
+    VIEW_DICTIONARY_LIMIT,
+    VIEW_PREFIX,
+    frame,
 )
 
 
@@ -296,18 +303,70 @@ def _seal_rows(source, table, put, buckets):
     return count
 
 
+class _ViewEncoder:
+    """Write individually readable snapshots, sharing repeated bytes inside one organization's edition."""
+
+    def __init__(self, source, put):
+        self.source = source
+        self.put = put
+        self.references = {}
+        self.stored = set()
+        try:
+            from compression import zstd
+        except ImportError:
+            zstd = None
+        self.zstd = zstd
+
+    def _reference(self, view):
+        if view not in self.references:
+            row = self.source.execute(
+                "SELECT manifest,payload FROM desktop_views WHERE view_key=? AND project_ids='[]' "
+                "AND project_id<>'__org__' ORDER BY project_id LIMIT 1", (view,),
+            ).fetchone()
+            reference = None
+            if row is not None:
+                header = frame(json.loads(row[0]), b"")[:VIEW_DICTIONARY_LIMIT]
+                with gzip.GzipFile(fileobj=io.BytesIO(row[1])) as stream:
+                    sample = header + stream.read(VIEW_DICTIONARY_LIMIT - len(header))
+                digest = hashlib.sha256(sample).digest()
+                compressed = self.zstd.compress(sample, level=7)
+                dictionary = self.zstd.ZstdDict(sample, is_raw=True).as_digested_dict
+                reference = (digest, sample, compressed, dictionary)
+            self.references[view] = reference
+        return self.references[view]
+
+    def write(self, parts, raw):
+        legacy = zlib.compress(raw, 1)
+        if self.zstd is None:
+            return self.put(parts, raw, legacy)
+        independent = self.zstd.compress(raw, level=5)
+        encoded = min((legacy, independent), key=len)
+        reference = self._reference(parts[2])
+        if reference is not None:
+            digest, sample, compressed, dictionary = reference
+            # On a first read the client needs both frames. Keep small views
+            # independent if sharing would increase the bytes read from disk.
+            if len(compressed) + len(VIEW_PREFIX) + len(digest) + 16 < len(legacy):
+                shared = VIEW_PREFIX + digest + self.zstd.compress(raw, level=5, zstd_dict=dictionary)
+                if len(shared) < len(encoded) and len(shared) + len(compressed) + 16 < len(legacy):
+                    if digest not in self.stored:
+                        self.put((VIEW_DICTIONARY, digest.hex()), sample, compressed)
+                        self.stored.add(digest)
+                    encoded = shared
+        return self.put(parts, raw, encoded)
+
+
 def seal_database(source: Path, target: Path, key: bytes) -> None:
     """Create a fresh sealed SQLite file; plaintext SQLite free pages never enter it."""
     from cryptography.hazmat.primitives.ciphers.aead import AESSIV
 
     from costflow.services.business_edition_crypto import (
-        FORMAT,
         PAGED_FORMAT,
-        content_digest,
+        SHARED_VIEW_FORMAT,
+        create_view_dictionary_table,
         edition_root,
-        frame,
         key_id,
-        lookup,
+        sealed_entry,
     )
     from costflow.services.cloud_runtime import CLOUD_UI_VIEW_KEYS, PROJECT_FACT_VIEW_KEYS
 
@@ -330,12 +389,13 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
                 db.execute("CREATE TABLE edition_format(format TEXT NOT NULL, key_id TEXT NOT NULL, root TEXT NOT NULL, sequence INTEGER NOT NULL)")
                 db.execute("CREATE TABLE entries(name BLOB PRIMARY KEY,body BLOB NOT NULL,digest BLOB NOT NULL) WITHOUT ROWID")
 
-                def put(parts, body):
-                    identity = lookup(key, *parts)
-                    sealed = cipher.encrypt(zlib.compress(body, 1), [FORMAT.encode(), identity])
-                    digest = content_digest(key, identity, body)
-                    db.execute("INSERT INTO entries VALUES (?,?,?)", (identity, sealed, digest))
-                    return digest
+                def put(parts, body, encoded=None):
+                    entry = sealed_entry(cipher, key, parts, body, encoded)
+                    if parts[0] == VIEW_DICTIONARY:
+                        db.execute("INSERT INTO view_dictionaries VALUES (?,?,?)", entry)
+                    else:
+                        db.execute("INSERT INTO entries VALUES (?,?,?)", entry)
+                    return entry[2]
 
                 counts = dict(original.execute("SELECT name,row_count FROM collections"))
                 if set(counts) != set(BUSINESS_TABLES):
@@ -370,10 +430,13 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
                     views = CLOUD_UI_VIEW_KEYS - PROJECT_FACT_VIEW_KEYS if project in native_projects else CLOUD_UI_VIEW_KEYS
                     required.update((project, view) for view in views)
                 view_count = 0
+                view_encoder = _ViewEncoder(original, put)
+                if view_encoder.zstd is not None:
+                    create_view_dictionary_table(db)
                 for project, view, selected, manifest, body in original.execute("SELECT * FROM desktop_views"):
                     header = json.loads(manifest)
                     data = gzip.decompress(body)
-                    source_digest = put(("view", project, view, selected), frame(header, data))
+                    source_digest = view_encoder.write(("view", project, view, selected), frame(header, data))
                     if (project == "__org__" and view == "flow"
                             and header.get("content_hash_schema") == "flow_bucket_root.v1"
                             and header["total_count"] > 1000):
@@ -398,11 +461,12 @@ def seal_database(source: Path, target: Path, key: bytes) -> None:
                     reports.append(summary)
                     put(("report", org, report_id), frame(summary, payload.encode()))
                 put(("report_history", org), json.dumps(reports, ensure_ascii=False).encode())
+                format_id = SHARED_VIEW_FORMAT if view_encoder.zstd is not None else PAGED_FORMAT
                 put(("edition", org), frame([PAGED_FORMAT, sequence, projects, counts, view_count], b""))
                 # Patch verification walks the identity/digest directory without
                 # faulting the B-tree leaves that hold the encrypted business rows.
                 db.execute("CREATE INDEX entries_content_directory ON entries(name,digest)")
-                db.execute("INSERT INTO edition_format VALUES (?,?,?,?)", (PAGED_FORMAT, key_id(key), edition_root(db), generation))
+                db.execute("INSERT INTO edition_format VALUES (?,?,?,?)", (format_id, key_id(key), edition_root(db), generation))
             os.link(candidate, target)
 
 

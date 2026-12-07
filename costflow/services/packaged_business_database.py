@@ -14,7 +14,15 @@ from pathlib import Path
 
 from costflow.paths import asset_path, state_dir
 
-from .business_edition_crypto import SUPPORTED_FORMATS, decode_key, key_id, read_entry, unframe
+from .business_edition_crypto import (
+    PAGED_FORMAT,
+    SHARED_VIEW_FORMAT,
+    SUPPORTED_FORMATS,
+    decode_key,
+    key_id,
+    read_entry,
+    unframe,
+)
 
 
 class EditionKeyCache:
@@ -25,6 +33,7 @@ class EditionKeyCache:
         self.protector = protector
         self.directory = Path(directory or state_dir()) / "business-edition-keys"
         self.keys = {}
+        self.view_dictionaries = {}
         self.lock = threading.Lock()
         self.unlock_locks = {}
 
@@ -74,6 +83,17 @@ class EditionKeyCache:
                 temp.unlink(missing_ok=True)
             self.keys[identity] = key
             return key
+
+    def view_dictionary(self, view, identity, load):
+        """Reuse the authenticated reference across local reads in this session."""
+        with self.lock:
+            saved = self.view_dictionaries.get(view)
+            if saved is not None and saved[0] == identity:
+                return saved[1]
+        reference = load()
+        with self.lock:
+            self.view_dictionaries[view] = (identity, reference)
+        return reference
 
 
 def activated_database_path() -> Path:
@@ -196,6 +216,22 @@ def read_prepared_flow(path, scope, keys):
             return None
 
 
+def _load_view_payload(data):
+    # Bound the transient comparison buffer. Larger snapshots and JSON that
+    # doesn't reproduce byte-for-byte keep the original Python decoder.
+    if len(data) <= 16 * 1024 * 1024:
+        try:
+            import orjson
+
+            value = orjson.loads(data)
+            if orjson.dumps(value) == data:
+                return value
+            del value
+        except (ImportError, ValueError, TypeError):
+            pass
+    return json.loads(data)
+
+
 def read_packaged_snapshot(path: Path, scope, *, keys=None, records=None, cached_only=False):
     """Read one verified scope from the immutable installation or an isolated build input."""
     from .cloud_runtime import (
@@ -226,7 +262,8 @@ def read_packaged_snapshot(path: Path, scope, *, keys=None, records=None, cached
             if entry is None:
                 return None
             (authenticated_format, sequence, *_), _ = unframe(entry)
-            if authenticated_format != format_id:
+            logical_format = PAGED_FORMAT if format_id == SHARED_VIEW_FORMAT else format_id
+            if authenticated_format != logical_format:
                 raise ValueError("business edition format mismatch")
             updated = records.project_publication(conn, scope) if records and scope.view_key == "project_facts" else None
             if updated is not None:
@@ -235,7 +272,8 @@ def read_packaged_snapshot(path: Path, scope, *, keys=None, records=None, cached
                 if scope.view_key == "project_facts":
                     entry = read_entry(conn, key, "facts", scope.project_id)
                 else:
-                    entry = read_entry(conn, key, "view", scope.project_id, scope.view_key, selection)
+                    entry = read_entry(conn, key, "view", scope.project_id, scope.view_key, selection,
+                                       cached_dictionary=getattr(keys, "view_dictionary", None))
                 if entry is None:
                     return None
                 header, compressed = unframe(entry)
@@ -260,7 +298,8 @@ def read_packaged_snapshot(path: Path, scope, *, keys=None, records=None, cached
     data = compressed if keys is not None else gzip.decompress(compressed)
     if scope.view_key != "project_facts":
         manifest = _manifest_from_payload(scope, header)
-        payload = json.loads(data)
+        payload = (_load_view_payload(data) if keys is not None and format_id == SHARED_VIEW_FORMAT
+                   else json.loads(data))
         if manifest.content_hash_schema == "flow_bucket_root.v1":
             from .flow_bucket_hash import bundle_root_context
             from .flow_row_store import FlowRowStore

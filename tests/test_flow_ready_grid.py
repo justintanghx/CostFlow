@@ -80,6 +80,12 @@ def test_flat_column_selection_opens_only_matching_canonical_rows():
                           lambda i: (source[i], {}))
     rows = ReadyCanonicalRows(ready)
     spec = HeaderFilterSpec(selected_values={"1"})
+    _, slots = ready._column("cell/remark")
+    last = slots[-1]
+    slots[-1] = 1  # This cell requires the original row.
+    assert rows.select_flat_column({"remark": spec}, {}, {"remark"}) is None
+    assert not rows.materialized
+    slots[-1] = last
     matched = rows.select_flat_column({"remark": spec}, {}, {"remark"})
     assert [row.row_id for row in matched] == ["1", "5", "9"]
     assert set(rows.materialized) == {1, 5, 9}

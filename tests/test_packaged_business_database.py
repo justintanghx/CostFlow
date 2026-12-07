@@ -18,6 +18,91 @@ from scripts.export_business_database import (
 from tests.test_project_facts_runtime import _runtime
 
 
+@pytest.mark.parametrize("raw", [
+    b'{"amount":-0.0,"name":"frame","ids":[1,2,3]}',
+    b'{"amount":1208925819614629174706177,"small":1e-08}',
+    b'{ "first": 1, "first": 3, "label": "\\u96ea" }',
+])
+def test_compact_view_decoder_keeps_exact_json_types_and_values(raw):
+    actual = packaged_business_database._load_view_payload(raw)
+    assert json.dumps(actual, ensure_ascii=True) == json.dumps(json.loads(raw), ensure_ascii=True)
+
+
+def test_shared_view_keeps_independent_offline_reads_and_original_content(tmp_path):
+    import hashlib
+    from contextlib import closing
+
+    pytest.importorskip("compression.zstd")
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESSIV
+
+    from costflow.services.business_edition_crypto import (
+        FORMAT,
+        VIEW_DICTIONARY,
+        VIEW_PREFIX,
+        content_digest,
+        create_view_dictionary_table,
+        edition_root,
+        frame,
+        lookup,
+        read_entry,
+        sealed_entry,
+        write_entry,
+    )
+    from scripts.export_business_database import _ViewEncoder
+
+    key = AESSIV.generate_key(bit_length=512)
+    cipher = AESSIV(key)
+    values = [hashlib.sha256(str(i).encode()).hexdigest() for i in range(2200)]
+    projects = ("P1", "P2", "P3")
+    originals = {}
+    with (closing(sqlite3.connect(":memory:")) as source, closing(sqlite3.connect(":memory:")) as db,
+          closing(sqlite3.connect(":memory:")) as previous):
+        initialize_views(source)
+        db.execute("CREATE TABLE entries(name BLOB PRIMARY KEY,body BLOB,digest BLOB)")
+        previous.execute("CREATE TABLE entries(name BLOB PRIMARY KEY,body BLOB,digest BLOB)")
+        create_view_dictionary_table(db)
+
+        def put(parts, raw, encoded):
+            entry = sealed_entry(cipher, key, parts, raw, encoded)
+            table = "view_dictionaries" if parts[0] == VIEW_DICTIONARY else "entries"
+            db.execute(f"INSERT INTO {table} VALUES (?,?,?)", entry)
+            return entry[2]
+
+        for project in projects:
+            header = {"project": project}
+            data = json.dumps({"codes": values, "project": project}).encode()
+            source.execute("INSERT INTO desktop_views VALUES (?,?,?,?,?)",
+                           (project, "cost_code_dict", "[]", json.dumps(header), gzip.compress(data)))
+            originals[project] = frame(header, data)
+        encoder = _ViewEncoder(source, put)
+        keys = packaged_business_database.EditionKeyCache(None, None, tmp_path)
+        for project, raw in originals.items():
+            parts = ("view", project, "cost_code_dict", "[]")
+            identity = lookup(key, *parts)
+            assert encoder.write(parts, raw) == content_digest(key, identity, raw)
+            write_entry(previous, cipher, key, raw, *parts)
+            assert read_entry(db, key, *parts, cached_dictionary=keys.view_dictionary) == raw
+            assert read_entry(db, bytes(64), *parts) is None
+        assert len(encoder.stored) == 1 and len(keys.view_dictionaries) == 1
+        assert db.execute("SELECT count(*) FROM entries").fetchone() == (3,)
+        assert edition_root(db) == edition_root(previous)
+        parts = ("view", "P2", "cost_code_dict", "[]")
+        name = lookup(key, *parts)
+        encrypted, = db.execute("SELECT body FROM entries WHERE name=?", (name,)).fetchone()
+        assert cipher.decrypt(encrypted, [FORMAT.encode(), name]).startswith(VIEW_PREFIX)
+        reference = lookup(key, VIEW_DICTIONARY, next(iter(encoder.stored)).hex())
+        db.execute("UPDATE view_dictionaries SET body=zeroblob(length(body)) WHERE name=?", (reference,))
+        with pytest.raises(InvalidTag):
+            read_entry(db, key, *parts)
+        db.execute("DELETE FROM view_dictionaries WHERE name=?", (reference,))
+        with pytest.raises(ValueError, match="dictionary is missing"):
+            read_entry(db, key, *parts)
+        # An ordinary synchronized replacement is readable without the release dictionary.
+        write_entry(db, cipher, key, b"later edit", *parts)
+        assert read_entry(db, key, *parts, cached_dictionary=keys.view_dictionary) == b"later edit"
+
+
 def test_paged_publications_keep_individual_bytes_and_overlay_precedence():
     import hashlib
     from contextlib import closing

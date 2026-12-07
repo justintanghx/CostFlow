@@ -192,7 +192,7 @@ class FlowReadyGrid:
             column = self.columns[field] = _FALLBACK if packed is None else self._unpack_column(packed, len(self.ids))
         return column
 
-    def _complete_pristine_rows(self, rows, field):
+    def _complete_pristine_rows(self, rows, field, *, require_leaf=False):
         if len(rows) != len(self.ids):
             return False
         checked = rows.materialized.items() if isinstance(rows, ReadyCanonicalRows) and rows.ready is self else enumerate(rows)
@@ -201,6 +201,8 @@ class FlowReadyGrid:
                     or row._private is not None or row.group_parent is not None):
                 return False
             data = vars(row)
+            if require_leaf and ("parent_row_key" in data or "is_group" in data):
+                return False
             if field in data:
                 cells = data[field]
                 if not isinstance(cells, _Cells) or cells.row is not row or cells.raw != (field == "raw_cells"):
@@ -418,23 +420,26 @@ class ReadyCanonicalRows(Sequence):
             return None
         key, spec = next(iter(filters.items()))
         if (type(spec) is not HeaderFilterSpec or spec.selected_colors is not None
-                or keys and key not in keys or not self.ready._complete_pristine_rows(self, "cells")):
+                or keys and key not in keys or not self.ready._complete_pristine_rows(self, "cells", require_leaf=True)):
             return None
         heads = self.ready.heads
         if heads[HEAD.index("is_group")] is not False or heads[HEAD.index("parent_row_key")]:
-            return None
-        if any("parent_row_key" in vars(row) or "is_group" in vars(row) for row in self.materialized.values()):
             return None
         column = self.ready._column("cell/" + key)
         if column is _FALLBACK:
             return None
         pool, positions = column
-        if any(type(slot) is not int or slot == 1 or not 0 <= slot < len(pool) + 2 for slot in positions):
-            return None
         accepted = {i for i, value in enumerate(pool, 2) if spec.matches(str(value), "")}
         if spec.matches("", ""):
             accepted.add(0)
-        return [self[i] for i, slot in enumerate(positions) if slot in accepted]
+        limit = len(pool) + 2
+        matches = []
+        for position, slot in enumerate(positions):
+            if type(slot) is not int or slot == 1 or not 0 <= slot < limit:
+                return None
+            if slot in accepted:
+                matches.append(position)
+        return [self[i] for i in matches]
 
     def __deepcopy__(self, memo):
         return copy.deepcopy(list(self), memo)

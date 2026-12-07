@@ -8,7 +8,9 @@ from contextlib import ExitStack, closing
 from pathlib import Path
 
 from costflow.services.business_edition_crypto import (
+    SHARED_VIEW_FORMAT,
     SUPPORTED_FORMATS,
+    create_view_dictionary_table,
     edition_part_name,
     edition_root,
 )
@@ -33,13 +35,18 @@ def split_edition(source, output):
         if len(metadata) != 1 or metadata[0][0] not in SUPPORTED_FORMATS:
             raise ValueError("invalid sealed release database")
         tables = {r[0] for r in original.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-        if tables != {"entries", "edition_format"}:
+        shared = metadata[0][0] == SHARED_VIEW_FORMAT
+        if tables != ({"entries", "edition_format", "view_dictionaries"} if shared else {"entries", "edition_format"}):
             raise ValueError("expected the verified sealed release input")
         index.execute("CREATE TABLE edition_format(format TEXT,key_id TEXT,root TEXT,sequence INTEGER)")
         index.execute("CREATE TABLE entries(name BLOB PRIMARY KEY,body BLOB,digest BLOB NOT NULL) WITHOUT ROWID")
         index.execute("CREATE TABLE edition_files(prefix INTEGER PRIMARY KEY, length INTEGER, sha256 TEXT)")
         with index:
             index.execute("INSERT INTO edition_format VALUES (?,?,?,?)", metadata[0])
+            if shared:
+                create_view_dictionary_table(index)
+                index.executemany("INSERT INTO view_dictionaries VALUES (?,?,?)",
+                                  original.execute("SELECT name,body,digest FROM view_dictionaries ORDER BY name"))
             # Each partition has a fixed set of key prefixes across software releases.
             for prefix in range(256):
                 first = bytes([prefix]) + bytes(31)
@@ -67,7 +74,10 @@ def edition_files(catalog):
         formats = db.execute("SELECT format FROM edition_format").fetchall()
         if catalog.name != "business.sqlite" or len(formats) != 1 or formats[0][0] not in SUPPORTED_FORMATS:
             raise ValueError("invalid release database format")
-        if tables != {"entries", "edition_format", "edition_files"}:
+        expected = {"entries", "edition_format", "edition_files"}
+        if formats[0][0] == SHARED_VIEW_FORMAT:
+            expected.add("view_dictionaries")
+        if tables != expected:
             raise ValueError("release database contains unexpected tables")
         files = db.execute("SELECT prefix,length,sha256 FROM edition_files ORDER BY prefix").fetchall()
     if [r[0] for r in files] != list(range(256)):

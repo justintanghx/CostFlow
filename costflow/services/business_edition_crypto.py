@@ -13,9 +13,21 @@ from pathlib import Path
 
 FORMAT = "costflow.business-edition.v1"
 PAGED_FORMAT = "costflow.business-edition.v2"
-SUPPORTED_FORMATS = frozenset((FORMAT, PAGED_FORMAT))
+SHARED_VIEW_FORMAT = "costflow.business-edition.v3"
+SUPPORTED_FORMATS = frozenset((FORMAT, PAGED_FORMAT, SHARED_VIEW_FORMAT))
 FINANCIAL_HISTORY = "business_project_financial_publications"
 HISTORY_PAGE = "financial_publication_page.v1"
+VIEW_DICTIONARY = "view_dictionary.v1"
+VIEW_PREFIX = b"CFVD\x01"
+ZSTD_FRAME = b"\x28\xb5\x2f\xfd"
+VIEW_DICTIONARY_LIMIT = 1 << 20
+
+
+def create_view_dictionary_table(db):
+    # Physical encoding metadata stays outside the logical record directory:
+    # repacking a seed must keep the same identity for its existing local edits.
+    db.execute("CREATE TABLE view_dictionaries(name BLOB PRIMARY KEY,body BLOB NOT NULL,"
+               "digest BLOB NOT NULL) WITHOUT ROWID")
 
 
 def financial_history_page(identity):
@@ -71,14 +83,51 @@ def unframe(data: bytes):
     return json.loads(data[4:4 + length]), data[4 + length:]
 
 
-def write_entry(db, cipher, key, raw, *parts):
+def sealed_entry(cipher, key, parts, raw, encoded=None):
     identity = lookup(key, *parts)
-    digest = content_digest(key, identity, raw)
-    body = cipher.encrypt(zlib.compress(raw, 1), [FORMAT.encode(), identity])
-    db.execute("INSERT OR REPLACE INTO entries(name,body,digest) VALUES(?,?,?)", (identity, body, digest))
+    body = cipher.encrypt(zlib.compress(raw, 1) if encoded is None else encoded, [FORMAT.encode(), identity])
+    return identity, body, content_digest(key, identity, raw)
 
 
-def read_entry(db, key, *parts):
+def write_entry(db, cipher, key, raw, *parts):
+    db.execute("INSERT OR REPLACE INTO entries(name,body,digest) VALUES(?,?,?)", sealed_entry(cipher, key, parts, raw))
+
+
+def _decode_entry(db, key, parts, encoded, cached_dictionary):
+    if encoded.startswith(ZSTD_FRAME):
+        from compression import zstd
+
+        return zstd.decompress(encoded)
+    if not encoded.startswith(VIEW_PREFIX):
+        return zlib.decompress(encoded)
+
+    from compression import zstd
+    from cryptography.hazmat.primitives.ciphers.aead import AESSIV
+
+    offset = len(VIEW_PREFIX) + hashlib.sha256().digest_size
+    if len(parts) != 4 or parts[0] != "view" or not encoded.startswith(ZSTD_FRAME, offset):
+        raise ValueError("invalid business view compression frame")
+    expected = encoded[len(VIEW_PREFIX):offset]
+    name = lookup(key, VIEW_DICTIONARY, expected.hex())
+
+    def load():
+        row = db.execute("SELECT body,digest FROM view_dictionaries WHERE name=?", (name,)).fetchone()
+        if row is None:
+            raise ValueError("business view compression dictionary is missing")
+        packed = AESSIV(key).decrypt(row[0], [FORMAT.encode(), name])
+        decoder = zstd.ZstdDecompressor()
+        data = decoder.decompress(packed, max_length=VIEW_DICTIONARY_LIMIT + 1)
+        if (not decoder.eof or decoder.unused_data or len(data) > VIEW_DICTIONARY_LIMIT
+                or not hmac.compare_digest(content_digest(key, name, data), row[1])
+                or not hmac.compare_digest(hashlib.sha256(data).digest(), expected)):
+            raise ValueError("invalid business view compression dictionary")
+        return zstd.ZstdDict(data, is_raw=True).as_digested_dict
+
+    reference = load() if cached_dictionary is None else cached_dictionary(parts[2], name, load)
+    return zstd.decompress(memoryview(encoded)[offset:], zstd_dict=reference)
+
+
+def read_entry(db, key, *parts, cached_dictionary=None):
     from cryptography.hazmat.primitives.ciphers.aead import AESSIV
 
     identity = lookup(key, *parts)
@@ -109,7 +158,8 @@ def read_entry(db, key, *parts):
         if stored is None:
             raise ValueError("installed business edition record is missing")
         body, = stored
-    raw = zlib.decompress(AESSIV(key).decrypt(body, [FORMAT.encode(), identity]))
+    encoded = AESSIV(key).decrypt(body, [FORMAT.encode(), identity])
+    raw = _decode_entry(db, key, parts, encoded, cached_dictionary)
     if not hmac.compare_digest(content_digest(key, identity, raw), digest):
         raise ValueError("business edition content digest mismatch")
     return raw
