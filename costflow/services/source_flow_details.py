@@ -195,6 +195,55 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
     return sites or door_only
 
 
+def _lot_due_schedule(entry, resolver):
+    """Bind each stated due amount to the lots on its own property line."""
+    work = str(entry.get("work_description") or "")
+    if not re.search(r"(?im)^total due\s*:", work):
+        return []
+    base = str(entry.get("project") or "").strip()
+    if not base or len(resolver.field_projects(base, project_field=True)) != 1:
+        return []
+    money = r"\$?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?)"
+    blocks = re.split(r"\r?\n\s*\r?\n", work.strip())
+    total = re.fullmatch(r"Total due\s*:\s*" + money, blocks[-1], re.I)
+    try:
+        entry_total = money_minor(entry.get("amount"))
+    except ValueError:
+        return []
+    if not total:
+        return []
+    due = re.compile(r"^(?:minimum|amount) due\s*:\s*" + money + r"\s*$", re.I | re.M)
+    lot = re.compile(r"\blots?\s+(\d+[a-z]?(?:\s*(?:&|and|,)\s*\d+[a-z]?)*)(?:\s*)$", re.I)
+    items = []
+    summed = 0
+    for block in blocks[:-1]:
+        if not due.search(block) and not items and base.casefold() not in block.casefold():
+            continue
+        lines = block.strip().splitlines()
+        amounts = due.findall(block)
+        if len(amounts) != 1 or not lines or not lines[0].casefold().startswith(base.casefold() + " "):
+            return []
+        parts = lot.search(lines[0])
+        if not parts:
+            return []
+        numbers = re.findall(r"\d+[a-z]?", parts[1], re.I)
+        cents = money_minor(amounts[0].replace(",", ""))
+        summed += cents
+        for number, share in zip(numbers, cent_shares(cents, len(numbers)), strict=True):
+            caption = f"{base} Lot {number}"
+            targets = resolver.field_projects(caption, project_field=True)
+            if len(targets) != 1:
+                return []
+            items.append(({**entry, "amount": str(Decimal(share).scaleb(-2)),
+                "work_description": block,
+                "source_item_id": f"{entry['source_item_id']}:due:{len(items)}"},
+                "work_description", targets[0].raw_token,
+                targets[0].project_id or _original_project_key(caption, targets[0])))
+    if summed != money_minor(total[1].replace(",", "")) or summed != entry_total:
+        return []
+    return items
+
+
 def _explicit_daily_items(entries, total, resolver):
     """Expand only a complete original daily-rate schedule, never weighted means.
 
@@ -419,6 +468,9 @@ def adapt_source_transaction(
             reasons.append(str(exc))
     expanded = []
     for entry in entries:
+        if schedule := _lot_due_schedule(entry, project_resolver):
+            expanded.extend(schedule)
+            continue
         projects = _item_project_evidence(entry, source, project_resolver, single_item=len(entries) == 1)
         if not projects:
             expanded.append((entry, "", "", ""))

@@ -333,3 +333,17 @@ def test_scope_of_work_lot_uses_same_accounting_parent_as_expense():
     lot, contract = _source_single_lot("Lot 4: framing", "999 Silver Way", projects)
     assert lot == "4"
     assert contract.project_id == adapt("999 Silver Way Lot 04", projects=projects).details[0].project_id == "PARENT"
+
+
+def test_itemized_lot_charges_preserve_each_amount_and_shared_lots():
+    project = "123 Maple Avenue"
+    work = ("Property schedule\n\n123 Maple Avenue 4 Birch St - Lot 1\nAmount Due: $21.31"
+            "\n\n123 Maple Avenue 6 Birch St - Lots 2 & 3\nAmount Due: $10.01"
+            "\n\nTotal Due: $31.32")
+    entry = {"project": project, "work_description": work, "source_item_id": "original", "amount": "31.32"}
+    result = adapt_source_transaction({"source_key": "payment_lark", "source_record_id": "example",
+        "amount": "31.32"}, project_resolver=resolver(), vendor_resolver=VendorResolver(VendorIndex([])),
+        code_index=CostCodeIndex([]), structured_details=[entry])
+    assert result.ready and result.raw_details == (entry,)
+    assert [(leaf.project_id, leaf.amount_minor) for leaf in result.details] == [
+        ("raw:123 Maple Ave Lot 1", 2131), ("raw:123 Maple Ave Lot 2", 501), ("raw:123 Maple Ave Lot 3", 500)]
