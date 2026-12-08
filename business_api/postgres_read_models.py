@@ -4479,13 +4479,13 @@ class PostgresReadModelProvider:
     ) -> tuple[
         int,
         str,
-        tuple[tuple[str, int, str], ...],
+        tuple[tuple[str, int, str, bool], ...],
         dict[str, float],
         tuple[bytes, ...],
     ]:
         ordered_query = (
             "select source_key,record_key,row_id,record_id,is_leaf,split_amount,"
-            "flow_amount,canonical_content_row from ("
+            "flow_amount,canonical_content_row,recognized_project_name from ("
             + unpaged_detail_query
             + ") canonical_rows order by cursor_project_id,record_id,"
             "sort_order,row_id,source_key"
@@ -4512,15 +4512,16 @@ class PostgresReadModelProvider:
     def _flow_inventory_from_rows(
         rows: Sequence[Mapping[str, Any]],
         *, retain_inventory: bool = True,
-    ) -> tuple[int, str, tuple[tuple[str, int, str], ...], dict[str, float], tuple[bytes, ...]]:
+    ) -> tuple[int, str, tuple[tuple[str, int, str, bool], ...], dict[str, float], tuple[bytes, ...]]:
         digest = hashlib.sha256()
-        inventory: list[tuple[str, int, str]] = []
+        inventory: list[tuple[str, int, str, bool]] = []
         encoded_inventory: list[bytes] = []
         for row in rows:
             entry = (
                 _text(row.get("row_id")),
                 _int(row.get("record_id")),
                 _text(row.get("canonical_content_row")),
+                bool(_text(row.get("recognized_project_name"))),
             )
             encoded = _flow_inventory_line(entry[2])
             digest.update(encoded)
@@ -4588,7 +4589,7 @@ class PostgresReadModelProvider:
         if not record_ids:
             return None
         changed_rows = self._fetchall(
-            "select row_id,record_id,canonical_content_row from ("
+            "select row_id,record_id,canonical_content_row,recognized_project_name from ("
             + unpaged_detail_query
             + ") canonical_rows where record_id=any(%s::bigint[])",
             (*detail_params, record_ids),
@@ -4598,11 +4599,12 @@ class PostgresReadModelProvider:
                 _text(row.get("row_id")),
                 _int(row.get("record_id")),
                 _text(row.get("canonical_content_row")),
+                bool(_text(row.get("recognized_project_name"))),
             )
             for row in changed_rows
         }
         inventory = tuple(cached.get("content_inventory") or ())
-        expected_keys = {row_id for row_id, record_id, _ in inventory if record_id in record_ids}
+        expected_keys = {entry[0] for entry in inventory if entry[1] in record_ids}
         if not expected_keys or set(changed) != expected_keys:
             return None
         updated_inventory = tuple(changed.get(entry[0], entry) for entry in inventory)
@@ -5568,13 +5570,7 @@ def _flow_query_cell_sql(
             "nullif(source.desc_project_addr, ''), source.desc_project, '')"
         )
     if key == "recognized_project_name":
-        return (
-            f"case when leaf.recognized_project_state in ('user','manual_override','ignored') "
-            f"then coalesce(({recognized_project_name_sql}), '') "
-            f"else coalesce(nullif(({recognized_project_name_sql}), ''), "
-            f"case when leaf.is_leaf then coalesce(leaf.project_name,'') "
-            f"else {_flow_query_cell_sql('project_name')} end) end"
-        )
+        return f"coalesce(({recognized_project_name_sql}), '')"
     if key == "split_basis":
         return _published_allocation_basis_sql(split_amount_sql=split_amount_sql)
     if key == "payer":
@@ -5779,7 +5775,7 @@ def _apply_flow_query(
 
 
 def _flow_query_inventory_result(
-    inventory: tuple[tuple[str, int, str], ...],
+    inventory: tuple[tuple[str, int, str, bool], ...],
     query: Mapping[str, Any],
     *,
     offset: int,
@@ -5860,11 +5856,14 @@ def _flow_query_inventory_result(
     )
 
 
-def _flow_query_inventory_row(entry: tuple[str, int, str]) -> dict[str, Any]:
-    row_id, record_id, serialized = entry
+def _flow_query_inventory_row(entry: tuple[str, int, str, bool]) -> dict[str, Any]:
+    row_id, record_id, serialized = entry[:3]
     values = _decode_flow_inventory_values(serialized)
     if not values:
         raise ReadModelUnavailable("flow query canonical inventory row is invalid")
+    if len(entry) == 4 and not entry[3]:
+        # Historical content digest carries the source caption for a blank recognition.
+        values["recognized_project_name"] = ""
     row = {
         **values,
         "row_id": row_id,

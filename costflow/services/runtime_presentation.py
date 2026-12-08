@@ -1560,12 +1560,7 @@ def flow_display_aliases(
 
 
 def _recognized_project_display(values: Mapping[str, Any]) -> str:
-    name = _text(values.get("recognized_project_name"))
-    if name or values.get("recognized_project_state") in {"user", "manual_override", "ignored"}:
-        return name
-    if values.get("row_kind") == "detail" and "split_project_name" in values:
-        return _text(values["split_project_name"])
-    return _text(values.get("project_name"))
+    return _text(values.get("recognized_project_name"))
 
 
 def _recognized_vendor_display(values: Mapping[str, Any]) -> str:

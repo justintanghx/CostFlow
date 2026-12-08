@@ -97,7 +97,7 @@ def test_flow_code_sql_digest_matches_native_display_with_empty_recognition(post
     assert not differences
 
 
-def test_flow_project_sql_digest_uses_visible_source_fallback(postgres_dsn):
+def test_flow_filter_matches_visible_recognition_and_preserves_source_digest(postgres_dsn):
     from business_api.postgres_read_models import (
         _decode_flow_inventory_values,
         _flow_detail,
@@ -109,11 +109,11 @@ def test_flow_project_sql_digest_uses_visible_source_fallback(postgres_dsn):
     with connect(postgres_dsn, row_factory=dict_row) as conn:
         for recognized, source, leaf, state, is_leaf, expected in (
             ("", "Multiple Projects", "", "", True, ""),
-            ("", "Original project", "Split project", "", True, "Split project"),
+            ("", "Original project", "Split project", "", True, ""),
             ("Recognized project", "Original project", "Split project", "", True, "Recognized project"),
-            ("", "", "Split project", "", True, "Split project"),
+            ("", "", "Split project", "", True, ""),
             ("", "Original project", "Split project", "user", True, ""),
-            ("", "Original project", "Split project", "", False, "Original project"),
+            ("", "Original project", "Split project", "", False, ""),
         ):
             detail = _flow_detail({"is_leaf": is_leaf, "include_in_dynamic": "yes",
                                    "recognized_project_name": recognized, "recognized_project_state": state,

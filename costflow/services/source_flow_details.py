@@ -144,16 +144,20 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
     for field, value in (entry.get("project_evidence") or {}).items():
         fields.append((field, value, field.casefold() in {
             "desc_project", "project address", "job site", "site address"}))
+    header_start = len(fields)
     fields.append(("header_project", entry.get("header_project"), True))
     if single_item:
         fields.extend((field, text, False) for field, text in (entry.get("header_text") or {}).items())
         fields.extend((field, source.get(field), field in {"sw_project_addr", "desc_project"})
                       for field in ("sw_project_addr", "desc_project", "desc_details", "desc_reason", "remark", "desc_project_addr"))
-    fallback = []
+    detail_sites = {}
+    header_sites = {}
+    declared_door = str(entry.get("project") or "").strip()
     door_only = []
-    for field, value, project_field in fields:
-        if field == "header_project" and fallback:
-            return fallback
+    for pos, (field, value, project_field) in enumerate(fields):
+        sites = detail_sites if pos < header_start else header_sites
+        if sites is header_sites and detail_sites:
+            break
         if not value:
             continue
         if project_field and " ".join(str(value).casefold().split()) in resolver.ignores:
@@ -168,6 +172,8 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
         if not projects:
             continue
         found = [(field, item) for item in projects]
+        if project_field and " ".join(str(value).casefold().split()) in resolver.aliases:
+            return found
         if str(value).strip().isdigit():
             # A bare number can support an otherwise unambiguous project column.
             # Prefer a named site; never adopt the detail's monetary amount as its door.
@@ -178,11 +184,15 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
             if not same_amount and not door_only:
                 door_only = found
             continue
-        if any(item.project_id for item in projects) or len(projects) > 1:
-            return found
-        if not fallback:
-            fallback = found
-    return fallback or door_only
+        for item in projects:
+            sites.setdefault(item.key, (field, item))
+    sites = list((detail_sites or header_sites).values())
+    if declared_door.isdigit() and sites:
+        pattern = re.compile(re.escape(declared_door) + r"\b")
+        corroborated = [pair for pair in sites if pattern.match(pair[1].raw_token)]
+        if corroborated:
+            return corroborated
+    return sites or door_only
 
 
 def _explicit_daily_items(entries, total, resolver):

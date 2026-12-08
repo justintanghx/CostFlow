@@ -272,3 +272,34 @@ def test_joined_door_repair_still_resolves_berry_address():
     match = projects.resolve_token("975Berry Ave")
     assert match.project_id == "BERRY" and match.method == "norm_core"
     assert not projects.resolve_token("975Borry Ave").project_id
+
+def test_nested_site_identity_survives_source_allocation_and_cannot_cross_lots():
+    projects = resolver([make_project("L4U2", "N Example Ave Lot 4 Unit 2"),
+                         make_project("L6U2", "N Example Ave Lot 6 Unit 2")])
+    result = adapt("N Example Ave, ; Lot 04 Unit 02|N Example Ave Lot 06 Unit 2",
+                   "12.34|23.45", projects=projects)
+    assert [(item.project_id, item.amount_minor) for item in result.details] == [
+        ("L4U2", 1234), ("L6U2", 2345)]
+
+
+@pytest.mark.parametrize("quantity", ["1 Sheets", "10 sets", "1 Cleaning Session", "1 Lumber"])
+def test_quantity_cannot_supply_project_for_a_real_amount(quantity):
+    assert_no_project_expense(adapt(quantity))
+
+
+def test_pending_whole_amount_keeps_unanimous_project_and_original_warning():
+    from business_api.flow_leaf_projection import _record_from_source
+    from costflow.split_engine import SplitEngine
+
+    record = _record_from_source({"source_key": "speed_lark", "record_key": "pending-project"})
+    engine = SplitEngine(resolver().index, CostCodeIndex([]))
+    result = adapt("123 Maple Ave|123 Maple Ave", "11|22", total="40")
+    record.derived["source_flow_result"] = result
+    leaf, = engine.auto_split(record)
+    assert (leaf.recognized_project_id, leaf.split_amount, leaf.warning_flags) == (
+        "A", 40, ["detail_total_mismatch"])
+    assert not leaf.contract_allocation
+    record.derived["source_flow_result"] = adapt("123 Maple Ave|456 Birch St", "11|22", total="40")
+    leaf, = engine.auto_split(record)
+    assert (leaf.recognized_project_id, leaf.split_amount, leaf.warning_flags) == (
+        "", 40, ["detail_total_mismatch"])

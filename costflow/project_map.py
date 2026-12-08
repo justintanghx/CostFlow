@@ -39,7 +39,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import pandas as pd
 
-from costflow.project_addresses import DOC_NUMBER, WRONG_ADDRESS, site_mentions
+from costflow.project_addresses import DOC_NUMBER, WRONG_ADDRESS, site_mentions, site_part
 
 try:
     from rapidfuzz import fuzz
@@ -132,15 +132,14 @@ def project_label_address(value, resolver):
 
 _PROJECT_NUMBER_LABEL = re.compile(r"^\s*([PS]\d+(?:-\d+)?)\s*\|(?!\|)\s*([^|]+?)\s*$", re.IGNORECASE)
 _VENDOR_NUMBER_LABEL = re.compile(r"^\s*(VEN\d+)\s*\|(?!\|)\s*([^|]+?)\s*$", re.IGNORECASE)
-_SITE_PART = re.compile(r"^(.+?)\s*[-,]?\s+\b(lot|unit)\s*#?\s*([0-9]+[a-z]?)\s*$", re.I)
-
-
 def _site_part_key(label):
-    match = _SITE_PART.fullmatch(label.strip())
-    if not match:
+    if not re.search(r"\b(?:lots?|units?|suite|apt|j?adu)\b", label, re.I):
         return None
-    address, kind, number = match.groups()
-    return normalize_address_core(address), kind.casefold(), number.casefold()
+    sites = site_mentions(label, project_field=True)
+    if len(sites) == 1 and sites[0].part:
+        site = sites[0]
+        return site.door, site.street, site.suffix, site.part
+    return None
 
 
 def numbered_address_parts(label):
@@ -668,10 +667,8 @@ class ProjectIndex:
         # supplies the address; _wrap selects the configured accounting owner.
         for project in self.all:
             parent = self.child_to_parent.get(project.project_id.upper())
-            unit = re.fullmatch(r"(lot|unit|suite|apt)\s*#?\s*([a-z]?\d+[a-z]?|[a-z])",
-                                project.name.strip(), re.I)
-            if parent and unit:
-                qualifier = unit[1].lower() + " " + unit[2].upper()
+            qualifier, remainder = site_part(project.name.strip())
+            if parent and qualifier and not remainder.strip():
                 for owners in self.catalog_sites.values():
                     base = owners.get(parent.project_id, ())
                     if base:
@@ -753,6 +750,13 @@ class ProjectIndex:
         # Resolve against the whole source vocabulary, independent of row order.
         site = self._located_site(site)
         neighbors = self.original_sites.get(site.door, ())
+        # A development label may append a housing descriptor to a known street.
+        # Require a complete observed road at this door and a unique compatible spelling.
+        if site.door and not site.suffix and site.street.endswith(" homes"):
+            base = replace(site, street=site.street.removesuffix(" homes"))
+            roads = {other.suffix for other in neighbors if other.suffix and base.same_street(other)}
+            if len(roads) == 1 and not any(other.suffix and site.same_street(other) for other in neighbors):
+                site = replace(base, suffix=next(iter(roads)))
         conflicting_cities = {other.city for other in neighbors if other.city and
                               site.same_street(replace(other, city=site.city), approximate=bool(site.door))}
         city_suffix = ""
@@ -773,7 +777,10 @@ class ProjectIndex:
         # between distinct streets cannot make them aliases of each other.
         if any(not left.same_street(right, approximate=bool(site.door))
                for i, left in enumerate(candidates) for right in candidates[i+1:]):
-            return site.caption
+            exact = [other for other in candidates if site.same_street(other)]
+            if not any(other.suffix for other in exact):
+                return site.caption
+            candidates = exact
         winner = min([site, *candidates],
                      key=lambda row: (not row.suffix, not row.direction,
                          -sum(self.site_observations.get(c, 0) for c in candidates if c.street == row.street),
@@ -1214,6 +1221,11 @@ class ProjectResolver:
             explicit = self.resolve_token(text)
             return [explicit] if explicit.project_id else []
         results = {}
+        # Exclude labeled remittance and budget references at their own clause boundary.
+        # A separate job-site clause on the same line still belongs to the expense.
+        if WRONG_ADDRESS.search(text):
+            text = "\n".join(clause for clause in re.split(r"[;\n]", text)
+                             if not WRONG_ADDRESS.search(clause) or re.search(r"\b(?:job site|project|work site)\s*:", clause, re.I))
         for component in project_label_positions(text, self):
             for label in numbered_address_parts(str(component or "")):
                 label = label.strip()
@@ -1276,7 +1288,11 @@ class ProjectResolver:
                         continue
                     match = self.index.match_site(site) if site.door else None
                     if match and match.is_matched:
-                        resolved = self._from_project(caption, match.matched, match.method, match.score, "suggested")
+                        direct_match = self.resolve_token(caption)
+                        if direct_match.project_id == match.matched.project_id and direct_match.state == "confirmed":
+                            resolved = direct_match
+                        else:
+                            resolved = self._from_project(caption, match.matched, match.method, match.score, "suggested")
                     elif site.door and self.index.catalog_sites.get(site.door) and _name_key(caption) not in self.aliases:
                         resolved = ProjectResolution(caption, state="ambiguous" if match else "unmatched")
                     else:
@@ -1353,11 +1369,19 @@ def recognize_split_project(
     string directly — no re-splitting the 一级 ``|`` address (that would redo work
     and is unnecessary; item 1C-2, owner 2026-06-06). Weak name evidence is a
     candidate hint in 3.0; unique door-only recognition keeps its established rule."""
-    res = resolver.resolve_token(project_name)
+    projects = resolver.field_projects(project_name, project_field=True)
+    if len(projects) == 1:
+        res = projects[0]
+    elif projects:
+        return SplitProjectRecognition(state="ambiguous")
+    else:
+        res = resolver.resolve_token(project_name)
+        if res.state not in {"ignored", "ambiguous"}:
+            return SplitProjectRecognition()
     needs_confirm = res.state in {"ambiguous", "unmatched"} or res.state == "suggested" and res.method != "door"
     return SplitProjectRecognition(
         project_id=res.project_id or "",
-        project_name=res.project_name or (res.original_name if res.original_name != res.raw_token else ""),
+        project_name=res.project_name or res.original_name,
         state=res.state,
         needs_confirm=needs_confirm,
     )

@@ -1887,9 +1887,9 @@ async def _project_authority_rows(cur: Any, *, include_original_names=False) -> 
                    cross join lateral (values (s.sw_project_addr,3),(s.desc_project,3),(s.desc_project_addr,4))
                      observed(caption,priority)
                    where s.org_id=%(org)s and coalesce(s.is_deleted,0)=0 and nullif(btrim(observed.caption),'') is not null
-                 union all select distinct btrim(l.project_name),2 from business_flow_projection_leaf_rows l
+                 union all select distinct btrim(l.recognized_project_name),2 from business_flow_projection_leaf_rows l
                    where l.org_id=%(org)s and l.is_leaf and nullif(btrim(l.recognized_project_id),'') is null
-                     and coalesce(l.recognized_project_state,'')<>'ignored' and nullif(btrim(l.project_name),'') is not null
+                     and coalesce(l.recognized_project_state,'')<>'ignored' and nullif(btrim(l.recognized_project_name),'') is not null
                      and exists(select 1 from source_transactions s where (s.org_id,s.source_key,s.record_key)
                        =(l.org_id,l.source_key,l.record_key) and coalesce(s.is_deleted,0)=0)
             ) names where caption<>''
@@ -2693,6 +2693,26 @@ def _merge_manual_projection_rows(
         return manual_rows
     automatic_by_id = {row.row_id: row for row in automatic_rows}
     source_bound = source_bound or any(row.contract_allocation for row in automatic_rows)
+    if (project_index is not None and len(manual_rows) == 1 and len(source_leaves) > 1
+            and not deleted_row_ids):
+        root = manual_rows[0]
+        if (root.is_leaf and root.level == 0 and root.parent_row_id is None
+                and root.recognized_project_state not in {"user", "ignored", "manual_override"}
+                and not root.protected_fields and not root.attribution_locked
+                and (not root.is_user_modified or root.amount_origin == "auto")
+                and not root.contract_allocation.get("contract_id")
+                and all(leaf.contract_allocation.get("source_item_id") for leaf in source_leaves)):
+            resolver = ProjectResolver(project_index)
+            identities = project_identities or {}
+            targets = {
+                identities.get(item.project_id, {}).get("project_id", item.project_id) or item.key
+                for item in resolver.field_projects(root.project_name, project_field=True)
+            }
+            actual = {leaf.recognized_project_id or "raw:" + leaf.recognized_project_name for leaf in source_leaves}
+            if len(targets) > 1 and targets == actual:
+                # A single retained automatic row represented several real source scopes.
+                # The source allocator already preserved the item amounts and contract keys.
+                return automatic_rows
     preserve_source_tree = source_bound and (
         not manual_ids.issubset(automatic_ids) or bool(deleted_row_ids)
         or any(row.row_id in automatic_by_id and
@@ -2790,16 +2810,16 @@ def _merge_manual_projection_rows(
             project_id, state, name = (manual.recognized_project_id,
                 manual.recognized_project_state, manual.recognized_project_name)
         else:
-            if row.contract_allocation.get("project_evidence") and row.contract_allocation.get("source_item_id"):
+            if ((row.contract_allocation.get("project_evidence") and row.contract_allocation.get("source_item_id"))
+                    or (row.split_basis == "source_flow_pending" and row.recognized_project_name)):
                 refreshed.append(row)
                 continue
             recognized = recognize_split_project(resolver, manual.project_name)
-            row = replace(row, project_name=manual.project_name)
             identity = identities.get(recognized.project_id, {})
             project_id = _text(identity.get("project_id")) or recognized.project_id
             state = recognized.state
-            name = _text(identity.get("project_name")) or recognized.project_name or row.project_name
-        refreshed.append(replace(row, recognized_project_id=project_id,
+            name = _text(identity.get("project_name")) or recognized.project_name
+        refreshed.append(replace(row, project_name=manual.project_name, recognized_project_id=project_id,
             recognized_project_state=state, recognized_project_name=name))
     return refreshed
 

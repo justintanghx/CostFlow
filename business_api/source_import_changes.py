@@ -533,7 +533,7 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
             await cur.execute("""select distinct source_key,record_key from business_flow_projection_leaf_rows
                 where org_id='local' and is_leaf and coalesce(recognized_project_id,'')=''
                   and coalesce(recognized_project_state,'') not in ('user','manual_override','ignored')
-                  and project_name=any(%s::text[])""", (changed_names,))
+                  and recognized_project_name=any(%s::text[])""", (changed_names,))
             recognition_peers.update((row["source_key"],row["record_key"]) for row in await cur.fetchall())
     candidates = set()
     for offset in range(0, len(rows), 128):
@@ -551,7 +551,7 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
             for row in leaves:
                 if not row.is_leaf or (not row.recognized_project_id and row.recognized_project_state == "ignored"):
                     continue
-                project = row.recognized_project_id or "raw:" + (row.project_name.strip() or EMPTY_PROJECT_BUCKET_ID)
+                project = row.recognized_project_id or "raw:" + (row.recognized_project_name.strip() or EMPTY_PROJECT_BUCKET_ID)
                 candidates.add(project)
                 if contract_candidates is not None:
                     from costflow.integrations.source_flow_evidence import source_supplier_name

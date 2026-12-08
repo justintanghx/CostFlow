@@ -55,7 +55,7 @@ ADDRESS = re.compile(
 SHORT = re.compile(rf"^(?P<door>{DOOR})\s+(?P<street>{WORD}(?:\s+{WORD}){{0,5}})$", re.I)
 WORK_INSTRUCTION = re.compile(r"\s+(?:fix|repair|replace|install|remove)\s+(?=[^\W\d_])", re.I)
 UNIT = re.compile(
-    r"^\s*[,]?\s*[-]?\s*(?P<kind>lots?|units?|suite|ste|apt|apartment|#)\s*#?\s*(?P<number>[a-z]?\d+[a-z]?|[a-z])\b",
+    r"^\s*[,;(]?\s*[-]?\s*(?P<kind>lots?|units?|suite|ste|apt|apartment|#)\s*#?\s*(?P<number>[a-z]?\d+[a-z]?|[a-z])\b",
     re.I,
 )
 NEXT_PART = re.compile(
@@ -75,11 +75,11 @@ LABELED = re.compile(
     re.I,
 )
 WRONG_ADDRESS = re.compile(
-    r"\b(?:supplier|vendor|billing|mailing|registered|remit(?:tance)?|payee|office)\s+(?:registered\s+)?address\b|\b(?:bill|remit|mail)\s+to\b",
+    r"\b(?:supplier|vendor|billing|mailing|registered|remit(?:tance)?|payee|office)\s+(?:registered\s+)?address\b|\b(?:bill|remit|mail)\s+to\b|\b(?:budget reference|reference budget)\s*[:#]",
     re.I,
 )
 NON_SITE = re.compile(
-    r"\b(?:invoice|receipts?|rcpts?|budget|amount|payment|balance|salary|payroll|reimbursement|stipend|hours?|days?|dollars?|usd|sqft|sf|square feet|commission|bonus|mileage|per diem|tax|bathroom|kitchen|drywall|framing|refund|install(?:ation)?|repair|concrete|contractor|plumbing|delivery|story|stories|lumber|hours?|sides?|pieces?|pcs|inspection|install|build|approved|labor|materials?|work(?:ing)?|phase|months?|weeks?|years?|feet|ft|links?|report|rent|deposit|per|at|for|units?\s+of)\b",
+    r"\b(?:invoice|receipts?|rcpts?|budget|amount|payment|balance|salary|payroll|reimbursement|stipend|hours?|days?|dollars?|usd|sqft|sf|square feet|commission|bonus|mileage|per diem|tax|bathroom|kitchen|drywall|framing|refund|install(?:ation)?|repair|concrete|contractor|plumbing|delivery|story|stories|lumber|hours?|sides?|sheets?|sets?|sessions?|pieces?|pcs|inspection|install|build|approved|labor|materials?|work(?:ing)?|phase|months?|weeks?|years?|feet|ft|links?|report|rent|deposit|per|at|for|units?\s+of)\b",
     re.I,
 )
 DOC_NUMBER = re.compile(
@@ -91,7 +91,6 @@ SPLIT = re.compile(
     rf"|(?:,(?=\s)|(?<!\d),)\s*(?={DOOR}\s+{WORD}\b)", re.I,
 )
 UNIT_AFTER_CITY = re.compile(r"^\s*[,;–—-]?\s*(?=(?:unit|lot|suite|apt|apartment)\b)", re.I)
-DWELLING = re.compile(r"^\s*(?:[-–—(]\s*)?(j?adu)\b(?=\s*(?:\)|,|$))", re.I)
 UNIT_LETTER = re.compile(r"^\s+([a-z])(?=\s*(?:,|$))", re.I)
 
 
@@ -110,7 +109,7 @@ class Site:
             v.upper() if v in DIRECTIONS else (v if v[0].isdigit() else re.sub(r"^Mc([a-z])", lambda m: "Mc" + m[1].upper(), v.title()))
             for v in self.street.split()
         )
-        part = self.part.upper() if self.part in {"adu", "jadu"} else self.part.title()
+        part = " ".join(word.upper() if word in {"adu", "jadu"} else word.title() for word in self.part.split())
         return " ".join(x for x in (self.door, street, self.suffix.title(), part) if x)
 
     @property
@@ -180,6 +179,25 @@ def form_project_text(controls, *, observed_work=None):
     return fields
 
 
+def site_part(tail):
+    parts = []
+    while True:
+        if dwelling := re.match(r"^\s*[-,;(]?\s*(j?adu)\b\)?", tail, re.I):
+            parts.append(dwelling[1].lower())
+            tail = tail[dwelling.end():]
+            continue
+        unit = UNIT.match(tail)
+        if not unit:
+            break
+        kind = unit["kind"].casefold()
+        kind = {"#": "unit", "lots": "lot", "units": "unit", "ste": "suite",
+                "apartment": "apt"}.get(kind, kind)
+        number = re.sub(r"\d+", lambda m: str(int(m[0])), unit["number"].upper())
+        parts.append(f"{kind} {number}")
+        tail = tail[unit.end():].removeprefix(")")
+    return " ".join(parts), tail
+
+
 def _site(match, tail):
     words = match["street"].lower().replace(".", "").split()
     words = [DIRECTIONS.get(word, word) for word in words]
@@ -194,31 +212,23 @@ def _site(match, tail):
     if direction:
         words.append(DIRECTIONS[direction[1].casefold()])
         tail = tail[direction.end() :]
-    part = UNIT.match(tail)
-    city = LOCALITY.match(tail[part.end() :] if part else tail)
-    city_name = (city[1] or city[3]).lower() if city else ""
-    if not city_name:
-        plain_city = re.fullmatch(r"\s*,\s*([a-z]+(?:[ -][a-z]+){0,3})\s*", tail[part.end():] if part else tail, re.I)
+    qualifier, remaining = site_part(tail)
+    # A locality can appear between the road and the lot without a state or ZIP.
+    locality_part = re.match(r"^\s*,?\s*([a-z]+(?: [a-z]+){0,2}?)\s*[,;-]?\s+(?=lots?\b|units?\b)", remaining, re.I)
+    if not qualifier and locality_part and not NON_SITE.search(locality_part[1]):
+        qualifier, remaining = site_part(remaining[locality_part.end():])
+    city = LOCALITY.match(remaining)
+    city_name = (city[1] or city[3]).lower() if city else (locality_part[1].lower() if locality_part else "")
+    if city:
+        after_city = remaining[city.end():]
+        if separator := UNIT_AFTER_CITY.match(after_city):
+            extra, _ = site_part(after_city[separator.end():])
+            qualifier = " ".join(filter(None, (qualifier, extra)))
+    else:
+        plain_city = re.fullmatch(r"\s*,\s*([a-z]+(?:[ -][a-z]+){0,3})\s*", remaining, re.I)
         if plain_city and not NON_SITE.search(plain_city[1]):
             city_name = re.sub(r"\s+ca$", "", plain_city[1].casefold())
-    if city and not part:
-        remaining = tail[city.end():]
-        separator = UNIT_AFTER_CITY.match(remaining)
-        if separator:
-            part = UNIT.match(remaining[separator.end():])
-    qualifier = ""
-    if part:
-        kind = {
-            "#": "unit",
-            "lots": "lot",
-            "units": "unit",
-            "ste": "suite",
-            "apartment": "apt",
-        }.get(part["kind"].lower(), part["kind"].lower())
-        qualifier = f"{kind} {part['number'].upper()}"
-    elif building := DWELLING.match(tail):
-        qualifier = building[1].lower()
-    elif letter := UNIT_LETTER.match(tail):
+    if not qualifier and (letter := UNIT_LETTER.match(tail)):
         qualifier = f"unit {letter[1].upper()}"
         if next_city := LOCALITY.match(tail[letter.end():]):
             city_name = (next_city[1] or next_city[3]).lower()
@@ -235,6 +245,7 @@ def _site(match, tail):
 def site_mentions(value, *, project_field):
     text = unicodedata.normalize("NFKC", str(value or "")).strip()
     text = text.replace("_", " - ")
+    text = re.sub(r"[,;；\s]*[;；]\s*(?=(?:lots?|units?|suite|apt|j?adu)\b)", " ", text, flags=re.I)
     mentions = []
     for segment in SPLIT.split(text):
         segment = segment.strip()
@@ -305,16 +316,14 @@ def site_mentions(value, *, project_field):
             bare = " ".join(
                 DIRECTIONS.get(w, w) for w in street["street"].lower().replace(".", "").split()
             )
-            qualifier = UNIT.match(segment[street.end() :].lstrip("."))
+            qualifier, _ = site_part(segment[street.end() :].lstrip("."))
             if qualifier or project_field:
                 mentions.append(
                     Site(
                         "",
                         bare,
                         SUFFIXES[street["suffix"].lower()],
-                        (qualifier["kind"] + " " + qualifier["number"]).lower()
-                        if qualifier
-                        else "",
+                        qualifier,
                     )
                 )
         elif SITE.fullmatch(label) or (

@@ -308,7 +308,7 @@ class SplitEngine:
         row.recognized_project_state = rec.state or ""
         if not rec.project_id and rec.project_name and rec.state != "ignored":
             row.project_name = rec.project_name
-        row.recognized_project_name = rec.project_name or (row.project_name or "")
+        row.recognized_project_name = rec.project_name
 
     def _recognize_cost_code_row(self, row: SplitRow, record=None) -> None:
         """识别取数叶子(level 0 / 3)的 Cost Code（动态成本大改造 M1）。
@@ -1217,47 +1217,34 @@ class SplitEngine:
         return self.auto_split(record)
 
     def rerecognize_unmatched(self) -> List[int]:
-        """第二批 ④ + ① 动态识别: 重新识别"没认出来"或"指向已删项目"的叶子行。
-
-        重识别范围(owner 确认+扩展):
-        - Case A (原 ④): ``recognized_project_id`` 为空 (=识别为空/无法对应/多义)
-        - Case B (新 ①): ``recognized_project_id`` 已设, 但该 ID 不再存在于当前
-          主数据索引中 (项目被删除 → 孤儿 ID), 行仍显示旧快照名 → 重识别
-        两种情况下, 若 state=user 或 is_user_modified 则**冻结不动**。
-
-        Case B 结果:
-        - 能匹配到新项目 → 更新为新 ID/名称
-        - 匹配不到 → 清空 ID, state=unmatched (灰色), 不再显示已删项目的旧名称
-
-        返回: 识别结果发生变化的 record_id 列表(供增量持久化)。
-        """
+        """Refresh automatic leaf project identities, including existing master IDs."""
         from .project_map import recognize_split_project
 
-        resolver = self._ensure_project_resolver()
-        # 当前活跃的项目 ID 集合 (已删的不在里面)。
-        valid_ids = {
-            str(p.project_id) for p in getattr(self.project_index, "all", []) if p.project_id
-        }
+        resolver = self._source_project_resolver or self._ensure_project_resolver()
         changed: List[int] = []
         for record_id, rows in self.rows_by_record.items():
             touched = False
             for row in rows:
                 if row.level not in (0, 3):
                     continue
-                if row.recognized_project_state == "user" or row.is_user_modified:
-                    continue  # 用户人工确认/编辑过 → 冻结
-                rid = (row.recognized_project_id or "").strip()
-                if rid and rid in valid_ids:
-                    continue  # Case 正常: ID 有效, 不动
-                # Case A (rid 空) 或 Case B (rid 存在但已失效) → 重识别
+                overrides = getattr(row, "leaf_overrides_json", {}) or {}
+                if (row.recognized_project_state in {"user", "manual_override", "ignored"}
+                        or {"recognized_project_id", "recognized_project_name"}.intersection(overrides)):
+                    continue
                 rec = recognize_split_project(resolver, row.project_name)
-                new_id = rec.project_id or ""
-                new_state = rec.state or ""
-                if new_id == rid and new_state == (row.recognized_project_state or ""):
-                    continue  # 结果没变 → 不动
-                row.recognized_project_id = new_id
-                row.recognized_project_state = new_state
-                row.recognized_project_name = rec.project_name or (row.project_name or "")
+                existing = resolver.index.by_id.get((row.recognized_project_id or "").upper())
+                if (existing and not rec.project_id and rec.state == "unmatched"
+                        and row.recognized_project_state == "confirmed" and existing.name != row.project_name
+                        and row.recognized_project_name in {row.project_name, existing.name}):
+                    # A renamed directory entry retains its previously confirmed identity.
+                    owner = resolver.resolve_token(existing.name)
+                    if owner.project_id:
+                        rec.project_id, rec.project_name, rec.state = owner.project_id, owner.project_name, owner.state
+                current = (row.recognized_project_id, row.recognized_project_state, row.recognized_project_name)
+                refreshed = (rec.project_id, rec.state, rec.project_name)
+                if current == refreshed:
+                    continue
+                row.recognized_project_id, row.recognized_project_state, row.recognized_project_name = refreshed
                 touched = True
             if touched:
                 changed.append(record_id)
@@ -1356,6 +1343,16 @@ class SplitEngine:
             row = SplitRow(f"{record.record_id}-L1", record.record_id, None, 0, 0,
                 split_amount=(source.total_minor / 100 if source.total_minor is not None else 0),
                 split_basis="source_flow_pending", warning_flags=list(source.reasons))
+            if set(source.reasons) == {"detail_total_mismatch"}:
+                # The amount remains pending. Assign the whole-record project only
+                # when every observed detail independently identifies the same site.
+                projects = {detail.project_id for detail in source.details}
+                if len(projects) == 1 and (key := projects.pop()):
+                    project = project_index.by_id.get(key.upper())
+                    if project or key.startswith("raw:"):
+                        row.recognized_project_id = project.project_id if project else ""
+                        row.recognized_project_state = "confirmed" if project else "unmatched"
+                        row.project_name = row.recognized_project_name = project.name if project else key[4:]
             self._install(record.record_id, [row])
             return [row]
         if sum(item.amount_minor for item in source.details) != source.total_minor:

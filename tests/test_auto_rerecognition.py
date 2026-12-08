@@ -73,16 +73,17 @@ class ProjectRerecognitionTest(unittest.TestCase):
         self.assertEqual(changed, [rec.record_id])
         self.assertEqual(rows[0].recognized_project_id, "S1-00")
 
-    def test_already_matched_row_is_frozen(self):
+    def test_directory_rename_refreshes_stored_name_with_same_identity(self):
         eng = self._engine([Project("S1-00", "Old Name", door_number="2", is_parent=True)])
         rec = make_record(sw_project_addr="Old Name", amount="100")
         rows = eng.auto_split(rec)
         self.assertEqual(rows[0].recognized_project_id, "S1-00")
-        # 主数据改了名字(同一个 id) → 已识别成功的行不重算; 展示名在 presenter 活查跟随。
         _swap_master(eng, [Project("S1-00", "New Name", door_number="2", is_parent=True)])
         changed = eng.rerecognize_unmatched()
-        self.assertEqual(changed, [])
+        self.assertEqual(changed, [rec.record_id])
         self.assertEqual(rows[0].recognized_project_id, "S1-00")
+        self.assertEqual(rows[0].recognized_project_name, "New Name")
+        self.assertEqual(eng.rerecognize_unmatched(), [])
 
     def test_user_confirmed_row_is_frozen(self):
         eng = self._engine([])

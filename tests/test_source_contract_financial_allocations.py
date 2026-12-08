@@ -545,8 +545,8 @@ def test_attribution_project_predicate_preserves_standard_states_and_raw_names(p
     predicate = query[start:end].strip()
     with sqlite3.connect(":memory:") as db:
         db.create_function("btrim", 1, lambda value: value.strip() if value is not None else None)
-        row = db.execute("with leaf(recognized_project_id,recognized_project_state,project_name) as (values(?,?,?)) "
-            f"select {project_group_sql()} from leaf where {predicate}", (project_id, state, name)).fetchone()
+        row = db.execute("with leaf(recognized_project_id,recognized_project_state,project_name,recognized_project_name) as (values(?,?,?,?)) "
+            f"select {project_group_sql()} from leaf where {predicate}", (project_id, state, name, name)).fetchone()
     assert (row[0] if row else None) == expected
 
 
