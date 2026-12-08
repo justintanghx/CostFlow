@@ -564,3 +564,25 @@ def test_independent_financial_version_schema_preserves_history_and_ownership(po
                                              "where project_id='B'")).fetchone())["financial_revision"] == 1
 
     _run_async(scenario())
+
+def test_retired_raw_bootstrap_requires_the_system_admission(postgres_dsn):
+    from business_api.compute_projection_jobs import _enqueue_projection_bootstrap
+    from business_api.project_financial_versions import _admitted_raw_financial_groups
+
+    async def scenario():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            async with conn.transaction(force_rollback=True), conn.cursor() as cur:
+                project, target = "raw:Previous spelling", "4" * 64
+                await _enqueue_projection_bootstrap(cur, repair_sources=[],
+                    global_job_types=["recalculate_project_rollups"], project_ids=[project],
+                    policy_upgrade=False, target=target, targets=[target], scoped=True,
+                    financial_targets={project: target})
+                await cur.execute("select job_id from business_compute_jobs where operation_id=%s",
+                                  ("projection-bootstrap-" + target,))
+                job_id = (await cur.fetchone())["job_id"]
+                assert await _admitted_raw_financial_groups(cur, job_id, [project, "raw:Unknown"]) == {project}
+                await cur.execute("update business_mutations set user_id='user' where operation_id=%s",
+                                  ("projection-bootstrap-" + target,))
+                assert not await _admitted_raw_financial_groups(cur, job_id, [project])
+
+    _run_async(scenario())

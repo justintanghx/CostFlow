@@ -354,7 +354,7 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                 assert pair["split_amount"] == 40
             if global_vendor == "transient":
                 from business_api.project_financial_versions import (
-                    _original_source_financial_groups,
+                    _admitted_raw_financial_groups,
                 )
 
                 await execute(pages[0]["recalculate_supplier_rollups"])
@@ -365,7 +365,7 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                     await cur.execute("select project_ids from business_compute_jobs where job_id=%s", (original,))
                     old_groups = (await cur.fetchone())["project_ids"]
                     assert len(old_groups) == 1 and old_groups[0].startswith("raw:")
-                    assert await _original_source_financial_groups(cur, original, old_groups + ["raw:Never Published"]) == set(old_groups)
+                    assert await _admitted_raw_financial_groups(cur, original, old_groups + ["raw:Never Published"]) == set(old_groups)
                     await cur.execute("select 1 from business_project_financial_publications where project_id=%s", (old_groups[0],))
                     assert await cur.fetchone() is None
                     data["form"][-1]["value"][0][-1]["value"] = sites[0]["project_name"]

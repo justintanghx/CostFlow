@@ -45,8 +45,8 @@ async def _load_prior_values(cur, org_id, output_revision, prior, projects):
         entry["values"] = row["values"]
 
 
-async def _original_source_financial_groups(cur, job_id, missing):
-    """Identify transient raw groups from a committed import's supplier publication."""
+async def _admitted_raw_financial_groups(cur, job_id, missing):
+    """Verify a vanished raw group against its durable import or system recovery admission."""
     await cur.execute("""select wanted.id as project_id from business_compute_jobs j
         join business_mutations a using(audit_id,operation_id)
         join business_compute_jobs supplier on (supplier.audit_id,supplier.operation_id,supplier.source_key,supplier.source_batch_id)
@@ -64,7 +64,18 @@ async def _original_source_financial_groups(cur, job_id, missing):
             and a.payload#>'{source_import_response,response,queued_jobs}' @> jsonb_build_array(
                 jsonb_build_object('job_id',j.job_id,'job_type',j.job_type,'source_batch_id',j.source_batch_id),
                 jsonb_build_object('job_id',supplier.job_id,'job_type',supplier.job_type,'source_batch_id',j.source_batch_id))
-            and receipt.project_ids ? wanted.id""", (missing, job_id))
+            and receipt.project_ids ? wanted.id
+        union all
+        select wanted.id from business_compute_jobs j
+        join business_mutations a using(audit_id,operation_id)
+        cross join unnest(%s::text[]) wanted(id)
+        where j.job_id=%s and j.job_type='recalculate_project_rollups' and j.cancel_requested_at is null
+          and a.operation='bootstrap' and a.entity_type='compute_projection' and a.user_id='system:projection-bootstrap'
+          and j.project_ids=jsonb_build_array(wanted.id) and j.request_scope->'write_project_ids'=j.project_ids
+          and j.request_scope->'comparison_project_ids'=j.project_ids and j.request_scope->'bootstrap'='true'::jsonb
+          and a.payload->'recovery_targets' ? (j.request_scope->>'recovery_target')
+          and j.idempotency_key=j.operation_id||':'||j.job_type||':'||(j.request_scope->>'recovery_target')
+        """, (missing, job_id, missing, job_id))
     return {row["project_id"] for row in await cur.fetchall()}
 
 
@@ -147,7 +158,7 @@ async def publish_versions(cur, *, job_id, prepared, seals, current_revision, ou
                 retired.update(row["project_id"] for row in await cur.fetchall())
                 unsettled = sorted(set(earlier) - retired)
                 if unsettled:
-                    retired.update(await _original_source_financial_groups(cur, job_id, unsettled))
+                    retired.update(await _admitted_raw_financial_groups(cur, job_id, unsettled))
         if retired != set(omitted):
             raise RuntimeError("scoped financial publication omitted an active or unknown project")
         for project_id in retired:
