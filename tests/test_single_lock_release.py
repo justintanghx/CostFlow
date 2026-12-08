@@ -1,6 +1,7 @@
 """Pure synthetic controller tests. No Docker, network, services or acceptance."""
 
 import copy
+import os
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -406,16 +407,29 @@ def test_flock_adapter_requests_one_nonblocking_existing_inode_and_refuses_conte
         held.discard(fd)
 
     ids = iter([10, 11])
+
+    def open_lock(path, flags):
+        calls.append(("open", path, flags))
+        return next(ids)
+
     monkeypatch.setitem(sys.modules, "fcntl", SimpleNamespace(flock=flock, LOCK_EX=2, LOCK_NB=4))
-    for name, value in [("O_NOFOLLOW", 131072), ("O_CLOEXEC", 524288)]:
-        monkeypatch.setattr(s.os, name, value, raising=False)
-    monkeypatch.setattr(
-        s.os, "open", lambda path, flags: (calls.append(("open", path, flags)), next(ids))[1]
-    )
-    monkeypatch.setattr(s.os, "close", close)
     info = SimpleNamespace(st_mode=0o100600, st_dev=1, st_ino=2)
-    monkeypatch.setattr(s.os, "fstat", lambda fd: info)
-    monkeypatch.setattr(s.os, "stat", lambda *a, **k: info)
+    # Only the lock adapter should see synthetic descriptors and inode metadata.
+    monkeypatch.setattr(
+        s,
+        "os",
+        SimpleNamespace(
+            O_RDONLY=os.O_RDONLY,
+            O_CREAT=os.O_CREAT,
+            O_NOFOLLOW=131072,
+            O_CLOEXEC=524288,
+            open=open_lock,
+            close=close,
+            stat=lambda path, *, follow_symlinks: info,
+            fstat=lambda fd: info,
+            getpid=os.getpid,
+        ),
+    )
     with s.ProductionWriteLock() as owner:
         with pytest.raises(BlockingIOError):
             with s.ProductionWriteLock():

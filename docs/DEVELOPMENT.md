@@ -317,32 +317,6 @@ in [LARK_LOGIN.md](LARK_LOGIN.md). It separates verified employee identity from
 department business authorization, preserves password login and existing session
 revocation, and requires separate approval before configuration or migration 087.
 
-**Recommended read order**
-1. [`AGENTS.md`](../AGENTS.md) — placement rules, quality gate, frozen files
-2. This document §0.5, §3, §7.5 — architecture and domain model
-3. §2 feature row for the area you are changing
-4. [`docs/SYMBOLS.md`](SYMBOLS.md) — locate classes and functions by name
-5. Matching `docs/ui_redesign/*.md` before changing fields, formulas or roles
-6. [`STORAGE_LIFECYCLE_RUNBOOK.md`](STORAGE_LIFECYCLE_RUNBOOK.md) before cleanup, deployment storage work, or changing development machines
-**Where to put new code** (from [`AGENTS.md`](../AGENTS.md) §1):
-```mermaid
-flowchart TD
-  start["New code / change"] --> q1{"Only about launching / installing deps?"}
-  q1 -- yes --> launcher["CostFlow.py or costflow/app/bootstrap.py"]
-  q1 -- no --> q2{"Pure logic, no Qt, no I/O side effects?"}
-  q2 -- yes --> helpers["costflow/*.py domain modules or costflow/services/"]
-  q2 -- no --> q3{"Long-running / browser / network / Excel work?"}
-  q3 -- yes --> workers["costflow/workers/ or costflow/integrations/"]
-  q3 -- no --> q4{"Reusable widget or dialog?"}
-  q4 -- yes --> views["costflow/views/"]
-  q4 -- no --> q5{"A MainWindow feature / orchestration?"}
-  q5 -- yes --> controllers["costflow/app/controllers/ mixin"]
-  q5 -- no --> mw["costflow/app/main_window.py widget wiring ONLY"]
-```
-**Detached worktree handoff rule:** if a handoff window opens in a detached
-worktree, check `git status --short --branch`, `git log -1 --oneline --decorate
-HEAD`, and the approved base before doing any analysis. Do not refresh or switch
-automatically; if identity differs, stop and report it instead of guessing.
 **Key entry points**
 | Task | Start file | Key symbols |
 | --- | --- | --- |
@@ -2427,51 +2401,12 @@ redesign project-level budget import UI (§9), source-version browser/rollback U
 menus, field-catalog browser, query-layer permission row hiding, named personal
 view presets, and a real report background scheduler.
 ## 6. Folder & file layout
-The repository follows a clean, code/inputs/runtime/docs separation:
-```
-CostFlow/
-  business_api/        # server-side business write API for full-cloud migration
-  costflow/            # application package (CODE ONLY)
-    assets/            # bundled static assets (logo.png)
-    app/               # shell: bootstrap, main_window, legacy_adapter
-      controllers/     # MainWindow controller mixins (one concern each)
-    integrations/      # Playwright browser workers (Lark / Ramp / download)
-    workers/           # background QThread workers
-    services/          # verified cache, AI, cloud, ledger, local preferences
-    views/             # PyQt widgets, dialogs, grid, presenter
-    *.py               # domain/foundation modules (loader, schema, paths, ...)
-    __main__.py        # `python -m costflow`
-  tests/               # pytest suite (+ shared conftest fixtures)
-  scripts/             # check.ps1, gen_docs.py, audit_code.py
-  docs/                # documentation
-    DEVELOPMENT.md     # THIS FILE (the full development document)
-    SYMBOLS.md         # auto-generated class/function/method index
-  inputs/              # user-supplied reference/manual files (gitignored)
-    Master Data in Speed Sage.xlsx, Explanation of Scope 中英文.xlsx, optional Lark&Ramp_total workbook, ...
-  data/                # generated runtime data (gitignored)
-    costflow.db, chrome_profile/, logs/, downloads/, backups/, state/
-  AGENTS.md            # cross-AI workflow contract
-  CostFlow.py          # thin launcher (python CostFlow.py)
-  pyproject.toml  requirements*.txt  README.md  .gitignore
-```
-Why this split: code is reviewable in `costflow/`; the user's data
-(`inputs/`) and machine-generated artifacts (`data/`) are never committed and
-never mixed with source; documentation and tooling have dedicated homes.
+The [generated package inventory](#8-project-structure-auto-generated) lists the application modules. The storage lifecycle runbook covers user inputs and machine-local output.
+
 ## 7. Path resolution rules
-All filesystem locations are resolved through `costflow/paths.py` — never
-hard-code `os.path.join(script_dir, "...")` in feature code.
-- `resolve_script_dir()` / `project_root()` — the app root anchor.
-- `inputs_dir(root)` — `<root>/inputs` (created on demand).
-- `input_path(name, root)` — an input file, preferring `inputs/` but falling
-  back to a legacy copy directly under the root, so upgrading users keep working.
-- `workbook_path()`, `master_data_path()`, `scope_path()` — named input files.
-- `data_dir(root)` and `logs_dir/downloads_dir/backups_dir/state_dir/chrome_profile_dir`
-  — generated runtime data under `<root>/data` (created on demand).
-- `db_path()` — `data/costflow.db`.
-- `asset_path(name)` — a bundled asset under `costflow/assets`.
-On-disk names that are NOT renamed for compatibility were intentionally aligned
-to `costflow` in this revision: the database is `costflow.db` and the keyring
-services are `costflow.ai` / `costflow.feishu`.
+
+Use the [application path API](../costflow/paths.py) for input lookup and runtime storage. The [path tests](../tests/test_paths.py) cover legacy installations.
+
 ## 7.5 Domain model reference
 Condensed reference for the core data shapes. Full DDL lives in
 [`SUPABASE_SCHEMA.md`](ui_redesign/SUPABASE_SCHEMA.md); PostgreSQL migrations
@@ -3228,23 +3163,8 @@ only when they provide driver-decoded values; their default legacy conversion
 continues to accept encoded JSON text. Do not infer a source field's type from
 its first character.
 
-### Bug-fix acceptance discipline
-`AGENTS.md` §2–§3 are binding for every bug fix. In short:
-1. Always turn the bug into exact user-path acceptance criteria before coding.
-2. When a bug is reached through a button, right-click menu, dropdown, dialog,
-   table edit, import/export, download or sync entry point, tests or validation
-   must cover that entry path; lower-layer service tests alone mean partial
-   verification, not done.
-3. Click/save/delete/sync/download/import/export actions must not fail silently:
-   stale rows, row-count misses and rejected operations need a user-visible
-   message, status/audit/perf log, or a test assertion that proves the branch.
-4. Every completion report must name verified layers: data/service, UI entry,
-   repaint/live refresh, sync/import and diagnostics/logging, with missing
-   layers called out as residual risk.
-5. If authority, overwrite, permission, sync/import precedence or visible UI
-   behavior has more than one plausible reading, ask before coding.
 ### Collect-all and evidence state gates
-`AGENTS.md` §3 and §6 bind release-evidence work. A production function name followed
+A production function name followed
 by a test-only early-return branch is not real-path coverage. The observed
 FULL-CLOUD first-exit risks are verified directly at the shipping loops: all 14
 views, 10 jobs and 11 imports remain visited after early, middle and late
@@ -3731,22 +3651,9 @@ the login or main window is created, while the mutex keeps its separate portable
 and installed identities.
 
 ### Automated doc enforcement
-| Layer | When | What it runs |
-| --- | --- | --- |
-| **gen_docs write** | You, after code changes | `python scripts/gen_docs.py` → updates §8 + `SYMBOLS.md` |
-| **gen_docs --check** | Quality gate / hook / CI | Fails if autogen blocks are stale (does not write) |
-| **pre-commit** | Every `git commit` (after `pre-commit install`) | `python scripts/gen_docs.py --check` via [`.pre-commit-config.yaml`](../.pre-commit-config.yaml) |
-| **CI** | Every push/PR to GitHub | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) — retained product pytest lanes, Ruff, `gen_docs --check` |
-Narrative sections of this file (§0–§7, §9–§11 except §8) are **not** auto-verified;
-update them manually when behavior changes.
-`scripts/check.ps1` invokes `scripts/phase7s_pytest_lanes.py --lane all`, matching
-CI. The filename remains temporarily for command compatibility; P/T/formal
-identity behavior is retired. Each lane writes JUnit plus stdout/stderr, and the
-compact aggregate plus process exit are the gating result. Compile, Ruff and
-generated-doc verification remain separate Gate steps. Candidate and release
-invocations require an explicit-DSN PostgreSQL lane with at least one executed
-test and zero failures, errors or skips; only the explicit
-`-AllowMissingPostgres` local-development escape hatch may omit it. Hosted CI
+Run `python scripts/gen_docs.py` to regenerate the package inventory and symbol index. The [candidate gate](../scripts/check.ps1) and [CI workflow](../.github/workflows/ci.yml) verify the generated files. Review narrative changes with the behavior they describe.
+
+Hosted CI
 partitions reuse the routine C expression, including exclusion of separately
 authorized `performance_experiment` tests. The Windows fixture prepares a
 separate empty `budget_preview_test` database with import migrations 020/023/024.
@@ -3920,25 +3827,7 @@ The server image installs its unchanged requirements before applying source
 identity labels, so a new source commit does not invalidate dependency caching.
 
 ## 11. Maintenance contract (read this first)
-This project is maintained by changing code through AI assistants. To keep the
-codebase and this document from drifting, every change — by any AI or human —
-MUST follow [`AGENTS.md`](../AGENTS.md). Start with [§0.5 AI onboarding](#05-ai-and-contributor-onboarding)
-for navigation. In short:
-1. Put new code in the right place (see the decision tree in `AGENTS.md`); never
-   add feature logic to the `CostFlow.py` launcher.
-2. Add/update tests for the change (see [§9 coverage matrix](#9-testing-logic)).
-3. Run `python scripts/gen_docs.py` (updates §8 and [`SYMBOLS.md`](SYMBOLS.md))
-   after the final `costflow/` shape is stable, and update narrative sections
-   when [`AGENTS.md` §4](../AGENTS.md#4-documentation-and-quality-gate) applies.
-4. During development, repair failures with focused checks. After freezing an
-   exact-H candidate, run `powershell -File scripts/check.ps1` once; a RED Gate
-   blocks that candidate, and a repaired commit is qualified as a new identity
-   rather than re-running the failed candidate in place.
-5. Report what changed, tests, documentation impact, exact Git identity, and
-   remaining debt as required by [`AGENTS.md` §7](../AGENTS.md#7-completion-report).
-For cleanup, backup authority, server storage, or machine replacement, also
-follow [`STORAGE_LIFECYCLE_RUNBOOK.md`](STORAGE_LIFECYCLE_RUNBOOK.md).
-
+Use the [storage lifecycle runbook](STORAGE_LIFECYCLE_RUNBOOK.md) for cleanup, backup authority and machine replacement.
 
 ### V2 complete FLOW reader (incremental implementation)
 
