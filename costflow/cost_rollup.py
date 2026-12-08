@@ -114,6 +114,44 @@ def _usd_cost_leaf_items(bucket):
             if "source_currency_unsupported_or_ambiguous" not in (getattr(row, "warning_flags", None) or [])]
 
 
+def effective_leaf_amount(
+    raw_amount: object,
+    leaf_split_amount: object,
+    *,
+    admin_amount_override: object = None,
+    is_split_child: bool = False,
+) -> float:
+    """Return authoritative effective leaf amount without mutating raw source amount.
+
+    For an unsplit leaf (``is_split_child=False``), a present ``admin_amount_override``
+    supersedes both ``raw_amount`` and stale ``leaf_split_amount``. For a split child
+    row, the explicit child ``leaf_split_amount`` applies.
+    """
+    if (
+        not is_split_child
+        and admin_amount_override is not None
+        and str(admin_amount_override).strip() != ""
+    ):
+        return round(to_float(admin_amount_override), 2)
+    if is_split_child:
+        return round(to_float(leaf_split_amount), 2)
+    if leaf_split_amount is not None and str(leaf_split_amount).strip() != "":
+        return round(to_float(leaf_split_amount), 2)
+    return round(to_float(raw_amount), 2)
+
+
+def resolve_contract_attribution_id(
+    contract_id: object,
+    known_contract_ids: Iterable[str],
+) -> str | None:
+    """Resolve contract attribution strictly by stable contract_id, never display text."""
+    candidate = str(contract_id or "").strip()
+    if not candidate:
+        return None
+    known = {str(cid or "").strip() for cid in known_contract_ids if str(cid or "").strip()}
+    return candidate if candidate in known else None
+
+
 def contract_incurred_amount(
     bucket: Sequence[Tuple[object, object]],
     contracts_by_row: Dict[str, dict],

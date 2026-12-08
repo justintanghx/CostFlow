@@ -28,9 +28,7 @@
       "tests/test_master_editing_in_views.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/CLOUD_MIGRATION_READINESS.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "project_id is hidden technical UID",
@@ -74,9 +72,7 @@
       "tests/test_master_editing_in_views.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/CLOUD_MIGRATION_READINESS.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "vendor_uid": "vendor_id is hidden technical UID",
@@ -122,9 +118,7 @@
       "tests/test_master_number_decoupling.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/ARCHITECTURE_OVERVIEW.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "recognition output stores hidden project UID only after name-based or explicit mapping match",
@@ -178,9 +172,7 @@
       "tests/test_source_import_buttons.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/CLOUD_MIGRATION_READINESS.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "recognized_project_uid is a snapshot attached after import, not part of source authority",
@@ -226,9 +218,7 @@
       "tests/test_invariants.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/CLOUD_MIGRATION_READINESS.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "leaf split rows store hidden recognized project UID; display number stays out of split ownership",
@@ -271,9 +261,7 @@
       "tests/test_metrics_view.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/architecture/duplicate_paths.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "summary ownership follows hidden project UID",
@@ -316,9 +304,7 @@
       "tests/test_project_budgets_wiring.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/ARCHITECTURE_OVERVIEW.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "profile rows key by hidden project UID",
@@ -362,9 +348,7 @@
       "tests/test_invariants.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/architecture/duplicate_paths.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "leaf amounts and overrides follow hidden project UID",
@@ -407,9 +391,7 @@
       "tests/test_sync_engine.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/architecture/duplicate_paths.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "vendor_uid": "supplier grouping follows hidden vendor UID after recognition or mapping",
@@ -452,9 +434,7 @@
       "tests/test_metrics_view.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/ARCHITECTURE_OVERVIEW.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "payment ownership follows hidden project UID",
@@ -499,9 +479,7 @@
       "tests/test_project_budgets_wiring.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/architecture/test_coverage_index.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "metric ownership follows hidden project UID",
@@ -542,9 +520,7 @@
       "tests/test_metrics_view.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/CLOUD_MIGRATION_READINESS.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "budget versions key by hidden project UID",
@@ -587,9 +563,7 @@
       "tests/test_subject_view_contract_columns.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/CLOUD_MIGRATION_READINESS.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "contract lines attach to hidden project UID and canonical cost code ownership",
@@ -629,9 +603,7 @@
       "tests/test_project_views.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/CLOUD_MIGRATION_READINESS.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "synthetic records attach to hidden project UID",
@@ -673,9 +645,7 @@
       "tests/test_project_views.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/CLOUD_MIGRATION_READINESS.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "report scopes and snapshots retain hidden project UID lineage",
@@ -717,9 +687,7 @@
       "tests/test_redesign_phase_10_13.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/architecture/test_coverage_index.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "permission scopes bind to hidden project UID, never project number"
@@ -760,9 +728,7 @@
       "tests/test_occ_multimachine_drill.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/ARCHITECTURE_REFACTOR_HANDOFF.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "conflicts and audit rows must retain hidden project UID lineage when present",
@@ -802,9 +768,7 @@
       "tests/test_grid_export_snapshot.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/ARCHITECTURE_REFACTOR_HANDOFF.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "export scope resolution follows hidden project UID",
@@ -846,9 +810,7 @@
       "tests/test_workers.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
-      "docs/DEVELOPMENT.md",
-      "docs/CLOUD_MIGRATION_READINESS.md"
+      "docs/DEVELOPMENT.md"
     ],
     "identity_contract": {
       "project_uid": "AI suggestions must keep hidden project UID separate from raw source numbers",
@@ -888,9 +850,8 @@
       "tests/test_paths.py"
     ],
     "docs": [
-      "docs/FEATURE_MAP.md",
       "docs/DEVELOPMENT.md",
-      "docs/ARCHITECTURE_REFACTOR_HANDOFF.md"
+      "docs/architecture/i18n_surface_map.md"
     ],
     "identity_contract": {
       "project_number": "translated copy must not leak display numbers into business identity logic",
