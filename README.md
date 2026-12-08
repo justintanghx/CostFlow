@@ -9,9 +9,9 @@
 Integrates project budgets, contracts, approvals, and payments to support cost tracking, multidimensional analysis, and reconciliation.
 
 <!-- release:start -->
-**Published desktop release: [2.4.37](https://github.com/justintanghx/CostFlow/tree/v2.4.37) · Windows x64**
+**Published desktop release: [2.4.38](https://github.com/justintanghx/CostFlow/tree/v2.4.38) · Windows x64**
 
-[Download Windows installer (Full Setup)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.37.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.37)
+[Download Windows installer (Full Setup)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.38.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.38)
 
 For a new installation, use Full Setup above. For an existing installation, use the in-app update prompt.
 <!-- release:end -->
@@ -73,12 +73,12 @@ The repository is private, so source and GitHub release pages require repository
 ## Published version and direction
 
 <!-- highlights:start -->
-**Available in 2.4.37**
+**Available in 2.4.38**
 
-- FLOW can catch up on recent cloud changes after the desktop reopens.
-- Payment and Speed approval imports can renew their scheduling lease while processing.
+- Offline business views share repeated data while retaining every view and its search and filter data.
+- Repacking the same business snapshot preserves the identity of existing local updates.
 
-Published source: [`d942b0359136`](https://github.com/justintanghx/CostFlow/commit/d942b0359136da9400f2731ca58b0403fd7bc042).
+Published source: [`0e7e20488649`](https://github.com/justintanghx/CostFlow/commit/0e7e204886490a9be8729a4f1201590e138344f2).
 <!-- highlights:end -->
 
 **Planned work:** continue improving review clarity, large-data responsiveness, integration reliability, and account experience. Version 3.0 work is in development; it is not included in the published capabilities described here. Priorities and release timing remain subject to verification.
