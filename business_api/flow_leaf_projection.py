@@ -2698,21 +2698,40 @@ def _merge_manual_projection_rows(
         root = manual_rows[0]
         if (root.is_leaf and root.level == 0 and root.parent_row_id is None
                 and root.recognized_project_state not in {"user", "ignored", "manual_override"}
-                and not root.protected_fields and not root.attribution_locked
-                and (not root.is_user_modified or root.amount_origin == "auto")
+                and not {"recognized_project_id", "project_name", "attributed_contract"}.intersection(root.protected_fields)
                 and not root.contract_allocation.get("contract_id")
                 and all(leaf.contract_allocation.get("source_item_id") for leaf in source_leaves)):
-            resolver = ProjectResolver(project_index)
-            identities = project_identities or {}
-            targets = {
-                identities.get(item.project_id, {}).get("project_id", item.project_id) or item.key
-                for item in resolver.field_projects(root.project_name, project_field=True)
-            }
-            actual = {leaf.recognized_project_id or "raw:" + leaf.recognized_project_name for leaf in source_leaves}
-            if len(targets) > 1 and targets == actual:
-                # A single retained automatic row represented several real source scopes.
-                # The source allocator already preserved the item amounts and contract keys.
-                return automatic_rows
+            from costflow.services.contract_source_allocation import money_minor
+
+            actual = {leaf.recognized_project_id or leaf.recognized_project_name for leaf in source_leaves}
+            owns_amount = ("split_amount" in root.protected_fields or
+                           root.is_user_modified and root.amount_origin != "auto")
+            balanced = sum(money_minor(leaf.split_amount) for leaf in source_leaves) == money_minor(root.split_amount)
+            if len(actual) > 1 and "" not in actual and (not owns_amount or balanced):
+                # The retained whole amount and each source-item charge agree.
+                # A code edit belongs to all of this root's newly observed scopes.
+                code_locked = ("recognized_cost_code" in root.protected_fields
+                               or root.recognized_cost_code_state == "user")
+                if not code_locked:
+                    return automatic_rows
+                result = []
+                for row in automatic_rows:
+                    preserved = replace(row, recognized_cost_code=root.recognized_cost_code,
+                        recognized_cost_code_desc=root.recognized_cost_code_desc,
+                        recognized_cost_code_state=root.recognized_cost_code_state,
+                        protected_fields=("recognized_cost_code",), is_user_modified=True,
+                        amount_origin="auto", contract_allocation={})
+                    merged_row = _merge_manual_leaf(row, preserved)
+                    if row.is_leaf and not merged_row.contract_allocation:
+                        # Keep the source item identifiable when its old
+                        # contract no longer matches the edited cost code.
+                        lineage = {key: value for key, value in row.contract_allocation.items()
+                                   if key in {"source_item_id", "source_work", "project_evidence", "amount_minor",
+                                              "project_id", "supplier_key", "amount_origin"}}
+                        lineage["code"] = root.recognized_cost_code
+                        merged_row = replace(merged_row, contract_allocation=lineage)
+                    result.append(merged_row)
+                return result
     preserve_source_tree = source_bound and (
         not manual_ids.issubset(automatic_ids) or bool(deleted_row_ids)
         or any(row.row_id in automatic_by_id and

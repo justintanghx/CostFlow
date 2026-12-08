@@ -347,3 +347,15 @@ def test_itemized_lot_charges_preserve_each_amount_and_shared_lots():
     assert result.ready and result.raw_details == (entry,)
     assert [(leaf.project_id, leaf.amount_minor) for leaf in result.details] == [
         ("raw:123 Maple Ave Lot 1", 2131), ("raw:123 Maple Ave Lot 2", 501), ("raw:123 Maple Ave Lot 3", 500)]
+
+
+def test_shared_parent_and_work_package_address_resolve_to_the_observed_base():
+    index = ProjectIndex([make_project("P", "810 Sample Road"),
+        make_project("W", "810 Sample Road - Horizontal", parent_id="P"),
+        make_project("C", "810 Sample Road Lot 4", parent_id="P", participates_in_cost=True),
+        make_project("U", "810 Other Road")])
+    projects = ProjectResolver(index)
+    for caption in ("810 Sample Rd", "810 Sample Road"):
+        assert [p.project_id for p in projects.field_projects(caption, project_field=True)] == ["P"]
+    assert [p.project_id for p in projects.field_projects("810 Sample Road LOT 04", project_field=True)] == ["C"]
+    assert [p.project_id for p in projects.field_projects("810 Other Rd", project_field=True)] == ["U"]

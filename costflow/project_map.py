@@ -725,6 +725,13 @@ class ProjectIndex:
                     continue
                 if any(site.same_street(label, approximate=approximate) for label in labels):
                     matches.append(self.by_id[uid.upper()])
+            if len(matches) > 1 and not site.part:
+                # A directory child may repeat its parent's street and add a
+                # work-package label. Select the common parent only if it also
+                # matched the actual address.
+                roots = {project.parent_id or project.project_id for project in matches}
+                if len(roots) == 1:
+                    matches = [project for project in matches if project.project_id in roots] or matches
             if len(matches) == 1:
                 return self._wrap(site.caption, matches[0], "address_evidence", 1.0 if not approximate else 0.85)
             if matches:

@@ -917,3 +917,21 @@ def test_mapped_fragment_stays_ignored_and_complete_root_keeps_own_project_name(
     excluded = next(row for row in result if row.row_id == "ignored-fragment")
     assert (excluded.recognized_project_id, excluded.recognized_project_state, excluded.recognized_project_name) == (
         "", "ignored", "Excluded")
+
+
+def test_retained_whole_with_only_manual_code_follows_distinct_source_projects():
+    from costflow.project_map import ProjectIndex
+
+    root = leaf(level=0, split_amount=100, recognized_cost_code="manual-code",
+        recognized_cost_code_state="user", protected_fields=("recognized_cost_code",),
+        attribution_locked=True)
+    parent = replace(root, is_leaf=False, is_user_modified=False, protected_fields=())
+    children = [replace(parent, row_id=f"item-{pos}", parent_row_id=root.row_id, is_leaf=True,
+        recognized_project_id=uid, split_amount=amount, recognized_cost_code="automatic-code",
+        contract_allocation={"source_item_id": f"item-{pos}", "contract_id": "prior"})
+        for pos, (uid, amount) in enumerate((("P1", 42), ("P2", 58)))]
+    result = _merge_manual_projection_rows([parent, *children], [root], project_index=ProjectIndex([]))
+    assert [(row.recognized_project_id, row.split_amount, row.recognized_cost_code) for row in result if row.is_leaf] == [
+        ("P1", 42, "manual-code"), ("P2", 58, "manual-code")]
+    assert all(not row.contract_allocation.get("contract_id") for row in result if row.is_leaf)
+    assert [row.contract_allocation["source_item_id"] for row in result if row.is_leaf] == ["item-0", "item-1"]
