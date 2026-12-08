@@ -55,7 +55,7 @@ ADDRESS = re.compile(
 SHORT = re.compile(rf"^(?P<door>{DOOR})\s+(?P<street>{WORD}(?:\s+{WORD}){{0,5}})$", re.I)
 WORK_INSTRUCTION = re.compile(r"\s+(?:fix|repair|replace|install|remove)\s+(?=[^\W\d_])", re.I)
 UNIT = re.compile(
-    r"^\s*[,;(]?\s*[-]?\s*(?P<kind>lots?|units?|suite|ste|apt|apartment|#)\s*#?\s*(?P<number>[a-z]?\d+[a-z]?|[a-z])\b",
+    r"^\s*[,;(]?\s*[-]?\s*(?P<kind>lots?|units?|suite|ste|apt|apartment|#)(?!s\b)\s*#?\s*(?P<number>[a-z]?\d+[a-z]?|[a-z])\b",
     re.I,
 )
 NEXT_PART = re.compile(
@@ -266,6 +266,7 @@ def expense_site_text(text):
 def site_mentions(value, *, project_field):
     text = unicodedata.normalize("NFKC", str(value or "")).strip()
     text = expense_site_text(text).replace("_", " - ")
+    text = re.sub(r"\ball\s+(?:lots|units)\b(?:\s*,)?", " ", text, flags=re.I)
     text = re.sub(r"[,;；\s]*[;；]\s*(?=(?:lots?|units?|suite|apt|j?adu)\b)", " ", text, flags=re.I)
     mentions = []
     for segment in SPLIT.split(text):
@@ -323,7 +324,7 @@ def site_mentions(value, *, project_field):
         # Keep a site qualifier after the common "street - Lot #3" notation.
         if re.search(r"\s+-\s+(?:lot|unit|suite|apt)\b", segment, re.I):
             label = re.split(r"[,;(]", segment, maxsplit=1)[0].strip()
-        part = re.search(r"\s*[-,]?\s+(?:lot|unit|suite|apt)\s*#?\s*[\w]+\b", label, re.I)
+        part = re.search(r"\s*[-,]?\s+(?:j?adu\b|(?:lot|unit|suite|apt)\s*#?\s*[\w]+\b)", label, re.I)
         short = SHORT.fullmatch(label[: part.start()] if part else label)
         if short and (project_field or labeled or label == segment) and not NON_SITE.search(label):
             site = _site(short, segment[short.end() :])

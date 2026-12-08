@@ -45,6 +45,16 @@ def adapt(project, amounts="11.13", work="", *, projects=None, total=None):
     return result
 
 
+def test_whole_site_plural_and_abbreviated_dwelling():
+    from costflow.project_addresses import site_mentions
+
+    assert [hit.project_id for hit in resolver().field_projects(
+        "123 Maple Avenue, All Lots, Example City", project_field=True)] == ["A"]
+    assert site_mentions("123 Maple Rd Lots", project_field=True)[0].part == ""
+    assert site_mentions("123 Maple Rd Lot S", project_field=True)[0].part == "lot S"
+    assert site_mentions("123 Maple ADU", project_field=True)[0].part == "adu"
+
+
 @pytest.mark.parametrize("instruction", ["send the check to:", "mail to:"])
 def test_remittance_block_does_not_split_the_expense(instruction):
     work = f"Permit fee\n{instruction}\nPayments department\n456 Birch St, Suite 2"
