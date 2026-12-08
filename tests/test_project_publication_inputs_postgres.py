@@ -52,6 +52,23 @@ def test_v2_unique_a_edit_keeps_shared_graph_as_reads_only(monkeypatch):
     assert r2 not in scope.source_records
 
 
+def test_retired_inferred_raw_owner_keeps_read_fence_without_financial_write(postgres_dsn):
+    async def check():
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn, conn.cursor() as cur:
+            await _seed(cur)
+            await cur.execute("""update split_rows set recognized_project_id='', recognized_project_name='old owner'
+                where row_id='manual-old-owner'""")
+            for selected in (("A",), ("A", "raw:old owner")):
+                scope = await inputs._snapshot_scope(cur, {"project_ids": selected}, org_id="local",
+                                                     selected=selected, write=True, global_write=False)
+                assert "project:raw:old owner" in scope.keys
+                assert "comparison:A" in scope.write_keys
+                assert ("project:raw:old owner" in scope.write_keys) == ("raw:old owner" in selected)
+            await conn.rollback()
+
+    _run_async(check())
+
+
 async def _seed(cur):
     for project in ("A", "B", "C", "D", "L1", "L2", "R"):
         await cur.execute("insert into cloud_project_master(org_id,project_id,project_name) values('local',%s,%s)",
