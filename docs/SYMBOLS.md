@@ -3013,15 +3013,15 @@ _Read-only SFH contract candidates bound to the captured source schema.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `empty` | 81 |  |
-| function | `_allocated_details `(private)`` | 85 | Allocate a stated code amount first, and share only the remaining cents. |
-| function | `_single_trade_cost_code `(private)`` | 121 | Resolve only an exact active terminal description in the stated division. |
-| class | `SFHContractMapper` | 148 | Bind schema once; quarantine individual malformed values without batch loss. |
-| method | `SFHContractMapper.__init__ `(private)`` | 151 |  |
-| method | `SFHContractMapper.map_record` | 182 |  |
-| function | `_source_single_lot `(private)`` | 482 |  |
-| function | `source_project_resolutions` | 517 | Group match aliases for one complete source address, not extra projects. |
-| function | `_single_source_address `(private)`` | 549 |  |
+| function | `empty` | 82 |  |
+| function | `_allocated_details `(private)`` | 86 | Allocate a stated code amount first, and share only the remaining cents. |
+| function | `_single_trade_cost_code `(private)`` | 122 | Resolve only an exact active terminal description in the stated division. |
+| class | `SFHContractMapper` | 149 | Bind schema once; quarantine individual malformed values without batch loss. |
+| method | `SFHContractMapper.__init__ `(private)`` | 152 |  |
+| method | `SFHContractMapper.map_record` | 183 |  |
+| function | `_source_single_lot `(private)`` | 490 |  |
+| function | `source_project_resolutions` | 537 | Group match aliases for one complete source address, not extra projects. |
+| function | `_single_source_address `(private)`` | 569 |  |
 
 ### `costflow/integrations/source_flow_evidence.py`
 
@@ -4983,8 +4983,8 @@ _Deterministic duplicate classification for a complete mapped source capture.._
 | class | `SourceDuplicateDecision` | 18 |  |
 | function | `_text `(private)`` | 26 |  |
 | function | `_business_key `(private)`` | 30 |  |
-| function | `_financial_fingerprint `(private)`` | 52 |  |
-| function | `classify_source_duplicates` | 68 |  |
+| function | `_financial_fingerprint `(private)`` | 56 |  |
+| function | `classify_source_duplicates` | 72 |  |
 
 ### `costflow/services/contract_source_links.py`
 

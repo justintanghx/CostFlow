@@ -303,3 +303,14 @@ def test_pending_whole_amount_keeps_unanimous_project_and_original_warning():
     leaf, = engine.auto_split(record)
     assert (leaf.recognized_project_id, leaf.split_amount, leaf.warning_flags) == (
         "", 40, ["detail_total_mismatch"])
+
+
+def test_scope_of_work_lot_uses_same_accounting_parent_as_expense():
+    from costflow.integrations.sfh_contract_mapping import _source_single_lot
+
+    projects = resolver([make_project("PARENT", "999 Silver Way", participates_in_cost=True),
+                         make_project("CHILD", "999 Silver Way - Lot 04", parent_id="PARENT",
+                                      participates_in_cost=False)])
+    lot, contract = _source_single_lot("Lot 4: framing", "999 Silver Way", projects)
+    assert lot == "4"
+    assert contract.project_id == adapt("999 Silver Way Lot 04", projects=projects).details[0].project_id == "PARENT"

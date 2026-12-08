@@ -15,6 +15,7 @@ from costflow.integrations.lark_business_mapping import (
     bind_fields,
     lark_text_value,
 )
+from costflow.project_addresses import site_mentions, site_part
 from costflow.project_map import (
     _ADDRESS_DOOR_RE,
     _STREET_SUFFIX_MAP,
@@ -320,6 +321,13 @@ class SFHContractMapper:
                             "project_name": lot_project.project_name,
                         }}
             out["projects"] = list(resolved_projects.values())
+            if len(out["projects"]) == 1:
+                parts = {site.part for token in source_tokens
+                         for site in site_mentions(token, project_field=True) if site.part}
+                if out.get("source_project_lot"):
+                    parts.add("lot " + out["source_project_lot"].lower())
+                if parts:
+                    out["source_site_parts"] = sorted(part.casefold() for part in parts)
             if unresolved:
                 issues.append("project:source_components_unresolved")
                 out["project_id"] = out["project_name"] = ""
@@ -496,7 +504,19 @@ def _source_single_lot(value, raw_project, resolver):
         return ("multiple", None) if explicit_range or re.match(r"^\s*all\s+lots\b", sow, re.IGNORECASE) else (None, None)
     if len(_LOT_TOKEN.findall(sow)) != 1 or _LOT_RANGE_SUFFIX.match(sow[match.end():]):
         return "multiple", None
-    lot = str(int(match[1]))
+    part, _ = site_part(sow.strip())
+    lot = part.removeprefix("lot ").title()
+    qualified_name = f"{raw_project} - Lot {lot}"
+    if hasattr(resolver, "field_projects"):
+        resolutions = resolver.field_projects(qualified_name, project_field=True)
+        if len(resolutions) == 1:
+            result = resolutions[0]
+            if result.project_id and result.state in {"confirmed", "suggested"}:
+                return lot, result
+            if result.original_name and result.state == "unmatched":
+                return lot, type(result)(raw_token=qualified_name, project_id=result.key,
+                                         project_name=result.original_name, state=result.state)
+        return lot, None
     core = normalize_address_core(raw_project)
     index = getattr(resolver, "index", None)
     matches = []

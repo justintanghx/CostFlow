@@ -98,3 +98,11 @@ def test_multiple_attachment_roles_preserve_one_cost():
     rows = [candidate(key, proposals=[{"file_token": "same"}],
                       contract_attachments=[{"file_token": key}]) for key in ("a", "b")]
     assert sum(r.cost_eligible for r in classify_source_duplicates(rows)) == 1
+
+
+def test_same_accounting_parent_deduplicates_within_each_physical_lot_unit():
+    rows = [candidate(key, source_site_parts=[part]) for key, part in (
+        ("a", "lot 4 unit 1"), ("b", "lot 4 unit 2"), ("c", "lot 4 unit 2"),
+    )]
+    assert [(item.state, item.cost_eligible) for item in classify_source_duplicates(rows)] == [
+        ("independent", True), ("canonical", True), ("duplicate", False)]
