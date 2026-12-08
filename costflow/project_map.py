@@ -39,7 +39,13 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import pandas as pd
 
-from costflow.project_addresses import DOC_NUMBER, WRONG_ADDRESS, site_mentions, site_part
+from costflow.project_addresses import (
+    DOC_NUMBER,
+    WRONG_ADDRESS,
+    expense_site_text,
+    site_mentions,
+    site_part,
+)
 
 try:
     from rapidfuzz import fuzz
@@ -1221,11 +1227,7 @@ class ProjectResolver:
             explicit = self.resolve_token(text)
             return [explicit] if explicit.project_id else []
         results = {}
-        # Exclude labeled remittance and budget references at their own clause boundary.
-        # A separate job-site clause on the same line still belongs to the expense.
-        if WRONG_ADDRESS.search(text):
-            text = "\n".join(clause for clause in re.split(r"[;\n]", text)
-                             if not WRONG_ADDRESS.search(clause) or re.search(r"\b(?:job site|project|work site)\s*:", clause, re.I))
+        text = expense_site_text(text)
         for component in project_label_positions(text, self):
             for label in numbered_address_parts(str(component or "")):
                 label = label.strip()

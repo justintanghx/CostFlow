@@ -75,7 +75,9 @@ LABELED = re.compile(
     re.I,
 )
 WRONG_ADDRESS = re.compile(
-    r"\b(?:supplier|vendor|billing|mailing|registered|remit(?:tance)?|payee|office)\s+(?:registered\s+)?address\b|\b(?:bill|remit|mail)\s+to\b|\b(?:budget reference|reference budget)\s*[:#]",
+    r"\b(?:supplier|vendor|billing|mailing|registered|remit(?:tance)?|payee|office)\s+(?:registered\s+)?address\b"
+    r"|\b(?:bill|remit|mail|send)\s+(?:(?:the\s+)?(?:checks?|cheques?|payments?)\s+)?to\b"
+    r"|\b(?:checks?|cheques?)\s+payable\s+to\b|\b(?:budget reference|reference budget)\s*[:#]",
     re.I,
 )
 NON_SITE = re.compile(
@@ -242,9 +244,28 @@ def _site(match, tail):
     )
 
 
+def expense_site_text(text):
+    """A mailing instruction can introduce a recipient and address on later lines."""
+    excluded = WRONG_ADDRESS.search(text)
+    if not excluded:
+        return text
+    parts = []
+    start = 0
+    while excluded:
+        parts.append(text[start:excluded.start()])
+        site = LABELED.search(text, excluded.end())
+        if site is None:
+            break
+        start = site.start()
+        excluded = WRONG_ADDRESS.search(text, site.end())
+        if excluded is None:
+            parts.append(text[start:])
+    return "\n".join(parts)
+
+
 def site_mentions(value, *, project_field):
     text = unicodedata.normalize("NFKC", str(value or "")).strip()
-    text = text.replace("_", " - ")
+    text = expense_site_text(text).replace("_", " - ")
     text = re.sub(r"[,;；\s]*[;；]\s*(?=(?:lots?|units?|suite|apt|j?adu)\b)", " ", text, flags=re.I)
     mentions = []
     for segment in SPLIT.split(text):

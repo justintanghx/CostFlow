@@ -45,6 +45,15 @@ def adapt(project, amounts="11.13", work="", *, projects=None, total=None):
     return result
 
 
+@pytest.mark.parametrize("instruction", ["send the check to:", "mail to:"])
+def test_remittance_block_does_not_split_the_expense(instruction):
+    work = f"Permit fee\n{instruction}\nPayments department\n456 Birch St, Suite 2"
+    result = adapt("123 Maple Avenue", work=work)
+    assert [(item.project_id, item.amount_minor) for item in result.details] == [("A", 1113)]
+    resumed = resolver().field_projects(work + "\nJob site: 123 Maple Avenue", project_field=False)
+    assert [item.project_id for item in resumed] == ["A"]
+
+
 @pytest.mark.parametrize("count", [1, 10])
 def test_label_annotations_preserve_original_item_amounts(count):
     amounts = "|".join(str(i + 1) + ".13" for i in range(count))
