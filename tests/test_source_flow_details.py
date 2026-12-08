@@ -586,7 +586,8 @@ def test_unregistered_and_empty_leaf_display_uses_the_authoritative_detail_name(
     from costflow.services.runtime_presentation import flow_display_aliases
     common = {"row_kind": "detail", "is_leaf": True, "level": 1, "project_name": "Multiple Projects",
               "recognized_project_state": "unmatched", "recognized_project_name": ""}
-    for split, expected in (("1035 Walsh Ave", "1035 Walsh Ave"), ("", "")):
+    for split, expected in (("1035 Walsh Ave", ""), ("", "")):
         assert flow_display_aliases({**common, "split_project_name": split})["recognized_project_name"] == expected
+    assert flow_display_aliases({**common, "recognized_project_name": "1035 Walsh Ave"})["recognized_project_name"] == "1035 Walsh Ave"
     assert flow_display_aliases({**common, "split_project_name": "Old Street",
                                  "recognized_project_state": "manual_override"})["recognized_project_name"] == ""

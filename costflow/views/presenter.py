@@ -1583,7 +1583,7 @@ def _populate(
         elif _pstate == "suggested" and not _door_only_name(sr.project_name):
             grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_UNMATCHED
             grow.tooltips["recognized_project_name"] = _tooltip("grid.tooltip.project.suggested")
-        elif _proj_empty:
+        elif _proj_empty and _pstate != "ambiguous":
             grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_EMPTY
             grow.tooltips["recognized_project_name"] = _tooltip(
                 "grid.tooltip.project.empty"

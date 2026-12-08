@@ -1299,7 +1299,7 @@ def _runtime_style_defaults(
             elif project_state == "suggested" and not _door_only_name(value("project_name")):
                 backgrounds.setdefault("recognized_project_name", ui_colors.RECOGNITION_UNMATCHED)
                 tip("recognized_project_name", "grid.tooltip.project.suggested")
-            elif not project_id and not project_name:
+            elif not project_id and not project_name and project_state != "ambiguous":
                 backgrounds.setdefault("recognized_project_name", ui_colors.RECOGNITION_EMPTY)
                 tip("recognized_project_name", "grid.tooltip.project.empty")
             elif project_state in {"ambiguous", "unmatched"} or not project_id:

@@ -1847,7 +1847,7 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
             assert params == ("local",)
             assert "where p.org_id = %s and coalesce(p.is_deleted, 0) = 0" in lowered
             assert "pp.org_id = p.org_id" in lowered and "coalesce(pp.is_deleted, 0) = 0" in lowered
-            assert "'raw:' || btrim(leaf.project_name)" in lowered
+            assert "'raw:' || btrim(leaf.recognized_project_name)" in lowered
             assert "source.org_id=leaf.org_id" in lowered and "coalesce(source.is_deleted,0)=0" in lowered
             assert "coalesce(leaf.recognized_project_state,'')<>'ignored'" in lowered
             assert "sum(" not in lowered
@@ -2083,7 +2083,7 @@ def test_postgres_read_model_provider_fails_closed_for_required_snapshot_tables(
             assert params == ("local",)
             assert "where p.org_id = %s and coalesce(p.is_deleted, 0) = 0" in lowered
             assert "pp.org_id = p.org_id" in lowered and "coalesce(pp.is_deleted, 0) = 0" in lowered
-            assert "'raw:' || btrim(leaf.project_name)" in lowered
+            assert "'raw:' || btrim(leaf.recognized_project_name)" in lowered
             assert "source.org_id=leaf.org_id" in lowered and "coalesce(source.is_deleted,0)=0" in lowered
             return [
                 {
@@ -2259,7 +2259,7 @@ def test_flow_published_basis_alias_and_hash_use_the_same_derived_value():
     raw.pop("project_id")
     assert not raw["recognized_project_id"]
     assert _flow_detail(raw)["split_basis"] == "same_project_supplier_candidates"
-    raw["split_project_name"] = "125 Kirk Ave"
+    raw["recognized_project_name"] = "125 Kirk Ave"
     assert _flow_detail(raw)["split_basis"] == "source_contract_change_order_conflict"
     raw = {**deepcopy(rows[0]), "override_contract_ids_json": "[]"}
     assert _flow_detail(raw)["split_basis"] == "source_contract_change_order_conflict"
