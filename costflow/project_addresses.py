@@ -287,6 +287,19 @@ def expense_site_text(text):
     return "\n".join(parts)
 
 
+def property_references(text):
+    """Extract labelled parcel, surety and property-insurance references."""
+    text = str(text or "")
+    refs = set()
+    for kind, series in re.findall(
+            r"\b(APN|bond|policy)\s*(?:numbers?|no\.?|#)?\s*[:#]?\s*"
+            r"([a-z]*\d[\da-z-]{5,}(?:\s*[/,&]\s*[a-z]*\d[\da-z-]{5,})*)\b", text, re.I):
+        if kind.lower() == "policy" and not re.search(r"\b(?:builder.?s? risk|vacant (?:property|building))\b", text, re.I):
+            continue
+        refs.update(kind.lower() + ":" + n.strip().upper() for n in re.split(r"[/,&]", series))
+    return refs
+
+
 def site_mentions(value, *, project_field):
     text = unicodedata.normalize("NFKC", str(value or "")).strip()
     def numbered_street(m):

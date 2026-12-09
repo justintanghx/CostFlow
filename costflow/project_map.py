@@ -616,15 +616,19 @@ class ProjectIndex:
         legacy_fuzzy_identity_labels: bool = False,
         original_names: Iterable[str] = (),
         source_aliases: dict[str, str] | None = None,
+        reference_captions: Iterable[tuple[str, str]] = (),
         original_scopes: Iterable[str] = (),
         door_evidence_names: Iterable[str] | None = None,
     ):
         self.source_aliases = source_aliases or {}
+        self.reference_captions = {}
+        self.observe_reference_captions(reference_captions)
         # Ordered financial captions are fallback scopes only. They never
         # become fuzzy master candidates or acquire a standard project ID.
         self.original_sites = {}
         self.site_observations = {}
         self.observed_captions = set()
+        self.campus_tenders = set()
         self.original_scopes = {}
         self.all: List[Project] = list(projects)
         self.legacy_fuzzy_identity_labels = bool(legacy_fuzzy_identity_labels)
@@ -954,6 +958,11 @@ class ProjectIndex:
             return True
         return min(len(a), len(b)) >= 4 and SequenceMatcher(None, a, b).ratio() >= 0.84
 
+    def observe_reference_captions(self, pairs):
+        for reference, caption in pairs:
+            if caption and re.search(r"\d", caption):
+                self.reference_captions.setdefault(reference, set()).add(caption)
+
     def observe_original_names(self, names, *, door_evidence_names=None):
         names = set(names)
         # Only original project fields (never a generated leaf or budget label)
@@ -978,6 +987,8 @@ class ProjectIndex:
                         self.door_evidence.setdefault(site.door, set()).add(located if located.city else site)
         for caption in sorted(names - self.observed_captions):
             self.observed_captions.add(caption)
+            if re.fullmatch(r"[a-z][\w /&'-]{3,65} campus (?:rfi|rfp)", caption, re.I):
+                self.campus_tenders.add(caption)
             for site in site_mentions(caption, project_field=True):
                 site = self._located_site(site)
                 self.original_sites.setdefault(site.door, set()).add(site)
@@ -1496,6 +1507,8 @@ class ProjectResolver:
         """Resolve a door explicitly identified as a site in a source expense."""
         door = str(label or "").strip()
         if _name_key(door) not in self.ignores and _name_key(door) not in self.aliases:
+            if m := re.fullmatch(r"(\d{1,5})\s*\([a-z '-]+\s+(?:show\s?room|office|warehouse)\)", door, re.I):
+                return self.declared_site_projects(m[1])
             if m := re.fullmatch(r"(\d{1,5})([a-z]{3,})", door, re.I):
                 caption = f"{m[1]} {m[2].title()}"
                 known = {s.street for group in self.index.catalog_sites.get(m[1], {}).values() for s in group}
@@ -1659,6 +1672,13 @@ class ProjectResolver:
                     and len(cities - initials) <= 1):
                 address = next(s for s in directory if s.suffix == suffix and s.door)
                 return self.field_projects(replace(address, part="").caption, project_field=True)
+        short_lot = re.fullmatch(r"([a-z][a-z ]+) (\d+[a-z]?)", text, re.I)
+        if short_lot:
+            road, number = short_lot[1].casefold(), short_lot[2].casefold()
+            sites = self.index.declared_sites_by_street.get(road, ())
+            captions = {s.caption for s in sites if s.suffix and s.part in {"lot " + number, "unit " + number}}
+            if len(captions) == 1 and not any(s.door == number for s in sites):
+                return self.field_projects(captions.pop(), project_field=True)
         paired_address = re.fullmatch(r"(\d+\s*\(\d+\)\s+[a-z .]+?)\s+-\s+[^|\n]+", text, re.I)
         if paired_address and _name_key(paired_address[1]) in self.aliases:
             return [replace(self.resolve_token(paired_address[1]), raw_token=text)]

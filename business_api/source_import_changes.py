@@ -507,6 +507,20 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
             physical_id = str(record_id_for_key(row["record_key"]))
             original = dict(row["_original_source"], source_record_id=physical_id)
             incoming.append(dict(row, source_record_id=physical_id, _original_source=original))
+    from costflow.services.source_flow_details import source_reference_captions
+
+    incoming_keys = {(source_key, row["record_key"]) for row in incoming}
+    affected_refs = {r["property_reference"] for r in projects
+                     if r.get("property_reference") and tuple(r["reference_record"]) in incoming_keys}
+    prior_ref_rows = [r for r in projects if r.get("property_reference")]
+    projects = [r for r in projects if not r.get("property_reference") or tuple(r["reference_record"]) not in incoming_keys]
+    for row in incoming:
+        for ref, caption in source_reference_captions([row]):
+            affected_refs.add(ref)
+            projects.append({"original_name": caption, "property_reference": ref,
+                             "reference_record": (source_key, row["record_key"])})
+    if recognition_peers is not None:
+        recognition_peers.update(tuple(r["reference_record"]) for r in prior_ref_rows if r["property_reference"] in affected_refs)
     observed = source_project_captions(incoming)
     prior = [row["original_name"] for row in projects if row.get("original_priority", 3) == 2]
     declared = source_project_captions(incoming, declared_only=True)

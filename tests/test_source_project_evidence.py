@@ -605,3 +605,35 @@ def test_listing_inspection_uses_subject_property_before_remittance_address():
     multiple = adapt("Inspection Services LLC", work="External listing expense for 72 Aspen Lane, Albany, "
                      "CA 94706, 95 Aspen Lane, Albany, CA 94706. Payment due next week.")
     assert {item.project_id for item in multiple.details} == {"raw:72 Aspen Ln", "raw:95 Aspen Ln"}
+
+
+def test_bond_reference_requires_one_property_and_distinguishes_shared_policies():
+    from costflow.project_addresses import property_references
+    directory = [make_project("A", "31 Aspen Avenue"), make_project("B", "41 Juniper Drive")]
+    captions = [("bond:1234567", "31 Aspen Ave"), ("bond:2345678", "41 Juniper Dr")]
+    index = ProjectIndex(directory, reference_captions=captions)
+    result = adapt("", work="Subdivision tax bond number: 1234567", projects=ProjectResolver(index))
+    assert [item.project_id for item in result.details] == ["A"]
+    assert property_references("Builder Risk Policy Number: ER123456 / ER789012") == {
+        "policy:ER123456", "policy:ER789012"}
+    assert not property_references("Employer health policy number: ER123456")
+    conflict = ProjectIndex(directory, reference_captions=captions + [("bond:1234567", "41 Juniper Dr")])
+    assert not adapt("", work="Subdivision tax bond number: 1234567",
+                     projects=ProjectResolver(conflict)).details[0].project_id
+
+
+def test_generic_multi_header_keeps_qualified_item_and_stated_shift_amounts():
+    parent = make_project("P", "West Acorn Drive", participates_in_cost=True)
+    lot = make_project("L", "W Acorn Dr Lot 6 / 103 Aspen Way (APN: 010-12-006)", parent_id="P")
+    projects = ProjectResolver(ProjectIndex([parent, lot, make_project("A", "81 Dogwood Street"),
+                                              make_project("B", "72 Juniper Drive")]))
+    detail = adapt("Multiple Projects", work="W Acorn - Lot 6 Subfloor Framing", projects=projects)
+    assert [(d.project_id, d.amount_minor) for d in detail.details] == [("L", 1113)]
+    wages = adapt("Salary", amounts="440", work="Wages 2.2*$200 NOV1-15\n81 *2day\n72 *0.2day", projects=projects)
+    assert [(d.project_id,d.amount_minor) for d in wages.details] == [("A",40000), ("B",4000)]
+
+
+def test_single_material_quantity_separates_warehouse_from_identified_site():
+    projects = ProjectResolver(ProjectIndex([make_project("A", "710 Aspen Way")]))
+    delivery = adapt("3 for 710， 27 for warehouse", amounts="1738.98", work="Nails for ADU_12345", projects=projects)
+    assert [(d.project_id, d.amount_minor) for d in delivery.details] == [("A", 17390), ("", 156508)]

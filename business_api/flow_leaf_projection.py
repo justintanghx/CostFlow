@@ -8,6 +8,7 @@ import hashlib
 import json
 import multiprocessing
 import os
+import re
 import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -1928,6 +1929,25 @@ async def _project_authority_rows(cur: Any, *, include_original_names=False) -> 
                             for caption in project_field_captions(name["original_name"], declared=False))
             else:
                 rows.append(dict(name))
+        from costflow.project_addresses import property_references
+
+        await cur.execute(
+            """select s.source_key,s.record_key,item->>'project' caption,item->>'work_description' work
+               from source_transactions s cross join lateral jsonb_array_elements(case when
+                 jsonb_typeof(s.raw_json::jsonb->'_original_form'->'native_details')='array'
+                 then s.raw_json::jsonb->'_original_form'->'native_details' else '[]'::jsonb end) item
+               where s.org_id=%s and coalesce(s.is_deleted,0)=0 and coalesce(s.raw_json::jsonb->'_original_form'->>'binding_invalidated_reason','')=''
+                 and item->>'work_description' ~* '(bond|APN|policy|campus (RFP|RFI))'""",
+            (ORG_ID,),
+        )
+        for witness in await cur.fetchall():
+            if campus := re.search(r"\b(?:services (?:related to|for)|work on) (?:the )?"
+                                   r"([a-z][\w /&'-]{3,65}? campus (?:RFI|RFP))\b", witness["work"], re.I):
+                rows.append({"original_name": campus[1], "original_priority": 3})
+            caption = _text(witness["caption"])
+            for ref in sorted(property_references(witness["work"])):
+                rows.append({"original_name": caption, "property_reference": ref,
+                             "reference_record": (witness["source_key"], witness["record_key"])})
     return rows
 
 
@@ -1993,6 +2013,8 @@ def _project_recognition_authority_from_rows(
     return ProjectIndex(projects, legacy_fuzzy_identity_labels=True, original_names=original_names,
                         door_evidence_names=(r["original_name"] for r in rows if r.get("door_evidence")),
                         original_scopes=(r["original_name"] for r in rows if r.get("original_priority", 3) < 2),
+                        reference_captions=((r["property_reference"], r["original_name"]) for r in rows
+                            if r.get("property_reference")),
                         source_aliases=alias_owners), identities
 
 
@@ -2219,6 +2241,8 @@ def _projection_engine_from_rows(
         original_names=(row["original_name"] for row in project_rows if "original_name" in row),
         door_evidence_names=(r["original_name"] for r in project_rows if r.get("door_evidence")),
         original_scopes=(r["original_name"] for r in project_rows if r.get("original_priority", 3) < 2),
+        reference_captions=((r["property_reference"], r["original_name"]) for r in project_rows
+                            if r.get("property_reference")),
         source_aliases=project_source_alias_owners(project_rows),
     )
     if contract_index.source_mode:
