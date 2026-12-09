@@ -1315,7 +1315,8 @@ class ProjectResolver:
                 if _name_key(m[1]) in self.index.directory_streets:
                     return [ProjectResolution(door, original_name=f"{m[1].title()} {n}") for n in dict.fromkeys(m.groups()[1:])]
             street = _name_key(door)
-            if street in self.index.directory_streets and len(street) >= 4 and not is_project_placeholder(door):
+            if (street in self.index.directory_streets and street not in self.index.directory_cities
+                    and len(street) >= 4 and not is_project_placeholder(door)):
                 # A street-only payroll destination preserves the street itself.
                 # The directory may contain multiple doors or accounting lots.
                 variants = {s.suffix for s in self.index.street_sites[street] if s.suffix}

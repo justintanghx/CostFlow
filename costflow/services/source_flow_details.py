@@ -224,7 +224,11 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
         if (re.fullmatch(r"[a-z0-9][\w '-]+ (?:sfh development|townhomes|street project)", primary, re.I)
                 and (primary.casefold() in work.casefold() or re.search(r"\b(?:marketing|design|construction)\b", work, re.I))):
             return [("project", ProjectResolution(primary, original_name=primary))]
-        if primary.casefold() in resolver.index.directory_streets and len(primary) >= 4 and not is_project_placeholder(primary):
+        if (primary.casefold() in resolver.index.directory_streets and primary.casefold() not in resolver.index.directory_cities
+                and len(primary) >= 4 and not is_project_placeholder(primary)
+                and not re.search(r"\b(?:city|county|business licen[cs]e)\b", work, re.I)):
+            if re.search(r"\b(?:survey|community listing)\b", work, re.I):
+                return [("project", ProjectResolution(primary, original_name=primary.title()))]
             return [("project", p) for p in resolver.declared_site_projects(primary)]
         if m := re.fullmatch(r"([a-z. ]+?)\s+(?:and|&)\s+([a-z. ]+?),?", primary, re.I):
             roads = [site_mentions(t, project_field=True) for t in m.groups()]

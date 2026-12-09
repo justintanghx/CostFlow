@@ -490,3 +490,10 @@ def test_repeated_invoice_total_is_allocated_once_to_distinct_native_sites():
         native_instance=True, structured_details=[{"source_item_id": n, "project": p, "amount": "8.15"}
             for n, p in [("one", "123 Maple Ave"), ("two", "456 Birch St")]])
     assert result.ready and [(d.project_id, d.amount_minor) for d in result.details] == [("A", 408), ("B", 407)]
+
+
+def test_city_license_does_not_take_a_street_with_the_same_name():
+    index = resolver([make_project("S", "27 Elmwood Blvd, Palo Alto, CA 94301"),
+                      make_project("T", "415 Walnut St, Elmwood, CA 94111")])
+    result = adapt("Elmwood", work="Annual business license renewal", projects=index)
+    assert_no_project_expense(result)
