@@ -6,6 +6,7 @@ supply structured rows only after decoding a verified upstream detail schema.
 
 import json
 import re
+import unicodedata
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
@@ -16,6 +17,7 @@ from costflow.project_addresses import site_mentions
 from costflow.project_map import (
     ProjectResolution,
     expanded_address_cores,
+    is_project_placeholder,
     project_label_address,
     project_label_positions,
 )
@@ -210,6 +212,79 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
     primary = declared or header
     primary_sites = site_mentions(primary, project_field=True)
     primary_matches = resolver.field_projects(primary, project_field=True) if primary else []
+    if primary and not primary_matches and primary.casefold() not in resolver.ignores:
+        commission = re.fullmatch(r"(?:agent|broker(?:age)?|sales) commission", primary, re.I)
+        if commission:
+            scopes = [m[1].strip() for line in work.splitlines() if (m := re.fullmatch(
+                re.escape(primary) + r"\s*[-:]\s*(\d{1,6}\s+[^|\n]+?,\s*[a-z ]+,\s*[a-z]{2}\s+\d{5})", line.strip(), re.I))]
+            if len(scopes) == 1:
+                targets = resolver.field_projects(scopes[0], project_field=True)
+                if len(targets) == 1:
+                    return [("work_description", targets[0])]
+        if (re.fullmatch(r"[a-z0-9][\w '-]+ (?:sfh development|townhomes|street project)", primary, re.I)
+                and (primary.casefold() in work.casefold() or re.search(r"\b(?:marketing|design|construction)\b", work, re.I))):
+            return [("project", ProjectResolution(primary, original_name=primary))]
+        if primary.casefold() in resolver.index.directory_streets and len(primary) >= 4 and not is_project_placeholder(primary):
+            return [("project", p) for p in resolver.declared_site_projects(primary)]
+        if m := re.fullmatch(r"([a-z. ]+?)\s+(?:and|&)\s+([a-z. ]+?),?", primary, re.I):
+            roads = [site_mentions(t, project_field=True) for t in m.groups()]
+            if all(len(v) == 1 and not v[0].door and v[0].suffix for v in roads):
+                name = " & ".join(sorted(v[0].caption for v in roads))
+                return [("project", ProjectResolution(primary, original_name=name))]
+        intersection = re.fullmatch(r"([a-z. ]+?)\s+(?:and|&)\s+([a-z. ]+?)(?:,\s*|\s+)([a-z ]+)", primary, re.I)
+        if not intersection or intersection[3].strip().casefold() not in resolver.index.directory_cities:
+            intersection = None
+            for city in resolver.index.directory_cities if re.search(r"\s(?:and|&)\s", primary, re.I) else ():
+                if primary.casefold().endswith(" " + city):
+                    intersection = re.fullmatch(r"([a-z. ]+?)\s+(?:and|&)\s+([a-z. ]+?)\s*,?\s+("
+                                                + re.escape(city) + ")", primary, re.I)
+                    if intersection:
+                        break
+        if intersection:
+            roads = [site_mentions(t, project_field=True) for t in intersection.groups()[:2]]
+            if all(len(road) == 1 and road[0].suffix and not road[0].door for road in roads):
+                lots = re.findall(r"\blot\s*#?\s*(\d+[a-z]?)\b", work, re.I)
+                if len(set(lots)) == 1:
+                    targets = {p.key: p for road in roads for p in resolver.field_projects(
+                        f"{road[0].caption} Lot {lots[0]}", project_field=True) if p.project_id}
+                    if len(targets) == 1:
+                        return [("work_description", next(iter(targets.values())))]
+                name = " & ".join(sorted(road[0].caption for road in roads))
+                return [("project", ProjectResolution(primary, original_name=f"{name}, {intersection[3].title()}"))]
+        if (m := re.fullmatch(r"([A-Z][a-z]+(?: [A-Z][a-z]+)* Home) Remodel(?:ing)?", primary)) and re.search(
+                r"subcontract|remodel|labor", work, re.I):
+            return [("project", ProjectResolution(primary, original_name=m[1] + " Remodeling"))]
+        if name := _community_name(primary, work, resolver):
+            return [("project", name)]
+        if m := re.fullmatch(r"([a-z][a-z .]+?)\s+(\d{1,3}(?:/\d{1,3})+)", primary, re.I):
+            if m[1].casefold() in resolver.index.directory_streets:
+                labels = [f"{m[1].title()} {n}" for n in dict.fromkeys(m[2].split("/"))]
+                return [("project", ProjectResolution(name, original_name=name)) for name in labels]
+        # Typed detail labels can name a design without providing a construction
+        # address. Preserve plan variants, floor area and stated locality.
+        plan = re.fullmatch(r"(\d{2,4})\s*(?:sf|sq\.?\s*ft)\s+ADU(?:\s*[-,]?\s+(.+))?", primary, re.I)
+        if plan and (not plan[2] or re.search(r"\b(?:design|truss|engineering|plan|layout)\b",
+                                               work + " " + str(entry.get("code") or ""), re.I)):
+            name = f"{plan[1]} SF ADU" + (f" {plan[2].strip()}" if plan[2] else "")
+            return [("project", ProjectResolution(primary, original_name=name))]
+        typed = re.sub(r"^P\d+\s*\|\s*", "", primary, flags=re.I)
+        if (re.search(r"\b(?:design|specialized consultant)\s*-", str(entry.get("code") or ""), re.I)
+                and re.fullmatch(r"[a-z][a-z -]{2,45} (?:triangle(?: properties)?|townhomes|development)", typed, re.I)):
+            return [("project", ProjectResolution(primary, original_name=typed.title()))]
+        if re.fullmatch(r"\d{1,5}", primary) and (resolver.index.catalog_sites.get(primary)
+                or resolver.index.door_evidence.get(primary)):
+            try:
+                equals_amount = money_minor(primary) == money_minor(entry.get("amount"))
+            except ValueError:
+                equals_amount = True
+            if not equals_amount:
+                return [("project", p) for p in resolver.declared_site_projects(primary)]
+        if re.fullmatch(r"\d{2,5}(?:[/.]\d{2,5}){2,}|\d{2,5}[/,]\d{2,5}", primary) and not re.fullmatch(r"\d{1,3},\d{3}", primary):
+            parts = re.split(r"[/.,]", primary)
+            if all(resolver.index.catalog_sites.get(n) or resolver.index.door_evidence.get(n) for n in parts):
+                return [("project", p) for p in {p.key: p for n in parts for p in resolver.declared_site_projects(n)}.values()]
+        if re.fullmatch(r"\d+\s*\(?\s*(?:j?adu|lot|unit|apt)\s*#?\s*[\da-z]*\)?", primary, re.I):
+            return [("project", p) for p in resolver.declared_site_projects(primary)]
     if declared and not primary_matches and re.fullmatch(r"\$?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}", declared):
         slots = project_label_positions(source.get("sw_project_addr"), resolver)
         captions = {v.strip() for v in slots if v.strip() and not re.fullmatch(r"[\d,.$ ]+", v)}
@@ -345,6 +420,91 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
         if corroborated:
             return corroborated
     return sites or door_only
+
+
+def _community_name(label, work, resolver):
+    if not re.search(r"\bcommunity listing\b", work, re.I):
+        return None
+    matches = resolver.field_projects(label, project_field=True)
+    if len(matches) == 1:
+        return matches[0]
+    named = re.fullmatch(r"([a-z][a-z '-]+?)\s+(?:at|@)\s+([a-z][a-z ]+)", label.strip(), re.I)
+    if named and named[2].casefold() in resolver.index.directory_cities:
+        return ProjectResolution(label, original_name=f"{named[1].title()} at {named[2].title()}")
+    return None
+
+
+def _listing_charges(entry, resolver):
+    work = str(entry.get("work_description") or "")
+    label = str(entry.get("project") or entry.get("header_project") or "")
+    if "&" not in label or not re.search(r"\bcommunity listing\b", work, re.I):
+        return []
+    names = [name.strip() for name in label.split("&")]
+    sections = re.split(r"\r?\n\s*\r?\n", work.strip())
+    if len(sections) != len(names) or len(set(names)) != len(names):
+        return []
+    allocations = {}
+    for section in sections:
+        title, *charges = section.splitlines()
+        if title.strip() not in names or not charges:
+            return []
+        prices = [re.fullmatch(r"\s*>\s*[^$]+\s*[-:]\s*\$([\d,]+(?:\.\d{1,2})?)\s*", line) for line in charges]
+        target = _community_name(title.strip(), work, resolver)
+        if target is None or not all(prices):
+            return []
+        allocations[title.strip()] = target, sum(money_minor(m[1].replace(",", "")) for m in prices)
+    try:
+        total = money_minor(entry.get("amount"))
+    except ValueError:
+        return []
+    if len(allocations) != len(names) or sum(v[1] for v in allocations.values()) != total:
+        return []
+    return [({**entry, "source_item_id": f"{entry['source_item_id']}:listing:{i}", "amount": str(Decimal(n).scaleb(-2))},
+             "project", title, target.key) for i, (title, (target, n)) in enumerate(allocations.items())]
+
+
+def _declared_door_schedule(entry, resolver):
+    label = unicodedata.normalize("NFKC", str(entry.get("project") or entry.get("header_project") or "")).strip()
+    percent = r"(\d{1,5})\s*\(\s*(\d+(?:\.\d+)?)%\s*\)"
+    if not re.fullmatch(rf"(?:{percent}\s*){{2,}}", label):
+        explicit = False
+        enumerated = re.fullmatch(r"\d{1,5}(?:\s*[/,]\s*\d{1,5})+", label) and not re.fullmatch(r"\d{1,3}(?:,\d{3})+", label)
+        generic = re.fullmatch(r"mix(?:ed)?|multiple (?:projects|jobs)", label, re.I)
+        if not enumerated and not generic:
+            return []
+        work = unicodedata.normalize("NFKC", str(entry.get("work_description") or ""))
+        amounts = re.findall(r"(?m)^\s*(\d{1,5})\s*:\s*\$?(\d+(?:\.\d{1,2})?)\s*$", work)
+        doors = [n.strip() for n in re.split(r"[/,]", label)] if enumerated else [n for n, _ in amounts]
+        if (len(doors) < 2 or set(doors) != {n for n, _ in amounts} or len(amounts) != len(doors)
+                or (generic and not all(resolver.index.catalog_sites.get(n) or resolver.index.door_evidence.get(n) for n in doors))):
+            return []
+    else:
+        explicit = True
+        amounts = re.findall(percent, label)
+    try:
+        total = money_minor(entry["amount"])
+        children = [{**entry, "source_item_id": f"{entry['source_item_id']}:door:{n}",
+                     "amount": None if explicit else value, "allocation_percent": value if explicit else None}
+                    for n, value in amounts]
+        if len({e["source_item_id"] for e in children}) != len(children):
+            return []
+        _complete_entry_amounts(children, total)
+        difference = total - sum(money_minor(e["amount"]) for e in children)
+        if difference and (explicit or not 0 < difference < min(money_minor(e["amount"]) for e in children)):
+            return []
+    except (ValueError, KeyError):
+        return []
+    result = []
+    for child, (n, _) in zip(children, amounts, strict=True):
+        matches = resolver.declared_site_projects(n)
+        if len(matches) != 1:
+            return []
+        resolved = matches[0]
+        result.append((child, "project", n, resolved.key))
+    if difference:
+        result.append(({**entry, "source_item_id": f"{entry['source_item_id']}:unallocated-total-difference",
+                        "amount": str(Decimal(difference).scaleb(-2))}, "", "", ""))
+    return result
 
 
 def _lot_due_schedule(entry, resolver):
@@ -737,6 +897,12 @@ def adapt_source_transaction(
             reasons.append(str(exc))
     expanded = []
     for entry in entries:
+        if schedule := _listing_charges(entry, project_resolver):
+            expanded.extend(schedule)
+            continue
+        if schedule := _declared_door_schedule(entry, project_resolver):
+            expanded.extend(schedule)
+            continue
         if schedule := _timesheet_items(entry, project_resolver):
             expanded.extend(schedule)
             continue
@@ -832,8 +998,16 @@ def adapt_source_transaction(
         difference = total - sum(item.amount_minor for item in details)
         # A verified form may state a larger total than its independent site
         # amounts. Keep each observed charge and leave only the excess unassigned.
-        if (native_instance and not reasons and len(details) == len(entries) > 1
+        if (native_instance and not reasons and total and len(details) == len(entries) > 1
                 and len({d.project_id for d in details if d.project_id}) == len(details)
+                and all(d.amount_minor == total for d in details)):
+            # Each distinct project's row repeats the full invoice. There is
+            # no per-site price in these slots; split the authoritative total.
+            details = [replace(d, amount_minor=amount) for d, amount in zip(
+                details, cent_shares(total, len(details)), strict=True)]
+            diagnostics.append("repeated_source_total_equal_share")
+        elif (native_instance and not reasons and len(details) == len(entries) > 1
+                and all(d.project_id for d in details) and len({d.project_id for d in details}) > 1
                 and all(0 < difference < d.amount_minor for d in details)):
             details.append(FlowDetail(f"{channel}:{identity}:unallocated-total-difference",
                                       "", "", difference, work_description="Unallocated source total difference"))

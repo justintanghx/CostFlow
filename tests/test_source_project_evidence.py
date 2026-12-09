@@ -465,3 +465,28 @@ def test_repeated_shared_caption_binds_explicit_cents_to_each_native_item():
     assert result.ready
     assert [(d.project_id, d.amount_minor) for d in result.details] == [("B", 300), ("A", 299)]
     assert all(e["amount"] == "3.00" for e in entries)
+
+
+def test_payroll_street_and_numbered_dwelling_keep_the_actual_scope():
+    index = resolver([make_project("X", "710 Cedar Ave, Sunnyvale"),
+                      make_project("Y", "730 Cedar Ave, Sunnyvale"),
+                      make_project("U", "710 Cedar Ave ADU, Sunnyvale")])
+    assert [p.key for p in index.declared_site_projects("cedar")] == ["raw:Cedar Ave"]
+    assert [p.key for p in index.declared_site_projects("710 ADU")] == ["U"]
+
+
+def test_percentage_door_schedule_preserves_cents_and_raw_source():
+    entry = {"source_item_id": "a", "project": "123（30%）456（70%）", "amount": "10.01"}
+    result = adapt_source_transaction({"source_key": "speed_lark", "source_record_id": "w", "amount": "10.01"},
+        project_resolver=resolver(), vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]),
+        structured_details=[entry])
+    assert [(item.project_id, item.amount_minor) for item in result.details] == [("A", 300), ("B", 701)]
+    assert result.ready and entry["amount"] == "10.01"
+
+
+def test_repeated_invoice_total_is_allocated_once_to_distinct_native_sites():
+    result = adapt_source_transaction({"source_key": "payment_lark", "source_record_id": "i", "amount": "8.15"},
+        project_resolver=resolver(), vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]),
+        native_instance=True, structured_details=[{"source_item_id": n, "project": p, "amount": "8.15"}
+            for n, p in [("one", "123 Maple Ave"), ("two", "456 Birch St")]])
+    assert result.ready and [(d.project_id, d.amount_minor) for d in result.details] == [("A", 408), ("B", 407)]

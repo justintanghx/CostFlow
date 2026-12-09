@@ -1286,6 +1286,33 @@ class ProjectResolver:
     def declared_site_projects(self, label):
         """Resolve a door explicitly identified as a site in a source expense."""
         door = str(label or "").strip()
+        if _name_key(door) not in self.ignores and _name_key(door) not in self.aliases:
+            if m := re.fullmatch(r"(\d{1,6})\s*(\(?\s*(?:j?adu|lot|unit|apt)\s*#?\s*[\da-z]*\)?)", door, re.I):
+                part, tail = site_part(m[2].strip("() "))
+                if part and not tail.strip():
+                    catalog = {s for group in self.index.catalog_sites.get(m[1], {}).values() for s in group}
+                    history = self.index.door_evidence.get(m[1], ())
+                    streets = {(s.street, s.suffix) for s in catalog if s.suffix}
+                    if len(streets) == 1:
+                        street, suffix = streets.pop()
+                        if all(s.street == street and (not s.suffix or s.suffix == suffix) for s in history):
+                            return self.field_projects(f"{m[1]} {street} {suffix} {part}", project_field=True)
+                    return [ProjectResolution(door, original_name=f"{m[1]} {part.upper() if part.endswith('adu') else part.title()}")]
+            if re.fullmatch(r"\d{1,5}[a-z]|\d{2,5}-\d{1,5}", door, re.I):
+                recognized = self.field_projects(door, project_field=True)
+                return recognized or [ProjectResolution(door, original_name=door.upper())]
+            if m := re.fullmatch(r"([a-z][a-z '-]+)'s (house|residence)", door, re.I):
+                return [ProjectResolution(door, original_name=m[1].title() + "'s " + m[2].title())]
+            if m := re.fullmatch(r"([a-z][a-z ]+?)\s+(\d+)\s*[+&]\s*(\d+)", door, re.I):
+                if _name_key(m[1]) in self.index.directory_streets:
+                    return [ProjectResolution(door, original_name=f"{m[1].title()} {n}") for n in dict.fromkeys(m.groups()[1:])]
+            street = _name_key(door)
+            if street in self.index.directory_streets and len(street) >= 4 and not is_project_placeholder(door):
+                # A street-only payroll destination preserves the street itself.
+                # The directory may contain multiple doors or accounting lots.
+                variants = {s.suffix for s in self.index.street_sites[street] if s.suffix}
+                name = f"{street.title()} {variants.pop().title()}" if len(variants) == 1 else street.title()
+                return [ProjectResolution(door, original_name=name)]
         if not re.fullmatch(r"[1-9]\d{0,5}", door) or door in self.aliases or door in self.ignores:
             return self.field_projects(door, project_field=True)
         fallback = ProjectResolution(door, original_name=door)
@@ -1371,6 +1398,14 @@ class ProjectResolver:
         if m := re.fullmatch(r"([a-z][a-z ]+) (\d+[a-z]?) ([a-z ]+),\s*[a-z]{2}\s+\d{5}", text, re.I):
             if m[3].casefold() in self.index.directory_cities and m[1].casefold() in self.index.directory_streets:
                 return [ProjectResolution(text, original_name=text)]
+        if m := re.fullmatch(r"([a-z][a-z .]+?),\s*(lots?|units?)\s*#?(\d+[a-z]?(?:\s*[&,]\s*\d+[a-z]?)*)(?:\s+-\s+.+)?", text, re.I):
+            labels = [f"{m[1]} {m[2].rstrip('sS')} {n}" for n in re.findall(r"\d+[a-z]?", m[3], re.I)]
+            targets = [self.field_projects(label, project_field=True) for label in labels]
+            if _name_key(m[1]) in self.index.directory_streets:
+                targets = [hits or [ProjectResolution(label, original_name=label.title())]
+                           for label, hits in zip(labels, targets, strict=True)]
+            if all(len(found) == 1 for found in targets):
+                return list({found[0].key: found[0] for found in targets}.values())
         if m := re.match(r"^for record only\s*[-:]\s*(.+)$", text, re.I):
             return self.field_projects(m[1], project_field=True)
         if m := re.fullmatch(r"(\d+) (?:main\s*house\b.*|final payment|[a-z&]+[- ]\w+ final bill)", text, re.I):
