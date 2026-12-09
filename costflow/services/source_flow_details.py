@@ -212,7 +212,28 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
     primary = declared or header
     primary_sites = site_mentions(primary, project_field=True)
     primary_matches = resolver.field_projects(primary, project_field=True) if primary else []
+    if not primary_matches and primary.casefold() not in resolver.ignores:
+        listings = re.findall(r"\blisting expense for\s+(\d{1,6}),?\s+"
+                              r"([a-z][a-z .'-]+?,\s*[a-z .'-]+?,\s*[a-z ]+\s+\d{5})\b", work, re.I)
+        if len(listings) == 1:
+            door, location = listings[0]
+            targets = resolver.field_projects(f"{door} {location}", project_field=True)
+            if len(targets) == 1:
+                return [("work_description", targets[0])]
+    # A site-specific tender may identify a development before it has a civic address.
+    tender = re.fullmatch(r"([A-Z][\w /&'-]{3,65} (?:Campus|Station|TOD) (?:RFI|RFP))", primary, re.I)
+    if not primary:
+        tender = re.search(r"\b(?:services (?:related to|for)|work on) (?:the )?"
+                           r"([A-Z][\w /&'-]{3,65}? (?:Campus|Station|TOD) (?:RFI|RFP))\b", work, re.I)
+    if tender and not primary_matches and primary.casefold() not in resolver.ignores:
+        name = " ".join(tender[1].split())
+        return [("project" if primary else "work_description", ProjectResolution(name, original_name=name))]
     if primary and not primary_matches and primary.casefold() not in resolver.ignores:
+        corrected = re.sub(r"\btowhomes\b", "Townhomes", primary, flags=re.I)
+        if corrected != primary and re.fullmatch(r"[a-z][a-z '-]+ Townhomes", corrected, re.I):
+            targets = resolver.field_projects(corrected, project_field=True)
+            if targets:
+                return [("project", target) for target in targets]
         commission = re.fullmatch(r"(?:agent|broker(?:age)?|sales) commission", primary, re.I)
         if commission:
             scopes = [m[1].strip() for line in work.splitlines() if (m := re.fullmatch(
@@ -321,6 +342,16 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
             observed = resolver.field_projects(canonical["project"], project_field=True)
             if observed:
                 return [("Intacct Project", p) for p in observed]
+    # A monetary project cell can accompany a street directly followed by Chinese work text.
+    if primary.isdecimal() and re.fullmatch(re.escape(primary) + r"(?:\.0+)?", str(entry.get("amount") or "")):
+        caption = re.match(r"^(\d{1,6}\s+(?:[NSEW]\.?\s+)?[a-z]+(?: [a-z]+){0,3})(?=[\u3400-\u9fff])", work.strip(), re.I)
+        if caption and not re.search(r"\b\d{1,6}\s+(?:[a-z]+\s+)?[a-z]{3,}", work[caption.end():], re.I):
+            address = site_mentions(caption[1], project_field=True)
+            if len(address) == 1 and any(s.street == address[0].street and s.suffix
+                    for s in resolver.index.original_sites.get(address[0].door, ())):
+                targets = resolver.field_projects(caption[1], project_field=True)
+                if len(targets) == 1:
+                    return [("work_description", targets[0])]
     if primary_matches and not primary.isdigit() and (
             primary_sites or all(p.project_id for p in primary_matches)):
         field = "header_project" if header and primary == header else "project"

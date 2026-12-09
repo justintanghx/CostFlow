@@ -748,6 +748,7 @@ class ProjectIndex:
         self.door_evidence = {}
         self.declared_streets = {}
         self.observed_street_lots = {}
+        self.declared_sites_by_street = {}
         self.observe_original_names(original_names, door_evidence_names=door_evidence_names)
         self.bind_original_scopes(original_scopes)
         self.parcel_lots = {}
@@ -966,6 +967,8 @@ class ProjectIndex:
                                 self.observed_street_lots.setdefault((site.street, site.suffix), set()).add(site.part)
                     continue
                 for site in site_mentions(component, project_field=True):
+                    if site.door and site.street:
+                        self.declared_sites_by_street.setdefault(site.street, set()).add(site)
                     if site.door and not site.suffix and re.fullmatch(r"[a-z]{4,}", site.street):
                         self.declared_streets.setdefault(site.door, set()).add(site)
                     if site.door and (site.suffix or (site.city in self.directory_cities and not site.city_hint)):
@@ -1640,6 +1643,20 @@ class ProjectResolver:
 
     def _qualified_caption(self, text):
         """Interpret short forms only inside an explicitly declared project field."""
+        # The project column sometimes joins a street and its road type.
+        compact = re.fullmatch(r"([a-z]{3,}?)(avenue|ave|blvd|road|rd|street|st|drive|dr|lane|ln|court|ct)", text, re.I)
+        if compact:
+            street = compact[1].casefold()
+            suffix = SUFFIXES[compact[2].casefold()]
+            directory = self.index.street_sites.get(street, set())
+            sites = directory | self.index.declared_sites_by_street.get(street, set())
+            compatible = [s for s in sites if s.door and (not s.suffix or s.suffix == suffix)]
+            if (any(s.suffix == suffix and s.door for s in directory)
+                    and len({s.door for s in compatible}) == 1
+                    and len({s.city for s in compatible if s.city}) <= 1
+                    and len({s.direction for s in compatible if s.direction}) <= 1):
+                address = next(s for s in directory if s.suffix == suffix and s.door)
+                return self.field_projects(replace(address, part="").caption, project_field=True)
         paired_address = re.fullmatch(r"(\d+\s*\(\d+\)\s+[a-z .]+?)\s+-\s+[^|\n]+", text, re.I)
         if paired_address and _name_key(paired_address[1]) in self.aliases:
             return [replace(self.resolve_token(paired_address[1]), raw_token=text)]
@@ -1731,6 +1748,11 @@ class ProjectResolver:
                      or locality.casefold().startswith(s.city)}
             if len(bases) == 1:
                 return self.field_projects(" ".join((*bases.pop(), part)), project_field=True)
+            attested = [s for s in self.index.declared_sites_by_street.get(street.casefold(), ())
+                        if s.suffix and s.part.casefold() == part.casefold()
+                        and (not locality or s.city and locality.casefold().startswith(s.city))]
+            if len({s.caption for s in attested}) == 1 and len({s.city for s in attested if s.city}) <= 1:
+                return self.field_projects(attested[0].caption, project_field=True)
         if m := re.fullmatch(r"(\d+)(?:\s+-\s*|\s*-\s+)(\d+)\s+([a-z][a-z .]+)", text, re.I):
             ends = [self.field_projects(f"{n} {m[3]}", project_field=True) for n in m.groups()[:2]]
             if all(len(end) == 1 and end[0].project_id for end in ends):

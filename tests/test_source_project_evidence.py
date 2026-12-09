@@ -576,3 +576,28 @@ def test_confirmed_lot_alias_changes_only_the_qualified_source_address():
         assert [d.project_id for d in adapt(caption, projects=projects).details] == ["lot"]
     assert [d.project_id for d in adapt("217 Aspen Way", projects=projects).details] == ["base"]
     assert [p.project_id for p in projects.declared_site_projects("217")] == ["base"]
+
+
+def test_compact_road_and_street_only_lot_require_unique_source_evidence():
+    directory = [make_project("A", "17 Aspen Ave")]
+    project = ProjectResolver(ProjectIndex(directory))
+    assert project.field_projects("AspenAve", project_field=True)[0].project_id == "A"
+    project = ProjectResolver(ProjectIndex(directory, original_names=["83 Aspen Ave Lot 6", "17 Aspen Ave Lot 1"]))
+    assert not project.field_projects("AspenAve", project_field=True)
+    # Two directory doors require the lot-specific historical caption.
+    project = ProjectResolver(ProjectIndex(directory + [make_project("B", "83 Aspen Ave")],
+                                           original_names=["83 Aspen Ave Lot 6", "17 Aspen Ave Lot 1"]))
+    assert project.field_projects("Aspen Lot 6", project_field=True)[0].key == project.field_projects(
+        "83 Aspen Ave Lot 6", project_field=True)[0].key
+
+
+def test_amount_field_with_bilingual_work_uses_attested_street():
+    projects = ProjectResolver(ProjectIndex([], original_names=["450 E Juniper Dr"]))
+    record = adapt("500", amounts="500", work="450 E Juniper泳池清洁", projects=projects)
+    assert [(item.project_id, item.amount_minor) for item in record.details] == [("raw:450 E Juniper Dr", 50000)]
+
+
+def test_listing_inspection_uses_subject_property_before_remittance_address():
+    record = adapt("Inspection Services LLC", work="Internal listing expense for 72, Aspen Lane, Albany, "
+                   "California 94706. Send the check to 95 Aspen Lane, Albany, CA 94706.")
+    assert [(item.project_id, item.amount_minor) for item in record.details] == [("raw:72 Aspen Ln", 1113)]
