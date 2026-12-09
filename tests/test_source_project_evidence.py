@@ -497,3 +497,9 @@ def test_city_license_does_not_take_a_street_with_the_same_name():
                       make_project("T", "415 Walnut St, Elmwood, CA 94111")])
     result = adapt("Elmwood", work="Annual business license renewal", projects=index)
     assert_no_project_expense(result)
+
+
+def test_short_street_label_does_not_displace_bound_delivery_sites():
+    result = adapt("Cedar", work="Pick up from 123 Maple Ave and deliver to 456 Birch St",
+                   projects=resolver([make_project("C", "912 Cedar Rd, Example City")]))
+    assert {d.project_id for d in result.details} == {"A", "B"}

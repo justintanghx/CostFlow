@@ -226,6 +226,7 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
             return [("project", ProjectResolution(primary, original_name=primary))]
         if (primary.casefold() in resolver.index.directory_streets and primary.casefold() not in resolver.index.directory_cities
                 and len(primary) >= 4 and not is_project_placeholder(primary)
+                and not resolver.field_projects(work, project_field=False)
                 and not re.search(r"\b(?:city|county|business licen[cs]e)\b", work, re.I)):
             if re.search(r"\b(?:survey|community listing)\b", work, re.I):
                 return [("project", ProjectResolution(primary, original_name=primary.title()))]
@@ -282,6 +283,11 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
             except ValueError:
                 equals_amount = True
             if not equals_amount:
+                precise = {p.key: p for site in site_mentions(work, project_field=False)
+                           if site.door == primary and site.suffix
+                           for p in resolver.field_projects(site.caption, project_field=True)}
+                if precise:
+                    return [("work_description", p) for p in precise.values()]
                 return [("project", p) for p in resolver.declared_site_projects(primary)]
         if re.fullmatch(r"\d{2,5}(?:[/.]\d{2,5}){2,}|\d{2,5}[/,]\d{2,5}", primary) and not re.fullmatch(r"\d{1,3},\d{3}", primary):
             parts = re.split(r"[/.,]", primary)
