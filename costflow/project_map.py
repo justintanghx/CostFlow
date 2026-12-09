@@ -1748,13 +1748,13 @@ class ProjectResolver:
             sites = self.index.street_sites.get(street.casefold(), ())
             bases = {(s.door, s.street, s.suffix) for s in sites if not locality or not s.city
                      or locality.casefold().startswith(s.city)}
+            if len(bases) == 1:
+                return self.field_projects(" ".join((*bases.pop(), part)), project_field=True)
             attested = [s for s in self.index.declared_sites_by_street.get(street.casefold(), ())
                         if s.suffix and s.part.casefold() == part.casefold()
                         and (not locality or s.city and locality.casefold().startswith(s.city))]
             if len({s.caption for s in attested}) == 1 and len({s.city for s in attested if s.city}) <= 1:
                 return self.field_projects(attested[0].caption, project_field=True)
-            if not attested and len(bases) == 1:
-                return self.field_projects(" ".join((*bases.pop(), part)), project_field=True)
         if m := re.fullmatch(r"(\d+)(?:\s+-\s*|\s*-\s+)(\d+)\s+([a-z][a-z .]+)", text, re.I):
             ends = [self.field_projects(f"{n} {m[3]}", project_field=True) for n in m.groups()[:2]]
             if all(len(end) == 1 and end[0].project_id for end in ends):
