@@ -63,7 +63,7 @@ NEXT_PART = re.compile(
     re.I,
 )
 LOCALITY = re.compile(
-    r"^\s*,?\s*([a-z]+(?:\s+[a-z]+){0,3}?)\s*,\s*([a-z]{2})\b(?:\s+\d{5})?|^\s*,?\s*([a-z]+(?:\s+[a-z]+){0,3}?)\s+(?:CA\s+)?\d{5}\b",
+    r"^\s*,?\s*([a-z]+(?:\s+[a-z]+){0,3}?)\s*,\s*([a-z]{2})\b(?:\s*,?\s*\d{5}\b)?|^\s*,?\s*([a-z]+(?:\s+[a-z]+){0,3}?)\s+(?:CA\s+)?\d{5}\b",
     re.I,
 )
 SITE = re.compile(
@@ -92,7 +92,7 @@ SPLIT = re.compile(
     rf"[\n;|，；]+|\s+/\s+|\s+(?:and|&)\s+(?=\d+\s+\D)"
     rf"|(?:,(?=\s)|(?<!\d),)\s*(?={DOOR}\s+{WORD}\b)", re.I,
 )
-UNIT_AFTER_CITY = re.compile(r"^\s*[,;–—-]?\s*(?=(?:unit|lot|suite|apt|apartment)\b)", re.I)
+UNIT_AFTER_CITY = re.compile(r"^\s*[,;–—-]?\s*\(?\s*(?=(?:units?|lots?|suite|apt|apartment|j?adu)\b)", re.I)
 UNIT_LETTER = re.compile(r"^\s+([a-z])(?=\s*(?:,|$))", re.I)
 
 
@@ -104,6 +104,7 @@ class Site:
     part: str = ""
     city: str = ""
     city_hint: bool = False
+    postal_code: str = ""
 
     @property
     def caption(self):
@@ -203,6 +204,8 @@ def site_part(tail):
 def _site(match, tail):
     words = match["street"].lower().replace(".", "").split()
     words = [DIRECTIONS.get(word, word) for word in words]
+    if len(words) >= 2 and words[0] in DIRECTIONS and words[0] == words[1]:
+        words.pop(0)
     if not words or NON_SITE.search(" ".join(words)):
         return None
     tail = tail.lstrip(".")
@@ -234,6 +237,13 @@ def _site(match, tail):
         qualifier = f"unit {letter[1].upper()}"
         if next_city := LOCALITY.match(tail[letter.end():]):
             city_name = (next_city[1] or next_city[3]).lower()
+    city_name = re.sub(r"\b([a-z]+)(?:\s+\1)+\b", r"\1", " ".join(city_name.split()))
+    city_name = re.sub(r"\s+(?:california|ca)$", "", city_name)
+    # A state abbreviation can be duplicated or transposed immediately before a ZIP.
+    if city and re.search(r"\b\d{5}\b", city[0]):
+        city_name = re.sub(r"\s+(?:[a-z]ca|ac)$", "", city_name)
+    if city_name in {"ca", "california"}:
+        city_name = ""
     return Site(
         match["door"].lower(),
         " ".join(words),
@@ -241,6 +251,7 @@ def _site(match, tail):
         qualifier,
         city_name,
         city is None and bool(city_name),
+        postal[0] if city and (postal := re.search(r"\b\d{5}\b", city[0])) else "",
     )
 
 
@@ -265,9 +276,16 @@ def expense_site_text(text):
 
 def site_mentions(value, *, project_field):
     text = unicodedata.normalize("NFKC", str(value or "")).strip()
+    def numbered_street(m):
+        n = int(m[2])
+        ending = "th" if 10 < n % 100 < 14 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+        return m[1] + str(n) + ending
+    text = re.sub(r"(\b\d+[a-z]?\s+(?:(?:north|south|east|west|[nsew])\.?\s+){0,2})(\d+)(?=\s+st(?:reet)?\b)", numbered_street, text, flags=re.I)
     text = expense_site_text(text).replace("_", " - ")
     text = re.sub(r"\ball\s+(?:lots|units)\b(?:\s*,)?", " ", text, flags=re.I)
     text = re.sub(r"[,;；\s]*[;；]\s*(?=(?:lots?|units?|suite|apt|j?adu)\b)", " ", text, flags=re.I)
+    # A comma immediately before the road type is punctuation within the street.
+    text = re.sub(rf"(\b\d+\s+(?:[a-z]+\s+){{0,3}}[a-z]+),\s*(?={SUFFIX}\b)", r"\1 ", text, flags=re.I)
     mentions = []
     for segment in SPLIT.split(text):
         segment = segment.strip()
@@ -291,6 +309,12 @@ def site_mentions(value, *, project_field):
                         f"{street} {kind.rstrip('sS')} {number}", project_field=project_field
                     )
                 )
+            continue
+        if project_field and re.fullmatch(
+            rf"[a-z][a-z '-]{{1,40}}\s+@\s+(?:[a-z0-9]+\s+){{1,3}}{SUFFIX}(?:\s*[-–—]\s*phase\s+\d+[a-z]?)?",
+            segment, re.I,
+        ):
+            mentions.append(Site("", " ".join(segment.casefold().split())))
             continue
         matches = list(ADDRESS.finditer(segment))
         for match in matches:

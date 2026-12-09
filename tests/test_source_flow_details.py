@@ -591,3 +591,15 @@ def test_unregistered_and_empty_leaf_display_uses_the_authoritative_detail_name(
     assert flow_display_aliases({**common, "recognized_project_name": "1035 Walsh Ave"})["recognized_project_name"] == "1035 Walsh Ave"
     assert flow_display_aliases({**common, "split_project_name": "Old Street",
                                  "recognized_project_state": "manual_override"})["recognized_project_name"] == ""
+
+def test_salary_rate_first_schedule_requires_complete_balanced_daily_entries():
+    from costflow.services.source_flow_details import _explicit_daily_items
+
+    entry = {"source_item_id": "native:1", "project": "Salary", "amount": "625",
+             "work_description": "Salary $250/day x 2.5 Days\n1 Day at 975 Berry Ave\n1.5 days at 100 Test Ave"}
+    result = _explicit_daily_items([entry], 62500, PROJECTS)
+    assert [(r["project"], r["amount"]) for r in result] == [
+        ("975 Berry Ave", "250"), ("100 Test Ave", "375.0")]
+    for text in ("1 hour at 100 Test Ave", "1.5 days at unknown", "2 days at 100 Test Ave"):
+        invalid = {**entry, "work_description": entry["work_description"].replace("1.5 days at 100 Test Ave", text)}
+        assert _explicit_daily_items([invalid], 62500, PROJECTS) == [invalid]

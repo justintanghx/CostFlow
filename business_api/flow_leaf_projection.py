@@ -37,6 +37,7 @@ from costflow.project_map import (
     VendorResolver,
     make_project,
     recognize_split_project,
+    retained_project_evidence,
 )
 from costflow.schema import Record, record_id_for_key, split_multi_token
 from costflow.services.contract_index import ContractIndex, _dedup_ledger_contracts
@@ -205,7 +206,8 @@ async def _project_source_rows(cur, sources, *, source_key, source_records, outp
         from .flow_contract_scope import expand_payment_scope, prepare_flow_scope
         scope_engine, scope_resolver = _projection_engine_from_rows(project_rows=project_rows,
             cost_code_rows=cost_code_rows,vendor_rows=vendor_rows,contract_rows=contract_rows)
-        prepare_flow_scope(sources, manual_by_key, manual_by_record_id, scope_engine, scope_resolver)
+        await _run_projection_thread(prepare_flow_scope, sources, manual_by_key, manual_by_record_id,
+                                     scope_engine, scope_resolver)
         if source_records is not None or source_key:
             selected = {(s["source_key"],s["record_key"]) for s in sources}
             membership = [(s["source_key"],s["record_key"],row.project_id,detail.supplier_key,row.contract_id)
@@ -217,8 +219,8 @@ async def _project_source_rows(cur, sources, *, source_key, source_records, outp
             if peers:
                 other = await _source_rows(cur,source_key="",source_records=peers)
                 by_key, by_id = await _manual_rows(cur,sources=other,full_scope=False)
-                prepare_flow_scope([*sources,*other],manual_by_key | by_key,manual_by_record_id | by_id,
-                                   scope_engine,scope_resolver)
+                await _run_projection_thread(prepare_flow_scope, [*sources, *other], manual_by_key | by_key,
+                                             manual_by_record_id | by_id, scope_engine, scope_resolver)
     manual_sources: list[tuple[int, dict[str, Any]]] = []
     manual_rows_by_index: dict[int, list[dict[str, Any]]] = {}
     automatic_sources: list[tuple[int, dict[str, Any]]] = []
@@ -329,6 +331,7 @@ async def _project_source_rows(cur, sources, *, source_key, source_records, outp
                         scope_recomputed="_scope_allocations" in source,
                         source_bound=_source_bound_rules(source, source_bound),
                         project_index=_project_index,
+                        original_project=(source.get("_original_source") or source).get("sw_project_addr", ""),
                         project_identities=project_identities,
                     )
                     manual_projection_by_index[index] = annotate_manual_source_amounts(
@@ -627,8 +630,12 @@ async def stage_cost_code_projection_candidates(
 
 
 async def _run_inline_projection_chunk(payload):
+    return await _run_projection_thread(_project_automatic_chunk, payload)
+
+
+async def _run_projection_thread(function, *args):
     """Keep DB/control tasks responsive and drain owned work before rollback."""
-    task = asyncio.create_task(asyncio.to_thread(_project_automatic_chunk, payload))
+    task = asyncio.create_task(asyncio.to_thread(function, *args))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
@@ -1202,6 +1209,7 @@ def _project_initialized_copy_lane(
                     scope_recomputed="_scope_allocations" in source,
                     source_bound=_source_bound_rules(source, getattr(_WORKER_ENGINE.contract_index, "source_mode", False)),
                     project_index=_WORKER_PROJECT_INDEX,
+                    original_project=(source.get("_original_source") or source).get("sw_project_addr", ""),
                     project_identities=_WORKER_PROJECT_IDENTITIES,
                 )
             else:
@@ -2314,7 +2322,7 @@ def _automatic_projection_rows(
             )
             or row.recognized_project_id,
             recognized_project_state=row.recognized_project_state,
-            recognized_project_name=_text(
+            recognized_project_name=_text((row.contract_allocation.get("project_evidence") or {}).get("site_project_name")) or _text(
                 project_identities.get(row.recognized_project_id, {}).get("project_name")
             )
             or row.recognized_project_name,
@@ -2659,6 +2667,7 @@ def _merge_manual_projection_rows(
     deleted_row_ids: set[str] | frozenset[str] = frozenset(),
     source_bound: bool = False,
     scope_recomputed: bool = False,
+    original_project: str = "",
     project_index: ProjectIndex | None = None,
     project_identities: dict[str, dict[str, Any]] | None = None,
 ) -> list[FlowLeafProjectionRow]:
@@ -2815,6 +2824,9 @@ def _merge_manual_projection_rows(
         return result
     resolver = ProjectResolver(project_index)
     identities = project_identities or {}
+    for old in manual_rows:
+        if old.project_name and old.project_name.isdigit() and retained_project_evidence(old.project_name, original_project) != old.project_name:
+            own_project_rows[old.row_id] = old
     refreshed = []
     for row in result:
         manual = own_project_rows.get(row.row_id)
@@ -2833,7 +2845,7 @@ def _merge_manual_projection_rows(
                     or (row.split_basis == "source_flow_pending" and row.recognized_project_name)):
                 refreshed.append(row)
                 continue
-            recognized = recognize_split_project(resolver, manual.project_name)
+            recognized = recognize_split_project(resolver, retained_project_evidence(manual.project_name, original_project))
             identity = identities.get(recognized.project_id, {})
             project_id = _text(identity.get("project_id")) or recognized.project_id
             state = recognized.state
@@ -2963,7 +2975,7 @@ def _leaf_values(row: FlowLeafProjectionRow) -> tuple[Any, ...]:
         row.level,
         row.sort_order,
         row.is_leaf,
-        row.project_name,
+        row.recognized_project_name if row.is_leaf else row.project_name,
         row.cost_code,
         row.recognized_project_id,
         row.recognized_project_state,

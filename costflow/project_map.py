@@ -128,7 +128,8 @@ def project_label_address(value, resolver):
     mentions = explicit_description_addresses(address)
     resolved = resolver.resolve_token(address)
     other = resolver.resolve_token(annotation)
-    if (len(mentions) != 1 or re.search(r"\d|[|]", annotation) or is_project_placeholder(annotation)
+    catalog_street = resolved.project_id and _name_key(address) == _name_key(resolved.project_name.split(",")[0])
+    if ((len(mentions) != 1 and not catalog_street) or re.search(r"\d|[|]", annotation) or is_project_placeholder(annotation)
             or resolved.state not in {"confirmed", "suggested"}
             or not resolved.project_id or resolved.method == "fuzzy"
             or other.state != "unmatched"):
@@ -137,14 +138,29 @@ def project_label_address(value, resolver):
 
 
 _PROJECT_NUMBER_LABEL = re.compile(r"^\s*([PS]\d+(?:-\d+)?)\s*\|(?!\|)\s*([^|]+?)\s*$", re.IGNORECASE)
+_STREET_WITH_LOT_LIST = re.compile(r"(\d+)\s+([a-z][a-z .'-]+?)\s+(\d+(?:\s*&\s*\d+)+)", re.I)
+
+
+def retained_project_evidence(label, original):
+    """Recover a formerly split lot number only from its own explicit street label."""
+    lot_list = _STREET_WITH_LOT_LIST.fullmatch(_name_key(original))
+    if lot_list and _name_key(label) in [n.strip() for n in lot_list[3].split("&")]:
+        return original
+    return label
 _VENDOR_NUMBER_LABEL = re.compile(r"^\s*(VEN\d+)\s*\|(?!\|)\s*([^|]+?)\s*$", re.IGNORECASE)
 def _site_part_key(label):
+    label = re.sub(r"(?<=\d)_[^|\r\n]+_\d+\s*$", "", label)
     if not re.search(r"\b(?:lots?|units?|suite|apt|j?adu)\b", label, re.I):
         return None
     sites = site_mentions(label, project_field=True)
     if len(sites) == 1 and sites[0].part:
         site = sites[0]
         return site.door, site.street, site.suffix, site.part
+    short = re.fullmatch(r"([a-z][a-z .'-]+?)\s+((?:lots?|units?)\s*#?\d.*)", label.strip(), re.I)
+    if short:
+        part, rest = site_part(short[2])
+        if part and not rest.strip():
+            return "", _name_key(short[1]), "", part
     return None
 
 
@@ -152,11 +168,15 @@ def numbered_address_parts(label):
     """Expand explicit house numbers with one shared street, preserving unit labels."""
     match = re.fullmatch(r"\s*(\d+[a-z]?(?:\s*(?:&|and)\s*\d+[a-z]?)+)\s+(.+?)\s*", label, re.I)
     if not match:
+        # Three or more enumerated doors are a list. Preserve a two-door
+        # range as written; its interior addresses cannot be inferred.
+        match = re.fullmatch(r"\s*(\d+(?:\s*-\s*\d+){2,})\s+(.+?)\s*", label)
+    if not match:
         return [label]
     numbers, street = match.groups()
-    if not re.fullmatch(r"[\w .'’-]+", street):
+    if not re.fullmatch(r"[\w .'’,-]+", street) or not re.match(r"[^\W\d_]", street):
         return [label]
-    return [f"{door.strip()} {street}" for door in re.split(r"\s*(?:&|and)\s*", numbers, flags=re.I)]
+    return [f"{door.strip()} {street}" for door in re.split(r"\s*(?:&|and|-)\s*", numbers, flags=re.I)]
 
 
 def project_label_positions(value, resolver, count=None):
@@ -661,10 +681,15 @@ class ProjectIndex:
         self.catalog_sites = {}
         for project in self.all:
             # Directory evidence may include an alternate door in parentheses.
-            full_sites = site_mentions(project.name, project_field=True)
+            full_sites = [s for label in numbered_address_parts(project.name)
+                          for s in site_mentions(label, project_field=True)]
+            endpoints = [replace(s, door=door) for s in full_sites
+                         if re.fullmatch(r"\d+-\d+", s.door) for door in s.door.split("-")]
+            full_sites.extend(endpoints)
             alternatives = (site for label in _directory_address_cores(project.name)
                             for site in site_mentions(label, project_field=True)
-                            if not any(replace(site, part=full.part).same_street(full)
+                            if not any(site.door == end.door for end in endpoints)
+                            and not any(replace(site, part=full.part).same_street(full)
                                        for full in full_sites))
             for site in (*full_sites, *alternatives):
                 if site.door:
@@ -682,6 +707,18 @@ class ProjectIndex:
                             replace(site, part=qualifier) for site in base if not site.part)
         self.directory_cities = {site.city for owners in self.catalog_sites.values()
                                  for sites in owners.values() for site in sites if site.city}
+        # A development can use a street range as its alternative address.
+        # A city-qualified range caption identifies the development, not any
+        # individual numbered lot on the same road.
+        self.development_ranges = {}
+        for project in self.all:
+            for alternate in re.findall(r"\((\d+[-–]\d+\s+[^()]+)\)", project.name):
+                streets = site_mentions(alternate, project_field=True)
+                primary = site_mentions(project.name.split("(")[0], project_field=True)
+                if len(streets) == len(primary) == 1 and primary[0].city and streets[0].suffix:
+                    city = primary[0].city
+                    key = ("".join(streets[0].street.split()), city)
+                    self.development_ranges.setdefault(key, set()).add(project.project_id)
         self.city_cache = {}
         self.observe_original_names(original_names)
         self.bind_original_scopes(original_scopes)
@@ -691,6 +728,10 @@ class ProjectIndex:
                 key = _site_part_key(component)
                 if key and project not in self._site_parts.get(key, ()):
                     self._site_parts.setdefault(key, []).append(project)
+                    if not key[0] and key[2]:
+                        abbreviated = (key[0], key[1], "", key[3])
+                        if project not in self._site_parts.get(abbreviated, ()):
+                            self._site_parts.setdefault(abbreviated, []).append(project)
 
     def _located_site(self, site):
         if not site.city:
@@ -714,6 +755,25 @@ class ProjectIndex:
         owners = self.catalog_sites.get(site.door, {})
         if not owners:
             return None
+        if site.city:
+            cities = {label.city for labels in owners.values() for label in labels
+                      if label.city and site.same_street(replace(label, city=site.city))}
+            completions = {city for city in cities if
+                           (len(site.city) >= 5 and city.startswith(site.city)
+                            and city[len(site.city):].isalpha())
+                           or (len(site.city) >= 2 and site.city == "".join(w[0] for w in city.split()))}
+            if site.postal_code and site.city not in cities:
+                # Only the identical ZIP, door, street and unit can corroborate a
+                # city spelling change; a genuinely different city stays distinct.
+                corroborated = {label.city for labels in owners.values() for label in labels
+                    if label.city and label.postal_code == site.postal_code
+                    and site.same_street(replace(label, city=site.city))
+                    and len(label.city) == len(site.city)
+                    and sum(a != b for a, b in zip(label.city, site.city, strict=True)) == 1}
+                if len(corroborated) == 1:
+                    site = replace(site, city=corroborated.pop())
+            if site.city not in cities and len(completions) == 1:
+                site = replace(site, city=next(iter(completions)))
         for approximate in (False, True):
             matches = []
             for uid, labels in owners.items():
@@ -726,6 +786,12 @@ class ProjectIndex:
                 if any(site.same_street(label, approximate=approximate) for label in labels):
                     matches.append(self.by_id[uid.upper()])
             if len(matches) > 1 and not site.part:
+                # An individually listed address takes precedence over a
+                # combined development that also contains that same address.
+                individual = [p for p in matches if len(numbered_address_parts(p.name)) == 1
+                              and not re.match(r"^\s*\d+\s*-\s*\d+\b", p.name)]
+                if len(individual) == 1:
+                    matches = individual
                 # A directory child may repeat its parent's street and add a
                 # work-package label. Select the common parent only if it also
                 # matched the actual address.
@@ -736,6 +802,17 @@ class ProjectIndex:
                 return self._wrap(site.caption, matches[0], "address_evidence", 1.0 if not approximate else 0.85)
             if matches:
                 return ProjectMatch(token=site.caption, matched=None, method="address_evidence", ambiguous=matches)
+        # A misspelled road type is recoverable only with corroborating city,
+        # door, street and subaddress. Never alter an explicit conflicting type.
+        stem, _, tail = site.street.rpartition(" ")
+        if stem and site.city and not site.suffix and len(tail) >= 3:
+            recovered = [self.by_id[uid.upper()] for uid, labels in owners.items() if any(
+                label.city == site.city and len(tail) == len(label.suffix)
+                and sum(a != b for a,b in zip(tail, label.suffix, strict=True)) == 1
+                and replace(site, street=stem, suffix=label.suffix).same_street(label)
+                for label in labels)]
+            if len(recovered) == 1:
+                return self._wrap(site.caption, recovered[0], "address_evidence", 0.85)
         return None
 
     def observe_original_names(self, names):
@@ -763,6 +840,13 @@ class ProjectIndex:
         # Resolve against the whole source vocabulary, independent of row order.
         site = self._located_site(site)
         neighbors = self.original_sites.get(site.door, ())
+        if site.part and not site.suffix:
+            # For an unlisted unit, use the directory street as spelling
+            # evidence only. Keep the complete qualifier on the raw identity.
+            road_types = {label.suffix for labels in self.catalog_sites.get(site.door, {}).values()
+                          for label in labels if label.suffix and site.same_street(replace(label, part=site.part))}
+            if len(road_types) == 1:
+                site = replace(site, suffix=next(iter(road_types)))
         # A development label may append a housing descriptor to a known street.
         # Require a complete observed road at this door and a unique compatible spelling.
         if site.door and not site.suffix and site.street.endswith(" homes"):
@@ -1233,9 +1317,18 @@ class ProjectResolver:
         if project_field and authority_key in {"all project", "all projects"}:
             explicit = self.resolve_token(text)
             return [explicit] if explicit.project_id else []
+        if project_field and re.fullmatch(r"[a-z]+(?: [a-z]+){1,5}", authority_key):
+            words = authority_key.split()
+            owners = {uid for pos in range(1, len(words)) for uid in self.index.development_ranges.get(
+                ("".join(words[:pos]), " ".join(words[pos:])), ())}
+            if len(owners) == 1:
+                project = self.index.by_id[owners.pop().upper()]
+                return [self._from_project(text, project, "address_evidence", 1.0, "suggested")]
         results = {}
         text = expense_site_text(text)
         for component in project_label_positions(text, self):
+            if "||" in component:
+                component = project_label_address(component, self)
             for label in numbered_address_parts(str(component or "")):
                 label = label.strip()
                 if not label or is_project_placeholder(label):
@@ -1251,6 +1344,27 @@ class ProjectResolver:
                 coded = _PROJECT_NUMBER_LABEL.fullmatch(label)
                 if key in self.ignores:
                     continue
+                if project_field and (door := re.match(r"^(\d+)\s", key)):
+                    owners = self.index.by_door.get(door[1], ())
+                    lot_list = _STREET_WITH_LOT_LIST.fullmatch(key)
+                    door_lot = re.fullmatch(r"\d+\s+lot\s*#?\s*\d+[a-z]?", key)
+                    if len(owners) == 1 and (lot_list or door_lot) and not owners[0].parent_id and not any(
+                            p is owners[0] for p in self.index.child_to_parent.values()):
+                        if not lot_list or _name_key(owners[0].name).startswith(f"{door[1]} {lot_list[2]} "):
+                            owner = self.resolve_token(owners[0].name)
+                            if owner.project_id:
+                                results.setdefault(owner.key, owner)
+                                continue
+                    # Literal address of an annotated catalog entry. Retain
+                    # meaningful Lot/ADU qualifiers and reject city conflicts.
+                    literals = [p for p in owners if "(" in p.name and not re.search(
+                        r"\b(?:lot|unit|j?adu|suite|apt)\b", p.name, re.I) and key in {
+                        _name_key(p.name.split("(")[0]), _name_key(p.name.split(",")[0])}]
+                    if len(literals) == 1 and len(owners) == 1:
+                        owner = self.resolve_token(literals[0].name)
+                        if owner.project_id:
+                            results.setdefault(owner.key, owner)
+                            continue
                 direct = (coded or key in self.aliases or key in self.index.by_name_lower
                           or (project_field and re.fullmatch(r"\d{1,5}[a-z]?", key)))
                 if direct:
@@ -1271,7 +1385,12 @@ class ProjectResolver:
                         if owner := self._door_site(reference["place"] or reference["label"]):
                             results.setdefault(owner.key, owner)
                     if self.named_mentions:
-                        for found in self.named_mentions.finditer(_name_key(line)):
+                        normalized_line = _name_key(line)
+                        for found in self.named_mentions.finditer(normalized_line):
+                            # A catalog name can also be an ordinary work noun.
+                            # Inside prose require an explicit site reference.
+                            if not re.search(r"(?:\b(?:at|for project|job site|project site|project)\s*[:=]?\s*)$", normalized_line[:found.start()]):
+                                continue
                             known = self.resolve_token(found[0])
                             if known.project_id:
                                 results.setdefault(known.project_id, known)
@@ -1285,6 +1404,13 @@ class ProjectResolver:
                     if WRONG_ADDRESS.search(line) and not re.search(r"\b(?:job site|project|work site)\s*:", line, re.I):
                         continue
                     mentions = site_mentions(_spaced_address_door(line), project_field=project_field)
+                    if not mentions and not project_field:
+                        # A standalone abbreviated street plus city is stronger
+                        # evidence than the street prefix found inside prose.
+                        location = re.sub(r"\s+\d+(?:\.\d+)?\s+(?:days?|hours?|hrs?)\s*$", "", line, flags=re.I)
+                        if re.match(r"^\s*\d", location):
+                            mentions = [s for s in site_mentions(location, project_field=True)
+                                        if s.city and (m := self.index.match_site(s)) and m.is_matched]
                     sites.extend(mentions)
                     # A complete address elsewhere in this field does not invalidate
                     # a separate abbreviated site. Never strip a known lot or suffix.
@@ -1306,6 +1432,10 @@ class ProjectResolver:
                         resolved = ProjectResolution(caption, state="ambiguous" if match else "unmatched")
                     else:
                         resolved = self.resolve_token(caption)
+                        # A named development without a door cannot acquire a
+                        # different directory address from textual similarity.
+                        if not site.door and resolved.method in {"fuzzy", "substring"}:
+                            resolved = ProjectResolution(caption, state="unmatched")
                     if not resolved.project_id:
                         if not project_field and site.door and not site.suffix and not any(
                             site.same_street(candidate) for candidate in self.index.original_sites.get(site.door, ())

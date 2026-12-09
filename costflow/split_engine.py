@@ -1423,6 +1423,15 @@ class SplitEngine:
             if source_item.project_evidence:
                 field_name, extracted = source_item.project_evidence
                 row.contract_allocation["project_evidence"] = {"field": field_name, "extracted": extracted}
+                match = project_index.resolve_one(extracted)
+                if (match.is_matched and match.raw_match and match.raw_match.parent_id
+                        and match.matched.project_id == allocation.project_id
+                        and match.raw_match.project_id != allocation.project_id
+                        and match.method in {"site_part", "exact_name", "number_and_name"}):
+                    physical = match.raw_match
+                    row.contract_allocation["project_evidence"].update(
+                        site_project_id=physical.project_id, site_project_name=physical.name)
+                    row.recognized_project_name = physical.name
             row.contract_allocation["supplier_key"] = source_item.supplier_key
             rows.append(row)
         for rid in mapped:
@@ -1523,6 +1532,13 @@ class SplitEngine:
             entry = {"project": explicit, "project_evidence": related,
                      "amount": money_slots[pos] if len(money_slots) == slots else record.get("amount")}
             matches = _item_project_evidence(entry, record.raw, resolver, single_item=slots == 1)
+            if len(labels) == len(money_slots) > 1:
+                # A standard project explicitly paired with this amount owns
+                # the item even when copied description columns are stale.
+                declared = resolver.field_projects(explicit, project_field=True)
+                if (len(declared) == 1 and declared[0].project_id
+                        and str(explicit).strip().casefold() in resolver.index.by_name_lower):
+                    matches = [("project", declared[0])]
             names = [result.project_name or result.original_name for _, result in matches]
             if names:
                 proj_raw.extend(names)

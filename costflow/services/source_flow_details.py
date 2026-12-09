@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
+from costflow.project_addresses import site_mentions
 from costflow.project_map import (
     ProjectResolution,
     expanded_address_cores,
@@ -138,6 +139,68 @@ def source_project_captions(sources):
 
 
 def _item_project_evidence(entry, source, resolver, *, single_item):
+    evidence = entry.get("project_evidence") or {}
+    work = str(entry.get("work_description") or evidence.get("desc_details") or evidence.get("desc_reason") or "")
+    destinations = {label.strip().casefold() for label in re.findall(
+        r"(?<![a-z])(?:days?|hours?|hrs?|h|min(?:utes?)?)\s+at\s+([^|\r\n]+)", work, re.I)}
+    destinations.update(label.strip().casefold() for label in re.findall(
+        r"(?:^|[|\r\n])\s*([^|\r\n]+?)\s*[-:–]\s*\d+(?:\.\d+)?\s*(?:days?|hours?|hrs?|h)\b",
+        work, re.I))
+    if entry.get("amount_basis") == "explicit_days_times_daily_rate":
+        return [("project", p) for p in resolver.field_projects(entry["project"], project_field=True)]
+    declared = str(entry.get("project") or "").strip()
+    header = str(entry.get("header_project") or "").strip()
+    primary = declared or header
+    primary_sites = site_mentions(primary, project_field=True)
+    primary_matches = resolver.field_projects(primary, project_field=True) if primary else []
+    if primary_matches and not primary.isdigit() and (
+            primary_sites or all(p.project_id for p in primary_matches)):
+        field = "header_project" if header and primary == header else "project"
+        # A detail's explicit site can narrow a shared form header. A
+        # subaddress of the declared street can refine its Lot/Unit identity.
+        if field == "header_project":
+            for key, value in (("project_details", entry.get("project_details")), *evidence.items()):
+                if key.casefold() in {"project_details", "project address", "job site", "site address", "desc_project_addr"}:
+                    located = resolver.field_projects(value, project_field=False)
+                    if located and site_mentions(value, project_field=True):
+                        return [(key, p) for p in located]
+        if len(primary_sites) == len(primary_matches) == 1 and not primary_matches[0].project_id:
+            base = primary_sites[0]
+            if base.door and base.postal_code:
+                # A corrected city in the same item's work can confirm the
+                # primary street. Keep the declared unit, door and ZIP intact.
+                matches = {}
+                for site in site_mentions(work, project_field=False):
+                    if (site.postal_code == base.postal_code and site.city
+                            and base.same_street(replace(site, city=base.city))):
+                        hit = resolver.index.match_site(site)
+                        if hit and hit.is_matched:
+                            matches[hit.matched.project_id] = site
+                if len(matches) == 1:
+                    uid, site = next(iter(matches.items()))
+                    for target in resolver.field_projects(work, project_field=False):
+                        if target.project_id == uid:
+                            return [("work_description", target)]
+        finer = [site for site in site_mentions(work, project_field=False)
+                 if site.part and any(not base.part and site.door == base.door
+                                      and site.same_street(base) for base in primary_sites)]
+        if finer and len(primary_matches) == 1:
+            hits = {p.key: p for site in finer for p in resolver.field_projects(site.caption, project_field=True)}
+            if hits:
+                return [("work_description", p) for p in hits.values()]
+        if field == "project" or len(primary_matches) == 1:
+            return [(field, p) for p in primary_matches]
+    # A named housing development may have no street address in the directory.
+    # Require the same title in this item's own architectural work description.
+    if (declared and re.fullmatch(r"[a-z][a-z '-]{1,45} (?:homes|village)", declared, re.I)
+            and work.casefold().startswith(declared.casefold())
+            and re.search(r"\b(?:design|entitlement|plan check|schematic|construction documents)\b", work, re.I)):
+        return [("project", ProjectResolution(declared, original_name=declared.title()))]
+    if len(destinations) > 1 and (declared.casefold() == "labor"
+            or not resolver.field_projects(declared, project_field=True)):
+        # A partially understood time sheet cannot assign its entire wage
+        # to the one named street that happens to be in the directory.
+        return []
     fields = [] if entry.get("header_project") else [("project", entry.get("project"), True)]
     for field in ("project_details", "work_description", "payment_reason", "remark"):
         fields.append((field, entry.get(field), field == "project_details"))
@@ -162,6 +225,11 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
             continue
         if project_field and " ".join(str(value).casefold().split()) in resolver.ignores:
             return []
+        # A form's descriptive project caption may name the development. Once
+        # the expense item identifies a site, extract supporting sites from the
+        # caption without turning its free-form title into another charge.
+        if field == "desc_project" and detail_sites:
+            project_field = False
         projects = resolver.field_projects(value, project_field=project_field)
         if not projects and field == "project" and re.fullmatch(r"[1-9]\d{0,4}", str(value).strip()):
             door = str(value).strip()
@@ -254,33 +322,40 @@ def _explicit_daily_items(entries, total, resolver):
     if len(entries) != 1 or total is None:
         return entries
     entry = entries[0]
-    if (entry.get("source_item_id") != "original-total"
-            or str(entry.get("project") or "").strip().casefold() != "labor"):
+    if (not entry.get("source_item_id")
+            or str(entry.get("project") or entry.get("header_project") or "").strip().casefold() not in {"labor", "salary"}):
         return entries
     text = str(entry.get("work_description") or "").splitlines()
-    if len(text) != 2:
+    if len(text) < 2:
         return entries
     rates = re.findall(r"(?<![\w.])(\d+(?:\.\d+)?)\s*days?\s*\*\s*\$?(\d+(?:\.\d+)?)", text[0], re.I)
+    if not rates:
+        # Payroll forms also state the same operands in rate-first order.
+        # Extra arithmetic (deductions, adjustments) requires its own evidence.
+        if re.search(r"=|deduction|adjustment", text[0], re.I):
+            return entries
+        rates = [(days, rate) for rate, days in re.findall(
+            r"\$(\d+(?:\.\d+)?)\s*(?:/\s*day)?\s*[x×*]\s*(\d+(?:\.\d+)?)\s*days?\b",
+            text[0], re.I)]
     if len(rates) != 1:
         return entries
     days, rate = map(Decimal, rates[0])
     if days <= 0 or rate < 0 or days * rate * 100 != total:
         return entries
     result, observed_days = [], Decimal(0)
-    for pos, token in enumerate(text[1].split("|")):
+    for pos, token in enumerate("|".join(text[1:]).split("|")):
         match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*days?\s+at\s+(.+?)\s*", token, re.I)
         if not match:
             return entries
         quantity, project = Decimal(match[1]), match[2]
-        resolved = resolver.resolve_token(project)
-        if (quantity <= 0 or resolved.state not in {"confirmed", "suggested"}
-                or not resolved.project_id or resolved.method == "fuzzy"):
+        targets = resolver.field_projects(project, project_field=True)
+        if quantity <= 0 or len(targets) != 1 or not targets[0].project_id:
             return entries
         amount = quantity * rate
         if amount * 100 != (amount * 100).to_integral_value():
             return entries
         observed_days += quantity
-        result.append({**entry, "source_item_id": f"original-total:daily:{pos}",
+        result.append({**entry, "source_item_id": f"{entry['source_item_id']}:daily:{pos}",
                        "project": project, "amount": str(amount),
                        "amount_basis": "explicit_days_times_daily_rate",
                        "source_days": match[1], "source_daily_rate": rates[0][1]})

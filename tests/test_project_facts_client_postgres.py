@@ -218,8 +218,9 @@ def test_real_project_facts_http_runtime_cache_and_qt_views(postgres_dsn, tmp_pa
             assert "flow_amount" not in normalized_row["field_mutations"]
             assert "flow_amount" not in normalized_row["editable_fields"]
             assert normalized_row["field_mutations"]["split_amount"]["entity_id"] == scoped_row["row_id"]
-            for row_id, _, serialized in inventories:
+            for row_id, _, serialized, has_project_name in inventories:
                 row = next(item for item in complete_flow["details"] if item["row_id"] == row_id)
+                assert has_project_name == bool(row.get("recognized_project_name"))
                 native_values = _decode_flow_inventory_values(serialized)
                 client_values = _decode_flow_inventory_values(_canonical_flow_row_bytes({**row, **flow_display_aliases(row)}).decode())
                 assert native_values == client_values
