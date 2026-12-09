@@ -195,9 +195,11 @@ def site_part(tail):
             break
         kind = unit["kind"].casefold()
         kind = {"#": "unit", "lots": "lot", "units": "unit", "ste": "suite",
-                "apartment": "apt"}.get(kind, kind)
+                "apt": "unit", "apartment": "unit"}.get(kind, kind)
         number = re.sub(r"\d+", lambda m: str(int(m[0])), unit["number"].upper())
-        parts.append(f"{kind} {number}")
+        qualifier = f"{kind} {number}"
+        if qualifier not in parts:
+            parts.append(qualifier)
         tail = tail[unit.end():].removeprefix(")")
     return " ".join(parts), tail
 
@@ -209,7 +211,13 @@ def _site(match, tail):
              if word in ordinals else DIRECTIONS.get(word, word) for word in words]
     if len(words) >= 2 and words[0] in DIRECTIONS and words[0] == words[1]:
         words.pop(0)
-    if not words or NON_SITE.search(" ".join(words)):
+    if len(words) > 2 and words[0] in DIRECTIONS and words[-1] == words[0]:
+        words.pop()
+    if words[:2] == ["cam", "de"]:
+        words[0] = "camino"
+    street = " ".join(words)
+    if not words or (NON_SITE.search(street) and not (
+            street == "story" and match.groupdict().get("suffix"))):
         return None
     tail = tail.lstrip(".")
     direction = re.match(
@@ -218,7 +226,9 @@ def _site(match, tail):
         re.I,
     )
     if direction:
-        words.append(DIRECTIONS[direction[1].casefold()])
+        trailing = DIRECTIONS[direction[1].casefold()]
+        if trailing not in words:
+            words.append(trailing)
         tail = tail[direction.end() :]
     qualifier, remaining = site_part(tail)
     # A locality can appear between the road and the lot without a state or ZIP.
@@ -333,7 +343,9 @@ def site_mentions(value, *, project_field):
                     while more := NEXT_PART.match(rest):
                         kind, number = more.groups()
                         kind = (kind or site.part.split()[0]).lower()
-                        mentions.append(replace(site, part=f"{kind} {number.upper()}"))
+                        qualifier, _ = site_part(f"{kind} {number}")
+                        if qualifier:
+                            mentions.append(replace(site, part=qualifier))
                         rest = rest[more.end() :]
         if matches:
             continue

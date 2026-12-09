@@ -527,3 +527,25 @@ def test_directory_and_history_bind_variants_without_crossing_a_second_street():
     for label, expected in [("0 Cedar Dr", "road"), ("34 10th Ave", "ordinal"),
                             ("0 Cedarbrook Way", "other")]:
         assert [p.project_id for p in projects.field_projects(label, project_field=True)] == [expected]
+
+
+def test_cadastral_siblings_remain_independent_with_shared_property_expenses():
+    directory = [make_project("parent", "West Acorn Drive", participates_in_cost=True)]
+    for lot in (1, 2):
+        directory.append(make_project(str(lot),
+            f"W Acorn Dr Lot {lot} / {100 + lot} Aspen Way (APN: 010-12-{lot:03d})", parent_id="parent"))
+    projects = ProjectResolver(ProjectIndex(directory))
+    single = adapt("W Acorn Lot 2_Supplies_900123", projects=projects)
+    assert [(d.project_id, d.amount_minor) for d in single.details] == [("2", 1113)]
+    shared = adapt("W Acorn, Lot 1 & 2 - New Electric Service", projects=projects)
+    assert sorted((d.project_id, d.amount_minor) for d in shared.details) == [("1", 557), ("2", 556)]
+
+
+def test_same_apartment_number_canonicalizes_repetitions_and_different_door_lists():
+    names = ["240 Cassia Blvd", "240 Cassia Blvd Apt 010, Apt 10", "240 Cassia Blvd Unit 10"]
+    projects = ProjectResolver(ProjectIndex([], original_names=names))
+    assert [[p.key for p in projects.field_projects(n, project_field=True)] for n in names] == [
+        ["raw:240 Cassia Blvd Unit 10"]] * 3
+    separate = ProjectResolver(ProjectIndex([], original_names=names + ["240 Cassia Blvd Unit 11"]))
+    assert separate.field_projects(names[-1], project_field=True)[0].key != separate.field_projects(
+        "240 Cassia Blvd Unit 11", project_field=True)[0].key
