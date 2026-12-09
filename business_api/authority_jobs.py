@@ -9,7 +9,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from costflow.project_map import ProjectIndex, ProjectResolver, make_project
+from costflow.project_map import ProjectResolver
 from costflow.services.contract_matching import (
     LeafKey,
     LedgerContract,
@@ -25,6 +25,7 @@ from .flow_leaf_projection import source_record_scope
 from .job_control import checkpoint_job
 from .leaf_cell_overrides import effective_recognized_code_sql, leaf_override_sql
 from .project_grouping import project_group_sql
+from .source_contract_import import contract_project_identity, contract_project_resolver
 
 ORG_ID = "local"
 SOURCE_FINGERPRINT_JOB_TYPE = "fingerprint_source_rows"
@@ -327,15 +328,7 @@ async def recalculate_contract_rollups(
     if source_contract_stage:
         source_records = await _require_ordinary_source_attribution_input(cur, job, source_records)
     output_revision = await _next_projection_revision(cur, CONTRACT_ROLLUP_KEY)
-    await cur.execute(
-        """select project_id,project_number,project_name,raw_json
-        from cloud_project_master
-        where org_id=%s and coalesce(is_deleted,0)=0
-        order by project_id""",
-        (ORG_ID,),
-    )
-    project_resolver, projects = _project_resolver_from_rows(await cur.fetchall())
-    canonical_project_ids = {project.project_id for project in projects}
+    project_resolver, project_names = await _contract_project_authority(cur)
     await cur.execute(
         """with line_rollup as (
              select l.org_id,l.contract_id,count(l.id) as line_count,
@@ -397,14 +390,7 @@ async def recalculate_contract_rollups(
     for raw_row in await cur.fetchall():
         row = dict(raw_row)
         project_token = _text(row.get("project_id"))
-        if project_token not in canonical_project_ids:
-            resolution = project_resolver.resolve_token(project_token)
-            if resolution.project_id and resolution.state not in {
-                "ambiguous",
-                "unmatched",
-                "ignored",
-            }:
-                project_token = resolution.project_id
+        project_token, _ = contract_project_identity(project_token, project_names, project_resolver)
         if changed_contracts is None and project_scope and project_token not in project_scope:
             continue
         row["project_id"] = project_token
@@ -415,7 +401,7 @@ async def recalculate_contract_rollups(
             project_ids=project_ids,
             output_revision=output_revision,
             project_resolver=project_resolver,
-            project_name_by_id={project.project_id: project.name for project in projects},
+            project_name_by_id=project_names,
             job=job,
             source_records=source_records,
         )
@@ -443,14 +429,7 @@ async def recalculate_contract_rollups(
         )
         for old_row in await cur.fetchall():
             old_project = _text(old_row.get("project_id"))
-            if old_project not in canonical_project_ids:
-                resolution = project_resolver.resolve_token(old_project)
-                if resolution.project_id and resolution.state not in {
-                    "ambiguous",
-                    "unmatched",
-                    "ignored",
-                }:
-                    old_project = resolution.project_id
+            old_project, _ = contract_project_identity(old_project, project_names, project_resolver)
             if old_project in project_scope:
                 old_contract_id = _text(old_row.get("contract_id"))
                 if old_contract_id:
@@ -696,26 +675,11 @@ async def _ordinary_attribution_matches(cur, job, source_records):
     return bool((await cur.fetchone() or {}).get("matches"))
 
 
-def _project_resolver_from_rows(rows: Any) -> tuple[ProjectResolver, list[Any]]:
-    projects = []
-    for row in rows:
-        raw = row.get("raw_json")
-        if isinstance(raw, str):
-            try:
-                raw = json.loads(raw)
-            except json.JSONDecodeError:
-                raw = {}
-        metadata = dict(raw) if isinstance(raw, dict) else {}
-        project_id = _text(row.get("project_id"))
-        projects.append(
-            make_project(
-                project_id,
-                _text(row.get("project_name")),
-                metadata.get("parent_id") if "parent_id" in metadata else None,
-                project_number=_text(row.get("project_number")) or project_id,
-            )
-        )
-    return ProjectResolver(ProjectIndex(projects)), projects
+async def _contract_project_authority(cur):
+    from .flow_leaf_projection import _project_authority_rows
+
+    rows = await _project_authority_rows(cur, include_original_names=True)
+    return contract_project_resolver(rows), {row["project_id"]: row["project_name"] for row in rows if row.get("project_id")}
 
 
 def _attribution_source_supplier_name(row: dict[str, Any]) -> str:
@@ -811,22 +775,7 @@ async def _rebuild_contract_attributions(
         for row in leaf_rows
     ]
     if project_resolver is None or project_name_by_id is None:
-        await cur.execute(
-            """select project_id,project_number,project_name,raw_json
-            from cloud_project_master
-            where org_id=%s and coalesce(is_deleted,0)=0
-            order by project_id""",
-            (ORG_ID,),
-        )
-        project_resolver, projects = _project_resolver_from_rows(await cur.fetchall())
-        project_name_by_id = {project.project_id: project.name for project in projects}
-
-    def canonical_project_name(value: Any) -> str:
-        token = _text(value)
-        if token in project_name_by_id:
-            return project_name_by_id[token]
-        resolution = project_resolver.resolve_token(token)
-        return _text(resolution.project_name) or token
+        project_resolver, project_name_by_id = await _contract_project_authority(cur)
 
     await cur.execute(
         """select c.id,c.contract_name,
@@ -867,8 +816,8 @@ async def _rebuild_contract_attributions(
     contracts_by_key: dict[tuple[str, str], LedgerContract] = {}
     for row in contract_rows:
         contract_id = _text(row.get("id"))
-        project_name = canonical_project_name(
-            row.get("line_project_id") or row.get("project_id")
+        project_id, project_name = contract_project_identity(
+            _text(row.get("line_project_id") or row.get("project_id")), project_name_by_id, project_resolver
         )
         contract_key = (contract_id, project_name)
         contract = contracts_by_key.get(contract_key)
@@ -883,7 +832,7 @@ async def _rebuild_contract_attributions(
                 contract_method=_text(row.get("contracting_method")),
                 award_status=_text(row.get("award_status") or row.get("contract_status")),
                 lines=[],
-                project_id=_text(row.get("line_project_id") or row.get("project_id")),
+                project_id=project_id,
                 vendor_id=_text(row.get("vendor_id")),
                 source_packet=source_contract_packet_from_raw(row.get("contract_raw_json")),
                 physical_lines=physical_lines.get(contract_id, []),

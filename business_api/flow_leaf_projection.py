@@ -36,7 +36,6 @@ from costflow.project_map import (
     ProjectIndex,
     ProjectResolver,
     VendorResolver,
-    make_project,
     recognize_split_project,
     retained_project_evidence,
 )
@@ -44,6 +43,10 @@ from costflow.schema import Record, record_id_for_key, split_multi_token
 from costflow.services.contract_index import ContractIndex, _dedup_ledger_contracts
 from costflow.services.contract_matching import LedgerContract
 from costflow.services.contract_source_records import source_contract_packet_from_raw
+from costflow.services.project_directory_authority import (
+    project_from_master_row as _project_from_row,
+)
+from costflow.services.project_directory_authority import project_source_alias_owners
 from costflow.services.retained_recognition import apply_retained_recognition
 from costflow.split_engine import SplitEngine, SplitRow
 
@@ -2131,6 +2134,9 @@ def _contract_index_from_rows(
         for row in project_rows
         if _text(row.get("project_id"))
     }
+    from .source_contract_import import contract_project_identity, contract_project_resolver
+
+    resolver = contract_project_resolver(project_rows) if rows else None
     contracts: dict[tuple[str, str], LedgerContract] = {}
     physical_lines = {}
     for row in rows:
@@ -2144,7 +2150,7 @@ def _contract_index_from_rows(
             else _text(row.get("project_id"))
         )
         project_id = project_id or _text(row.get("project_id"))
-        project_name = project_names.get(project_id, project_id)
+        project_id, project_name = contract_project_identity(project_id, project_names, resolver)
         key = (contract_id, project_name)
         contract = contracts.get(key)
         if contract is None:
@@ -2176,48 +2182,6 @@ def _contract_index_from_rows(
         cost_code_index,
         vendor_resolver,
     )
-
-
-def project_source_alias_owners(rows: list[dict[str, Any]], *, ambiguous_aliases: set[str] | None = None) -> dict[str, str]:
-    """Validate source aliases against current internal UIDs, without matching IDs or numbers."""
-    canonical_owners: dict[str, set[str]] = {}
-    for row in rows:
-        key = _text(row.get("project_name")).casefold()
-        uid = _text(row.get("project_id"))
-        if key and uid:
-            canonical_owners.setdefault(key, set()).add(uid)
-    aliases: dict[str, str] = {}
-    for row in rows:
-        raw = _json_dict(row.get("raw_json"))
-        if "_api_name_aliases" not in raw:
-            continue
-        values = raw["_api_name_aliases"]
-        uid = _text(row.get("project_id"))
-        canonical = _text(row.get("project_name")).casefold()
-        if not isinstance(values, list) or not uid:
-            raise ValueError("project_source_aliases_invalid")
-        for value in values:
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError("project_source_aliases_invalid")
-            alias = value.strip().casefold()
-            # Current names keep the original name index's ambiguity semantics.
-            if alias == canonical:
-                continue
-            # These old child captions have no address authority on their own.
-            # Keep their historical alias metadata, but do not assign an
-            # unqualified LOT/HORIZONTAL token to either parent's child.
-            import re
-            if re.fullmatch(r"(?:horizontal|lot\s*[0-9]+)", alias):
-                if ambiguous_aliases is not None:
-                    ambiguous_aliases.add(alias)
-                continue
-            if canonical_owners.get(alias, set()) - {uid}:
-                raise ValueError("project_source_alias_conflict")
-            if alias in aliases and aliases[alias] != uid:
-                raise ValueError("project_source_alias_conflict")
-            aliases[alias] = uid
-    return aliases
-
 
 
 def _projection_engine_from_rows(
@@ -2271,23 +2235,6 @@ def _cost_code_index_from_rows(rows: list[dict[str, Any]]) -> CostCodeIndex:
             )
         )
     return CostCodeIndex(entries)
-
-
-def _project_from_row(row: dict[str, Any]) -> Project:
-    project_id = _text(row.get("project_id"))
-    project_number = _text(row.get("project_number"))
-    raw = _json_dict(row.get("raw_json"))
-    parent_override = raw.get("_api_parent_id", raw.get("parent_id"))
-    from .project_grouping import project_profile_participates
-    project = make_project(
-        project_id,
-        _text(row.get("project_name")),
-        parent_override,
-        project_number=project_number or project_id,
-        participates_in_cost=project_profile_participates(row),
-    )
-    project.default_project_id = _text(raw.get("_api_default_project_id"))
-    return project
 
 
 def _record_from_source(source: dict[str, Any]) -> Record:

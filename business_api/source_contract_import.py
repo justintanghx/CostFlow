@@ -231,28 +231,23 @@ async def verify_current_capture(parsed):
     return rows
 
 
-def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=None):
-    """One mapper for interactive imports and an authorized future source worker."""
-    from costflow.integrations.lark_business_mapping import bind_fields
-    from costflow.integrations.sfh_contract_mapping import SFH_BINDINGS
+def contract_project_identity(token, names, resolver):
+    if token in names:
+        return getattr(resolver, "accounting_owners", {}).get(token, (token, names[token]))
+    if not token:
+        return "", ""
+    result = resolver.resolve_token(token.removeprefix("raw:"))
+    if result.project_id:
+        return result.project_id, result.project_name
+    return token, token.removeprefix("raw:")
+
+
+def contract_project_resolver(project_rows):
     from costflow.project_map import ProjectResolution, ProjectResolver
-    from costflow.services.supplier_identity import supplier_resolver
 
-    from .flow_leaf_projection import (
-        _cost_code_index_from_rows,
-        _project_recognition_authority_from_rows,
-    )
+    from .flow_leaf_projection import _project_recognition_authority_from_rows
 
-    if reviewed_lots is not None:
-        from costflow.services.reviewed_contract_lots import ReviewedLotRegistry
-        if type(reviewed_lots) is not ReviewedLotRegistry:
-            raise ValueError("reviewed_lot_registry_type")
-        reviewed_lots.bind_source(rows, schema)
-    field = bind_fields(schema, SFH_BINDINGS)["project"]
-    captions = {(row.get("fields") or {}).get(field) for row in rows
-                if isinstance(row.get("fields"), dict) and isinstance(row["fields"].get(field), str)}
-    index, identities = _project_recognition_authority_from_rows(
-        [*projects, *({"original_name": caption} for caption in sorted(captions))])
+    index, identities = _project_recognition_authority_from_rows(project_rows)
     resolver = ProjectResolver(index)
 
     @cache
@@ -272,6 +267,31 @@ def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=Non
             return matches[0]
         return ProjectResolution(raw_token=token, state="ambiguous" if matches else "unmatched")
 
+    owners = {}
+    for key, identity in identities.items():
+        owner = identities[index.accounting_project(index.by_id[key.upper()]).project_id]
+        owners[identity["project_id"]] = owner["project_id"], owner["project_name"]
+    return SimpleNamespace(resolve_token=resolve_project, field_projects=field_projects,
+                           index=index, authority_identities=identities, accounting_owners=owners)
+
+
+def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=None):
+    """One mapper for interactive imports and an authorized future source worker."""
+    from costflow.integrations.lark_business_mapping import bind_fields
+    from costflow.integrations.sfh_contract_mapping import SFH_BINDINGS
+    from costflow.services.supplier_identity import supplier_resolver
+
+    from .flow_leaf_projection import _cost_code_index_from_rows
+
+    if reviewed_lots is not None:
+        from costflow.services.reviewed_contract_lots import ReviewedLotRegistry
+        if type(reviewed_lots) is not ReviewedLotRegistry:
+            raise ValueError("reviewed_lot_registry_type")
+        reviewed_lots.bind_source(rows, schema)
+    field = bind_fields(schema, SFH_BINDINGS)["project"]
+    captions = {(row.get("fields") or {}).get(field) for row in rows
+                if isinstance(row.get("fields"), dict) and isinstance(row["fields"].get(field), str)}
+    project_resolver = contract_project_resolver([*projects, *({"original_name": caption} for caption in sorted(captions))])
     vendor_resolver = supplier_resolver(vendors, prefer_standard=True)
 
     @cache
@@ -282,7 +302,7 @@ def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=Non
     mapper = SFHContractMapper(
         TARGET,
         schema,
-        project_resolver=SimpleNamespace(resolve_token=resolve_project, field_projects=field_projects, index=index, authority_identities=identities),
+        project_resolver=project_resolver,
         vendor_resolver=SimpleNamespace(resolve=resolve_vendor),
         code_index=dictionary,
     )

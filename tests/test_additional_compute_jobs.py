@@ -123,6 +123,8 @@ class _Cursor:
         return self.fetchones.pop(0) if self.fetchones else None
 
     async def fetchall(self) -> list[dict[str, Any]]:
+        if self.calls and self.calls[-1][0].startswith(("select caption as original_name", "select s.source_key,s.record_key,item->>'project' caption")):
+            return []  # These fixtures have no historical raw captions or reference witnesses.
         if self.calls and self.calls[-1][0].startswith("select 'project' as kind,count(*)"):
             return []  # Stable empty candidate-directory fingerprint in these unit fixtures.
         if self.calls and "/* empty_flow_candidates */" in self.calls[-1][0]:

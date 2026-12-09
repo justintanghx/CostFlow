@@ -1361,15 +1361,19 @@ class ProjectIndex:
             return deduplicated, best_score
         return None
 
+    def accounting_project(self, project: Project) -> Project:
+        parent = self.child_to_parent.get(project.project_id.upper())
+        accounting_project = parent if parent and parent.participates_in_cost and not project.participates_in_cost and project.project_id not in self.separate_parcels else project
+        accounting_project = self.by_id.get(accounting_project.default_project_id.upper(), accounting_project)
+        return accounting_project
+
     def _wrap(self, token: str, project: Project, method: str, score: float) -> ProjectMatch:
         # A global bucket is not an approximate address/name. Explicit manual
         # aliases are handled separately by ProjectResolver before this index.
         global_labels = {"all project", "all projects"}
         if _name_key(project.name) in global_labels and _name_key(token) not in global_labels:
             return ProjectMatch(token=token, matched=None, method="global_label_requires_literal")
-        parent = self.child_to_parent.get(project.project_id.upper())
-        accounting_project = parent if parent and parent.participates_in_cost and not project.participates_in_cost and project.project_id not in self.separate_parcels else project
-        accounting_project = self.by_id.get(accounting_project.default_project_id.upper(), accounting_project)
+        accounting_project = self.accounting_project(project)
         return ProjectMatch(
             token=token,
             matched=accounting_project,

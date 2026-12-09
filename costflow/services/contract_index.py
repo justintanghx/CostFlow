@@ -268,7 +268,13 @@ def _default_project_canon(db, org_id):
 
         def _canon(tok):
             try:
-                return pr.resolve_token(str(tok or "")).project_name or str(tok or "")
+                token = str(tok or "")
+                master = pr.index.by_id.get(token.upper())
+                if master:
+                    return pr.index.accounting_project(master).name
+                caption = token.removeprefix("raw:")
+                matches = pr.field_projects(caption, project_field=True)
+                return (matches[0].project_name or matches[0].original_name) if len(matches) == 1 else caption
             except Exception:
                 return str(tok or "")
 

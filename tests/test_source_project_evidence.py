@@ -639,3 +639,46 @@ def test_single_material_quantity_separates_warehouse_from_identified_site():
     projects = ProjectResolver(ProjectIndex([make_project("A", "710 Aspen Way")]))
     delivery = adapt("3 for 710， 27 for warehouse", amounts="1738.98", work="Nails for ADU_12345", projects=projects)
     assert [(d.project_id, d.amount_minor) for d in delivery.details] == [("A", 17390), ("", 156508)]
+
+def test_old_combined_leaf_replays_original_payment_items_and_preserves_explicit_clear():
+    from business_api.flow_leaf_projection import _record_from_source
+    from costflow.recovery.legacy_master_recognition import restore_project_rows
+    from costflow.split_engine import SplitEngine, SplitRow
+    from tests.test_source_flow_evidence import payment_source
+
+    source = payment_source()
+    source["raw_json"]["_original_form"]["record"]["fields"].update({
+        "Payment Details (Project Expense - Hard Cost)-Project": "123 Maple Ave|456 Birch St",
+        "Payment Details (Project Expense - Hard Cost)-Amount": "31.17|68.83",
+        "Payment Details (Project Expense - Hard Cost)-Cost Code": "06-11-0030|06-11-0030",
+    })
+    record = _record_from_source(source)
+    engine = SplitEngine(resolver().index, CostCodeIndex([CostCodeEntry("06-11-0030", "Example work")]))
+    root = SplitRow("old", record.record_id, None, 0, 0, project_name="old combined caption", split_amount=100)
+    engine._install(record.record_id, [root])
+    assert restore_project_rows(engine, [record]) == [record.record_id]
+    leaves = [r for r in engine.rows_by_record[record.record_id] if r.level == 3]
+    assert [(r.recognized_project_id, r.split_amount) for r in leaves] == [("A", 31.17), ("B", 68.83)]
+    leaves[0].recognized_project_state = "user"
+    leaves[0].project_name = leaves[0].recognized_project_id = leaves[0].recognized_project_name = ""
+    leaves[1].recognized_project_name = "stale"
+    assert restore_project_rows(engine, [record]) == [record.record_id]
+    restored = engine.rows_by_record[record.record_id]
+    assert [(r.recognized_project_name, r.split_amount) for r in restored if r.level == 3] == [
+        ("", 31.17), ("456 Birch Street, Example City", 68.83)]
+    assert restore_project_rows(engine, [record]) == []
+
+
+def test_contract_reference_uses_same_accounting_destination_for_stored_id_and_caption():
+    from business_api.source_contract_import import (
+        contract_project_identity,
+        contract_project_resolver,
+    )
+
+    rows = [{"project_id": "parent", "project_name": "180 Aspen Ave", "show_in_cost_summary": True},
+            {"project_id": "child", "project_name": "180 Aspen Ave Unit B",
+             "raw_json": {"_api_parent_id": "parent"}, "show_in_cost_summary": False}]
+    names = {r["project_id"]: r["project_name"] for r in rows}
+    reader = contract_project_resolver(rows)
+    assert contract_project_identity("child", names, reader) == contract_project_identity("180 Aspen Ave Unit B", names, reader)
+    assert contract_project_identity("child", names, reader) == ("parent", "180 Aspen Ave")

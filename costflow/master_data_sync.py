@@ -7,13 +7,11 @@ writes.
 
 from __future__ import annotations
 
-import json
 import os
 import uuid
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Mapping, Optional
 
-from .cost_logic import participates_in_cost_summary
 from .db import Database, MasterDataMirrorDAO
 from .project_map import (
     ProjectIndex,
@@ -22,7 +20,6 @@ from .project_map import (
     VendorIndex,
     VendorResolution,
     VendorResolver,
-    make_project,
     make_vendor,
 )
 from .schema import Record
@@ -80,27 +77,14 @@ def load_projects_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> ProjectIn
         "ORDER BY COALESCE(m.project_number,m.project_id),m.project_name",
         (org_id,),
     )
-    projects = []
-    for row in rows:
-        pid = str(row["project_id"] or "").strip()
-        project_number = str(row["project_number"] if row["project_number"] is not None else pid)
-        project_number = project_number.strip()
-        name = str(row["project_name"] or "").strip()
-        if not pid and not name:
-            continue
-        # honour an explicit 父子项目 override stored in raw_json; else derive.
-        parent_override = None
-        raw = row["raw_json"]
-        if raw:
-            try:
-                data = json.loads(raw)
-                if isinstance(data, dict) and "parent_id" in data:
-                    parent_override = data.get("parent_id")
-            except (ValueError, TypeError):
-                pass
-        projects.append(make_project(pid, name, parent_override, project_number=project_number,
-            participates_in_cost=participates_in_cost_summary(row["show_in_cost_summary"],row["cost_owner"])))
-    return ProjectIndex(projects)
+    from .services.project_directory_authority import (
+        project_from_master_row,
+        project_source_alias_owners,
+    )
+
+    rows = [dict(row) for row in rows if row["project_id"] or row["project_name"]]
+    return ProjectIndex([project_from_master_row(row) for row in rows], source_aliases=project_source_alias_owners(rows))
+
 
 
 @dataclass(frozen=True)
@@ -608,58 +592,29 @@ class FlowRecognitionService:
         return FlowRecognitionResult(record_key=record_key, project=project, vendor=vendor)
 
     def recognize_project(self, row: Mapping[str, object]) -> ProjectResolution:
-        tokens = _project_tokens(row)
-        if not tokens:
-            return ProjectResolution(raw_token="", state="unmatched", method="none", score=0.0)
-        resolutions: List[ProjectResolution] = []
-        for token in tokens:
-            resolutions.extend(self.project_resolver.resolve_text(token) or [])
-        if not resolutions:
-            return ProjectResolution(raw_token=" | ".join(tokens), state="unmatched", method="none")
-        if any(res.state == "ambiguous" for res in resolutions):
-            candidates = []
-            for res in resolutions:
-                candidates.extend(res.candidates)
-            return ProjectResolution(
-                raw_token=" | ".join(tokens),
-                state="ambiguous",
-                method="ambiguous",
-                score=max((res.score for res in resolutions), default=0.0),
-                candidates=candidates,
-            )
-        matched = [res for res in resolutions if res.project_id]
-        unmatched = [res for res in resolutions if not res.project_id]
-        if not matched:
-            return ProjectResolution(
-                raw_token=" | ".join(tokens),
-                state="unmatched",
-                method=resolutions[0].method or "none",
-                score=max((res.score for res in resolutions), default=0.0),
-            )
-        project_ids = {res.project_id for res in matched}
-        if len(project_ids) > 1:
-            return ProjectResolution(
-                raw_token=" | ".join(tokens),
-                state="ambiguous",
-                method="multi_project",
-                score=max(res.score for res in matched),
-            )
-        best = max(matched, key=lambda res: res.score)
-        state = best.state
-        method = best.method
-        score = best.score
-        if unmatched:
-            state = "suggested"
-            method = f"{method}+partial" if method else "partial"
-            score = min(score, 0.75)
-        return ProjectResolution(
-            raw_token=best.raw_token,
-            project_id=best.project_id,
-            project_name=best.project_name,
-            state=state,
-            method=method,
-            score=score,
-        )
+        from dataclasses import replace
+
+        from .services.source_flow_details import _item_project_evidence
+
+        primary = _first_text(row, ("sw_project_addr", "source_project_text", "source_project_token"))
+        entry = {"project": primary, "amount": row.get("amount"), "project_evidence": row}
+        targets = {result.key: result for _, result in
+                   _item_project_evidence(entry, row, self.project_resolver, single_item=True)}
+        if len(targets) == 1:
+            result = next(iter(targets.values()))
+            if result.state == "ambiguous":
+                return replace(result, method="ambiguous")
+            if result.original_name and not result.project_id:
+                return replace(result, project_name=result.original_name)
+            return result
+        if targets:
+            return ProjectResolution(raw_token=primary, state="ambiguous", method="multi_project")
+        hint = self.project_resolver.resolve_token(primary)
+        if hint.state == "ambiguous":
+            return replace(hint, method="ambiguous")
+        if hint.state == "ignored":
+            return hint
+        return ProjectResolution(raw_token=primary, state="unmatched", method="none")
 
     def recognize_vendor(self, row: Mapping[str, object]) -> VendorResolution:
         raw_name = _first_text(row, ("raw_vendor_name", "payee", "flow_payee", "vendor_name"))
@@ -715,27 +670,6 @@ def _row_values(row_or_record: Mapping[str, object] | Record) -> Dict[str, objec
         data["record_key"] = row_or_record.record_key
         return data
     return dict(row_or_record)
-
-
-def _project_tokens(row: Mapping[str, object]) -> List[str]:
-    values = [
-        _clean(row.get("source_project_token")),
-        _clean(row.get("source_project_text")),
-        _clean(row.get("sw_project_addr")),
-        _clean(row.get("desc_project_addr")),
-        _clean(row.get("desc_project")),
-    ]
-    seen: set[str] = set()
-    out: List[str] = []
-    for value in values:
-        if not value:
-            continue
-        key = value.casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(value)
-    return out
 
 
 def _first_text(row: Mapping[str, object], keys: Iterable[str]) -> str:
