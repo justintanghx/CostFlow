@@ -40,6 +40,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import pandas as pd
 
 from costflow.project_addresses import (
+    DIRECTIONS,
     DOC_NUMBER,
     WRONG_ADDRESS,
     expense_site_text,
@@ -294,6 +295,7 @@ class Project:
     parent_id: str | None = None  # explicit hidden parent UID for children
     project_number: str = ""  # display-only number; recognition uses name
     participates_in_cost: bool = False
+    default_project_id: str = ""
 
     @property
     def display(self) -> str:
@@ -706,6 +708,17 @@ class ProjectIndex:
                     if base:
                         owners.setdefault(project.project_id, set()).update(
                             replace(site, part=qualifier) for site in base if not site.part)
+        # A directory can label the same lot by its new street address and
+        # its original development door. Only inherit an unambiguous base road.
+        for project in self.all:
+            for door, qualifier in re.findall(r"[（(]\s*(\d+)\s+(lot\s+\d+[a-z]?)\s*[）)]", project.name, re.I):
+                owners = self.catalog_sites.get(door, {})
+                bases = {s for uid, sites in list(owners.items())
+                         if self.by_id[uid.upper()].default_project_id
+                         for s in sites if not s.part}
+                if len({s.street for s in bases}) == 1:
+                    part, _ = site_part(qualifier)
+                    owners.setdefault(project.project_id, set()).update(replace(s, part=part) for s in bases)
         self.street_sites = {}
         for owners in self.catalog_sites.values():
             for sites in owners.values():
@@ -764,6 +777,19 @@ class ProjectIndex:
         owners = self.catalog_sites.get(site.door, {})
         if not owners:
             return None
+        if site.part:
+            specific = [self.by_id[uid.upper()] for uid, labels in owners.items()
+                        if any(label.part == site.part and site.same_street(label) for label in labels)]
+            if len(specific) == 1:
+                return self._wrap(site.caption, specific[0], "site_part", 1.0)
+            defaults = [self.by_id[uid.upper()] for uid, labels in owners.items()
+                        if self.by_id[uid.upper()].default_project_id
+                        and any(self._compatible_stem(site, label) for label in labels)]
+            if len(defaults) == 1 and not specific and not any(
+                    label.part == site.part for labels in owners.values() for label in labels):
+                if self.source_aliases.get(_name_key(site.caption)) == defaults[0].default_project_id:
+                    return self._wrap(site.caption, defaults[0], "address_evidence", 1.0)
+                return ProjectMatch(token=site.caption, matched=None, method="unlisted_part")
         if site.city:
             cities = {label.city for labels in owners.values() for label in labels
                       if label.city and site.same_street(replace(label, city=site.city))}
@@ -822,7 +848,47 @@ class ProjectIndex:
                 for label in labels)]
             if len(recovered) == 1:
                 return self._wrap(site.caption, recovered[0], "address_evidence", 0.85)
+        # Resolve incomplete street forms to an accounting owner only when the
+        # directory supplies a unique compatible destination at this door.
+        prefix = (not site.suffix and not site.part and any(
+            site.street.startswith(label.street + " ") and len(label.street) >= 4
+            for labels in owners.values() for label in labels))
+        if not prefix and not any(self._compatible_stem(site, known) for known in self.door_evidence.get(site.door, ())):
+            return None
+        owners_by_street = {}
+        for uid, labels in owners.items():
+            project = self.by_id[uid.upper()]
+            owner = self._wrap(site.caption, project, "address_evidence", 0.86)
+            for label in labels:
+                if not owner.is_matched or not self._compatible_stem(site, label):
+                    continue
+                owners_by_street.setdefault(owner.matched.project_id, []).append((label, owner))
+        if len(owners_by_street) == 1:
+            entries = next(iter(owners_by_street.values()))
+            # An explicitly different unit does not identify a directory unit.
+            if any(not label.part or not site.part or label.part == site.part for label, _ in entries):
+                return entries[0][1]
         return None
+
+    def _compatible_stem(self, site, label):
+        if site.direction and label.direction and site.direction != label.direction:
+            return False
+        if site.city and label.city and site.city != label.city:
+            return False
+        street = site.street
+        if label.city and street.endswith(" " + label.city):
+            street = street[:-(len(label.city) + 1)]
+        a = " ".join(w for w in street.split() if w not in DIRECTIONS)
+        b = " ".join(w for w in label.street.split() if w not in DIRECTIONS)
+        if not a or not b:
+            return False
+        if a == b:
+            return True
+        if a.startswith(b + " ") or b.startswith(a + " "):
+            return min(len(a), len(b)) >= 4
+        if label.suffix and a == b + label.suffix:
+            return True
+        return min(len(a), len(b)) >= 4 and SequenceMatcher(None, a, b).ratio() >= 0.84
 
     def observe_original_names(self, names, *, door_evidence_names=None):
         names = set(names)
@@ -869,6 +935,38 @@ class ProjectIndex:
                           for label in labels if label.suffix and site.same_street(replace(label, part=site.part))}
             if len(road_types) == 1:
                 site = replace(site, suffix=next(iter(road_types)))
+        if site.door and not site.suffix and not site.part:
+            def consonants(street):
+                return re.sub(r"[aeiouy]", "", street.casefold())
+            sounds = {s.street for s in neighbors if s.suffix
+                      and s.direction == site.direction and len(s.street) >= 6
+                      and (not site.city or not s.city or site.city == s.city)
+                      and consonants(s.street) == consonants(site.street)}
+            if len(sounds) == 1:
+                site = replace(site, street=sounds.pop())
+        # For an unlisted property a short base caption and one observed unit
+        # describe a single candidate. Two different qualifiers remain distinct.
+        related = [s for s in neighbors if s.street == site.street
+                   and (not s.city or not site.city or s.city == site.city)]
+        parts = {s.part for s in related if s.part}
+        cities = {s.city for s in related if s.city}
+        if site.door and site.street and len(cities) <= 1 and not any(
+                self._compatible_stem(site, label) for labels in self.catalog_sites.get(site.door, {}).values()
+                for label in labels):
+            attested = {s.suffix for s in self.door_evidence.get(site.door, ())
+                        if s.street == site.street and s.suffix and (not site.city or not s.city or site.city == s.city)}
+            if len(attested) > 1:
+                located_types = {s.suffix for s in related if s.city and s.suffix}
+                if len(located_types) == 1 and len(cities) == 1:
+                    attested = located_types
+            if len(attested) == 1:
+                site = replace(site, suffix=next(iter(attested)))
+            if len(parts) == 1 and any(not s.part for s in related):
+                qualified = [s for s in related if s.part and s.suffix]
+                if not qualified and next(iter(parts)) in {"adu", "jadu"} and len(attested) == 1:
+                    return replace(site, part="").caption
+                if qualified:
+                    return min(qualified, key=lambda s: (not s.city, s.caption)).caption
         # A development label may append a housing descriptor to a known street.
         # Require a complete observed road at this door and a unique compatible spelling.
         if site.door and not site.suffix and site.street.endswith(" homes"):
@@ -1166,6 +1264,7 @@ class ProjectIndex:
             return ProjectMatch(token=token, matched=None, method="global_label_requires_literal")
         parent = self.child_to_parent.get(project.project_id.upper())
         accounting_project = parent if parent and parent.participates_in_cost and not project.participates_in_cost else project
+        accounting_project = self.by_id.get(accounting_project.default_project_id.upper(), accounting_project)
         return ProjectMatch(
             token=token,
             matched=accounting_project,
@@ -1344,6 +1443,10 @@ class ProjectResolver:
                 if not match or not match.is_matched or match.matched.project_id != project.project_id:
                     return [fallback]
             return [self._from_project(door, project, "door", 1.0, "suggested")]
+        if history and len({site.city for site in history if site.city}) <= 1:
+            names = {self.index.original_caption(site) for site in history}
+            if len(names) == 1:
+                return [ProjectResolution(door, original_name=names.pop())]
         if (not history or len({site.postal_code for site in history if site.postal_code}) > 1
                 or any(not left.same_street(right) for left in history for right in history)):
             return [fallback]
@@ -1459,7 +1562,30 @@ class ProjectResolver:
                 return list(hits.values())
         return []
 
+    def accounting_destination(self, result):
+        """Bind a recovered single-site caption before splitting amounts by owner."""
+        name = result.original_name
+        if result.project_id or not name or result.state == "ignored":
+            return result
+        key = _name_key(name)
+        if key == _name_key(result.raw_token) and key not in self.aliases:
+            return result
+        if key in self.aliases or key in self.index.by_name_lower:
+            bound = self.resolve_token(name)
+            if bound.project_id:
+                return replace(bound, raw_token=result.raw_token)
+        sites = site_mentions(name, project_field=True)
+        if len(sites) == 1 and sites[0].door:
+            match = self.index.match_site(sites[0])
+            if match and match.is_matched:
+                return self._from_project(result.raw_token, match.matched, match.method, match.score, "suggested")
+        return result
+
     def field_projects(self, value, *, project_field):
+        hits = (self.accounting_destination(hit) for hit in self._field_projects(value, project_field=project_field))
+        return list({hit.key: hit for hit in hits}.values())
+
+    def _field_projects(self, value, *, project_field):
         """Return distinct project evidence from a single project or narrative field."""
         text = _name_text(value)
         if not text:
@@ -1622,6 +1748,12 @@ class ProjectResolver:
                     caption = site.caption
                     if _name_key(caption) in self.ignores:
                         continue
+                    location_alias = _name_key(f"{caption}, {site.city}") if site.city else ""
+                    if location_alias in self.aliases and location_alias not in self.ignores:
+                        owner = self.resolve_token(location_alias)
+                        if owner.project_id:
+                            results.setdefault(owner.project_id, replace(owner, raw_token=caption))
+                            continue
                     match = self.index.match_site(site) if site.door else None
                     if match and match.is_matched:
                         direct_match = self.resolve_token(caption)

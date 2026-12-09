@@ -1431,7 +1431,6 @@ class SplitEngine:
                     physical = match.raw_match
                     row.contract_allocation["project_evidence"].update(
                         site_project_id=physical.project_id, site_project_name=physical.name)
-                    row.recognized_project_name = physical.name
             row.contract_allocation["supplier_key"] = source_item.supplier_key
             rows.append(row)
         for rid in mapped:

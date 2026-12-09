@@ -1015,6 +1015,10 @@ def adapt_source_transaction(
             continue
         if entry.get("allocation_note") == "stated_project_amounts_conflict_equal_share":
             diagnostics.append(f"item:{pos}:stated_project_amounts_conflict_equal_share")
+        if project_id.startswith("raw:"):
+            bound = project_resolver.accounting_destination(
+                ProjectResolution(project_caption, original_name=project_id.removeprefix("raw:")))
+            project_id = bound.key
         if not project_id:
             diagnostics.append(f"item:{pos}:no_project_name")
         elif project_id.startswith("raw:"):

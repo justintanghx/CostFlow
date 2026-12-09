@@ -1904,6 +1904,12 @@ async def _project_authority_rows(cur: Any, *, include_original_names=False) -> 
                      ->'_original_form'->'native_details')='array' then s.raw_json::jsonb->'_original_form'->'native_details'
                      else '[]'::jsonb end) item
                    where s.org_id=%(org)s and coalesce(s.is_deleted,0)=0 and item->>'project' ~ '[0-9]'
+                 union all select distinct proof.caption,3 from business_flow_projection_leaf_rows l
+                   join source_transactions s using(org_id,source_key,record_key)
+                   cross join lateral (select btrim(l.contract_allocation->'project_evidence'->>'extracted') caption) proof
+                   where l.org_id=%(org)s and l.is_leaf and coalesce(s.is_deleted,0)=0
+                     and proof.caption ~ '^[0-9]+ [^0-9]' and length(proof.caption)>5
+                     and strpos(lower(s.desc_details),lower(proof.caption))>0
                  union all select distinct btrim(l.recognized_project_name),2 from business_flow_projection_leaf_rows l
                    where l.org_id=%(org)s and l.is_leaf and nullif(btrim(l.recognized_project_id),'') is null
                      and coalesce(l.recognized_project_state,'')<>'ignored' and nullif(btrim(l.recognized_project_name),'') is not null
@@ -1974,6 +1980,7 @@ def _project_recognition_authority_from_rows(
                 street_tokens=list(project.street_tokens),
                 is_parent=project.is_parent,
                 parent_id=compatibility_ids.get(project.parent_id),
+                default_project_id=compatibility_ids.get(project.default_project_id, ""),
                 project_number=project.project_number,
                 participates_in_cost=project.participates_in_cost,
             )
@@ -2246,15 +2253,17 @@ def _project_from_row(row: dict[str, Any]) -> Project:
     project_id = _text(row.get("project_id"))
     project_number = _text(row.get("project_number"))
     raw = _json_dict(row.get("raw_json"))
-    parent_override = raw.get("parent_id") if "parent_id" in raw else None
+    parent_override = raw.get("_api_parent_id", raw.get("parent_id"))
     from .project_grouping import project_profile_participates
-    return make_project(
+    project = make_project(
         project_id,
         _text(row.get("project_name")),
         parent_override,
         project_number=project_number or project_id,
         participates_in_cost=project_profile_participates(row),
     )
+    project.default_project_id = _text(raw.get("_api_default_project_id"))
+    return project
 
 
 def _record_from_source(source: dict[str, Any]) -> Record:
@@ -2333,7 +2342,7 @@ def _automatic_projection_rows(
             )
             or row.recognized_project_id,
             recognized_project_state=row.recognized_project_state,
-            recognized_project_name=_text((row.contract_allocation.get("project_evidence") or {}).get("site_project_name")) or _text(
+            recognized_project_name=_text(
                 project_identities.get(row.recognized_project_id, {}).get("project_name")
             )
             or row.recognized_project_name,

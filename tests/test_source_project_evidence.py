@@ -503,3 +503,27 @@ def test_short_street_label_does_not_displace_bound_delivery_sites():
     result = adapt("Cedar", work="Pick up from 123 Maple Ave and deliver to 456 Birch St",
                    projects=resolver([make_project("C", "912 Cedar Rd, Example City")]))
     assert {d.project_id for d in result.details} == {"A", "B"}
+
+def test_recorded_development_lots_select_the_accounting_address_before_allocation():
+    development = make_project("base", "500 Maple Avenue")
+    first = make_project("first", "71 Orchard Rd, Example, CA 90001 (500 Lot 1)")
+    second = make_project("second", "73 Orchard Rd, Example, CA 90001 (500 Lot 2)")
+    development.default_project_id = first.project_id
+    index = ProjectIndex([development, first, second],
+                         source_aliases={"500 maple ave lot 5b": first.project_id})
+    projects = ProjectResolver(index)
+    for label, expected in [("500 Maple Avenue", "first"), ("500 Maple Ave Lot 02", "second"),
+                            ("500 Maple Ave Lot 5B", "first")]:
+        details = adapt(label, projects=projects).details
+        assert [(detail.project_id, detail.amount_minor) for detail in details] == [(expected, 1113)]
+    assert not any(hit.project_id for hit in projects.field_projects("500 Maple Ave Lot 9", project_field=True))
+
+
+def test_directory_and_history_bind_variants_without_crossing_a_second_street():
+    index = ProjectIndex([make_project("road", "00 Cedar Road"), make_project("other", "0 Cedarbrook Way"),
+                          make_project("ordinal", "34 Tenth Avenue")],
+                         original_names=["0 Cedar Rd", "34 10th Ave"])
+    projects = ProjectResolver(index)
+    for label, expected in [("0 Cedar Dr", "road"), ("34 10th Ave", "ordinal"),
+                            ("0 Cedarbrook Way", "other")]:
+        assert [p.project_id for p in projects.field_projects(label, project_field=True)] == [expected]

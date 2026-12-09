@@ -11,6 +11,7 @@ SUFFIXES = {
     "avenue": "ave",
     "av": "ave",
     "boulevard": "blvd",
+    "blv": "blvd",
     "circle": "cir",
     "court": "ct",
     "drive": "dr",
@@ -203,7 +204,9 @@ def site_part(tail):
 
 def _site(match, tail):
     words = match["street"].lower().replace(".", "").split()
-    words = [DIRECTIONS.get(word, word) for word in words]
+    ordinals = ("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth").split()
+    words = [str(ordinals.index(word) + 1) + {"first": "st", "second": "nd", "third": "rd"}.get(word, "th")
+             if word in ordinals else DIRECTIONS.get(word, word) for word in words]
     if len(words) >= 2 and words[0] in DIRECTIONS and words[0] == words[1]:
         words.pop(0)
     if not words or NON_SITE.search(" ".join(words)):
@@ -245,7 +248,7 @@ def _site(match, tail):
     if city_name in {"ca", "california"}:
         city_name = ""
     return Site(
-        match["door"].lower(),
+        re.sub(r"^0+(?=\d)", "", match["door"].lower()),
         " ".join(words),
         SUFFIXES.get((match.groupdict().get("suffix") or "").lower(), ""),
         qualifier,
