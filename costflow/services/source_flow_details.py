@@ -560,6 +560,42 @@ _TIME = r"(?:\d+(?:\.\d+)?\s*(?:days?|hours?|hrs?|h|minutes?|mins?|天|小时)|h
 _TIME_SPAN = rf"{_TIME}(?:\s*(?:plus|and|&|\+)?\s*{_TIME})*"
 
 
+def _rated_site_days(entry, resolver):
+    """Bind site * days entries to the wage rate printed in the same schedule."""
+    work = str(entry.get("work_description") or "")
+    lines = [line.strip() for line in work.splitlines() if line.strip()]
+    if len(lines) < 2 or not re.search(r"\b(?:salary|labor|wages)\b", lines[0], re.I):
+        return []
+    rate = re.search(r"\b\d+(?:\.\d+)?\s*days?\s*[*x×]\s*\$?(\d+(?:\.\d{1,2})?)\s*$", lines[0], re.I)
+    if not rate or not any(re.search(r"\*\s*\d+(?:\.\d+)?\s*days?\b", line, re.I) for line in lines[1:]):
+        return []
+    try:
+        total = money_minor(entry.get("amount"))
+    except ValueError:
+        return []
+    result = []
+    remainder = total
+    for pos, line in enumerate(lines[1:]):
+        match = re.fullmatch(r"([^*$]+?)\s*\*\s*(\d+(?:\.\d+)?)(?:\s*days?)?", line, re.I)
+        if not match:
+            return []
+        label = match[1].strip()
+        hits = resolver.declared_site_projects(label)
+        if len(hits) != 1:
+            return []
+        amount = money_minor(Decimal(match[2]) * Decimal(rate[1]))
+        child = {**entry, "source_item_id": f"{entry['source_item_id']}:shift:{pos}",
+                 "amount": str(Decimal(amount).scaleb(-2))}
+        result.append((child, "work_description", label, hits[0].key))
+        remainder -= amount
+    if remainder < 0:
+        return []
+    if remainder:
+        result.append(({**entry, "source_item_id": f"{entry['source_item_id']}:unallocated-total-difference",
+                        "amount": str(Decimal(remainder).scaleb(-2))}, "", "", ""))
+    return result
+
+
 def _timesheet_items(entry, resolver):
     """Allocate one original detail without transferring unknown sites' shares."""
     work = str(entry.get("work_description") or "")
@@ -901,6 +937,9 @@ def adapt_source_transaction(
             expanded.extend(schedule)
             continue
         if schedule := _declared_door_schedule(entry, project_resolver):
+            expanded.extend(schedule)
+            continue
+        if schedule := _rated_site_days(entry, project_resolver):
             expanded.extend(schedule)
             continue
         if schedule := _timesheet_items(entry, project_resolver):
