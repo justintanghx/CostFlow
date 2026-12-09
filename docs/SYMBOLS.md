@@ -7532,8 +7532,8 @@ _Read original source transactions into conserved, source-bound flow details.._
 | function | `_item_project_evidence `(private)`` | 142 |  |
 | function | `_lot_due_schedule `(private)`` | 267 | Bind each stated due amount to the lots on its own property line. |
 | function | `_timesheet_items `(private)`` | 320 | Allocate one original detail without transferring unknown sites' shares. |
-| function | `_explicit_daily_items `(private)`` | 398 | Expand only a complete original daily-rate schedule, never weighted means. |
-| function | `adapt_source_transaction` | 457 | Return source evidence plus FlowDetail rows or explicit pending reasons. |
+| function | `_explicit_daily_items `(private)`` | 419 | Expand only a complete original daily-rate schedule, never weighted means. |
+| function | `adapt_source_transaction` | 478 | Return source evidence plus FlowDetail rows or explicit pending reasons. |
 
 ### `costflow/services/source_import_contract.py`
 

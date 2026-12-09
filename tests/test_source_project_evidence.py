@@ -391,3 +391,13 @@ def test_bound_multi_project_dollar_amounts_precede_equal_fallback():
         vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]), structured_details=[entry])
     assert result.ready
     assert [(r.project_id, r.amount_minor) for r in result.details] == [("A", 7500), ("B", 2500)]
+
+def test_slash_and_inline_rates_keep_all_observed_payroll_sites():
+    row = {"source_key": "speed_lark", "source_record_id": "inline-wages", "amount": "300"}
+    entries = [{"source_item_id": "s", "project": "Salary", "amount": "300",
+                "work_description": "Salary 123/1 Day/456 2 Days"}]
+    for text in ("Salary 123/1 Day/456 2 Days", "1day*$100 at123\n456 2days*100"):
+        entries[0]["work_description"] = text
+        result = adapt_source_transaction(row, project_resolver=resolver(),
+            vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]), structured_details=entries)
+        assert result.ready and [(r.project_id, r.amount_minor) for r in result.details] == [("A", 10000), ("B", 20000)]

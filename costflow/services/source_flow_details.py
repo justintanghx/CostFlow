@@ -314,7 +314,7 @@ def _lot_due_schedule(entry, resolver):
 
 
 _TIME = r"(?:\d+(?:\.\d+)?\s*(?:days?|hours?|hrs?|h|minutes?|mins?|天|小时)|half day)"
-_TIME_SPAN = rf"{_TIME}(?:\s*(?:plus|and|\+)?\s*{_TIME})*"
+_TIME_SPAN = rf"{_TIME}(?:\s*(?:plus|and|&|\+)?\s*{_TIME})*"
 
 
 def _timesheet_items(entry, resolver):
@@ -326,21 +326,38 @@ def _timesheet_items(entry, resolver):
         return []
     if not numbers and resolver.field_projects(declared, project_field=True):
         return []
+    try:
+        amount = money_minor(entry.get("amount"))
+    except ValueError:
+        return []
     slots = {}
     durations = {}
     stated = {}
     tokens = []
-    for part in re.split(rf"[|;\r\n]+|/(?=\s*\d+\s+\d)|,(?=\s*{_TIME_SPAN}\s+at\b)", work, flags=re.I):
-        part = re.sub(r"^\s*(?:salary|labor)\s+(?=\d+\s+\d)", "", part.strip(), flags=re.I)
+    # Forms also use slash-delimited shifts, including "1500/1 Day".
+    # A slash between two doors in one destination remains a joint site.
+    schedule = re.sub(rf"(?<!\w)(\d{{1,5}})\s*/\s*(?={_TIME}(?:\s*(?:/|$)))", r"\1 ", work, flags=re.I | re.M)
+    separator = rf"[|;\r\n]+|/(?=\s*(?:\d+\s+{_TIME}|break\s+with\s+pay))|,(?=\s*{_TIME_SPAN}\s+at\b)"
+    for part in re.split(separator, schedule, flags=re.I):
+        part = re.sub(r"^\s*(?:salary|labor)\s+(?=\d+\s+(?:\d|half\b))", "", part.strip(), flags=re.I)
         explicit = re.search(r"\s+(?:=\s*)?\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*$", part)
         if explicit:
             part = part[:explicit.start()].strip()
-        before = re.fullmatch(rf"({_TIME_SPAN})\s+at\s+(.+)", part, re.I)
-        after = re.fullmatch(rf"(.+?)\s+(?:[-:–]\s*)?({_TIME_SPAN})", part, re.I)
+        rate = re.search(r"(?<=[a-z天时])\s*[*×x]\s*\$?\s*(\d+(?:\.\d+)?)(?=\s*(?:at\b|at\d|$))", part, re.I)
+        if rate:
+            part = part[:rate.start()] + " " + part[rate.end():]
+        before = re.fullmatch(rf"({_TIME_SPAN})\s*(?:at\s*|(?=\s+\d)\s+)(.+)", part.strip(), re.I)
+        after = re.fullmatch(rf"(.+?)\.?\s+(?:[-:–]\s*)?({_TIME_SPAN})", part.strip(), re.I)
         if before:
             duration, label = before.groups()
         elif after:
             label, duration = after.groups()
+            # Payroll headers often end in a day count and rate. A person's
+            # name is not a site; accept a doorless suffix only with evidence.
+            if (not label[:1].isdigit() and not re.search(r"[-:–]", part)
+                    and not resolver.field_projects(label, project_field=True)
+                    and label.casefold() not in {"break with pay", "paid leave"}):
+                continue
             if not re.fullmatch(r"\d+[a-z]?(?:[-/& ]+[a-z0-9]+){0,6}|[a-z][a-z '-]{1,35}", label, re.I):
                 continue
         elif site_line := re.fullmatch(r"(?:at\s+|(?:job site|project site)\s*:\s*)(.+)", part, re.I):
@@ -349,12 +366,20 @@ def _timesheet_items(entry, resolver):
             continue
         if re.search(r"salary|labor|total|合计|[=$*]", label, re.I):
             continue
-        tokens.append((label, duration, money_minor(explicit[1].replace(",", "")) if explicit else None))
+        cents = money_minor(explicit[1].replace(",", "")) if explicit else None
+        derived = None
+        if cents is None and rate and (days := re.fullmatch(r"(\d+(?:\.\d+)?)\s*days?", duration, re.I)):
+            derived = money_minor(Decimal(days[1]) * Decimal(rate[1]))
+        tokens.append((label.strip(), duration, cents, derived))
     field = "work_description"
     if not tokens and numbers:
-        tokens = [(door.strip(), "", None) for door in declared.split("/")]
+        tokens = [(door.strip(), "", None, None) for door in declared.split("/")]
         field = "project"
-    for label, duration, cents in tokens:
+    computed = [cents if cents is not None else derived for _, _, cents, derived in tokens]
+    reconciled = all(c is not None for c in computed) and sum(computed) == amount
+    for label, duration, cents, derived in tokens:
+        if cents is None and reconciled:
+            cents = derived
         labels = re.split(r"\s*(?:&|/|,|and)\s*", label, flags=re.I) if re.fullmatch(
             r"\d{1,5}(?:\s*(?:&|/|,|and)\s*\d{1,5})+", label, re.I) else [label]
         targets = {}
@@ -371,10 +396,6 @@ def _timesheet_items(entry, resolver):
         else:
             stated[key] = stated.get(key, 0) + cents
     if not slots or not any(hit for targets in slots.values() for _, hit in targets.values()):
-        return []
-    try:
-        amount = money_minor(entry.get("amount"))
-    except ValueError:
         return []
     residual = amount - sum(stated.values())
     if stated and (residual * amount < 0 or not durations and residual):
