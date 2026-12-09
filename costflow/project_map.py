@@ -1287,6 +1287,12 @@ class ProjectResolver:
         """Resolve a door explicitly identified as a site in a source expense."""
         door = str(label or "").strip()
         if _name_key(door) not in self.ignores and _name_key(door) not in self.aliases:
+            if m := re.fullmatch(r"(\d{1,5})([a-z]{3,})", door, re.I):
+                caption = f"{m[1]} {m[2].title()}"
+                known = {s.street for group in self.index.catalog_sites.get(m[1], {}).values() for s in group}
+                known.update(s.street for s in self.index.door_evidence.get(m[1], ()))
+                if any(m[2].casefold() in street.split() for street in known):
+                    return self.field_projects(caption, project_field=True) or [ProjectResolution(door, original_name=caption)]
             if m := re.fullmatch(r"(\d{1,6})\s*(\(?\s*(?:j?adu|lot|unit|apt)\s*#?\s*[\da-z]*\)?)", door, re.I):
                 part, tail = site_part(m[2].strip("() "))
                 if part and not tail.strip():

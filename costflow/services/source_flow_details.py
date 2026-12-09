@@ -609,6 +609,16 @@ def _timesheet_items(entry, resolver):
         amount = money_minor(entry.get("amount"))
     except ValueError:
         return []
+    # A printed rate multiplied by a quantity gives the exact site amount.
+    # Accept the schedule only when every monetary line reconciles.
+    parts = [line.strip() for line in work.splitlines() if line.strip()]
+    if len(parts) > 1 and re.search(r"\b(?:labor|salary|wages)\b", parts[0], re.I):
+        rates = [re.fullmatch(r"\$(\d+(?:\.\d{1,2})?)\s*[*×]\s*(\d+(?:\.\d+)?)\s+at\s+(\d{1,5})", line, re.I)
+                 for line in parts[1:]]
+        if all(rates):
+            cents = [money_minor(Decimal(m[1]) * Decimal(m[2])) for m in rates]
+            if sum(cents) == amount:
+                work = "\n".join(f"1 day at {m[3]} $" + str(Decimal(n).scaleb(-2)) for m, n in zip(rates, cents, strict=True))
     slots = {}
     durations = {}
     stated = {}
