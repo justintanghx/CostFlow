@@ -1651,10 +1651,12 @@ class ProjectResolver:
             directory = self.index.street_sites.get(street, set())
             sites = directory | self.index.declared_sites_by_street.get(street, set())
             compatible = [s for s in sites if s.door and (not s.suffix or s.suffix == suffix)]
+            cities = {s.city for s in compatible if s.city}
+            # Accept initials only when the unabbreviated locality occurs at this address.
+            initials = {"".join(word[0] for word in city.split()) for city in cities if " " in city}
             if (any(s.suffix == suffix and s.door for s in directory)
                     and len({s.door for s in compatible}) == 1
-                    and len({s.city for s in compatible if s.city}) <= 1
-                    and len({s.direction for s in compatible if s.direction}) <= 1):
+                    and len(cities - initials) <= 1):
                 address = next(s for s in directory if s.suffix == suffix and s.door)
                 return self.field_projects(replace(address, part="").caption, project_field=True)
         paired_address = re.fullmatch(r"(\d+\s*\(\d+\)\s+[a-z .]+?)\s+-\s+[^|\n]+", text, re.I)
@@ -1746,13 +1748,13 @@ class ProjectResolver:
             sites = self.index.street_sites.get(street.casefold(), ())
             bases = {(s.door, s.street, s.suffix) for s in sites if not locality or not s.city
                      or locality.casefold().startswith(s.city)}
-            if len(bases) == 1:
-                return self.field_projects(" ".join((*bases.pop(), part)), project_field=True)
             attested = [s for s in self.index.declared_sites_by_street.get(street.casefold(), ())
                         if s.suffix and s.part.casefold() == part.casefold()
                         and (not locality or s.city and locality.casefold().startswith(s.city))]
             if len({s.caption for s in attested}) == 1 and len({s.city for s in attested if s.city}) <= 1:
                 return self.field_projects(attested[0].caption, project_field=True)
+            if not attested and len(bases) == 1:
+                return self.field_projects(" ".join((*bases.pop(), part)), project_field=True)
         if m := re.fullmatch(r"(\d+)(?:\s+-\s*|\s*-\s+)(\d+)\s+([a-z][a-z .]+)", text, re.I):
             ends = [self.field_projects(f"{n} {m[3]}", project_field=True) for n in m.groups()[:2]]
             if all(len(end) == 1 and end[0].project_id for end in ends):

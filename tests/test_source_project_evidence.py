@@ -579,8 +579,8 @@ def test_confirmed_lot_alias_changes_only_the_qualified_source_address():
 
 
 def test_compact_road_and_street_only_lot_require_unique_source_evidence():
-    directory = [make_project("A", "17 Aspen Ave")]
-    project = ProjectResolver(ProjectIndex(directory))
+    directory = [make_project("A", "17 Aspen Ave, San Jose, CA 95128")]
+    project = ProjectResolver(ProjectIndex(directory, original_names=["17 Aspen Ave, SJ, CA 95128"]))
     assert project.field_projects("AspenAve", project_field=True)[0].project_id == "A"
     project = ProjectResolver(ProjectIndex(directory, original_names=["83 Aspen Ave Lot 6", "17 Aspen Ave Lot 1"]))
     assert not project.field_projects("AspenAve", project_field=True)
