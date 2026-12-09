@@ -382,3 +382,12 @@ def test_slash_list_in_bound_item_shares_only_its_own_cents():
     assert result.ready
     assert [(r.project_id, r.amount_minor) for r in result.details] == [
         ("A", 1000), ("B", 1000), ("", 1000), ("A", 1000)]
+
+def test_bound_multi_project_dollar_amounts_precede_equal_fallback():
+    row = {"source_key": "payment_lark", "source_record_id": "allocated", "amount": "100"}
+    entry = {"source_item_id": "native:1", "project": "123 Maple Avenue | 456 Birch Street",
+             "amount": "100", "work_description": "123 Maple Avenue $75 + 456 Birch Street $25"}
+    result = adapt_source_transaction(row, project_resolver=resolver(),
+        vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]), structured_details=[entry])
+    assert result.ready
+    assert [(r.project_id, r.amount_minor) for r in result.details] == [("A", 7500), ("B", 2500)]

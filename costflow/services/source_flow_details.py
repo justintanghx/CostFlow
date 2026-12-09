@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
-from costflow.amount_classifier import split_bound_work_times
+from costflow.amount_classifier import BASIS_AVERAGE, classify_and_split, split_bound_work_times
 from costflow.project_addresses import site_mentions
 from costflow.project_map import (
     ProjectResolution,
@@ -642,11 +642,21 @@ def adapt_source_transaction(
             expanded.append((entry, *identities[0]))
             continue
         try:
-            shares = cent_shares(money_minor(entry.get("amount")), len(identities))
+            cents = money_minor(entry.get("amount"))
+            identities.sort(key=lambda item: item[2])
+            shares = cent_shares(cents, len(identities))
+            work = str(entry.get("work_description") or "")
+            if cents > 0 and ("$" in work or "%" in work):
+                allocated = classify_and_split("", work, "", [caption for _, caption, _ in identities],
+                                               float(Decimal(cents).scaleb(-2)))
+                amounts = [money_minor(item.amount) for item in allocated]
+                if (len(amounts) == len(identities) and sum(amounts) == cents
+                        and all(item.basis != BASIS_AVERAGE and not item.note for item in allocated)):
+                    shares = amounts
         except ValueError:
             expanded.append((entry, "", "", ""))
             continue
-        for (field, caption, key), cents in zip(sorted(identities, key=lambda item: item[2]), shares, strict=True):
+        for (field, caption, key), cents in zip(identities, shares, strict=True):
             child = {**entry, "source_item_id": f"{entry['source_item_id']}:project:{key}",
                      "amount": str(Decimal(cents).scaleb(-2))}
             expanded.append((child, field, caption, key))
