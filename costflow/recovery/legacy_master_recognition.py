@@ -9,14 +9,16 @@ from __future__ import annotations
 
 def restore_project_rows(engine, records):
     """Replay original records through the import splitter, retaining explicit leaf edits."""
+    import json
     from copy import copy
-    from dataclasses import asdict, replace
+    from dataclasses import replace
 
     from costflow.services.contract_manual_migration import manual_allocation_protection
     from costflow.services.source_flow_details import (
         source_project_captions,
         source_reference_captions,
     )
+    from costflow.services.split_cache import split_row_to_persist_dict
 
     def sources():
         return (record.derived.get("original_source") or record.raw for record in records)
@@ -40,14 +42,21 @@ def restore_project_rows(engine, records):
         fresh = replay.auto_split(source)
         protected = []
         for row in old:
-            values = asdict(row)
-            values["leaf_overrides_json"] = getattr(row, "leaf_overrides_json", {})
+            values = {"leaf_overrides_json": getattr(row, "leaf_overrides_json", {}),
+                      "is_user_modified": row.is_user_modified,
+                      "recognized_project_state": row.recognized_project_state,
+                      "recognized_cost_code_state": row.recognized_cost_code_state}
             guard = manual_allocation_protection(values)
             if guard.protected_fields or guard.amount_locked or guard.legacy_amount_unknown or row.recognized_project_state == "ignored":
                 protected.append((row, guard))
         if protected:
             fresh = _restore_protected_rows(old, fresh, protected)
-        if fresh != old:
+        # SQLite JSON turns source tuples into lists. Compare only persisted
+        # fields so re-opening a restored workbook cannot requeue the same edit.
+        def persisted(rows):
+            return json.dumps([split_row_to_persist_dict(r) for r in rows], sort_keys=True)
+
+        if fresh != old and persisted(fresh) != persisted(old):
             engine._install(record.record_id, fresh)
             changed.append(record.record_id)
         replay.rows_by_record.clear()

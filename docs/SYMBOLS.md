@@ -10391,9 +10391,9 @@ _Legacy master-data recognition for explicitly disabled cloud read models.._
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
 | function | `restore_project_rows` | 10 | Replay original records through the import splitter, retaining explicit leaf edits. |
-| function | `_restore_protected_rows `(private)`` | 58 |  |
-| function | `_overlay_leaf `(private)`` | 113 |  |
-| function | `rerecognize_after_master_change` | 146 | Run the legacy local rerecognition path for an explicit recovery session. |
+| function | `_restore_protected_rows `(private)`` | 67 |  |
+| function | `_overlay_leaf `(private)`` | 122 |  |
+| function | `rerecognize_after_master_change` | 155 | Run the legacy local rerecognition path for an explicit recovery session. |
 
 ### `costflow/recovery/legacy_split_flow_runtime.py`
 
