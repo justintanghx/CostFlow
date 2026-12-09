@@ -567,6 +567,8 @@ def _rated_site_days(entry, resolver):
     if len(lines) < 2 or not re.search(r"\b(?:salary|labor|wages)\b", lines[0], re.I):
         return []
     rate = re.search(r"\b\d+(?:\.\d+)?\s*days?\s*[*x×]\s*\$?(\d+(?:\.\d{1,2})?)\s*$", lines[0], re.I)
+    if resolver.field_projects(entry.get("project") or entry.get("header_project"), project_field=True):
+        return []
     if not rate or not any(re.search(r"\*\s*\d+(?:\.\d+)?\s*days?\b", line, re.I) for line in lines[1:]):
         return []
     try:

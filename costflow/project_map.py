@@ -1293,6 +1293,8 @@ class ProjectResolver:
                 known.update(s.street for s in self.index.door_evidence.get(m[1], ()))
                 if any(m[2].casefold() in street.split() for street in known):
                     return self.field_projects(caption, project_field=True) or [ProjectResolution(door, original_name=caption)]
+                if any(m[2].casefold() in street.split() for street in self.index.directory_streets):
+                    return [ProjectResolution(door, original_name=caption)]
             if m := re.fullmatch(r"(\d{1,6})\s*(\(?\s*(?:j?adu|lot|unit|apt)\s*#?\s*[\da-z]*\)?)", door, re.I):
                 part, tail = site_part(m[2].strip("() "))
                 if part and not tail.strip():
