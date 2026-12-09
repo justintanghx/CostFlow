@@ -2578,7 +2578,7 @@ class VendorResolver:
         if result.vendor_name and non_supplier_label(result.vendor_name):
             return VendorResolution(raw_name=result.raw_name)
         if (self._standard_resolver and result.state == "confirmed"
-                and result.method in {"normalized", "trade_inflection"}):
+                and result.method in {"normalized", "trade_inflection", "government_name"}):
             # Typography must not bypass the standard-directory check. An
             # unspaced payee can match a supplemental spelling whose full name
             # is ambiguous in the standard directory.

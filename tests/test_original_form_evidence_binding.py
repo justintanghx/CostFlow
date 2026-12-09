@@ -244,7 +244,7 @@ def test_missing_supplier_uses_only_a_bound_consistent_native_invoice_issuer():
                "amount": 150, "payee": "", "original_form": {**packet, "native_details": details}}
         return observed_supplier_name({**row, **changes}, resolver)
 
-    first = {"project": "125 Sample Ave\nNorthern Concrete\nSlab\nInvoice Number: 21"}
+    first = {"project": "125 & 127 Sample Ave\nNorthern Concrete\nSlab\nInvoice Number: 21"}
     other = {"work_description": "West Roofing\nRoof replacement\nInvoice Amount: $150.00"}
     assert observed([first, first], payee="$150.00") == "Northern Concrete"
     assert observed([first], amount=151) == ""

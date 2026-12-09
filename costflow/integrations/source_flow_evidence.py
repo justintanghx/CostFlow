@@ -115,7 +115,7 @@ def invoice_supplier_name(bound, resolver):
             ):
                 continue
             label = lines[0]
-            if field == "project" and re.match(r"^\d+\s+[^\W\d_]", label):
+            if field == "project" and re.match(r"^\d+(?:\s*[-&/]\s*\d+)*\s+[^\W\d_]", label):
                 label = lines[1]
             if (not label or len(label) > 150 or non_supplier_label(label)
                     or re.search(r"(?i)^(?:bill(?:ed)? to|ship to|customer|insured|beneficiary|remit to)\b", label)):

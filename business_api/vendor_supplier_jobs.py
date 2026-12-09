@@ -37,7 +37,7 @@ SUPPLIER_ROLLUP_KEY = "supplier_rollup"
 # This migration supports exactly the retained old matcher and this candidate.
 # A version label alone is not evidence that the matching implementation agrees.
 _POLICY_MATCHER_HASHES = {
-    "vendor_names.v7": {("17dc8f9e025b6c2129576b618d6093df111c7c3fed0819394896134a818f4195",
+    "vendor_names.v7": {("9682760d41a3e73e642428e77cc760c823d47dbdce6766c1179aa989d546eeae",
                          "cd37b46757925d3febb6fceb9433bf4922aa58c4ec643f91d463e3efdae8df39")},
     "vendor_names.v6": {("d7b12c2784541f8e530fa041fd1b1e544ef900b56c030725050c7455d035937a",
                          "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f"),
@@ -70,7 +70,7 @@ _POLICY_MATCHER_HASHES = {
 }
 
 
-_V7_SUPPLIER_EVIDENCE_SHA256 = "46a8c135a30028931325c2dd32f6ea5954e8c2396034f83f431631ad313f522c"
+_V7_SUPPLIER_EVIDENCE_SHA256 = "01a19e27e875f6b9e558516d5725df99fe319a4fb501bf2494c448c4213bbf83"
 
 
 def require_recognition_runtime_policy():
