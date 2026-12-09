@@ -170,13 +170,13 @@ def numbered_address_parts(label):
     if not match:
         # Three or more enumerated doors are a list. Preserve a two-door
         # range as written; its interior addresses cannot be inferred.
-        match = re.fullmatch(r"\s*(\d+(?:\s*-\s*\d+){2,})\s+(.+?)\s*", label)
+        match = re.fullmatch(r"\s*(\d+(?:\s*[-/]\s*\d+){2,})\s+(.+?)\s*", label)
     if not match:
         return [label]
     numbers, street = match.groups()
     if not re.fullmatch(r"[\w .'’,-]+", street) or not re.match(r"[^\W\d_]", street):
         return [label]
-    return [f"{door.strip()} {street}" for door in re.split(r"\s*(?:&|and|-)\s*", numbers, flags=re.I)]
+    return [f"{door.strip()} {street}" for door in re.split(r"\s*(?:&|and|-|/)\s*", numbers, flags=re.I)]
 
 
 def project_label_positions(value, resolver, count=None):
@@ -706,6 +706,11 @@ class ProjectIndex:
                     if base:
                         owners.setdefault(project.project_id, set()).update(
                             replace(site, part=qualifier) for site in base if not site.part)
+        self.street_sites = {}
+        for owners in self.catalog_sites.values():
+            for sites in owners.values():
+                for site in sites:
+                    self.street_sites.setdefault(site.street, set()).add(site)
         self.directory_streets = {site.street for owners in self.catalog_sites.values()
                                   for sites in owners.values() for site in sites}
         self.directory_cities = {site.city for owners in self.catalog_sites.values()
@@ -1355,6 +1360,61 @@ class ProjectResolver:
             found.extend(options)
         return found
 
+    def _qualified_caption(self, text):
+        """Interpret short forms only inside an explicitly declared project field."""
+        if m := re.search(r"\b([A-Za-z]+)(Ave|St|Rd|Ct|Pl|Dr|Way)([A-Z][a-z]+)\b", text):
+            if m[3].casefold() in self.index.directory_cities:
+                return self.field_projects(text[:m.start(3)] + ", " + text[m.start(3):], project_field=True)
+        if m := re.search(r"\s(Pl|Ave|Dr|St|Rd|Ct)([A-Z][a-z]+)\b", text):
+            if m[2].casefold() in self.index.directory_cities:
+                return self.field_projects(text[:m.start(2)] + ", " + text[m.start(2):], project_field=True)
+        if m := re.fullmatch(r"([a-z][a-z ]+) (\d+[a-z]?) ([a-z ]+),\s*[a-z]{2}\s+\d{5}", text, re.I):
+            if m[3].casefold() in self.index.directory_cities and m[1].casefold() in self.index.directory_streets:
+                return [ProjectResolution(text, original_name=text)]
+        if m := re.match(r"^for record only\s*[-:]\s*(.+)$", text, re.I):
+            return self.field_projects(m[1], project_field=True)
+        if m := re.fullmatch(r"(\d+) (?:main\s*house\b.*|final payment|[a-z&]+[- ]\w+ final bill)", text, re.I):
+            return self.declared_site_projects(m[1])
+        if m := re.fullmatch(r"(\d+)_([a-z][a-z ]{4,})", text, re.I):
+            if self.index.catalog_sites.get(m[1]) or self.index.door_evidence.get(m[1]):
+                return self.declared_site_projects(m[1])
+        if m := re.fullmatch(r"(\d+)\s+(\d+)(?:st|nd|rd|th)\s+([a-z ]+)", text, re.I):
+            sites = {s.caption for entries in self.index.catalog_sites.get(m[1], {}).values()
+                     for s in entries if re.fullmatch(m[2] + r"(st|nd|rd|th)", s.street)
+                     and s.city == m[3].casefold()}
+            if len(sites) == 1:
+                return self.field_projects(sites.pop(), project_field=True)
+        if m := re.fullmatch(r"([a-z][a-z ]+?)[ _]+(lot|unit)\s*#?0*(\d+[a-z]?)(?:,\s*(.+))?", text, re.I):
+            street, kind, number, locality = m.groups()
+            part = f"{kind.lower()} {number.upper()}"
+            sites = self.index.street_sites.get(street.casefold(), ())
+            bases = {(s.door, s.street, s.suffix) for s in sites if not locality or not s.city
+                     or locality.casefold().startswith(s.city)}
+            if len(bases) == 1:
+                return self.field_projects(" ".join((*bases.pop(), part)), project_field=True)
+        if m := re.fullmatch(r"(\d+)(?:\s+-\s*|\s*-\s+)(\d+)\s+([a-z][a-z .]+)", text, re.I):
+            ends = [self.field_projects(f"{n} {m[3]}", project_field=True) for n in m.groups()[:2]]
+            if all(len(end) == 1 and end[0].project_id for end in ends):
+                return list({end[0].key: end[0] for end in ends}.values())
+        if m := re.fullmatch(r"(\d+)\s+\((\d+)\)\s+([a-z][a-z .]+?)(?:\s+-\s+.+)?", text, re.I):
+            # A parenthesized alternative is one declared site. Keep the joint
+            # caption when the directory assigns its doors to distinct owners.
+            ends = [self.field_projects(f"{n} {m[3]}", project_field=True) for n in m.groups()[:2]]
+            if all(len(end) == 1 and end[0].project_id for end in ends):
+                if ends[0][0].key == ends[1][0].key:
+                    return ends[0]
+                return [ProjectResolution(text, original_name=f"{m[1]} ({m[2]}) {m[3].title()}")]
+        if (re.fullmatch(r"(?:\d{1,6}[a-z]{0,2}|[a-z]{2,10})(?:\s*(?:,|&|\s-\s)\s*(?:\d{1,6}[a-z]{0,2}|[a-z]{2,10})){2,}", text, re.I)
+                and not re.fullmatch(r"\d{1,3}(?:,\d{3})+", text)):
+            parts = re.split(r"\s*(?:,|&|\s-\s)\s*", text)
+            if sum(p.isdigit() for p in parts) >= 3:
+                hits = {}
+                for p in parts:
+                    choices = self.declared_site_projects(p) if p.isdigit() else [ProjectResolution(p, original_name=p)]
+                    hits.update((choice.key, choice) for choice in choices)
+                return list(hits.values())
+        return []
+
     def field_projects(self, value, *, project_field):
         """Return distinct project evidence from a single project or narrative field."""
         text = _name_text(value)
@@ -1369,6 +1429,10 @@ class ProjectResolver:
         if project_field and authority_key in {"all project", "all projects"}:
             explicit = self.resolve_token(text)
             return [explicit] if explicit.project_id else []
+        if project_field:
+            qualified = self._qualified_caption(text)
+            if qualified:
+                return qualified
         if project_field and re.fullmatch(r"[a-z]+(?: [a-z]+){1,5}", authority_key):
             words = authority_key.split()
             owners = {uid for pos in range(1, len(words)) for uid in self.index.development_ranges.get(
@@ -1384,7 +1448,6 @@ class ProjectResolver:
                  or re.search(r"\badu\s+for\s+(?:the\s+)?city of\b", caption, re.I))
                     and re.search(r"\b\d{2,4}\s*(?:sq\.?\s*ft|sf)\b", caption, re.I)
                     and re.search(r"\badu\b", caption, re.I)
-                    and ("," in caption or re.search(r"\b(?:city of|masterplan)\b", caption, re.I))
                     and len(caption) < 140 and not any(site.door and site.suffix for site in site_mentions(caption, project_field=False))):
                 name = re.sub(r"(\d)\s*(?:sq\.?\s*ft|sf)\b", r"\1 SF", caption, flags=re.I)
                 # Permute only the recognized size, storey and location fields;

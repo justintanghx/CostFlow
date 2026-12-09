@@ -141,6 +141,60 @@ def source_project_captions(sources, *, declared_only=False):
     return names
 
 
+def _stated_site_amounts(caption, resolver):
+    stated = {}
+    for line in caption.splitlines():
+        if m := re.fullmatch(r"\s*[-•]\s*(.+?)\s*=\s*\$([\d,]+\.\d{2})\s*", line):
+            matches = resolver.field_projects(m[1], project_field=True)
+            if len(matches) == 1:
+                if matches[0].key in stated:
+                    return {}
+                stated[matches[0].key] = money_minor(m[2].replace(",", ""))
+    return stated
+
+
+def _bind_shared_project_amounts(entries, total, resolver):
+    """Bind a repeated multi-site caption to each native item's own work site."""
+    if len(entries) < 2 or total is None:
+        return
+    captions = {str(e.get("project") or e.get("header_project") or "").strip() for e in entries}
+    if len(captions) != 1:
+        return
+    caption = captions.pop()
+    targets = {}
+    for line in re.split(r"[\r\n]+|\s+[&|]\s+", caption):
+        name = re.sub(r"^\s*[-•]\s*", "", line.split("=")[0]).strip()
+        for p in resolver.field_projects(name, project_field=True):
+            targets[p.key] = name
+    if len(targets) != len(entries):
+        return
+    bound = []
+    for entry in entries:
+        matches = resolver.field_projects(entry.get("work_description"), project_field=False)
+        keys = {p.key for p in matches} & targets.keys()
+        if len(keys) != 1:
+            return
+        bound.append(keys.pop())
+    if set(bound) != targets.keys():
+        return
+    try:
+        observed = [money_minor(e["amount"]) for e in entries]
+    except (KeyError, ValueError):
+        return
+    shares = observed
+    if sum(observed) != total:
+        stated = _stated_site_amounts(caption, resolver)
+        if stated.keys() == targets.keys() and sum(stated.values()) == total:
+            shares = [stated[k] for k in bound]
+        elif len(set(observed)) == 1 and abs(total - sum(observed)) < len(entries):
+            shares = cent_shares(total, len(entries))
+        else:
+            return
+    for e, key, cents in zip(entries, bound, shares, strict=True):
+        e["project"] = targets[key]
+        e["amount"] = str(Decimal(cents).scaleb(-2))
+
+
 def _item_project_evidence(entry, source, resolver, *, single_item):
     evidence = entry.get("project_evidence") or {}
     work = str(entry.get("work_description") or evidence.get("desc_details") or evidence.get("desc_reason") or "")
@@ -156,6 +210,20 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
     primary = declared or header
     primary_sites = site_mentions(primary, project_field=True)
     primary_matches = resolver.field_projects(primary, project_field=True) if primary else []
+    if declared and not primary_matches and re.fullmatch(r"\$?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}", declared):
+        slots = project_label_positions(source.get("sw_project_addr"), resolver)
+        captions = {v.strip() for v in slots if v.strip() and not re.fullmatch(r"[\d,.$ ]+", v)}
+        if len(captions) == 1:
+            found = resolver.field_projects(captions.pop(), project_field=True)
+            work_sites = resolver.field_projects(work, project_field=False)
+            if len(found) == 1 and all(p.key == found[0].key for p in work_sites):
+                return [("header_project", found[0])]
+    if declared and not primary_matches and re.search(r"\bDesign\s+-", str(entry.get("code")), re.I):
+        titled = re.fullmatch(r"[A-Z][\w '-]+,\s*([a-z ]+)", declared, re.I)
+        if ((titled and titled[1].casefold() in resolver.index.directory_cities)
+                or re.fullmatch(r"[A-Z][\w -]+ (?:Panels|Plans)(?: structural)?", declared, re.I)
+                or re.fullmatch(r"[A-Z][a-z]+(?: [A-Z][a-z]+)+ for [A-Z][a-z]+", declared)):
+            return [("project", ProjectResolution(declared, original_name=declared))]
     if single_item and not primary_matches and source.get("source_key") == "ramp" and primary.casefold() not in resolver.ignores:
         packet = source.get("raw_json")
         if isinstance(packet, str):
@@ -660,6 +728,8 @@ def adapt_source_transaction(
     if structured_details is not None and not reasons:
         entries = _explicit_daily_items(entries, total, project_resolver)
     raw_entries = tuple(deepcopy(entries))
+    if structured_details is not None and not reasons:
+        _bind_shared_project_amounts(entries, total, project_resolver)
     if total is not None and not reasons and entries:
         try:
             _complete_entry_amounts(entries, total)
@@ -687,7 +757,10 @@ def adapt_source_transaction(
             identities.sort(key=lambda item: item[2])
             shares = cent_shares(cents, len(identities))
             work = str(entry.get("work_description") or "")
-            if cents > 0 and ("$" in work or "%" in work):
+            stated = _stated_site_amounts(str(entry.get("project") or entry.get("header_project") or ""), project_resolver)
+            if stated.keys() == {key for _, _, key in identities} and sum(stated.values()) == cents:
+                shares = [stated[key] for _, _, key in identities]
+            elif cents > 0 and ("$" in work or "%" in work):
                 allocated = classify_and_split("", work, "", [caption for _, caption, _ in identities],
                                                float(Decimal(cents).scaleb(-2)))
                 amounts = [money_minor(item.amount) for item in allocated]
@@ -756,7 +829,17 @@ def adapt_source_transaction(
             )
         )
     if total is not None and sum(item.amount_minor for item in details) != total:
-        reasons.append("detail_total_mismatch")
+        difference = total - sum(item.amount_minor for item in details)
+        # A verified form may state a larger total than its independent site
+        # amounts. Keep each observed charge and leave only the excess unassigned.
+        if (native_instance and not reasons and len(details) == len(entries) > 1
+                and len({d.project_id for d in details if d.project_id}) == len(details)
+                and all(0 < difference < d.amount_minor for d in details)):
+            details.append(FlowDetail(f"{channel}:{identity}:unallocated-total-difference",
+                                      "", "", difference, work_description="Unallocated source total difference"))
+            diagnostics.append("source_total_difference_unallocated")
+        else:
+            reasons.append("detail_total_mismatch")
     if not reasons:
         # Establish the relation only while all original items are present.
         # Generated leaves and manual amounts cannot supply missing siblings.

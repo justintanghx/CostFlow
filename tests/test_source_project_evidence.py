@@ -446,3 +446,22 @@ def test_declared_job_door_uses_only_corroborated_site_evidence():
     assert [hit.key for hit in projects.declared_site_projects("706")] == ["raw:706"]
     projects = ProjectResolver(ProjectIndex([], original_names=["89 Hill Rd Lot 1", "89 Hill Rd Lot 2"]))
     assert [hit.key for hit in projects.declared_site_projects("89")] == ["raw:89"]
+
+
+def test_declared_lots_share_a_street_but_keep_their_unit():
+    projects = resolver([make_project("one", "874 Spruce Rd Lot 1"),
+                         make_project("two", "874 Spruce Rd Lot 2")])
+    assert [p.project_id for p in projects.field_projects("Spruce_Lot 02", project_field=True)] == ["two"]
+    assert [p.project_id for p in projects.field_projects("Spruce Lot 1", project_field=True)] == ["one"]
+
+
+def test_repeated_shared_caption_binds_explicit_cents_to_each_native_item():
+    caption = "Multiple Projects\n- 123 Maple Ave = $2.99\n- 456 Birch St = $3.00\nTotal = 5.99"
+    entries = [{"source_item_id": str(pos), "project": caption, "work_description": site, "amount": "3.00"}
+               for pos, site in enumerate(["456 Birch St", "123 Maple Ave"])]
+    source = {"source_key": "payment_lark", "source_record_id": "expense", "amount": "5.99"}
+    result = adapt_source_transaction(source, project_resolver=resolver(), vendor_resolver=VendorResolver(VendorIndex([])),
+                                      structured_details=entries, native_instance=True, code_index=CostCodeIndex([]))
+    assert result.ready
+    assert [(d.project_id, d.amount_minor) for d in result.details] == [("B", 300), ("A", 299)]
+    assert all(e["amount"] == "3.00" for e in entries)
