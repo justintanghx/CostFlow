@@ -7543,16 +7543,16 @@ _Read original source transactions into conserved, source-bound flow details.._
 | function | `_stated_site_amounts `(private)`` | 164 |  |
 | function | `_bind_shared_project_amounts `(private)`` | 176 | Bind a repeated multi-site caption to each native item's own work site. |
 | function | `_item_project_evidence `(private)`` | 218 |  |
-| function | `_community_name `(private)`` | 565 |  |
-| function | `_listing_charges `(private)`` | 577 |  |
-| function | `_declared_door_schedule `(private)`` | 606 |  |
-| function | `_lot_due_schedule `(private)`` | 650 | Bind each stated due amount to the lots on its own property line. |
-| function | `_quantity_site_schedule `(private)`` | 703 | Split a single material line whose project field apportions units to two destinations. |
-| function | `_mixed_site_schedule `(private)`` | 727 | Preserve every declared destination in a mixed payroll list, including unlocated ones. |
-| function | `_rated_site_days `(private)`` | 759 | Bind site * days entries to the wage rate printed in the same schedule. |
-| function | `_timesheet_items `(private)`` | 800 | Allocate one original detail without transferring unknown sites' shares. |
-| function | `_explicit_daily_items `(private)`` | 914 | Expand only a complete original daily-rate schedule, never weighted means. |
-| function | `adapt_source_transaction` | 973 | Return source evidence plus FlowDetail rows or explicit pending reasons. |
+| function | `_community_name `(private)`` | 573 |  |
+| function | `_listing_charges `(private)`` | 585 |  |
+| function | `_declared_door_schedule `(private)`` | 614 |  |
+| function | `_lot_due_schedule `(private)`` | 658 | Bind each stated due amount to the lots on its own property line. |
+| function | `_quantity_site_schedule `(private)`` | 711 | Split a single material line whose project field apportions units to two destinations. |
+| function | `_mixed_site_schedule `(private)`` | 735 | Preserve every declared destination in a mixed payroll list, including unlocated ones. |
+| function | `_rated_site_days `(private)`` | 767 | Bind site * days entries to the wage rate printed in the same schedule. |
+| function | `_timesheet_items `(private)`` | 808 | Allocate one original detail without transferring unknown sites' shares. |
+| function | `_explicit_daily_items `(private)`` | 922 | Expand only a complete original daily-rate schedule, never weighted means. |
+| function | `adapt_source_transaction` | 981 | Return source evidence plus FlowDetail rows or explicit pending reasons. |
 
 ### `costflow/services/source_import_contract.py`
 

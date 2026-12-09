@@ -437,7 +437,15 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
         if proof and len(references) == len({ref.split(":")[0] for ref in references}):
             bindings = [resolver.field_projects(caption, project_field=True) for caption in proof]
             # A shared bond or a multi-address deed does not select a single parcel.
-            if all(len(group) == 1 and group[0].project_id for group in bindings):
+            def concrete_site(group):
+                if len(group) != 1:
+                    return False
+                if group[0].project_id:
+                    return True
+                sites = site_mentions(group[0].original_name, project_field=True)
+                return len(sites) == 1 and bool(sites[0].door and sites[0].street and sites[0].suffix)
+
+            if all(concrete_site(group) for group in bindings):
                 unique = {group[0].key: group[0] for group in bindings}
                 if len(unique) == 1:
                     return [("work_description", next(iter(unique.values())))]

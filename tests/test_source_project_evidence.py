@@ -614,6 +614,8 @@ def test_bond_reference_requires_one_property_and_distinguishes_shared_policies(
     index = ProjectIndex(directory, reference_captions=captions)
     result = adapt("", work="Subdivision tax bond number: 1234567", projects=ProjectResolver(index))
     assert [item.project_id for item in result.details] == ["A"]
+    raw = ProjectResolver(ProjectIndex([], reference_captions=captions))
+    assert adapt("", work="Subdivision tax bond number: 1234567", projects=raw).details[0].project_id == "raw:31 Aspen Ave"
     assert property_references("Builder Risk Policy Number: ER123456 / ER789012") == {
         "policy:ER123456", "policy:ER789012"}
     assert not property_references("Employer health policy number: ER123456")
