@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
+from costflow.amount_classifier import split_bound_work_times
 from costflow.project_addresses import site_mentions
 from costflow.project_map import (
     ProjectResolution,
@@ -312,6 +313,88 @@ def _lot_due_schedule(entry, resolver):
     return items
 
 
+_TIME = r"(?:\d+(?:\.\d+)?\s*(?:days?|hours?|hrs?|h|minutes?|mins?|天|小时)|half day)"
+_TIME_SPAN = rf"{_TIME}(?:\s*(?:plus|and|\+)?\s*{_TIME})*"
+
+
+def _timesheet_items(entry, resolver):
+    """Allocate one original detail without transferring unknown sites' shares."""
+    work = str(entry.get("work_description") or "")
+    declared = str(entry.get("project") or entry.get("header_project") or "").strip()
+    numbers = re.fullmatch(r"\d{1,5}(?:\s*/\s*\d{1,5}){2,}", declared)
+    if (not work and not numbers) or entry.get("amount_basis") == "explicit_days_times_daily_rate":
+        return []
+    if not numbers and resolver.field_projects(declared, project_field=True):
+        return []
+    slots = {}
+    durations = {}
+    stated = {}
+    tokens = []
+    for part in re.split(rf"[|;\r\n]+|/(?=\s*\d+\s+\d)|,(?=\s*{_TIME_SPAN}\s+at\b)", work, flags=re.I):
+        part = re.sub(r"^\s*(?:salary|labor)\s+(?=\d+\s+\d)", "", part.strip(), flags=re.I)
+        explicit = re.search(r"\s+(?:=\s*)?\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*$", part)
+        if explicit:
+            part = part[:explicit.start()].strip()
+        before = re.fullmatch(rf"({_TIME_SPAN})\s+at\s+(.+)", part, re.I)
+        after = re.fullmatch(rf"(.+?)\s+(?:[-:–]\s*)?({_TIME_SPAN})", part, re.I)
+        if before:
+            duration, label = before.groups()
+        elif after:
+            label, duration = after.groups()
+            if not re.fullmatch(r"\d+[a-z]?(?:[-/& ]+[a-z0-9]+){0,6}|[a-z][a-z '-]{1,35}", label, re.I):
+                continue
+        elif site_line := re.fullmatch(r"(?:at\s+|(?:job site|project site)\s*:\s*)(.+)", part, re.I):
+            label, duration = site_line[1].strip(), ""
+        else:
+            continue
+        if re.search(r"salary|labor|total|合计|[=$*]", label, re.I):
+            continue
+        tokens.append((label, duration, money_minor(explicit[1].replace(",", "")) if explicit else None))
+    field = "work_description"
+    if not tokens and numbers:
+        tokens = [(door.strip(), "", None) for door in declared.split("/")]
+        field = "project"
+    for label, duration, cents in tokens:
+        labels = re.split(r"\s*(?:&|/|,|and)\s*", label, flags=re.I) if re.fullmatch(
+            r"\d{1,5}(?:\s*(?:&|/|,|and)\s*\d{1,5})+", label, re.I) else [label]
+        targets = {}
+        for part in labels:
+            matches = resolver.field_projects(part, project_field=True)
+            if not matches:
+                targets.setdefault("unresolved:" + part.casefold(), (part, None))
+            for hit in matches:
+                targets.setdefault(hit.key, (part, hit))
+        key = tuple(sorted(targets))
+        slots.setdefault(key, targets)
+        if cents is None:
+            durations.setdefault(key, []).append(duration)
+        else:
+            stated[key] = stated.get(key, 0) + cents
+    if not slots or not any(hit for targets in slots.values() for _, hit in targets.values()):
+        return []
+    try:
+        amount = money_minor(entry.get("amount"))
+    except ValueError:
+        return []
+    residual = amount - sum(stated.values())
+    if stated and (residual * amount < 0 or not durations and residual):
+        return []
+    shares = dict(stated)
+    if durations:
+        remaining = split_bound_work_times(durations.values(), residual) or cent_shares(residual, len(durations))
+        for key, share in zip(durations, remaining, strict=True):
+            shares[key] = shares.get(key, 0) + share
+    result = []
+    for key, targets in slots.items():
+        for target, share in zip(targets.values(), cent_shares(shares[key], len(targets)), strict=True):
+            label, hit = target
+            child = {**entry, "source_item_id": f"{entry['source_item_id']}:timesheet:{len(result)}",
+                     "amount": str(Decimal(share).scaleb(-2))}
+            result.append((child, field, label,
+                           (hit.project_id or _original_project_key(label, hit)) if hit else ""))
+    return result
+
+
 def _explicit_daily_items(entries, total, resolver):
     """Expand only a complete original daily-rate schedule, never weighted means.
 
@@ -534,16 +617,7 @@ def adapt_source_transaction(
                     if value:
                         entry.setdefault("project_evidence", {}).setdefault(field, value)
     if structured_details is not None and not reasons:
-        expanded_days = _explicit_daily_items(entries, total, project_resolver)
-        if expanded_days is entries and len(entries) == 1:
-            item = entries[0]
-            schedule = str(item.get("work_description") or "")
-            if (item.get("source_item_id") == "original-total"
-                    and str(item.get("project") or "").strip().casefold() == "labor"
-                    and re.search(r"\bdays?\s*\*", schedule, re.I)
-                    and re.search(r"\b(?:days?|hours?|h)\s+at\b", schedule, re.I)):
-                reasons.append("daily_schedule_amounts_or_projects_unresolved")
-        entries = expanded_days
+        entries = _explicit_daily_items(entries, total, project_resolver)
     raw_entries = tuple(deepcopy(entries))
     if total is not None and not reasons and entries:
         try:
@@ -552,6 +626,9 @@ def adapt_source_transaction(
             reasons.append(str(exc))
     expanded = []
     for entry in entries:
+        if schedule := _timesheet_items(entry, project_resolver):
+            expanded.extend(schedule)
+            continue
         if schedule := _lot_due_schedule(entry, project_resolver):
             expanded.extend(schedule)
             continue

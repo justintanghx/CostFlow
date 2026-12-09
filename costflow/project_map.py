@@ -705,6 +705,8 @@ class ProjectIndex:
                     if base:
                         owners.setdefault(project.project_id, set()).update(
                             replace(site, part=qualifier) for site in base if not site.part)
+        self.directory_streets = {site.street for owners in self.catalog_sites.values()
+                                  for sites in owners.values() for site in sites}
         self.directory_cities = {site.city for owners in self.catalog_sites.values()
                                  for sites in owners.values() for site in sites if site.city}
         # A development can use a street range as its alternative address.
@@ -1324,6 +1326,37 @@ class ProjectResolver:
             if len(owners) == 1:
                 project = self.index.by_id[owners.pop().upper()]
                 return [self._from_project(text, project, "address_evidence", 1.0, "suggested")]
+        if project_field and ("|" not in text or text.count("|") == 1 and re.match(r"^P\d+(?:\s*-\s*\d+)?\s*\|", text, re.I)):
+            caption = re.sub(r"^P[0-9]+(?:\s*-\s*[0-9]+)?\s*\|\s*", "", text, flags=re.I)
+            # A city-specific pre-approved design is a named project even when
+            # the directory has no job address for that design.
+            if (re.search(r"\bpre[- ]?approved\b", caption, re.I)
+                    and re.search(r"\b\d{2,4}\s*(?:sq\.?\s*ft|sf)\b", caption, re.I)
+                    and re.search(r"\badu\b", caption, re.I)
+                    and ("," in caption or re.search(r"\b(?:city of|masterplan)\b", caption, re.I))
+                    and len(caption) < 140 and not any(site.door and site.suffix for site in site_mentions(caption, project_field=False))):
+                name = re.sub(r"(\d)\s*(?:sq\.?\s*ft|sf)\b", r"\1 SF", caption, flags=re.I)
+                # Permute only the recognized size, storey and location fields;
+                # titles with a shape, revision or other qualifier keep that detail.
+                design = re.fullmatch(
+                    r"(?:standard\\s+)?(?:(\\d+)[- ]story\\s+)?(\\d+) SF\\s+(?:(\\d+)[- ]story\\s+)?"
+                    r"pre[- ]?approved ADU(?:\\s+for\\s+(?:the\\s+)?city of\\s+|,\\s*)([a-z ]+)", name, re.I)
+                if design and (city := design[4].strip().casefold()) in self.index.directory_cities:
+                    storeys = design[1] or design[3]
+                    height = f"{storeys}-Story " if storeys else ""
+                    name = f"{design[2]} SF {height}Pre-approved ADU, {city.title()}"
+                return [ProjectResolution(text, original_name=" ".join(name.split()))]
+            if authority_key.endswith(" project"):
+                street = authority_key.removesuffix(" project")
+                if street in self.index.directory_streets:
+                    return [ProjectResolution(text, original_name=caption.title())]
+            # An explicitly named intersection identifies a site without choosing a lot.
+            cross = re.fullmatch(r"([a-z. ]+) (?:and|&) ([a-z. ]+?)(?:,\\s*|\\n+)([a-z .]+)(?:,\\s*ca)?", caption, re.I)
+            if cross and cross[3].strip().casefold() in self.index.directory_cities:
+                roads = [site_mentions(name.strip(), project_field=True) for name in cross.groups()[:2]]
+                if all(len(road) == 1 and not road[0].door and road[0].suffix for road in roads):
+                    intersection = " & ".join(sorted(road[0].caption for road in roads))
+                    return [ProjectResolution(text, original_name=f"{intersection}, {cross[3].strip().title()}")]
         results = {}
         text = expense_site_text(text)
         for component in project_label_positions(text, self):

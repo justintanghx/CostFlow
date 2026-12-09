@@ -198,20 +198,23 @@ def test_contract_mapper_uses_same_labels_and_whole_contract_gate():
     ("7 days at 123|2 days at 999", "9 days *200", "1800", False),
     ("7 days at 123|2 days at 456|extra work", "9 days *200", "1800", False),
 ])
-def test_only_complete_single_rate_daily_schedules_expand(schedule, header, total, ready):
+def test_item_amount_is_conserved_when_daily_rate_proof_is_incomplete(schedule, header, total, ready):
     row = {"source_key": "speed_lark", "source_record_id": "anonymous-daily", "amount": total}
     entry = {"source_item_id": "original-total", "project": "Labor", "amount": total,
              "work_description": f"Example worker {header}\n{schedule}"}
     original = deepcopy(entry)
     result = adapt_source_transaction(row, project_resolver=resolver(),
         vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]), structured_details=[entry])
-    assert result.ready is ready, result.reasons
-    assert entry == original
+    assert result.ready and entry == original
+    assert sum(item.amount_minor for item in result.details) == result.total_minor
+    assert [item.project_id for item in result.details] == ["A", "" if "999" in schedule else "B"]
     if ready:
-        assert [(item.project_id, item.amount_minor) for item in result.details] == [("A", 140000), ("B", 40000)]
+        assert [item.amount_minor for item in result.details] == [140000, 40000]
         assert all(item["amount_basis"] == "explicit_days_times_daily_rate" for item in result.raw_details)
     else:
-        assert len(result.details) == 1 and result.details[0].project_id == ""
+        assert all(item.get("amount_basis") != "explicit_days_times_daily_rate" for item in result.raw_details)
+        if "16h" in schedule or "999" in schedule:
+            assert [item.amount_minor for item in result.details] == [140000, 40000]
 
 
 @pytest.mark.parametrize("packet_valid", [True, False])
@@ -359,3 +362,23 @@ def test_shared_parent_and_work_package_address_resolve_to_the_observed_base():
         assert [p.project_id for p in projects.field_projects(caption, project_field=True)] == ["P"]
     assert [p.project_id for p in projects.field_projects("810 Sample Road LOT 04", project_field=True)] == ["C"]
     assert [p.project_id for p in projects.field_projects("810 Other Rd", project_field=True)] == ["U"]
+
+def test_original_timesheet_amounts_precede_weights_and_partial_sites_keep_their_share():
+    row = {"source_key": "speed_lark", "source_record_id": "bound-wages", "amount": "100"}
+    entry = {"source_item_id": "wages", "project": "Labor", "amount": "100",
+             "work_description": "1 day at 123 $60\n2 days at 456\n2 days at 999"}
+    result = adapt_source_transaction(row, project_resolver=resolver(),
+        vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]), structured_details=[entry])
+    assert result.ready
+    assert [(r.project_id, r.amount_minor) for r in result.details] == [("A", 6000), ("B", 2000), ("", 2000)]
+
+
+def test_slash_list_in_bound_item_shares_only_its_own_cents():
+    row = {"source_key": "speed_lark", "source_record_id": "declared-sites", "amount": "40"}
+    entries = [{"source_item_id": "one", "project": "123/456/999", "amount": "30"},
+               {"source_item_id": "two", "project": "123 Maple Avenue", "amount": "10"}]
+    result = adapt_source_transaction(row, project_resolver=resolver(),
+        vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]), structured_details=entries)
+    assert result.ready
+    assert [(r.project_id, r.amount_minor) for r in result.details] == [
+        ("A", 1000), ("B", 1000), ("", 1000), ("A", 1000)]
