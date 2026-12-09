@@ -25,6 +25,9 @@ from costflow.services.runtime_presentation import (
     _door_only_name,
     contract_award_status_translation_key,
 )
+from costflow.services.runtime_presentation import (
+    _recognized_vendor_display as _flow_vendor_display,
+)
 
 from .. import cost_rollup, ui_colors
 from ..amount_classifier import BASIS_MANUAL as _BASIS_MANUAL
@@ -610,14 +613,9 @@ def build_contract_ledger_rows(
             return raw_name, "", "unmatched"
         try:
             res = vendor_resolver.resolve(raw_name)
-            if getattr(res, "state", "") in ("confirmed", "suggested") and getattr(
-                res, "vendor_name", ""
-            ):
-                return (
-                    str(res.vendor_name),
-                    str(getattr(res, "vendor_id", "") or ""),
-                    str(getattr(res, "state", "") or "confirmed"),
-                )
+            if getattr(res, "vendor_id", "") and res.state == "confirmed":
+                return str(res.vendor_name), str(res.vendor_id), "confirmed"
+            return raw_name, "", str(res.state or "unmatched")
         except Exception:  # noqa: BLE001 — 解析失败回退原名, 不崩渲染
             pass
         return raw_name, "", "unmatched"
@@ -1595,17 +1593,11 @@ def _populate(
             )
         # 识别供应商名称 per-flow(loader 存 Record.derived)。同一套色规则。
         _vd = getattr(rec, "derived", None) or {}
-        _vname = str(_vd.get("recognized_vendor_name") or "").strip()
+        _vname = _recognized_payee_name(rec)
         _vstate = str(_vd.get("recognized_vendor_state") or "")
         _vid = str(_vd.get("recognized_vendor_id") or "").strip()
-        if not _vid and _vstate != "user":
-            _vname = ""
-        if _vname:
-            cells["recognized_vendor_name"] = _vname
-        else:
-            _payee = str(rec.get("payee") or "").strip()
-            cells["recognized_vendor_name"] = _payee or _ui_t("bucket.vendor.empty")
-        _vendor_empty = not _vname and not str(rec.get("payee") or "").strip()
+        _vendor_empty = not _vname
+        cells["recognized_vendor_name"] = _vname if _vstate == "user" else _vname or _ui_t("bucket.vendor.empty")
         grow.raw_cells["recognized_vendor_bucket_id"] = (
             EMPTY_VENDOR_LABEL if _vendor_empty else ""
         )
@@ -3004,7 +2996,7 @@ def _build_supplier_view(
             continue
         vd = getattr(rec, "derived", None) or {}
         vid = str(vd.get("recognized_vendor_id") or "").strip()
-        payee = str(rec.get("payee") or "").strip()
+        payee = str(rec.get("payee") or "").strip() if vid else _recognized_payee_name(rec)
         if vid and vid in master_key_by_vid:
             target = clusters[master_key_by_vid[vid]]  # ① 正常识别
         elif not payee:
@@ -3099,10 +3091,9 @@ def _build_supplier_view(
 def _recognized_payee_name(rec: Record) -> str:
     """一条流程的「识别供应商名称」: 冻结识别名(rec.derived) → 回退原始 payee。"""
     vd = getattr(rec, "derived", None) or {}
-    name = str(vd.get("recognized_vendor_name") or "").strip()
-    if name:
-        return name
-    return str(rec.get("payee") or "").strip()
+    if vd.get("recognized_vendor_state") == "user":
+        return str(vd.get("recognized_vendor_name") or "").strip()
+    return _flow_vendor_display({**vd, "payee": rec.get("payee")})
 
 
 def _norm_name(value) -> str:

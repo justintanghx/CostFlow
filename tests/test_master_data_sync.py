@@ -117,6 +117,27 @@ class MasterDataSyncTest(unittest.TestCase):
         row = dao.all_rows()[0]
         self.assertIn(row["recognized_project_name"], (None, ""))
 
+    def test_recovery_keeps_observed_captions_manual_clear_and_source_text(self):
+        from costflow.services.runtime_presentation import flow_display_aliases
+
+        dao = FlowTransactionDAO(self.db)
+        payees = ["Build", "Hearth Supply, LLC.", "HEARTH SUPPLY LLC", "Build Partners LLC"]
+        dao.replace_source("ramp", [
+            {"source_key": "ramp", "source_row": i, "record_key": str(i), "payee": payee}
+            for i, payee in enumerate(payees, 1)])
+        dao.update_vendor_recognition("4", vendor_id="", vendor_name="", state="user", method="user", score=1.0)
+        for _ in range(2):
+            self.service().recognize_and_persist_all(self.db)
+            rows = dao.all_rows()
+            self.assertEqual([r["payee"] for r in rows], payees)
+            self.assertEqual([r["recognized_vendor_id"] for r in rows], [""] * 4)
+            self.assertEqual([r["recognized_vendor_name"] for r in rows],
+                             ["Build", "Hearth Supply, LLC.", "Hearth Supply, LLC.", ""])
+            self.assertEqual(rows[0]["recognized_vendor_state"], "suggested")
+            for row in rows:
+                self.assertEqual(flow_display_aliases({**row, "level": 0})["recognized_vendor_name"],
+                                 row["recognized_vendor_name"])
+
     def test_project_number_from_source_project_token_is_unmatched(self):
         result = self.service().recognize_project({"source_project_token": "S1000-00"})
 

@@ -1564,12 +1564,20 @@ def _recognized_project_display(values: Mapping[str, Any]) -> str:
 
 
 def _recognized_vendor_display(values: Mapping[str, Any]) -> str:
-    name = _text(values.get("recognized_vendor_name") or values.get("vendor_name"))
+    name = _text(values.get("recognized_vendor_name", values.get("vendor_name")))
     state = _text(values.get("recognized_vendor_state") or values.get("vendor_state"))
-    if state != "user" and not (values.get("recognized_vendor_id") or values.get("vendor_id")):
-        if "raw_payee" in values or "payee" in values:
-            return _text(values.get("raw_payee") or values.get("payee"))
-    return name or _text(values.get("payee"))
+    raw = _text(values.get("raw_payee") or values.get("payee"))
+    if state == "user":
+        if values.get("vendor_recognition_schema_version") == "vendor_names.v7" or values.get("recognized_vendor_method"):
+            return name
+        return name or raw
+    if (values.get("recognized_vendor_id") or values.get("vendor_id")
+            or values.get("vendor_recognition_schema_version") == "vendor_names.v7"
+            or values.get("recognized_vendor_method") == "original_name"):
+        return name or raw
+    if "raw_payee" in values or "payee" in values:
+        return raw
+    return name
 
 
 def _effective_in_dynamic_token(values: Mapping[str, Any]) -> str:

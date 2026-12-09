@@ -524,7 +524,7 @@ def test_standard_preference_keeps_suggested_owner_out_of_financial_rollup() -> 
     assert _vendor_resolver_from_rows(masters).resolve(source["payee"]).vendor_id == ""
     resolved = _resolve_row(source, resolver=resolver, master_by_id=by_id, overrides={})
     assert (resolved.state, resolved.method, resolved.vendor_id) == ("suggested", "fuzzy_token", "")
-    assert resolved.vendor_name == "Example State Lumber"  # Candidate remains available for review.
+    assert resolved.vendor_name == "Example State Lumer"  # An unbound suggestion cannot rename the payee.
     leaf = {"project_id": "project", "raw_payee": source["payee"],
             "recognized_vendor_id": resolved.vendor_id, "split_amount": "100.00"}
     rows = _supplier_rollup_rows(masters=masters, leaf_rows=[leaf])
@@ -538,6 +538,40 @@ def test_standard_preference_keeps_suggested_owner_out_of_financial_rollup() -> 
         "recognized_vendor_id": manual.vendor_id}])
     assert [(r.group_key, r.split_amount) for r in manual_rows if r.split_amount] == [
         ("master:supplement-B", Decimal("100.00"))]
+
+
+def test_unlisted_caption_only_unifies_safe_spelling_and_reuses_previous_batches():
+    from business_api.vendor_supplier_jobs import _resolve_row, _unlisted_captions
+
+    resolver = VendorResolver(VendorIndex([]))
+    names = ["Greenleaf Electric, LLC.", "Greenleaf Electric, LLC.", "GREENLEAF ELECTRIC LLC",
+             "Greenleaf Electric Inc.", "Branch 1.5", "Branch 15", ""]
+    rows = [_resolve_row({"record_key": str(i), "payee": name},
+                         resolver=resolver, master_by_id={}, overrides={}) for i, name in enumerate(names)]
+    changed = _unlisted_captions(rows, [])
+    assert [r.vendor_name for r in changed] == [names[0], names[0], names[0], *names[3:]]
+    assert [r.raw_payee for r in changed] == names
+    assert all(not r.vendor_id for r in changed)
+    assert _unlisted_captions([rows[2]], [names[0]])[0].vendor_name == names[0]
+    assert _unlisted_captions(rows, [names[0], names[2]]) == changed
+
+
+def test_unlisted_separators_keep_joined_parties_and_account_numbers_distinct():
+    from costflow.services.supplier_identity import unlisted_supplier_captions
+
+    pairs = [("O’Neil Jr. / Laurel Tree Co", "O'Neil Jr/Laurel Tree Co"),
+             ("Guild A-B.,Inc.", "Guild A-B., Inc"), ("99-Green", "99 Green"),
+             ("Cedar's Florist Studio", "Cedars Florist Studio"),
+             ("County of Silver Oaks", "Silver Oaks County"),
+             ("Silver Water Board (SWB)", "Silver Water Board")]
+    distinct = ["O'Neil Jr", "O'Neil Jr / Lane Tree Co", "Account 99-Green", "Account 99 Green",
+                "1,200", "1200", "Ann's Roe", "Anns Roe", "Guild A B., Inc", "City of Silver Oaks",
+                "Other Water Board (SWB)", "Silver Water Board (SF)"]
+    names = [n for pair in pairs for n in pair] + distinct
+    captions = unlisted_supplier_captions(names)
+    for left, right in pairs:
+        assert captions[left] == captions[right]
+    assert [captions[n] for n in distinct] == distinct
 
 
 def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_rows() -> None:
@@ -612,7 +646,7 @@ def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_
             "raw_payee": "Mystery Payee",
             "vendor_id": "",
             "vendor_number": "",
-            "vendor_name": "",
+            "vendor_name": "Mystery Payee",
             "state": "unmatched",
             "method": "",
             "score": 0.0,

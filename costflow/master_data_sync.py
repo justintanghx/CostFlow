@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, Iterable, List, Mapping, Optional
 
 from .db import Database, MasterDataMirrorDAO
@@ -383,46 +383,40 @@ def rerecognize_unmatched_vendors(records, vendor_resolver, *, valid_vendor_ids=
     - 能匹配到新供应商 → 更新
     - 匹配不到 → 清空 vendor_id, state=unmatched (不再显示已删供应商旧名称)
     """
-    changed: list = []
+    from .services.supplier_identity import observed_vendor_resolution, unlisted_supplier_captions
+
     if vendor_resolver is None:
-        return changed
-    for rec in records or []:
+        return []
+    pending = []
+    retained = []
+    for rec in records or ():
         derived = getattr(rec, "derived", None) or {}
-        if str(derived.get("recognized_vendor_state") or "") == "user":
-            continue  # 人工确认 → 冻结
-        vid = str(derived.get("recognized_vendor_id") or "").strip()
-        if vid:
-            # 有 ID: 检查是否孤儿(仅当传入了 valid_vendor_ids)
-            if valid_vendor_ids is None or vid in valid_vendor_ids:
-                continue  # 有效 ID 或不检查孤儿 → 冻结
-            # Case B: 孤儿 ID → 往下走重识别
-        # Case A (vid 空) 或 Case B (vid 孤儿) → 尝试重识别
-        payee = str((rec.get("payee") if hasattr(rec, "get") else "") or "").strip()
-        if not payee:
+        if derived.get("recognized_vendor_state") == "user":
             continue
-        try:
-            res = vendor_resolver.resolve(payee)
-        except Exception as e:  # pragma: no cover - defensive
-            print(f"rerecognize_unmatched_vendors resolve warning: {e}")
+        vid = derived.get("recognized_vendor_id")
+        if vid and (valid_vendor_ids is None or vid in valid_vendor_ids):
             continue
-        d = getattr(rec, "derived", None)
-        if d is None:
-            d = {}
-            rec.derived = d
-        if not getattr(res, "vendor_id", ""):
-            # 匹配不到:
-            # Case A: 还是认不出 → 原样不动(不产生无谓写入)
-            # Case B: 孤儿, 清空旧 ID, 标 unmatched(不再显示已删供应商名称)
-            if vid:
-                d["recognized_vendor_id"] = ""
-                d["recognized_vendor_name"] = ""
-                d["recognized_vendor_state"] = "unmatched"
-                changed.append(rec)
+        source = derived.get("original_source") or getattr(rec, "effective", None) or {"payee": rec.get("payee")}
+        resolution = observed_vendor_resolution(source, vendor_resolver)
+        if not resolution.vendor_name and not vid and not derived.get("recognized_vendor_name"):
             continue
-        d["recognized_vendor_id"] = res.vendor_id
-        d["recognized_vendor_name"] = res.vendor_name
-        d["recognized_vendor_state"] = res.state
-        changed.append(rec)
+        pending.append((rec, resolution))
+        if derived.get("recognized_vendor_method") == "original_name":
+            retained.append(derived.get("recognized_vendor_name") or "")
+    captions = unlisted_supplier_captions((v.vendor_name for _, v in pending if not v.vendor_id), retained)
+    changed = []
+    for rec, resolution in pending:
+        name = resolution.vendor_name if resolution.vendor_id else captions.get(resolution.vendor_name, resolution.vendor_name)
+        updates = {"recognized_vendor_id": resolution.vendor_id, "recognized_vendor_name": name,
+                   "recognized_vendor_state": resolution.state,
+                   "recognized_vendor_method": resolution.method if resolution.vendor_id else "original_name",
+                   "recognized_vendor_score": resolution.score}
+        derived = getattr(rec, "derived", None)
+        if derived is None:
+            rec.derived = derived = {}
+        if any(derived.get(key) != value for key, value in updates.items()):
+            derived.update(updates)
+            changed.append(rec)
     return changed
 
 
@@ -588,7 +582,13 @@ class FlowRecognitionService:
         row = _row_values(row_or_record)
         record_key = _clean(row.get("record_key"))
         project = self.recognize_project(row)
-        vendor = self.recognize_vendor(row)
+        source = row
+        if isinstance(row_or_record, Record):
+            derived = row_or_record.derived
+            source = derived.get("original_source") or row
+            if derived.get("recognized_vendor_state") == "user":
+                source = {**source, **derived}
+        vendor = self.recognize_vendor(source)
         return FlowRecognitionResult(record_key=record_key, project=project, vendor=vendor)
 
     def recognize_project(self, row: Mapping[str, object]) -> ProjectResolution:
@@ -617,10 +617,15 @@ class FlowRecognitionService:
         return ProjectResolution(raw_token=primary, state="unmatched", method="none")
 
     def recognize_vendor(self, row: Mapping[str, object]) -> VendorResolution:
-        raw_name = _first_text(row, ("raw_vendor_name", "payee", "flow_payee", "vendor_name"))
-        if not raw_name:
-            return VendorResolution(raw_name="", state="unmatched", method="none", score=0.0)
-        return self.vendor_resolver.resolve(raw_name)
+        from .services.supplier_identity import observed_vendor_resolution
+
+        if row.get("recognized_vendor_state") == "user":
+            return VendorResolution(raw_name=_clean(row.get("payee")), vendor_id=_clean(row.get("recognized_vendor_id")),
+                                    vendor_name=_clean(row.get("recognized_vendor_name")), state="user",
+                                    method=_clean(row.get("recognized_vendor_method")), score=float(row.get("recognized_vendor_score") or 0))
+        payee = _first_text(row, ("payee", "raw_vendor_name", "flow_payee", "vendor_name"))
+        result = observed_vendor_resolution({**row, "payee": payee}, self.vendor_resolver)
+        return result if result.vendor_id else replace(result, method="original_name")
 
     def recognize_flow_transactions(self, db: Database) -> List[FlowRecognitionResult]:
         from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled

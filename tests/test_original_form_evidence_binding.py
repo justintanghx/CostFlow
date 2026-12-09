@@ -227,3 +227,27 @@ def test_inventory_comparison_ignores_only_server_proof_not_business_change():
     enriched["amount"] = "11"
     assert not _matches_source_upload_hash(enriched, "payment_lark", client_hash)
     assert not _matches_source_upload_hash(enriched, "payment_lark", full_hash)
+
+def test_missing_supplier_uses_only_a_bound_consistent_native_invoice_issuer():
+    from costflow.integrations.native_approval_source import SCHEMA
+    from costflow.integrations.source_flow_evidence import observed_supplier_name
+    from costflow.services.supplier_identity import supplier_resolver
+
+    resolver = supplier_resolver([{"vendor_id": "a", "vendor_name": "Northern Concrete"},
+                                  {"vendor_id": "b", "vendor_name": "West Roofing"}])
+    packet = {"schema": SCHEMA, "source_identity": ["speed_lark", "native-id"],
+              "approval_code": "ea761c59-6afc-4c28-80e0-ebbbcc799443", "total_minor": 15000,
+              "tenant_key": "tenant", "instance_code": "native-id", "request_no": "S123",
+              "currency": "USD", "contract_supplier": ""}
+    def observed(details, **changes):
+        row = {"source_key": "speed_lark", "source_record_id": "native-id", "request_no": "S123",
+               "amount": 150, "payee": "", "original_form": {**packet, "native_details": details}}
+        return observed_supplier_name({**row, **changes}, resolver)
+
+    first = {"project": "125 Sample Ave\nNorthern Concrete\nSlab\nInvoice Number: 21"}
+    other = {"work_description": "West Roofing\nRoof replacement\nInvoice Amount: $150.00"}
+    assert observed([first, first], payee="$150.00") == "Northern Concrete"
+    assert observed([first], amount=151) == ""
+    assert observed([first, other]) == ""
+    assert observed([{"work_description": "Bill to\nNorthern Concrete\nInvoice Number: 21"}]) == ""
+    assert observed([{"work_description": "Northern Concrete\nDrop off equipment"}]) == ""

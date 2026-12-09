@@ -39,7 +39,7 @@ from .canonical_cost_facts import effective_contract_ids_sql
 from .currency import BASE_CURRENCY
 from .financial_authority import p1_effective_in_dynamic_sql
 from .financial_consistency import build_financial_contract
-from .leaf_cell_overrides import leaf_override_sql
+from .leaf_cell_overrides import leaf_override_sql, recognized_vendor_caption_sql
 from .models import UserContext
 from .postgres_mutations import source_project_tokens
 from .project_analysis_outputs import (
@@ -2642,7 +2642,8 @@ class PostgresReadModelProvider:
                         coalesce(source.payer, '') as payer,
                         coalesce(source.payee, '') as raw_payee,
                         {leaf_override_sql("recognized_vendor_id", "coalesce(vendor.recognized_vendor_id, '')")} as vendor_id,
-                        {leaf_override_sql("recognized_vendor_name", "coalesce(nullif(vendor.recognized_vendor_name, ''),source.payee,'')")} as vendor_name,
+                        {leaf_override_sql("recognized_vendor_name", recognized_vendor_caption_sql())} as vendor_name,
+                        vendor.recognition_schema_version as vendor_recognition_schema_version,
                         case when manual.leaf_overrides_json::jsonb ? 'recognized_vendor_name' then 'user'
                              else coalesce(vendor.recognized_vendor_state, '') end as vendor_state,
                         coalesce(source.flow_type, '') as flow_type,
@@ -4947,6 +4948,8 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "vendor_id": _text(row.get("vendor_id")),
         "vendor_name": _text(row.get("vendor_name")),
         "vendor_state": _text(row.get("vendor_state")),
+        **({"vendor_recognition_schema_version": row["vendor_recognition_schema_version"]}
+           if row.get("vendor_recognition_schema_version") else {}),
         "desc_reason": _text(row.get("desc_reason")),
         "desc_details": _text(row.get("desc_details")),
         "desc_project": _text(row.get("desc_project")),
@@ -5576,9 +5579,9 @@ def _flow_query_cell_sql(
     if key == "payer":
         return "coalesce(source.payer, '')"
     if key == "payee":
-        return "coalesce(nullif(source.payee, ''), vendor.recognized_vendor_name, '')"
+        return "coalesce(source.payee, '')"
     if key == "recognized_vendor_name":
-        return leaf_override_sql("recognized_vendor_name", "coalesce(nullif(vendor.recognized_vendor_name, ''), source.payee, '')")
+        return leaf_override_sql("recognized_vendor_name", recognized_vendor_caption_sql())
     if key == "flow_type":
         return "coalesce(source.flow_type, '')"
     if key == "request_no":

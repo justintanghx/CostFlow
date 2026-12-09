@@ -13,6 +13,7 @@ from decimal import Decimal
 
 from .canonical_cost_facts import canonical_flow_cost_facts_cte, effective_contract_ids_sql
 from .change_events import canonical_content_hash
+from .leaf_cell_overrides import unlisted_supplier_caption_sql
 from .project_grouping import project_group_sql
 
 
@@ -163,8 +164,8 @@ async def publish_resolved_financial_leaf_outputs(cur, *, org_id, source_key, so
     await cur.execute(f"""with {canonical_flow_cost_facts_cte(record_scoped=source_records is not None)}
         select fact.row_id,fact.project_id,fact.cost_code,fact.split_amount,fact.include_in_dynamic,
           case when vendor.vendor_id is not null then 'master:'||vendor.vendor_id
-            when nullif(btrim(coalesce(nullif(fact.leaf_vendor_name,''),resolution.raw_payee)), '') is not null
-              then 'unmatched:'||btrim(coalesce(nullif(fact.leaf_vendor_name,''),resolution.raw_payee))
+            when nullif(btrim({unlisted_supplier_caption_sql()}), '') is not null
+              then 'unmatched:'||btrim({unlisted_supplier_caption_sql()})
             else 'empty:' end as supplier_group,
           {effective_contract_ids_sql()} as contract_ids_json
         from canonical_flow_cost_facts fact

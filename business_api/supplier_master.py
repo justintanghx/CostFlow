@@ -4,6 +4,7 @@ import hashlib
 import uuid
 from collections import defaultdict
 
+from costflow.project_map import non_supplier_label
 from costflow.services.supplier_identity import supplier_resolver, supplier_spelling_key
 
 SUPPLIER_MASTER_LOCK = 0x4346_564D
@@ -105,7 +106,7 @@ async def supplement_refresh_suppliers(cur, job, *, source_key=""):
     groups = defaultdict(list)
     for row in await cur.fetchall():
         name = row["name"]
-        if name.casefold() in exact_names or resolver.resolve(name).state == "confirmed":
+        if non_supplier_label(name) or name.casefold() in exact_names or resolver.resolve(name).state == "confirmed":
             continue
         groups[supplier_spelling_key(name)].append(name)
     changed = []

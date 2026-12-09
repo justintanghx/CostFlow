@@ -92,6 +92,7 @@ from costflow.services.project_fact_views import (
 
 from .cache_memory import retained_payload_bytes
 from .canonical_cost_facts import canonical_flow_cost_facts_cte, effective_contract_ids_sql
+from .leaf_cell_overrides import recognized_vendor_caption_sql, unlisted_supplier_caption_sql
 from .project_grouping import project_directory_sql, project_group_sql
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
@@ -1138,8 +1139,8 @@ def read_cost_scope_flow_rows(fetchall: QueryRunner, *, org_id: str,
                    fact.include_in_dynamic_revision as cell_state_revision,
                    fact.remark_state_revision,
                    coalesce(fact.leaf_vendor_id,vendor.recognized_vendor_id,'') as vendor_id,
-                   coalesce(fact.leaf_vendor_name,nullif(vendor.recognized_vendor_name,''),
-                            nullif(fact.payee,''),'') as vendor_name,
+                   coalesce(fact.leaf_vendor_name,{recognized_vendor_caption_sql("fact.payee")}) as vendor_name,
+                   vendor.recognition_schema_version as vendor_recognition_schema_version,
                    case when fact.leaf_vendor_name is not null then 'user'
                         else coalesce(vendor.recognized_vendor_state,'') end as vendor_state,
                    override.contract_ids_json as override_contract_ids_json,
@@ -1827,18 +1828,15 @@ def _load_supplier_rows(
         with {canonical_flow_cost_facts_cte()}, {masters_cte} eligible as (
           select case when master.vendor_id is not null
                       then 'master:' || master.vendor_id
-                      when coalesce(fact.leaf_vendor_name,nullif(resolution.raw_payee,''),
-                                    nullif(fact.payee,''),'')<>''
-                      then 'unmatched:' || coalesce(
-                           fact.leaf_vendor_name,nullif(resolution.raw_payee,''),nullif(fact.payee,''))
+                      when {unlisted_supplier_caption_sql()}<>''
+                      then 'unmatched:' || {unlisted_supplier_caption_sql()}
                       else 'empty:' end as group_key,
                  case when master.vendor_id is not null
                       then 'confirmed' else 'unconfirmed' end as section,
                  coalesce(master.vendor_id,'') as vendor_id,
                  coalesce(master.vendor_number,'') as vendor_number,
                  case when master.vendor_id is not null then master.vendor_name
-                      else coalesce(fact.leaf_vendor_name,nullif(resolution.raw_payee,''),
-                                    nullif(fact.payee,''),'') end as vendor_name,
+                      else {unlisted_supplier_caption_sql()} end as vendor_name,
                  coalesce(master.scope_of_work,'') as vendor_scope_of_work,
                  coalesce(master.scope_cost_codes,'') as vendor_scope_cost_codes,
                  coalesce(master.is_supplemental,false) as is_supplemental,

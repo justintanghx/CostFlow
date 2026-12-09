@@ -1042,3 +1042,35 @@ def test_earlier_payment_rows_reach_official_import_without_duplicate_cost(postg
             await repo._pool.close()
 
     _run_async(scenario())
+
+def test_vendor_rebuild_binds_native_payment_amount_and_inactive_status(postgres_dsn):
+    from psycopg.types.json import Jsonb
+
+    from business_api.vendor_supplier_jobs import _projected_source_rows
+    from costflow.integrations.native_approval_source import SCHEMA
+    from costflow.integrations.source_flow_evidence import source_supplier_name
+
+    async def scenario():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repo._pool.connection() as conn, conn.cursor() as cur:
+                packet = {"schema": SCHEMA, "source_identity": ["payment_lark", "native-id"],
+                          "approval_code": "bd3715b7-879f-4014-b3cb-43d3eff9fdb5",
+                          "instance_code": "native-id", "tenant_key": "tenant", "request_no": "P1",
+                          "total_minor": 1250, "currency": "", "unmarked_inactive_amount": True,
+                          "native_details": [], "contract_supplier": "Original Supplier"}
+                await cur.execute("""insert into source_transactions(source_key,record_key,source_record_id,
+                    request_no,amount,status,payee,raw_json) values
+                    ('payment_lark','p1','native-id','P1',12.50,'Recalled','',%s)""",
+                    (Jsonb({"_original_form": packet}),))
+                await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,
+                    record_id,row_id,level,sort_order,is_leaf,output_revision)
+                    values('local','payment_lark','p1',1,'payment-leaf',1,1,true,1)""")
+                [row] = await _projected_source_rows(cur, source_key="payment_lark", source_records=None)
+                assert source_supplier_name(row) == "Original Supplier"
+                assert source_supplier_name({**row, "amount": "12.51"}) == ""
+                assert source_supplier_name({**row, "status": "Approved"}) == ""
+        finally:
+            await repo._pool.close()
+
+    _run_async(scenario())

@@ -359,6 +359,8 @@ class VendorResolution:
     state: str = "unmatched"
     method: str = ""
     score: float = 0.0
+    # Attested equivalent fallback spelling when a master candidate is unbound.
+    unlisted_name: str = ""
 
     @property
     def key(self) -> str:
@@ -2142,6 +2144,57 @@ _VENDOR_TRADE_WORDS = {
     "mech": "mechanical", "roofg": "roofing",
 }
 
+# Inflect common trade nouns only. Brand names, surnames, numbers and word
+# order remain literal (e.g. "Bears" cannot become "Bear").
+_VENDOR_TRADE_PLURALS = {
+    "builders": "builder", "cabinets": "cabinet", "doors": "door",
+    "rentals": "rental", "services": "service", "solutions": "solution",
+    "systems": "system", "windows": "window",
+}
+
+_PAYEE_AMOUNT = re.compile(
+    r"[+-]?\s*(?:(?:[$€£¥]|usd\s*)\s*\d[\d,]*(?:\.\d+)?|"
+    r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{2})",
+    re.IGNORECASE,
+)
+
+
+def non_supplier_label(value) -> bool:
+    """Reject explicit missing-value labels and money-only fields, leaving names intact."""
+    text = _name_key(value)
+    if text.startswith("(") and text.endswith(")"):
+        text = text[1:-1].strip()
+    return (not text or text in {"n/a", "na", "n.a", "n.a.", "not applicable", "未填写", "不适用"}
+            or bool(_PAYEE_AMOUNT.fullmatch(text)))
+
+
+def government_supplier_key(value) -> str:
+    """Use the complete jurisdiction and agency, including governmental level."""
+    name = _name_text(value)
+    text = _name_key(name)
+    before = re.fullmatch(r"(city|town|county) of ([^\W\d_]+(?: [^\W\d_]+)*)", text)
+    after = re.fullmatch(r"([^\W\d_]+(?: [^\W\d_]+)*) (city|town|county)", text)
+    if before or after:
+        level, place = before.groups() if before else reversed(after.groups())
+        # Accent folding is limited to the jurisdictional spelling; all place
+        # words and the level remain required (e.g. Hills, town vs. city).
+        place = "".join(c for c in unicodedata.normalize("NFD", place) if not unicodedata.combining(c))
+        return f"{level} of {place}"
+    agency = re.fullmatch(r"(.+\b(?:Board|Department|Authority|Agency|Commission|District))"
+                          r"(?:\s*\(([A-Z]{2,8}(?: [A-Z]{2,8})?)\))?", name,
+                          flags=re.IGNORECASE)
+    if not agency:
+        return ""
+    full, abbreviation = agency.groups()
+    if abbreviation:
+        words = _name_key(full).split()
+        parts = abbreviation.casefold().split()
+        initials = "".join(w[0] for w in words)
+        if (len(parts) == 1 and parts[0] != initials or
+                len(parts) == 2 and not (words[0].startswith(parts[0]) and parts[1] == initials[1:])):
+            return ""
+    return _name_key(full)
+
 
 def _near_token_overlap(words_a: set, words_b: set) -> int:
     """近似 token 重叠数（条11 后续·owner 2026-06-15「加强识别机制」）。
@@ -2196,9 +2249,13 @@ def _vendor_profile(name: str, *, strict: bool = False) -> dict:
     words = [_VENDOR_TRADE_WORDS.get(w, w) for w in re.findall(r"[^\W_]+", folded)
              if w and w not in stop_words]
     compact = "".join(words) or "".join(re.findall(r"[^\W_]+", folded))
+    trade_key = ()
+    if strict and len(forms) == 1 and len(words) >= 2:
+        trade_key = (forms, tuple(_VENDOR_TRADE_PLURALS.get(w, w) for w in words))
     return {
         "raw": raw,
         "legal_forms": forms,
+        "trade_key": trade_key,
         "key": compact,
         "words": set(words),
         "word_count": len(words),
@@ -2218,24 +2275,31 @@ class VendorIndex:
             v.vendor_number.upper(): v for v in self.all if v.vendor_number
         }
         self.by_name_lower: Dict[str, Vendor] = {v.name.casefold(): v for v in self.all if v.name}
+        matchable = [v for v in self.all if not non_supplier_label(v.name)]
         self._name_candidates: dict[str, dict[str, Vendor]] = {}
-        for vendor in self.all:
+        for vendor in matchable:
             if vendor.name:
                 self._name_candidates.setdefault(_name_key(vendor.name), {})[vendor.vendor_id] = vendor
         self._profiles: List[Tuple[dict, Vendor]] = [
-            (_vendor_profile(v.name, strict=strict_contains), v) for v in self.all if v.name
+            (_vendor_profile(v.name, strict=strict_contains), v) for v in matchable
         ]
         self._name_choices = [(_name_key(v.name), re.compile(r"(?<!\w)" + re.escape(_name_key(v.name)) + r"(?!\w)"), v)
-                              for v in self.all if sum(character.isalnum() for character in _name_key(v.name)) >= 3]
+                              for v in matchable if sum(character.isalnum() for character in _name_key(v.name)) >= 3]
         self._normalized_candidates: dict[str, dict[str, Vendor]] = {}
+        self._trade_candidates: dict[tuple, dict[str, Vendor]] = {}
+        self._government_candidates: dict[str, dict[str, Vendor]] = {}
         for profile, vendor in self._profiles:
             if len(profile["key"]) >= 3:
                 self._normalized_candidates.setdefault(profile["key"], {})[vendor.vendor_id] = vendor
+            if profile["trade_key"]:
+                self._trade_candidates.setdefault(profile["trade_key"], {})[vendor.vendor_id] = vendor
+            if government_key := government_supplier_key(vendor.name):
+                self._government_candidates.setdefault(government_key, {})[vendor.vendor_id] = vendor
 
     def resolve_one(self, raw_name: str) -> VendorResolution:
         raw = _name_text(raw_name)
-        if not raw:
-            return VendorResolution(raw_name="")
+        if non_supplier_label(raw):
+            return VendorResolution(raw_name=raw)
         label = _VENDOR_NUMBER_LABEL.fullmatch(raw)
         if label:
             number, name = label.groups()
@@ -2250,8 +2314,13 @@ class VendorIndex:
             return VendorResolution(raw_name=raw, state="ambiguous", method="exact_name", score=1.0)
         if exact:
             return self._wrap(raw, next(iter(exact.values())), "exact_name", 1.0, "confirmed")
+        government = self._government_candidates.get(government_supplier_key(raw), {})
+        if len(government) > 1:
+            return VendorResolution(raw_name=raw, state="ambiguous", method="government_name")
+        if government:
+            return self._wrap(raw, next(iter(government.values())), "government_name", 1.0, "confirmed")
         if not self.strict_contains:
-            legacy_hits = [v for v in self.all if folded in _name_key(v.name) or _name_key(v.name) in folded]
+            legacy_hits = [v for _, v in self._profiles if folded in _name_key(v.name) or _name_key(v.name) in folded]
             if len(legacy_hits) == 1:
                 return self._wrap(raw, legacy_hits[0], "contains", 0.92, "confirmed")
         if sum(character.isalnum() for character in folded) < 3:
@@ -2265,6 +2334,11 @@ class VendorIndex:
             return VendorResolution(raw_name=raw, state="ambiguous", method="normalized", score=1.0)
         if normalized:
             return self._wrap(raw, next(iter(normalized.values())), "normalized", 1.0, "confirmed")
+        trade = self._trade_candidates.get(profile["trade_key"], {})
+        if len(trade) > 1:
+            return VendorResolution(raw_name=raw, state="ambiguous", method="trade_inflection")
+        if trade:
+            return self._wrap(raw, next(iter(trade.values())), "trade_inflection", 1.0, "confirmed")
         pattern = re.compile(r"(?<!\w)" + re.escape(folded) + r"(?!\w)")
         # Both raw and indexed names already passed the three-character gate.
         scored_by_vendor = {
@@ -2301,7 +2375,9 @@ class VendorIndex:
         if min(len(a.get("key", "")), len(b.get("key", ""))) < 3:
             return 0.0, ""
         if VendorIndex._legal_conflict(a, b):
-            return 0.86, "legal_form_conflict"
+            # A corporate suffix conflict can qualify an otherwise matching
+            # name. It cannot itself turn two unrelated firms into candidates.
+            return (0.86, "legal_form_conflict") if a["key"] == b["key"] else (0.0, "")
         if a.get("key") and a["key"] == b.get("key"):
             return 1.0, "normalized"
         if a.get("key") and b.get("acronym") and a["key"] == b["acronym"]:
@@ -2377,6 +2453,25 @@ _VENDOR_RESOLVE_MEMO_ORDER: "List[str]" = []
 _RESOLVE_MEMO_MAX = 4  # 同时只留最近几套主数据的 memo(换主数据/别名即换指纹, 旧的淘汰)
 
 
+def _same_supplier_typography(left: str, right: str) -> bool:
+    """Require unchanged words or corroborated spacing, retaining company qualifiers."""
+    def words(name):
+        name = unicodedata.normalize("NFKC", name)
+        name = re.sub(r"(?<=[a-z])(?=[A-Z][a-z])", " ", name)
+        name = re.sub(r"(?<=\w)['’](?=s\b)", "", name, flags=re.I)
+        name = re.sub(r"\s+-\s+", " ", name)
+        name = re.sub(r"(?<=[A-Za-z])&(?=[A-Za-z])", "", name)
+        return [word for word in name.casefold().replace("&", " and ").split() if word != "and"]
+
+    a, b = words(left), words(right)
+    if not a or not b or not all(w.isalpha() for w in (*a, *b)):
+        return False
+    if a == b:
+        return True
+    return ("".join(a) == "".join(b)
+            and any(len(word) >= 7 for word in set(a).intersection(b)))
+
+
 def _shared_vendor_resolve_memo(index, aliases, fuzzy_block_tokens) -> "Dict[str, VendorResolution]":
     """按 (供应商 id+名, 别名, 模糊排除 token) 内容指纹返回进程级共享 resolve memo。指纹算不出 → 退回
     独立空 dict(行为同旧, 不共享但不出错)。"""
@@ -2443,11 +2538,55 @@ class VendorResolver:
         """raw 名(已 casefold)含任一排除标记 token → 不接受模糊命中。"""
         return any(tok in key for tok in self.fuzzy_block_tokens)
 
+    def _supplemental_spelling(self, raw, standard):
+        """Recognize typography of an attested supplemental name ahead of weak hints."""
+        if standard.state not in {"suggested", "ambiguous"}:
+            return None
+        standard = replace(standard, vendor_id="")
+        profile = _vendor_profile(raw, strict=True)
+        alias_id = self.aliases.get(_name_key(raw), "")
+        alias_vendor = self.index.by_id.get(alias_id.upper()) if alias_id else None
+        if alias_vendor is not None and alias_vendor.vendor_id.upper() not in self._standard_resolver.index.by_id:
+            alias_profile = _vendor_profile(alias_vendor.name, strict=True)
+            if (profile["key"] == alias_profile["key"]
+                    and not VendorIndex._legal_conflict(profile, alias_profile)):
+                # The catalog supplies direct provenance for the fallback
+                # caption. A weak/conflicting standard keeps its UID unbound.
+                standard = replace(standard, unlisted_name=alias_vendor.name)
+        if standard.state != "suggested":
+            return standard
+        candidates = self.index._normalized_candidates.get(profile["key"], {})
+        if len(candidates) != 1:
+            return standard
+        vendor = next(iter(candidates.values()))
+        if (vendor.vendor_id.upper() in self._standard_resolver.index.by_id
+                or _name_key(raw) == _name_key(vendor.name)
+                or not _same_supplier_typography(raw, vendor.name)):
+            return standard
+        # An unlisted spelling cannot inherit an owner if its canonical name
+        # itself would have triggered a standard-directory conflict.
+        canonical = self._standard_resolver.resolve(vendor.name)
+        if canonical.state == "unmatched":
+            return VendorIndex._wrap(raw, vendor, "normalized", 1.0, "confirmed")
+        return standard
+
     def _effective_resolution(self, result: VendorResolution, key: str) -> VendorResolution:
         # Recognition must not reassign an existing supplier from a spelling
         # score or initials alone (for example, "n" versus "NEOBITS INC").
         # Identity imports choose stable IDs separately; explicit unique aliases
         # have already been confirmed before this candidate-only boundary.
+        if result.vendor_name and non_supplier_label(result.vendor_name):
+            return VendorResolution(raw_name=result.raw_name)
+        if (self._standard_resolver and result.state == "confirmed"
+                and result.method in {"normalized", "trade_inflection"}):
+            # Typography must not bypass the standard-directory check. An
+            # unspaced payee can match a supplemental spelling whose full name
+            # is ambiguous in the standard directory.
+            standard = self._standard_resolver.resolve(result.vendor_name)
+            if standard.state != "unmatched":
+                return replace(standard, raw_name=result.raw_name,
+                               vendor_id=standard.vendor_id if standard.state == "confirmed" else "",
+                               unlisted_name="" if standard.state == "confirmed" else result.vendor_name)
         if self.index.strict_contains and result.state != "confirmed":
             return replace(result, vendor_id="")
         if key in self._unconfirmed_names and result.state != "confirmed":
@@ -2456,12 +2595,17 @@ class VendorResolver:
 
     def resolve(self, raw_name: str) -> VendorResolution:
         raw = _name_text(raw_name)
+        if non_supplier_label(raw):
+            return VendorResolution(raw_name=raw)
         key = _name_key(raw)
         if key in self._alias_conflicts:
             return VendorResolution(raw_name=raw, state="ambiguous", method="alias")
         if self._standard_resolver is not None:
             standard = self._standard_resolver.resolve(raw)
             if standard.state != "unmatched":
+                equivalent = self._supplemental_spelling(raw, standard)
+                if equivalent is not None:
+                    return equivalent
                 # A suggestion/ambiguity cannot fall through into a different
                 # supplemental identity. Keep the complete original fallback
                 # index for names with no standard candidate.
@@ -2475,6 +2619,8 @@ class VendorResolver:
         if alias:
             vendor = self.index.by_id.get(alias.upper())
             if vendor is not None:
+                if non_supplier_label(vendor.name):
+                    return VendorResolution(raw_name=raw)
                 res = VendorIndex._wrap(raw, vendor, "alias", 1.0, "confirmed")
                 self._cache[key] = res
                 return res

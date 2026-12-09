@@ -117,7 +117,7 @@ def test_server_resolution_preserves_manual_override_and_unmatched_raw_name():
     resolver = VendorResolver(VendorIndex([make_vendor("a", "Supplier Alpha")]))
     row = {"record_key": "lark::fixture", "payee": "Unknown Original"}
     result = _resolve_row(row, resolver=resolver, master_by_id={}, overrides={})
-    assert result.raw_payee == "Unknown Original" and not result.vendor_id
+    assert result.raw_payee == result.vendor_name == "Unknown Original" and not result.vendor_id
     overrides = {record_id_for_key(row["record_key"]): {"recognized_vendor_id": "manual", "recognized_vendor_name": "Chosen Name"}}
     result = _resolve_row({**row, "payee": "Supplier Alpha"}, resolver=resolver, master_by_id={}, overrides=overrides)
     assert result.is_user_override and result.vendor_id == "manual" and result.vendor_name == "Chosen Name"

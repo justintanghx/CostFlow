@@ -2273,13 +2273,13 @@ def _record_from_source(source: dict[str, Any]) -> Record:
 
 
 def _stamp_record_vendor(record: Record, resolver: VendorResolver) -> None:
-    from costflow.integrations.source_flow_evidence import source_supplier_name
+    from costflow.integrations.source_flow_evidence import observed_supplier_name
     from costflow.project_map import _name_text
 
     if (record.derived or {}).get("recognized_vendor_state") == "user":
         return
     original = (record.derived or {}).get("original_source") or record.raw
-    raw_payee = _name_text(source_supplier_name(original))
+    raw_payee = _name_text(observed_supplier_name(original, resolver))
     resolution = resolver.resolve(raw_payee)
     if resolution.state not in {"confirmed", "suggested"} or not resolution.vendor_id:
         return

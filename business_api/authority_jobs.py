@@ -729,7 +729,7 @@ async def _rebuild_contract_attributions(
           leaf.recognized_project_state as current_project_state,
           leaf.cost_code as materialized_base_cost_code,
           vendor.recognized_vendor_state as supplier_recognition_state,
-          source.source_record_id,source.request_no,
+          source.source_record_id,source.request_no,source.amount,source.status,
           case when vendor.recognized_vendor_state='unmatched' then source.payee end as payee,
           case when vendor.recognized_vendor_state='unmatched' and source.source_key='payment_lark'
             then coalesce(nullif(source.raw_json::text,''),'{{}}')::jsonb->'_original_form'

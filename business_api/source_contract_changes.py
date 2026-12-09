@@ -54,7 +54,7 @@ async def incremental_contract_scope(cur, owners):
     query = f"""select l.source_key,l.record_key,{project_group_sql('l')} project_id,
             case when manual.row_id is not null then {project_group_sql('manual')} end manual_project,l.contract_allocation,
             {leaf_override_sql("recognized_vendor_id", "v.recognized_vendor_id")} vendor_id,
-            {leaf_override_sql("recognized_vendor_name", "v.recognized_vendor_name")} vendor_name,s.payee,s.source_record_id,s.request_no,
+            {leaf_override_sql("recognized_vendor_name", "v.recognized_vendor_name")} vendor_name,s.payee,s.source_record_id,s.request_no,s.amount,s.status,
             case when s.source_key='payment_lark' and nullif(v.recognized_vendor_id,'') is null
                  then s.raw_json->'_original_form' end original_form,
             coalesce(l.contract_allocation->>'contract_id'=any(%s),false)

@@ -199,8 +199,8 @@ def rerecognize_after_master_change(window) -> None:
                         vendor_id=derived.get("recognized_vendor_id", ""),
                         vendor_name=derived.get("recognized_vendor_name", ""),
                         state=derived.get("recognized_vendor_state", ""),
-                        method="auto",
-                        score=1.0,
+                        method=derived.get("recognized_vendor_method", ""),
+                        score=derived.get("recognized_vendor_score", 0.0),
                     )
 
         if hasattr(window, "_refresh_project_filter_candidates"):

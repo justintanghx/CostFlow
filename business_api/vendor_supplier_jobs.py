@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -23,19 +23,22 @@ from .canonical_cost_facts import canonical_flow_cost_facts_cte
 from .dependency_scopes import lock_projection_scope, validate_projection_scope
 from .flow_leaf_projection import source_record_scope
 from .job_control import checkpoint_job
+from .leaf_cell_overrides import unlisted_supplier_caption_sql
 from .postgres_bulk import execute_values
 from .project_grouping import project_directory_sql
 
 ORG_ID = "local"
 VENDOR_RESOLUTION_JOB_TYPE = "rebuild_vendor_resolution"
 VENDOR_RESOLUTION_KEY = "vendor_resolution"
-VENDOR_RECOGNITION_SCHEMA_VERSION = "vendor_names.v6"
+VENDOR_RECOGNITION_SCHEMA_VERSION = "vendor_names.v7"
 SUPPLIER_ROLLUP_JOB_TYPE = "recalculate_supplier_rollups"
 SUPPLIER_ROLLUP_KEY = "supplier_rollup"
 
 # This migration supports exactly the retained old matcher and this candidate.
 # A version label alone is not evidence that the matching implementation agrees.
 _POLICY_MATCHER_HASHES = {
+    "vendor_names.v7": {("17dc8f9e025b6c2129576b618d6093df111c7c3fed0819394896134a818f4195",
+                         "cd37b46757925d3febb6fceb9433bf4922aa58c4ec643f91d463e3efdae8df39")},
     "vendor_names.v6": {("d7b12c2784541f8e530fa041fd1b1e544ef900b56c030725050c7455d035937a",
                          "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f"),
                         ("ac24db49832e45afbe519f6617576ae71f16f4dcf4464376c2141111be792df3",
@@ -67,6 +70,9 @@ _POLICY_MATCHER_HASHES = {
 }
 
 
+_V7_SUPPLIER_EVIDENCE_SHA256 = "46a8c135a30028931325c2dd32f6ea5954e8c2396034f83f431631ad313f522c"
+
+
 def require_recognition_runtime_policy():
     import costflow.project_map
     import costflow.services.supplier_identity
@@ -76,6 +82,12 @@ def require_recognition_runtime_policy():
                    for m in modules)
     if hashes not in _POLICY_MATCHER_HASHES.get(VENDOR_RECOGNITION_SCHEMA_VERSION, ()):
         raise RuntimeError("recognition policy label does not match the actual matcher sources")
+    if VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v7":
+        from costflow.integrations import source_flow_evidence
+
+        evidence = Path(source_flow_evidence.__file__).read_bytes().replace(b"\r\n", b"\n")
+        if hashlib.sha256(evidence).hexdigest() != _V7_SUPPLIER_EVIDENCE_SHA256:
+            raise RuntimeError("recognition policy label does not match the supplier evidence source")
     return VENDOR_RECOGNITION_SCHEMA_VERSION
 
 
@@ -644,7 +656,7 @@ async def rebuild_vendor_resolution(
         from costflow.services.supplier_identity import supplier_resolver
 
         resolver = (supplier_resolver(masters, prefer_standard=True)
-                    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v3", "vendor_names.v4", "vendor_names.v5", "vendor_names.v6"}
+                    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v3", "vendor_names.v4", "vendor_names.v5", "vendor_names.v6", "vendor_names.v7"}
                     else supplier_resolver(masters))
         source_rows = await _projected_source_rows(
             cur,
@@ -690,6 +702,19 @@ async def rebuild_vendor_resolution(
     )
     current = await cur.fetchone()
     output_revision = int((current or {}).get("revision") or 0) + 1
+
+    if (VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v7" and
+            any(not row.vendor_id and not row.is_user_override and row.vendor_name for row in resolved_rows)):
+        retained = []
+        if not policy_only and (source_key or source_records is not None):
+            # Serialize incremental caption choices with the vendor revision.
+            # Full rebuilds choose from the original evidence in this batch.
+            await cur.execute("""select distinct recognized_vendor_name from business_vendor_resolution_rows
+                where org_id=%s and recognition_schema_version=%s and not is_user_override
+                  and coalesce(recognized_vendor_id,'')='' and recognized_vendor_name<>''""",
+                (ORG_ID, VENDOR_RECOGNITION_SCHEMA_VERSION))
+            retained = [r["recognized_vendor_name"] for r in await cur.fetchall()]
+        resolved_rows = _unlisted_captions(resolved_rows, retained)
 
     if source_records == ():
         await cur.execute(
@@ -1517,7 +1542,7 @@ async def _projected_source_rows(
         f"""
         {scope_cte}
         select source.source_key,source.record_key,coalesce(source.payee,'') as payee,
-               source.source_record_id,source.request_no,
+               source.source_record_id,source.request_no,source.amount,source.status,
                coalesce(nullif(source.raw_json::text,''),'{{}}')::jsonb->'_original_form' as original_form,
                source.source_batch_id,max(leaf.output_revision) as flow_output_revision
         from source_transactions source
@@ -1527,7 +1552,7 @@ async def _projected_source_rows(
          and leaf.record_key=source.record_key and leaf.is_leaf=true
         where {scope_predicate}
         group by source.source_key,source.record_key,source.payee,source.source_batch_id,
-                 source.source_record_id,source.request_no,
+                 source.source_record_id,source.request_no,source.amount,source.status,
                  coalesce(nullif(source.raw_json::text,''),'{{}}')::jsonb->'_original_form'
         order by source.source_key,source.record_key
         """,
@@ -1576,7 +1601,7 @@ async def _resolved_leaf_rows(
         select fact.project_id,fact.row_id,
                resolution.record_id,fact.split_amount,
                fact.output_revision as leaf_output_revision,
-               coalesce(nullif(fact.leaf_vendor_name,''),resolution.raw_payee) as raw_payee,
+               {unlisted_supplier_caption_sql()} as raw_payee,
                coalesce(fact.leaf_vendor_id,resolution.recognized_vendor_id) as recognized_vendor_id,
                resolution.vendor_number,
                coalesce(fact.leaf_vendor_name,resolution.recognized_vendor_name) as recognized_vendor_name
@@ -1719,11 +1744,18 @@ def _resolve_row(
             flow_output_revision=int(row.get("flow_output_revision") or 0),
         )
 
-    from costflow.integrations.source_flow_evidence import source_supplier_name
+    if VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v7":
+        from costflow.services.supplier_identity import observed_vendor_resolution
 
-    observed_supplier = _name_text(source_supplier_name(row))
-    resolution = resolver.resolve(observed_supplier)
-    vendor_id = _text(getattr(resolution, "vendor_id", ""))
+        resolution = observed_vendor_resolution(row, resolver)
+        name = resolution.vendor_name
+    else:
+        from costflow.integrations.source_flow_evidence import source_supplier_name
+
+        observed_supplier = _name_text(source_supplier_name(row))
+        resolution = resolver.resolve(observed_supplier)
+        name = resolution.vendor_name or (observed_supplier if observed_supplier != raw_payee else "")
+    vendor_id = _text(resolution.vendor_id)
     resolved_master = master_by_id.get(vendor_id, {})
     return _ResolvedVendor(
         source_key=_text(row.get("source_key")),
@@ -1732,7 +1764,7 @@ def _resolve_row(
         raw_payee=raw_payee,
         vendor_id=vendor_id,
         vendor_number=_text(resolved_master.get("vendor_number")),
-        vendor_name=_text(getattr(resolution, "vendor_name", "")) or (observed_supplier if observed_supplier != raw_payee else ""),
+        vendor_name=name,
         state=_text(getattr(resolution, "state", "")) or "unmatched",
         method=_text(getattr(resolution, "method", "")),
         score=float(getattr(resolution, "score", 0.0) or 0.0),
@@ -1740,6 +1772,16 @@ def _resolve_row(
         source_batch_id=_text(row.get("source_batch_id")),
         flow_output_revision=int(row.get("flow_output_revision") or 0),
     )
+
+
+def _unlisted_captions(rows: list[_ResolvedVendor], retained: list[str]) -> list[_ResolvedVendor]:
+    from costflow.services.supplier_identity import unlisted_supplier_captions
+
+    names = [row.vendor_name for row in rows if not row.vendor_id and not row.is_user_override]
+    captions = unlisted_supplier_captions(names, retained)
+    return [replace(row, vendor_name=captions[row.vendor_name])
+            if not row.vendor_id and not row.is_user_override and row.vendor_name else row
+            for row in rows]
 
 
 async def _insert_vendor_resolution_rows(

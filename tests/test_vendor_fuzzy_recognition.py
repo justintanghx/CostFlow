@@ -230,6 +230,75 @@ class VendorStrictEvidenceTest(unittest.TestCase):
         result = self.resolve("Stone Consulting LLC", ["Stone Consulting Inc"], aliases=["Stone Consulting LLC"])
         self.assertEqual((result.state, result.method, result.vendor_id), ("confirmed", "alias", "standard-0"))
 
+    def test_unrelated_legal_suffixes_cannot_hide_an_exact_supplemental_payee(self):
+        from costflow.services.supplier_identity import supplier_resolver
+
+        rows = [{"vendor_id": "A", "vendor_name": "Quarry Equipment LLC"},
+                {"vendor_id": "B", "vendor_name": "Coastal Accounting LLC"},
+                {"vendor_id": "C", "vendor_name": "Hearth Lighting Inc", "is_supplemental": True}]
+        resolver = supplier_resolver(rows, prefer_standard=True)
+        self.assertEqual(resolver.resolve("Hearth Lighting Inc").vendor_id, "C")
+        self.assertEqual(resolver.resolve("Another Industry Inc").state, "unmatched")
+        self.assertFalse(resolver.resolve("Quarry Equipment Inc").vendor_id)
+
+    def test_trade_inflection_needs_complete_name_same_explicit_form_and_unique_identity(self):
+        names = ["Harbor Builder Corporation", "Harbor West Builders Corporation"]
+        self.assertEqual(self.resolve("Harbor Builders Corp", names).vendor_id, "standard-0")
+        for raw in ("Harbor Builders", "Harbor Builders LLC", "Harbors Builders Corp"):
+            self.assertFalse(self.resolve(raw, names).vendor_id)
+        collision = self.resolve("Harbor Builders Windows Inc", [
+            "Harbor Builder Windows Inc", "Harbor Builders Window Inc"])
+        self.assertEqual((collision.state, collision.vendor_id), ("ambiguous", ""))
+
+    def test_currency_and_explicit_missing_markers_remain_observations_without_an_owner(self):
+        for raw in ("800.00", "7,440.00", "$1,000.00", "8,000.00", "N/A"):
+            result = self.resolve(raw, [raw], aliases=[raw])
+            self.assertEqual((result.vendor_id, result.raw_name, result.state), ("", raw, "unmatched"))
+        self.assertEqual(self.resolve("NA", ["n/a"], aliases=["NA"]).vendor_id, "")
+        for literal in ("3D Signs LLC", "7-Eleven", "123.0"):
+            self.assertEqual(self.resolve(literal, [literal]).vendor_id, "standard-0")
+
+    def test_government_names_retain_complete_jurisdiction_and_verify_abbreviations(self):
+        names = ["City of San Jose", "County of San Jose", "City of Los Altos", "City of Los Altos Hills",
+                 "California Franchise Tax Board", "Other Franchise Tax Board"]
+        for raw, index in [("San Jose City", 0), ("City of San José", 0), ("San Jose County", 1),
+                           ("Los Altos City", 2), ("Los Altos Hills City", 3),
+                           ("California Franchise Tax Board (CA FTB)", 4)]:
+            self.assertEqual(self.resolve(raw, names).vendor_id, f"standard-{index}")
+        for raw in ("San Jose City Utilities", "Los Altos Town", "California Franchise Tax Board (XY FTB)"):
+            self.assertFalse(self.resolve(raw, names).vendor_id)
+
+    def test_spelling_cannot_bypass_a_standard_candidate_for_the_same_supplemental_name(self):
+        from costflow.services.supplier_identity import (
+            observed_vendor_resolution,
+            supplier_resolver,
+        )
+
+        rows = [{"vendor_id": "standard", "vendor_name": "Hale Wen"},
+                {"vendor_id": "supplemental", "vendor_name": "Wen Hale", "is_supplemental": True}]
+        resolver = supplier_resolver(rows, prefer_standard=True)
+        for raw in ("Wen Hale", "WenHale"):
+            result = observed_vendor_resolution({"payee": raw}, resolver)
+            self.assertEqual((result.state, result.vendor_id, result.vendor_name),
+                             ("suggested", "", "Wen Hale"))
+
+    def test_complete_typography_and_retained_aliases_do_not_assign_generic_or_other_legal_entities(self):
+        from costflow.services.supplier_identity import (
+            observed_vendor_resolution,
+            supplier_resolver,
+        )
+
+        rows = [{"vendor_id": "A", "vendor_name": "NorthHarbor of Oakland"},
+                {"vendor_id": "B", "vendor_name": "North Harbor", "is_supplemental": True},
+                {"vendor_id": "C", "vendor_name": "Hearth Mechanical"},
+                {"vendor_id": "D", "vendor_name": "Hearth Mechanical Studio", "is_supplemental": True,
+                 "recognition_aliases": ["Hearth Mechanical Studio, Inc."]}]
+        resolver = supplier_resolver(rows, prefer_standard=True)
+        self.assertEqual(resolver.resolve("NorthHarbor").vendor_id, "B")
+        result = observed_vendor_resolution({"payee": "Hearth Mechanical Studio, Inc."}, resolver)
+        self.assertEqual((result.vendor_name, result.vendor_id, result.state),
+                         ("Hearth Mechanical Studio", "", "suggested"))
+
 
 class SupplierImportIdentityTest(unittest.TestCase):
     def test_weak_name_without_stable_identity_requires_confirmation(self):

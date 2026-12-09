@@ -2039,8 +2039,8 @@ class EditingMixin:
                             else None
                         )
                         if (
-                            getattr(resolution, "state", "")
-                            in {"confirmed", "suggested"}
+                            getattr(resolution, "state", "") == "confirmed"
+                            and getattr(resolution, "vendor_id", "")
                             and str(getattr(resolution, "vendor_name", "") or "").strip()
                         ):
                             automatic_name = str(resolution.vendor_name).strip()
@@ -2661,9 +2661,9 @@ class EditingMixin:
             elif col_key == "op_payee":
                 fields["payee"] = val
                 vres = self._v2_vendor_resolver()
-                r = vres.resolve_one(val) if (vres and val) else None
-                fields["vendor_id"] = getattr(r, "vendor_id", "") if r else ""
-                if r and getattr(r, "vendor_name", ""):
+                r = vres.resolve(val) if (vres and val) else None
+                fields["vendor_id"] = r.vendor_id if r and r.state == "confirmed" else ""
+                if fields["vendor_id"] and r.vendor_name:
                     fields["payee"] = r.vendor_name
             elif col_key == "op_amount":
                 fields["amount"] = val

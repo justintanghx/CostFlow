@@ -249,6 +249,8 @@ def _p1_presenter_rows(
                     "recognized_vendor_id": _text(flow.get("vendor_id")),
                     "recognized_vendor_name": _text(flow.get("vendor_name")),
                     "recognized_vendor_state": _text(flow.get("vendor_state")),
+                    **({"vendor_recognition_schema_version": flow["vendor_recognition_schema_version"]}
+                       if flow.get("vendor_recognition_schema_version") else {}),
                     "is_off_process": bool(flow.get("is_off_process")),
                     "off_process_id": _text(flow.get("off_process_id")),
                 },
@@ -429,6 +431,8 @@ def _cost_code_source_values(flow: Mapping[str, Any]) -> dict[str, Any]:
         "flow_status": _text(flow.get("flow_status")),
         "vendor_name": _text(flow.get("vendor_name")),
         "recognized_vendor_name": _text(flow.get("vendor_name")),
+        **({"vendor_recognition_schema_version": flow["vendor_recognition_schema_version"],
+            "vendor_state": _text(flow.get("vendor_state"))} if flow.get("vendor_recognition_schema_version") else {}),
         "vendor_id": _text(flow.get("vendor_id")),
         "flow_reason": _text(flow.get("flow_reason")),
         "flow_details": _text(flow.get("flow_details")),
@@ -731,6 +735,9 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 )
             }
         )
+        if scoped_source.get("vendor_recognition_schema_version"):
+            values["vendor_recognition_schema_version"] = scoped_source["vendor_recognition_schema_version"]
+            values["vendor_state"] = scoped_source["vendor_state"]
         flow_code = _text(scoped_source.get("flow_cost_code"))
         flow_code_description = _text(
             scoped_source.get("flow_cost_code_description")
