@@ -19,8 +19,8 @@ def project_group_sql(alias: str = "leaf") -> str:
         raise ValueError("project grouping alias must be an identifier")
     return (f"coalesce(nullif(btrim({alias}.recognized_project_id),''),"
             f"case when coalesce({alias}.recognized_project_state,'')<>'ignored' "
-            f"then case when nullif(btrim({alias}.project_name),'') is null "
-            f"then 'raw:{EMPTY_PROJECT_BUCKET_ID}' else 'raw:' || btrim({alias}.project_name) end end)")
+            f"then case when nullif(btrim({alias}.recognized_project_name),'') is null "
+            f"then 'raw:{EMPTY_PROJECT_BUCKET_ID}' else 'raw:' || btrim({alias}.recognized_project_name) end end)")
 
 
 def project_profile_participates(row: Mapping, *, original_name_group: bool = False) -> bool:
