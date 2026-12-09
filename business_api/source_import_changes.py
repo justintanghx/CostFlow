@@ -509,7 +509,8 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
             incoming.append(dict(row, source_record_id=physical_id, _original_source=original))
     observed = source_project_captions(incoming)
     prior = [row["original_name"] for row in projects if row.get("original_priority", 3) == 2]
-    projects.extend({"original_name": value} for value in sorted(observed))
+    declared = source_project_captions(incoming, declared_only=True)
+    projects.extend({"original_name": value, "door_evidence": value in declared} for value in sorted(observed))
     _, identities = _project_recognition_authority_from_rows(projects)
     codes = await _cost_code_rows(cur)
     vendors = await _vendor_authority_rows(cur)
@@ -520,6 +521,12 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
         # A better spelling in this capture can change a previous raw identity.
         # Include the previous rows in the existing guarded job before allocating costs.
         touched = {site.door for value in observed for site in site_mentions(value, project_field=True)}
+        doors = sorted({door for door in touched if door and door.isdigit()})
+        if doors:
+            await cur.execute("""select distinct source_key,record_key from business_flow_projection_leaf_rows
+                where org_id='local' and is_leaf and coalesce(recognized_project_state,'') not in ('user','manual_override','ignored')
+                  and contract_allocation->'project_evidence'->>'extracted'=any(%s::text[])""", (doors,))
+            recognition_peers.update((row["source_key"],row["record_key"]) for row in await cur.fetchall())
         directory = engine._source_project_resolver
         changed_names = []
         for name in prior:

@@ -762,7 +762,8 @@ class WorkbookMixin:
 
                     target_index = split_engine.project_index if split_engine is not None else self._costflow_projects
                     if target_index is not None:
-                        target_index.observe_original_names(source_project_captions(rec.raw for rec in records))
+                        target_index.observe_original_names(source_project_captions(rec.raw for rec in records),
+                            door_evidence_names=source_project_captions((rec.raw for rec in records), declared_only=True))
                     if split_engine is not None:
                         self._costflow_split_engine = split_engine
                     else:

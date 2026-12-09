@@ -196,7 +196,9 @@ async def _project_source_rows(cur, sources, *, source_key, source_records, outp
     project_rows = await _project_authority_rows(cur, include_original_names=True)
     from costflow.services.source_flow_details import source_project_captions
 
-    project_rows.extend({"original_name": value} for value in sorted(source_project_captions(sources)))
+    declared = source_project_captions(sources, declared_only=True)
+    project_rows.extend({"original_name": value, "door_evidence": value in declared}
+                        for value in sorted(source_project_captions(sources)))
     _project_index, project_identities = _project_recognition_authority_from_rows(project_rows)
     cost_code_rows = await _cost_code_rows(cur)
     vendor_rows = await _vendor_authority_rows(cur)
@@ -591,7 +593,9 @@ async def stage_cost_code_projection_candidates(
     project_rows = await _project_authority_rows(cur, include_original_names=True)
     from costflow.services.source_flow_details import source_project_captions
 
-    project_rows.extend({"original_name": value} for value in sorted(source_project_captions(sources)))
+    declared = source_project_captions(sources, declared_only=True)
+    project_rows.extend({"original_name": value, "door_evidence": value in declared}
+                        for value in sorted(source_project_captions(sources)))
     _project_index, project_identities = _project_recognition_authority_from_rows(project_rows)
     cost_code_rows = await _cost_code_rows(cur)
     vendor_rows = await _vendor_authority_rows(cur)
@@ -1882,7 +1886,7 @@ async def _project_authority_rows(cur: Any, *, include_original_names=False) -> 
         # into the same input snapshot and serialized projection workers.
         # A budget-bound caption precedes a named contract, then a flow caption.
         await cur.execute(
-            """select caption as original_name,min(priority) as original_priority from (
+            """select caption as original_name,min(priority) as original_priority,bool_or(priority=3) as door_evidence from (
                  select substring(project_id from 5) caption, 0 priority from cloud_project_budget_versions
                    where org_id=%(org)s and left(project_id,4)='raw:' and coalesce(is_deleted,0)=0
                  union all select substring(project_id from 5),1 from cloud_contract_ledger
@@ -1895,6 +1899,11 @@ async def _project_authority_rows(cur: Any, *, include_original_names=False) -> 
                    cross join lateral (values (s.sw_project_addr,3),(s.desc_project,3),(s.desc_project_addr,4))
                      observed(caption,priority)
                    where s.org_id=%(org)s and coalesce(s.is_deleted,0)=0 and nullif(btrim(observed.caption),'') is not null
+                 union all select distinct item->>'project',3 from source_transactions s
+                   cross join lateral jsonb_array_elements(case when jsonb_typeof(s.raw_json::jsonb
+                     ->'_original_form'->'native_details')='array' then s.raw_json::jsonb->'_original_form'->'native_details'
+                     else '[]'::jsonb end) item
+                   where s.org_id=%(org)s and coalesce(s.is_deleted,0)=0 and item->>'project' ~ '[0-9]'
                  union all select distinct btrim(l.recognized_project_name),2 from business_flow_projection_leaf_rows l
                    where l.org_id=%(org)s and l.is_leaf and nullif(btrim(l.recognized_project_id),'') is null
                      and coalesce(l.recognized_project_state,'')<>'ignored' and nullif(btrim(l.recognized_project_name),'') is not null
@@ -1975,6 +1984,7 @@ def _project_recognition_authority_from_rows(
         }
     alias_owners = {alias: compatibility_ids[uid] for alias, uid in project_source_alias_owners(rows).items()}
     return ProjectIndex(projects, legacy_fuzzy_identity_labels=True, original_names=original_names,
+                        door_evidence_names=(r["original_name"] for r in rows if r.get("door_evidence")),
                         original_scopes=(r["original_name"] for r in rows if r.get("original_priority", 3) < 2),
                         source_aliases=alias_owners), identities
 
@@ -2200,6 +2210,7 @@ def _projection_engine_from_rows(
     source_project_index = ProjectIndex(
         [_project_from_row(row) for row in project_rows if "original_name" not in row],
         original_names=(row["original_name"] for row in project_rows if "original_name" in row),
+        door_evidence_names=(r["original_name"] for r in project_rows if r.get("door_evidence")),
         original_scopes=(r["original_name"] for r in project_rows if r.get("original_priority", 3) < 2),
         source_aliases=project_source_alias_owners(project_rows),
     )

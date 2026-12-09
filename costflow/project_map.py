@@ -611,6 +611,7 @@ class ProjectIndex:
         original_names: Iterable[str] = (),
         source_aliases: dict[str, str] | None = None,
         original_scopes: Iterable[str] = (),
+        door_evidence_names: Iterable[str] | None = None,
     ):
         self.source_aliases = source_aliases or {}
         # Ordered financial captions are fallback scopes only. They never
@@ -722,7 +723,8 @@ class ProjectIndex:
                     key = ("".join(streets[0].street.split()), city)
                     self.development_ranges.setdefault(key, set()).add(project.project_id)
         self.city_cache = {}
-        self.observe_original_names(original_names)
+        self.door_evidence = {}
+        self.observe_original_names(original_names, door_evidence_names=door_evidence_names)
         self.bind_original_scopes(original_scopes)
         self._site_parts = {}
         for project in self.all:
@@ -817,8 +819,21 @@ class ProjectIndex:
                 return self._wrap(site.caption, recovered[0], "address_evidence", 0.85)
         return None
 
-    def observe_original_names(self, names):
-        for caption in sorted(set(names) - self.observed_captions):
+    def observe_original_names(self, names, *, door_evidence_names=None):
+        names = set(names)
+        # Only original project fields (never a generated leaf or budget label)
+        # can link a bare job-site number to an unlisted street.
+        for caption in names if door_evidence_names is None else set(door_evidence_names):
+            for component in re.split(r"[|\n]", str(caption)):
+                if not re.match(r"^\s*\d+[a-z]?(?:[-/]\d+)?\s+", component, re.I):
+                    continue
+                for site in site_mentions(component, project_field=True):
+                    if site.door and (site.suffix or (site.city in self.directory_cities and not site.city_hint)):
+                        located = self._located_site(site)
+                        # A bare door cannot dismiss a conflicting trailing city
+                        # just because the city is absent from the standard directory.
+                        self.door_evidence.setdefault(site.door, set()).add(located if located.city else site)
+        for caption in sorted(names - self.observed_captions):
             self.observed_captions.add(caption)
             for site in site_mentions(caption, project_field=True):
                 site = self._located_site(site)
@@ -1262,6 +1277,41 @@ class ProjectResolver:
                     res.original_name = self.index.original_caption(sites[0])
         self._cache[cache_key] = res
         return res
+
+    def declared_site_projects(self, label):
+        """Resolve a door explicitly identified as a site in a source expense."""
+        door = str(label or "").strip()
+        if not re.fullmatch(r"[1-9]\d{0,5}", door) or door in self.aliases or door in self.ignores:
+            return self.field_projects(door, project_field=True)
+        fallback = ProjectResolution(door, original_name=door)
+        catalog = self.index.catalog_sites.get(door, {})
+        history = self.index.door_evidence.get(door, ())
+        owners = {}
+        for uid in catalog:
+            project = self.index.by_id[uid.upper()]
+            match = self.index._wrap(door, project, "door", 1.0)
+            if match.matched:
+                owners[match.matched.project_id] = match.matched
+        if len(owners) > 1:
+            return [fallback]
+        if owners:
+            project = next(iter(owners.values()))
+            for site in history:
+                if site.city and not self.index._located_site(site).city:
+                    return [fallback]
+                match = self.index.match_site(site)
+                if not match or not match.is_matched or match.matched.project_id != project.project_id:
+                    return [fallback]
+            return [self._from_project(door, project, "door", 1.0, "suggested")]
+        if (not history or len({site.postal_code for site in history if site.postal_code}) > 1
+                or any(not left.same_street(right) for left in history for right in history)):
+            return [fallback]
+        best = min(history, key=lambda site: (not site.suffix, not site.city, not site.direction, site.caption, site.city))
+        caption = self.index.original_caption(best)
+        parsed = site_mentions(caption, project_field=True)
+        if len(parsed) != 1 or not best.same_street(parsed[0]):
+            caption = best.caption
+        return [ProjectResolution(door, original_name=caption)]
 
     def _door_site(self, door):
         known = self.resolve_token(door)

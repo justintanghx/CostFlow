@@ -207,7 +207,7 @@ def test_item_amount_is_conserved_when_daily_rate_proof_is_incomplete(schedule, 
         vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]), structured_details=[entry])
     assert result.ready and entry == original
     assert sum(item.amount_minor for item in result.details) == result.total_minor
-    assert [item.project_id for item in result.details] == ["A", "" if "999" in schedule else "B"]
+    assert [item.project_id for item in result.details] == ["A", "raw:999" if "999" in schedule else "B"]
     if ready:
         assert [item.amount_minor for item in result.details] == [140000, 40000]
         assert all(item["amount_basis"] == "explicit_days_times_daily_rate" for item in result.raw_details)
@@ -370,7 +370,7 @@ def test_original_timesheet_amounts_precede_weights_and_partial_sites_keep_their
     result = adapt_source_transaction(row, project_resolver=resolver(),
         vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]), structured_details=[entry])
     assert result.ready
-    assert [(r.project_id, r.amount_minor) for r in result.details] == [("A", 6000), ("B", 2000), ("", 2000)]
+    assert [(r.project_id, r.amount_minor) for r in result.details] == [("A", 6000), ("B", 2000), ("raw:999", 2000)]
 
 
 def test_slash_list_in_bound_item_shares_only_its_own_cents():
@@ -381,7 +381,7 @@ def test_slash_list_in_bound_item_shares_only_its_own_cents():
         vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]), structured_details=entries)
     assert result.ready
     assert [(r.project_id, r.amount_minor) for r in result.details] == [
-        ("A", 1000), ("B", 1000), ("", 1000), ("A", 1000)]
+        ("A", 1000), ("B", 1000), ("raw:999", 1000), ("A", 1000)]
 
 def test_bound_multi_project_dollar_amounts_precede_equal_fallback():
     row = {"source_key": "payment_lark", "source_record_id": "allocated", "amount": "100"}
@@ -431,3 +431,18 @@ def test_conflicting_per_site_notes_retain_sites_and_authoritative_item_total():
         vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]), structured_details=[entry])
     assert result.ready and [(r.project_id, r.amount_minor) for r in result.details] == [("A", 5000), ("B", 5000)]
     assert "item:0:stated_project_amounts_conflict_equal_share" in result.diagnostics
+
+def test_declared_job_door_uses_only_corroborated_site_evidence():
+    names = ["706 Cedar Avenue, Fremont, CA 94538", "706 Cedar Ave", "706 pallets", "706 Elm Road"]
+    index = ProjectIndex([], original_names=names, door_evidence_names=names[:-1])
+    projects = ProjectResolver(index)
+    assert [hit.key for hit in projects.declared_site_projects("706")] == ["raw:706 Cedar Ave"]
+    index.observe_original_names(["706 Elm Road"])
+    assert [hit.key for hit in projects.declared_site_projects("706")] == ["raw:706"]
+    assert not projects.field_projects("706", project_field=False)
+
+    projects = ProjectResolver(ProjectIndex([make_project("C", "706 Cedar Avenue, Fremont, CA")],
+                                             door_evidence_names=["706 Elm Road"]))
+    assert [hit.key for hit in projects.declared_site_projects("706")] == ["raw:706"]
+    projects = ProjectResolver(ProjectIndex([], original_names=["89 Hill Rd Lot 1", "89 Hill Rd Lot 2"]))
+    assert [hit.key for hit in projects.declared_site_projects("89")] == ["raw:89"]

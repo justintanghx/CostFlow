@@ -117,7 +117,7 @@ def project_field_captions(value, *, declared):
                  if site.suffix or not site.door)
 
 
-def source_project_captions(sources):
+def source_project_captions(sources, *, declared_only=False):
     """Build one vocabulary before resolving any monetary row in a capture."""
     names = set()
     for source in sources:
@@ -135,6 +135,8 @@ def source_project_captions(sources):
                 fields.extend(((item.get("project"), True), (item.get("work_description"), False)))
                 fields.extend((text, False) for text in (item.get("project_evidence") or {}).values())
         for value, explicit in fields:
+            if declared_only and not explicit:
+                continue
             names.update(project_field_captions(value, declared=explicit))
     return names
 
@@ -148,7 +150,7 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
         r"(?:^|[|\r\n])\s*([^|\r\n]+?)\s*[-:–]\s*\d+(?:\.\d+)?\s*(?:days?|hours?|hrs?|h)\b",
         work, re.I))
     if entry.get("amount_basis") == "explicit_days_times_daily_rate":
-        return [("project", p) for p in resolver.field_projects(entry["project"], project_field=True)]
+        return [("project", p) for p in resolver.declared_site_projects(entry["project"])]
     declared = str(entry.get("project") or "").strip()
     header = str(entry.get("header_project") or "").strip()
     primary = declared or header
@@ -245,12 +247,12 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
         if field == "desc_project" and detail_sites:
             project_field = False
         projects = resolver.field_projects(value, project_field=project_field)
-        if not projects and field == "project" and re.fullmatch(r"[1-9]\d{0,4}", str(value).strip()):
+        if field in {"project", "header_project"} and re.fullmatch(r"[1-9]\d{0,4}", str(value).strip()):
             door = str(value).strip()
             labels = project_label_positions(source.get("sw_project_addr"), resolver)
             declared = len(labels) > 1 and door in [str(label).strip() for label in labels]
-            if declared or re.search(r"\bat\s+" + door + r"\b", str(entry.get("work_description") or ""), re.I):
-                projects = [ProjectResolution(door, original_name=door)]
+            if projects or declared or re.search(r"\bat\s+" + door + r"\b", str(entry.get("work_description") or ""), re.I):
+                projects = resolver.declared_site_projects(door)
         if not projects:
             continue
         found = [(field, item) for item in projects]
@@ -397,7 +399,7 @@ def _timesheet_items(entry, resolver):
             r"\d{1,5}(?:\s*(?:&|/|,|and)\s*\d{1,5})+", label, re.I) else [label]
         targets = {}
         for part in labels:
-            matches = resolver.field_projects(part, project_field=True)
+            matches = resolver.declared_site_projects(part)
             if not matches:
                 targets.setdefault("unresolved:" + part.casefold(), (part, None))
             for hit in matches:
