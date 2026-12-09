@@ -1044,7 +1044,7 @@ class ProjectIndex:
                     attested = located_types
             if len(attested) == 1:
                 site = replace(site, suffix=next(iter(attested)))
-            if len(parts) == 1 and any(not s.part for s in related):
+            if len(parts) == 1 and (not site.part or site.part in parts and any(not s.part for s in related)):
                 qualified = [s for s in related if s.part and s.suffix]
                 if not qualified and next(iter(parts)) in {"adu", "jadu"} and len(attested) == 1:
                     return replace(site, part="").caption
@@ -1557,6 +1557,10 @@ class ProjectResolver:
                         site.city in _name_key(project.name) for project in owners.values()):
                     return [fallback]
                 match = self.index.match_site(site)
+                if match and match.method == "alias" and site.part:
+                    # A reviewed lot can bill to a different civic address.
+                    # For the unqualified door only the base street is evidence.
+                    match = self.index.match_site(replace(site, part=""))
                 if not match or not match.is_matched or match.matched.project_id != project.project_id:
                     return [fallback]
             return [self._from_project(door, project, "door", 1.0, "suggested")]

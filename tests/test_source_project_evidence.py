@@ -548,6 +548,9 @@ def test_same_apartment_number_canonicalizes_repetitions_and_different_door_list
     projects = ProjectResolver(ProjectIndex([], original_names=names))
     assert [[p.key for p in projects.field_projects(n, project_field=True)] for n in names] == [
         ["raw:240 Cassia Blvd Unit 10"]] * 3
+    qualified_only = ProjectResolver(ProjectIndex([], original_names=names[1:]))
+    assert qualified_only.field_projects(names[0], project_field=True)[0].key == 'raw:240 Cassia Blvd Unit 10'
+    assert qualified_only.field_projects('240 Cassia Blvd Unit 11', project_field=True)[0].key.endswith('Unit 11')
     separate = ProjectResolver(ProjectIndex([], original_names=names + ["240 Cassia Blvd Unit 11"]))
     assert separate.field_projects(names[-1], project_field=True)[0].key != separate.field_projects(
         "240 Cassia Blvd Unit 11", project_field=True)[0].key
@@ -567,7 +570,9 @@ def test_unit_bills_to_registered_parcel_unless_directory_has_its_own_unit():
 def test_confirmed_lot_alias_changes_only_the_qualified_source_address():
     projects = ProjectResolver(ProjectIndex(
         [make_project("base", "217 Aspen Way"), make_project("lot", "221 Aspen Way")],
+        original_names=["217 Aspen Way Lot 2", "217 Aspen Way"],
         source_aliases={"217 aspen way lot 2": "lot", "217 (221) aspen way": "lot"}))
     for caption in ("217 Aspen Way (Lot 02) ADU", "217 (221) Aspen Way - New Utility Service"):
         assert [d.project_id for d in adapt(caption, projects=projects).details] == ["lot"]
     assert [d.project_id for d in adapt("217 Aspen Way", projects=projects).details] == ["base"]
+    assert [p.project_id for p in projects.declared_site_projects("217")] == ["base"]
