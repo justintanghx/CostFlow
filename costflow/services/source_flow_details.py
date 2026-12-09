@@ -349,8 +349,17 @@ def _explicit_daily_items(entries, total, resolver):
             return entries
         quantity, project = Decimal(match[1]), match[2]
         targets = resolver.field_projects(project, project_field=True)
-        if quantity <= 0 or len(targets) != 1 or not targets[0].project_id:
+        if quantity <= 0:
             return entries
+        if len(targets) != 1 or not targets[0].project_id:
+            # Preserve a balanced, previously supported timesheet's observed
+            # monetary slots even if a short site label has no safe identity.
+            # The shared field resolver still decides attribution for each slot.
+            prior = resolver.resolve_token(project)
+            if (str(entry.get("project") or entry.get("header_project") or "").strip().casefold() != "labor"
+                    or prior.state not in {"confirmed", "suggested"}
+                    or not prior.project_id or prior.method == "fuzzy"):
+                return entries
         amount = quantity * rate
         if amount * 100 != (amount * 100).to_integral_value():
             return entries
