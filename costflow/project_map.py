@@ -1330,7 +1330,8 @@ class ProjectResolver:
             caption = re.sub(r"^P[0-9]+(?:\s*-\s*[0-9]+)?\s*\|\s*", "", text, flags=re.I)
             # A city-specific pre-approved design is a named project even when
             # the directory has no job address for that design.
-            if (re.search(r"\bpre[- ]?approved\b", caption, re.I)
+            if ((re.search(r"\bpre[- ]?approved\b", caption, re.I)
+                 or re.search(r"\badu\s+for\s+(?:the\s+)?city of\b", caption, re.I))
                     and re.search(r"\b\d{2,4}\s*(?:sq\.?\s*ft|sf)\b", caption, re.I)
                     and re.search(r"\badu\b", caption, re.I)
                     and ("," in caption or re.search(r"\b(?:city of|masterplan)\b", caption, re.I))
@@ -1350,6 +1351,16 @@ class ProjectResolver:
                 street = authority_key.removesuffix(" project")
                 if street in self.index.directory_streets:
                     return [ProjectResolution(text, original_name=caption.title())]
+            if location := re.fullmatch(r"([a-z. -]+?)\s*,?\s+([a-z][a-z ]+)", caption, re.I):
+                # Validate the entire trailing locality, including multi-word
+                # cities. A street without a door does not select a numbered lot.
+                for boundary in re.finditer(r",?\s+", location[0]):
+                    city = caption[boundary.end():].strip().casefold()
+                    if city not in self.index.directory_cities:
+                        continue
+                    roads = site_mentions(caption[:boundary.start()].strip(), project_field=True)
+                    if len(roads) == 1 and not roads[0].door and roads[0].suffix:
+                        return [ProjectResolution(text, original_name=f"{roads[0].caption}, {city.title()}")]
             # An explicitly named intersection identifies a site without choosing a lot.
             cross = re.fullmatch(r"([a-z. ]+) (?:and|&) ([a-z. ]+?)(?:,\s*|\n+)([a-z .]+)(?:,\s*ca)?", caption, re.I)
             if cross and cross[3].strip().casefold() in self.index.directory_cities:

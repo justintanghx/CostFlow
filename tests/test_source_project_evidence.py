@@ -411,3 +411,23 @@ def test_named_design_and_intersection_require_location_and_keep_distinct_scopes
     assert [m.original_name for m in index.field_projects("N. Birch Ave and Oak Ave\nSan Jose", project_field=True)] == [
         "N Birch Ave & Oak Ave, San Jose"]
     assert not index.field_projects("797 SF ADU", project_field=True)
+
+def test_ramp_full_project_caption_refines_shortened_import_field():
+    row = {"source_key": "ramp", "source_record_id": "card-line", "amount": "23.95",
+           "sw_project_addr": "1000 SF for City of San Jose",
+           "raw_json": {"canonical": {"project": "1000SF 2-Story ADU for City of San Jose"}}}
+    original = deepcopy(row)
+    result = adapt_source_transaction(row, project_resolver=resolver(),
+        vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]))
+    assert result.ready and [(r.project_id, r.amount_minor) for r in result.details] == [
+        ("raw:1000 SF 2-Story ADU for City of San Jose", 2395)]
+    assert result.raw_source == row == original
+
+def test_conflicting_per_site_notes_retain_sites_and_authoritative_item_total():
+    row = {"source_key": "speed_lark", "source_record_id": "rate-conflict", "amount": "100"}
+    entry = {"source_item_id": "item", "project": "Labor", "amount": "100",
+             "work_description": "2 days at 123 $80\n1 day at 456 $40"}
+    result = adapt_source_transaction(row, project_resolver=resolver(),
+        vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]), structured_details=[entry])
+    assert result.ready and [(r.project_id, r.amount_minor) for r in result.details] == [("A", 5000), ("B", 5000)]
+    assert "item:0:stated_project_amounts_conflict_equal_share" in result.diagnostics

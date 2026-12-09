@@ -154,6 +154,18 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
     primary = declared or header
     primary_sites = site_mentions(primary, project_field=True)
     primary_matches = resolver.field_projects(primary, project_field=True) if primary else []
+    if single_item and not primary_matches and source.get("source_key") == "ramp" and primary.casefold() not in resolver.ignores:
+        packet = source.get("raw_json")
+        if isinstance(packet, str):
+            try:
+                packet = json.loads(packet)
+            except ValueError:
+                packet = None
+        canonical = packet.get("canonical") if isinstance(packet, dict) else None
+        if isinstance(canonical, dict) and isinstance(canonical.get("project"), str):
+            observed = resolver.field_projects(canonical["project"], project_field=True)
+            if observed:
+                return [("Intacct Project", p) for p in observed]
     if primary_matches and not primary.isdigit() and (
             primary_sites or all(p.project_id for p in primary_matches)):
         field = "header_project" if header and primary == header else "project"
@@ -195,7 +207,8 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
     # Require the same title in this item's own architectural work description.
     if (declared and re.fullmatch(r"[a-z][a-z '-]{1,45} (?:homes|village)", declared, re.I)
             and work.casefold().startswith(declared.casefold())
-            and re.search(r"\b(?:design|entitlement|plan check|schematic|construction documents)\b", work, re.I)):
+            and re.search(r"\b(?:design|entitlement|plan check|schematic|construction documents)\b",
+                          work + " " + str(entry.get("code") or ""), re.I)):
         return [("project", ProjectResolution(declared, original_name=declared.title()))]
     if len(destinations) > 1 and (declared.casefold() == "labor"
             or not resolver.field_projects(declared, project_field=True)):
@@ -398,10 +411,13 @@ def _timesheet_items(entry, resolver):
     if not slots or not any(hit for targets in slots.values() for _, hit in targets.values()):
         return []
     residual = amount - sum(stated.values())
-    if stated and (residual * amount < 0 or not durations and residual):
-        return []
+    conflict = bool(stated) and (residual * amount < 0 or not durations and residual != 0)
     shares = dict(stated)
-    if durations:
+    if conflict:
+        # Conflicting line amounts cannot replace the authoritative item total.
+        # Keep the known destinations and apply the existing equal-share rule.
+        shares = dict(zip(slots, cent_shares(amount, len(slots)), strict=True))
+    elif durations:
         remaining = split_bound_work_times(durations.values(), residual) or cent_shares(residual, len(durations))
         for key, share in zip(durations, remaining, strict=True):
             shares[key] = shares.get(key, 0) + share
@@ -411,6 +427,8 @@ def _timesheet_items(entry, resolver):
             label, hit = target
             child = {**entry, "source_item_id": f"{entry['source_item_id']}:timesheet:{len(result)}",
                      "amount": str(Decimal(share).scaleb(-2))}
+            if conflict:
+                child["allocation_note"] = "stated_project_amounts_conflict_equal_share"
             result.append((child, field, label,
                            (hit.project_id or _original_project_key(label, hit)) if hit else ""))
     return result
@@ -693,6 +711,8 @@ def adapt_source_transaction(
         except ValueError:
             reasons.append(f"item:{pos}:amount_missing_or_invalid")
             continue
+        if entry.get("allocation_note") == "stated_project_amounts_conflict_equal_share":
+            diagnostics.append(f"item:{pos}:stated_project_amounts_conflict_equal_share")
         if not project_id:
             diagnostics.append(f"item:{pos}:no_project_name")
         elif project_id.startswith("raw:"):
