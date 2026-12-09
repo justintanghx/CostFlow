@@ -1606,6 +1606,17 @@ class ProjectResolver:
 
     def _qualified_caption(self, text):
         """Interpret short forms only inside an explicitly declared project field."""
+        if self.index.parcel_lots:
+            after_city = re.fullmatch(
+                r"([a-z .]+?),\s*([a-z ]+),\s*[a-z]{2}\s+\d{5}\s*\((lot\s*#?\s*\d+[a-z]?)\)", text, re.I)
+            if after_city:
+                address, city, lot = after_city.groups()
+                scoped = self.resolve_token(f"{address} {lot}")
+                project = self.index.by_id.get(scoped.project_id.upper())
+                if project and project.project_id in self.index.separate_parcels:
+                    parent = self.index.child_to_parent.get(project.project_id.upper())
+                    if parent and re.search(r",\s*" + re.escape(city.strip()) + r"\s*,", parent.name, re.I):
+                        return [replace(scoped, raw_token=text)]
         parcel = re.fullmatch(
             r"([a-z][a-z .]+?)\s*[,(-]?\s*(?:lots?\s*#?\s*(\d+[a-z]?(?:\s*(?:&|and|,)\s*\d+[a-z]?)*))?"
             r"(?:\)\s*[a-z ,]+|_[a-z]+_\d+|\s+[-,]\s*[^|\n]+)?", text, re.I)
