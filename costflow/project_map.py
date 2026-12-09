@@ -1339,8 +1339,8 @@ class ProjectResolver:
                 # Permute only the recognized size, storey and location fields;
                 # titles with a shape, revision or other qualifier keep that detail.
                 design = re.fullmatch(
-                    r"(?:standard\\s+)?(?:(\\d+)[- ]story\\s+)?(\\d+) SF\\s+(?:(\\d+)[- ]story\\s+)?"
-                    r"pre[- ]?approved ADU(?:\\s+for\\s+(?:the\\s+)?city of\\s+|,\\s*)([a-z ]+)", name, re.I)
+                    r"(?:standard\s+)?(?:(\d+)[- ]story\s+)?(\d+) SF\s+(?:(\d+)[- ]story\s+)?"
+                    r"pre[- ]?approved ADU(?:\s+for\s+(?:the\s+)?city of\s+|,\s*)([a-z ]+)", name, re.I)
                 if design and (city := design[4].strip().casefold()) in self.index.directory_cities:
                     storeys = design[1] or design[3]
                     height = f"{storeys}-Story " if storeys else ""
@@ -1351,7 +1351,7 @@ class ProjectResolver:
                 if street in self.index.directory_streets:
                     return [ProjectResolution(text, original_name=caption.title())]
             # An explicitly named intersection identifies a site without choosing a lot.
-            cross = re.fullmatch(r"([a-z. ]+) (?:and|&) ([a-z. ]+?)(?:,\\s*|\\n+)([a-z .]+)(?:,\\s*ca)?", caption, re.I)
+            cross = re.fullmatch(r"([a-z. ]+) (?:and|&) ([a-z. ]+?)(?:,\s*|\n+)([a-z .]+)(?:,\s*ca)?", caption, re.I)
             if cross and cross[3].strip().casefold() in self.index.directory_cities:
                 roads = [site_mentions(name.strip(), project_field=True) for name in cross.groups()[:2]]
                 if all(len(road) == 1 and not road[0].door and road[0].suffix for road in roads):

@@ -401,3 +401,13 @@ def test_slash_and_inline_rates_keep_all_observed_payroll_sites():
         result = adapt_source_transaction(row, project_resolver=resolver(),
             vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]), structured_details=entries)
         assert result.ready and [(r.project_id, r.amount_minor) for r in result.details] == [("A", 10000), ("B", 20000)]
+
+def test_named_design_and_intersection_require_location_and_keep_distinct_scopes():
+    index = ProjectResolver(ProjectIndex([make_project("site", "123 Oak Ave, San Jose, CA 95129")]))
+    for text in ("2 Story 797 SF Pre-Approved ADU, San Jose",
+                 "797SF 2-Story Pre-approved ADU for the City of San Jose"):
+        assert [m.original_name for m in index.field_projects(text, project_field=True)] == [
+            "797 SF 2-Story Pre-approved ADU, San Jose"]
+    assert [m.original_name for m in index.field_projects("N. Birch Ave and Oak Ave\nSan Jose", project_field=True)] == [
+        "N Birch Ave & Oak Ave, San Jose"]
+    assert not index.field_projects("797 SF ADU", project_field=True)
