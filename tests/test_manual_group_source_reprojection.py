@@ -833,15 +833,19 @@ def test_flow_entry_refreshes_retained_leaf_project_from_its_own_name(case, monk
     asyncio.run(projection.rebuild_flow_leaf_projection(cursor, source_key=source["source_key"], output_revision=500))
     values = [params for sql, params in cursor.calls if sql.startswith("insert into business_flow_projection_leaf_rows(")]
     target = next(row for row in values if row[4] == target_id)
-    assert target[11:13] == (project_id, "confirmed")
+    expected_name = next(project["project_name"] for project in projects if project["project_id"] == project_id)
+    assert target[11:14] == (project_id, "confirmed", expected_name)
     saved = {row["row_id"]: row for row in rows if not row["is_deleted"]}
     assert {row[4] for row in values} == set(saved)
     for row in values:
         old = saved[row[4]]
+        # A leaf's persisted grouping caption is its recognized name. Original
+        # source fields and the input manual rows are checked separately below.
         assert (row[5], row[6], row[9], row[17], row[20]) == (
-            old["parent_row_id"], old["level"], old["project_name"], old["split_amount"], bool(old["is_user_modified"]))
+            old["parent_row_id"], old["level"], row[13] if row[8] else old["project_name"],
+            old["split_amount"], bool(old["is_user_modified"]))
         if old["recognized_project_state"] == "user":
-            assert row[11:13] == (old["recognized_project_id"], "user")
+            assert row[11:14] == (old["recognized_project_id"], "user", old["recognized_project_name"])
         if row[8]:
             assert row[14] == old["recognized_cost_code"]
     expected_copy = b"".join(("\t".join(map(projection._copy_text_value, row)) + "\n").encode() for row in values)
