@@ -7540,14 +7540,14 @@ _Read original source transactions into conserved, source-bound flow details.._
 | function | `_stated_site_amounts `(private)`` | 146 |  |
 | function | `_bind_shared_project_amounts `(private)`` | 158 | Bind a repeated multi-site caption to each native item's own work site. |
 | function | `_item_project_evidence `(private)`` | 200 |  |
-| function | `_community_name `(private)`` | 466 |  |
-| function | `_listing_charges `(private)`` | 478 |  |
-| function | `_declared_door_schedule `(private)`` | 507 |  |
-| function | `_lot_due_schedule `(private)`` | 551 | Bind each stated due amount to the lots on its own property line. |
-| function | `_rated_site_days `(private)`` | 604 | Bind site * days entries to the wage rate printed in the same schedule. |
-| function | `_timesheet_items `(private)`` | 642 | Allocate one original detail without transferring unknown sites' shares. |
-| function | `_explicit_daily_items `(private)`` | 756 | Expand only a complete original daily-rate schedule, never weighted means. |
-| function | `adapt_source_transaction` | 815 | Return source evidence plus FlowDetail rows or explicit pending reasons. |
+| function | `_community_name `(private)`` | 467 |  |
+| function | `_listing_charges `(private)`` | 479 |  |
+| function | `_declared_door_schedule `(private)`` | 508 |  |
+| function | `_lot_due_schedule `(private)`` | 552 | Bind each stated due amount to the lots on its own property line. |
+| function | `_rated_site_days `(private)`` | 605 | Bind site * days entries to the wage rate printed in the same schedule. |
+| function | `_timesheet_items `(private)`` | 643 | Allocate one original detail without transferring unknown sites' shares. |
+| function | `_explicit_daily_items `(private)`` | 757 | Expand only a complete original daily-rate schedule, never weighted means. |
+| function | `adapt_source_transaction` | 816 | Return source evidence plus FlowDetail rows or explicit pending reasons. |
 
 ### `costflow/services/source_import_contract.py`
 

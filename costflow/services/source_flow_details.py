@@ -214,7 +214,8 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
     primary_matches = resolver.field_projects(primary, project_field=True) if primary else []
     if not primary_matches and primary.casefold() not in resolver.ignores:
         listings = re.findall(r"\blisting expense for\s+(\d{1,6}),?\s+"
-                              r"([a-z][a-z .'-]+?,\s*[a-z .'-]+?,\s*[a-z ]+\s+\d{5})\b", work, re.I)
+                              r"([a-z][a-z .'-]+?,\s*[a-z .'-]+?,\s*[a-z ]+\s+\d{5})"
+                              r"(?=\s*(?:[.!?](?:\s|$)|$))", work, re.I)
         if len(listings) == 1:
             door, location = listings[0]
             targets = resolver.field_projects(f"{door} {location}", project_field=True)

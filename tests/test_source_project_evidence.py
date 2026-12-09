@@ -601,3 +601,7 @@ def test_listing_inspection_uses_subject_property_before_remittance_address():
     record = adapt("Inspection Services LLC", work="Internal listing expense for 72, Aspen Lane, Albany, "
                    "California 94706. Send the check to 95 Aspen Lane, Albany, CA 94706.")
     assert [(item.project_id, item.amount_minor) for item in record.details] == [("raw:72 Aspen Ln", 1113)]
+
+    multiple = adapt("Inspection Services LLC", work="External listing expense for 72 Aspen Lane, Albany, "
+                     "CA 94706, 95 Aspen Lane, Albany, CA 94706. Payment due next week.")
+    assert {item.project_id for item in multiple.details} == {"raw:72 Aspen Ln", "raw:95 Aspen Ln"}
