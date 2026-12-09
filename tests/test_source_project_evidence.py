@@ -551,3 +551,23 @@ def test_same_apartment_number_canonicalizes_repetitions_and_different_door_list
     separate = ProjectResolver(ProjectIndex([], original_names=names + ["240 Cassia Blvd Unit 11"]))
     assert separate.field_projects(names[-1], project_field=True)[0].key != separate.field_projects(
         "240 Cassia Blvd Unit 11", project_field=True)[0].key
+
+
+def test_unit_bills_to_registered_parcel_unless_directory_has_its_own_unit():
+    parent = make_project("P", "West Acorn Drive", participates_in_cost=True)
+    parcel = make_project("L", "W Acorn Dr Lot 6 / 103 Aspen Way (APN: 010-12-006)", parent_id="P")
+    bill = "W Acorn Dr (Lot 6-Unit 2)"
+    projects = ProjectResolver(ProjectIndex([parent, parcel]))
+    assert [(d.project_id, d.amount_minor) for d in adapt(bill, projects=projects).details] == [("L", 1113)]
+    unit = make_project("U", "W Acorn Dr Lot 6 Unit 2", parent_id="L", participates_in_cost=True)
+    projects = ProjectResolver(ProjectIndex([parent, parcel, unit]))
+    assert [d.project_id for d in adapt("W Acorn Dr Lot 6 Unit 2", projects=projects).details] == ["U"]
+
+
+def test_confirmed_lot_alias_changes_only_the_qualified_source_address():
+    projects = ProjectResolver(ProjectIndex(
+        [make_project("base", "217 Aspen Way"), make_project("lot", "221 Aspen Way")],
+        source_aliases={"217 aspen way lot 2": "lot", "217 (221) aspen way": "lot"}))
+    for caption in ("217 Aspen Way (Lot 02) ADU", "217 (221) Aspen Way - New Utility Service"):
+        assert [d.project_id for d in adapt(caption, projects=projects).details] == ["lot"]
+    assert [d.project_id for d in adapt("217 Aspen Way", projects=projects).details] == ["base"]
