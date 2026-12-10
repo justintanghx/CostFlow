@@ -8,6 +8,73 @@ def row(i, n, s=False, a=()):
 
 
 class Tests(unittest.TestCase):
+    def test_attested_complete_forms_and_conflicting_candidates(self):
+        rows = [
+            row("hvac", "Bluefficient"),
+            row("written", "Blueficient", True),
+            row("district", "Campbell Union Elementary School District"),
+            row("district-other", "Campbell Union High School District"),
+            row("worker", "Miguel Fernandez"),
+            row("typo", "Miguel Fernandrz", True),
+            row("person-a", "Chris Cong", True),
+            row("person-b", "Chris Tran", True),
+            row("paint", "California Paint Company"),
+            row("painting", "California Painting"),
+        ]
+        resolver = m.supplier_resolver(rows, prefer_standard=True)
+        for raw, owner in [
+            ("Blueficient", "hvac"),
+            ("Campbell Union Elem School District", "district"),
+            ("Miguel Fernandrz", "worker"),
+            ("Chris Cong", "person-a"),
+            ("Chris Tran", "person-b"),
+            ("California Painting", "painting"),
+            ("California Paint Company", "paint"),
+        ]:
+            self.assertEqual(resolver.resolve(raw).vendor_id, owner, raw)
+
+    def test_directory_forms_keep_currency_and_distinct_people_unbound(self):
+        rows = [
+            row("shop", "Eden Appliance"),
+            row("other", "Eden Appliance Repairs"),
+            row("first", "Minh Lu", True),
+            row("second", "Minh Luu", True),
+            row("senior", "Antonio Sr", True),
+            row("junior", "Antonio Jr", True),
+        ]
+        resolver = m.supplier_resolver(rows, prefer_standard=True)
+        self.assertNotEqual(
+            resolver.resolve("Minh Lu").vendor_id, resolver.resolve("Minh Luu").vendor_id
+        )
+        self.assertFalse(resolver.resolve("Antonio").vendor_id)
+        self.assertFalse(resolver.resolve("8,000.00").vendor_id)
+
+    def test_merchant_location_is_not_a_civic_name(self):
+        directory = [
+            row("merchant", "Atlas Rentals"),
+            row("branch", "Atlas Rentals Redwood City", True),
+            row("city", "City of Redwood City"),
+        ]
+        resolver = m.supplier_resolver(directory, prefer_standard=True)
+        self.assertEqual(resolver.resolve("Atlas Rentals Redwood City").vendor_id, "merchant")
+        self.assertEqual(resolver.resolve("City of Redwood City").vendor_id, "city")
+
+    def test_short_payee_with_competing_catalog_extensions(self):
+        directory = [
+            row("hauler", "Metro State Hauling", True),
+            row("lumber", "Metro State Lumber", True),
+            row("printer", "Metro State Reprographics"),
+            row("payee", "Metro State", True),
+            row("power", "River City Utilities"),
+            row("agency", "City of River City"),
+        ]
+        resolver = m.supplier_resolver(directory, prefer_standard=True)
+        for caption in ("Metro State", "River City"):
+            with self.subTest(caption=caption):
+                recognized = m.observed_vendor_resolution({"payee": caption}, resolver)
+                self.assertEqual(recognized.vendor_name, caption)
+                self.assertFalse(recognized.vendor_id)
+
     def test_auto_alias_does_not_override_standard_suggestion(self):
         r = m.supplier_resolver(
             [

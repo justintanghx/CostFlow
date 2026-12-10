@@ -23,7 +23,11 @@ from .canonical_cost_facts import source_currency_cost_eligible_sql
 from .currency import BASE_CURRENCY
 from .flow_leaf_projection import source_record_scope
 from .job_control import checkpoint_job
-from .leaf_cell_overrides import effective_recognized_code_sql, leaf_override_sql
+from .leaf_cell_overrides import (
+    effective_recognized_code_sql,
+    leaf_override_sql,
+    recognized_vendor_caption_sql,
+)
 from .project_grouping import project_group_sql
 from .source_contract_import import contract_project_identity, contract_project_resolver
 
@@ -686,6 +690,8 @@ def _attribution_source_supplier_name(row: dict[str, Any]) -> str:
     """Use the same source-bound supplier observation as FLOW/vendor rebuild."""
     if row.get("supplier_recognition_state") != "unmatched" or row.get("vendor_is_manual"):
         return ""
+    if row.get("vendor_recognition_schema_version") == "vendor_names.v8":
+        return _text(row.get("vendor_name"))
     from costflow.integrations.source_flow_evidence import source_supplier_name
 
     return _text(source_supplier_name(row))
@@ -721,14 +727,14 @@ async def _rebuild_contract_attributions(
             (coalesce(nullif(manual.leaf_overrides_json,''),'{{}}')::jsonb
               ?| array['recognized_cost_code','attributed_contract'])) as code_is_manual,
           {leaf_override_sql("recognized_vendor_id", "case when vendor.is_user_override then coalesce(vendor.recognized_vendor_id,'') else coalesce(nullif(leaf.contract_allocation->>'supplier_key',''),vendor.recognized_vendor_id,'') end")} as vendor_id,
-          {leaf_override_sql("recognized_vendor_name", "case when vendor.is_user_override then coalesce(vendor.recognized_vendor_name,'') else coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'') end")} as vendor_name,
+          {leaf_override_sql("recognized_vendor_name", recognized_vendor_caption_sql())} as vendor_name,
           (coalesce(vendor.is_user_override,false) or
             (coalesce(nullif(manual.leaf_overrides_json,''),'{{}}')::jsonb
               ?| array['recognized_vendor_id','recognized_vendor_name'])) as vendor_is_manual,
           {leaf_override_sql("recognized_vendor_id", "coalesce(vendor.recognized_vendor_id,'')")} as current_vendor_id,
           leaf.recognized_project_state as current_project_state,
           leaf.cost_code as materialized_base_cost_code,
-          vendor.recognized_vendor_state as supplier_recognition_state,
+          vendor.recognized_vendor_state as supplier_recognition_state,vendor.recognition_schema_version as vendor_recognition_schema_version,
           source.source_record_id,source.request_no,source.amount,source.status,
           case when vendor.recognized_vendor_state='unmatched' then source.payee end as payee,
           case when vendor.recognized_vendor_state='unmatched' and source.source_key='payment_lark'

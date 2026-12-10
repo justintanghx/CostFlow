@@ -7,6 +7,8 @@ from psycopg.types.json import Jsonb
 
 from costflow.integrations.lark_read_transport import LarkReadError, LarkReadTransport
 
+from .linked_supplier import SPEED, speed_vendor_links
+
 
 def payment_vendor_links(instance):
     from .original_form_approval import _controls
@@ -147,9 +149,9 @@ async def capture_page(
                         instance=data,
                         observed_at=observed,
                     )
-            if template == "bd3715b7-879f-4014-b3cb-43d3eff9fdb5":
+            if template in {"bd3715b7-879f-4014-b3cb-43d3eff9fdb5", SPEED}:
                 try:
-                    for ref in payment_vendor_links(data):
+                    for ref in (speed_vendor_links(data) if template == SPEED else payment_vendor_links(data)):
                         if ref in read_links:
                             continue
                         await check_actor()
@@ -175,7 +177,10 @@ async def capture_page(
                             observed_hashes.append((ref, digest(linked)))
                 except LarkReadError as exc:
                     failed.append({"instance_code": code, "reason": str(exc)})
-                    continue
+                    # A Speed form is independently usable. Keep its payment
+                    # visible while the existing retry queue recovers the link.
+                    if template != SPEED:
+                        continue
             if with_digest:
                 observed_hashes.append((code, digest(data)))
             read_codes.append(code)

@@ -30,23 +30,31 @@ def test_reused_matcher_has_distinct_policy_and_rejects_wrong_source_pair(monkey
     from business_api import compute_projection_jobs, postgres_repository
     from business_api import vendor_supplier_jobs as module
 
-    assert module.VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v7"
-    assert module.require_recognition_runtime_policy() == "vendor_names.v7"
-    for previous in ("vendor_names.v3", "vendor_names.v4", "vendor_names.v5", "vendor_names.v6"):
+    assert module.VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v8"
+    assert module.require_recognition_runtime_policy() == "vendor_names.v8"
+    for previous in ("vendor_names.v3", "vendor_names.v4", "vendor_names.v5", "vendor_names.v6", "vendor_names.v7"):
         with monkeypatch.context() as patch:
             patch.setattr(module, "VENDOR_RECOGNITION_SCHEMA_VERSION", previous)
             with pytest.raises(RuntimeError, match="actual matcher sources"):
                 module.require_recognition_runtime_policy()
     with monkeypatch.context() as patch:
-        patch.setattr(module, "_POLICY_MATCHER_HASHES", {"vendor_names.v7": {("0" * 64, "1" * 64)}})
+        patch.setattr(module, "_POLICY_MATCHER_HASHES", {"vendor_names.v8": {("0" * 64, "1" * 64)}})
         with pytest.raises(RuntimeError, match="actual matcher sources"):
             module.require_recognition_runtime_policy()
     with monkeypatch.context() as patch:
-        patch.setattr(module, "_V7_SUPPLIER_EVIDENCE_SHA256", "0" * 64)
+        patch.setitem(module._SUPPLIER_EVIDENCE_HASHES, "vendor_names.v8", "0" * 64)
         with pytest.raises(RuntimeError, match="supplier evidence source"):
             module.require_recognition_runtime_policy()
     with monkeypatch.context() as patch:
-        for version in ("vendor_names.v2", "vendor_names.v7"):
+        patch.setattr(module, "_V8_RAMP_EVIDENCE_SHA256", "0" * 64)
+        with pytest.raises(RuntimeError, match="Ramp evidence source"):
+            module.require_recognition_runtime_policy()
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "_V8_LINKED_SUPPLIER_SHA256", "0" * 64)
+        with pytest.raises(RuntimeError, match="linked supplier source"):
+            module.require_recognition_runtime_policy()
+    with monkeypatch.context() as patch:
+        for version in ("vendor_names.v2", "vendor_names.v8"):
             _policy_runtime(patch, version)
             runner = postgres_repository.run_compute_projection_jobs
             assert runner is compute_projection_jobs.run_compute_projection_jobs
@@ -87,8 +95,8 @@ def _policy_runtime(monkeypatch, version, *, load_matcher=True):
     else:
         paths = [canonical / "costflow/project_map.py", canonical / "costflow/services/supplier_identity.py",
                  canonical / "business_api/supplier_master.py"]
-        hashes = ["9682760d41a3e73e642428e77cc760c823d47dbdce6766c1179aa989d546eeae",
-                  "cd37b46757925d3febb6fceb9433bf4922aa58c4ec643f91d463e3efdae8df39", None]
+        hashes = ["e213523195b23cc66f33cdfdab4ddd4e2deaebf8f8edddfc1eecde1d04343caa",
+                  "fb4451e030e93feac439fc81790604d3839921c2bb54bc69a83763ed56d80e73", None]
     for name, path, expected in zip(("costflow.project_map", "costflow.services.supplier_identity", "business_api.supplier_master"),
                                     paths, hashes, strict=True):
         if not path.exists() and path.is_relative_to(canonical / "tests/fixtures/retained_policy_v2"):
@@ -193,7 +201,7 @@ async def _policy_group_amounts(repository):
 
 
 async def _upgrade_policy(repository, monkeypatch):
-    _policy_runtime(monkeypatch, "vendor_names.v7")
+    _policy_runtime(monkeypatch, "vendor_names.v8")
     queued, jobs = await _policy_jobs(repository)
     assert queued == ("rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups")
     assert len(jobs) == 1 and jobs[0]["request_scope"]["recognition_policy_upgrade"] is True
@@ -695,7 +703,7 @@ def test_policy_write_failure_rolls_back_effects_rows_and_head(postgres_dsn, mon
                 _policy_runtime(monkeypatch, "vendor_names.v2")
                 target_id = jobs[0].job_id
             else:
-                _policy_runtime(monkeypatch, "vendor_names.v7")
+                _policy_runtime(monkeypatch, "vendor_names.v8")
                 _queued, jobs = await _policy_jobs(repository)
                 target_id = jobs[0]["job_id"]
             tables = ("cloud_vendor_master", "source_transactions", "cell_state", "split_rows", "business_vendor_resolution_rows",
@@ -721,7 +729,7 @@ def test_policy_upgrade_does_not_create_unknown_suppliers_or_accept_old_job_scop
         try:
             await _seed_old_policy(repository, monkeypatch, payee="Uncatalogued Fixture Recipient")
             before = await _business_hashes(repository, ("cloud_vendor_master", "source_transactions", "cell_state"))
-            _policy_runtime(monkeypatch, "vendor_names.v7")
+            _policy_runtime(monkeypatch, "vendor_names.v8")
             old_jobs = await _queue_policy_compensation(repository, "old-unaudited-job", scope={"bootstrap": True})
             rejected = await repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(old_jobs[0].job_id,))
             assert rejected.items[0].status == "failed"
@@ -913,7 +921,7 @@ def test_invalidated_supplier_repaired_without_policy_upgrade(postgres_dsn, monk
             async with repository._pool.connection() as conn:
                 rows = await (await conn.execute("select recognition_schema_version from business_vendor_resolution_rows "
                                                  "where source_key='ramp' and record_key='published-1'")).fetchall()
-            assert [r["recognition_schema_version"] for r in rows] == ["vendor_names.v7"]
+            assert [r["recognition_schema_version"] for r in rows] == ["vendor_names.v8"]
             if previous_failure:
                 from business_api.postgres_read_models import PostgresReadModelProvider
 

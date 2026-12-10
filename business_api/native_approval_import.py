@@ -308,6 +308,15 @@ async def apply_archived_batch(cur, batch, body, changes, *, user):
                 packet["contract_supplier"] = await linked_payment_vendor(
                     cur, instance, batch, user.org_id
                 )
+            elif body.source_key == "speed_lark":
+                from .linked_supplier import enrich_sources
+
+                observation = {**row, "original_form": packet}
+                await enrich_sources(cur, user.org_id, [observation])
+                if observation.get("linked_supplier_name"):
+                    # A later change to the linked form must go through the
+                    # normal source delta even when the payment itself is unchanged.
+                    packet["linked_onboarding_supplier"] = observation["linked_supplier_name"]
         except (KeyError, TypeError, ValueError) as exc:
             reason = str(exc)
             if not reason.startswith("native_approval_") or not reason.replace("_", "").isalnum():

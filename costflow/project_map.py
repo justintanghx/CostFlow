@@ -2159,13 +2159,32 @@ _PAYEE_AMOUNT = re.compile(
 )
 
 
+_PAYEE_ORGANIZATION = re.compile(
+    r"\b(?:l\.?l\.?c|l\.?l\.?p|inc(?:orporated)?|corp(?:oration)?|company|companies|limited|ltd|"
+    r"association|hoa|holdings|group|management|partners|partnership|foundation|trust|university|school|"
+    r"studios?|bank|restaurant|construction|hardware|lumber|engineering|engineering services)\b|公司|工队")
+_PAYEE_STREET = re.compile(
+    r"\d+[a-z]?(?:\s*[-–/&]\s*\d+[a-z]?)*\s+(?:[\w'’.-]+\s+){1,8}"
+    r"(?:ave(?:nue)?|blvd|boulevard|cir(?:cle)?|ct|court|dr(?:ive)?|expy|expressway|hwy|highway|"
+    r"ln|lane|pkwy|parkway|pl|place|rd|road|st(?:reet)?|ter(?:race)?|way)\.?"
+    r"(?:\s+(?:unit|lot|suite|apt)\.?\s*#?\s*[\w-]+)?(?:\s*\([^()]*\))?"
+    r"(?:\s*,\s*[\w .,'’-]+|\s+(?:[a-z ]+,?\s+)?[a-z]{2}\s+\d{5}(?:-\d{4})?)?")
+_PAYEE_TERM = re.compile(
+    r"(?:\d+(?:\.\d+)?\s*(?:%|percent)\s*(?:(?:of |for )?(?:the )?(?:remaining |contract |total |"
+    r"final |first |second |progress )?(?:balance|down\s*payment|deposit|payment|amount|price|retainage))?"
+    r"|(?:down\s*payment|deposit|balance due|remaining balance|final payment|progress payment)"
+    r"(?:\s*[:=-]?\s*(?:\d+(?:\.\d+)?\s*%|[$€£¥][\d,.]+))?"
+    r"|\d+\s*(?:(?:business|company|corporate|credit) card|公司卡))")
+
+
 def non_supplier_label(value) -> bool:
-    """Reject explicit missing-value labels and money-only fields, leaving names intact."""
+    """Exclude amount, payment term, missing marker or a complete bare job address."""
     text = _name_key(value)
     if text.startswith("(") and text.endswith(")"):
         text = text[1:-1].strip()
-    return (not text or text in {"n/a", "na", "n.a", "n.a.", "not applicable", "未填写", "不适用"}
-            or bool(_PAYEE_AMOUNT.fullmatch(text)))
+    return (not text or text in {"n/a", "na", "n.a", "n.a.", "not applicable", "multiple projects", "various projects", "未填写", "不适用", "多个项目"}
+            or text.isdecimal() or bool(_PAYEE_AMOUNT.fullmatch(text)) or bool(_PAYEE_TERM.fullmatch(text))
+            or (not _PAYEE_ORGANIZATION.search(text) and bool(_PAYEE_STREET.fullmatch(text))))
 
 
 def government_supplier_key(value) -> str:

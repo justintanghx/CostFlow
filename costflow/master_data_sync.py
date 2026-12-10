@@ -383,6 +383,7 @@ def rerecognize_unmatched_vendors(records, vendor_resolver, *, valid_vendor_ids=
     - 能匹配到新供应商 → 更新
     - 匹配不到 → 清空 vendor_id, state=unmatched (不再显示已删供应商旧名称)
     """
+    from .project_map import non_supplier_label
     from .services.supplier_identity import observed_vendor_resolution, unlisted_supplier_captions
 
     if vendor_resolver is None:
@@ -394,11 +395,13 @@ def rerecognize_unmatched_vendors(records, vendor_resolver, *, valid_vendor_ids=
         if derived.get("recognized_vendor_state") == "user":
             continue
         vid = derived.get("recognized_vendor_id")
-        if vid and (valid_vendor_ids is None or vid in valid_vendor_ids):
+        if (vid and (valid_vendor_ids is None or vid in valid_vendor_ids)
+                and not non_supplier_label(derived.get("recognized_vendor_name") or rec.get("payee"))
+                and not str(rec.get("payee") or "").lstrip()[:1].isdigit()):
             continue
         source = derived.get("original_source") or getattr(rec, "effective", None) or {"payee": rec.get("payee")}
         resolution = observed_vendor_resolution(source, vendor_resolver)
-        if not resolution.vendor_name and not vid and not derived.get("recognized_vendor_name"):
+        if not resolution.vendor_name and not vid and not derived.get("recognized_vendor_name") and not rec.get("payee"):
             continue
         pending.append((rec, resolution))
         if derived.get("recognized_vendor_method") == "original_name":
@@ -409,7 +412,7 @@ def rerecognize_unmatched_vendors(records, vendor_resolver, *, valid_vendor_ids=
         name = resolution.vendor_name if resolution.vendor_id else captions.get(resolution.vendor_name, resolution.vendor_name)
         updates = {"recognized_vendor_id": resolution.vendor_id, "recognized_vendor_name": name,
                    "recognized_vendor_state": resolution.state,
-                   "recognized_vendor_method": resolution.method if resolution.vendor_id else "original_name",
+                   "recognized_vendor_method": resolution.method if resolution.vendor_id else ("original_name" if name else "invalid_payee"),
                    "recognized_vendor_score": resolution.score}
         derived = getattr(rec, "derived", None)
         if derived is None:
@@ -625,7 +628,7 @@ class FlowRecognitionService:
                                     method=_clean(row.get("recognized_vendor_method")), score=float(row.get("recognized_vendor_score") or 0))
         payee = _first_text(row, ("payee", "raw_vendor_name", "flow_payee", "vendor_name"))
         result = observed_vendor_resolution({**row, "payee": payee}, self.vendor_resolver)
-        return result if result.vendor_id else replace(result, method="original_name")
+        return result if result.vendor_id else replace(result, method="original_name" if result.vendor_name else "invalid_payee")
 
     def recognize_flow_transactions(self, db: Database) -> List[FlowRecognitionResult]:
         from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled

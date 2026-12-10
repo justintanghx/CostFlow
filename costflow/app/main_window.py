@@ -3355,11 +3355,10 @@ class MainWindow(
                     continue
                 rec = rec_by_id.get(getattr(sr, "record_id", None))
                 derived = (getattr(rec, "derived", None) or {}) if rec is not None else {}
-                vendor = str(
-                    derived.get("recognized_vendor_name")
-                    or (rec.get("payee") if rec is not None else "")
-                    or ""
-                )
+                vendor = str(derived.get("recognized_vendor_name") or "")
+                if (not vendor and rec is not None and derived.get("recognized_vendor_method") != "invalid_payee"
+                        and derived.get("vendor_recognition_schema_version") != "vendor_names.v8"):
+                    vendor = str(rec.get("payee") or "")
                 detail = (
                     " ".join(str(rec.get(k) or "") for k in ("desc_details", "desc_reason"))
                     if rec is not None

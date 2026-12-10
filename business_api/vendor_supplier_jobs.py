@@ -30,7 +30,7 @@ from .project_grouping import project_directory_sql
 ORG_ID = "local"
 VENDOR_RESOLUTION_JOB_TYPE = "rebuild_vendor_resolution"
 VENDOR_RESOLUTION_KEY = "vendor_resolution"
-VENDOR_RECOGNITION_SCHEMA_VERSION = "vendor_names.v7"
+VENDOR_RECOGNITION_SCHEMA_VERSION = "vendor_names.v8"
 SUPPLIER_ROLLUP_JOB_TYPE = "recalculate_supplier_rollups"
 SUPPLIER_ROLLUP_KEY = "supplier_rollup"
 
@@ -39,6 +39,8 @@ SUPPLIER_ROLLUP_KEY = "supplier_rollup"
 _POLICY_MATCHER_HASHES = {
     "vendor_names.v7": {("9682760d41a3e73e642428e77cc760c823d47dbdce6766c1179aa989d546eeae",
                          "cd37b46757925d3febb6fceb9433bf4922aa58c4ec643f91d463e3efdae8df39")},
+    "vendor_names.v8": {("e213523195b23cc66f33cdfdab4ddd4e2deaebf8f8edddfc1eecde1d04343caa",
+                         "fb4451e030e93feac439fc81790604d3839921c2bb54bc69a83763ed56d80e73")},
     "vendor_names.v6": {("d7b12c2784541f8e530fa041fd1b1e544ef900b56c030725050c7455d035937a",
                          "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f"),
                         ("ac24db49832e45afbe519f6617576ae71f16f4dcf4464376c2141111be792df3",
@@ -70,7 +72,16 @@ _POLICY_MATCHER_HASHES = {
 }
 
 
-_V7_SUPPLIER_EVIDENCE_SHA256 = "01a19e27e875f6b9e558516d5725df99fe319a4fb501bf2494c448c4213bbf83"
+_SUPPLIER_EVIDENCE_HASHES = {
+    "vendor_names.v7": "01a19e27e875f6b9e558516d5725df99fe319a4fb501bf2494c448c4213bbf83",
+    "vendor_names.v8": "cab1a8ec35f2c3fb02d3c3e4c5bb68df0958a12448a3d4e606b3867aee9e67bb",
+}
+
+
+_V8_RAMP_EVIDENCE_SHA256 = "8072c0420d9f5811b5eb7c709d9b984dbf2131b5f6f884e60434f06a7a4d533f"
+
+
+_V8_LINKED_SUPPLIER_SHA256 = "b7f8c0c9de54fba78ba984b8e7544642bb7ffdb083d8ce4603867b345f8b399c"
 
 
 def require_recognition_runtime_policy():
@@ -82,12 +93,24 @@ def require_recognition_runtime_policy():
                    for m in modules)
     if hashes not in _POLICY_MATCHER_HASHES.get(VENDOR_RECOGNITION_SCHEMA_VERSION, ()):
         raise RuntimeError("recognition policy label does not match the actual matcher sources")
-    if VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v7":
+    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8"}:
         from costflow.integrations import source_flow_evidence
 
         evidence = Path(source_flow_evidence.__file__).read_bytes().replace(b"\r\n", b"\n")
-        if hashlib.sha256(evidence).hexdigest() != _V7_SUPPLIER_EVIDENCE_SHA256:
+        expected = _SUPPLIER_EVIDENCE_HASHES[VENDOR_RECOGNITION_SCHEMA_VERSION]
+        if hashlib.sha256(evidence).hexdigest() != expected:
             raise RuntimeError("recognition policy label does not match the supplier evidence source")
+    if VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v8":
+        from costflow.integrations import ramp_supplier_evidence
+
+        evidence = Path(ramp_supplier_evidence.__file__).read_bytes().replace(b"\r\n", b"\n")
+        if hashlib.sha256(evidence).hexdigest() != _V8_RAMP_EVIDENCE_SHA256:
+            raise RuntimeError("recognition policy label does not match the Ramp evidence source")
+        from . import linked_supplier
+
+        evidence = Path(linked_supplier.__file__).read_bytes().replace(b"\r\n", b"\n")
+        if hashlib.sha256(evidence).hexdigest() != _V8_LINKED_SUPPLIER_SHA256:
+            raise RuntimeError("recognition policy label does not match the linked supplier source")
     return VENDOR_RECOGNITION_SCHEMA_VERSION
 
 
@@ -656,7 +679,7 @@ async def rebuild_vendor_resolution(
         from costflow.services.supplier_identity import supplier_resolver
 
         resolver = (supplier_resolver(masters, prefer_standard=True)
-                    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v3", "vendor_names.v4", "vendor_names.v5", "vendor_names.v6", "vendor_names.v7"}
+                    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v3", "vendor_names.v4", "vendor_names.v5", "vendor_names.v6", "vendor_names.v7", "vendor_names.v8"}
                     else supplier_resolver(masters))
         source_rows = await _projected_source_rows(
             cur,
@@ -703,7 +726,7 @@ async def rebuild_vendor_resolution(
     current = await cur.fetchone()
     output_revision = int((current or {}).get("revision") or 0) + 1
 
-    if (VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v7" and
+    if (VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8"} and
             any(not row.vendor_id and not row.is_user_override and row.vendor_name for row in resolved_rows)):
         retained = []
         if not policy_only and (source_key or source_records is not None):
@@ -1544,6 +1567,16 @@ async def _projected_source_rows(
         select source.source_key,source.record_key,coalesce(source.payee,'') as payee,
                source.source_record_id,source.request_no,source.amount,source.status,
                coalesce(nullif(source.raw_json::text,''),'{{}}')::jsonb->'_original_form' as original_form,
+               case when source.source_key='ramp' then jsonb_build_object(
+                    'canonical_fields', jsonb_build_object(
+                        'merchant_name', source.raw_json::jsonb->'canonical_fields'->>'merchant_name',
+                        'ramp_category', source.raw_json::jsonb->'canonical_fields'->>'ramp_category'),
+                    'raw_values', jsonb_build_object(
+                        'Merchant Name',source.raw_json::jsonb->'raw_values'->>'Merchant Name',
+                        'Intacct Vendor',source.raw_json::jsonb->'raw_values'->>'Intacct Vendor',
+                        'Accounting Merchant',source.raw_json::jsonb->'raw_values'->>'Accounting Merchant',
+                        'Intacct Vendor ID',source.raw_json::jsonb->'raw_values'->>'Intacct Vendor ID'))
+                    end as ramp_source_evidence,
                source.source_batch_id,max(leaf.output_revision) as flow_output_revision
         from source_transactions source
         {scope_join}
@@ -1552,13 +1585,18 @@ async def _projected_source_rows(
          and leaf.record_key=source.record_key and leaf.is_leaf=true
         where {scope_predicate}
         group by source.source_key,source.record_key,source.payee,source.source_batch_id,
-                 source.source_record_id,source.request_no,source.amount,source.status,
+                 source.source_record_id,source.request_no,source.amount,source.status,ramp_source_evidence,
                  coalesce(nullif(source.raw_json::text,''),'{{}}')::jsonb->'_original_form'
         order by source.source_key,source.record_key
         """,
         params,
     )
-    return [dict(row) for row in await cur.fetchall()]
+    from .linked_supplier import enrich_sources
+
+    rows = [dict(row, raw_json=row["ramp_source_evidence"]) if row.get("ramp_source_evidence") else dict(row)
+            for row in await cur.fetchall()]
+    await enrich_sources(cur, ORG_ID, rows)
+    return rows
 
 
 async def _vendor_overrides(
@@ -1744,7 +1782,7 @@ def _resolve_row(
             flow_output_revision=int(row.get("flow_output_revision") or 0),
         )
 
-    if VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v7":
+    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8"}:
         from costflow.services.supplier_identity import observed_vendor_resolution
 
         resolution = observed_vendor_resolution(row, resolver)

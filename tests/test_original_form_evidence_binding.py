@@ -251,3 +251,21 @@ def test_missing_supplier_uses_only_a_bound_consistent_native_invoice_issuer():
     assert observed([first, other]) == ""
     assert observed([{"work_description": "Bill to\nNorthern Concrete\nInvoice Number: 21"}]) == ""
     assert observed([{"work_description": "Northern Concrete\nDrop off equipment"}]) == ""
+
+    # Invalid payee fields and poisoned supplemental masters cannot mask an
+    # explicitly named payee or turn an expense amount/address into an owner.
+    assert observed([{"work_description": "To Pay: Sen Li\nProject: 65 Mission Ave"}],
+                    payee="65 Mission Ave") == "Sen Li"
+    assert observed([{"work_description": "10% Down payment\nNorthern Concrete\nContract Price: $1,500"}],
+                    payee="10% downpayment") == "Northern Concrete"
+    assert observed([{"project": "97 Canyon", "work_description": "hotel stay"}], payee="97 Canyon") == ""
+    assert observed([{"work_description": "Bill to: Town Council\n123 Sample Ave\nInvoice Number: 21"}],
+                    payee="50% of remaining balance") == ""
+    assert observed([first], payee="123 Sample Ave Homeowners Association") == "123 Sample Ave Homeowners Association"
+    assert observed([{"work_description": "Supplier: Amber Ltd\nVendor: Quartz LLC"}],payee="1200") == ""
+
+    linked = {"linked_supplier_name": "West Roofing"}
+    assert observed([{"work_description": "hotel stay"}], payee="1697", **linked) == "West Roofing"
+    assert observed([first], payee="1697", **linked) == ""
+    assert observed([first], payee="1697", amount=151, **linked) == ""
+    assert observed([first], payee="Actual Company LLC", **linked) == "Actual Company LLC"

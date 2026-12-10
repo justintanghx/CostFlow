@@ -1227,7 +1227,12 @@ def adapt_source_transaction(
         elif project_id.startswith("raw:"):
             diagnostics.append(f"item:{pos}:project_original_name")
         raw_supplier = entry.get("supplier") or vendor_raw
-        vendor = vendor_resolver.resolve(str(raw_supplier))
+        if channel == "ramp" and str(raw_supplier).strip().isdecimal() and raw_supplier == source.get("payee"):
+            from costflow.services.supplier_identity import observed_vendor_resolution
+
+            vendor = observed_vendor_resolution(source, vendor_resolver)
+        else:
+            vendor = vendor_resolver.resolve(str(raw_supplier))
         vendor_id = vendor.vendor_id if vendor.state == "confirmed" else ""
         if not vendor_id:
             diagnostics.append(f"item:{pos}:supplier_unresolved")

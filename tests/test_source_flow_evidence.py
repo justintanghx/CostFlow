@@ -159,3 +159,18 @@ def test_supplier_recognition_uses_verified_payment_field_and_preserves_payee():
     assert source_supplier_name(source) == ""
     kwargs["overrides"] = {}
     assert _resolve_row(source, **kwargs).vendor_id == ""
+
+
+def test_numeric_merchant_needs_transaction_merchant_fields_and_category():
+    from business_api.vendor_supplier_jobs import _resolve_row
+    from costflow.services.supplier_identity import supplier_resolver
+
+    resolver = supplier_resolver([{"vendor_id": "id", "vendor_name": "86", "is_supplemental": True}])
+    row = {"source_key": "ramp", "record_key": "test", "payee": "86", "raw_json": {
+        "canonical_fields": {"merchant_name": "86", "ramp_category": "Fuel and Gas"},
+        "raw_values": {"Merchant Name": "86"}}}
+    result = _resolve_row(row, resolver=resolver, master_by_id={}, overrides={})
+    assert (result.vendor_id, result.vendor_name, result.raw_payee) == ("id", "86", "86")
+    for change in ({"raw_json": {}}, {"source_key": "speed_lark"}, {"payee": "$86.00"}):
+        changed = _resolve_row({**row, **change}, resolver=resolver, master_by_id={}, overrides={})
+        assert (changed.vendor_id, changed.vendor_name, changed.raw_payee) == ("", "", change.get("payee", "86"))
