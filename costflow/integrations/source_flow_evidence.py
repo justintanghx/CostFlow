@@ -205,6 +205,17 @@ def _linked_expands_name(short, full):
         return False
     if a == b:
         return True
+    from costflow.services.supplier_identity import _LEGAL, _SUPPLIER_WORDS, _supplier_form
+
+    left, right = _supplier_form(short), _supplier_form(full)
+    if left.legal and right.legal and left.legal != right.legal:
+        return False
+    if left.business and right.business and not left.compound and not right.compound:
+        def organization_words(tokens):
+            return tuple(_SUPPLIER_WORDS.get(word, word) for word in tokens if word not in _LEGAL)
+
+        if organization_words(a) == organization_words(b):
+            return True
     if a[0] != b[0] or a[0] in {"a", "an", "the", "city", "county", "department", "inc", "llc"}:
         return False
     if len(a) <= len(b) and a == b[:len(a)]:

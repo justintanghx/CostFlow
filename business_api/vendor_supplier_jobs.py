@@ -74,7 +74,7 @@ _POLICY_MATCHER_HASHES = {
 
 _SUPPLIER_EVIDENCE_HASHES = {
     "vendor_names.v7": "01a19e27e875f6b9e558516d5725df99fe319a4fb501bf2494c448c4213bbf83",
-    "vendor_names.v8": "e73c6d300a9dae3ed2cd405924b2cf9cf28e2c3d995ebde429d7a2013fcf8626",
+    "vendor_names.v8": "616f34789230fbeef7cf9df4088d8733ae013ac535dfb556474a87e47119d8e1",
 }
 
 

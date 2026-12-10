@@ -3062,9 +3062,9 @@ _One original-form evidence adapter for server, client, and export recognition..
 | function | `_invoice_suppliers `(private)`` | 136 | Read only role-bound or corroborated supplier lines from authenticated details. |
 | function | `invoice_supplier_name` | 193 |  |
 | function | `_linked_expands_name `(private)`` | 198 | The approved link supplies the missing words. The name itself cannot select a link. |
-| function | `_bound_supplier_fallback `(private)`` | 219 |  |
-| function | `observed_supplier_name` | 237 | Prefer the actual recipient and consult native evidence for an invalid entry. |
-| function | `source_form_flow_result` | 262 | Use original observations, never old generated split rows or manual totals. |
+| function | `_bound_supplier_fallback `(private)`` | 230 |  |
+| function | `observed_supplier_name` | 248 | Prefer the actual recipient and consult native evidence for an invalid entry. |
+| function | `source_form_flow_result` | 273 | Use original observations, never old generated split rows or manual totals. |
 
 ### `costflow/integrations/source_ingestion.py`
 

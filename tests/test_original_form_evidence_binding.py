@@ -298,3 +298,10 @@ def test_bound_onboarding_expands_abbreviated_payee_only_with_agreeing_evidence(
     assert observed("Edgar", "Edgar Ramirez Gonzalez", ["reimbursement for hardware"]) == "Edgar"
     assert observed("A1", "A1 Garage Acquisition", ["", "Vendor: A1 Tree Removal"]) == "A1"
     assert observed("Edgar", "Edgar Ramirez Gonzalez", amount=151) != "Edgar Ramirez Gonzalez"
+
+    full = "All Pro Cleaning Specialists, Inc."
+    assert observed("All Pro Cleaning Specialist, Inc.", full) == full
+    assert observed("North Cleaning Specialist, Inc.", full) == "North Cleaning Specialist, Inc."
+    assert observed("All Pro Cleaning Specialist, LLC", full) == "All Pro Cleaning Specialist, LLC"
+    assert observed("All Pro Cleaning Specialist, Inc.", full, ["Vendor: Other Cleaning Inc."]) == "All Pro Cleaning Specialist, Inc."
+    assert observed("All Pro Cleaning Specialist, Inc.", full, ["Employee reimbursement"]) == "All Pro Cleaning Specialist, Inc."
