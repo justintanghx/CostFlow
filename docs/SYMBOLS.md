@@ -811,13 +811,13 @@ _Project sheet loader + fuzzy address-to-Name resolver.._
 | method | `VendorResolver._supplemental_spelling `(private)`` | 2560 | Recognize typography of an attested supplemental name ahead of weak hints. |
 | method | `VendorResolver._effective_resolution `(private)`` | 2592 |  |
 | method | `VendorResolver.resolve` | 2615 |  |
-| function | `_resolve_column `(private)`` | 2669 |  |
-| function | `_project_workbook_path `(private)`` | 2677 | Prefer the shared Master Data workbook for Project definitions. |
-| function | `make_project` | 2691 | Build a ``Project`` from a raw id + name (deriving door_number / street |
-| function | `make_vendor` | 2726 | Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders). |
-| function | `load_projects` | 2733 | Read project names and display numbers from the Project sheet. |
-| function | `load_vendors` | 2782 | Read the Vendor sheet from Master Data. |
-| function | `resolve_record_addresses` | 2838 | Resolve a multi-token address field. Returns ``(matches, unmatched_tokens)``. |
+| function | `_resolve_column `(private)`` | 2683 |  |
+| function | `_project_workbook_path `(private)`` | 2691 | Prefer the shared Master Data workbook for Project definitions. |
+| function | `make_project` | 2705 | Build a ``Project`` from a raw id + name (deriving door_number / street |
+| function | `make_vendor` | 2740 | Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders). |
+| function | `load_projects` | 2747 | Read project names and display numbers from the Project sheet. |
+| function | `load_vendors` | 2796 | Read the Vendor sheet from Master Data. |
+| function | `resolve_record_addresses` | 2852 | Resolve a multi-token address field. Returns ``(matches, unmatched_tokens)``. |
 
 ### `costflow/schema.py`
 

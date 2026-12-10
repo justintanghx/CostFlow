@@ -79,6 +79,15 @@ class Tests(unittest.TestCase):
         names = ["Evergreen Warmhouse", "Evergreen Warehouse", "Stone Installed", "Stone Installer"]
         self.assertEqual(m.unlisted_supplier_captions(names), {name: name for name in names})
 
+    def test_numeric_directory_identity_does_not_authorize_numeric_source_text(self):
+        resolver = m.supplier_resolver([row("processor", "76"), row("project", "1697")], prefer_standard=True)
+        for number in ["76", "1697"]:
+            self.assertTrue(resolver.resolve(number).vendor_id)
+            for source in ["payment_lark", "ramp"]:
+                actual = m.observed_vendor_resolution({"payee": number, "source_key": source}, resolver)
+                self.assertFalse(actual.vendor_id)
+                self.assertFalse(actual.vendor_name)
+
     def test_merchant_location_is_not_a_civic_name(self):
         directory = [
             row("merchant", "Atlas Rentals"),

@@ -95,7 +95,7 @@ def _policy_runtime(monkeypatch, version, *, load_matcher=True):
     else:
         paths = [canonical / "costflow/project_map.py", canonical / "costflow/services/supplier_identity.py",
                  canonical / "business_api/supplier_master.py"]
-        hashes = ["e213523195b23cc66f33cdfdab4ddd4e2deaebf8f8edddfc1eecde1d04343caa",
+        hashes = ["d6a9cea4ec4cee1c3ea82d09d6f63d00017f6bec0b9d1b7b1919cb1e711ce063",
                   "f2976a4d7eb8799e26b26badbb92208a5efc13149cf607f737afbb1da58490c1", None]
     for name, path, expected in zip(("costflow.project_map", "costflow.services.supplier_identity", "business_api.supplier_master"),
                                     paths, hashes, strict=True):

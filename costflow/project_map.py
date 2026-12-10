@@ -2614,9 +2614,23 @@ class VendorResolver:
 
     def resolve(self, raw_name: str) -> VendorResolution:
         raw = _name_text(raw_name)
+        key = _name_key(raw)
+        if raw.isdecimal():
+            # The directory may deliberately maintain a numeric legal name or
+            # exact alias. Transaction inputs validate numeric merchant evidence
+            # before reaching this lookup. Numbers never take the fuzzy path.
+            matches = {v.vendor_id: v for v in self.index.all if v.name == raw}
+            alias = self.index.by_id.get(self.aliases.get(key, "").upper())
+            if alias and (not non_supplier_label(alias.name) or alias.name == raw):
+                matches[alias.vendor_id] = alias
+            if key in self._alias_conflicts or len(matches) > 1:
+                return VendorResolution(raw_name=raw, state="ambiguous", method="alias")
+            if matches:
+                return VendorIndex._wrap(raw, next(iter(matches.values())),
+                                         "alias" if alias else "exact_name", 1.0, "confirmed")
+            return VendorResolution(raw_name=raw)
         if non_supplier_label(raw):
             return VendorResolution(raw_name=raw)
-        key = _name_key(raw)
         if key in self._alias_conflicts:
             return VendorResolution(raw_name=raw, state="ambiguous", method="alias")
         if self._standard_resolver is not None:

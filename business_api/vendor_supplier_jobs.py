@@ -39,7 +39,7 @@ SUPPLIER_ROLLUP_KEY = "supplier_rollup"
 _POLICY_MATCHER_HASHES = {
     "vendor_names.v7": {("9682760d41a3e73e642428e77cc760c823d47dbdce6766c1179aa989d546eeae",
                          "cd37b46757925d3febb6fceb9433bf4922aa58c4ec643f91d463e3efdae8df39")},
-    "vendor_names.v8": {("e213523195b23cc66f33cdfdab4ddd4e2deaebf8f8edddfc1eecde1d04343caa",
+    "vendor_names.v8": {("d6a9cea4ec4cee1c3ea82d09d6f63d00017f6bec0b9d1b7b1919cb1e711ce063",
                          "f2976a4d7eb8799e26b26badbb92208a5efc13149cf607f737afbb1da58490c1")},
     "vendor_names.v6": {("d7b12c2784541f8e530fa041fd1b1e544ef900b56c030725050c7455d035937a",
                          "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f"),
