@@ -269,3 +269,32 @@ def test_missing_supplier_uses_only_a_bound_consistent_native_invoice_issuer():
     assert observed([first], payee="1697", **linked) == ""
     assert observed([first], payee="1697", amount=151, **linked) == ""
     assert observed([first], payee="Actual Company LLC", **linked) == "Actual Company LLC"
+
+@pytest.mark.parametrize("channel,code", [
+    ("payment_lark", "bd3715b7-879f-4014-b3cb-43d3eff9fdb5"),
+    ("speed_lark", "ea761c59-6afc-4c28-80e0-ebbbcc799443"),
+])
+def test_bound_onboarding_expands_abbreviated_payee_only_with_agreeing_evidence(channel, code):
+    from costflow.integrations.native_approval_source import SCHEMA
+    from costflow.integrations.source_flow_evidence import observed_supplier_name
+    from costflow.services.supplier_identity import supplier_resolver
+
+    resolver = supplier_resolver([])
+    def observed(short, full, details=("",), **changes):
+        packet = {"schema": SCHEMA, "source_identity": [channel, "native-id"], "approval_code": code,
+                  "total_minor": 15000, "tenant_key": "tenant", "instance_code": "native-id",
+                  "request_no": "S123", "currency": "USD", "contract_supplier": short,
+                  "native_details": [{"work_description": desc} for desc in details]}
+        row = {"source_key": channel, "source_record_id": "native-id", "request_no": "S123",
+               "amount": 150, "original_form": packet, "payee": short, "linked_supplier_name": full}
+        return observed_supplier_name({**row, **changes}, resolver)
+
+    for short, full in [("A1", "A1 Garage Acquisition, LLC"), ("Accel", "Accel Fire Protection Services"),
+                        ("Edgar", "Edgar Ramirez Gonzalez"), ("Barry Barrett", "Barry R. Barrett"),
+                        ("Barry R Barrett", "Barry R. Barrett"), ("Aiden R Miller", "Aiden Ryan Miller")]:
+        assert observed(short, full) == full
+    assert observed("Barry Miller", "Barry R. Barrett") == "Barry Miller"
+    assert observed("Ac", "Accel Fire Protection Services") == "Ac"
+    assert observed("Edgar", "Edgar Ramirez Gonzalez", ["reimbursement for hardware"]) == "Edgar"
+    assert observed("A1", "A1 Garage Acquisition", ["", "Vendor: A1 Tree Removal"]) == "A1"
+    assert observed("Edgar", "Edgar Ramirez Gonzalez", amount=151) != "Edgar Ramirez Gonzalez"

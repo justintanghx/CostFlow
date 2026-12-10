@@ -133,16 +133,17 @@ def _project_used_as_supplier(name, bound):
                for line in str(detail.get(field) or "").splitlines())
 
 
-def invoice_supplier_name(bound, resolver):
+def _invoice_suppliers(bound, resolver):
     """Read only role-bound or corroborated supplier lines from authenticated details."""
     if not bound.native_instance or bound.reasons or not bound.structured_details or resolver is None:
-        return ""
+        return {}, False
     from costflow.project_map import _name_key, non_supplier_label
 
     observations = {}
+    complete = True
     for detail in bound.structured_details:
         if not isinstance(detail, dict):
-            return ""
+            return {}, False
         found = {}
         header = detail.get("header_text") or {}
         fields = [detail.get("project"), detail.get("work_description")]
@@ -184,21 +185,52 @@ def invoice_supplier_name(bound, resolver):
                             continue
                 found[_name_key(label)] = label
         if len(found) != 1:
-            return ""
+            complete = False
         observations.update(found)
-    return next(iter(observations.values())) if len(observations) == 1 else ""
+    return observations, complete
 
 
-def _bound_supplier_fallback(source, bound, resolver):
-    from costflow.project_map import _name_key, non_supplier_label
+def invoice_supplier_name(bound, resolver):
+    observations, complete = _invoice_suppliers(bound, resolver)
+    return next(iter(observations.values())) if complete and len(observations) == 1 else ""
 
-    issuer = invoice_supplier_name(bound, resolver)
+
+def _linked_expands_name(short, full):
+    """The approved link supplies the missing words. The name itself cannot select a link."""
+    def words(name):
+        return re.findall(r"[^\W_]+", str(name or "").casefold())
+
+    a, b = words(short), words(full)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if a[0] != b[0] or a[0] in {"a", "an", "the", "city", "county", "department", "inc", "llc"}:
+        return False
+    if len(a) <= len(b) and a == b[:len(a)]:
+        return True
+    if len(a) < 2 or len(a) > len(b) or a[-1] != b[-1]:
+        return False
+    middle = iter(b[1:-1])
+    return all(any(token == word or len(token) == 1 and word.startswith(token) for word in middle)
+               for token in a[1:-1])
+
+
+def _bound_supplier_fallback(source, bound, resolver, name=""):
+    from costflow.project_map import non_supplier_label
+
     linked = str(source.get("linked_supplier_name") or "").strip()
-    if (bound.reasons or not bound.native_instance or source.get("source_key") != "speed_lark"
+    if (bound.reasons or not bound.native_instance or source.get("source_key") not in {"speed_lark", "payment_lark"}
             or non_supplier_label(linked) or _project_used_as_supplier(linked, bound)):
-        return issuer
-    if issuer and _name_key(issuer) != _name_key(linked):
-        return ""
+        return name or invoice_supplier_name(bound, resolver)
+    if (name and not _linked_expands_name(name, linked)
+            or any(re.search(r"\breimburs(?:e|ed|ement|ements|ing)\b|报销", str(value or ""), re.I)
+                   for row in bound.structured_details if isinstance(row, dict)
+                   for value in (row.get("project"), row.get("work_description"), row.get("header_text")))):
+        return name
+    observations, _ = _invoice_suppliers(bound, resolver)
+    if any(not _linked_expands_name(issuer, linked) for issuer in observations.values()):
+        return name
     return linked
 
 
@@ -208,14 +240,16 @@ def observed_supplier_name(source, resolver):
 
     name = source_supplier_name(source)
     if source.get("source_key") in {"payment_lark", "speed_lark"}:
-        # Parsing a bound packet is necessary for a short address only.
-        if non_supplier_label(name) or re.match(r"^\s*\d+\s+", str(name or "")):
+        # Recover an invalid field, disambiguate a short address, or validate a linked abbreviation.
+        if source.get("linked_supplier_name") or non_supplier_label(name) or re.match(r"^\s*\d+\s+", str(name or "")):
             bound = bind_original_form_input(source)
             if non_supplier_label(name) or _project_used_as_supplier(name, bound):
                 supplier = bound.contract_supplier
                 if supplier and not non_supplier_label(supplier) and not _project_used_as_supplier(supplier, bound):
-                    return supplier
+                    return _bound_supplier_fallback(source, bound, resolver, supplier)
                 return _bound_supplier_fallback(source, bound, resolver)
+            if source.get("linked_supplier_name"):
+                return _bound_supplier_fallback(source, bound, resolver, name)
     if non_supplier_label(name) and not _numeric_merchant(source, name):
         return ""
     if source.get("source_key") == "ramp" and resolver is not None:
@@ -242,6 +276,8 @@ def source_form_flow_result(source, *, project_resolver, vendor_resolver, code_i
 
         if non_supplier_label(supplier) or _project_used_as_supplier(supplier, bound):
             supplier = _bound_supplier_fallback(source, bound, vendor_resolver)
+        elif source.get("linked_supplier_name"):
+            supplier = _bound_supplier_fallback(source, bound, vendor_resolver, supplier)
     result = adapt_source_transaction(
         bound.normalized_source,
         project_resolver=project_resolver,

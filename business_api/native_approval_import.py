@@ -308,7 +308,7 @@ async def apply_archived_batch(cur, batch, body, changes, *, user):
                 packet["contract_supplier"] = await linked_payment_vendor(
                     cur, instance, batch, user.org_id
                 )
-            elif body.source_key == "speed_lark":
+            if body.source_key in {"speed_lark", "payment_lark"}:
                 from .linked_supplier import enrich_sources
 
                 observation = {**row, "original_form": packet}

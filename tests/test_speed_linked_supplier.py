@@ -1,7 +1,7 @@
 import json
 from uuid import uuid4
 
-from business_api.linked_supplier import ONBOARDING, SPEED, _approved_name, speed_vendor_links
+from business_api.linked_supplier import ONBOARDING, PAYMENT, SPEED, _approved_name, supplier_links
 
 
 def test_speed_vendor_link_requires_exact_control_and_single_target():
@@ -9,11 +9,14 @@ def test_speed_vendor_link_requires_exact_control_and_single_target():
     control = {"id": "widget17688752080430001", "name": "Link approved vendor info",
                "type": "connect", "value": [code.upper()]}
     source = {"approval_code": SPEED, "form": json.dumps([control])}
-    assert speed_vendor_links(source) == (code,)
-    assert not speed_vendor_links({**source, "approval_code": ONBOARDING})
+    assert supplier_links(source) == (code,)
+    assert not supplier_links({**source, "approval_code": ONBOARDING})
+    assert not supplier_links({**source, "approval_code": PAYMENT})
+    assert supplier_links({"approval_code": PAYMENT, "form": [
+        {**control, "id": "widget17678306027200001", "name": "Approved Vendor Info"}]}) == (code,)
     for value in ([code, str(uuid4())], ["invalid"], [], code):
-        assert not speed_vendor_links({**source, "form": [{**control, "value": value}]})
-    assert not speed_vendor_links({**source, "form": [control, control]})
+        assert not supplier_links({**source, "form": [{**control, "value": value}]})
+    assert not supplier_links({**source, "form": [control, control]})
 
 
 def test_onboarding_requires_approved_vendor_name():

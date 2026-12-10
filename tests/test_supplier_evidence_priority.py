@@ -49,6 +49,36 @@ class Tests(unittest.TestCase):
         self.assertFalse(resolver.resolve("Antonio").vendor_id)
         self.assertFalse(resolver.resolve("8,000.00").vendor_id)
 
+    def test_standard_observation_annotations_and_attested_brand_errors(self):
+        directory = [
+            row("brand", "Rufficient"),
+            row("spelling", "Ruficient", True),
+            row("typo", "Ruificient", True),
+            row("other", "Proficient Contracting"),
+            row("merchant", "Fairview Electric,LLC"),
+            row("trade", "Perry F Electric Inc."),
+            row("short", "Perry Electric", True),
+            row("association", "CA Builders（Bay Area Construction Association）"),
+        ]
+        resolver = m.supplier_resolver(directory, prefer_standard=True)
+        for raw, uid in [
+            ("Ruificient", "brand"),
+            ("Fairview Electric LLC (Owner LLC)", "merchant"),
+            ("Fairview Electric LLC-1099", "merchant"),
+            ("Perry Electric", "trade"),
+            ("Construction Asscociation of the Bay Area", "association"),
+        ]:
+            with self.subTest(raw=raw):
+                self.assertEqual(resolver.resolve(raw).vendor_id, uid)
+        self.assertNotEqual(resolver.resolve("Proficient Contracting").vendor_id, "brand")
+        self.assertNotEqual(
+            resolver.resolve("Fairview Electric Inc. (Owner LLC)").vendor_id, "merchant"
+        )
+
+    def test_lexical_correction_keeps_possible_brands_distinct(self):
+        names = ["Evergreen Warmhouse", "Evergreen Warehouse", "Stone Installed", "Stone Installer"]
+        self.assertEqual(m.unlisted_supplier_captions(names), {name: name for name in names})
+
     def test_merchant_location_is_not_a_civic_name(self):
         directory = [
             row("merchant", "Atlas Rentals"),

@@ -96,6 +96,27 @@ class _SupplierForm:
     compound: bool
 
 
+@lru_cache(maxsize=8192)
+def _trade_word(word):
+    known = _SUPPLIER_WORDS.get(word, word)
+    if known != word or len(word) < 9 or word in _TRADE:
+        return known
+    matches = [
+        w for w in _TRADE
+        if len(w) >= 9 and _one_typo(word, w)
+        and (len(word) != len(w) or sorted(word) == sorted(w))
+    ]
+    return matches[0] if len(matches) == 1 else word
+
+
+def _association_words(words):
+    if "association" in words and "of" in words:
+        at = words.index("of")
+        if at and words[at - 1] == "association" and at + 1 < len(words):
+            return (*words[at + 1 :], *words[:at])
+    return words
+
+
 def _civic_supplier_key(text):
     # A merchant followed by its city is not the government of that merchant.
     words = _name_key(text).split()
@@ -155,7 +176,7 @@ def _supplier_form(name):
     if generation:
         words.pop()
     words = tuple(
-        _SUPPLIER_WORDS.get(w, w)
+        _trade_word(w)
         for w in words
         if w not in _LEGAL and w not in {"and", "co", "company", "the"}
     )
@@ -206,7 +227,11 @@ def _evidence_score(a, b):
     if len(x) > len(y):
         x, y = y, x
     if len(x) == len(y):
-        diffs = [(left_word, right_word) for left_word, right_word in zip(x, y, strict=True) if left_word != right_word]
+        diffs = [
+            (left_word, right_word)
+            for left_word, right_word in zip(x, y, strict=True)
+            if left_word != right_word
+        ]
         if len(diffs) != 1:
             return 0
         left_word, right_word = diffs[0]
@@ -224,18 +249,19 @@ def _evidence_score(a, b):
             and _one_typo(left_word, right_word)
         ):
             return 93
-        if (left_word == right_word + "s" or right_word == left_word + "s") and left_word not in _TRADE and right_word not in _TRADE:
+        if (
+            (left_word == right_word + "s" or right_word == left_word + "s")
+            and left_word not in _TRADE
+            and right_word not in _TRADE
+        ):
             # A surname or brand plural needs corroboration beyond spelling.
-            return (
-                85
-                if (a.business or b.business)
-                and (
-                    len(anchor & _TRADE) >= 2
-                    or max((len(w) for w in anchor & _TRADE), default=0) >= 10
-                    and min(len(left_word), len(right_word)) >= 8
-                )
-                else 0
-            )
+            if (
+                (a.business or b.business)
+                and max((len(w) for w in anchor & _TRADE), default=0) >= 10
+                and min(len(left_word), len(right_word)) >= 8
+            ):
+                return 90
+            return 85 if (a.business or b.business) and len(anchor & _TRADE) >= 2 else 0
         if not _one_typo(left_word, right_word) or not anchor:
             return 0
         # A small difference in a short surname can identify another person.
@@ -252,7 +278,10 @@ def _evidence_score(a, b):
             # complete given name; a different given name alone cannot merge.
             if x[-1] not in {left_word, right_word} or min(len(left_word), len(right_word)) < 7:
                 return 0
-            letters = next((pair for pair in zip(left_word, right_word, strict=True) if pair[0] != pair[1]), None)
+            letters = next(
+                (pair for pair in zip(left_word, right_word, strict=True) if pair[0] != pair[1]),
+                None,
+            )
             if letters and any(
                 "".join(letters) in keyboard or "".join(letters[::-1]) in keyboard
                 for keyboard in ("qwertyuiop", "asdfghjkl", "zxcvbnm")
@@ -280,6 +309,9 @@ def _evidence_score(a, b):
         return 85
     if not set(x).issubset(set(y)):
         return 0
+    if len(x) >= 2 and len(y) == len(x) + 1 and set(x) & _TRADE and (a.legal or b.legal):
+        if any(len(y[i]) == 1 and x == y[:i] + y[i + 1 :] for i in range(1, len(y) - 1)):
+            return 93
     if len(x) == 2 and len(y) == 3 and not (a.business or b.business):
         if x == (y[0], y[-1]) and len(y[1]) == 1:
             return 96
@@ -372,9 +404,33 @@ class _DirectorySupplierResolver(VendorResolver):
                         official = _supplier_form(name[: alias.start()]).words
                         self._registered_pairs[tuple(sorted((nickname, official)))].add(name)
                     else:
-                        paren = re.search(r"\(([^()]+)\)\s*$", name)
+                        paren = re.search(r"\(([^()]+)\)\s*$", unicodedata.normalize("NFKC", name))
                         if paren and _supplier_form(paren[1]).business:
-                            self._trading_names[_supplier_form(paren[1]).words].add(name)
+                            self._trading_names[
+                                _association_words(_supplier_form(paren[1]).words)
+                            ].add(name)
+        # Single-word brands need independent catalog spellings on both sides.
+        # Collapse doubled letters, then index one interior insertion only.
+        self._brand_typos = defaultdict(set)
+        for spelling, names in self._families.by_compact.items():
+            brands = [
+                n
+                for n in names
+                if self._families.forms[n].words and len(self._families.forms[n].words) == 1
+            ]
+            if (
+                len({self._families.forms[n].words for n in brands}) < 2
+                or len(spelling) < 8
+                or spelling in _TRADE
+            ):
+                continue
+            standard = [
+                n
+                for n in brands
+                if any(not r.get("is_supplemental") for r in self._rows_by_name[n])
+            ]
+            self._brand_typos[spelling].update(standard)
+
         self._places = defaultdict(set)
         for n in self._rows_by_name:
             place = re.fullmatch(r"(?:city|town|county) of ([a-z ]+)", _name_key(n))
@@ -404,6 +460,27 @@ class _DirectorySupplierResolver(VendorResolver):
             return base
         matches = self._families.matches(raw)
         listed = raw in self._families.forms or _name_key(raw) in self._witnesses
+        annotated = re.fullmatch(
+            r"(.+?\b(?:llc|inc|corp|llp|ltd)\.?)\s*(?:[-–]\s*1099(?:[- ]?(?:nec|misc))?|\([^()]+\))",
+            raw,
+            re.I,
+        )
+        if annotated:
+            core = _supplier_form(annotated[1])
+            for name in self._families.matches(annotated[1]):
+                if self._families.forms[name] == core:
+                    matches[name] = 99
+        if len(form.words) == 1 and listed:
+            compact = re.sub(r"(.)\1+", r"\1", form.words[0])
+            if len(compact) >= 8:
+                for i in range(1, len(compact)):
+                    for name in self._brand_typos.get(compact[:i] + compact[i + 1 :], ()):
+                        other = re.sub(r"(.)\1+", r"\1", self._families.forms[name].words[0])
+                        if abs(len(compact) - len(other)) == 1 and _one_typo(compact, other):
+                            matches[name] = 95
+        for name in self._trading_names.get(_association_words(form.words), ()):
+            if "association" in form.words:
+                matches[name] = 98
         parts = re.split(r"\s+(?:/|[-–])\s+", raw)
         if len(parts) == 2:
             pair = tuple(sorted(_supplier_form(part).words for part in parts))
@@ -606,7 +683,7 @@ def _unlisted_spelling_key(name: str) -> tuple[str, str]:
         text = text.replace("-", " ")
     text = re.sub(r"\s*[-–]\s*1099(?:[- ]?(?:nec|misc))?\s*$", "", text)
     text = re.sub(r"\b(?:home[ -]?owners'? association|hoa)\b", "homeowners association", text)
-    text = re.sub(r"\b[^\W\d_]+\b", lambda match: _SUPPLIER_WORDS.get(match[0], match[0]), text)
+    text = re.sub(r"\b[^\W\d_]+\b", lambda match: _trade_word(match[0]), text)
     # Bare surnames and embedded apostrophes remain literal. A possessive
     # before a trade description admits both punctuated and unpunctuated forms.
     text = re.sub(

@@ -174,3 +174,22 @@ def test_numeric_merchant_needs_transaction_merchant_fields_and_category():
     for change in ({"raw_json": {}}, {"source_key": "speed_lark"}, {"payee": "$86.00"}):
         changed = _resolve_row({**row, **change}, resolver=resolver, master_by_id={}, overrides={})
         assert (changed.vendor_id, changed.vendor_name, changed.raw_payee) == ("", "", change.get("payee", "86"))
+
+def test_native_payment_recovers_linked_vendor_even_with_blank_raw_payee():
+    from costflow.integrations.native_approval_source import SCHEMA
+    from costflow.integrations.source_flow_evidence import observed_supplier_name
+
+    code = "bd3715b7-879f-4014-b3cb-43d3eff9fdb5"
+    packet = {"schema": SCHEMA, "source_identity": ["payment_lark", PAYMENT], "approval_code": code,
+              "total_minor": 10000, "tenant_key": "tenant", "instance_code": PAYMENT,
+              "request_no": "R1", "currency": "USD", "contract_supplier": "North",
+              "native_details": [{"source_item_id": "item1", "project": "975 Berry Ave", "amount": 100,
+                                  "code": "06-11-0030", "work_description": "Framing"}]}
+    source = {"source_key": "payment_lark", "source_record_id": PAYMENT, "request_no": "R1",
+              "amount": 100, "payee": "", "original_form": packet, "linked_supplier_name": "North Builders"}
+    resolver = VendorResolver(VendorIndex([Vendor("V2", "North Builders")]))
+    assert observed_supplier_name(source, resolver) == "North Builders"
+    result = source_form_flow_result(source, project_resolver=PROJECTS, vendor_resolver=resolver, code_index=CODES)
+    assert result.ready
+    assert [(item.supplier_key, item.amount_minor) for item in result.details] == [("V2", 10000)]
+    assert result.raw_source["payee"] == ""
