@@ -195,27 +195,61 @@ def invoice_supplier_name(bound, resolver):
     return next(iter(observations.values())) if complete and len(observations) == 1 else ""
 
 
-def _linked_expands_name(short, full):
-    """The approved link supplies the missing words. The name itself cannot select a link."""
-    def words(name):
-        return re.findall(r"[^\W_]+", str(name or "").casefold())
+def _name_words(name):
+    return re.findall(r"[^\W_]+", str(name or "").casefold())
 
-    a, b = words(short), words(full)
-    if not a or not b:
-        return False
-    if a == b:
-        return True
+
+_US_JURISDICTIONS = frozenset(
+    "Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|District of Columbia|"
+    "Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|"
+    "Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|"
+    "New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|"
+    "Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|"
+    "West Virginia|Wisconsin|Wyoming".casefold().split("|")
+)
+
+
+def _registered_name(name):
+    # "Inc., a California corporation" repeats the legal form after the name.
+    # The jurisdiction clause corroborates the name only with the same legal form.
+    match = re.fullmatch(
+        r"(.+?\b(inc(?:orporated)?|corp(?:oration)?|llc))\.?[,\s]+an?\s+([a-z ]+?)\s+"
+        r"(corporation|limited liability company)\.?",
+        str(name or "").strip(), re.I,
+    )
+    if (match and match[3].casefold() in _US_JURISDICTIONS
+            and (match[2].casefold() == "llc") == (match[4].casefold() == "limited liability company")):
+        return match[1]
+    return name
+
+
+def _equivalent_linked_organizations(short, full):
     from costflow.services.supplier_identity import _LEGAL, _SUPPLIER_WORDS, _supplier_form
 
+    short, full = _registered_name(short), _registered_name(full)
+    left, right = _supplier_form(short), _supplier_form(full)
+    if (not (left.business and right.business) or left.compound or right.compound
+            or left.legal and right.legal and left.legal != right.legal):
+        return False
+
+    def organization_words(name):
+        return tuple(_SUPPLIER_WORDS.get(word, word) for word in _name_words(name) if word not in _LEGAL)
+
+    return organization_words(short) == organization_words(full)
+
+
+def _linked_expands_name(short, full):
+    """The approved link supplies the missing words. The name itself cannot select a link."""
+    from costflow.services.supplier_identity import _supplier_form
+
+    a, b = _name_words(short), _name_words(full)
+    if not a or not b:
+        return False
+    if a == b or _equivalent_linked_organizations(short, full):
+        return True
     left, right = _supplier_form(short), _supplier_form(full)
     if left.legal and right.legal and left.legal != right.legal:
         return False
-    if left.business and right.business and not left.compound and not right.compound:
-        def organization_words(tokens):
-            return tuple(_SUPPLIER_WORDS.get(word, word) for word in tokens if word not in _LEGAL)
-
-        if organization_words(a) == organization_words(b):
-            return True
     if a[0] != b[0] or a[0] in {"a", "an", "the", "city", "county", "department", "inc", "llc"}:
         return False
     if len(a) <= len(b) and a == b[:len(a)]:
@@ -242,6 +276,14 @@ def _bound_supplier_fallback(source, bound, resolver, name=""):
     observations, _ = _invoice_suppliers(bound, resolver)
     if any(not _linked_expands_name(issuer, linked) for issuer in observations.values()):
         return name
+    if name != linked and resolver is not None and name and _equivalent_linked_organizations(name, linked):
+        source_match = resolver.resolve(name)
+        linked_match = resolver.resolve(linked)
+        standard_ids = getattr(resolver, "standard_vendor_ids", None)
+        if (source_match.state == "confirmed" and source_match.vendor_id
+                and (standard_ids is None or source_match.vendor_id in standard_ids)
+                and source_match.vendor_id != linked_match.vendor_id):
+            return name
     return linked
 
 

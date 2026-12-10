@@ -655,10 +655,11 @@ def supplier_resolver(rows, *, prefer_standard=False, _standard_subset=False):
     }
     index = VendorIndex(vendors, strict_contains=True)
     if prefer_standard and not _standard_subset:
-        return _DirectorySupplierResolver(
-            index, aliases=unique, standard_resolver=standard_resolver, rows=rows
-        )
-    return VendorResolver(index, aliases=unique, standard_resolver=standard_resolver)
+        resolver = _DirectorySupplierResolver(index, aliases=unique, standard_resolver=standard_resolver, rows=rows)
+    else:
+        resolver = VendorResolver(index, aliases=unique, standard_resolver=standard_resolver)
+    resolver.standard_vendor_ids = frozenset(row["vendor_id"] for row in standard_rows if row.get("vendor_id"))
+    return resolver
 
 
 def _unlisted_spelling_key(name: str) -> tuple[str, str]:

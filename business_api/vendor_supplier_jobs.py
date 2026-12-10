@@ -40,7 +40,7 @@ _POLICY_MATCHER_HASHES = {
     "vendor_names.v7": {("9682760d41a3e73e642428e77cc760c823d47dbdce6766c1179aa989d546eeae",
                          "cd37b46757925d3febb6fceb9433bf4922aa58c4ec643f91d463e3efdae8df39")},
     "vendor_names.v8": {("d6a9cea4ec4cee1c3ea82d09d6f63d00017f6bec0b9d1b7b1919cb1e711ce063",
-                         "f2976a4d7eb8799e26b26badbb92208a5efc13149cf607f737afbb1da58490c1")},
+                         "b90c375155026bb9e434c669c950da853d7000ae9250e00dd8202b4a2bdde3c8")},
     "vendor_names.v6": {("d7b12c2784541f8e530fa041fd1b1e544ef900b56c030725050c7455d035937a",
                          "a5a0f6c9467ecc19d93f9efa772fd73c7c89408848886434e9215a0df820d15f"),
                         ("ac24db49832e45afbe519f6617576ae71f16f4dcf4464376c2141111be792df3",
@@ -74,7 +74,7 @@ _POLICY_MATCHER_HASHES = {
 
 _SUPPLIER_EVIDENCE_HASHES = {
     "vendor_names.v7": "01a19e27e875f6b9e558516d5725df99fe319a4fb501bf2494c448c4213bbf83",
-    "vendor_names.v8": "616f34789230fbeef7cf9df4088d8733ae013ac535dfb556474a87e47119d8e1",
+    "vendor_names.v8": "075028dc31ed93a14dc5c446fdeae174c5f340280ae7680b587237864cf2cf07",
 }
 
 

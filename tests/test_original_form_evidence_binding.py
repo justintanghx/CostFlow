@@ -305,3 +305,19 @@ def test_bound_onboarding_expands_abbreviated_payee_only_with_agreeing_evidence(
     assert observed("All Pro Cleaning Specialist, LLC", full) == "All Pro Cleaning Specialist, LLC"
     assert observed("All Pro Cleaning Specialist, Inc.", full, ["Vendor: Other Cleaning Inc."]) == "All Pro Cleaning Specialist, Inc."
     assert observed("All Pro Cleaning Specialist, Inc.", full, ["Employee reimbursement"]) == "All Pro Cleaning Specialist, Inc."
+
+    # The onboarding caption is independently approved but may itself be absent
+    # from the standard directory. Its spelling must not discard a confirmed ID.
+    names = {"CR Windows": "VEN-0055", "Homesite Services, Inc.": "HOME", "A1": "OTHER"}
+    resolver = SimpleNamespace(standard_vendor_ids=set(names.values()), resolve=lambda raw: SimpleNamespace(
+        state="confirmed" if raw in names else "unmatched", vendor_id=names.get(raw, "")))
+    assert observed("CR Windows", "CR Window") == "CR Windows"
+    assert observed("Homesite Services, Inc.", "Homesite Service Inc.") == "Homesite Services, Inc."
+    assert observed("A1", "A1 Garage Acquisition, LLC") == "A1 Garage Acquisition, LLC"
+    assert observed("All Pro Cleaning Specialist, Inc.", full) == full
+
+    registration = "Homesite Services, Inc. A California Corporation"
+    del names["Homesite Services, Inc."]
+    names[registration] = "HOME"
+    assert observed("Homesite Services, Inc.", registration) == registration
+    assert observed("Homesite Services, LLC", registration) == "Homesite Services, LLC"
