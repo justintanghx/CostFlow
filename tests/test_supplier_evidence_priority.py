@@ -8,6 +8,14 @@ def row(i, n, s=False, a=()):
 
 
 class Tests(unittest.TestCase):
+    def test_memberships_use_the_same_merchant(self):
+        resolver = m.supplier_resolver([
+            row("store", "Meridian"),
+            row("plan", "Meridian Business Prime"),
+        ], prefer_standard=True)
+        for raw in ("Meridian Prime", "Meridian Business Prime", "Meridian"):
+            self.assertEqual(resolver.resolve(raw).vendor_id, "store")
+
     def test_trade_name_order_and_vendor_label_preserve_source(self):
         resolver = m.supplier_resolver([
             row("owner", "Hefei Wu (WAWJ Construction)"),

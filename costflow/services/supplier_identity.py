@@ -461,7 +461,7 @@ class _DirectorySupplierResolver(VendorResolver):
         if not raw or non_supplier_label(raw):
             return base
         # Membership plans use the merchant where both entries exist.
-        plan = re.fullmatch(r"([A-Za-z]{5,}) business prime", raw, re.I)
+        plan = re.fullmatch(r"([A-Za-z]{5,}) (?:business )?prime", raw, re.I)
         if plan:
             owner = self._variants.literal.get(_name_key(plan[1]), set()) & self.standard_vendor_ids
             if len(owner) == 1:

@@ -48,3 +48,16 @@ def test_merchant_variants_keep_different_identities_separate():
         "San Jose",
     ):
         assert not index.target(raw), raw
+
+
+def test_attested_merchant_extensions_preserve_competing_recipients():
+    index = catalog(
+        "Sunny Dumpster",
+        "A&Z Construction Innovation",
+        "Lake Trading",
+        observations=("Sunny Dumster 99", "Sunny Dumpster 99"),
+    )
+    assert index.target("Sunny Dumster 99") == "Sunny Dumpster"
+    assert index.target("Sunny Dumpster 66") == ""
+    assert index.target("A&Z Innovations") == "A&Z Construction Innovation"
+    assert index.target("Lake Trading / Other Company") == ""

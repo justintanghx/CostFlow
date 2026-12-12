@@ -7768,12 +7768,12 @@ _Compare merchant spellings with the complete active supplier directory.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_merchant `(private)`` | 79 |  |
-| function | `_compatible `(private)`` | 99 |  |
-| function | `_trade_family `(private)`` | 103 | A complete trade stem, including the brand. No substring matching. |
-| class | `SupplierVariants` | 127 | Index complete names and limited extensions without transitive guesses. |
-| method | `SupplierVariants.__init__ `(private)`` | 130 |  |
-| method | `SupplierVariants.target` | 202 |  |
+| function | `_merchant `(private)`` | 83 |  |
+| function | `_compatible `(private)`` | 103 |  |
+| function | `_trade_family `(private)`` | 107 | A complete trade stem, including the brand. No substring matching. |
+| class | `SupplierVariants` | 131 | Index complete names and limited extensions without transitive guesses. |
+| method | `SupplierVariants.__init__ `(private)`` | 134 |  |
+| method | `SupplierVariants.target` | 207 |  |
 
 ### `costflow/services/sync_contracts.py`
 

@@ -100,7 +100,7 @@ def _policy_runtime(monkeypatch, version, *, load_matcher=True):
         paths = [canonical / "costflow/project_map.py", canonical / "costflow/services/supplier_identity.py",
                  canonical / "business_api/supplier_master.py"]
         hashes = ["d6a9cea4ec4cee1c3ea82d09d6f63d00017f6bec0b9d1b7b1919cb1e711ce063",
-                  "91aa57e8c32ae92c9a6db98991758d12e31def3466c22d731dff9cf246b57235", None]
+                  "096de15de73afd5e2b6a862c6a8acc846f375e9396c7dc9218c652a856942fe9", None]
     for name, path, expected in zip(("costflow.project_map", "costflow.services.supplier_identity", "business_api.supplier_master"),
                                     paths, hashes, strict=True):
         if not path.exists() and path.is_relative_to(canonical / "tests/fixtures/retained_policy_v2"):

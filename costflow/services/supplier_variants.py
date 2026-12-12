@@ -36,6 +36,9 @@ _WORDS = {
 _ACTIVITIES = {
     "group",
     "trading",
+    "supply warehouse",
+    "lath plastering",
+    "express",
     "enterprise",
     "cabinetry",
     "utilities",
@@ -59,6 +62,7 @@ _ACTIVITIES = {
     "home center",
     "home product",
     "septic service",
+    "testing service",
     "kitchen bath",
     "gas",
     "door",
@@ -144,6 +148,7 @@ class SupplierVariants:
             _TRADE
             | set(_WORDS.values())
             | {
+                "kitchen",
                 "depot",
                 "insurance",
                 "movers",
@@ -207,12 +212,46 @@ class SupplierVariants:
         literal = self.literal.get(_name_key(raw), set())
         if literal & self.standard:
             return ""
+        # A contact following a full company name, or the same trade
+        # observed in both orders, can identify an existing supplier.
+        split = re.split(r"\s*/\s*", _name_key(raw))
+        if len(split) == 2:
+            for left, right in (split, split[::-1]):
+                if (
+                    re.fullmatch(r".+ trading(?: llc)?", left)
+                    and re.fullmatch(r"[a-z]{5,}", right)
+                    and self.literal.get(right + " / " + left.removesuffix(" llc"))
+                    and self.literal.get(left.removesuffix(" llc") + " llc / " + right)
+                    and not self.literal.get(right, set()) & self.standard
+                ):
+                    return self.target(left)
+            if re.fullmatch(r"[a-z] *& *[a-z] .+", split[0]) and re.fullmatch(
+                r"[a-z]+ [a-z]+", split[1]
+            ):
+                owners = self.compact.get("".join(_merchant(split[0])[0]), set()) & self.standard
+                if len(owners) == 1:
+                    return next(iter(owners))
+            if re.fullmatch(r"[a-z]+ [a-z]\. [a-z]{5,}", split[0]) and split[1].startswith(
+                split[0].split()[-1] + " "
+            ):
+                owners = self.literal.get(split[0], ())
+                if len(owners) == 1 and not self.literal.get(split[1]):
+                    return next(iter(owners))
+        match = re.fullmatch(r"([a-z]+ [a-z]+) - .+ (?:llc|remodeling)", _name_key(raw))
+        if (
+            match
+            and len(self.literal.get(match[1], ())) == 1
+            and not self.literal.get(_name_key(raw).split(" - ")[1])
+        ):
+            return next(iter(self.literal[match[1]]))
         group = self.families.get(_trade_family(raw), ())
         if group:
             standards = {uid for uid, _ in group} & self.standard
             if len(standards) == 1:
                 return next(iter(standards))
-            if not standards:
+            if not standards and (
+                len(group) > 1 or not _trade_family(raw).endswith("kitchenandbath")
+            ):
                 return min(
                     group,
                     key=lambda x: (
@@ -223,7 +262,7 @@ class SupplierVariants:
                     ),
                 )[0]
         short = re.fullmatch(
-            r"([A-Z]{3,6}) (?:Stone & Cabinet|Cabinet|Group (?:Inc\.?|Chino))", raw
+            r"([A-Z]{3,6}) (?:Stone (?:&|and) Cabinet|Cabinet|Group (?:Inc\.?|Chino))", raw
         )
         if short:
             acronym = _name_key(short[1])
@@ -233,7 +272,71 @@ class SupplierVariants:
         words, legal = _merchant(raw)
         if not words or set(words) & _BLOCKED:
             return ""
+        if (
+            len(words) >= 3
+            and words[-1].isdigit()
+            and words[-2] == "dumpster"
+            and len(self.compact.get("".join(words), ())) >= 2
+        ):
+            words = words[:-1]
+        if len(words) == 3 and words[-1] in {"construction", "workers"}:
+            core = " ".join(words[:-1])
+            if self.literal.get(core + " construction") and self.literal.get(core + " workers"):
+                people = self.literal.get(core, set()) & self.standard
+                if len(people) == 1:
+                    return next(iter(people))
+        if len(words) == 3 and len(words[0]) == len(words[1]) == 1 and words[-1] == "innovation":
+            words = (*words[:2], "construction", words[-1])
+        if words[-2:] == ("group", "prime"):
+            words = words[:-1]
+        if words[:2] == ("lath", "plastering"):
+            words = words[2:] + words[:2]
+        if (
+            words[-2:] == ("tree", "service")
+            and self.literal.get(" ".join(words[:-1]) + " company", set()) & self.standard
+        ):
+            words = words[:-1]
+        if words[-2:] == ("los", "angeles") and words[-3:-2] == ("stone",):
+            words = words[:-2]
+        if len(words) == 3 and words[-2:] == ("kitchen", "bath") and literal:
+            close = {
+                uid
+                for uid in self.spelling.get(((), words[1:]), ())
+                if uid in self.standard
+                and _one_typo(words[0], self.forms[uid][0][0])
+                and _compatible(legal, self.forms[uid][1])
+            }
+            if len(close) == 1:
+                return next(iter(close))
+        if words[-2:] == ("stone", "group"):
+            words = words[:-1]
+        if words[-1:] == ("stone",):
+            owners = self.prefix.get(words, set()) & self.standard
+            if len(owners) == 1 and self.forms[next(iter(owners))][0] == (*words, "cabinet"):
+                return next(iter(owners))
+        if (
+            len(words) in (1, 2)
+            and (len(words) == 1 or words[-1] == "service")
+            and self.literal.get(words[0] + " service", set())
+        ):
+            owners = self.prefix.get(words[:1], set()) & self.standard
+            if len(owners) == 1 and self.forms[next(iter(owners))][0][-1] == "oil":
+                return next(iter(owners))
+        if words[-2:] == ("energy", "service"):
+            expanded = self.compact.get("".join((*words[:-1], "testing", "service")), ())
+            if len(expanded) == 1:
+                return next(iter(expanded))
+        if words[-1:] == ("new",) and legal == "corp":
+            words = words[:-1]
         compact = "".join(words)
+        if legal == "corp" and len(compact) >= 7:
+            owners = self.compact.get(compact + "cabinetry", set()) & self.standard
+            if len(owners) == 1:
+                return next(iter(owners))
+        if words[-3:] == ("cleaning", "service", "center"):
+            options = self.prefix.get(words, set())
+            if len(options) == 1 and "(" in self.merchant_names[next(iter(options))]:
+                return next(iter(options))
         exact = self.compact.get(compact, set())
         if len(compact) >= 5 and (set(words) & self.business or legal or literal):
             owners = exact & self.standard
@@ -242,6 +345,8 @@ class SupplierVariants:
                 return uid if _compatible(legal, self.forms[uid][1]) else ""
             if owners:
                 return ""
+        if len(exact) == 1 and words[-2:] == ("garage", "door"):
+            return next(iter(exact))
         if len(exact) == 1 and ("/" in raw or "@" in raw or " at " in raw.lower()):
             uid = next(iter(exact))
             if _compatible(legal, self.forms[uid][1]) and set(words) & self.business:
@@ -331,6 +436,8 @@ class SupplierVariants:
                 continue
             if suffix in _ACTIVITIES and _compatible(legal, other_legal):
                 candidates.add(uid)
+        if len(candidates) == 1 and words[-1:] == ("rental",) and candidates <= self.standard:
+            return next(iter(candidates))
         if candidates and extensions == candidates:
             owners = candidates & self.standard or candidates
             if len(owners) == 1 and (

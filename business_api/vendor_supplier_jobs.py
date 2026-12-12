@@ -38,9 +38,9 @@ SUPPLIER_ROLLUP_KEY = "supplier_rollup"
 # A version label alone is not evidence that the matching implementation agrees.
 _POLICY_MATCHER_HASHES = {
     "vendor_names.v9": {("d6a9cea4ec4cee1c3ea82d09d6f63d00017f6bec0b9d1b7b1919cb1e711ce063",
-                         "91aa57e8c32ae92c9a6db98991758d12e31def3466c22d731dff9cf246b57235",
+                         "096de15de73afd5e2b6a862c6a8acc846f375e9396c7dc9218c652a856942fe9",
                          "01a8f0f34feb6e3fd4b0a8bf935d9eda575550db68b9f0e8c607f8601cbfa06e",
-                         "841166d908da49fde893d035a0a748dcdef4390f0c968b1a94fc6522c6aaff96")},
+                         "653811ba31fa9ba5b80a207fecc1e0457b1ead037a456a588f0dbfabde0324ad")},
     "vendor_names.v7": {("9682760d41a3e73e642428e77cc760c823d47dbdce6766c1179aa989d546eeae",
                          "cd37b46757925d3febb6fceb9433bf4922aa58c4ec643f91d463e3efdae8df39")},
     "vendor_names.v8": {("d6a9cea4ec4cee1c3ea82d09d6f63d00017f6bec0b9d1b7b1919cb1e711ce063",
