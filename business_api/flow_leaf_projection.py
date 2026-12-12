@@ -2181,7 +2181,9 @@ def _contract_index_from_rows(
             else _text(row.get("project_id"))
         )
         project_id = project_id or _text(row.get("project_id"))
-        project_id, project_name = contract_project_identity(project_id, project_names, resolver)
+        packet = source_contract_packet_from_raw(row.get("contract_raw_json"))
+        project_id, project_name = contract_project_identity(
+            project_id, project_names, resolver, source_bound=packet is not None)
         key = (contract_id, project_name)
         contract = contracts.get(key)
         if contract is None:
@@ -2197,7 +2199,7 @@ def _contract_index_from_rows(
                 lines=[],
                 project_id=project_id,
                 vendor_id=_text(row.get("vendor_id")),
-                source_packet=source_contract_packet_from_raw(row.get("contract_raw_json")),
+                source_packet=packet,
                 physical_lines=physical_lines.get(contract_id, []),
             )
             contracts[key] = contract

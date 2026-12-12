@@ -361,6 +361,7 @@ async def recalculate_contract_rollups(
              group by l.org_id,l.contract_id
            )
            select c.id as contract_id,c.project_id,c.contract_no,c.contract_name,
+                  nullif(btrim(c.raw_json),'')::jsonb ? '_source_contract' as source_bound,
                   coalesce(override_vendor.vendor_id,imported_vendor.vendor_id,
                            c.vendor_id) as vendor_id,
                   coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
@@ -400,7 +401,8 @@ async def recalculate_contract_rollups(
     for raw_row in await cur.fetchall():
         row = dict(raw_row)
         project_token = _text(row.get("project_id"))
-        project_token, _ = contract_project_identity(project_token, project_names, project_resolver)
+        project_token, _ = contract_project_identity(
+            project_token, project_names, project_resolver, source_bound=bool(row.pop("source_bound", False)))
         if changed_contracts is None and project_scope and project_token not in project_scope:
             continue
         row["project_id"] = project_token
@@ -838,8 +840,10 @@ async def _rebuild_contract_attributions(
     contracts_by_key: dict[tuple[str, str], LedgerContract] = {}
     for row in contract_rows:
         contract_id = _text(row.get("id"))
+        packet = source_contract_packet_from_raw(row.get("contract_raw_json"))
         project_id, project_name = contract_project_identity(
-            _text(row.get("line_project_id") or row.get("project_id")), project_name_by_id, project_resolver
+            _text(row.get("line_project_id") or row.get("project_id")), project_name_by_id, project_resolver,
+            source_bound=packet is not None,
         )
         contract_key = (contract_id, project_name)
         contract = contracts_by_key.get(contract_key)
@@ -856,7 +860,7 @@ async def _rebuild_contract_attributions(
                 lines=[],
                 project_id=project_id,
                 vendor_id=_text(row.get("vendor_id")),
-                source_packet=source_contract_packet_from_raw(row.get("contract_raw_json")),
+                source_packet=packet,
                 physical_lines=physical_lines.get(contract_id, []),
             )
             contracts_by_key[contract_key] = contract

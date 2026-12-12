@@ -682,3 +682,6 @@ def test_contract_reference_uses_same_accounting_destination_for_stored_id_and_c
     reader = contract_project_resolver(rows)
     assert contract_project_identity("child", names, reader) == contract_project_identity("180 Aspen Ave Unit B", names, reader)
     assert contract_project_identity("child", names, reader) == ("parent", "180 Aspen Ave")
+    raw = "raw:180 Aspen Ave Unit B"
+    assert contract_project_identity(raw, names, reader, source_bound=True) == (raw, raw[4:])
+    assert contract_project_identity(raw, names, reader) == ("parent", "180 Aspen Ave")

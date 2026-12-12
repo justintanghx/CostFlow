@@ -231,7 +231,11 @@ async def verify_current_capture(parsed):
     return rows
 
 
-def contract_project_identity(token, names, resolver):
+def contract_project_identity(token, names, resolver, *, source_bound=False):
+    # An SFH line and its verified packet already share a persisted scope.
+    # Only a joint project rebuild may migrate it, never a supplier refresh.
+    if source_bound and token.startswith("raw:"):
+        return token, token[4:]
     if token in names:
         return getattr(resolver, "accounting_owners", {}).get(token, (token, names[token]))
     if not token:
