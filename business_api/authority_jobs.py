@@ -690,7 +690,7 @@ def _attribution_source_supplier_name(row: dict[str, Any]) -> str:
     """Use the same source-bound supplier observation as FLOW/vendor rebuild."""
     if row.get("supplier_recognition_state") != "unmatched" or row.get("vendor_is_manual"):
         return ""
-    if row.get("vendor_recognition_schema_version") == "vendor_names.v8":
+    if row.get("vendor_recognition_schema_version") in ("vendor_names.v8", "vendor_names.v9"):
         return _text(row.get("vendor_name"))
     from costflow.integrations.source_flow_evidence import source_supplier_name
 

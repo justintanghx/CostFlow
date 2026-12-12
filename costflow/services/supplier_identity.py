@@ -383,6 +383,11 @@ class _SupplierFamilies:
 class _DirectorySupplierResolver(VendorResolver):
     def __init__(self, *args, rows, **kwargs):
         super().__init__(*args, **kwargs)
+        from .supplier_person_names import PersonNames
+        from .supplier_variants import SupplierVariants
+
+        self._people = PersonNames(rows)
+        self._variants = SupplierVariants(rows)
         self._rows_by_name = defaultdict(list)
         for row in rows:
             self._rows_by_name[_name_text(row.get("vendor_name"))].append(row)
@@ -447,14 +452,30 @@ class _DirectorySupplierResolver(VendorResolver):
         return self._evidence_cache[raw]
 
     def _resolve_observation(self, raw):
+        label = re.fullmatch(r"VEN-?\d{3,}\s+([^|]+)", raw, re.I)
+        if label:
+            name = label[1].strip()
+            result = self.resolve(name)
+            return replace(result, raw_name=raw, unlisted_name=result.unlisted_name or name)
         base = super().resolve(raw)
         if not raw or non_supplier_label(raw):
             return base
+        # Membership plans use the merchant where both entries exist.
+        plan = re.fullmatch(r"([A-Za-z]{5,}) business prime", raw, re.I)
+        if plan:
+            owner = self._variants.literal.get(_name_key(plan[1]), set()) & self.standard_vendor_ids
+            if len(owner) == 1:
+                vendor = self.index.by_id[next(iter(owner)).upper()]
+                return VendorIndex._wrap(raw, vendor, "supplier_name_evidence", 1.0, "confirmed")
         if base.vendor_id and any(
             not r.get("is_supplemental") and r["vendor_id"] == base.vendor_id
             for r in self._rows_by_name.get(base.vendor_name, ())
         ):
             return base
+        target = self._people.target(raw) or self._variants.target(raw)
+        if target and target.upper() in self.index.by_id:
+            vendor = self.index.by_id[target.upper()]
+            return VendorIndex._wrap(raw, vendor, "supplier_name_evidence", 1.0, "confirmed")
         form = _supplier_form(raw)
         if " ".join(form.words) in self._place_names:
             return base
@@ -663,6 +684,18 @@ def supplier_resolver(rows, *, prefer_standard=False, _standard_subset=False):
 
 
 def _unlisted_spelling_key(name: str) -> tuple[str, str]:
+    from .supplier_variants import _trade_family
+
+    family = _trade_family(name)
+    if family:
+        return "trade", family
+    joint = re.fullmatch(r"([a-z]+ [a-z]+) and ([a-z]+ [a-z]+)", _name_key(name))
+    if joint and joint[1].split()[-1] == joint[2].split()[-1]:
+        return "joint", " and ".join(sorted(joint.groups()))
+    name = re.sub(r"\s+- I$", "", name)
+    name = re.sub(r"(?i)(\b(?:cleaning|repair|consulting) services?)/[a-z]+ [a-z]+$", r"\1", name)
+    name = re.sub(r"(?i)^([a-z]{8,})\s*\([^()]+ company\)$", r"\1", name)
+    name = re.sub(r"(?i)^(\w\.? \w+ \w+) landscape$", r"\1", name)
     pair = re.fullmatch(r"([^/]+?)\s+/\s+([^/]+)", name)
     if pair and all(
         len(part.split()) >= 2 and _supplier_form(part).business for part in pair.groups()

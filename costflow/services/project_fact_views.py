@@ -1432,7 +1432,7 @@ def build_subject_supplier_rows(scope: Mapping, masters: list[dict]) -> list[dic
         vendor_id = str(flow.get("vendor_id") or "")
         master = by_id.get(vendor_id)
         name = str((master or {}).get("vendor_name") or (
-            flow.get("vendor_name", "") if flow.get("vendor_state") == "user" or flow.get("vendor_recognition_schema_version") == "vendor_names.v8"
+            flow.get("vendor_name", "") if flow.get("vendor_state") == "user" or flow.get("vendor_recognition_schema_version") in ("vendor_names.v8", "vendor_names.v9")
             else flow.get("vendor_name") or flow.get("payee") or ""
         )).strip()
         group_key = f"master:{vendor_id}" if master else f"unmatched:{name}" if name else "empty:"

@@ -30,13 +30,17 @@ from .project_grouping import project_directory_sql
 ORG_ID = "local"
 VENDOR_RESOLUTION_JOB_TYPE = "rebuild_vendor_resolution"
 VENDOR_RESOLUTION_KEY = "vendor_resolution"
-VENDOR_RECOGNITION_SCHEMA_VERSION = "vendor_names.v8"
+VENDOR_RECOGNITION_SCHEMA_VERSION = "vendor_names.v9"
 SUPPLIER_ROLLUP_JOB_TYPE = "recalculate_supplier_rollups"
 SUPPLIER_ROLLUP_KEY = "supplier_rollup"
 
 # This migration supports exactly the retained old matcher and this candidate.
 # A version label alone is not evidence that the matching implementation agrees.
 _POLICY_MATCHER_HASHES = {
+    "vendor_names.v9": {("d6a9cea4ec4cee1c3ea82d09d6f63d00017f6bec0b9d1b7b1919cb1e711ce063",
+                         "91aa57e8c32ae92c9a6db98991758d12e31def3466c22d731dff9cf246b57235",
+                         "01a8f0f34feb6e3fd4b0a8bf935d9eda575550db68b9f0e8c607f8601cbfa06e",
+                         "841166d908da49fde893d035a0a748dcdef4390f0c968b1a94fc6522c6aaff96")},
     "vendor_names.v7": {("9682760d41a3e73e642428e77cc760c823d47dbdce6766c1179aa989d546eeae",
                          "cd37b46757925d3febb6fceb9433bf4922aa58c4ec643f91d463e3efdae8df39")},
     "vendor_names.v8": {("d6a9cea4ec4cee1c3ea82d09d6f63d00017f6bec0b9d1b7b1919cb1e711ce063",
@@ -73,6 +77,7 @@ _POLICY_MATCHER_HASHES = {
 
 
 _SUPPLIER_EVIDENCE_HASHES = {
+    "vendor_names.v9": "1d2f2b4515a9f6a4aeca419bb9c6fcb1912085512f1ca51f43e05391cef09005",
     "vendor_names.v7": "01a19e27e875f6b9e558516d5725df99fe319a4fb501bf2494c448c4213bbf83",
     "vendor_names.v8": "075028dc31ed93a14dc5c446fdeae174c5f340280ae7680b587237864cf2cf07",
 }
@@ -89,18 +94,22 @@ def require_recognition_runtime_policy():
     import costflow.services.supplier_identity
 
     modules = (costflow.project_map, costflow.services.supplier_identity)
+    if VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v9":
+        from costflow.services import supplier_person_names, supplier_variants
+
+        modules += (supplier_person_names, supplier_variants)
     hashes = tuple(hashlib.sha256(Path(m.__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
                    for m in modules)
     if hashes not in _POLICY_MATCHER_HASHES.get(VENDOR_RECOGNITION_SCHEMA_VERSION, ()):
         raise RuntimeError("recognition policy label does not match the actual matcher sources")
-    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8"}:
+    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8", "vendor_names.v9"}:
         from costflow.integrations import source_flow_evidence
 
         evidence = Path(source_flow_evidence.__file__).read_bytes().replace(b"\r\n", b"\n")
         expected = _SUPPLIER_EVIDENCE_HASHES[VENDOR_RECOGNITION_SCHEMA_VERSION]
         if hashlib.sha256(evidence).hexdigest() != expected:
             raise RuntimeError("recognition policy label does not match the supplier evidence source")
-    if VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v8":
+    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v8", "vendor_names.v9"}:
         from costflow.integrations import ramp_supplier_evidence
 
         evidence = Path(ramp_supplier_evidence.__file__).read_bytes().replace(b"\r\n", b"\n")
@@ -679,7 +688,7 @@ async def rebuild_vendor_resolution(
         from costflow.services.supplier_identity import supplier_resolver
 
         resolver = (supplier_resolver(masters, prefer_standard=True)
-                    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v3", "vendor_names.v4", "vendor_names.v5", "vendor_names.v6", "vendor_names.v7", "vendor_names.v8"}
+                    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v3", "vendor_names.v4", "vendor_names.v5", "vendor_names.v6", "vendor_names.v7", "vendor_names.v8", "vendor_names.v9"}
                     else supplier_resolver(masters))
         source_rows = await _projected_source_rows(
             cur,
@@ -726,7 +735,7 @@ async def rebuild_vendor_resolution(
     current = await cur.fetchone()
     output_revision = int((current or {}).get("revision") or 0) + 1
 
-    if (VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8"} and
+    if (VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8", "vendor_names.v9"} and
             any(not row.vendor_id and not row.is_user_override and row.vendor_name for row in resolved_rows)):
         retained = []
         if not policy_only and (source_key or source_records is not None):
@@ -1782,7 +1791,7 @@ def _resolve_row(
             flow_output_revision=int(row.get("flow_output_revision") or 0),
         )
 
-    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8"}:
+    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8", "vendor_names.v9"}:
         from costflow.services.supplier_identity import observed_vendor_resolution
 
         resolution = observed_vendor_resolution(row, resolver)

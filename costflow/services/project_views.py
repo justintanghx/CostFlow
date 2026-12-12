@@ -1790,7 +1790,7 @@ def _commitment_incurred_by_project(
     flow_vd: dict[str, tuple[str, str]] = {}
     for f in flow_rows:
         vendor = str(f.get("vendor_name") or "")
-        if not vendor and f.get("vendor_recognition_schema_version") != "vendor_names.v8" and f.get("recognized_vendor_method") != "invalid_payee":
+        if not vendor and f.get("vendor_recognition_schema_version") not in ("vendor_names.v8", "vendor_names.v9") and f.get("recognized_vendor_method") != "invalid_payee":
             vendor = str(f.get("raw_payee") or "")
         detail = " ".join(str(f.get(k) or "") for k in ("desc_details", "desc_reason"))
         flow_vd[str(f.get("record_key") or f.get("row_key") or "")] = (vendor, detail)

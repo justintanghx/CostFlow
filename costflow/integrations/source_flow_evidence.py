@@ -261,12 +261,54 @@ def _linked_expands_name(short, full):
                for token in a[1:-1])
 
 
+def _short_merchant(name, linked, bound, resolver):
+    """Require the full merchant on this form, or one corroborated onboarding typo."""
+    from costflow.services.supplier_identity import _one_typo, _supplier_form
+
+    words = _name_words(name)
+    if not words or len(words) > 2 or len(words[0]) < 3 or not resolver:
+        return ""
+    registered = getattr(resolver, "standard_vendor_ids", ())
+    if not registered:
+        return ""
+    candidates = set()
+    if linked:
+        full = _name_words(linked)
+        if (len(words) == 1 and len(words[0]) >= 7 and len(full) >= 2
+                and full[0] != words[0] and _one_typo(words[0], full[0])):
+            candidates.add(" ".join([words[0], *full[1:]]))
+    else:
+        for item in bound.structured_details or ():
+            if not isinstance(item, dict):
+                continue
+            for line in str(item.get("work_description") or "").splitlines():
+                text = re.sub(r"\s+review\s*$", "", line.strip(), flags=re.I)
+                tokens = _name_words(text)
+                if len(tokens) > len(words) and tokens[:len(words)] == words:
+                    candidates.add(text)
+    if len(candidates) != 1:
+        return ""
+    candidate = candidates.pop()
+    target = resolver.resolve(candidate)
+    if (target.vendor_id not in registered or target.state != "confirmed" or not _supplier_form(candidate).business
+            or _name_words(target.vendor_name) != _name_words(candidate)):
+        return ""
+    direct = resolver.resolve(name)
+    if direct.vendor_id in registered and direct.vendor_id != target.vendor_id:
+        return ""
+    return target.vendor_name
+
+
 def _bound_supplier_fallback(source, bound, resolver, name=""):
     from costflow.project_map import non_supplier_label
 
     linked = str(source.get("linked_supplier_name") or "").strip()
     if (bound.reasons or not bound.native_instance or source.get("source_key") not in {"speed_lark", "payment_lark"}
-            or non_supplier_label(linked) or _project_used_as_supplier(linked, bound)):
+            or linked and (non_supplier_label(linked) or _project_used_as_supplier(linked, bound))):
+        return name or invoice_supplier_name(bound, resolver)
+    if name:
+        linked = _short_merchant(name, linked, bound, resolver) or linked
+    if not linked:
         return name or invoice_supplier_name(bound, resolver)
     if (name and not _linked_expands_name(name, linked)
             or any(re.search(r"\breimburs(?:e|ed|ement|ements|ing)\b|报销", str(value or ""), re.I)
@@ -294,15 +336,15 @@ def observed_supplier_name(source, resolver):
     name = source_supplier_name(source)
     if source.get("source_key") in {"payment_lark", "speed_lark"}:
         # Recover an invalid field, disambiguate a short address, or validate a linked abbreviation.
-        if source.get("linked_supplier_name") or non_supplier_label(name) or re.match(r"^\s*\d+\s+", str(name or "")):
+        if (source.get("linked_supplier_name") or non_supplier_label(name)
+                or re.match(r"^\s*\d+\s+", str(name or "")) or len(_name_words(name)) <= 2):
             bound = bind_original_form_input(source)
             if non_supplier_label(name) or _project_used_as_supplier(name, bound):
                 supplier = bound.contract_supplier
                 if supplier and not non_supplier_label(supplier) and not _project_used_as_supplier(supplier, bound):
                     return _bound_supplier_fallback(source, bound, resolver, supplier)
                 return _bound_supplier_fallback(source, bound, resolver)
-            if source.get("linked_supplier_name"):
-                return _bound_supplier_fallback(source, bound, resolver, name)
+            return _bound_supplier_fallback(source, bound, resolver, name)
     if non_supplier_label(name) and not _numeric_merchant(source, name):
         return ""
     if source.get("source_key") == "ramp" and resolver is not None:
@@ -329,7 +371,7 @@ def source_form_flow_result(source, *, project_resolver, vendor_resolver, code_i
 
         if non_supplier_label(supplier) or _project_used_as_supplier(supplier, bound):
             supplier = _bound_supplier_fallback(source, bound, vendor_resolver)
-        elif source.get("linked_supplier_name"):
+        elif source.get("linked_supplier_name") or len(_name_words(supplier)) <= 2:
             supplier = _bound_supplier_fallback(source, bound, vendor_resolver, supplier)
     result = adapt_source_transaction(
         bound.normalized_source,

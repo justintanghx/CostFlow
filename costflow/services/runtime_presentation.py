@@ -1567,7 +1567,7 @@ def _recognized_vendor_display(values: Mapping[str, Any]) -> str:
     name = _text(values.get("recognized_vendor_name", values.get("vendor_name")))
     state = _text(values.get("recognized_vendor_state") or values.get("vendor_state"))
     raw = _text(values.get("raw_payee") or values.get("payee"))
-    if values.get("vendor_recognition_schema_version") == "vendor_names.v8" or values.get("recognized_vendor_method") == "invalid_payee":
+    if values.get("vendor_recognition_schema_version") in ("vendor_names.v8", "vendor_names.v9") or values.get("recognized_vendor_method") == "invalid_payee":
         return name
     if state == "user":
         if values.get("vendor_recognition_schema_version") == "vendor_names.v7" or values.get("recognized_vendor_method"):

@@ -418,7 +418,7 @@ def test_desktop_flow_record_snapshot_uses_standard_cloud_validation() -> None:
 
 
 @pytest.mark.parametrize("vendor_state", ["suggested", "user", "ignored"])
-@pytest.mark.parametrize("version", ["vendor_names.v6", "vendor_names.v7", "vendor_names.v8"])
+@pytest.mark.parametrize("version", ["vendor_names.v6", "vendor_names.v7", "vendor_names.v8", "vendor_names.v9"])
 def test_exact_record_hash_retains_vendor_authority_before_runtime_fallback(vendor_state, version):
     from costflow.services.cloud_runtime import canonical_flow_content_hash
 
@@ -437,14 +437,15 @@ def test_exact_record_hash_retains_vendor_authority_before_runtime_fallback(vend
         assert native[key] == expected_hash
     for row in packet["rows"]:
         values = row["values"]
-        assert values["recognized_vendor_name"] == ("Recognized Vendor" if vendor_state == "user" or version in ("vendor_names.v7", "vendor_names.v8") else "Original Vendor")
+        assert values["recognized_vendor_name"] == ("Recognized Vendor" if vendor_state == "user" or version in ("vendor_names.v7", "vendor_names.v8", "vendor_names.v9") else "Original Vendor")
         assert values["_source_recognized_vendor_name"] == values["vendor_name"] == "Recognized Vendor"
 
 
-def test_v8_empty_supplier_preserves_raw_payee_in_its_own_column():
+@pytest.mark.parametrize("version", ["vendor_names.v8", "vendor_names.v9"])
+def test_empty_supplier_preserves_raw_payee_in_its_own_column(version):
     from costflow.services.runtime_presentation import flow_display_aliases
 
-    values = {"vendor_recognition_schema_version": "vendor_names.v8", "vendor_state": "unmatched",
+    values = {"vendor_recognition_schema_version": version, "vendor_state": "unmatched",
               "recognized_vendor_name": "", "raw_payee": "50% of remaining balance"}
     assert flow_display_aliases(values)["recognized_vendor_name"] == ""
     assert values["raw_payee"] == "50% of remaining balance"

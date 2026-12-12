@@ -8,6 +8,35 @@ def row(i, n, s=False, a=()):
 
 
 class Tests(unittest.TestCase):
+    def test_trade_name_order_and_vendor_label_preserve_source(self):
+        resolver = m.supplier_resolver([
+            row("owner", "Hefei Wu (WAWJ Construction)"),
+            row("old", "WAWJ Construction (Don't Use)"),
+            row("short", "WAWJ", True),
+            row("other", "Haifeng Wu"),
+            row("shop", "Office Equipment"),
+        ], prefer_standard=True)
+        for raw in ("Hefei", "Wu Hefei", "Wu Heifei", "Wuhefei", "hefei wu(wawj)",
+                    "WAWJ", "WAWJ Construction", "VEN0123 Hefei Wu"):
+            result = resolver.resolve(raw)
+            self.assertEqual(result.raw_name, raw)
+            self.assertEqual(result.vendor_id, "owner", raw)
+        self.assertEqual(resolver.resolve("Haifeng Wu").vendor_id, "other")
+        self.assertNotEqual(resolver.resolve("Wuhefei, Smith").vendor_id, "owner")
+        self.assertEqual(resolver.resolve("VEN-1234 Office Equipment").vendor_id, "shop")
+        self.assertEqual(resolver.resolve("VEN1234 Unlisted Studio").unlisted_name, "Unlisted Studio")
+
+    def test_separate_joint_payee_and_conflicting_trade(self):
+        resolver = m.supplier_resolver([
+            row("one", "Roger May (ABCD Construction)"),
+            row("two", "Lance May (ABCD Construction)"),
+        ], prefer_standard=True)
+        self.assertFalse(resolver.resolve("ABCD").vendor_id)
+        names = ["Jan May and Jim May", "Jim May and Jan May", "Jan May"]
+        captions = m.unlisted_supplier_captions(names)
+        self.assertEqual(captions[names[0]], captions[names[1]])
+        self.assertNotEqual(captions[names[0]], captions[names[2]])
+
     def test_attested_complete_forms_and_conflicting_candidates(self):
         rows = [
             row("hvac", "Bluefficient"),
