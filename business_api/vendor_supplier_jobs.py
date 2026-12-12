@@ -564,7 +564,7 @@ async def rebuild_vendor_resolution(
         recognition_upgrade = bool((await cur.fetchone() or {}).get("needed"))
     if scope.get("bootstrap") and recognition_upgrade and not policy_only:
         await cur.execute("select 1 from business_vendor_resolution_rows where org_id=%s "
-            "and recognition_schema_version<>%s limit 1", (ORG_ID, VENDOR_RECOGNITION_SCHEMA_VERSION))
+            "and recognition_schema_version not in ('',%s) limit 1", (ORG_ID, VENDOR_RECOGNITION_SCHEMA_VERSION))
         if await cur.fetchone():
             raise RuntimeError("recognition policy upgrade requires its audited policy-only job")
     maintain_master = not policy_only and bool(source_batch_id or recognition_upgrade or source_records is None)
@@ -1554,7 +1554,10 @@ async def _projected_source_rows(
     *,
     source_key: str,
     source_records: tuple[tuple[str, str], ...] | None,
+    supplement_payees: list[str] | None = None,
 ) -> list[dict[str, Any]]:
+    from .flow_leaf_projection import RAMP_SUPPLIER_EVIDENCE_SQL
+
     if source_records is not None:
         source_keys = [item[0] for item in source_records]
         record_keys = [item[1] for item in source_records]
@@ -1570,22 +1573,19 @@ async def _projected_source_rows(
         scope_join = ""
         scope_predicate = "coalesce(source.is_deleted,0)=0 and (%s='' or source.source_key=%s)"
         params = (ORG_ID, source_key, source_key)
+    if supplement_payees is not None:
+        scope_predicate += """ and btrim(source.payee)=any(%s::text[]) and not exists(
+            select 1 from cell_state manual where manual.org_id=leaf.org_id
+              and manual.record_id=leaf.record_id and manual."column" in ('recognized_vendor_id','recognized_vendor_name')
+              and coalesce(manual.is_user_modified,0)=1 and coalesce(manual.is_deleted,0)=0)"""
+        params = (*params, supplement_payees)
     await cur.execute(
         f"""
         {scope_cte}
         select source.source_key,source.record_key,coalesce(source.payee,'') as payee,
                source.source_record_id,source.request_no,source.amount,source.status,
                coalesce(nullif(source.raw_json::text,''),'{{}}')::jsonb->'_original_form' as original_form,
-               case when source.source_key='ramp' then jsonb_build_object(
-                    'canonical_fields', jsonb_build_object(
-                        'merchant_name', source.raw_json::jsonb->'canonical_fields'->>'merchant_name',
-                        'ramp_category', source.raw_json::jsonb->'canonical_fields'->>'ramp_category'),
-                    'raw_values', jsonb_build_object(
-                        'Merchant Name',source.raw_json::jsonb->'raw_values'->>'Merchant Name',
-                        'Intacct Vendor',source.raw_json::jsonb->'raw_values'->>'Intacct Vendor',
-                        'Accounting Merchant',source.raw_json::jsonb->'raw_values'->>'Accounting Merchant',
-                        'Intacct Vendor ID',source.raw_json::jsonb->'raw_values'->>'Intacct Vendor ID'))
-                    end as ramp_source_evidence,
+               {RAMP_SUPPLIER_EVIDENCE_SQL} as ramp_source_evidence,
                source.source_batch_id,max(leaf.output_revision) as flow_output_revision
         from source_transactions source
         {scope_join}
@@ -1650,7 +1650,7 @@ async def _resolved_leaf_rows(
                fact.output_revision as leaf_output_revision,
                {unlisted_supplier_caption_sql()} as raw_payee,
                coalesce(fact.leaf_vendor_id,resolution.recognized_vendor_id) as recognized_vendor_id,
-               resolution.vendor_number,
+               resolution.vendor_number,resolution.recognition_schema_version,
                coalesce(fact.leaf_vendor_name,resolution.recognized_vendor_name) as recognized_vendor_name
         from canonical_flow_cost_facts fact
         join business_vendor_resolution_rows resolution
@@ -1671,7 +1671,10 @@ async def _resolved_leaf_rows(
         """,
         (ORG_ID, list(project_ids), list(project_ids)),
     )
-    return [dict(row) for row in await cur.fetchall()]
+    rows = [dict(row) for row in await cur.fetchall()]
+    if any(row.get("recognition_schema_version") != VENDOR_RECOGNITION_SCHEMA_VERSION for row in rows):
+        raise RuntimeError("supplier rollup requires current supplier recognition for every included record")
+    return rows
 
 
 def _supplier_rollup_rows(
@@ -1865,7 +1868,7 @@ async def _insert_vendor_resolution_rows(
                 row.source_batch_id,
                 row.flow_output_revision,
                 output_revision,
-                _effective_vendor_match_key(row.vendor_name, row.raw_payee),
+                _effective_vendor_match_key(row.vendor_name, row.raw_payee, VENDOR_RECOGNITION_SCHEMA_VERSION),
                 VENDOR_RECOGNITION_SCHEMA_VERSION,
             )
             for row in rows
@@ -1938,5 +1941,9 @@ def _text(value: Any) -> str:
     return str(value or "").strip()
 
 
-def _effective_vendor_match_key(recognized_vendor_name: Any, raw_payee: Any) -> str:
+def _effective_vendor_match_key(recognized_vendor_name: Any, raw_payee: Any, policy: str = "") -> str:
+    # An explicitly cleared or invalid recipient must not retain the rejected
+    # source text as a searchable identity. Retain the old migration contract.
+    if policy == "vendor_names.v9":
+        return _text(recognized_vendor_name).casefold()
     return _text(recognized_vendor_name or raw_payee).casefold()

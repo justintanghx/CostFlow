@@ -1917,7 +1917,7 @@ def cost_code_display_aliases(
             else values.get("include_in_dynamic", "")
         ),
         "payer": values.get("payer", ""),
-        "payee": values.get("payee") or values.get("vendor_name", ""),
+        "payee": values.get("payee", "") if values.get("vendor_recognition_schema_version") == "vendor_names.v9" else values.get("payee") or values.get("vendor_name", ""),
         "recognized_vendor_name": _recognized_vendor_display(values),
         "project_name": values.get("project_name", ""),
         "recognized_project_name": _recognized_project_display(values),
@@ -2075,7 +2075,7 @@ def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, An
             else values.get("include_in_dynamic", "")
         ),
         "payer": values.get("payer", ""),
-        "payee": values.get("payee") or values.get("vendor_name", ""),
+        "payee": values.get("payee", "") if values.get("vendor_recognition_schema_version") == "vendor_names.v9" else values.get("payee") or values.get("vendor_name", ""),
         "recognized_vendor_name": _recognized_vendor_display(values),
         "project_name": values.get("project_name", ""),
         "recognized_project_name": _recognized_project_display(values),

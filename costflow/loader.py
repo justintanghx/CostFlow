@@ -322,6 +322,8 @@ def load_flow_transactions(
     overrides: Dict[Tuple[int, str], str] = {}
     manual_amount_ids = set()
     for (rid, col), ov in CellStateDAO(db).all_overrides().items():
+        if col in ('recognized_vendor_id', 'recognized_vendor_name') and not ov.is_user_modified:
+            continue
         overrides[(rid, col)] = ov.value
         if col == "amount" and ov.is_user_modified:
             manual_amount_ids.add(rid)
@@ -414,6 +416,13 @@ def hydrate_recognition_from_db(db: Database, records) -> int:
         if not isinstance(d, dict):
             d = {}
             rec.derived = d
+        # A cleared recognition field is omitted by _recognition_derived.
+        # Remove stale automatic values without replacing user cells on reload.
+        if d.get("vendor_is_manual") or d.get("recognized_vendor_state") in ("manual", "user"):
+            derived = {k: v for k, v in derived.items() if k not in FlowTransactionDAO.VENDOR_RECOGNITION_COLUMNS}
+        else:
+            for key in FlowTransactionDAO.VENDOR_RECOGNITION_COLUMNS:
+                d.pop(key, None)
         d.update(derived)
         updated += 1
     return updated

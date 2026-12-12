@@ -1202,7 +1202,8 @@ async def _resolve_project_id(cur: Any, value: Any) -> str:
     return str(rows[0]["project_id"] or "").strip()
 
 
-async def _resolve_vendor_id(cur: Any, value: Any) -> str:
+async def _legacy_contract_identity_component(cur: Any, value: Any) -> str:
+    """Only for the existing Excel contract key. Never a recognized supplier."""
     raw = _text(value)
     if not raw:
         return ""
@@ -1634,10 +1635,13 @@ async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]], *, user: 
 
     count = 0
     now = _now()
+    from .flow_leaf_projection import _vendor_authority_rows, _vendor_resolver_from_rows
+
+    resolver = _vendor_resolver_from_rows(await _vendor_authority_rows(cur))
     prepared = []
     for row in rows:
         project_id = await _resolve_project_id(cur, row.get("project_name"))
-        vendor_id = await _resolve_vendor_id(cur, row.get("vendor_name"))
+        vendor_id = await _legacy_contract_identity_component(cur, row.get("vendor_name"))
         basis = _json(
             {
                 "project_id": project_id,
@@ -1647,7 +1651,8 @@ async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]], *, user: 
             }
         )
         contract_id = "contract-" + hashlib.sha1(basis.encode("utf-8")).hexdigest()[:16]
-        prepared.append((row, project_id, vendor_id, contract_id))
+        recognized = resolver.resolve(_text(row.get("vendor_name")))
+        prepared.append((row, project_id, recognized.vendor_id if recognized.state == "confirmed" else "", contract_id))
     await lock_accounting_mutation_scopes(cur, [MutationDryRunRequest(
         operation="upsert", entity_type="contract_ledger", entity_id=identity, client_mutation_id=f"import-lock:{identity}",
         payload={"project_id": project_id, "project_name": row.get("project_name")})

@@ -543,3 +543,31 @@ def test_refresh_payee_selection_remains_bounded_before_source_statistics(postgr
                     admin.execute(f"alter table {table} reset (autovacuum_enabled)")
                 else:
                     admin.execute(f"alter table {table} set (autovacuum_enabled={previous})")
+
+
+def test_supplier_refresh_uses_resolved_name_instead_of_vendor_number(postgres_dsn):
+    from business_api.supplier_master import supplement_refresh_suppliers
+    from business_api.vendor_supplier_jobs import rebuild_vendor_resolution
+    from tests.test_project_analysis_outputs_postgres import _seed as seed_flows
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await seed_flows(repository)
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                await cur.execute("update source_transactions set payee=case when record_key='published-1' "
+                                  "then 'VEN1234 North Star Cabinets' else 'VEN8844 North Star Cabinets' end")
+                created = await supplement_refresh_suppliers(cur, {"job_id": "label-refresh"}, source_key="ramp")
+                assert len(created) == 1
+                assert not await supplement_refresh_suppliers(cur, {"job_id": "label-repeat"}, source_key="ramp")
+                await rebuild_vendor_resolution(cur, {"job_id": "label-rebuild", "request_scope": {"bootstrap": True}})
+                rows = await (await cur.execute("select raw_payee,recognized_vendor_name,recognized_vendor_id "
+                                                "from business_vendor_resolution_rows")).fetchall()
+                assert {r["raw_payee"] for r in rows} == {"VEN1234 North Star Cabinets", "VEN8844 North Star Cabinets"}
+                assert {(r["recognized_vendor_name"], r["recognized_vendor_id"]) for r in rows} == {
+                    ("North Star Cabinets", created[0])
+                }
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())

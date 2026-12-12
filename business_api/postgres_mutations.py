@@ -2544,6 +2544,13 @@ async def apply_contract_ledger_mutation(
 
         await publish_cascade_line_revisions(cur, await cur.fetchall())
         return
+    async def recognized_identity(name):
+        from .flow_leaf_projection import _vendor_authority_rows, _vendor_resolver_from_rows
+
+        resolver = _vendor_resolver_from_rows(await _vendor_authority_rows(cur))
+        result = resolver.resolve(_stringify(name))
+        return result.vendor_id if result.state == "confirmed" else ""
+
     field_key = _descriptor_field_key(body)
     if existing and field_key:
         if existing.get("is_deleted"):
@@ -2567,6 +2574,13 @@ async def apply_contract_ledger_mutation(
         value = body.payload.get("new_value")
         if field_key == "project_id":
             value = await _project_id_for_name(cur, str(value or ""), user)
+        if field_key == "vendor_name":
+            await cur.execute(
+                """update cloud_contract_ledger set vendor_name=%s,vendor_id=%s,updated_at=now(),
+                revision=revision+1 where org_id=%s and id=%s""",
+                (value, await recognized_identity(value), ORG_ID, contract_id),
+            )
+            return
         await cur.execute(
             f"""update cloud_contract_ledger set {column}=%s,updated_at=now(),
             revision=revision+1 where org_id=%s and id=%s""",
@@ -2578,6 +2592,9 @@ async def apply_contract_ledger_mutation(
         raise MutationRejected(400, "contract_name_required", "contract name is required")
     raw = body.payload.get("raw_json", existing.get("raw_json"))
     raw_json = _json_payload_value(raw, default={}) if not isinstance(raw, str) else raw
+    vendor_id = _stringify(body.payload.get("vendor_id"))
+    if not vendor_id and body.payload.get("vendor_name"):
+        vendor_id = await recognized_identity(body.payload["vendor_name"])
     await cur.execute(
         """insert into cloud_contract_ledger(
             id,org_id,contract_no,contract_name,vendor_id,vendor_name,contract_amount,
@@ -2600,7 +2617,7 @@ async def apply_contract_ledger_mutation(
             ORG_ID,
             _stringify(body.payload.get("contract_no")),
             contract_name,
-            _stringify(body.payload.get("vendor_id")),
+            vendor_id,
             _stringify(body.payload.get("vendor_name")),
             body.payload.get("contract_amount"),
             _stringify(body.payload.get("signed_date")),

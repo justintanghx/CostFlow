@@ -550,9 +550,12 @@ def build_contract_ledger_rows(
         for row in MasterDataMirrorDAO(db).list_vendors(org_id)
         if str(row["vendor_id"] or "").strip() and str(row["vendor_name"] or "").strip()
     }
-    vendor_ids_by_name: dict[str, list[str]] = {}
-    for vendor_id, vendor_name in vendor_names_by_id.items():
-        vendor_ids_by_name.setdefault(vendor_name.casefold(), []).append(vendor_id)
+    from costflow.services.supplier_directory import contract_supplier, supplier_resolver_from_index
+
+    if vendor_resolver is None:
+        from costflow.master_data_sync import load_vendors_from_db
+
+        vendor_resolver = supplier_resolver_from_index(load_vendors_from_db(db, org_id))
     contract_vendor_overrides = ledger_dao.recognized_vendor_overrides(org_id)
 
     def _scope_code_display(raw: str) -> tuple[str, bool]:
@@ -587,38 +590,7 @@ def build_contract_ledger_rows(
         return _scope_code_display(code)
 
     def _recognized_vendor_display(contract) -> tuple[str, str, str]:
-        """Return direct master name + internal id + recognition state.
-
-        User override identity wins, then the imported contract vendor id, then
-        automatic recognition of the immutable contract supplier text.  A
-        deleted/missing master identity never leaks an id into the cell: the
-        original supplier text remains visible and is marked unmatched.
-        """
-
-        contract_id = str(contract["id"] or "").strip()
-        raw_name = str(contract["vendor_name"] or "").strip()
-        override_id = contract_vendor_overrides.get(contract_id, "")
-        if override_id in vendor_names_by_id:
-            return vendor_names_by_id[override_id], override_id, "user"
-        imported_id = str(contract["vendor_id"] or "").strip()
-        if imported_id in vendor_names_by_id:
-            return vendor_names_by_id[imported_id], imported_id, "confirmed"
-        exact_ids = vendor_ids_by_name.get(raw_name.casefold(), []) if raw_name else []
-        if len(exact_ids) == 1:
-            vendor_id = exact_ids[0]
-            return vendor_names_by_id[vendor_id], vendor_id, "confirmed"
-        if not raw_name:
-            return "", "", "empty"
-        if vendor_resolver is None:
-            return raw_name, "", "unmatched"
-        try:
-            res = vendor_resolver.resolve(raw_name)
-            if getattr(res, "vendor_id", "") and res.state == "confirmed":
-                return str(res.vendor_name), str(res.vendor_id), "confirmed"
-            return raw_name, "", str(res.state or "unmatched")
-        except Exception:  # noqa: BLE001 — 解析失败回退原名, 不崩渲染
-            pass
-        return raw_name, "", "unmatched"
+        return contract_supplier(contract, vendor_resolver, vendor_names_by_id, contract_vendor_overrides)
 
     def _project_display(token: str) -> str:
         # 第二验收批·本批3: 合同项目像流程视角一样识别 → 统一显示主数据规范项目名,

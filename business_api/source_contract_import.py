@@ -552,3 +552,73 @@ async def _upsert_source_rows(cur, table, rows):
         await cur.execute(statement, (Jsonb(rows[offset:offset + 256]),))
         changed.extend(dict(row) for row in await cur.fetchall())
     return changed
+
+
+async def refresh_contract_suppliers(cur, *, org_id):
+    """Refresh only derived fields under the global contract writer fence.
+
+    Keep the raw SFH record, review proof, line IDs, manual selections and
+    contract eligibility intact. Ordinary Excel heads retain their input name.
+    """
+    from psycopg.types.json import Jsonb
+
+    from costflow.services.contract_source_records import source_contract_packet_from_raw
+    from costflow.services.supplier_directory import source_contract_supplier
+
+    from .contract_edit_history import publish_cascade_line_revisions
+    from .flow_leaf_projection import _vendor_authority_rows, _vendor_resolver_from_rows
+
+    await cur.execute("""
+        select c.id,c.vendor_id,c.vendor_name,c.raw_json,c.revision
+        from cloud_contract_ledger c
+        where c.org_id=%s and coalesce(c.is_deleted,0)=0
+          and not exists (select 1 from cloud_custom_cell_values v where v.org_id=c.org_id
+              and v.view_key='contract_ledger' and v.row_key=c.id
+              and v.column_key='recognized_vendor_id' and coalesce(v.is_deleted,0)=0)
+        order by c.id""", (org_id,))
+    heads = await cur.fetchall()
+    if not heads:
+        return 0
+    resolver = _vendor_resolver_from_rows(await _vendor_authority_rows(cur))
+    changes = []
+    for head in heads:
+        raw = head["raw_json"]
+        packet = source_contract_packet_from_raw(raw)
+        old_id = head["vendor_id"] or ""
+        old_name = head["vendor_name"] or ""
+        caption = old_name
+        evidence = None
+        if packet is not None:
+            caption, uid, refreshed = source_contract_supplier(head, packet, resolver)
+            if refreshed is packet:
+                continue
+            evidence = refreshed["source_supplier"]
+        else:
+            if not old_name:
+                continue
+            result = resolver.resolve(old_name)
+            uid = result.vendor_id if result.state == "confirmed" else ""
+            if uid == old_id:
+                continue
+        changes.append(dict(id=head["id"], revision=head["revision"], uid=uid, caption=caption,
+                            evidence=evidence))
+    updated = []
+    for offset in range(0, len(changes), 256):
+        await cur.execute("""
+            with inputs as (
+              select * from jsonb_to_recordset(%s::jsonb)
+                as t(id text,revision bigint,uid text,caption text,evidence jsonb)
+            )
+            update cloud_contract_ledger c set vendor_id=t.uid, vendor_name=t.caption,
+              raw_json=case when t.evidence is not null then
+                jsonb_set(jsonb_set(jsonb_set(c.raw_json::jsonb,'{_source_contract,source_supplier}',t.evidence),
+                    '{_source_contract,source_contract,supplier_key}',to_jsonb(t.uid)),
+                    '{_source_contract,display,vendor_name}',to_jsonb(t.caption))::text
+                else c.raw_json end,revision=c.revision+1,updated_at=now()
+            from inputs t where c.id=t.id and c.revision=t.revision and c.org_id=%s and coalesce(c.is_deleted,0)=0
+            returning c.id,c.revision""", (Jsonb(changes[offset:offset+256]), org_id))
+        updated.extend(await cur.fetchall())
+    if len(updated) != len(changes):
+        raise RuntimeError("contract supplier authority changed during recognition")
+    await publish_cascade_line_revisions(cur, updated, entity_type="contract_ledger")
+    return len(updated)

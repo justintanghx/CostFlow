@@ -249,6 +249,7 @@ class SFHContractMapper:
                         issues.append(role + ":unresolved")
                         if role == "vendor":
                             out["vendor_unmatched_state"] = result.state
+                            out["vendor_name"] = getattr(result, "unlisted_name", "") or ""
                     else:
                         out[role + "_id"] = getattr(result, role + "_id")
                         out[role + "_name"] = getattr(result, role + "_name")

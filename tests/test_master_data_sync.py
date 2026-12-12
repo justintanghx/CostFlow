@@ -138,6 +138,48 @@ class MasterDataSyncTest(unittest.TestCase):
                 self.assertEqual(flow_display_aliases({**row, "level": 0})["recognized_vendor_name"],
                                  row["recognized_vendor_name"])
 
+    def test_supplier_policy_replaces_valid_stale_cache_in_sqlite_and_memory(self):
+        from costflow.db import CellStateDAO
+        from costflow.loader import hydrate_recognition_from_db, load_flow_transactions
+        from costflow.master_data_sync import (
+            load_vendors_from_db,
+            recognize_vendors_if_missing,
+            rerecognize_unmatched_vendors,
+        )
+
+        index = VendorIndex([Vendor("main", "Hefei Wu (WAWJ Construction)"), Vendor("old", "WAWJ")])
+        index.supplier_rows = [
+            {"vendor_id": "main", "vendor_name": index.all[0].name, "recognition_aliases": ["Confirmed alias"]},
+            {"vendor_id": "old", "vendor_name": "WAWJ", "is_supplemental": True},
+        ]
+        sync_master_indexes_to_local(self.db, make_project_index(), index)
+        restored = load_vendors_from_db(self.db)
+        service = FlowRecognitionService.from_indexes(make_project_index(), restored)
+        self.assertEqual(service.recognize_vendor({"payee": "Confirmed alias"}).vendor_id, "main")
+        dao = FlowTransactionDAO(self.db)
+        payees = ["WAWJ", "VEN0123 WAWJ", "Wuhefei", "WAWJ", "$1,000.00"]
+        dao.replace_source("ramp", [
+            {"source_key": "ramp", "source_row": i, "record_key": str(i), "payee": payee, "imported_at": 1}
+            for i, payee in enumerate(payees, 1)])
+        for i in range(1, 6):
+            dao.update_vendor_recognition(str(i), vendor_id="old", vendor_name="WAWJ",
+                                          state="manual" if i == 3 else "confirmed", method="old", score=1)
+        records = load_flow_transactions(self.db).records
+        CellStateDAO(self.db).upsert(records[0].record_id, "recognized_vendor_name", "old", source="refresh")
+        CellStateDAO(self.db).upsert(records[3].record_id, "recognized_vendor_name", "")
+        records = load_flow_transactions(self.db).records
+        changed = rerecognize_unmatched_vendors(records, service.vendor_resolver, valid_vendor_ids={"old", "main"})
+        self.assertEqual(changed, [records[0], records[1], records[4]])
+        self.assertEqual([r.derived["recognized_vendor_id"] for r in records], ["main", "main", "old", "", ""])
+        records = load_flow_transactions(self.db).records
+        self.assertEqual(recognize_vendors_if_missing(self.db, restored, batch_size=1), 3)
+        self.assertEqual(recognize_vendors_if_missing(self.db, restored, batch_size=2), 0)
+        service.recognize_and_persist_all(self.db)
+        hydrate_recognition_from_db(self.db, records)
+        self.assertEqual([r.derived.get("recognized_vendor_name", "") for r in records],
+                         [index.all[0].name, index.all[0].name, "WAWJ", "", ""])
+        self.assertEqual([row["payee"] for row in dao.all_rows()], payees)
+
     def test_project_number_from_source_project_token_is_unmatched(self):
         result = self.service().recognize_project({"source_project_token": "S1000-00"})
 

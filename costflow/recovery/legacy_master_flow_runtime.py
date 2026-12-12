@@ -4,10 +4,26 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from costflow.services.supplier_identity import (
-    observed_vendor_resolution,
-    unlisted_supplier_captions,
-)
+from costflow.master_data_sync import _protected_vendor, _recognize_vendor
+from costflow.services.supplier_directory import supplier_resolver_from_index
+from costflow.services.supplier_identity import unlisted_supplier_captions
+
+
+def _source_rows(db):
+    from costflow.db import CellStateDAO, FlowTransactionDAO
+    from costflow.loader import stable_record_id_from_flow_row
+
+    rows = FlowTransactionDAO(db).all_rows()
+    overrides = {(rid, col): ov.value for (rid, col), ov in CellStateDAO(db).all_overrides().items()
+                 if ov.is_user_modified and col in ("recognized_vendor_name", "recognized_vendor_id")}
+    if overrides:
+        for i, row in enumerate(rows):
+            rid = stable_record_id_from_flow_row(row, fallback_index=i)
+            if (rid, "recognized_vendor_name") in overrides or (rid, "recognized_vendor_id") in overrides:
+                row.update(recognized_vendor_id=overrides.get((rid, "recognized_vendor_id"), ""),
+                           recognized_vendor_name=overrides.get((rid, "recognized_vendor_name"), ""),
+                           recognized_vendor_state="user")
+    return rows
 
 
 def recognize_vendors_if_missing(
@@ -18,29 +34,16 @@ def recognize_vendors_if_missing(
     should_abort=None,
 ) -> int:
     from costflow.db import FlowTransactionDAO
-    from costflow.project_map import VendorResolver
 
-    try:
-        row = db.fetchone(
-            "SELECT COUNT(*) AS n FROM flow_transactions "
-            "WHERE COALESCE(recognized_vendor_state, '') = ''"
-        )
-    except Exception:
-        return 0
-    if not row or not int(row["n"] or 0):
-        return 0
     dao = FlowTransactionDAO(db)
-    resolver = VendorResolver(vendor_index)
-    rows = dao.all_rows()
+    resolver = supplier_resolver_from_index(vendor_index)
     pending = []
-    for row in rows:
+    for row in _source_rows(db):
         if should_abort is not None and should_abort():
             return 0
-        if not str(row.get("recognized_vendor_state") or "").strip():
-            pending.append((row, observed_vendor_resolution(row, resolver)))
-    captions = unlisted_supplier_captions(
-        (v.vendor_name for _, v in pending if not v.vendor_id),
-        (r.get("recognized_vendor_name") or "" for r in rows if r.get("recognized_vendor_method") == "original_name"))
+        if not _protected_vendor(row):
+            pending.append((row, _recognize_vendor(row, resolver)))
+    captions = unlisted_supplier_captions(v.vendor_name for _, v in pending if not v.vendor_id)
     done = 0
     batch_size = max(1, batch_size)
     for start in range(0, len(pending), batch_size):
@@ -54,12 +57,17 @@ def recognize_vendors_if_missing(
                 name = resolution.vendor_name
                 if not resolution.vendor_id:
                     name = captions.get(name, name)
+                if (row.get("recognized_vendor_id"), row.get("recognized_vendor_name"),
+                    row.get("recognized_vendor_state"), row.get("recognized_vendor_method"),
+                    row.get("recognized_vendor_score")) == (
+                        resolution.vendor_id, name, resolution.state, resolution.method, resolution.score):
+                    continue
                 dao.update_vendor_recognition(
                     record_key,
                     vendor_id=resolution.vendor_id,
                     vendor_name=name,
                     state=resolution.state,
-                    method=resolution.method if resolution.vendor_id else "original_name",
+                    method=resolution.method,
                     score=resolution.score,
                 )
                 done += 1
@@ -88,7 +96,7 @@ def _recognize_and_persist(service, db, *, progress=None, should_abort=None, bat
     from costflow.db import FlowTransactionDAO
 
     dao = FlowTransactionDAO(db)
-    rows = dao.all_rows()
+    rows = _source_rows(db)
     total = len(rows)
     results = []
     for idx, row in enumerate(rows):
@@ -101,8 +109,9 @@ def _recognize_and_persist(service, db, *, progress=None, should_abort=None, bat
             progress(idx + 1, total)
 
     captions = unlisted_supplier_captions(
-        (r.vendor.vendor_name for r in results if not r.vendor.vendor_id and r.vendor.state != "user"),
-        (r.get("recognized_vendor_name") or "" for r in rows if r.get("recognized_vendor_method") == "original_name"))
+        r.vendor.vendor_name for r in results
+        if not r.vendor.vendor_id and r.vendor.state not in ("manual", "user")
+    )
     persisted = []
     batch_size = max(1, batch_size)
     for start in range(0, len(results), batch_size):
@@ -120,7 +129,10 @@ def _recognize_and_persist(service, db, *, progress=None, should_abort=None, bat
                     score=result.project.score,
                 )
                 vendor = result.vendor
-                if not vendor.vendor_id and vendor.state != "user" and vendor.vendor_name in captions:
+                if vendor.state in ("manual", "user"):
+                    persisted.append(result)
+                    continue
+                if not vendor.vendor_id and vendor.vendor_name in captions:
                     result = replace(result, vendor=replace(vendor, vendor_name=captions[vendor.vendor_name]))
                 dao.update_vendor_recognition(
                     result.record_key,

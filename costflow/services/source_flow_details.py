@@ -1014,6 +1014,8 @@ def adapt_source_transaction(
     except ValueError:
         total = None
         reasons.append("source_total_missing_or_invalid")
+    from .supplier_identity import observed_vendor_resolution
+
     vendor_raw = source.get("payee") or ""
     if not vendor_raw and supplier_from_raw is not None:
         vendor_raw = supplier_from_raw(raw)
@@ -1227,12 +1229,12 @@ def adapt_source_transaction(
         elif project_id.startswith("raw:"):
             diagnostics.append(f"item:{pos}:project_original_name")
         raw_supplier = entry.get("supplier") or vendor_raw
-        if channel == "ramp" and str(raw_supplier).strip().isdecimal() and raw_supplier == source.get("payee"):
-            from costflow.services.supplier_identity import observed_vendor_resolution
-
-            vendor = observed_vendor_resolution(source, vendor_resolver)
-        else:
-            vendor = vendor_resolver.resolve(str(raw_supplier))
+        # Verified approval suppliers and per-item observations must never be
+        # replaced with a payment recipient. Otherwise use the complete source
+        # (including Ramp accounting evidence), just like the supplier job.
+        independent = bool(entry.get("supplier")) or contract_supplier is not None or raw_supplier != source.get("payee")
+        evidence = {"payee": raw_supplier} if independent else source
+        vendor = observed_vendor_resolution(evidence, vendor_resolver)
         vendor_id = vendor.vendor_id if vendor.state == "confirmed" else ""
         if not vendor_id:
             diagnostics.append(f"item:{pos}:supplier_unresolved")
@@ -1264,7 +1266,8 @@ def adapt_source_transaction(
                 code,
                 work,
                 project_evidence=(project_field, project_caption) if project_field else (),
-                source_supplier_name=raw_supplier if isinstance(raw_supplier, str) and vendor.state == "unmatched" else "",
+                source_supplier_name=vendor.vendor_name if vendor.state == "unmatched" else "",
+                item_supplier=bool(entry.get("supplier")) or (channel == "payment_lark" and contract_supplier == ""),
             )
         )
     if total is not None and sum(item.amount_minor for item in details) != total:

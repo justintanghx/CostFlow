@@ -3618,6 +3618,7 @@ class FlowTransactionDAO:
                 OR recognized_vendor_name IS NOT ?
                 OR recognized_vendor_state IS NOT ?
                 OR recognized_vendor_method IS NOT ?
+                OR recognized_vendor_score IS NOT ?
             )
             """,
             (
@@ -3632,6 +3633,7 @@ class FlowTransactionDAO:
                 vendor_name,
                 state,
                 method,
+                score,
             ),
         )
 
@@ -3833,9 +3835,11 @@ class MasterDataMirrorDAO:
         vendors: Iterable[object],
         *,
         source_file_hash: str = "",
+        supplier_rows=(),
     ) -> int:
         now = str(time.time())
         rows = list(vendors)
+        by_vendor = {row['vendor_id']: row for row in supplier_rows}
         # 编号解耦后: vendor_name 是业务身份, vendor_id 只是隐藏 UID。replace 保持同名供应商 UID
         # 稳定, 供应商编号变化只更新展示字段。
         from .services import mirror_write
@@ -3917,6 +3921,10 @@ class MasterDataMirrorDAO:
                     "vendor_name": item["vendor_name"],
                     "normalized_vendor_name": item["normalized_vendor_name"],
                 }
+                metadata = by_vendor.get(item["incoming_id"], {})
+                for key in ("is_supplemental", "recognition_aliases", "scope_of_work"):
+                    if key in metadata:
+                        raw[key] = metadata[key]
                 prepared.append(
                     (
                         target_id,

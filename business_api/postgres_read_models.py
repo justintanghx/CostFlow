@@ -462,6 +462,7 @@ class PostgresReadModelProvider:
             return deepcopy(dict(self._publication_source_coverage))
 
         from .empty_flow_coverage import proven_empty_sources
+        from .vendor_supplier_jobs import VENDOR_RECOGNITION_SCHEMA_VERSION
 
         empty_sources = proven_empty_sources(self._fetchall, org_id=self._org_id)
         empty_counts: dict[str, int] = {}
@@ -573,7 +574,8 @@ class PostgresReadModelProvider:
                   where resolution.source_batch_id is not distinct from
                           active.source_batch_id
                     and resolution.flow_output_revision=active.flow_output_revision
-                    and resolution.effective_match_key is not null)
+                    and resolution.effective_match_key is not null
+                    and resolution.recognition_schema_version=%s)
                   as current_vendor_count,
                 (select count(*) from business_supplier_rollup_rows
                   where org_id=%s) as supplier_row_count,
@@ -651,6 +653,7 @@ class PostgresReadModelProvider:
                 self._org_id,
                 self._org_id,
                 self._org_id,
+                VENDOR_RECOGNITION_SCHEMA_VERSION,
                 self._org_id,
                 self._org_id,
                 list(source_job_types),
@@ -879,7 +882,7 @@ class PostgresReadModelProvider:
                 v.vendor_name,
                 v.vendor_name as payee_name,
                 coalesce(v.scope_of_work, '') as scope_of_work,
-                v.scope_cost_codes,v.scope_codes_manual,v.retirement_notes,
+                v.scope_cost_codes,v.scope_codes_manual,v.retirement_notes,v.recognition_aliases,v.is_supplemental,
                 coalesce(r.revision, v.revision, 0) as revision
             from cloud_vendor_master v
             left join business_revisions r
@@ -899,6 +902,8 @@ class PostgresReadModelProvider:
                 "scope_cost_codes": _text(row.get("scope_cost_codes")),
                 "scope_codes_manual": bool(row.get("scope_codes_manual")),
                 "retirement_notes": row.get("retirement_notes") or [],
+                "recognition_aliases": row.get("recognition_aliases") or [],
+                "is_supplemental": bool(row.get("is_supplemental")),
                 "revision": _int(row.get("revision")),
             }
             for row in rows
@@ -2596,7 +2601,7 @@ class PostgresReadModelProvider:
                            'resolved', contract.id is not null,
                            'name', contract.contract_name,
                            'vendor', coalesce(contract_manual_vendor.vendor_name,contract_vendor.vendor_name,
-                             contract_named_vendor.vendor_name,contract.vendor_name,''),
+                             contract.vendor_name,''),
                            'contract_method', contract.contracting_method,
                            'total_amount', contract.contract_amount
                          ) order by selected.position), '[]'::jsonb)
@@ -2619,12 +2624,6 @@ class PostgresReadModelProvider:
                            on contract_vendor.org_id=contract.org_id
                           and contract_vendor.vendor_id=contract.vendor_id
                           and coalesce(contract_vendor.is_deleted,0)=0
-                         left join lateral (
-                           select vendor_name from cloud_vendor_master named
-                           where named.org_id=contract.org_id and coalesce(named.is_deleted,0)=0
-                             and lower(btrim(named.vendor_name))=lower(btrim(contract.vendor_name))
-                           order by named.vendor_id limit 1
-                         ) contract_named_vendor on true
                        ) as attributed_contract_entries,
                        coalesce(override.revision, attribution.output_revision, 0)
                          as contract_override_revision,
@@ -3338,11 +3337,8 @@ class PostgresReadModelProvider:
                   select %s::text as org_id,input.* from jsonb_to_recordset(%s::jsonb)
                     as input(id text,project_id text,vendor_id text,vendor_name text)
                 ), vendors as materialized (
-                  select vendor_id,vendor_name,lower(btrim(vendor_name)) as match_key
+                  select vendor_id,vendor_name
                   from cloud_vendor_master where org_id=%s and coalesce(is_deleted,0)=0
-                ), named_vendors as (
-                  select distinct on (match_key) match_key,vendor_id,vendor_name
-                  from vendors order by match_key,vendor_id
                 ), page_lines as materialized (
                   select contract_id,project_id from cloud_contract_ledger_lines
                   where org_id=%s and contract_id=any(%s) and coalesce(is_deleted,0)=0
@@ -3368,11 +3364,11 @@ class PostgresReadModelProvider:
                 )
                 select page.id,coalesce(projects.project_name,'') as project_name,
                   coalesce(projects.project_ids,'{}'::text[]) as project_ids,
-                  coalesce(manual.vendor_id,direct.vendor_id,named.vendor_id,'') as recognized_vendor_id,
-                  coalesce(manual.vendor_name,direct.vendor_name,named.vendor_name,page.vendor_name,'')
+                  coalesce(manual.vendor_id,direct.vendor_id,'') as recognized_vendor_id,
+                  coalesce(manual.vendor_name,direct.vendor_name,page.vendor_name,'')
                     as recognized_vendor_name,
                   case when manual.vendor_id is not null then 'user'
-                       when direct.vendor_id is not null or named.vendor_id is not null then 'confirmed'
+                       when direct.vendor_id is not null then 'confirmed'
                        when nullif(btrim(page.vendor_name),'') is null then 'empty'
                        else 'unmatched' end as recognized_vendor_state,
                   coalesce(override.revision,0) as contract_vendor_override_revision
@@ -3382,7 +3378,6 @@ class PostgresReadModelProvider:
                   and override.column_key='recognized_vendor_id' and coalesce(override.is_deleted,0)=0
                 left join vendors manual on manual.vendor_id=override.value
                 left join vendors direct on direct.vendor_id=page.vendor_id
-                left join named_vendors named on named.match_key=lower(btrim(page.vendor_name))
                 left join projects on projects.contract_id=page.id""",
                 (self._org_id, json.dumps([
                     {key: row.get(key) for key in ("id", "project_id", "vendor_id", "vendor_name")}

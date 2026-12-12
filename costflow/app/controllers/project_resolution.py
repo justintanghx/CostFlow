@@ -431,9 +431,9 @@ class ProjectResolutionMixin:
 
     def _v2_vendor_resolver(self):
         try:
-            from costflow.project_map import VendorResolver
+            from costflow.services.supplier_directory import supplier_resolver_from_index
 
-            return VendorResolver(
+            return supplier_resolver_from_index(
                 self._costflow_vendors,
                 aliases=self._v2_vendor_aliases(),
             )

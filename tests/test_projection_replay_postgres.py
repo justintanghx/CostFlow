@@ -957,3 +957,36 @@ def test_invalidated_supplier_repaired_without_policy_upgrade(postgres_dsn, monk
             await repository._pool.close()
 
     _run_async(scenario())
+
+
+def test_supplier_upgrade_revisits_existing_contracts(postgres_dsn, monkeypatch):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed_old_policy(repository, monkeypatch)
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into cloud_contract_ledger(id,org_id,project_id,contract_name,"
+                                   "vendor_id,vendor_name,contract_amount) values"
+                                   "('old-owner','local','project-1','Test supplier','legacy-auto','VEN1234 Recipient A',50)")
+            _policy_runtime(monkeypatch, "vendor_names.v9")
+            queued, jobs = await _policy_jobs(repository)
+            assert queued == ("rebuild_vendor_resolution", "recalculate_supplier_rollups",
+                              "recalculate_contract_rollups", "recalculate_project_rollups")
+            assert len(jobs) == 1 and jobs[0]["request_scope"]["recognition_policy_upgrade"]
+            result = await repository.run_queued_compute_jobs(max_jobs=10)
+            assert result.items and all(item.status == "succeeded" for item in result.items), result
+            groups = await _policy_group_amounts(repository)
+            assert groups.get("A") == 50 and sum(groups.values()) == 70
+            async with repository._pool.connection() as conn:
+                head = await (await conn.execute("select vendor_id,vendor_name from cloud_contract_ledger "
+                                                 "where id='old-owner'")).fetchone()
+                assert head == {"vendor_id": "A", "vendor_name": "VEN1234 Recipient A"}
+                row = await (await conn.execute("select values from business_contract_rollup_rows "
+                                                "where contract_id='old-owner'")).fetchone()
+                assert row["values"]["vendor_id"] == "A"
+                assert row["values"]["vendor_name"] == "Recipient A"
+                assert row["values"]["contract_amount"] == 50
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())

@@ -1831,6 +1831,7 @@ def _projects_from_envelope(envelope: dict[str, Any]) -> ProjectIndex:
 def _vendors_from_envelope(envelope: dict[str, Any]) -> VendorIndex:
     items = _payload_rows(envelope)
     vendors = []
+    supplier_rows = []
     for row in items:
         vendor_uid = str(row.get("vendor_uid") or row.get("vendor_id") or "").strip()
         vendor_name = str(row.get("vendor_name") or row.get("name") or "").strip()
@@ -1838,7 +1839,10 @@ def _vendors_from_envelope(envelope: dict[str, Any]) -> VendorIndex:
             continue
         vendor_number = str(row.get("vendor_number") or vendor_uid).strip()
         vendors.append(make_vendor(vendor_uid, vendor_name, vendor_number=vendor_number))
-    return VendorIndex(vendors)
+        supplier_rows.append({**row, "vendor_id": vendor_uid, "vendor_name": vendor_name})
+    index = VendorIndex(vendors)
+    index.supplier_rows = supplier_rows
+    return index
 
 
 def _payload_rows(envelope: dict[str, Any]) -> list[dict[str, Any]]:

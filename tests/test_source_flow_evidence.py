@@ -193,3 +193,22 @@ def test_native_payment_recovers_linked_vendor_even_with_blank_raw_payee():
     assert result.ready
     assert [(item.supplier_key, item.amount_minor) for item in result.details] == [("V2", 10000)]
     assert result.raw_source["payee"] == ""
+
+
+def test_ramp_supplier_evidence_reaches_both_recognition_and_contract_details():
+    from costflow.services.supplier_identity import observed_vendor_resolution, supplier_resolver
+    from tests.test_ramp_supplier_evidence import entry
+
+    resolver = supplier_resolver(
+        [{"vendor_id": "master", "vendor_name": "Acme Home Appliance"}], prefer_standard=True
+    )
+    source = {
+        **entry("Acme Appliance", "Acme Home Appliance"),
+        "source_record_id": "ramp-item", "amount": "123.45", "payee": "Acme Appliance",
+        "sw_project_addr": "975 Berry Ave", "sw_cost_code": "06-11-0030",
+    }
+    observed = observed_vendor_resolution(source, resolver)
+    parsed = source_form_flow_result(source, project_resolver=PROJECTS, vendor_resolver=resolver, code_index=CODES)
+    assert observed.vendor_id == "master" and parsed.ready
+    assert [(d.supplier_key, d.amount_minor) for d in parsed.details] == [(observed.vendor_id, 12345)]
+    assert parsed.raw_source == source

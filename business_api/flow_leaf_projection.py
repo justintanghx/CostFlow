@@ -53,6 +53,18 @@ from costflow.split_engine import SplitEngine, SplitRow
 from .job_control import checkpoint_job
 
 ORG_ID = "local"
+# Project only the approved merchant evidence. FLOW and supplier jobs bind
+# the very same six fields without sending entire Ramp records to workers.
+RAMP_SUPPLIER_EVIDENCE_SQL = """case when source.source_key='ramp' then jsonb_build_object(
+    'canonical_fields', jsonb_build_object(
+        'merchant_name',source.raw_json::jsonb #>> '{canonical_fields,merchant_name}',
+        'ramp_category',source.raw_json::jsonb #>> '{canonical_fields,ramp_category}'),
+    'raw_values', jsonb_build_object(
+        'Merchant Name',source.raw_json::jsonb #>> '{raw_values,Merchant Name}',
+        'Intacct Vendor',source.raw_json::jsonb #>> '{raw_values,Intacct Vendor}',
+        'Accounting Merchant',source.raw_json::jsonb #>> '{raw_values,Accounting Merchant}',
+        'Intacct Vendor ID',source.raw_json::jsonb #>> '{raw_values,Intacct Vendor ID}'))
+    end"""
 LEAF_INSERT_BATCH_SIZE = FLOW_PROJECTION_LEAF_INSERT_BATCH_SIZE
 COPY_BUFFER_BYTES = FLOW_PROJECTION_COPY_BUFFER_BYTES
 PROJECTION_PARALLEL_THRESHOLD = FLOW_PROJECTION_PARALLEL_THRESHOLD
@@ -1619,6 +1631,7 @@ async def _source_rows(
           payer,payee,amount,flow_split_amount,sw_split_amount,d_door_numbers,
           fg_door_numbers,desc_project_addr,sw_project_addr,split_row_type,
           split_basis,remark,source_sheet,source_record_id,
+          """ + RAMP_SUPPLIER_EVIDENCE_SQL + """ as ramp_source_evidence,
           (select coalesce(jsonb_object_agg(input.key,input.value),'{}'::jsonb)
            from (values
              ('_original_form',coalesce(nullif(source.raw_json::text,''),'{}')::jsonb->'_original_form'),
@@ -1650,7 +1663,25 @@ async def _source_rows(
             order by source.source_key,source.record_key""",
             (source_key, source_key),
         )
+    from .linked_supplier import enrich_sources
+
     sources = [dict(row) for row in await cur.fetchall()]
+    for start in range(0, len(sources), 500):
+        batch = sources[start:start + 500]
+        candidates = []
+        for source in batch:
+            ramp = source.pop("ramp_source_evidence", None)
+            if ramp:
+                source["raw_json"] = {**_json_dict(source.get("raw_json")), **ramp}
+            if source.get("source_key") not in {"speed_lark", "payment_lark"}:
+                continue
+            packet = _json_dict(source.get("raw_json")).get("_original_form")
+            if isinstance(packet, dict) and packet.get("tenant_key"):
+                candidates.append((source, {**source, "original_form": packet}))
+        await enrich_sources(cur, ORG_ID, [row for _, row in candidates])
+        for source, row in candidates:
+            if row.get("linked_supplier_name"):
+                source["linked_supplier_name"] = row["linked_supplier_name"]
     for source in sources:
         source["_original_source"] = deepcopy(source)
     sources = await _apply_source_overrides(
@@ -2279,10 +2310,12 @@ def _stamp_record_vendor(record: Record, resolver: VendorResolver) -> None:
         return
     original = (record.derived or {}).get("original_source") or record.raw
     resolution = observed_vendor_resolution(original, resolver)
-    if resolution.state not in {"confirmed", "suggested"} or not resolution.vendor_id:
-        return
     record.derived["recognized_vendor_id"] = resolution.vendor_id
     record.derived["recognized_vendor_name"] = resolution.vendor_name
+    record.derived["recognized_vendor_state"] = resolution.state
+    record.derived["recognized_vendor_method"] = (
+        resolution.method if resolution.vendor_id else "original_name" if resolution.vendor_name else "invalid_payee"
+    )
 
 
 def _automatic_projection_rows(
@@ -2472,7 +2505,7 @@ def _deleted_manual_row_ids(rows):
     return {_text(row.get("row_id")) for packed in rows
             if _int((row := _unpack_manual_projection_row(packed)).get("is_deleted"))}
 
-def automatic_leaf_allocation(leaf, assessments):
+def automatic_leaf_allocation(leaf, assessments, *, code_protected=False, changed_owner=False):
     """Refresh one automatic scope using the existing allocator, without splitting."""
     from dataclasses import asdict
 
@@ -2483,7 +2516,8 @@ def automatic_leaf_allocation(leaf, assessments):
     )
 
     metadata = leaf.contract_allocation or {}
-    if (metadata.get("contract_id") and metadata.get("code") == leaf.code
+    changed_supplier = changed_owner or ("supplier_key" in metadata and metadata["supplier_key"] != leaf.vendor_id)
+    if (not changed_supplier and metadata.get("contract_id") and metadata.get("code") == leaf.code
             and metadata.get("project_id") == leaf.project_id
             and metadata.get("amount_minor") == money_minor(leaf.amount)):
         return None
@@ -2495,13 +2529,13 @@ def automatic_leaf_allocation(leaf, assessments):
     # that the normal matcher would retain independently. Valid persisted
     # sibling allocations returned above are not vetoed by aggregate text.
     rows = allocate_source_detail(FlowDetail(source_item_id, leaf.project_id,
-        leaf.vendor_id, money_minor(leaf.amount), leaf.code, description,
+        leaf.vendor_id, money_minor(leaf.amount), leaf.code, description, code_protected=code_protected,
         invoice_components=work.get("invoice_components", ()) if isinstance(work, dict)
             and work.get("source_item_id") == source_item_id else (),
         invoice_relation_state=work.get("invoice_relation_state", "") if isinstance(work, dict)
             and work.get("source_item_id") == source_item_id else "",
         source_supplier_name="" if getattr(leaf, "vendor_is_manual", False) else getattr(leaf, "source_supplier_name", "")), assessments)
-    if (len(rows) != 1 or not rows[0].contract_id or rows[0].project_id != leaf.project_id
+    if (len(rows) != 1 or (not rows[0].contract_id and not changed_supplier) or rows[0].project_id != leaf.project_id
             or rows[0].basis.startswith("remaining_contract_amount:")):
         return None
     allocation = {**metadata, **asdict(rows[0]), "supplier_key": leaf.vendor_id}

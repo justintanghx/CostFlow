@@ -379,7 +379,9 @@ class SplitEngine:
         derived = (getattr(record, "derived", None) or {}) if record is not None else {}
         vid = str(derived.get("recognized_vendor_id") or "")
         vname = str(derived.get("recognized_vendor_name") or "")
-        if not vname and record is not None:
+        if (not vname and record is not None and derived.get("recognized_vendor_state") != "user"
+                and derived.get("recognized_vendor_method") != "invalid_payee"
+                and not derived.get("vendor_recognition_schema_version")):
             try:
                 vname = str(record.get("payee") or "")
             except Exception:  # noqa: BLE001
@@ -1283,7 +1285,8 @@ class SplitEngine:
             # identity changes here; observed payee, source amounts and raw
             # approval proof remain untouched.
             supplier = str(derived.get("recognized_vendor_id") or "")
-            source = replace(source, details=tuple(replace(detail, supplier_key=supplier)
+            source = replace(source, details=tuple(replace(detail, supplier_key=supplier,
+                                                          source_supplier_name="", item_supplier=False)
                                                   for detail in source.details))
         existing = self.rows_by_record.get(record.record_id, [])
         locks = (record.derived or {}).get("contract_manual_locks", {})
@@ -1410,6 +1413,8 @@ class SplitEngine:
                 "source_item_id": source_item.source_item_id,
                 "description": source_item.work_description,
             }
+            if source_item.item_supplier:
+                row.contract_allocation["source_work"]["item_supplier"] = True
             if source_item.invoice_components:
                 row.contract_allocation["source_work"]["invoice_components"] = source_item.invoice_components
             if source_item.invoice_relation_state:
@@ -1457,11 +1462,11 @@ class SplitEngine:
         if source is None and (getattr(self.contract_index, "source_mode", False)
                                or has_original_form_input(raw_source)):
             from .integrations.source_flow_evidence import source_form_flow_result
-            from .project_map import VendorIndex, VendorResolver
+            from .services.supplier_directory import supplier_resolver_from_index
 
             vendor_resolver = getattr(self.contract_index, "vendor_resolver", None)
             if vendor_resolver is None:
-                vendor_resolver = VendorResolver(VendorIndex([]))
+                vendor_resolver = supplier_resolver_from_index(None)
             from .integrations.original_form_input_status import bind_original_form_input
             observed_legacy = (
                 raw_source.get("source_key") in {"speed_lark", "payment_lark"}

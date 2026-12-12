@@ -223,3 +223,49 @@ class Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_desktop_contract_uses_the_authoritative_directory_and_keeps_manual_choices():
+    from costflow.services.business_api_read_models import _vendors_from_envelope
+    from costflow.services.supplier_directory import contract_supplier, supplier_resolver_from_index
+
+    items = [
+        row("active", "Hefei Wu (WAWJ Construction)", a=("Original Payee",)),
+        row("old", "WAWJ", True),
+    ]
+    index = _vendors_from_envelope({"payload": items})
+    resolver = supplier_resolver_from_index(index)
+    names = {v.vendor_id: v.name for v in index.all}
+    head = {"id": "c", "vendor_id": "old", "vendor_name": "WAWJ"}
+    assert resolver.resolve("Original Payee").vendor_id == "active"
+    assert contract_supplier(head, resolver, names, {}) == (names["active"], "active", "confirmed")
+    assert contract_supplier(head, resolver, names, {"c": "old"}) == ("WAWJ", "old", "user")
+    assert contract_supplier(head, resolver, names, {"c": ""}) == ("", "", "user")
+    assert head["vendor_name"] == "WAWJ"
+
+
+def test_substring_or_same_caption_with_different_authority_cannot_deduct_contract():
+    from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
+
+    contract = LedgerContract("c", vendor="Stone Construction", vendor_id="construction",
+                              project="p", lines=[("01-01-0001", 100)])
+    for name, uid in [("Stone", ""), ("Stone Construction", "another")]:
+        leaf = LeafKey("f", code="01-01-0001", project="p", vendor=name, vendor_id=uid, amount=10)
+        assert not match_contracts([leaf], [contract]).contracts_by_row
+
+
+def test_legacy_contract_keeps_observed_cell_across_directory_renames():
+    from costflow.services.supplier_directory import source_contract_supplier
+
+    head = {"vendor_name": "Original Payee", "vendor_id": "old"}
+    raw = {"fields": {"bidder": "Original Payee"}}
+    packet = {"source_contract": {"supplier_key": "old"}, "raw_record": raw,
+              "display": {"vendor_name": "Original Payee"}}
+    for uid, caption in [("A", "Alpha Electric"), ("B", "Bravo Plumbing")]:
+        resolver = m.supplier_resolver([row(uid, caption, a=("Original Payee",))], prefer_standard=True)
+        name, identity, packet = source_contract_supplier(head, packet, resolver)
+        assert (name, identity) == (caption, uid)
+        assert packet["raw_record"] == raw
+        assert packet["source_supplier"]["name"] == "Original Payee"
+        head.update(vendor_name=name, vendor_id=identity)
+        assert source_contract_supplier(head, packet, resolver)[2] is packet
