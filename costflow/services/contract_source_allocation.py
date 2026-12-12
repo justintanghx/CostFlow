@@ -155,7 +155,7 @@ def effective_supplier_key(derived, allocation):
         return str(metadata.get("supplier_key") or "")
     if state:
         return current if state == "confirmed" else ""
-    return str(metadata.get("supplier_key") or "")
+    return current or str(metadata.get("supplier_key") or "")
 
 
 @dataclass(frozen=True)
