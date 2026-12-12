@@ -224,7 +224,7 @@ def test_cost_input_filter_allows_complete_project_subset_not_partial_same_proje
 
 def test_cost_input_filter_does_not_reintroduce_old_ledger_rows():
     from costflow.services.contract_source_records import cost_eligible_contract_rows
-    legacy = {"contract_id": "old", "contract_amount": 50}
+    legacy = {"contract_id": "old", "contract_amount": 50, "award_status": "中标"}
     assert cost_eligible_contract_rows([legacy], CODES) == [legacy]
     (packet,) = mapped_contract_packets([mapped()], CODES)
     rows = persisted_rows(packet)

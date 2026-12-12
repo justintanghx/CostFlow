@@ -2,6 +2,7 @@
 
 import asyncio
 import uuid
+from io import BytesIO
 
 import pytest
 
@@ -40,6 +41,117 @@ async def _state(repository):
         async with conn.cursor() as cur:
             await cur.execute("select id,is_deleted,revision from cloud_contract_ledger_lines order by id")
             return [dict(row) for row in await cur.fetchall()]
+
+
+def test_ordinary_contract_file_preserves_source_lines_and_manual_changes(postgres_dsn):
+    _run_async(_ordinary_contract_file(postgres_dsn))
+
+
+def test_undo_restores_legacy_award_evidence(postgres_dsn):
+    _run_async(_undo_legacy_award(postgres_dsn))
+
+
+async def _undo_legacy_award(dsn):
+    repository, user = await _fixture(dsn)
+    provider = PostgresReadModelProvider(dsn)
+    try:
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """update cloud_contract_ledger set award_status='won',
+                        raw_json='{"award_status":"won","raw":{"award_status":"Not awarded"}}'
+                       where id='contract-1'""",
+                )
+        await _commit(repository, user, "contract_ledger", "contract-1", revision=1,
+                      payload={"project_id": "project-1", "field_key": "award_status", "new_value": "won"})
+        confirmed = await asyncio.to_thread(provider.contract_ledger, project_ids=("project-1",))
+        assert confirmed["contracts"][0]["effective_award_status"] == "won"
+        history = await repository.edit_history(user=user)
+        await _move(repository, user, direction="undo", target=history["undo"][0]["action_id"],
+                    revision=history["revision"])
+        reverted = await asyncio.to_thread(provider.contract_ledger, project_ids=("project-1",))
+        assert reverted["contracts"][0]["effective_award_status"] == "lost"
+    finally:
+        provider.close()
+        await repository._pool.close()
+
+
+async def _ordinary_contract_file(dsn):
+    from openpyxl import Workbook
+
+    from business_api.file_imports import apply_business_file_import, parse_import_file
+    from business_api.impact import ImpactGraph
+
+    repository, user = await _fixture(dsn)
+    provider = PostgresReadModelProvider(dsn)
+    try:
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """insert into cloud_vendor_master(org_id,vendor_id,vendor_name,recognition_aliases)
+                    values('local','VEN-FILE','Acme Framing LLC','["Alpha Crew"]')""",
+                )
+                await cur.execute(
+                    """insert into cloud_cost_code_dict(org_id,code,description,level)
+                    values('local','06-11-0010','Rough Framing',3),
+                          ('local','09-24-0010','Cement Stucco',3)""",
+                )
+
+        def workbook(second_amount):
+            book = Workbook()
+            sheet = book.active
+            sheet.append(["Project", "Scope", "Vendor", "Contract Amount", "Award Status",
+                          "Cost Code", "Line Amount", "Line Description"])
+            sheet.append(["History project", "Exterior", "Alpha Crew", 100, "Awarded",
+                          "06-11-0010", 60, "Cement Stucco"])
+            sheet.append([None, None, None, None, None, "99-99-9999", second_amount, "Cement Stucco"])
+            sheet.append(["History project", "Bid", "Acme Framing North", 70, False, "06-11-0010", 70])
+            stream = BytesIO()
+            book.save(stream)
+            stream.seek(0)
+            return parse_import_file(import_type="contract_ledger", filename="ordinary.xlsx", stream=stream)
+
+        async def import_file(second_amount):
+            result = await apply_business_file_import(
+                repository, workbook(second_amount), user=user,
+                impact=ImpactGraph().resolve("import", "contract_ledger"),
+                operation_id=uuid.uuid4().hex, diagnostics_id=uuid.uuid4().hex,
+                idempotency_key=uuid.uuid4().hex,
+            )
+            assert result["rows_imported"] == 2
+
+        await import_file(40)
+        surface = await asyncio.to_thread(provider.contract_ledger, project_ids=("project-1",))
+        exterior = next(row for row in surface["contracts"] if row["contract_name"] == "Exterior")
+        bid = next(row for row in surface["contracts"] if row["contract_name"] == "Bid")
+        assert (exterior["vendor_name"], exterior["vendor_id"], exterior["effective_award_status"]) == (
+            "Alpha Crew", "VEN-FILE", "won",
+        )
+        assert (bid["vendor_name"], bid["vendor_id"], bid["effective_award_status"]) == (
+            "Acme Framing North", "", "lost",
+        )
+        split = [row for row in surface["lines"] if row["contract_id"] == exterior["id"]]
+        assert sorted((row["scope_cost_code"], row["split_amount"]) for row in split) == [
+            ("", 40), ("06-11-0010", 60),
+        ]
+        pending = next(row for row in split if not row["scope_cost_code"])
+        assert pending["file_cost_code_pending"] == {"raw": "99-99-9999", "suggested": "09-24-0010"}
+        assert sum(row["split_amount"] for row in split) == exterior["contract_amount"] == 100
+
+        await _commit(repository, user, "contract_ledger_line", pending["id"], revision=pending["revision"],
+                      payload={"contract_id": exterior["id"], "project_id": "project-1",
+                               "field_key": "scope_cost_code", "new_value": "09-24-0010"})
+        await _commit(repository, user, "contract_ledger", exterior["id"], revision=exterior["revision"],
+                      payload={"project_id": "project-1", "field_key": "award_status", "new_value": "未中标"})
+        await import_file(75)
+        updated = await asyncio.to_thread(provider.contract_ledger, project_ids=("project-1",))
+        head = next(row for row in updated["contracts"] if row["id"] == exterior["id"])
+        assert head["effective_award_status"] == "lost"
+        assert sorted((row["scope_cost_code"], row["split_amount"]) for row in updated["lines"]
+                      if row["contract_id"] == exterior["id"]) == [("06-11-0010", 60), ("09-24-0010", 40)]
+    finally:
+        provider.close()
+        await repository._pool.close()
 
 
 def test_contract_delete_restores_prior_line_tombstones_and_continues_undo(postgres_dsn):

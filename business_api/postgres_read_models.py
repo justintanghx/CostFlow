@@ -3305,7 +3305,7 @@ class PostgresReadModelProvider:
             select="""id as row_key, id, project_id, contract_no, contract_name, vendor_id, vendor_name,
                       contract_amount, payment_terms, signed_date, remark,
                       contract_plan_no, contract_plan_name, contract_type, contract_status,
-                      contract_kind, contracting_method, award_status,
+                      contract_kind, contracting_method, award_status, raw_json as award_evidence,
                       attachment_url, preview_url, download_url,
                       coalesce((select business.revision from business_revisions business
                         where business.entity_key='contract_ledger:' || cloud_contract_ledger.id),
@@ -3324,6 +3324,12 @@ class PostgresReadModelProvider:
             scope_clause=header_scope_sql,
             scope_values=header_scope_values,
         )
+        from costflow.services.contract_award_status import ledger_award_category
+
+        for contract in payload["contracts"]:
+            contract["effective_award_status"] = ledger_award_category(
+                contract.get("award_status"), contract.pop("award_evidence", None),
+            )
         contract_ids = [
             _text(row.get("id")) for row in payload["contracts"] if _text(row.get("id"))
         ]
@@ -3449,6 +3455,14 @@ class PostgresReadModelProvider:
                 for line in contract_lines
             ]
             reconciled_lines = reconcile_effective_contract_line_amounts(enriched_lines)
+            for line in reconciled_lines:
+                evidence = _json_dict(line.get("line_raw_json"))
+                source = evidence.get("_contract_file_line")
+                if isinstance(source, dict) and not line.get("scope_cost_code"):
+                    line["file_cost_code_pending"] = {
+                        "raw": _text(source.get("cost_code")),
+                        "suggested": _text(evidence.get("suggested_cost_code")),
+                    }
             # Bind the full allocation amount before hiding foreign project
             # lines. The difference is for the contract, not this scoped slice.
             allocated_by_contract = {}

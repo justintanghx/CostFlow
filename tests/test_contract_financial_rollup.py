@@ -301,6 +301,29 @@ def test_unsigned_foreign_and_unassigned_costs_do_not_reduce_other_commitments()
     assert facts.incurred == Decimal("1100")
 
 
+def test_legacy_losing_award_keeps_paid_cost_and_signed_payment_is_counted_once():
+    misclassified = _contract("losing", 900, status="won")
+    misclassified["contract_raw_json"] = {"award_status": "won", "raw": {"award_status": "Not awarded"}}
+    facts = _load(contracts=[_contract("signed", 100, status="Awarded"), misclassified],
+                  flows=[_flow(25, "signed"), _flow(37, "losing")])
+    assert facts.incurred == Decimal("137")
+    assert facts.paid == Decimal("62")
+
+
+@pytest.mark.parametrize(("amount", "expected"), [(40, "100"), (75, "25"), (None, "25")])
+def test_ordinary_import_financial_inputs_require_detail_and_header_to_reconcile(amount, expected):
+    first, second = _contract("file", 60), _contract("file", amount, code="01-10-0020")
+    evidence = {
+        "_ordinary_contract_file": True, "award_status": "won",
+        "raw": {"award_status": "Awarded"}, "details": [{"cost_code": CODE}, {"cost_code": "01-10-0020"}],
+    }
+    for line in (first, second):
+        line.update(contract_amount=100, award_status="won", contract_raw_json=evidence)
+    facts = _load(contracts=[first, second], flows=[_flow(25, "file")])
+    assert facts.incurred == Decimal(expected)
+    assert facts.paid == Decimal("25")
+
+
 def test_multiple_contract_code_allocations_use_the_most_specific_scope():
     parent = _contract("a", 400, code="01-10-0000")
     child = _contract("a", 600)

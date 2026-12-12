@@ -116,11 +116,12 @@ def _download_status_text(status: dict) -> str:
     return str(status.get("status") or "")
 
 
-def _award_status_display(value: object) -> str:
-    """Translate the contract status enum without translating business text."""
+def _award_status_display(value: object, evidence=None) -> str:
+    """Translate the effective ledger status."""
+    from costflow.services.contract_award_status import ledger_award_category
 
-    raw = str(value or "").strip()
-    message_key = contract_award_status_translation_key(raw)
+    raw = str(value if value is not None else "").strip()
+    message_key = contract_award_status_translation_key(ledger_award_category(value, evidence))
     return _ui_t(message_key) if message_key else raw
 
 
@@ -799,7 +800,7 @@ def build_contract_ledger_rows(
         first.cells["led_contract_amount"] = _fmt_amount(amount) if amount is not None else ""
         try:
             first.cells["led_award_status"] = _award_status_display(
-                contract["award_status"]
+                contract["award_status"], contract["raw_json"] if "raw_json" in contract.keys() else None
             )
         except (KeyError, IndexError):
             first.cells["led_award_status"] = ""

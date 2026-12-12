@@ -5,10 +5,37 @@ import unittest
 from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
 
 
-def _c(cid, name, vendor, project, amount, lines):
+def _c(cid, name, vendor, project, amount, lines, *, award_status="Awarded", raw=None):
     return LedgerContract(
-        contract_id=cid, name=name, vendor=vendor, project=project, amount=amount, lines=lines
+        contract_id=cid, name=name, vendor=vendor, project=project, amount=amount, lines=lines,
+        award_status=award_status, raw=raw,
     )
+
+
+def test_ineligible_awards_leave_real_payments_independent():
+    code = "06-11-0000"
+    awards = ("未中标", "Not awarded", "reviewing", "unknown", "", "won", False)
+    contracts = [
+        _c(str(i), f"Contract {i}", "Acme", "P1", 100, [(code, 100)], award_status=status)
+        for i, status in enumerate(awards)
+    ]
+    contracts.append(_c("legacy", "Legacy", "Acme", "P1", 100, [(code, 100)], award_status="won",
+                        raw={"award_status": "won", "raw": {"award_status": "Not Awarded"}}))
+    leaf = LeafKey("payment", code=code, project="P1", vendor="Acme", amount=42)
+    result = match_contracts([leaf], contracts)
+    assert result.incurred_by_code == {}
+    assert result.contracts_by_row == {}
+    assert result.uncontracted_by_code == {code: 42}
+
+
+def test_similar_supplier_name_does_not_auto_assign_a_payment():
+    code = "06-11-0000"
+    contract = _c("c", "Framing", "Acme Construction", "P1", 100, [(code, 100)])
+    leaf = LeafKey("payment", code=code, project="P1", vendor="Acme", amount=42)
+    result = match_contracts([leaf], [contract])
+    assert result.incurred_by_code == {code: 100}
+    assert result.contracts_by_row == {}
+    assert result.uncontracted_by_code == {code: 42}
 
 
 class IncurredAggregationTest(unittest.TestCase):

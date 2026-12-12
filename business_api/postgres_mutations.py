@@ -2567,10 +2567,21 @@ async def apply_contract_ledger_mutation(
         value = body.payload.get("new_value")
         if field_key == "project_id":
             value = await _project_id_for_name(cur, str(value or ""), user)
+        raw_json = existing.get("raw_json")
+        if field_key in {"award_status", "vendor_id", "contract_amount"}:
+            try:
+                raw = json.loads(raw_json or "{}")
+            except ValueError:
+                raw = None
+            if isinstance(raw, dict) and "_source_contract" not in raw:
+                raw[f"_manual_{field_key}"] = (
+                    " ".join(_stringify(value).casefold().split()) if field_key == "award_status" else True
+                )
+                raw_json = _json_payload_value(raw, default={})
         await cur.execute(
-            f"""update cloud_contract_ledger set {column}=%s,updated_at=now(),
+            f"""update cloud_contract_ledger set {column}=%s,raw_json=%s,updated_at=now(),
             revision=revision+1 where org_id=%s and id=%s""",
-            (value, ORG_ID, contract_id),
+            (value, raw_json, ORG_ID, contract_id),
         )
         return
     contract_name = str(body.payload.get("contract_name") or "").strip()
@@ -2627,6 +2638,15 @@ async def apply_contract_ledger_line_mutation(
         (ORG_ID, line_id),
     )
     existing = dict(await cur.fetchone() or {})
+    try:
+        existing_raw = json.loads(existing.get("raw_json") or "{}")
+    except ValueError:
+        existing_raw = None
+    edited_file_line = isinstance(existing_raw, dict) and "_contract_file_line" in existing_raw
+    edited_raw_json = existing.get("raw_json")
+    if edited_file_line:
+        existing_raw["user_edited"] = True
+        edited_raw_json = _json_payload_value(existing_raw, default={})
     contract_id = str(body.payload.get("contract_id") or existing.get("contract_id") or "").strip()
     if not contract_id:
         raise MutationRejected(400, "contract_id_required", "contract_id is required")
@@ -2657,9 +2677,9 @@ async def apply_contract_ledger_line_mutation(
             raise MutationRejected(404, "entity_not_found", "contract line is not in the required state")
         deleted_sql = "is_deleted=1,deleted_at=now()" if target_deleted else "is_deleted=0,deleted_at=null"
         await cur.execute(
-            f"""update cloud_contract_ledger_lines set {deleted_sql},updated_at=now(),revision=revision+1
+            f"""update cloud_contract_ledger_lines set {deleted_sql},raw_json=%s,updated_at=now(),revision=revision+1
             where org_id=%s and id=%s""",
-            (ORG_ID, line_id),
+            (edited_raw_json, ORG_ID, line_id),
         )
         return
     if is_field_update:
@@ -2679,12 +2699,12 @@ async def apply_contract_ledger_line_mutation(
         elif field_key == "scope_cost_code":
             value = await _contract_allocation_code_value(cur, value)
         await cur.execute(
-            f"""update cloud_contract_ledger_lines set {column}=%s,updated_at=now(),
+            f"""update cloud_contract_ledger_lines set {column}=%s,raw_json=%s,updated_at=now(),
             revision=revision+1 where org_id=%s and id=%s""",
-            (value, ORG_ID, line_id),
+            (value, edited_raw_json, ORG_ID, line_id),
         )
         return
-    raw = body.payload.get("raw_json", existing.get("raw_json"))
+    raw = existing_raw if edited_file_line else body.payload.get("raw_json", existing.get("raw_json"))
     raw_json = _json_payload_value(raw, default={}) if not isinstance(raw, str) else raw
     scope_cost_code = await _contract_allocation_code_value(cur, body.payload.get("scope_cost_code"))
     await cur.execute(

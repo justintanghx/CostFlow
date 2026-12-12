@@ -1154,6 +1154,11 @@ SHELL: dict[str, dict[str, str]] = {
 
 EXTENDED_STRINGS: dict[str, dict[str, str]] = {
     "domain.contract.award_status.won": {"zh": "中标", "en": "Awarded"},
+    "domain.contract.award_status.unknown": {"zh": "待确认", "en": "Unconfirmed"},
+    "grid.tooltip.contract.file_code_pending": {
+        "zh": "待确认科目。原值：{raw}。建议：{suggested}。",
+        "en": "Cost code needs confirmation. Source value: {raw}. Suggestion: {suggested}.",
+    },
     "domain.contract.award_status.reviewing": {
         "zh": "在投标中",
         "en": "Under review",

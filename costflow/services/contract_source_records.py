@@ -10,6 +10,7 @@ from copy import deepcopy
 from dataclasses import asdict, replace
 from uuid import NAMESPACE_URL, uuid5
 
+from costflow.services.contract_award_status import is_awarded
 from costflow.services.contract_source_allocation import (
     ContractDetail,
     ContractEligibility,
@@ -285,7 +286,7 @@ def cost_eligible_contract_rows(rows, dictionary, *, complete_contract_rows=None
         packet = source_contract_packet_from_raw(row.get("contract_raw_json"))
         if packet != source_contract_packet_from_raw(physical.get("contract_raw_json")):
             continue
-        if packet is None and strict_physical_singleton_line([row], dictionary) is not None:
+        if packet is None:
             keys = ("contract_id", "line_id", "contract_project_id", "project_id", "line_project_id",
                     "vendor_id", "award_status", "scope_cost_code", "contract_amount", "split_amount")
             if any(row.get(key) != physical.get(key) for key in keys):
@@ -296,10 +297,6 @@ def cost_eligible_contract_rows(rows, dictionary, *, complete_contract_rows=None
 
 def strict_complete_physical_contract_lines(rows, dictionary):
     """Validate the whole physical obligation without fabricating a provider packet."""
-    # The persisted importer writes exactly "awarded" in Chinese; older
-    # ordinary drafts also use the affirmative form. A losing bid contains
-    # the same substring, and must not be considered a contract.
-    awarded = {"\u4e2d\u6807", "\u5df2\u4e2d\u6807"}
     if not rows:
         return ()
     def exact(value):
@@ -322,7 +319,7 @@ def strict_complete_physical_contract_lines(rows, dictionary):
             line, project, code = (row.get(k) for k in ("line_id", "line_project_id", "scope_cost_code"))
             if ((row.get("contract_id") or row.get("id")) != cid or row.get("vendor_id") != vendor
                     or row.get("contract_project_id", row.get("project_id")) != header
-                    or row.get("award_status") not in awarded
+                    or not is_awarded(row.get("award_status"), row.get("contract_raw_json"))
                     or any(not exact(k) for k in (line, project, code))
                     or project.startswith("raw:") or line in lines or code not in dictionary
                     or source_contract_packet_from_raw(row.get("contract_raw_json")) is not None
@@ -339,6 +336,40 @@ def strict_complete_physical_contract_lines(rows, dictionary):
     if allocated != total or (header and header not in projects):
         return ()
     return rows
+
+
+def ordinary_file_amounts_match(raw, rows):
+    """An imported detail total must reconcile before becoming a cost input."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return True  # Existing callers qualify malformed source packets separately.
+    if not isinstance(raw, dict) or raw.get("_ordinary_contract_file") is not True or not raw.get("details"):
+        return True
+    if not rows:
+        return False
+    try:
+        total = money_minor(rows[0].get("contract_amount"))
+        return sum(money_minor(row.get("split_amount")) for row in rows) == total
+    except ValueError:
+        return False
+
+
+def _ordinary_file_contract_lines(rows, dictionary):
+    """Admit explicitly imported multi-line amounts only with complete physical evidence."""
+    for row in rows:
+        raw = row.get("contract_raw_json")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                return ()
+        if (not isinstance(raw, dict) or raw.get("_ordinary_contract_file") is not True
+                or not raw.get("details")
+                or row.get("line_project_id") != row.get("contract_project_id", row.get("project_id"))):
+            return ()
+    return strict_complete_physical_contract_lines(rows, dictionary)
 
 
 def strict_physical_singleton_line(rows, dictionary):
@@ -371,12 +402,21 @@ def _cost_eligible_contract_rows(rows, dictionary, *, require_complete=False):
         cid = str(row.get("contract_id") or row.get("id") or "")
         grouped.setdefault(cid, []).append((row, packet))
     if not source_mode:
-        return rows
+        eligible = set()
+        for cid, items in grouped.items():
+            physical = [row for row, _ in items]
+            header = physical[0]
+            if (is_awarded(header.get("award_status"), header.get("contract_raw_json"))
+                    and ordinary_file_amounts_match(header.get("contract_raw_json"), physical)):
+                eligible.add(cid)
+        return [row for row in rows if str(row.get("contract_id") or row.get("id") or "") in eligible]
     accepted = set()
     for cid, items in grouped.items():
         packet = items[0][1]
         if packet is None:
-            if strict_physical_singleton_line([row for row, _ in items], dictionary) is not None:
+            physical = [row for row, _ in items]
+            if (strict_physical_singleton_line(physical, dictionary) is not None
+                    or _ordinary_file_contract_lines(physical, dictionary)):
                 accepted.add(cid)
             continue
         if any(other != packet for _, other in items):

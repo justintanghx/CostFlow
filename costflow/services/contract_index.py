@@ -16,13 +16,10 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from ..cost_code import CostCodeIndex
 from .budget_recognition import classify_contracting_method, recognize_contract_leaf_code
+from .contract_award_status import is_awarded
 from .contract_matching import LedgerContract, _norm
 
-
-def _is_signed(award_status) -> bool:
-    """owner 2026-06-20: 仅「已中标」计已发生;「在投标中」/空 不计。"""
-    s = str(award_status or "")
-    return ("中标" in s) and ("投标中" not in s)
+_is_signed = is_awarded
 
 
 def _section_of(code: str) -> str:
@@ -42,7 +39,8 @@ def vendor_key(resolver, raw_name) -> Tuple[str, str]:
         res = resolver.resolve(raw)
     except Exception:  # noqa: BLE001 — 解析失败退回归一原名, 不崩
         return (_norm(raw), raw)
-    if getattr(res, "state", "") in ("confirmed", "suggested") and getattr(res, "vendor_id", ""):
+    if (getattr(res, "state", "") == "confirmed" and getattr(res, "vendor_id", "")
+            and getattr(res, "method", "exact_name") in {"exact_name", "normalized", "alias"}):
         return (str(res.vendor_id), str(getattr(res, "vendor_name", "") or raw))
     return (_norm(raw), raw)
 
@@ -166,8 +164,8 @@ class ContractIndex:
                 source_displays[c.contract_id] = c
                 continue
 
-            signed = _is_signed(getattr(c, "award_status", ""))
-            vk, vname = vendor_key(vendor_resolver, getattr(c, "vendor", ""))
+            signed = c.ordinary_cost_eligible()
+            vk, vname = (c.vendor_id, c.vendor) if c.vendor_id else vendor_key(vendor_resolver, c.vendor)
             method = getattr(c, "contract_method", "")
             msuffix = classify_contracting_method(method)
             name = getattr(c, "name", "")
@@ -405,7 +403,12 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
             contract_method=str(
                 (c["contracting_method"] if "contracting_method" in keys else "") or ""
             ),
-            award_status=str((c["award_status"] if "award_status" in keys else "") or ""),
+            award_status=c["award_status"] if "award_status" in keys else "",
+            raw=raw,
+            physical_lines=[{"contract_amount": c["contract_amount"], "split_amount": line["split_amount"]}
+                            for line in lines],
+            vendor_id=(override_vendor_id if override_vendor_id in vendor_names_by_id else
+                       imported_vendor_id if imported_vendor_id in vendor_names_by_id else ""),
         )
         for proj, plines in by_proj.items():
             contracts.append(LedgerContract(project=proj, lines=plines, **common))

@@ -52,17 +52,8 @@ RUNTIME_PRESENTATION_STATES = frozenset(
 )
 
 _CONTRACT_AWARD_STATUS_TRANSLATION_KEYS = {
-    "中标": "domain.contract.award_status.won",
-    "已中标": "domain.contract.award_status.won",
-    "awarded": "domain.contract.award_status.won",
-    "won": "domain.contract.award_status.won",
-    "在投标中": "domain.contract.award_status.reviewing",
-    "投标中": "domain.contract.award_status.reviewing",
-    "reviewing": "domain.contract.award_status.reviewing",
-    "under review": "domain.contract.award_status.reviewing",
-    "未中标": "domain.contract.award_status.lost",
-    "not awarded": "domain.contract.award_status.lost",
-    "lost": "domain.contract.award_status.lost",
+    key: f"domain.contract.award_status.{key}"
+    for key in ("won", "reviewing", "lost", "unknown")
 }
 
 
@@ -74,10 +65,9 @@ def contract_award_status_translation_key(value: Any) -> str:
     product-owned status tokens.
     """
 
-    return _CONTRACT_AWARD_STATUS_TRANSLATION_KEYS.get(
-        str(value or "").strip().casefold(),
-        "",
-    )
+    from .contract_award_status import award_category
+
+    return _CONTRACT_AWARD_STATUS_TRANSLATION_KEYS.get(award_category(value, unknown=""), "")
 
 COST_CODE_DISPLAY_FIELDS = (
     "cc_code",
@@ -1116,6 +1106,8 @@ def normalize_runtime_presentation_row(
         )
         normalized_values["ccd_code"] = _cost_code_with_english(code, description)
     elif clean_view == "contract_ledger":
+        if "effective_award_status" in normalized_values:
+            normalized_values["led_award_status"] = normalized_values["effective_award_status"]
         scope_code = _text(normalized_values.get("scope_cost_code"))
         description = _text(normalized_values.get("scope_cost_code_description"))
         visible_field = "led_scope_code"
@@ -1533,6 +1525,12 @@ def _runtime_style_defaults(
                     "led_recognized_vendor", ui_colors.RECOGNITION_UNMATCHED
                 )
                 tip("led_recognized_vendor", "grid.tooltip.vendor.unmatched")
+        elif isinstance(value("file_cost_code_pending"), Mapping):
+            backgrounds.setdefault("led_scope_code", ui_colors.RECOGNITION_UNMATCHED)
+            tips["led_scope_code"] = {
+                "message_key": "grid.tooltip.contract.file_code_pending",
+                "params": value("file_cost_code_pending"),
+            }
         elif cost_code_unmatched(
             value("scope_cost_code"),
             value("scope_cost_code_description"),

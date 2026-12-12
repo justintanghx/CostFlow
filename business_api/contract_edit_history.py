@@ -25,6 +25,8 @@ def contract_target(body):
     table, fields = config
     if field and field not in fields:
         return None
+    if field in {"award_status", "vendor_id", "contract_amount"} or body.entity_type == "contract_ledger_line":
+        fields = (*fields, "raw_json")
     return {"table": table, "keys": {"id": body.entity_id}, "fields": [*fields, "is_deleted"],
             "value_field": field or ("contract_name" if body.entity_type == "contract_ledger" else "split_amount")}
 
@@ -86,9 +88,20 @@ async def apply_contract_inverse(cur, body, user, effects, *, side):
         if not row:
             raise MutationRejected(409, "edit_history_conflict", "the previous project is no longer available")
         replay = replay.model_copy(update={"payload": {**replay.payload, "new_value": row["project_name"]}})
+    target = effects[0]["target"]
+    if (desired is not None and "raw_json" not in target["fields"] and
+            _descriptor_field_key(replay) in {"award_status", "vendor_id", "contract_amount"}):
+        # Older history did not capture file evidence. Replaying it cannot
+        # turn an old ambiguous value into a newly attested manual decision.
+        await cur.execute("select raw_json from cloud_contract_ledger where org_id=%s and id=%s",
+                          (user.org_id, body.entity_id))
+        current = await cur.fetchone()
+        if current is not None:
+            target = {**target, "fields": [*target["fields"], "raw_json"]}
+            desired = {**desired, "raw_json": current["raw_json"]}
     await apply_typed_mutation(cur, replay, user)
     if desired is not None:
-        await restore_exact_contract_inputs(cur, effects[0]["target"], desired, user)
+        await restore_exact_contract_inputs(cur, target, desired, user)
     if body.entity_type == "contract_ledger" and replay.operation == "restore":
         for effect in effects[1:]:
             if effect[side] and effect[side].get("is_deleted"):

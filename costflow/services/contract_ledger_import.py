@@ -7,8 +7,11 @@
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Dict, List
+
+from .contract_award_status import award_category, file_award_category
 
 # 目标字段 → 表头别名(子串匹配, 大小写/空白无关)。顺序即列匹配对话框的展示顺序。
 CONTRACT_FIELD_ALIASES: Dict[str, List[str]] = {
@@ -40,6 +43,14 @@ CONTRACT_FIELD_ALIASES: Dict[str, List[str]] = {
     "remark": ["备注", "说明", "remark", "notes", "note", "quotation remarks"],
 }
 
+_DETAIL_FIELD_ALIASES = {
+    "cost_code": ("cost code", "scope cost code", "科目代码", "成本科目代码", "拆分科目"),
+    "detail_amount": ("detail amount", "line amount", "split amount", "allocated amount",
+                      "明细金额", "拆分金额", "分配金额", "科目金额"),
+    "detail_description": ("detail description", "line description", "cost code description",
+                           "明细说明", "科目释义", "科目说明"),
+}
+
 REQUIRED_FIELDS = ("scope", "vendor")  # 合同范围 / 供应商 任一识别不到 → 走列匹配对话框
 
 # 「Parent items」历史上曾被当作父供应商兜底；现在显式供应商列优先，Parent 只在没有
@@ -50,7 +61,7 @@ _AWARD_LABEL = {"won": "中标", "reviewing": "在投标中"}
 
 
 def _norm(value) -> str:
-    return str(value or "").strip().casefold()
+    return str(value if value is not None else "").strip().casefold()
 
 
 def detect_parent_items_columns(header: List) -> List[int]:
@@ -59,24 +70,8 @@ def detect_parent_items_columns(header: List) -> List[int]:
 
 
 def classify_award_status(text) -> str:
-    """Award Status 原值 → 'won'(中标) / 'reviewing'(在投标中) / 'lost'(未中标) / 'unknown'(空/未知)。
-
-    注意 "Awarded to Other Bidder" 含 awarded 但属未中标, 故先判 other bidder。"""
-    t = _norm(text)
-    if not t:
-        return "unknown"
-    if "other bidder" in t:
-        return "lost"
-    if "awarded" in t or t == "award":
-        return "won"
-    if "review" in t:
-        return "reviewing"
-    return "unknown"
-
-
-# 条2 Apex Home: Awarded 旗标的真/假取值(Excel 可能读成 1/1.0/"1")。
-_AWARDED_TRUE = {"1", "1.0", "y", "yes", "true", "是", "中标"}
-_AWARDED_FALSE = {"0", "0.0", "n", "no", "false", "否", "未中标"}
+    """Retain the importer's existing encoding for blank fields."""
+    return award_category(text) or "unknown"
 
 
 def detect_contract_format(header: List) -> str:
@@ -94,15 +89,7 @@ def resolve_award_category(rec: dict, fmt: str = "al_homes") -> str:
     - Apex Home(owner 条2): Awarded=1 且 Awarded Bidder 非空 → won; Awarded=0 → lost;
       其余(空白, 或 1 但无中标供应商) → reviewing(投标中, 尚未确认中标)。
     """
-    if fmt == "apex_home":
-        flag = _norm(rec.get("awarded_flag"))
-        bidder = str(rec.get("awarded_bidder") or "").strip()
-        if flag in _AWARDED_TRUE:
-            return "won" if bidder else "reviewing"
-        if flag in _AWARDED_FALSE:
-            return "lost"
-        return "reviewing"  # 空白 = 投标中
-    return classify_award_status(rec.get("award_status"))
+    return file_award_category(rec, requires_bidder=fmt == "apex_home") or "unknown"
 
 
 def award_label(category: str) -> str:
@@ -129,6 +116,25 @@ def resolve_vendor(rec: dict) -> str:
         return bidder
     parents = [str(p).strip() for p in (rec.get("_parents") or []) if str(p).strip()]
     return parents[-1] if parents else ""
+
+
+def file_contract_line(detail: dict, scope: str, dictionary) -> dict:
+    """Keep the source values and any suggestion alongside the actual allocation."""
+    from .budget_recognition import _explanation_matcher
+    from .cost_code_utils import dictionary_cost_code
+
+    raw_code = detail["cost_code"]
+    code = dictionary_cost_code(raw_code, dictionary)
+    suggested = None
+    if not code:
+        description = detail["detail_description"] or scope
+        suggested = _explanation_matcher(dictionary).match(description)
+    return {
+        "scope_cost_code": code,
+        "split_amount": parse_amount(detail["detail_amount"]),
+        "evidence": {"_contract_file_line": detail,
+                     **({"suggested_cost_code": suggested.code} if suggested else {})},
+    }
 
 
 _EXACT_ONLY_ALIASES = {
@@ -161,10 +167,15 @@ def detect_contract_columns(header: List) -> Dict[str, int]:
     """表头行 → ``{字段: 列号}``。先精确匹配，再用安全长别名子串匹配。"""
     out: Dict[str, int] = {}
     cells = [_norm(h) for h in header]
+    for field, aliases in _DETAIL_FIELD_ALIASES.items():
+        for i, cell in enumerate(cells):
+            if cell in aliases:
+                out[field] = i
+                break
     for field, aliases in CONTRACT_FIELD_ALIASES.items():
         norm_aliases = [_norm(a) for a in aliases]
         for i, cell in enumerate(cells):
-            if not cell:
+            if not cell or cell in _DETAIL_FIELD_ALIASES["detail_amount"]:
                 continue
             # 条2 护栏: "awarded" 旗标列不能匹配 "awarded bidder"(那是中标供应商列)。
             if field == "awarded_flag" and "bidder" in cell:
@@ -202,6 +213,7 @@ def parse_contract_rows(
             return str(_row[i]).strip()
 
         rec = {f: g(f) for f in CONTRACT_FIELD_ALIASES}
+        rec.update({f: g(f) for f in _DETAIL_FIELD_ALIASES if f in colmap})
         parents = []
         for i in parent_cols:
             if 0 <= i < len(row) and row[i] is not None:
@@ -216,18 +228,22 @@ def parse_contract_rows(
             or rec["proposal_amount"]
             or rec["amount"]
             or parents
+            or any(rec.get(f) for f in _DETAIL_FIELD_ALIASES)
         ):
             continue
+        if _DETAIL_FIELD_ALIASES.keys() & colmap.keys():
+            rec["_detail_source_row"] = r
         out.append(rec)
     return out
 
 
 def parse_amount(text) -> "float | None":
     """"$12,300.50" / "12300" → float; 空/非数 → None。"""
-    s = str(text or "").strip().replace(",", "").replace("$", "").replace("￥", "")
+    s = str(text if text is not None else "").strip().replace(",", "").replace("$", "").replace("￥", "")
     if not s:
         return None
     try:
-        return float(s)
+        amount = float(s)
+        return amount if math.isfinite(amount) else None
     except ValueError:
         return None

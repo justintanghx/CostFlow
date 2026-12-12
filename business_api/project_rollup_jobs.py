@@ -1335,10 +1335,8 @@ def _contract_commitments_by_scope(
     project_ids: tuple[str, ...],
 ) -> tuple[dict[tuple[str, str, str], Decimal], dict[tuple[str, str], str]]:
     from costflow.services.budget_recognition import recognize_contract_leaf_code
-    from costflow.services.contract_index import (
-        _dedup_ledger_contracts,
-        _is_signed,
-    )
+    from costflow.services.contract_award_status import is_awarded
+    from costflow.services.contract_index import _dedup_ledger_contracts
     from costflow.services.contract_matching import LedgerContract, _norm
 
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
@@ -1362,7 +1360,8 @@ def _contract_commitments_by_scope(
                 "amount": float(_decimal(row.get("contract_amount"))),
                 "signed_date": str(row.get("signed_date") or ""),
                 "contract_method": str(row.get("contracting_method") or ""),
-                "award_status": str(row.get("award_status") or ""),
+                "award_status": row.get("award_status"),
+                "raw": row.get("contract_raw_json"),
                 "project_id": project_id,
                 "vendor_id": str(row.get("vendor_id") or ""),
                 "source_packet": _source_contract_packet(row),
@@ -1395,7 +1394,8 @@ def _contract_commitments_by_scope(
                for contract in all_contracts}
     scopes: dict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
     for contract in contracts:
-        if not _is_signed(contract.award_status) or contract.project not in project_ids:
+        if ((contract.source_packet is None and not is_awarded(contract.award_status, contract.raw))
+                or contract.project not in project_ids):
             continue
         for raw_code, amount in contract.lines:
             if contract.source_packet is not None:

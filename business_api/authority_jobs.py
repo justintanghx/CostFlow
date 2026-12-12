@@ -834,6 +834,7 @@ async def _rebuild_contract_attributions(
                    c.vendor_name) as vendor_name,
           c.project_id,c.vendor_id,c.raw_json as contract_raw_json,
           imported_vendor.vendor_id as active_vendor_id,vendor_override.value as vendor_override_id,
+          override_vendor.vendor_id as active_override_vendor_id,
           l.id as line_id,l.project_id as line_project_id,
           c.contract_amount,c.signed_date,c.contract_status,
           c.contracting_method,c.award_status,
@@ -873,6 +874,7 @@ async def _rebuild_contract_attributions(
         contract_key = (contract_id, project_name)
         contract = contracts_by_key.get(contract_key)
         if contract is None:
+            source_packet = source_contract_packet_from_raw(row.get("contract_raw_json"))
             contract = LedgerContract(
                 contract_id=contract_id,
                 name=_text(row.get("contract_name")),
@@ -881,11 +883,13 @@ async def _rebuild_contract_attributions(
                 amount=float(_decimal(row.get("contract_amount"))),
                 signed_date=_text(row.get("signed_date")),
                 contract_method=_text(row.get("contracting_method")),
-                award_status=_text(row.get("award_status") or row.get("contract_status")),
+                award_status=row.get("award_status"),
+                raw=row.get("contract_raw_json"),
                 lines=[],
                 project_id=_text(row.get("line_project_id") or row.get("project_id")),
-                vendor_id=_text(row.get("vendor_id")),
-                source_packet=source_contract_packet_from_raw(row.get("contract_raw_json")),
+                vendor_id=_text(row.get("vendor_id") if source_packet is not None else
+                                row.get("active_override_vendor_id") or row.get("active_vendor_id")),
+                source_packet=source_packet,
                 physical_lines=physical_lines.get(contract_id, []),
             )
             contracts_by_key[contract_key] = contract

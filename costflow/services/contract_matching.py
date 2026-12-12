@@ -19,6 +19,9 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
+from .contract_award_status import is_awarded
+from .contract_source_records import ordinary_file_amounts_match
+
 # 修#8.5 (卡顿·2026-06-24): _contract_dict 原 `splits: list(c.lines)` 每命中 leaf 都拷贝一份 list
 # (40k leaves × ~30 splits = 1.2M list-copy ops)。c.lines 是 List[Tuple] 不可变元组, 全部
 # downstream (presenter.py 6 处) 只读迭代 → 直接共享引用零风险。flag=0 退回老拷贝行为。
@@ -47,7 +50,7 @@ def _same_vendor(flow_vendor, contract_vendor) -> bool:
 def _same_normalized_vendor(flow: str, contract: str) -> bool:
     if not flow or not contract:
         return False
-    return flow == contract or flow in contract or contract in flow
+    return flow == contract
 
 
 @dataclass
@@ -80,16 +83,22 @@ class LedgerContract:
     amount: float = 0.0  # contract_amount(合同总金额)
     signed_date: str = ""
     contract_method: str = ""  # contracting_method 承包方式(Task#45 owner: 科目视角合同范围列显示)
-    award_status: str = ""  # 投标状态(owner 2026-06-20 承诺口径: 仅「已中标」计已发生)
+    award_status: str | bool = ""  # 投标状态(owner 2026-06-20 承诺口径: 仅「已中标」计已发生)
     lines: List[Tuple[str, float]] = field(default_factory=list)  # (裸 scope_cost_code, split_amount)
 
     project_id: str = ""
     vendor_id: str = ""
     source_packet: dict | None = None
     physical_lines: list[dict] | None = None
+    raw: dict | str | None = None
 
     def codes(self) -> Set[str]:
         return {str(c).strip() for c, _ in self.lines if str(c).strip()}
+
+    def ordinary_cost_eligible(self) -> bool:
+        return is_awarded(self.award_status, self.raw) and ordinary_file_amounts_match(
+            self.raw, self.physical_lines,
+        )
 
 
 @dataclass
@@ -123,12 +132,9 @@ def _contract_dict(c: LedgerContract, code: str = "", amount_override=None) -> d
     if amount_override is not None:
         amount = amount_override
     else:
-        split = None
-        for ln_code, ln_amt in c.lines:
-            if code and str(ln_code).strip() == code:
-                split = ln_amt
-                break
-        amount = split if split is not None else c.amount
+        splits = [float(ln_amt or 0) for ln_code, ln_amt in c.lines
+                  if code and str(ln_code).strip() == code]
+        amount = sum(splits) if splits else c.amount
     return {
         "contract_id": c.contract_id,
         "name": c.name,
@@ -173,6 +179,8 @@ def match_contracts(
     if any(c.source_packet is not None for c in contracts):
         return _match_source_contracts(leaves, contracts, overrides or {}, cost_code_dictionary)
     overrides = overrides or {}
+    eligible = [c for c in contracts if c.ordinary_cost_eligible()]
+    eligible_keys = {(c.contract_id, _norm(c.project)) for c in eligible}
     # 索引按 (合同号, 归一项目): 一个合同跨多项目时 load_ledger_contracts 拆成多份(同 contract_id 不同
     # project), 用元组键不撞(否则 by_id/codes_by_id 只剩最后一个项目, 别项目流程静默错配)。单项目合同
     # 每个 contract_id 只一份 → 键唯一, 行为不变。
@@ -188,7 +196,7 @@ def match_contracts(
     # 的流程就归属它; 供应商识别不全不该让归属落空(真实库 560: 必带供应商→仅 4 命中, 放宽→57)。
     by_project: Dict[str, List[LedgerContract]] = defaultdict(list)
     normalized_vendor_by_key: dict[tuple[str, str], str] = {}
-    for c in contracts:
+    for c in eligible:
         project = _norm(c.project)
         by_project[project].append(c)
         normalized_vendor_by_key[(c.contract_id, project)] = _vendor_norm(c.vendor)
@@ -203,7 +211,7 @@ def match_contracts(
     # 供 presenter 无流程合同分支显完整 metadata(合同金额/供应商/承包方式), 与有流程合同同款。
     dicts_by_project_code: Dict[Tuple[str, str], List[dict]] = defaultdict(list)
     _seen_cid_in_pkey: Dict[Tuple[str, str], Set[str]] = defaultdict(set)
-    for c in contracts:
+    for c in eligible:
         proj = _norm(c.project)
         for code, amt in c.lines:
             code = str(code or "").strip()
@@ -243,6 +251,7 @@ def match_contracts(
             # bug2(owner 2026-06-23): 「强制空」覆盖——用户删掉了软件的错误归属识别(Delete/清空选项)。
             # 空列表(``[]``)覆盖 = 该行明确**无**归属合同, 跳过自动打分, 不再被自动识别填回。
             # (注: ``overrides.get(rid)`` 缺键返回 None=无覆盖→照常自动匹配; 仅显式空列表才强制空。)
+            uncontracted_by_code[code] += float(leaf.amount or 0.0)
             continue
         if ov:
             pj = project  # 人工覆盖优先落到该行所在项目的那份(多项目合同各项目一份)
@@ -254,16 +263,21 @@ def match_contracts(
             if key is not None:
                 m = _hier_match(codes_by_key[key], code)
                 matched_code = m[1] if m is not None else code
-                contracts_by_row[rid] = _attribute(by_key[key], code, matched_code)
+                contract = by_key[key]
+                if key in eligible_keys:
+                    contracts_by_row[rid] = _attribute(contract, code, matched_code)
+                else:
+                    contracts_by_row[rid] = _contract_dict(contract, matched_code, amount_override=0.0)
+                    uncontracted_by_code[code] += float(leaf.amount or 0.0)
                 continue
+            uncontracted_by_code[code] += float(leaf.amount or 0.0)
+            continue
         # ② 候选 = 同项目、且其台账码层级覆盖叶子码的合同(最具体优先)。
         cands = []  # (level, matched_code, contract)
         for c in by_project.get(project, ()):
             contract_key = (c.contract_id, project)
-            if not _same_normalized_vendor(
-                vendor,
-                normalized_vendor_by_key[contract_key],
-            ):
+            if not (leaf.vendor_id == c.vendor_id if leaf.vendor_id and c.vendor_id else
+                    _same_normalized_vendor(vendor, normalized_vendor_by_key[contract_key])):
                 continue
             m = _hier_match(codes_by_key[contract_key], code)
             if m is not None:
@@ -278,19 +292,7 @@ def match_contracts(
             mc, c = best[0]
             contracts_by_row[rid] = _attribute(c, code, mc)
             continue
-        # ③ 同层级多合同 → 先按供应商区分, 再按流程详情含合同名, 仍不唯一→歧义(交用户)。
-        vmatch = [
-            (mc, c)
-            for mc, c in best
-            if _same_normalized_vendor(
-                vendor,
-                normalized_vendor_by_key[(c.contract_id, project)],
-            )
-        ]
-        if len(vmatch) == 1:
-            mc, c = vmatch[0]
-            contracts_by_row[rid] = _attribute(c, code, mc)
-            continue
+        # Same-level candidates already share a supplier. Use the work description to disambiguate.
         detail = _norm(leaf.detail)
         named = [(mc, c) for mc, c in best if c.name and _norm(c.name) in detail]
         if len(named) == 1:

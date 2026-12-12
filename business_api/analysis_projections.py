@@ -355,7 +355,7 @@ def _metrics_contract_inputs(
         """select contract.id,contract.contract_name,
           coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
                    contract.vendor_name) as vendor_name,
-          contract.contract_amount,contract.signed_date,contract.remark,
+          contract.contract_amount,contract.signed_date,contract.remark,contract.award_status,
           contract.vendor_id,contract.raw_json as contract_raw_json,
           contract.project_id as contract_project_id,
           line.id as line_id,line.scope_cost_code,line.split_amount,

@@ -2027,6 +2027,7 @@ async def _contract_authority_rows(cur: Any) -> list[dict[str, Any]]:
           coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
                    contract.vendor_name) as vendor_name,
           contract.project_id,contract.contract_amount,contract.vendor_id,
+          coalesce(override_vendor.vendor_id,imported_vendor.vendor_id) as effective_vendor_id,
           contract.raw_json as contract_raw_json,
           contract.signed_date,contract.contracting_method,contract.award_status,
           line.id as line_id,line.project_id as line_project_id,
@@ -2101,6 +2102,7 @@ def _contract_index_from_rows(
         key = (contract_id, project_name)
         contract = contracts.get(key)
         if contract is None:
+            source_packet = source_contract_packet_from_raw(row.get("contract_raw_json"))
             contract = LedgerContract(
                 contract_id=contract_id,
                 name=_text(row.get("contract_name")),
@@ -2109,11 +2111,12 @@ def _contract_index_from_rows(
                 amount=_float(row.get("contract_amount")),
                 signed_date=_text(row.get("signed_date")),
                 contract_method=_text(row.get("contracting_method")),
-                award_status=_text(row.get("award_status")),
+                award_status=row.get("award_status"),
+                raw=row.get("contract_raw_json"),
                 lines=[],
                 project_id=project_id,
-                vendor_id=_text(row.get("vendor_id")),
-                source_packet=source_contract_packet_from_raw(row.get("contract_raw_json")),
+                vendor_id=_text(row.get("vendor_id") if source_packet is not None else row.get("effective_vendor_id")),
+                source_packet=source_packet,
                 physical_lines=physical_lines.get(contract_id, []),
             )
             contracts[key] = contract

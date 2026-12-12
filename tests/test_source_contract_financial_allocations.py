@@ -560,7 +560,8 @@ def test_resolved_financial_baseline_follows_saved_contract_attribution(monkeypa
           "cost_code": CODE, "split_amount": 25, "vendor_name": "Vendor"}],
         [{"project_id": "P1", "project_name": "Project"}],
         [{"id": "contract", "project_id": "P1", "contract_name": "Contract",
-          "vendor_name": "Vendor", "contract_amount": 100, "scope_cost_code": CODE, "split_amount": 100}],
+          "vendor_name": "Vendor", "contract_amount": 100, "scope_cost_code": CODE, "split_amount": 100,
+          "award_status": "Awarded"}],
         [], [],
     ])
     job = {"_automatic_allocation_source_records": (("speed", "r1"),)}

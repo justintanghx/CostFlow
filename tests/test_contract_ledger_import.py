@@ -10,6 +10,24 @@ from costflow.services.contract_ledger_import import (
 )
 
 
+def test_award_status_uses_exact_labels_and_requires_legacy_evidence():
+    from costflow.services.contract_award_status import ledger_award_category
+    from costflow.services.contract_ledger_import import classify_award_status
+
+    assert classify_award_status("未中标") == "lost"
+    assert classify_award_status("Not Awarded") == "lost"
+    assert classify_award_status("Previously Awarded") == "unknown"
+    assert classify_award_status(True) == "won"
+    assert classify_award_status(False) == "lost"
+    assert ledger_award_category("won") == "unknown"
+    assert ledger_award_category("won", {
+        "award_status": "won", "raw": {"award_status": "Not Awarded"},
+    }) == "lost"
+    assert ledger_award_category("won", {
+        "award_status": "won", "raw": {"award_status": "Awarded"},
+    }) == "won"
+
+
 class ContractLedgerImportTest(unittest.TestCase):
     def test_detect_columns_by_alias(self):
         header = [
