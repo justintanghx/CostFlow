@@ -507,7 +507,7 @@ def _parse_contract_ledger(sheets: list[tuple[str, list[list[Any]]]]) -> list[di
 
     out: list[dict[str, Any]] = []
     owners = {}
-    line_fields = ("cost_code", "detail_amount", "detail_description")
+    line_fields = ("cost_code", "detail_amount", "detail_description", "detail_project")
     for sheet_name, values in sheets:
         header_idx = detect_header_row(values)
         colmap = detect_contract_columns(values[header_idx] if values else [])
@@ -1662,6 +1662,7 @@ async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]], *, user: 
             if value:
                 vendor_identifiers[value.casefold()].add(vendor["vendor_id"])
     dictionary = await _cost_code_index(cur) if any(row.get("details") for row in rows) else None
+    retained_ids = await _ordinary_contract_source_ids(cur, rows)
     prepared = []
     for row in rows:
         project_id = await _resolve_project_id(cur, row.get("project_name"))
@@ -1674,45 +1675,48 @@ async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]], *, user: 
         # A legacy fallback is an identity lookup key only. It is not a vendor ID.
         legacy = contract_identity(row, project_id, _normalized_id(raw_vendor))
         preferred = contract_identity(row, project_id, vendor_id) if vendor_id else legacy
-        prepared.append((row, project_id, vendor_id, preferred, legacy))
+        identities = sorted({preferred, legacy, *retained_ids.get(_ordinary_contract_source_key(row), ())})
+        prepared.append((row, project_id, vendor_id, preferred, identities))
     await lock_accounting_mutation_scopes(cur, [MutationDryRunRequest(
         operation="upsert", entity_type="contract_ledger", entity_id=identity, client_mutation_id=f"import-lock:{identity}",
         payload={"project_id": project_id, "project_name": row.get("project_name")})
-        for row, project_id, _vendor, preferred, legacy in prepared
-        for identity in sorted({preferred, legacy})], user)
-    for row, project_id, _vendor, _preferred, _legacy in prepared:
+        for row, project_id, _vendor, _preferred, identities in prepared
+        for identity in identities], user)
+    for row, project_id, _vendor, _preferred, _identities in prepared:
         if await _resolve_project_id(cur, row.get("project_name")) != project_id:
             raise MutationRejected(409, "project_scope_changed", "project changed; refresh the import preview")
-    for row, project_id, vendor_id, preferred, legacy in prepared:
+    seen: dict[str, bool] = {}
+    for row, project_id, vendor_id, preferred, identities in prepared:
         await cur.execute(
-            """select id,award_status,vendor_id,contract_amount,raw_json from cloud_contract_ledger
+            """select * from cloud_contract_ledger
             where org_id=%s and id=any(%s::text[]) order by id for update""",
-            (ORG_ID, sorted({preferred, legacy})),
+            (ORG_ID, identities),
         )
         candidates = await cur.fetchall()
         if len(candidates) > 1:
             raise MutationRejected(409, "contract_file_identity_ambiguous", "contract identity requires review")
         existing = dict(candidates[0]) if candidates else {}
         contract_id = existing.get("id") or preferred
+        details = row.get("details") or []
+        if contract_id in seen and (details or seen[contract_id]):
+            raise MutationRejected(409, "contract_file_identity_ambiguous", "contract detail ownership requires review")
+        seen[contract_id] = bool(details)
+        if existing.get("is_deleted"):
+            raise MutationRejected(409, "contract_file_identity_ambiguous", "deleted contract requires explicit restore")
         old_import = json.loads(existing.get("raw_json") or "{}")
         if not isinstance(old_import, dict) or "_source_contract" in old_import:
             raise MutationRejected(409, "contract_file_identity_ambiguous", "contract identity requires review")
-        evidence = {**row, "_ordinary_contract_file": True}
-        for marker in ("_manual_award_status", "_manual_vendor_id", "_manual_contract_amount"):
-            if marker in old_import:
-                evidence[marker] = old_import[marker]
-        status = _text(row.get("award_status"))
-        amount = _number(row.get("contract_amount"))
-        if "_manual_award_status" in old_import or (
-                "award_status" in old_import and existing.get("award_status") != old_import["award_status"]):
-            status = existing.get("award_status")
-            evidence["_manual_award_status"] = " ".join(_text(status).casefold().split())
-        if old_import.get("_manual_vendor_id"):
-            vendor_id = existing.get("vendor_id")
-        if old_import.get("_manual_contract_amount") or (
-                "contract_amount" in old_import and existing.get("contract_amount") != old_import["contract_amount"]):
-            amount = existing.get("contract_amount")
-            evidence["_manual_contract_amount"] = True
+        header, evidence = _ordinary_contract_header(row, existing, old_import, project_id, vendor_id)
+        if details:
+            if (header["project_id"] != project_id or any(
+                    _text(detail.get("detail_project")).casefold() not in {"", _text(row.get("project_name")).casefold()}
+                    for detail in details)):
+                evidence["_contract_file_details_pending"] = "project"
+            elif await _ordinary_contract_lines_protected(cur, contract_id):
+                evidence["_contract_file_details_pending"] = "existing_lines"
+        evidence["_contract_file_details_active"] = (
+            bool(details) and not evidence.get("_contract_file_details_pending")
+        ) or bool(old_import.get("_contract_file_details_active"))
         await cur.execute(
             """
             insert into cloud_contract_ledger(
@@ -1743,43 +1747,99 @@ async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]], *, user: 
             (
                 contract_id,
                 ORG_ID,
-                _text(row.get("contract_name")),
-                vendor_id,
-                _text(row.get("vendor_name")),
-                amount,
-                _text(row.get("signed_date")),
-                _text(row.get("remark")),
-                project_id,
-                _text(row.get("contracting_method")),
-                status,
-                _text(row.get("preview_url")),
-                _text(row.get("download_url")),
+                header["contract_name"],
+                header["vendor_id"],
+                header["vendor_name"],
+                header["contract_amount"],
+                header["signed_date"],
+                header["remark"],
+                header["project_id"],
+                header["contracting_method"],
+                header["award_status"],
+                header["preview_url"],
+                header["download_url"],
                 now,
                 now,
                 _json(evidence),
             ),
         )
         await publish_cascade_line_revisions(cur, await cur.fetchall(), entity_type="contract_ledger")
-        if row.get("details"):
+        if details and not evidence.get("_contract_file_details_pending"):
             lines = [file_contract_line(detail, _text(row.get("contract_name")), dictionary)
-                     for detail in row["details"]]
+                     for detail in details]
             await _apply_ordinary_contract_lines(cur, contract_id, project_id, lines, now)
     return len(prepared)
 
 
-async def _apply_ordinary_contract_lines(cur, contract_id, project_id, lines, now):
-    from .contract_edit_history import publish_cascade_line_revisions
+def _ordinary_contract_source_key(row):
+    return (
+        *(" ".join(_text(row.get(key)).casefold().split())
+          for key in ("project_name", "contract_name", "vendor_name")),
+        _number(row.get("contract_amount")),
+    )
 
+
+async def _ordinary_contract_source_ids(cur, rows):
+    requested = {_ordinary_contract_source_key(row) for row in rows}
+    await cur.execute(
+        """select id,raw_json from cloud_contract_ledger
+        where org_id=%s and left(id,9)='contract-'""", (ORG_ID,),
+    )
+    retained = defaultdict(set)
+    for row in await cur.fetchall():
+        try:
+            evidence = json.loads(row["raw_json"] or "{}")
+        except ValueError:
+            continue
+        if isinstance(evidence, dict) and "source_sheet" in evidence and "raw" in evidence:
+            key = _ordinary_contract_source_key(evidence)
+            if key in requested:
+                retained[key].add(row["id"])
+    return retained
+
+
+def _ordinary_contract_header(row, existing, old_import, project_id, vendor_id):
+    from .contract_edit_history import ORDINARY_IMPORT_HEADER_FIELDS
+
+    header = {key: _text(row.get(key)) for key in ORDINARY_IMPORT_HEADER_FIELDS}
+    header.update(project_id=project_id, vendor_id=vendor_id, contract_amount=_number(row.get("contract_amount")))
+    manual = set(old_import.get("_manual_contract_fields") or ())
+    if existing:
+        manual.update(key for key in ORDINARY_IMPORT_HEADER_FIELDS & old_import.keys()
+                      if key not in {"project_id", "vendor_id"}
+                      and existing.get(key) != old_import[key])
+        if existing.get("project_id") != project_id:
+            manual.add("project_id")
+        header.update({key: existing.get(key) for key in manual & ORDINARY_IMPORT_HEADER_FIELDS})
+    evidence = {**row, "_ordinary_contract_file": True}
+    if manual:
+        evidence["_manual_contract_fields"] = sorted(manual & ORDINARY_IMPORT_HEADER_FIELDS)
+    if "award_status" in manual or "_manual_award_status" in old_import:
+        evidence["_manual_award_status"] = " ".join(_text(header["award_status"]).casefold().split())
+    return header, evidence
+
+
+async def _ordinary_contract_lines_protected(cur, contract_id):
     await cur.execute(
         """select id,is_deleted,raw_json from cloud_contract_ledger_lines
         where org_id=%s and contract_id=%s order by id for update""", (ORG_ID, contract_id),
     )
     existing = await cur.fetchall()
     for row in existing:
-        raw = json.loads(row["raw_json"] or "{}")
+        try:
+            raw = json.loads(row["raw_json"] or "{}")
+        except ValueError:
+            return True
+        if not isinstance(raw, dict):
+            return True
         if raw.get("user_edited") or (not row["is_deleted"] and "_contract_file_line" not in raw):
-            # The header keeps the incoming evidence for review. Existing lines remain authoritative.
-            return
+            return True
+    return False
+
+
+async def _apply_ordinary_contract_lines(cur, contract_id, project_id, lines, now):
+    from .contract_edit_history import publish_cascade_line_revisions
+
     kept_ids = []
     occurrences: dict[str, int] = {}
     for line in lines:

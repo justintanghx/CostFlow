@@ -198,7 +198,7 @@ def contract_incurred_amount(
         split = to_float(getattr(sr, "split_amount", 0.0))
         contract = contracts_by_row.get(getattr(sr, "row_id", ""))
         cid = str(contract.get("contract_id") or "") if contract else ""
-        if contract and cid:
+        if contract and cid and contract.get("cost_eligible") is not False:
             key = (cid, str(contract.get("cost_code") or ""))
             # 台账拆分额对同一 (合同,码) 恒定; 流程额按叶子累加。
             ledger_by_key[key] = to_float(contract.get("amount"))

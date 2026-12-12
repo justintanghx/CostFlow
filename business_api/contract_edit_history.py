@@ -4,6 +4,11 @@ from copy import deepcopy
 
 from .repository import MutationRejected
 
+ORDINARY_IMPORT_HEADER_FIELDS = frozenset({
+    "project_id", "contract_name", "vendor_name", "vendor_id", "contract_amount",
+    "award_status", "signed_date", "contracting_method", "remark", "preview_url", "download_url",
+})
+
 CONTRACT_INPUTS = {
     "contract_ledger": ("cloud_contract_ledger", (
         "contract_no", "contract_name", "vendor_id", "vendor_name", "contract_amount", "signed_date",
@@ -25,7 +30,7 @@ def contract_target(body):
     table, fields = config
     if field and field not in fields:
         return None
-    if field in {"award_status", "vendor_id", "contract_amount"} or body.entity_type == "contract_ledger_line":
+    if field in ORDINARY_IMPORT_HEADER_FIELDS or body.entity_type == "contract_ledger_line":
         fields = (*fields, "raw_json")
     return {"table": table, "keys": {"id": body.entity_id}, "fields": [*fields, "is_deleted"],
             "value_field": field or ("contract_name" if body.entity_type == "contract_ledger" else "split_amount")}
@@ -90,7 +95,7 @@ async def apply_contract_inverse(cur, body, user, effects, *, side):
         replay = replay.model_copy(update={"payload": {**replay.payload, "new_value": row["project_name"]}})
     target = effects[0]["target"]
     if (desired is not None and "raw_json" not in target["fields"] and
-            _descriptor_field_key(replay) in {"award_status", "vendor_id", "contract_amount"}):
+            _descriptor_field_key(replay) in ORDINARY_IMPORT_HEADER_FIELDS):
         # Older history did not capture file evidence. Replaying it cannot
         # turn an old ambiguous value into a newly attested manual decision.
         await cur.execute("select raw_json from cloud_contract_ledger where org_id=%s and id=%s",
@@ -110,6 +115,7 @@ async def apply_contract_inverse(cur, body, user, effects, *, side):
                                                 "payload": {"contract_id": body.entity_id,
                                                             "project_id": effect[side]["project_id"]}})
                 await apply_typed_mutation(cur, line, user)
+                await restore_exact_contract_inputs(cur, effect["target"], effect[side], user)
                 await cur.execute("select id,revision from cloud_contract_ledger_lines where org_id=%s and id=%s",
                                   (user.org_id, line.entity_id))
                 await publish_cascade_line_revisions(cur, await cur.fetchall())

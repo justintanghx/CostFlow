@@ -38,6 +38,20 @@ def test_similar_supplier_name_does_not_auto_assign_a_payment():
     assert result.uncontracted_by_code == {code: 42}
 
 
+def test_manual_reference_to_losing_bid_preserves_actual_refund():
+    from types import SimpleNamespace
+
+    from costflow.cost_rollup import contract_incurred_amount
+
+    code = "06-11-0000"
+    contract = _c("c", "Framing", "Acme", "P1", 100, [(code, 100)], award_status="Not awarded")
+    leaf = LeafKey("refund", code=code, project="P1", vendor="Acme", amount=-25)
+    matched = match_contracts([leaf], [contract], overrides={"refund": ["c"]})
+    assert matched.contracts_by_row["refund"]["contract_id"] == "c"
+    assert contract_incurred_amount([(None, SimpleNamespace(row_id="refund", split_amount=-25))],
+                                    matched.contracts_by_row) == -25
+
+
 class IncurredAggregationTest(unittest.TestCase):
     def test_incurred_by_code_sums_contract_lines_independent_of_flows(self):
         contracts = [

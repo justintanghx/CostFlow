@@ -333,8 +333,7 @@ class CostSummaryPresenter:
         project_ids = {str(row["project_id"]) for row in projects}
         budgets = _budget_totals(self.db, self.org_id)
         budget_ids = _budget_ids(self.db, self.org_id)
-        signed_contracts = _signed_contract_totals(self.db, self.org_id)
-        contract_ids = _signed_contract_ids(self.db, self.org_id)
+        signed_contracts, contract_ids = _signed_contract_inputs(self.db, self.org_id)
         overrides = _cost_overrides(self.db, self.org_id)
         contract_row_ids = _legacy_contract_row_ids(self.db)
         # 不用 flow 级项目先裁 record：同一流程可有分属多项目的叶子，且旧/离线
@@ -1557,33 +1556,29 @@ def _budget_ids(db: Database, org_id: str) -> dict[str, list[str]]:
     return out
 
 
-def _signed_contract_totals(db: Database, org_id: str) -> dict[str, float]:
-    return {
-        str(row["project_id"]): _to_float(row["amount"])
-        for row in db.fetchall(
-            """
-            SELECT project_id, SUM(COALESCE(contract_amount, 0)) AS amount
-            FROM cloud_contract_ledger
-            WHERE org_id=? AND is_deleted=0 AND contract_status IN ('signed', 'closed')
-            GROUP BY project_id
-            """,
-            (org_id,),
-        )
-    }
+def _signed_contract_inputs(db: Database, org_id: str) -> tuple[dict[str, float], dict[str, list[str]]]:
+    from costflow.db import ContractLedgerDAO
+    from costflow.services.contract_award_status import is_awarded
+    from costflow.services.contract_source_records import (
+        ordinary_file_amounts_match,
+        source_contract_packet_from_raw,
+    )
 
-
-def _signed_contract_ids(db: Database, org_id: str) -> dict[str, list[str]]:
-    out: dict[str, list[str]] = {}
-    for row in db.fetchall(
-        """
-        SELECT id, project_id FROM cloud_contract_ledger
-        WHERE org_id=? AND is_deleted=0 AND contract_status IN ('signed', 'closed')
-        ORDER BY id ASC
-        """,
-        (org_id,),
-    ):
-        out.setdefault(str(row["project_id"]), []).append(str(row["id"]))
-    return out
+    totals: dict[str, float] = {}
+    ids: dict[str, list[str]] = {}
+    for head, lines in ContractLedgerDAO(db).list_with_lines(org_id):
+        raw = head["raw_json"]
+        if not is_awarded(head["award_status"], raw):
+            continue
+        # The legacy header fallback cannot establish provider-line authority.
+        if source_contract_packet_from_raw(raw) is not None or not ordinary_file_amounts_match(raw, [
+                {"contract_amount": head["contract_amount"], "split_amount": line["split_amount"]}
+                for line in lines]):
+            continue
+        project = str(head["project_id"])
+        totals[project] = totals.get(project, 0) + _to_float(head["contract_amount"])
+        ids.setdefault(project, []).append(str(head["id"]))
+    return totals, ids
 
 
 def ui_analysis_overrides_by_project(db: Database) -> dict[str, dict[str, str]]:

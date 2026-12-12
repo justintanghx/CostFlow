@@ -1211,7 +1211,8 @@ def _json_object(value):
 
 def _matched_contract_ids(contract):
     values = contract.get("contracts", []) if contract.get("multiple") else [contract]
-    return sorted({_text(item.get("contract_id")) for item in values if _text(item.get("contract_id"))})
+    return sorted({_text(item.get("contract_id")) for item in values
+                   if item.get("cost_eligible") is not False and _text(item.get("contract_id"))})
 
 
 async def capture_cost_report_snapshot(

@@ -1159,6 +1159,10 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "待确认科目。原值：{raw}。建议：{suggested}。",
         "en": "Cost code needs confirmation. Source value: {raw}. Suggestion: {suggested}.",
     },
+    "grid.tooltip.contract.file_details_pending": {
+        "zh": "文件明细待核对。请核实分配项目或现有人工明细。",
+        "en": "Review the imported details against the allocation project or existing manual lines.",
+    },
     "domain.contract.award_status.reviewing": {
         "zh": "在投标中",
         "en": "Under review",

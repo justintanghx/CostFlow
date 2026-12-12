@@ -201,8 +201,8 @@ class ProjectViewsTest(unittest.TestCase):
         self.db.execute(
             """
             INSERT INTO cloud_contract_ledger(
-                id, org_id, project_id, contract_amount, contract_status, created_at, updated_at
-            ) VALUES('C1', 'local', 'P1', 200, 'signed', '1', '1')
+                id, org_id, project_id, contract_amount, contract_status, award_status, created_at, updated_at
+            ) VALUES('C1', 'local', 'P1', 200, 'signed', 'Awarded', '1', '1')
             """
         )
         self.db.execute(
@@ -381,6 +381,16 @@ class ProjectViewsTest(unittest.TestCase):
         # 两层: 未确认行按其「识别项目名称」字面值标注(各成一行)。
         names = {row.values["summary_project_name"] for row in view.unconfirmed_rows}
         self.assertEqual(names, {"(未填写项目)", "Ambig", "Ghost", "No Such"})
+
+    def test_project_without_payments_uses_award_evidence_for_contract_cost(self):
+        self.seed_cost_summary_data()
+        self.db.execute(
+            """insert into cloud_contract_ledger(id,org_id,project_id,contract_amount,contract_status,award_status)
+            values('lost','local','P2',900,'signed','未中标'),('awarded','local','P2',120,'','Awarded')"""
+        )
+        row = self.cost_summary_row("P2")
+        self.assertEqual(row.values["summary_paid_amount"], 0)
+        self.assertEqual(row.values["summary_incurred_cost"], 120)
 
     def test_cost_summary_uses_leaf_split_amounts_and_formulas(self):
         self.seed_cost_summary_data()

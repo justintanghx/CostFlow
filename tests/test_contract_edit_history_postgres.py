@@ -59,10 +59,13 @@ async def _undo_legacy_award(dsn):
             async with conn.cursor() as cur:
                 await cur.execute(
                     """update cloud_contract_ledger set award_status='won',
-                        raw_json='{"award_status":"won","raw":{"award_status":"Not awarded"}}'
+                        raw_json='{"award_status":"won","raw":{"award_status":"Not awarded"}}',
+                        revision=revision+1
                        where id='contract-1'""",
                 )
-        await _commit(repository, user, "contract_ledger", "contract-1", revision=1,
+        before = await asyncio.to_thread(provider.contract_ledger, project_ids=("project-1",))
+        assert before["contracts"][0]["effective_award_status"] == "lost"
+        await _commit(repository, user, "contract_ledger", "contract-1", revision=before["contracts"][0]["revision"],
                       payload={"project_id": "project-1", "field_key": "award_status", "new_value": "won"})
         confirmed = await asyncio.to_thread(provider.contract_ledger, project_ids=("project-1",))
         assert confirmed["contracts"][0]["effective_award_status"] == "won"
@@ -97,23 +100,24 @@ async def _ordinary_contract_file(dsn):
                           ('local','09-24-0010','Cement Stucco',3)""",
                 )
 
-        def workbook(second_amount):
+        def workbook(second_amount, *, duplicate_alias=False):
             book = Workbook()
             sheet = book.active
             sheet.append(["Project", "Scope", "Vendor", "Contract Amount", "Award Status",
-                          "Cost Code", "Line Amount", "Line Description"])
+                          "Contract Split Cost Code", "Contract Amount Split by Project & Cost Code", "Line Description"])
             sheet.append(["History project", "Exterior", "Alpha Crew", 100, "Awarded",
                           "06-11-0010", 60, "Cement Stucco"])
-            sheet.append([None, None, None, None, None, "99-99-9999", second_amount, "Cement Stucco"])
+            owner = ["History project", "Exterior", "Acme Framing LLC", 100, "Awarded"] if duplicate_alias else [None] * 5
+            sheet.append([*owner, "99-99-9999", second_amount, "Cement Stucco"])
             sheet.append(["History project", "Bid", "Acme Framing North", 70, False, "06-11-0010", 70])
             stream = BytesIO()
             book.save(stream)
             stream.seek(0)
             return parse_import_file(import_type="contract_ledger", filename="ordinary.xlsx", stream=stream)
 
-        async def import_file(second_amount):
+        async def import_file(second_amount, *, duplicate_alias=False):
             result = await apply_business_file_import(
-                repository, workbook(second_amount), user=user,
+                repository, workbook(second_amount, duplicate_alias=duplicate_alias), user=user,
                 impact=ImpactGraph().resolve("import", "contract_ledger"),
                 operation_id=uuid.uuid4().hex, diagnostics_id=uuid.uuid4().hex,
                 idempotency_key=uuid.uuid4().hex,
@@ -137,16 +141,28 @@ async def _ordinary_contract_file(dsn):
         pending = next(row for row in split if not row["scope_cost_code"])
         assert pending["file_cost_code_pending"] == {"raw": "99-99-9999", "suggested": "09-24-0010"}
         assert sum(row["split_amount"] for row in split) == exterior["contract_amount"] == 100
+        with pytest.raises(MutationRejected, match="detail ownership"):
+            await import_file(40, duplicate_alias=True)
 
         await _commit(repository, user, "contract_ledger_line", pending["id"], revision=pending["revision"],
                       payload={"contract_id": exterior["id"], "project_id": "project-1",
                                "field_key": "scope_cost_code", "new_value": "09-24-0010"})
         await _commit(repository, user, "contract_ledger", exterior["id"], revision=exterior["revision"],
                       payload={"project_id": "project-1", "field_key": "award_status", "new_value": "未中标"})
+        current = await asyncio.to_thread(provider.contract_ledger, project_ids=("project-1",))
+        head = next(row for row in current["contracts"] if row["id"] == exterior["id"])
+        await _commit(repository, user, "contract_ledger", exterior["id"], revision=head["revision"],
+                      payload={"project_id": "project-1", "field_key": "remark", "new_value": "Owner verified"})
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("update cloud_vendor_master set recognition_aliases='[]',revision=revision+1 "
+                                  "where vendor_id='VEN-FILE'")
         await import_file(75)
         updated = await asyncio.to_thread(provider.contract_ledger, project_ids=("project-1",))
+        assert [row["id"] for row in updated["contracts"] if row["contract_name"] == "Exterior"] == [exterior["id"]]
         head = next(row for row in updated["contracts"] if row["id"] == exterior["id"])
         assert head["effective_award_status"] == "lost"
+        assert head["remark"] == "Owner verified" and head["file_details_pending"] == "existing_lines"
         assert sorted((row["scope_cost_code"], row["split_amount"]) for row in updated["lines"]
                       if row["contract_id"] == exterior["id"]) == [("06-11-0010", 60), ("09-24-0010", 40)]
     finally:
@@ -161,6 +177,13 @@ def test_contract_delete_restores_prior_line_tombstones_and_continues_undo(postg
 async def _cascade(dsn):
     repository, user = await _fixture(dsn)
     try:
+        async with repository._pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """update cloud_contract_ledger_lines
+                    set raw_json='{"_contract_file_line":{"cost_code":"06-11-0010"}}',revision=revision+1
+                    where id='line-2'""",
+                )
         await _commit(repository, user, "contract_ledger_line", "line-1", revision=1,
                       payload={"project_id": "project-1", "field_key": "split_amount", "new_value": 31000})
         await _commit(repository, user, "contract_ledger", "contract-1", operation="delete", revision=1,
@@ -180,6 +203,9 @@ async def _cascade(dsn):
             async with conn.cursor() as cur:
                 await cur.execute("select split_amount from cloud_contract_ledger_lines where id='line-1'")
                 assert (await cur.fetchone())["split_amount"] == 30000
+                await cur.execute("select raw_json::jsonb ? 'user_edited' as manually_changed "
+                                  "from cloud_contract_ledger_lines where id='line-2'")
+                assert (await cur.fetchone())["manually_changed"] is False
         assert [row["is_deleted"] for row in await _state(repository)] == [0, 1]
         provider = PostgresReadModelProvider(dsn)
         try:

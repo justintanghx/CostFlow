@@ -1,9 +1,4 @@
-"""合同台账导入(owner #1): 识别 sheet 的表头行 + 列 → 解析合同头行。
-
-纯函数、无 Qt / 无 DB(控制层 ``_v2_import_contract_ledger`` 负责选文件 / 弹列匹配 / upsert /
-自动识别拆分码)。导入文件只含合同头(项目名称 / 合同范围 / 供应商 / 承包方式 / 合同金额 /
-报价·签订日期 / 备注); Cost Code 拆分在导入后由 M1 识别管线自动按 项目×合同范围 生成。
-"""
+"""Parse ordinary contract headers and explicitly supplied allocation cells."""
 
 from __future__ import annotations
 
@@ -44,11 +39,14 @@ CONTRACT_FIELD_ALIASES: Dict[str, List[str]] = {
 }
 
 _DETAIL_FIELD_ALIASES = {
-    "cost_code": ("cost code", "scope cost code", "科目代码", "成本科目代码", "拆分科目"),
+    "cost_code": ("cost code", "scope cost code", "contract split cost code",
+                  "科目代码", "成本科目代码", "拆分科目", "合同拆分科目代码"),
     "detail_amount": ("detail amount", "line amount", "split amount", "allocated amount",
-                      "明细金额", "拆分金额", "分配金额", "科目金额"),
+                      "contract amount split by project & cost code",
+                      "明细金额", "拆分金额", "分配金额", "科目金额", "合同金额按项目与科目代码拆分"),
     "detail_description": ("detail description", "line description", "cost code description",
                            "明细说明", "科目释义", "科目说明"),
+    "detail_project": ("contract split project", "split project", "合同拆分项目", "拆分项目"),
 }
 
 REQUIRED_FIELDS = ("scope", "vendor")  # 合同范围 / 供应商 任一识别不到 → 走列匹配对话框
@@ -172,10 +170,11 @@ def detect_contract_columns(header: List) -> Dict[str, int]:
             if cell in aliases:
                 out[field] = i
                 break
+    detail_columns = set(out.values())
     for field, aliases in CONTRACT_FIELD_ALIASES.items():
         norm_aliases = [_norm(a) for a in aliases]
         for i, cell in enumerate(cells):
-            if not cell or cell in _DETAIL_FIELD_ALIASES["detail_amount"]:
+            if not cell or i in detail_columns:
                 continue
             # 条2 护栏: "awarded" 旗标列不能匹配 "awarded bidder"(那是中标供应商列)。
             if field == "awarded_flag" and "bidder" in cell:

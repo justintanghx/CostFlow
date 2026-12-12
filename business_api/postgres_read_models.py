@@ -3327,9 +3327,12 @@ class PostgresReadModelProvider:
         from costflow.services.contract_award_status import ledger_award_category
 
         for contract in payload["contracts"]:
+            evidence = contract.pop("award_evidence", None)
             contract["effective_award_status"] = ledger_award_category(
-                contract.get("award_status"), contract.pop("award_evidence", None),
+                contract.get("award_status"), evidence,
             )
+            if pending := _json_dict(evidence).get("_contract_file_details_pending"):
+                contract["file_details_pending"] = pending
         contract_ids = [
             _text(row.get("id")) for row in payload["contracts"] if _text(row.get("id"))
         ]

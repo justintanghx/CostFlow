@@ -268,6 +268,7 @@ def match_contracts(
                     contracts_by_row[rid] = _attribute(contract, code, matched_code)
                 else:
                     contracts_by_row[rid] = _contract_dict(contract, matched_code, amount_override=0.0)
+                    contracts_by_row[rid]["cost_eligible"] = False
                     uncontracted_by_code[code] += float(leaf.amount or 0.0)
                 continue
             uncontracted_by_code[code] += float(leaf.amount or 0.0)

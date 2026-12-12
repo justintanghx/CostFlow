@@ -2567,16 +2567,20 @@ async def apply_contract_ledger_mutation(
         value = body.payload.get("new_value")
         if field_key == "project_id":
             value = await _project_id_for_name(cur, str(value or ""), user)
+        from .contract_edit_history import ORDINARY_IMPORT_HEADER_FIELDS
+
         raw_json = existing.get("raw_json")
-        if field_key in {"award_status", "vendor_id", "contract_amount"}:
+        if field_key in ORDINARY_IMPORT_HEADER_FIELDS:
             try:
                 raw = json.loads(raw_json or "{}")
             except ValueError:
                 raw = None
             if isinstance(raw, dict) and "_source_contract" not in raw:
-                raw[f"_manual_{field_key}"] = (
-                    " ".join(_stringify(value).casefold().split()) if field_key == "award_status" else True
-                )
+                if raw.get("_ordinary_contract_file") or "source_sheet" in raw:
+                    fields = set(raw.get("_manual_contract_fields") or ())
+                    raw["_manual_contract_fields"] = sorted(fields | {field_key})
+                if field_key == "award_status":
+                    raw["_manual_award_status"] = " ".join(_stringify(value).casefold().split())
                 raw_json = _json_payload_value(raw, default={})
         await cur.execute(
             f"""update cloud_contract_ledger set {column}=%s,raw_json=%s,updated_at=now(),

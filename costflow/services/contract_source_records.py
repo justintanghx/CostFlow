@@ -345,7 +345,8 @@ def ordinary_file_amounts_match(raw, rows):
             raw = json.loads(raw)
         except ValueError:
             return True  # Existing callers qualify malformed source packets separately.
-    if not isinstance(raw, dict) or raw.get("_ordinary_contract_file") is not True or not raw.get("details"):
+    if (not isinstance(raw, dict) or raw.get("_ordinary_contract_file") is not True
+            or not raw.get("_contract_file_details_active", bool(raw.get("details")))):
         return True
     if not rows:
         return False
@@ -354,22 +355,6 @@ def ordinary_file_amounts_match(raw, rows):
         return sum(money_minor(row.get("split_amount")) for row in rows) == total
     except ValueError:
         return False
-
-
-def _ordinary_file_contract_lines(rows, dictionary):
-    """Admit explicitly imported multi-line amounts only with complete physical evidence."""
-    for row in rows:
-        raw = row.get("contract_raw_json")
-        if isinstance(raw, str):
-            try:
-                raw = json.loads(raw)
-            except ValueError:
-                return ()
-        if (not isinstance(raw, dict) or raw.get("_ordinary_contract_file") is not True
-                or not raw.get("details")
-                or row.get("line_project_id") != row.get("contract_project_id", row.get("project_id"))):
-            return ()
-    return strict_complete_physical_contract_lines(rows, dictionary)
 
 
 def strict_physical_singleton_line(rows, dictionary):
@@ -414,9 +399,7 @@ def _cost_eligible_contract_rows(rows, dictionary, *, require_complete=False):
     for cid, items in grouped.items():
         packet = items[0][1]
         if packet is None:
-            physical = [row for row, _ in items]
-            if (strict_physical_singleton_line(physical, dictionary) is not None
-                    or _ordinary_file_contract_lines(physical, dictionary)):
+            if strict_physical_singleton_line([row for row, _ in items], dictionary) is not None:
                 accepted.add(cid)
             continue
         if any(other != packet for _, other in items):

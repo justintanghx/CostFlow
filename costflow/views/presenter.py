@@ -721,7 +721,16 @@ def build_contract_ledger_rows(
                 )
                 row.cells["led_scope_code"] = scope_display
                 row.raw_cells["scope_cost_code"] = str(line["scope_cost_code"] or "")
-                if scope_display and not scope_matched:
+                try:
+                    evidence = json.loads(line["raw_json"] or "{}")
+                except (ValueError, TypeError, KeyError, IndexError):
+                    evidence = {}
+                source = evidence.get("_contract_file_line") if isinstance(evidence, dict) else None
+                if not scope_display and isinstance(source, dict):
+                    row.cell_backgrounds["led_scope_code"] = ui_colors.RECOGNITION_UNMATCHED
+                    row.tooltips["led_scope_code"] = _tooltip("grid.tooltip.contract.file_code_pending",
+                        raw=str(source.get("cost_code") or ""), suggested=str(evidence.get("suggested_cost_code") or ""))
+                elif scope_display and not scope_matched:
                     row.cell_backgrounds["led_scope_code"] = ui_colors.RECOGNITION_UNMATCHED
                     row.tooltips["led_scope_code"] = _tooltip(
                         "grid.tooltip.cost_code.unmatched"

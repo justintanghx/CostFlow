@@ -1500,6 +1500,8 @@ def _runtime_style_defaults(
             ui_colors.LEVEL_L1 if row_kind == "contract" else ui_colors.LEVEL_L0
         )
         if row_kind == "contract":
+            if value("file_details_pending") in {"project", "existing_lines"}:
+                tip("led_contract_amount", "grid.tooltip.contract.file_details_pending")
             for field in (
                 "led_seq",
                 "led_projects",
