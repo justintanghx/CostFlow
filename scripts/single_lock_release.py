@@ -24,6 +24,8 @@ from production_deploy_gate import (
     validate_remaining_capacity,
     validate_retained_approval,
 )
+from sfh_capacity_gate import validate_sfh_capacity
+from sfh_release_binding import resident_recoveries
 
 UTC = timezone.utc  # noqa: UP017 -- production Python 3.10 has no datetime.UTC.
 
@@ -179,7 +181,7 @@ class ProductionWriteLock:
         os.close(self.fd)
 
 
-def validate_inventory(binding, candidate, recovery):
+def validate_inventory(binding, candidate, recovery, *, resident=None):
     """No inferred roles, filtered installed set, or four-image fallback."""
     require(
         isinstance(binding, dict)
@@ -201,7 +203,8 @@ def validate_inventory(binding, candidate, recovery):
         not current & rollback and candidate not in current | rollback, "Protected roles overlap"
     )
     require(not retained & (current | rollback | {candidate}), "Retained roles overlap")
-    require(recovery in rollback, "Compatible bridge must remain a rollback role")
+    if not resident:
+        require(recovery in rollback, "Compatible bridge must remain a rollback role")
     services = binding["service_images"]
     require(
         isinstance(services, dict) and set(services.values()) == current,
@@ -212,13 +215,18 @@ def validate_inventory(binding, candidate, recovery):
         and all(binding["rollback_evidence"].values()),
         "Every rollback image requires existing reviewed eligibility evidence",
     )
-    require(
-        set(binding["rollback_service_images"].values()) <= rollback,
-        "Rollback service maps are outside protected rollback roles",
-    )
+    recoveries = binding["rollback_service_images"]
+    if resident:
+        require(
+            all(recoveries.get(name) == image == services.get(name) for name, image in resident.items())
+            and set(recoveries) == set(resident),
+            "Resident recovery must be the approved current image for each service",
+        )
+    else:
+        require(set(recoveries.values()) <= rollback, "Rollback service maps are outside protected rollback roles")
     installed = clean_image_ids(binding["installed_before"], field="full installed")
     require(
-        installed == (current | rollback | retained) - {recovery},
+        installed == (current | rollback | retained) - ({recovery} if not resident else set()),
         "Unreconciled installed images: no omission, cleanup or relabeling allowed",
     )
     return binding
@@ -253,7 +261,11 @@ def validate_refresh(
         budget.get("new_backup_bytes") == 0,
         "New backup requires separate completion and recomputation",
     )
-    capacity = validate_remaining_capacity(snapshot, now=now)
+    resident = resident_recoveries(plan)
+    if resident:
+        capacity = validate_sfh_capacity(snapshot, now=now, resident_recoveries=resident)
+    else:
+        capacity = validate_remaining_capacity(snapshot, now=now)
     window = snapshot["capacity"]["independent_backup_window"]
     require(
         window["transaction_deadline"] == plan["transaction_deadline"]
@@ -264,10 +276,11 @@ def validate_refresh(
         snapshot["capacity"]["lock"]["owner_sha256"] == owner_sha256,
         "Evidence belongs to another lock owner",
     )
-    for role in ("candidate", "recovery"):
+    release_images = {"candidate": plan["candidate_image"], **(resident or {"recovery": plan.get("recovery_image")})}
+    for role, image_id in release_images.items():
         item = snapshot["capacity"]["artifacts"][role]
         require(
-            item["image_id"] == plan[role + "_image"]
+            item["image_id"] == image_id
             and item["archive_sha256"] == plan["artifact_sha256"][role],
             "Fixed release artifact drift",
         )
@@ -317,7 +330,8 @@ def locked_release(backend, *, lock_factory=ProductionWriteLock, clock=lambda: d
     exact artifact hashes, bounded outcomes and no nested lock or cleanup.
     """
     plan = backend.plan
-    validate_inventory(plan.get("protected_inventory"), backend.candidate, backend.recovery)
+    resident = resident_recoveries(plan)
+    validate_inventory(plan.get("protected_inventory"), backend.candidate, backend.recovery, resident=resident)
     require(
         getattr(backend, "release_io", None) is not None,
         "Missing reviewed under-lock collector, staging and serial-load adapter",
@@ -352,6 +366,8 @@ def locked_release(backend, *, lock_factory=ProductionWriteLock, clock=lambda: d
                     initial_free - free <= plan["phase_budget"][phase]["max_consumed_bytes"],
                     "Observed capacity use exceeded approved phase budget",
                 )
+                if resident:
+                    backend.release_io.accept_sfh_snapshot(result, owner)
                 return result
 
             refresh("before_stage")
@@ -360,7 +376,10 @@ def locked_release(backend, *, lock_factory=ProductionWriteLock, clock=lambda: d
                 backend.release_io.preflight_contract_transition(owner)
                 owner.assert_owned()
             backend.release_io.stage_and_verify(owner)
-            for role, image in (("recovery", backend.recovery), ("candidate", backend.candidate)):
+            loads = [("candidate", backend.candidate)]
+            if not resident:
+                loads.insert(0, ("recovery", backend.recovery))
+            for role, image in loads:
                 refresh("before_" + role + "_load")
                 owner.assert_owned()
                 backend.release_io.load_and_verify(role, image, owner)

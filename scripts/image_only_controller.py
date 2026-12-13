@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import time
@@ -18,6 +19,9 @@ from pathlib import Path
 
 from production_deploy_gate import load_production_deploy_gate
 from release_io import LocalReleaseIO
+from sfh_release_binding import OPERATION as SFH_OPERATION
+from sfh_release_binding import resident_recoveries
+from sfh_release_binding import validate_binding as validate_sfh_binding
 from single_lock_release import LOCK_PATH, locked_release, validate_inventory
 
 UTC = timezone.utc  # noqa: UP017 -- production Python 3.10 has no datetime.UTC.
@@ -125,6 +129,9 @@ def contract_admission(plan):
 
 
 def validate_bindings(plan):
+    if resident_recoveries(plan):
+        validate_sfh_binding(plan)
+        return
     if plan.get('operation') == 'contract-091092':
         contract_admission(plan)
         return
@@ -135,9 +142,13 @@ def validate_bindings(plan):
     require(plan.get("artifact_sha256") == ARTIFACT_SHA256, "Fixed archive binding mismatch")
 
 
-def target_runtime(d, reverse=False, plan=None):
+def target_runtime(d, reverse=False, plan=None, name=None):
     """Validate exact provenance before excluding only approved metadata."""
-    source = tuple(plan["recovery_source" if reverse else "source"]) if plan else (RECOVERY_SOURCE if reverse else SOURCE)
+    resident = plan and resident_recoveries(plan)
+    if reverse and resident:
+        source = tuple(plan["recovery_sources"][name])
+    else:
+        source = tuple(plan["recovery_source" if reverse else "source"]) if plan else (RECOVERY_SOURCE if reverse else SOURCE)
     require(
         tuple(environment(d["Config"]).get(k) for k in ENV_KEYS) == source,
         "Target provenance ENV mismatch",
@@ -147,7 +158,7 @@ def target_runtime(d, reverse=False, plan=None):
         "Target provenance labels mismatch",
     )
     value = json.loads(json.dumps(d))
-    if reverse and (not plan or plan.get("operation") != "contract-091092"):
+    if reverse and not resident and (not plan or plan.get("operation") != "contract-091092"):
         labels = value["Config"].get("Labels") or {}
         require(
             all(labels.get(k) == v for k, v in BRIDGE_LABELS.items()), "Bridge metadata mismatch"
@@ -258,18 +269,35 @@ def transaction(backend):
 class DockerBackend:
     def __init__(self, plan, gate_path, gate_sha, *, release_io=None):
         validate_bindings(plan)
-        self.inventory = validate_inventory(plan.get("protected_inventory"), plan["candidate_image"], plan["recovery_image"])
+        self.resident = resident_recoveries(plan)
+        self.inventory = validate_inventory(
+            plan.get("protected_inventory"), plan["candidate_image"], plan.get("recovery_image"),
+            resident=self.resident,
+        )
         self.release_io, self.lock_owner = release_io, None
         self.names, self.services, self.gateway_name = NAMES, SERVICES, GATEWAY
         self.current = plan["current_image"] if plan.get("operation") == "contract-091092" else CURRENT
-        self.recovery = plan["recovery_image"]
-        self.source, self.recovery_source = tuple(plan["source"]), tuple(plan["recovery_source"])
+        self.recovery = plan.get("recovery_image")
+        self.source = tuple(plan["source"])
+        self.recovery_source = tuple(plan.get("recovery_source", ()))
         self.plan, self.gate_path, self.gate_sha = plan, gate_path, gate_sha
         self.old, self.commands, self.hashes = {}, {}, {}
         self.root = Path(plan["receipt_directory"])
         self.candidate = plan["candidate_image"]
         if release_io is not None:
             release_io.bind(self)
+
+    def current_image(self, name):
+        if self.resident:
+            return self.resident[name]
+        return self.current
+
+    def target_image(self, name, reverse):
+        if not reverse:
+            return self.candidate
+        if self.resident:
+            return self.resident[name]
+        return self.recovery
 
     def assert_locked(self):
         require(self.lock_owner is not None, "Single production lock owner missing")
@@ -402,8 +430,8 @@ class DockerBackend:
         require(captured >= self.lock_owner.acquired_at, "Gate evidence predates lock acquisition")
         require(
             all(
-                self.inventory["service_images"].get(s) == self.current
-                and self.inventory["rollback_service_images"].get(s) == self.recovery
+                self.inventory["service_images"].get(s) == self.current_image(s)
+                and self.inventory["rollback_service_images"].get(s) == self.target_image(s, True)
                 for s in self.names
             ),
             "Managed service role binding mismatch",
@@ -448,27 +476,28 @@ class DockerBackend:
                 json.loads(self.run(["docker", "image", "inspect", image_id]))[0]["Id"] == image_id,
                 "Protected image absent",
             )
-        old_image = json.loads(self.run(["docker", "image", "inspect", self.current]))[0]
-        require(
-            runtime({"Config": image["Config"], "HostConfig": {}}, True)
-            == runtime({"Config": old_image["Config"], "HostConfig": {}}, True),
-            "Image runtime defaults changed outside provenance scope",
-        )
-        recovery = json.loads(self.run(["docker", "image", "inspect", self.recovery]))[0]
-        require(
-            recovery["Id"] == self.recovery
-            and recovery["Architecture"] == "amd64"
-            and recovery["Os"] == "linux",
-            "Recovery image mismatch",
-        )
-        require(
-            target_runtime({"Config": recovery["Config"], "HostConfig": {}}, True, self.plan)
-            == runtime({"Config": old_image["Config"], "HostConfig": {}}, True),
-            "Recovery runtime defaults changed outside approved metadata",
-        )
+        if not self.resident:
+            old_image = json.loads(self.run(["docker", "image", "inspect", self.current]))[0]
+            require(
+                runtime({"Config": image["Config"], "HostConfig": {}}, True)
+                == runtime({"Config": old_image["Config"], "HostConfig": {}}, True),
+                "Image runtime defaults changed outside provenance scope",
+            )
+            recovery = json.loads(self.run(["docker", "image", "inspect", self.recovery]))[0]
+            require(
+                recovery["Id"] == self.recovery
+                and recovery["Architecture"] == "amd64"
+                and recovery["Os"] == "linux",
+                "Recovery image mismatch",
+            )
+            require(
+                target_runtime({"Config": recovery["Config"], "HostConfig": {}}, True, self.plan)
+                == runtime({"Config": old_image["Config"], "HostConfig": {}}, True),
+                "Recovery runtime defaults changed outside approved metadata",
+            )
         for name, service in zip(self.names, self.services, strict=False):
             d = self.inspect(name)
-            require(d["Image"] == self.current and d["State"]["Running"], "Current service drift")
+            require(d["Image"] == self.current_image(name) and d["State"]["Running"], "Current service drift")
             require(
                 fingerprint({"config": d["Config"], "host": d["HostConfig"]})
                 == self.plan["runtime_sha256"][name],
@@ -517,20 +546,26 @@ class DockerBackend:
     def validate_receipt_path(self):
         require(
             self.root.parent == Path("/home/ubuntu")
-            and self.root.name.startswith("costflow-2426-"),
+            and self.root.name.startswith("costflow-sfh-31ce52ca-" if self.resident else "costflow-2426-"),
             "Invalid production receipt directory",
         )
 
     def overrides(self, reverse):
-        source = self.recovery_source if reverse else self.source
         return {
-            s: {
-                "image": self.recovery if reverse else self.candidate,
+            service: {
+                "image": self.target_image(name, reverse),
                 "pull_policy": "never",
-                "environment": dict(zip(ENV_KEYS, source, strict=False)),
+                "environment": dict(zip(ENV_KEYS, self.role_source(name, reverse), strict=False)),
             }
-            for s in self.services
+            for name, service in zip(self.names, self.services, strict=False)
         }
+
+    def role_source(self, name, reverse):
+        if not reverse:
+            return self.source
+        if self.resident:
+            return self.plan["recovery_sources"][name]
+        return self.recovery_source
 
     def drained_readback(self):
         self.assert_locked()
@@ -630,11 +665,11 @@ class DockerBackend:
             json.dump(
                 {
                     "status": status,
-                    "current": self.current,
+                    "current": self.resident or self.current,
                     "candidate": self.candidate,
                     "source": self.source,
-                    "recovery": self.recovery,
-                    "recovery_source": self.recovery_source,
+                    "recovery": self.resident or self.recovery,
+                    "recovery_source": self.plan.get("recovery_sources", self.recovery_source),
                     "time": time.time(),
                 },
                 f,
@@ -699,16 +734,18 @@ class DockerBackend:
             )
 
     def verify(self, reverse):
-        expected = self.recovery if reverse else self.candidate
         for name in self.names:
+            expected = self.target_image(name, reverse)
             d = self.inspect(name)
             require(
                 d["Image"] == expected and d["State"]["Running"], "Service image/state mismatch"
             )
-            require(
-                target_runtime(d, reverse, self.plan) == runtime(self.old[name], True),
-                "Runtime configuration changed",
-            )
+            observed = target_runtime(d, reverse, self.plan, name)
+            if self.resident and not reverse:
+                require(fingerprint(observed) == self.plan["candidate_runtime_sha256"][name],
+                        "Reviewed candidate runtime configuration changed")
+            else:
+                require(observed == runtime(self.old[name], True), "Runtime configuration changed")
             require(
                 sorted(d.get("Mounts", []), key=lambda m: m["Destination"])
                 == sorted(self.old[name].get("Mounts", []), key=lambda m: m["Destination"]),
@@ -752,7 +789,7 @@ def validate_production_plan(plan):
     """Fixed production lane only; this never admits the isolated fixture path."""
     validate_bindings(plan)
     require(
-        (plan.get("operation") == "deployment" and plan.get("migration_free") is True)
+        (plan.get("operation") in {"deployment", SFH_OPERATION} and plan.get("migration_free") is True)
         or (plan.get("operation") == "contract-091092" and plan.get("migration_free") is False),
         "Only the reviewed migration-free deployment operation is supported",
     )
@@ -767,12 +804,23 @@ def validate_production_plan(plan):
         and cfg.get("lock_path", LOCK_PATH) == LOCK_PATH,
         "Production target/engine/lock binding mismatch",
     )
+    resident = resident_recoveries(plan)
     require(
-        set(cfg["artifacts"]) == {"recovery", "candidate"}
-        and all(not item.get("source_path") for item in cfg["artifacts"].values()),
+        all(not item.get("source_path") for item in cfg["artifacts"].values())
+        and (resident or set(cfg["artifacts"]) == {"recovery", "candidate"}),
         "Production requires the bounded two-archive input pipe, not target source copies",
     )
-    inventory = validate_inventory(plan.get("protected_inventory"), plan["candidate_image"], plan["recovery_image"])
+    inventory = validate_inventory(
+        plan.get("protected_inventory"), plan["candidate_image"], plan.get("recovery_image"), resident=resident,
+    )
+    if resident:
+        require(
+            set(plan["candidate_runtime_sha256"]) == set(NAMES)
+            and all(len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+                    for value in plan["candidate_runtime_sha256"].values()),
+            "Both role-specific candidate runtime approvals are required",
+        )
+        return inventory
     current = plan["current_image"] if plan.get("operation") == "contract-091092" else CURRENT
     require(
         all(
@@ -793,17 +841,29 @@ def validate_entry_inputs(plan, evidence, plan_sha256):
     this function never generates or upgrades an acceptance record.
     """
     inventory = validate_production_plan(plan)
+    resident = resident_recoveries(plan)
+    if resident:
+        require(
+            evidence.get("recovery_images") == resident
+            and evidence.get("recovery_sources") == plan["recovery_sources"]
+            and evidence.get("artifact_sha256") == plan["artifact_sha256"],
+            "Independently reviewed SFH recovery bindings missing",
+        )
+    else:
+        require(
+            evidence.get("recovery_image") == plan["recovery_image"]
+            and tuple(evidence.get("recovery_source", ())) == tuple(plan["recovery_source"]),
+            "Real rehearsal recovery binding missing or mismatched",
+        )
     require(
         evidence.get("kind") == "independently-reviewed-real-rehearsal"
         and evidence.get("plan_sha256") == plan_sha256
         and evidence.get("candidate_image") == plan["candidate_image"]
-        and evidence.get("recovery_image") == plan["recovery_image"]
-        and tuple(evidence.get("recovery_source", ())) == tuple(plan["recovery_source"])
         and evidence.get("result") == "passed"
         and evidence.get("evidence_files"),
         "Real rehearsal acceptance missing or mismatched",
     )
-    expected_modules = OPERATIONAL_MODULES
+    expected_modules = OPERATIONAL_MODULES + (("sfh_release_binding.py", "sfh_capacity_gate.py") if resident else ())
     if plan.get("operation") == "contract-091092":
         from contract_production_admission import MODULES
         expected_modules += MODULES
@@ -841,10 +901,29 @@ def validate_entry_inputs(plan, evidence, plan_sha256):
         "secondary_backup",
     )
     refs = [cfg["evidence"][key] for key in required]
+    if resident:
+        reference = cfg["evidence"]["sfh_real_switch_receipt"]
+        receipt = bound_json(reference["path"], reference["sha256"])
+        required_cases = {
+            "new-api-old-executor", "old-api-new-executor", "both-candidate",
+            "restored-original-pair", "deterministic-failure-recovery",
+        }
+        commit = plan.get("operational_commit", "")
+        require(
+            re.fullmatch(r"[0-9a-f]{40}", commit) and commit != plan["source"][0]
+            and evidence.get("operational_commit") == commit
+            and receipt.get("operational_commit") == commit
+            and receipt.get("scope") == "isolated-real-backend"
+            and receipt.get("artifact_sha256") == plan["artifact_sha256"]
+            and set(receipt.get("cases", ())) == required_cases
+            and all(result == "passed" for result in receipt["cases"].values()),
+            "Exact reviewed SFH role switch and recovery receipt missing",
+        )
+        refs.append(reference)
     if plan.get("operation") == "contract-091092":
         refs.append(cfg["evidence"]["contract_qualification"])
         refs.extend(contract_admission(plan).qualification["transport_sources"].values())
-    refs += [cfg["artifacts"][role]["descriptor"] for role in ("recovery", "candidate")]
+    refs += [item["descriptor"] for item in cfg["artifacts"].values()]
     refs += [plan["probes"][name] for name in ("internal", "external", "drained")]
     if plan.get("operation") == "contract-091092":
         refs.append(plan["probes"]["contract_api_ready"])

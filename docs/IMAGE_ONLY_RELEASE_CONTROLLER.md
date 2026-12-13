@@ -154,3 +154,19 @@ operational source/artifact mapping with controlled release evidence. Applicatio
 documentation generation and unrelated full-Gate/A-B reruns are unnecessary for
 this tooling-only integration; changed operational layers still require their
 own review and affected verification.
+
+## SFH backend candidate 31ce52ca
+
+The migration-free SFH operation binds the reviewed application archive
+separately from the operational commit. Each managed role uses its own current
+image as its recovery target. The controller verifies the full installed
+inventory, both archive descriptors and the retained base and patch digests.
+Only the candidate is staged and loaded. Both resident origins stay protected
+through final readback.
+
+The SFH admission accepts a separate reviewed receipt covering real isolated
+API and executor switches, both mixed-version combinations, the original pair,
+and recovery after a determinate failure. The review binds the operational
+commit, module bytes, archive identities, role-specific candidate runtime
+fingerprints and the fresh backup and capacity inputs. The existing production
+lock and the 12 GiB reserve also apply to this operation.

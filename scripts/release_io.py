@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from artifact_identity import chains, file_sha, inspect_archive, verify_engine_image
 from backup_collector import BackupCollector, StreamRunner
 from production_deploy_gate import validate_production_deploy_gate
+from sfh_release_binding import resident_recoveries, verify_recovery_archives
 from single_lock_release import fingerprint, require
 
 UTC = timezone.utc  # noqa: UP017 -- production Python 3.10 has no datetime.UTC.
@@ -84,7 +85,7 @@ class LocalReleaseIO:
         self.runner = runner or StreamRunner()
         self.input_stream = input_stream
         self.backup = backup or BackupCollector(self.cfg["database"])
-        self.owner = self.backend = self.latest = None
+        self.owner = self.backend = self.latest = self.validated_sfh_snapshot = None
         self.archives, self.loaded, self.baseline = {}, {}, None
         self.descriptors = {}
         self.refs = self.cfg["evidence"]
@@ -133,6 +134,10 @@ class LocalReleaseIO:
         require(self.deadline.tzinfo is not None, "Deadline timezone missing")
         if self.input_stream is None and self.cfg.get("scope") != "isolated-rehearsal":
             self.input_stream = BoundedInputPipe(self.deadline, clock=self.clock)
+
+    @property
+    def resident(self):
+        return resident_recoveries(self.plan)
 
     def bind(self, backend):
         self.backend = backend
@@ -277,8 +282,7 @@ class LocalReleaseIO:
 
     def ensure_descriptors(self):
         if not self.descriptors:
-            for role in ("recovery", "candidate"):
-                item = self.cfg["artifacts"][role]
+            for role, item in self.cfg["artifacts"].items():
                 # An independently reviewed descriptor is calculated from the
                 # sealed source TAR OFF TARGET. No uploaded source copy is free.
                 descriptor = bound_document(item["descriptor"])
@@ -444,7 +448,10 @@ class LocalReleaseIO:
         captured = self.clock().isoformat()
         filesystem, usage = self.filesystem(phase, captured)
         budget_items, seen = {}, set(inv["chain_ids"])
-        for role in ("recovery", "candidate"):
+        if self.resident:
+            verify_recovery_archives(stable_file)
+        roles = (*self.resident, "candidate") if self.resident else ("recovery", "candidate")
+        for role in roles:
             descriptor = self.descriptors[role]
             image_id = descriptor[
                 "config_id" if self.cfg["engine_mode"] == "classic" else "oci_index"
@@ -456,6 +463,19 @@ class LocalReleaseIO:
                     descriptor,
                     self.cfg["engine_mode"],
                 )
+            if self.resident and role in self.resident:
+                require(present and image_id == self.resident[role], "Protected resident recovery absent")
+                budget_items[role] = dict(
+                    image_id=image_id,
+                    archive_sha256=descriptor["archive_sha256"],
+                    archive_allocated_bytes=descriptor["archive_allocated_bytes"],
+                    new_layer_bytes=0,
+                    load_temporary_bytes=descriptor["load_temporary_bytes"],
+                    archive_present=False,
+                    image_present=True,
+                    resident_archive_verified=True,
+                )
+                continue
             staged = Path(self.cfg["stage_directory"]) / (role + ".tar")
             archive_present = staged.exists()
             if archive_present:
@@ -484,7 +504,7 @@ class LocalReleaseIO:
             sum(
                 i["archive_allocated_bytes"]
                 for i in budget_items.values()
-                if not i["archive_present"]
+                if not i["archive_present"] and not i.get("resident_archive_verified")
             )
             + sum(i["new_layer_bytes"] for i in budget_items.values() if not i["image_present"])
             + max(
@@ -520,7 +540,7 @@ class LocalReleaseIO:
             inventory_sha256=fingerprint(inv["images"]),
             measurement_evidence_sha256=fingerprint(self.descriptors),
             assumptions_review_sha256=self.refs["budget_assumptions"]["sha256"],
-            load_order=["recovery", "candidate"],
+            load_order=["candidate"] if self.resident else ["recovery", "candidate"],
             artifacts=budget_items,
             allowances=allowances,
             remaining_peak_bytes=remaining,
@@ -573,12 +593,23 @@ class LocalReleaseIO:
         self.latest = result
         return result
 
+    def accept_sfh_snapshot(self, snapshot, owner):
+        self.guard(owner)
+        require(self.resident and snapshot is self.latest, "SFH validation must bind the fresh collected snapshot")
+        self.validated_sfh_snapshot = snapshot
+
     def current_gate(self, owner):
         self.guard(owner)
         require(
             self.latest is not None and self.latest["phase"] == "before_switch",
             "No fresh switch gate",
         )
+        if self.resident:
+            # locked_release already validated this exact snapshot under this owner,
+            # including backup evidence, all installed/running roles and capacity.
+            # The drained gate rechecks live backup coverage and physical reserve.
+            require(self.latest is self.validated_sfh_snapshot, "SFH switch gate was not validated under lock")
+            return self.latest
         inventory = self.plan["protected_inventory"]
         return validate_production_deploy_gate(
             self.latest,
@@ -607,13 +638,13 @@ class LocalReleaseIO:
         require(
             directory.is_absolute()
             and directory.parent == Path(self.cfg["paths"]["staging"]).resolve()
-            and directory.name.startswith("costflow-2426-")
+            and directory.name.startswith("costflow-sfh-31ce52ca-" if self.resident else "costflow-2426-")
             and not directory.is_symlink(),
             "Unsafe staging path or unmeasured staging parent",
         )
         require(not directory.exists(), "Existing staging attempt requires readback")
         directory.mkdir(mode=0o700)
-        for role in ("recovery", "candidate"):
+        for role in (("candidate",) if self.resident else ("recovery", "candidate")):
             descriptor = self.descriptors[role]
             target = directory / (role + ".tar.partial")
             h, written = hashlib.sha256(), 0
@@ -947,7 +978,11 @@ class LocalReleaseIO:
         self.guard(owner)
         require(self.backend is not None, "Controller is not bound")
         self.backend.verify(reverse)
-        expected = self.plan["recovery_image" if reverse else "candidate_image"]
+        if self.resident:
+            verify_recovery_archives(stable_file)
+            for role, image_id in self.resident.items():
+                actual = json.loads(self.docker("image", "inspect", image_id))[0]
+                verify_engine_image(actual, self.descriptors[role], self.cfg["engine_mode"])
         inv = self.inventory()
         require(
             {i["id"] for i in inv["images"]} == set(self.latest["installed_image_ids"]),
@@ -955,7 +990,7 @@ class LocalReleaseIO:
         )
         current = dict(self.plan["protected_inventory"]["service_images"])
         for name in self.cfg["managed_names"]:
-            current[name] = expected
+            current[name] = self.backend.target_image(name, reverse)
         require(inv["running"] == current, "Final complete running-service inventory drift")
         database = self.backup.read_database_identity()
         require(
