@@ -45,6 +45,7 @@ _SCOPE_FIELDS = (
     "facts", "contract_displays", "project_budgets_by_code", "ledger_comparison_hash",
     "contract_rows",
 )
+_PAYMENT_LINE_FIELDS = ("contract_id", "line_id", "line_project_id", "scope_cost_code")
 
 
 def _json_default(value):
@@ -117,6 +118,45 @@ def project_contract_context_ref(rows, *, project_id: str) -> dict:
     keys = [(str(row.get("contract_id") or ""), str(row.get("line_id") or "")) for row in rows]
     return {"schema_version": "project_contract_context.v1", "project_id": project_id,
             "content_hash": project_facts_content_hash({"rows": [row for _, row in sorted(zip(keys, rows, strict=True))]})}
+
+
+def _scoped_paused_payment_lines(rows, project_id):
+    """Validate the minimal project-local line bindings for already verified shares."""
+    line_ids = set()
+    for row in rows:
+        if (not isinstance(row, Mapping) or set(row) != set(_PAYMENT_LINE_FIELDS)
+                or any(not isinstance(value, str) or not value.strip() for value in row.values())
+                or row["line_project_id"] != project_id or row["line_id"] in line_ids):
+            raise ReadModelUnavailable("project payment line binding is invalid")
+        line_ids.add(row["line_id"])
+    return rows
+
+
+def _pack_paused_payment_lines(rows, flows, project_id):
+    from .contract_cost_shares import ContractAllocationError, _allocation_array
+
+    selected = set()
+    for flow in flows:
+        contract_ids = flow.get("contract_ids") or ()
+        if len(contract_ids) <= 1:
+            continue
+        try:
+            shares = _allocation_array(flow.get("contract_allocations_json"))
+        except ContractAllocationError as exc:
+            raise ReadModelUnavailable(str(exc)) from exc
+        for share in shares:
+            if not isinstance(share, Mapping) or not isinstance(share.get("contract_id"), str):
+                raise ReadModelUnavailable("project payment line binding is invalid")
+            lines = share.get("contract_line_ids")
+            if not isinstance(lines, (list, tuple)) or any(not isinstance(line, str) for line in lines):
+                raise ReadModelUnavailable("project payment line binding is invalid")
+            selected.update((share["contract_id"], line_id) for line_id in lines)
+    bindings = [
+        {**{key: row.get(key) for key in _PAYMENT_LINE_FIELDS},
+         "line_project_id": row.get("line_project_id") or row.get("contract_project_id")}
+        for row in rows if (row.get("contract_id"), row.get("line_id")) in selected
+    ]
+    return _scoped_paused_payment_lines(bindings, project_id)
 
 
 def compact_project_native_metadata(native):
@@ -220,6 +260,10 @@ def pack_project_facts(scope, *, org_id, project_id, revision, component_revisio
             compact_scope.pop("contract_displays", None)
             compact_scope["contract_display_schema"] = "project_contract_allocations.v1"
             compact_scope["contract_display_inputs"] = scope["contract_display_inputs"]
+            if scope.get("paused_payment_lines"):
+                bindings = _pack_paused_payment_lines(scope["paused_payment_lines"], scope.get("flows") or (), project_id)
+                if bindings:
+                    compact_scope["paused_payment_lines"] = bindings
     compact_scope.update(
         cost_code_rows=list(scope.get("cost_code_rows") or ()),
         # Publisher supplies an authorized candidate directory. This function
@@ -332,6 +376,7 @@ def project_facts_v2(payload):
     result["scope"]["facts"] = scope["facts"]
     if result["scope"].pop("contract_display_schema", None) is not None:
         result["scope"].pop("contract_display_inputs", None)
+        result["scope"].pop("paused_payment_lines", None)
         result["scope"]["contract_displays"] = scope["contract_displays"]
     result.pop("dictionary_refs", None)
     result.pop("display_context_refs", None)
@@ -435,6 +480,9 @@ def _unpack_project_scope(payload, expected_project_id):
     scope.update(flows=flows, entries=entries, project_ids=(str(expected_project_id),),
                  cost_code_override_revisions=overrides)
     contract_schema = scope.pop("contract_display_schema", None)
+    paused_payment_lines = scope.pop("paused_payment_lines", [])
+    if not isinstance(paused_payment_lines, list) or (paused_payment_lines and contract_schema is None):
+        raise ReadModelUnavailable("project payment line bindings are invalid")
     if contract_schema is not None:
         from .project_fact_views import build_contract_displays
 
@@ -442,8 +490,10 @@ def _unpack_project_scope(payload, expected_project_id):
                 or contract_schema != "project_contract_allocations.v1" or "contract_displays" in scope
                 or not isinstance(scope.get("contract_display_inputs"), list)):
             raise ReadModelUnavailable("project contract display inputs are invalid")
-        scope["contract_displays"] = build_contract_displays(scope.pop("contract_display_inputs"), flow_rows=flows,
-                                                            contract_rows=scope.get("contract_rows") or ())
+        scope["contract_displays"] = build_contract_displays(
+            scope.pop("contract_display_inputs"), flow_rows=flows, contract_rows=scope.get("contract_rows") or (),
+            paused_payment_lines=_scoped_paused_payment_lines(paused_payment_lines, str(expected_project_id)),
+        )
     if payload.get("schema_version") == CANONICAL_FINANCIAL_SCHEMA:
         from .project_fact_views import _financial_facts_by_code
 

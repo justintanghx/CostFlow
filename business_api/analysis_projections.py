@@ -1512,6 +1512,7 @@ def _load_cost_scope(
         "cost_code_override_revisions": cost_code_override_revisions,
         "contract_displays": contract_displays,
         "contract_display_inputs": contract_display_inputs,
+        "paused_payment_lines": paused_payment_lines,
         "project_budgets_by_code": dict(budget_details),
         "ledger_comparison_hash": comparison_content_hash(ledger_annotations.values()),
         "ledger_comparisons": list(ledger_annotations.values()),

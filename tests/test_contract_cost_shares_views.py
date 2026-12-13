@@ -50,6 +50,8 @@ def test_native_display_and_packed_context_preserve_actual_multi_contract_overru
 
 
 def test_downgraded_source_preserves_manual_payment_shares_in_finance_and_display():
+    from tests.test_project_fact_views import _canonical_financial_fixture
+
     inputs, leaf = allocation_inputs(shares=(2000, 3000), amount=50)
     active, paused = inputs.contract_rows
     paused = {**paused, "award_status": "未中标"}
@@ -73,6 +75,26 @@ def test_downgraded_source_preserves_manual_payment_shares_in_finance_and_displa
     assert displayed[CODE]["entries"][0]["paid"] == 20
     facts = compute_project_financial_facts(replace(inputs, contract_rows=physical))[0]["project-1"]
     assert (facts.incurred, facts.paid) == (Decimal("130"), Decimal("50"))
+    scope, old, _ = _canonical_financial_fixture()
+    scope.update(flows=[flow], contract_rows=eligible, contract_display_inputs=allocations,
+                 contract_displays=displayed, cost_code_rows=inputs.cost_code_rows,
+                 paused_payment_lines=paused_payment_lines)
+    packet = pack_project_facts(scope, org_id="local", project_id="project-1", revision=old["revision"],
+                               component_revisions=old["component_revisions"], canonical_financial_values=True)
+    restored = _unpack_project_scope(packet, "project-1")
+    assert restored["contract_displays"] == displayed
+    assert restored["flows"][0]["contract_allocations_json"] == leaf["contract_allocations_json"]
+    assert [row["contract_id"] for row in restored["contract_rows"]] == [active["contract_id"]]
+    assert packet["scope"]["paused_payment_lines"] == [{
+        "contract_id": paused["contract_id"], "line_id": paused["line_id"],
+        "line_project_id": "project-1", "scope_cost_code": CODE,
+    }]
+    for field, value in (("line_project_id", "foreign-project"), ("line_id", "foreign-line"),
+                         ("contract_raw_json", paused["contract_raw_json"])):
+        tampered = deepcopy(packet)
+        tampered["scope"]["paused_payment_lines"][0][field] = value
+        with pytest.raises(ReadModelUnavailable):
+            _unpack_project_scope(tampered, "project-1")
 
 
 @pytest.mark.parametrize("damage", ["amount", "scope", "line", "duplicate", "missing", "ids", "physical_duplicate"])

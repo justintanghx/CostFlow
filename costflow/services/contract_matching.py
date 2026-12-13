@@ -338,11 +338,18 @@ def assess_ledger_source_contract(contract, dictionary):
     """Source eligibility plus current physical ledger agreement, fail closed."""
     from dataclasses import replace
 
-    from .contract_source_records import assess_source_contract_packet, cost_eligible_contract_rows
+    from .contract_source_records import (
+        assess_source_contract_packet,
+        cost_eligible_contract_rows,
+        source_contract_paused_payment_lines,
+    )
     assessment = assess_source_contract_packet(contract.source_packet,
         contract_id=contract.contract_id, dictionary=frozenset(dictionary))
     if not assessment.eligible:
         return assessment
+    # A persisted blank is inactive. Packet-only callers omit the header.
+    paused = contract.award_status is not None and not is_awarded(
+        contract.award_status, {"_source_contract": contract.source_packet})
     lines = contract.physical_lines
     expected = {d.line_id for d in assessment.contract.details}
     valid = (isinstance(lines, list) and bool(lines) and all(isinstance(line, dict) for line in lines)
@@ -357,15 +364,19 @@ def assess_ledger_source_contract(contract, dictionary):
             "contract_amount": contract.amount,
             "vendor_id": contract.vendor_id,
             "contract_raw_json": {"_source_contract": contract.source_packet}} for line in lines]
+        if paused:
+            # Validate the full physical contract for retained shares. A paused
+            # header never qualifies this contract for commitments or matching.
+            verified = source_contract_paused_payment_lines(
+                [{**row, "award_status": contract.award_status} for row in rows], dictionary,
+            )
+        else:
+            verified = cost_eligible_contract_rows(rows, dictionary)
         valid = ({str(r.get("line_id") or "") for r in rows} == expected
-                 and len(rows) == len(expected)
-                 and len(cost_eligible_contract_rows(rows, frozenset(dictionary))) == len(rows))
+                 and len(rows) == len(expected) == len(verified))
     if not valid:
         return replace(assessment, reasons=assessment.reasons + ("source_contract_physical_ledger_mismatch",))
-    # Older packet-only callers have no persisted header. Ledger readers always
-    # pass the current value, including an explicit empty string for NULL.
-    if contract.award_status is not None and not is_awarded(
-            contract.award_status, {"_source_contract": contract.source_packet}):
+    if paused:
         return replace(assessment, reasons=(_SOURCE_LEDGER_NOT_AWARDED,))
     return assessment
 

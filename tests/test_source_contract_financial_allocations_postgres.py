@@ -10,6 +10,7 @@ import pytest
 from business_api.analysis_projections import (
     _contract_display_allocations,
     _cost_eligible_scope_contract_rows,
+    _load_cost_scope,
     _metrics_contract_inputs,
     read_cost_scope_contract_rows,
 )
@@ -25,9 +26,13 @@ from business_api.project_analysis_outputs import _build_with_transaction_reader
 from business_api.project_rollup_jobs import (
     compute_project_financial_facts,
     load_project_financial_inputs,
+    project_financial_detail_values,
 )
+from costflow.services.project_facts import _unpack_project_scope, pack_project_facts
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_contract_financial_rollup import _source_contract
+from tests.test_master_edit_history_postgres import _commit
 from tests.test_source_contract_financial_allocations import allocation_inputs
 from tests.test_source_contract_multi_project_entries import rows as multi_project_rows
 
@@ -518,6 +523,96 @@ def test_persisted_allocations_reach_real_financial_and_scalar_loaders(postgres_
                     await cur.execute("update business_contract_attribution_rows set allocations_json=%s", (json.dumps(bad),))
                     with pytest.raises(FinancialAuthorityError, match="conserve"):
                         await facts(cur, "project-1")
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
+@pytest.mark.parametrize("damage", [None, "originally-unawarded", "physical-amount", "payment-share"])
+def test_contract_downgrade_rebuild_preserves_only_verified_manual_shares(postgres_dsn, damage):
+    from business_api.models import UserContext
+
+    expected, manual = allocation_inputs(shares=(2000, 3000), amount=50)
+    active, paused = expected.contract_rows
+    active_id, paused_id = active["contract_id"], paused["contract_id"]
+    code = manual["cost_code"]
+    shares = manual["contract_allocations_json"]
+    override_ids = manual["contract_ids_json"]
+
+    async def read_finance(cur, incurred, commitment):
+        inputs = await load_project_financial_inputs(cur, ("project-1",))
+        calculated, versions, counts, budgets = compute_project_financial_facts(inputs)
+        current = calculated["project-1"]
+        subject = next(row for row in current.cost_codes if row["cost_code"] == code)
+        assert (current.incurred, current.paid, subject["own_contract_amount"]) == (incurred, 50, commitment)
+        return project_financial_detail_values("project-1", current, budgets["project-1"], versions["project-1"], counts)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as connection, connection.cursor() as cur:
+                await seed(cur, expected.contract_rows, project="project-1", code=code,
+                           vendor="supplier-1", amount=50)
+                await cur.execute("insert into cloud_contract_row_overrides(org_id,row_id,contract_ids_json) "
+                                  "values('local','manual-leaf',%s)", (override_ids,))
+                await cur.execute("update business_flow_projection_leaf_rows set contract_allocation=%s::jsonb",
+                                  (json.dumps({"allocations": shares}),))
+                await _rebuild_contract_attributions(cur, project_ids=("project-1",), output_revision=1)
+                await read_finance(cur, 200, 200)
+                await cur.execute("select revision from cloud_contract_ledger where id=%s", (paused_id,))
+                revision = (await cur.fetchone())["revision"]
+            await _commit(repository, UserContext(user_id="admin", role="super_admin"),
+                          "contract_ledger", paused_id, revision=revision,
+                          payload={"project_id": "project-1", "field_key": "award_status", "new_value": "未中标"})
+            async with repository._pool.connection() as connection, connection.cursor() as cur:
+                await read_finance(cur, 130, 100)
+                if damage == "originally-unawarded":
+                    unawarded = _source_contract("allocation-b", 100, awarded=False, date="2026-02-01")
+                    assert unawarded["contract_id"] == paused_id
+                    await cur.execute("update cloud_contract_ledger set raw_json=%s,revision=revision+1 where id=%s",
+                                      (json.dumps(unawarded["contract_raw_json"]), paused_id))
+                elif damage == "physical-amount":
+                    await cur.execute("update cloud_contract_ledger_lines set split_amount=99,revision=revision+1 where id=%s",
+                                      (paused["line_id"],))
+                elif damage == "payment-share":
+                    corrupted = deepcopy(shares)
+                    corrupted[1]["amount_minor"] += 1
+                    await cur.execute("update business_flow_projection_leaf_rows set contract_allocation=%s::jsonb",
+                                      (json.dumps({"allocations": corrupted}),))
+                for output_revision in (2, 3):
+                    await _rebuild_contract_attributions(cur, project_ids=("project-1",), output_revision=output_revision)
+                    if damage:
+                        with pytest.raises(FinancialAuthorityError, match="multiple contract"):
+                            await facts(cur, "project-1")
+                        continue
+                    financial_values = await read_finance(cur, 130, 100)
+                    await cur.execute("""select a.contract_ids_json,a.allocations_json,m.contract_ids_json as manual_ids,
+                        f.contract_allocation from business_contract_attribution_rows a
+                        join cloud_contract_row_overrides m using(org_id,row_id)
+                        join business_flow_projection_leaf_rows f using(org_id,row_id)
+                        where a.row_id='manual-leaf'""")
+                    (rebuilt,) = await cur.fetchall()
+                    assert json.loads(rebuilt["contract_ids_json"]) == [active_id]
+                    assert json.loads(rebuilt["allocations_json"]) == shares
+                    assert rebuilt["manual_ids"] == override_ids
+                    assert rebuilt["contract_allocation"] == {"allocations": shares}
+                if damage is None:
+                    revisions = {"project_rollup": 1, "contract_rollup": 3, "flow": 1}
+                    scope = await _build_with_transaction_reader(cur, lambda fetchall: _load_cost_scope(
+                        fetchall, org_id="local", project_ids=("project-1",),
+                        metadata={"component_revisions": revisions},
+                        prepared_financial_rows=[{"project_id": "project-1", "output_revision": 1,
+                                                  "values": financial_values}],
+                    ))
+                    packet = pack_project_facts(scope, org_id="local", project_id="project-1", revision=3,
+                                               component_revisions=revisions, canonical_financial_values=True)
+                    restored = _unpack_project_scope(packet, "project-1")
+                    assert restored["contract_displays"] == scope["contract_displays"]
+                    assert restored["facts"] == scope["facts"]
+                    assert restored["contract_displays"][code]["entries"][0]["paid"] == 20
+                    assert [row["contract_id"] for row in restored["contract_rows"]] == [active_id]
         finally:
             await repository._pool.close()
 
