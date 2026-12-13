@@ -170,3 +170,22 @@ and recovery after a determinate failure. The review binds the operational
 commit, module bytes, archive identities, role-specific candidate runtime
 fingerprints and the fresh backup and capacity inputs. The existing production
 lock and the 12 GiB reserve also apply to this operation.
+
+### Bounded selected-state replay
+
+The SFH collector sends the same COPY text through the same row
+normalization. It sorts batches of 65,536 binary SHA-256 values and merges
+the anonymous runs in global byte order. Every occurrence contributes to the
+same digest. Each COPY section releases its runs after calculation. The
+capacity review binds an independent /dev/shm mount and explicit spill and
+memory reserves. The collector refuses a changed mount, exhausted scratch,
+or a read that exceeds its deadline.
+
+The live comparison uses one read-only REPEATABLE READ transaction. ACCESS
+SHARE locks precede snapshot acquisition for the entire approved table
+set. On PostgreSQL 14 or later, non-inherited heap tables are read in
+disjoint physical page ranges with the unchanged 90-second statement
+limit. A missing table, unsupported layout, or truncated stream fails
+closed. The controller validates freshness from the start of that snapshot.
+Only a reviewed completion for the latest finished hourly archive can enter
+the locked release.

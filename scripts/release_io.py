@@ -15,7 +15,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from artifact_identity import chains, file_sha, inspect_archive, verify_engine_image
-from backup_collector import BackupCollector, StreamRunner
+from backup_collector import BackupCollector, ProjectionSpill, StreamRunner
 from production_deploy_gate import validate_production_deploy_gate
 from sfh_release_binding import resident_recoveries, verify_recovery_archives
 from single_lock_release import fingerprint, require
@@ -84,7 +84,6 @@ class LocalReleaseIO:
         self.plan, self.cfg, self.clock = plan, plan["io"], clock
         self.runner = runner or StreamRunner()
         self.input_stream = input_stream
-        self.backup = backup or BackupCollector(self.cfg["database"])
         self.owner = self.backend = self.latest = self.validated_sfh_snapshot = None
         self.archives, self.loaded, self.baseline = {}, {}, None
         self.descriptors = {}
@@ -94,6 +93,17 @@ class LocalReleaseIO:
         self.target_binding = bound_document(self.refs["target"])
         self.config_binding = bound_document(self.refs["configuration"])
         self.assumptions = bound_document(self.refs["budget_assumptions"])
+        spill = None
+        if self.resident:
+            scratch = self.assumptions["projection_scratch"]
+            require(
+                scratch["directory"] == "/dev/shm"
+                and self.cfg["database"].get("timeout_seconds", 600) <= 600
+                and backup is None,
+                "SFH requires the reviewed independent scratch and original collector deadline",
+            )
+            spill = ProjectionSpill(scratch["directory"], scratch["max_bytes"], scratch["memory_reserve_bytes"])
+        self.backup = backup or BackupCollector(self.cfg["database"], spill=spill)
         require(
             self.scope["completion_sha256"] == self.refs["completion"]["sha256"]
             and self.scope["production_migration_change_found"] is False
@@ -400,8 +410,14 @@ class LocalReleaseIO:
         )
 
     def backup_evidence(self, *, drained=False):
-        self.guard(self.owner, 2 * self.backup.timeout)
+        self.guard(self.owner, (2 if self.baseline is None else 1) * self.backup.timeout)
         selected = self.completion["backup"]
+        if self.resident:
+            hourly_dir = Path("/opt/costflow/backups/hourly")
+            source = Path(selected["path"])
+            newest = max(hourly_dir.glob("costflow-*.dump.zst"), key=lambda path: path.stat().st_mtime_ns)
+            require(source == newest and source.resolve() == source,
+                    "Reviewed completion no longer binds the latest finished hourly archive")
         if self.baseline is None:
             self.baseline = self.backup.verify_archive(
                 selected["path"], selected["sha256"], self.spec
@@ -410,6 +426,12 @@ class LocalReleaseIO:
         require(stable_file(selected["path"])[0] == selected["sha256"], "Selected backup changed")
         live = self.backup.live_projection(self.spec)
         self.guard(self.owner)
+        if self.resident:
+            from production_deploy_gate import MAX_EVIDENCE_AGE
+
+            started = datetime.fromisoformat(live["snapshot_started_at"])
+            require(timedelta(0) <= self.clock() - started <= MAX_EVIDENCE_AGE,
+                    "SFH database snapshot exceeded the existing evidence validity")
         target = self.target(live["database"], drained=drained)
         require(
             live["projection"] == self.baseline["projection"]
@@ -434,6 +456,13 @@ class LocalReleaseIO:
             secondary["target_sha256"] == target,
             "Accepted secondary backup targets another database",
         )
+        if self.resident:
+            require(
+                secondary.get("kind") == "export"
+                and secondary.get("sha256") != hourly["sha256"]
+                and secondary.get("reference") != hourly["reference"],
+                "SFH independent daily export cannot be the hourly mirror",
+            )
         # Secondary completion/readback is an independently reviewed existing
         # record, never manufactured from the hourly dump or local mtime.
         return dict(hourly=hourly, daily_secondary=secondary), live, target
@@ -574,6 +603,16 @@ class LocalReleaseIO:
             configuration_sha256=fingerprint(configuration),
             budget_sha256=fingerprint(self.plan["phase_budget"]),
             required_state_sha256=live["selected_state_sha256"],
+            **({
+                "database_snapshot_started_at": live["snapshot_started_at"],
+                "projection_scratch": {
+                    "live": live["collection_resources"],
+                    "archive": self.baseline["collection_resources"],
+                    "max_bytes": self.backup.spill.max_bytes,
+                    "memory_reserve_bytes": self.backup.spill.reserve_bytes,
+                    "root_device": Path(self.cfg["paths"]["root"]).stat().st_dev,
+                },
+            } if self.resident else {}),
             filesystem=filesystem,
             capacity=capacity,
             sample_stage=phase,

@@ -264,6 +264,20 @@ def validate_refresh(
     resident = resident_recoveries(plan)
     if resident:
         capacity = validate_sfh_capacity(snapshot, now=now, resident_recoveries=resident)
+        database_start = datetime.fromisoformat(snapshot["database_snapshot_started_at"])
+        require(started_at <= database_start <= captured and now - database_start <= MAX_EVIDENCE_AGE,
+                "SFH selected-state snapshot is stale or predates the phase refresh")
+        scratch = snapshot["projection_scratch"]
+        require(
+            all(
+                row["scratch_device"] != scratch["root_device"]
+                and 0 <= row["peak_spill_bytes"] <= scratch["max_bytes"]
+                and row["minimum_mem_available_bytes"] >= scratch["memory_reserve_bytes"]
+                and 0 < row["elapsed_seconds"] <= MAX_EVIDENCE_AGE.total_seconds()
+                for row in (scratch["live"], scratch["archive"])
+            ),
+            "SFH scratch or memory evidence does not cover the declared budget",
+        )
     else:
         capacity = validate_remaining_capacity(snapshot, now=now)
     window = snapshot["capacity"]["independent_backup_window"]

@@ -172,4 +172,3 @@ def validate_sfh_capacity(
     return {"stage": stage, "remaining_peak_bytes": remaining,
             "filesystem_id": filesystem_id, "sample_sha256": budget["sample_sha256"],
             "warnings": ["root filesystem utilization exceeds 65%; byte reserve passes"] if usage > MAX_ROOT_USAGE_PERCENT else []}
-

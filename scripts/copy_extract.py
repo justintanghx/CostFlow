@@ -1,10 +1,15 @@
 """Strict COPY-text content projection; never executes SQL."""
 
 import hashlib
+import heapq
 import json
+import os
 import re
+import tempfile
+import time
 
 IDENT = r'(?:"(?:[^"]|"")*"|[a-z_][a-z0-9_]*)'
+ROW_ENCODER = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
 HEADER = re.compile(r"^COPY (" + IDENT + r")\.(" + IDENT + r") \((.+)\) FROM stdin;$")
 
 
@@ -41,6 +46,8 @@ def columns(s):
 def unescape(raw):
     if raw == b"\\N":
         return None
+    if b"\\" not in raw:
+        return raw.decode("utf-8", "strict")
     out = bytearray()
     i = 0
     escapes = {
@@ -53,11 +60,12 @@ def unescape(raw):
         92: 92,
     }
     while i < len(raw):
-        b = raw[i]
-        i += 1
-        if b != 92:
-            out.append(b)
-            continue
+        escape = raw.find(b"\\", i)
+        if escape < 0:
+            out.extend(raw[i:])
+            break
+        out.extend(raw[i:escape])
+        i = escape + 1
         if i == len(raw):
             raise ValueError("dangling_copy_escape")
         c = raw[i]
@@ -121,19 +129,14 @@ class Extractor:
             table, cols, indexes = self.active
             if raw == b"\\.":
                 self.active = None
+                self._complete_table(table)
                 return
             cells = raw.split(b"\t")
             if len(cells) != len(cols):
                 raise ValueError("column_count_mismatch")
             values = [unescape(cells[i]) for i in indexes]
-            encoded = json.dumps(values, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            self.hashes[table].append(hashlib.sha256(encoded).digest())
-            self.total_hash_bytes += 32
-            if (
-                len(self.hashes[table]) > self.max_rows
-                or self.total_hash_bytes > self.max_hash_bytes
-            ):
-                raise ValueError("row_or_hash_memory_limit")
+            encoded = ROW_ENCODER.encode(values).encode("utf-8")
+            self._append_hash(table, hashlib.sha256(encoded).digest())
             for name, value in zip(self.spec[table], values, strict=False):
                 if (
                     name
@@ -184,6 +187,19 @@ class Extractor:
         else:
             raise ValueError("unexpected_sql_or_text")
 
+    def _append_hash(self, table, digest):
+        self.hashes[table].append(digest)
+        self.total_hash_bytes += 32
+        if len(self.hashes[table]) > self.max_rows or self.total_hash_bytes > self.max_hash_bytes:
+            raise ValueError("row_or_hash_memory_limit")
+
+    def _complete_table(self, table):
+        pass
+
+    def _fingerprint(self, table):
+        hashes = self.hashes[table]
+        return len(hashes), hashlib.sha256(b"".join(sorted(hashes))).hexdigest()
+
     def finish(self, require_dump_marker=True):
         if self.active:
             raise ValueError("truncated_copy")
@@ -191,12 +207,120 @@ class Extractor:
             raise ValueError("missing_table")
         if require_dump_marker and not self.completed_marker:
             raise ValueError("missing_dump_completion")
-        return {
-            t: {
-                "columns": self.spec[t],
-                "count": len(v),
-                "sorted_rows_sha256": hashlib.sha256(b"".join(sorted(v))).hexdigest(),
-                "numeric_bounds": self.bounds[t],
+        result = {}
+        for table, cols in self.spec.items():
+            count, digest = self._fingerprint(table)
+            result[table] = {
+                "columns": cols,
+                "count": count,
+                "sorted_rows_sha256": digest,
+                "numeric_bounds": self.bounds[table],
             }
-            for t, v in self.hashes.items()
-        }
+        return result
+
+class DigestSpoolError(ValueError):
+    """A fixed, non-sensitive refusal from the bounded digest sorter."""
+
+
+class SpillExtractor(Extractor):
+    """Exact sort across anonymous runs of row hashes, one COPY section at a time."""
+
+    DIGEST_SIZE = 32
+    RUN_ROWS = 65536
+    MAX_RUNS = 384
+    READ_BYTES = 32768
+
+    def __init__(self, spec, *, directory, max_spill_bytes, check_space, deadline):
+        super().__init__(spec)
+        if type(max_spill_bytes) is not int or not 0 < max_spill_bytes <= self.MAX_RUNS * self.RUN_ROWS * 32:
+            raise DigestSpoolError("invalid_spill_limit")
+        self.directory = directory
+        self.max_spill_bytes = max_spill_bytes
+        self.check_space = check_space
+        self.deadline = deadline
+        self.pending = []
+        self.runs = []
+        self.summaries = {}
+        self.spill_bytes = 0
+        self.allocated_bytes = 0
+        self.peak_spill_bytes = 0
+        self.peak_run_count = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def close(self):
+        for run in self.runs:
+            run.close()
+        self.runs.clear()
+        self.pending.clear()
+        self.spill_bytes = 0
+        self.allocated_bytes = 0
+
+    def _time_guard(self):
+        if time.monotonic() >= self.deadline:
+            raise DigestSpoolError("digest_sort_deadline")
+
+    def _append_hash(self, table, digest):
+        self.pending.append(digest)
+        if len(self.pending) == self.RUN_ROWS:
+            self._flush()
+
+    def _flush(self):
+        self._time_guard()
+        size = len(self.pending) * self.DIGEST_SIZE
+        if self.spill_bytes + size > self.max_spill_bytes or len(self.runs) >= self.MAX_RUNS:
+            raise DigestSpoolError("digest_spill_limit")
+        self.check_space(size + 4096)
+        self.pending.sort()
+        run = tempfile.TemporaryFile(dir=self.directory, buffering=0)
+        try:
+            if run.write(b"".join(self.pending)) != size:
+                raise DigestSpoolError("digest_spill_short_write")
+            run.seek(0)
+            allocated = getattr(os.fstat(run.fileno()), "st_blocks", (size + 511) // 512) * 512
+        except BaseException:
+            run.close()
+            raise
+        self.runs.append(run)
+        self.pending.clear()
+        self.spill_bytes += size
+        self.allocated_bytes += allocated
+        self.peak_spill_bytes = max(self.peak_spill_bytes, self.allocated_bytes)
+        self.peak_run_count = max(self.peak_run_count, len(self.runs))
+
+    def _records(self, run):
+        while block := run.read(self.READ_BYTES):
+            if len(block) % self.DIGEST_SIZE:
+                raise DigestSpoolError("digest_spill_truncated")
+            for offset in range(0, len(block), self.DIGEST_SIZE):
+                yield block[offset : offset + self.DIGEST_SIZE]
+
+    def _complete_table(self, table):
+        self._time_guard()
+        if not self.runs:
+            self.pending.sort()
+            self.summaries[table] = len(self.pending), hashlib.sha256(b"".join(self.pending)).hexdigest()
+            self.pending.clear()
+            return
+        if self.pending:
+            self._flush()
+        expected = self.spill_bytes // self.DIGEST_SIZE
+        digest, count = hashlib.sha256(), 0
+        try:
+            for row in heapq.merge(*(self._records(run) for run in self.runs)):
+                if count % self.RUN_ROWS == 0:
+                    self._time_guard()
+                digest.update(row)
+                count += 1
+            if count != expected:
+                raise DigestSpoolError("digest_spill_row_count")
+            self.summaries[table] = count, digest.hexdigest()
+        finally:
+            self.close()
+
+    def _fingerprint(self, table):
+        return self.summaries[table]

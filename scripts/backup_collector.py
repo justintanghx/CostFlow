@@ -15,8 +15,11 @@ import stat
 import subprocess
 import threading
 import time
+from contextlib import nullcontext
+from datetime import datetime, timezone
+from pathlib import Path
 
-from copy_extract import Extractor
+from copy_extract import DigestSpoolError, Extractor, SpillExtractor
 
 
 class CollectionError(RuntimeError):
@@ -27,6 +30,50 @@ def canonical_hash(value):
     return hashlib.sha256(
         json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
+
+
+class ProjectionSpill:
+    """Require independent tmpfs, and keep its actual memory cost bounded."""
+
+    MIN_RESERVE = 512 * 1024**2
+    MAX_SPILL = 512 * 1024**2
+
+    def __init__(self, directory, max_bytes, memory_reserve_bytes):
+        self.directory = Path(directory)
+        if (
+            os.name != "posix" or not self.directory.is_absolute()
+            or self.directory.resolve() != self.directory
+            or type(max_bytes) is not int or not 0 < max_bytes <= self.MAX_SPILL
+            or type(memory_reserve_bytes) is not int or memory_reserve_bytes < self.MIN_RESERVE
+        ):
+            raise CollectionError("invalid_projection_scratch_budget")
+        path = str(self.directory)
+        mounts = Path("/proc/self/mountinfo").read_text().splitlines()
+        if not any(line.split(" - ")[0].split()[4] == path
+                   and line.split(" - ")[1].split()[0] == "tmpfs" for line in mounts):
+            raise CollectionError("projection_scratch_not_independent_tmpfs")
+        self.device = self.directory.stat().st_dev
+        if self.device == Path("/").stat().st_dev:
+            raise CollectionError("projection_scratch_shares_production_disk")
+        self.max_bytes = max_bytes
+        self.reserve_bytes = memory_reserve_bytes
+        self.minimum_mem_available = None
+        self.minimum_tmpfs_available = None
+
+    def check(self, count):
+        if self.directory.stat().st_dev != self.device:
+            raise DigestSpoolError("projection_scratch_device_changed")
+        fs = os.statvfs(self.directory)
+        available = fs.f_bavail * fs.f_frsize
+        with open("/proc/meminfo", encoding="ascii") as info:
+            memory = next(int(line.split()[1]) * 1024 for line in info if line.startswith("MemAvailable:"))
+        cgroup = Path("/sys/fs/cgroup/memory.max")
+        if cgroup.exists() and (limit := cgroup.read_text().strip()) != "max":
+            memory = min(memory, int(limit) - int(cgroup.with_name("memory.current").read_text()))
+        self.minimum_mem_available = min(self.minimum_mem_available or memory, memory)
+        self.minimum_tmpfs_available = min(self.minimum_tmpfs_available or available, available)
+        if available < count or memory - count < self.reserve_bytes:
+            raise DigestSpoolError("projection_scratch_reserve")
 
 
 class StreamRunner:
@@ -73,8 +120,10 @@ class StreamRunner:
                         while upstream.stdout.read(65536):
                             pass
                         upstream.wait()
+                except DigestSpoolError as exc:
+                    errors.append(str(exc))
                 except BaseException:
-                    errors.append(True)
+                    errors.append("stream_parse_or_io_failed")
                 finally:
                     done.set()
 
@@ -83,7 +132,7 @@ class StreamRunner:
             if not done.wait(max(0, deadline - time.monotonic())):
                 raise CollectionError("stream_timeout")
             if errors:
-                raise CollectionError("stream_parse_or_io_failed")
+                raise CollectionError(errors[0])
             if any(c.returncode != 0 for c in children):
                 raise CollectionError("stream_child_nonzero")
         except CollectionError:
@@ -125,7 +174,7 @@ class StreamRunner:
 
 
 class BackupCollector:
-    def __init__(self, config, runner=None):
+    def __init__(self, config, runner=None, *, spill=None):
         self.config = dict(config)
         for key in ("container", "user", "database"):
             value = self.config.get(key)
@@ -143,6 +192,7 @@ class BackupCollector:
         ):
             raise CollectionError("invalid_timeout")
         self.runner = runner or StreamRunner()
+        self.spill = spill
         # A runner implementing only run can be used for identity reads. Streaming
         # must be explicitly supported; never fall back to silently buffered data.
 
@@ -253,22 +303,75 @@ class BackupCollector:
         except Exception:
             raise CollectionError("contract_schema_metadata_read_failed") from None
 
-    def live_projection(self, spec):
-        spec = self._spec(spec)
-        sql = self._begin() + [self._identity_sql()]
+    def _extractor(self, spec, deadline):
+        if self.spill is None:
+            return nullcontext(Extractor(spec))
+        self.spill.check(0)
+        return SpillExtractor(
+            spec, directory=self.spill.directory, max_spill_bytes=self.spill.max_bytes,
+            check_space=self.spill.check, deadline=deadline,
+        )
+
+    def _projection_metrics(self, extractor, started):
+        if self.spill is None:
+            return {}
+        from resource import RUSAGE_SELF, getrusage
+
+        return {"collection_resources": {
+            "elapsed_seconds": round(time.monotonic() - started, 3),
+            "process_peak_rss_bytes": getrusage(RUSAGE_SELF).ru_maxrss * 1024,
+            "peak_spill_bytes": extractor.peak_spill_bytes,
+            "peak_sorted_runs": extractor.peak_run_count,
+            "scratch_device": self.spill.device,
+            "minimum_mem_available_bytes": self.spill.minimum_mem_available,
+            "minimum_tmpfs_available_bytes": self.spill.minimum_tmpfs_available,
+        }}
+
+    def _live_sql(self, spec):
+        sql = self._begin()
+        if self.spill is not None:
+            names = [f'public."{table}"' for table in spec]
+            # Stabilize the heap layout for all sections before the first snapshot
+            # read. These locks exclude truncation, rewrites and catalog changes.
+            sql.append("LOCK TABLE " + ",".join(names) + " IN ACCESS SHARE MODE;")
+        sql.append(self._identity_sql())
+        if self.spill is not None:
+            regclasses = ",".join(f"'{name}'::regclass" for name in names)
+            # Silent success via psql's gset; a non-heap or inherited table must
+            # fail rather than silently changing the original SELECT's coverage.
+            sql.append(
+                "SELECT 1 / ((count(*) = " + str(len(names))
+                + ") AND current_setting('server_version_num')::int >= 140000)::int AS heap_guard"
+                + " FROM pg_class c JOIN pg_am a ON a.oid=c.relam"
+                + " WHERE c.oid IN (" + regclasses + ") AND c.relkind='r' AND a.amname='heap'"
+                + " AND NOT EXISTS (SELECT 1 FROM pg_inherits WHERE inhparent=c.oid) \\gset"
+            )
+            sql.append("SET LOCAL enable_seqscan=off;")
         for table, cols in spec.items():
             header = "COPY public." + table + " (" + ", ".join(cols) + ") FROM stdin;"
-            sql += [
-                "SELECT '" + header + "';",
-                "COPY (SELECT "
-                + ",".join('"' + c + '"' for c in cols)
-                + ' FROM public."'
-                + table
-                + '") TO STDOUT;',
-                "SELECT chr(92)||'.';",
-            ]
-        sql += ["ROLLBACK;", "SELECT '-- PostgreSQL database dump complete';"]
-        extractor = Extractor(spec)
+            select = "SELECT " + ",".join('"' + c + '"' for c in cols) + ' FROM public."' + table + '"'
+            sql.append("SELECT '" + header + "';")
+            if self.spill is None:
+                sql.append("COPY (" + select + ") TO STDOUT;")
+            else:
+                # Within the locked REPEATABLE READ snapshot, disjoint physical
+                # half-open page ranges cover every visible heap tuple once.
+                # pg_relation_size cannot shrink while our ACCESS SHARE is held.
+                sql.append(
+                    "SELECT format($sql$COPY (" + select
+                    + " WHERE ctid >= %L::tid AND ctid < %L::tid) TO STDOUT$sql$,"
+                    + " '(' || block || ',0)', '(' || (block + 4096) || ',0)')"
+                    + " FROM generate_series(0, greatest(0, pg_relation_size('public.\""
+                    + table + "\"') / current_setting('block_size')::bigint - 1), 4096) AS block \\gexec"
+                )
+            sql.append("SELECT chr(92)||'.';")
+        return sql + ["ROLLBACK;", "SELECT '-- PostgreSQL database dump complete';"]
+
+    def live_projection(self, spec):
+        spec = self._spec(spec)
+        started = time.monotonic()
+        started_at = datetime.now(timezone.utc).isoformat()  # noqa: UP017 -- production Python 3.10
+        sql = self._live_sql(spec)
         facts = []
 
         def feed(line):
@@ -278,17 +381,26 @@ class BackupCollector:
                 extractor.feed(line)
 
         try:
-            self.runner.stream(
-                self._psql(), feed, input=("\n".join(sql) + "\n").encode(), timeout=self.timeout
-            )
-            projection = extractor.finish()
+            with self._extractor(spec, started + self.timeout) as extractor:
+                self.runner.stream(
+                    self._psql(), feed, input=("\n".join(sql) + "\n").encode(), timeout=self.timeout
+                )
+                projection = extractor.finish()
+                metrics = self._projection_metrics(extractor, started)
             if len(facts) != 1:
                 raise CollectionError("missing_identity")
             return {
                 "projection": projection,
                 "database": facts[0],
                 "selected_state_sha256": canonical_hash({"spec": spec, "tables": projection}),
+                **({"snapshot_started_at": started_at, **metrics} if metrics else {}),
             }
+        except CollectionError:
+            if self.spill is not None:
+                raise
+            raise CollectionError("live_projection_failed") from None
+        except DigestSpoolError as error:
+            raise CollectionError(str(error)) from None
         except Exception:
             raise CollectionError("live_projection_failed") from None
 
@@ -336,7 +448,8 @@ class BackupCollector:
             "[0-9a-f]{64}", expected_sha256
         ):
             raise CollectionError("invalid_archive_digest")
-        deadline = time.monotonic() + self.timeout
+        started = time.monotonic()
+        deadline = started + self.timeout
 
         def remaining():
             value = deadline - time.monotonic()
@@ -354,14 +467,15 @@ class BackupCollector:
             )
             args = self._docker("pg_restore") + ["--data-only", "--schema=public", "--file=-"]
             args += ["--table=" + t for t in spec]
-            extractor = Extractor(spec)
-            self.runner.stream(
-                args,
-                extractor.feed,
-                timeout=remaining(),
-                producer=[self._exe("zstd"), "-q", "-d", "-c", "--long=27", "--", path],
-            )
-            projection = extractor.finish()
+            with self._extractor(spec, deadline) as extractor:
+                self.runner.stream(
+                    args,
+                    extractor.feed,
+                    timeout=remaining(),
+                    producer=[self._exe("zstd"), "-q", "-d", "-c", "--long=27", "--", path],
+                )
+                projection = extractor.finish()
+                metrics = self._projection_metrics(extractor, started)
             after, sha_after = self._file_identity(path, deadline)
             if before != after or sha_before != sha_after:
                 raise CollectionError("archive_changed")
@@ -374,8 +488,11 @@ class BackupCollector:
                 "zstd_integrity_exit": 0,
                 "zstd_decode_exit": 0,
                 "pg_restore_exit": 0,
+                **metrics,
             }
         except CollectionError:
             raise
+        except DigestSpoolError as error:
+            raise CollectionError(str(error)) from None
         except Exception:
             raise CollectionError("archive_read_failed") from None
