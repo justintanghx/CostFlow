@@ -1276,7 +1276,7 @@ def read_cost_scope_contract_rows(fetchall: QueryRunner, *, org_id: str,
         physical = list(fetchall(
             """select line.contract_id,line.id as line_id,line.project_id as line_project_id,
               line.scope_cost_code,line.split_amount,head.project_id as contract_project_id,
-              head.contract_amount,head.vendor_id,head.raw_json as contract_raw_json
+              head.contract_amount,head.vendor_id,head.award_status,head.raw_json as contract_raw_json
             from cloud_contract_ledger_lines line join cloud_contract_ledger head
               on head.org_id=line.org_id and head.id=line.contract_id
             where line.org_id=%s and line.contract_id=any(%s::text[])
@@ -1293,9 +1293,7 @@ def read_cost_scope_contract_rows(fetchall: QueryRunner, *, org_id: str,
     return contract_rows
 
 
-def _cost_eligible_scope_contract_rows(rows, dictionary):
-    from costflow.services.contract_source_records import cost_eligible_contract_rows
-
+def _complete_cost_scope_contract_rows(rows):
     complete, seen = [], set()
     for row in rows:
         if source_contract_packet_from_raw(row.get("contract_raw_json")) is None:
@@ -1305,7 +1303,15 @@ def _cost_eligible_scope_contract_rows(rows, dictionary):
         if cid not in seen:
             complete.extend(row.get("physical_lines") or ())
             seen.add(cid)
-    return cost_eligible_contract_rows(rows, dictionary, complete_contract_rows=complete)
+    return complete
+
+
+def _cost_eligible_scope_contract_rows(rows, dictionary, *, complete_contract_rows=None):
+    from costflow.services.contract_source_records import cost_eligible_contract_rows
+
+    if complete_contract_rows is None:
+        complete_contract_rows = _complete_cost_scope_contract_rows(rows)
+    return cost_eligible_contract_rows(rows, dictionary, complete_contract_rows=complete_contract_rows)
 
 
 def _load_cost_scope(
@@ -1401,9 +1407,13 @@ def _load_cost_scope(
             "project rollup facts are incomplete for the analysis scope"
         )
 
+    from costflow.services.contract_source_records import source_contract_paused_payment_lines
+
+    scoped_contract_rows = read_cost_scope_contract_rows(fetchall, org_id=org_id, project_ids=project_ids)
+    complete_contract_rows = _complete_cost_scope_contract_rows(scoped_contract_rows)
+    dictionary = {_text(row.get("code")) for row in cost_code_rows}
     contract_rows = _cost_eligible_scope_contract_rows(
-        read_cost_scope_contract_rows(fetchall, org_id=org_id, project_ids=project_ids),
-        {_text(row.get("code")) for row in cost_code_rows},
+        scoped_contract_rows, dictionary, complete_contract_rows=complete_contract_rows,
     )
 
     project_master_rows = list(
@@ -1480,8 +1490,15 @@ def _load_cost_scope(
         cost_code_rows=cost_code_rows,
         project_ids=project_ids,
     )
-    contract_displays = build_contract_displays(contract_display_inputs, flow_rows=normalized_flows,
-                                               contract_rows=contract_rows)
+    paused_payment_lines = ()
+    if any(len(flow["contract_ids"]) > 1 for flow in normalized_flows):
+        paused_payment_lines = source_contract_paused_payment_lines(
+            scoped_contract_rows, dictionary, complete_contract_rows=complete_contract_rows,
+        )
+    contract_displays = build_contract_displays(
+        contract_display_inputs, flow_rows=normalized_flows, contract_rows=contract_rows,
+        paused_payment_lines=paused_payment_lines,
+    )
     return {
         "entries": entries,
         "facts": facts,
@@ -1551,6 +1568,8 @@ def _p1_ledger_contracts(
                 "vendor_id": _text(row.get("vendor_id")),
                 "source_packet": source_contract_packet_from_raw(row.get("contract_raw_json")),
                 "physical_lines": row.get("physical_lines"),
+                "award_status": _text(row.get("award_status")) if "award_status" in row else None,
+                "raw": row.get("contract_raw_json"),
                 "project": project_id,
                 "amount": _to_float(row.get("contract_amount")),
                 "signed_date": str(row.get("signed_date") or ""),
@@ -1617,11 +1636,16 @@ def _contract_display_allocations(
         ]
     )
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    physical_by_contract = defaultdict(list)
+    for row in contract_rows:
+        if row.get("line_id") is not None:
+            physical_by_contract[_text(row.get("contract_id"))].append(dict(row))
     for row in contract_rows:
         contract_id = _text(row.get("contract_id"))
         project_id = _text(row.get("line_project_id") or row.get("contract_project_id"))
         if not contract_id or project_id not in project_ids:
             continue
+        source_packet = source_contract_packet_from_raw(row.get("contract_raw_json"))
         contract = grouped.setdefault(
             (contract_id, project_id),
             {
@@ -1630,13 +1654,15 @@ def _contract_display_allocations(
                 "vendor": _text(row.get("vendor_name")),
                 "project_id": project_id,
                 "vendor_id": _text(row.get("vendor_id")),
-                "source_packet": source_contract_packet_from_raw(row.get("contract_raw_json")),
-                "physical_lines": row.get("physical_lines"),
+                "source_packet": source_packet,
+                "physical_lines": row.get("physical_lines") if source_packet is not None
+                else physical_by_contract[contract_id],
+                "raw": row.get("contract_raw_json"),
                 "project": project_id,
                 "amount": _to_float(row.get("contract_amount")),
                 "signed_date": _text(row.get("signed_date")),
                 "contract_method": _text(row.get("contracting_method")),
-                "award_status": _text(row.get("award_status")),
+                "award_status": _text(row.get("award_status")) if "award_status" in row else None,
                 "lines": [],
             },
         )

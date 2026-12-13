@@ -2021,11 +2021,22 @@ async def _vendor_authority_rows(cur: Any) -> list[dict[str, Any]]:
 
 
 
+def contract_vendor_name_ambiguity_sql(org_column: str, name_sql: str) -> str:
+    """Check the current directory before using a contract's name as an identity."""
+    return f"""exists (
+        select 1 from cloud_vendor_master named
+        where named.org_id={org_column} and coalesce(named.is_deleted,0)=0
+          and lower(btrim(named.vendor_name))=lower(btrim({name_sql}))
+        having count(*)>1
+    )"""
+
+
 async def _contract_authority_rows(cur: Any) -> list[dict[str, Any]]:
+    vendor_name = "coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,contract.vendor_name)"
+    ambiguous_name = contract_vendor_name_ambiguity_sql("contract.org_id", vendor_name)
     await cur.execute(
-        """select contract.id as contract_id,contract.contract_name,
-          coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
-                   contract.vendor_name) as vendor_name,
+        f"""select contract.id as contract_id,contract.contract_name,
+          {vendor_name} as vendor_name,{ambiguous_name} as vendor_name_ambiguous,
           contract.project_id,contract.contract_amount,contract.vendor_id,
           coalesce(override_vendor.vendor_id,imported_vendor.vendor_id) as effective_vendor_id,
           contract.raw_json as contract_raw_json,
@@ -2111,11 +2122,12 @@ def _contract_index_from_rows(
                 amount=_float(row.get("contract_amount")),
                 signed_date=_text(row.get("signed_date")),
                 contract_method=_text(row.get("contracting_method")),
-                award_status=row.get("award_status"),
+                award_status=_text(row.get("award_status")),
                 raw=row.get("contract_raw_json"),
                 lines=[],
                 project_id=project_id,
                 vendor_id=_text(row.get("vendor_id") if source_packet is not None else row.get("effective_vendor_id")),
+                vendor_name_ambiguous=bool(row.get("vendor_name_ambiguous")),
                 source_packet=source_packet,
                 physical_lines=physical_lines.get(contract_id, []),
             )

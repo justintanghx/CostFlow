@@ -1,10 +1,17 @@
 """Native contract displays consume the same validated leaf shares as finance."""
 
 from copy import deepcopy
+from dataclasses import replace
+from decimal import Decimal
 
 import pytest
 
 from business_api.analysis_projections import _contract_display_allocations
+from business_api.project_rollup_jobs import compute_project_financial_facts
+from costflow.services.contract_source_records import (
+    cost_eligible_contract_rows,
+    source_contract_paused_payment_lines,
+)
 from costflow.services.project_fact_views import (
     build_contract_displays,
     normalize_project_flow_input,
@@ -40,6 +47,32 @@ def test_native_display_and_packed_context_preserve_actual_multi_contract_overru
                                component_revisions=old["component_revisions"], canonical_financial_values=True)
     assert all("physical_lines" not in row and "contract_raw_json" not in row for row in packet["scope"]["contract_rows"])
     assert _unpack_project_scope(packet, "project-1")["contract_displays"] == displayed
+
+
+def test_downgraded_source_preserves_manual_payment_shares_in_finance_and_display():
+    inputs, leaf = allocation_inputs(shares=(2000, 3000), amount=50)
+    active, paused = inputs.contract_rows
+    paused = {**paused, "award_status": "未中标"}
+    physical = [active, paused]
+    rows = [{**row, "physical_lines": [row]} for row in physical]
+    eligible = cost_eligible_contract_rows(rows, {CODE}, complete_contract_rows=physical)
+    paused_payment_lines = source_contract_paused_payment_lines(
+        rows, {CODE}, complete_contract_rows=physical,
+    )
+    allocations = _contract_display_allocations(
+        eligible, cost_code_rows=inputs.cost_code_rows, project_ids=("project-1",),
+    )
+    flow = normalize_project_flow_input(
+        leaf, entries={CODE: {"level": 3}}, contract_entries={}, ledger_annotations={},
+    )
+    displayed = build_contract_displays(
+        allocations, flow_rows=[flow], contract_rows=eligible, paused_payment_lines=paused_payment_lines,
+    )
+    assert displayed[CODE]["count"] == 1
+    assert displayed[CODE]["commitment"] == 100
+    assert displayed[CODE]["entries"][0]["paid"] == 20
+    facts = compute_project_financial_facts(replace(inputs, contract_rows=physical))[0]["project-1"]
+    assert (facts.incurred, facts.paid) == (Decimal("130"), Decimal("50"))
 
 
 @pytest.mark.parametrize("damage", ["amount", "scope", "line", "duplicate", "missing", "ids", "physical_duplicate"])

@@ -828,10 +828,13 @@ async def _rebuild_contract_attributions(
         resolution = project_resolver.resolve_token(token)
         return _text(resolution.project_name) or token
 
+    from .flow_leaf_projection import contract_vendor_name_ambiguity_sql
+
+    vendor_name = "coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,c.vendor_name)"
+    ambiguous_name = contract_vendor_name_ambiguity_sql("c.org_id", vendor_name)
     await cur.execute(
-        """select c.id,c.contract_name,
-          coalesce(override_vendor.vendor_name,imported_vendor.vendor_name,
-                   c.vendor_name) as vendor_name,
+        f"""select c.id,c.contract_name,
+          {vendor_name} as vendor_name,{ambiguous_name} as vendor_name_ambiguous,
           c.project_id,c.vendor_id,c.raw_json as contract_raw_json,
           imported_vendor.vendor_id as active_vendor_id,vendor_override.value as vendor_override_id,
           override_vendor.vendor_id as active_override_vendor_id,
@@ -883,12 +886,13 @@ async def _rebuild_contract_attributions(
                 amount=float(_decimal(row.get("contract_amount"))),
                 signed_date=_text(row.get("signed_date")),
                 contract_method=_text(row.get("contracting_method")),
-                award_status=row.get("award_status"),
+                award_status=_text(row.get("award_status")),
                 raw=row.get("contract_raw_json"),
                 lines=[],
                 project_id=_text(row.get("line_project_id") or row.get("project_id")),
                 vendor_id=_text(row.get("vendor_id") if source_packet is not None else
                                 row.get("active_override_vendor_id") or row.get("active_vendor_id")),
+                vendor_name_ambiguous=bool(row.get("vendor_name_ambiguous")),
                 source_packet=source_packet,
                 physical_lines=physical_lines.get(contract_id, []),
             )

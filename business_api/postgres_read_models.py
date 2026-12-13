@@ -3325,7 +3325,9 @@ class PostgresReadModelProvider:
             scope_values=header_scope_values,
         )
         from costflow.services.contract_award_status import ledger_award_category
+        from costflow.services.contract_matching import ordinary_vendor_ambiguity
 
+        ambiguous_imports = set()
         for contract in payload["contracts"]:
             evidence = contract.pop("award_evidence", None)
             contract["effective_award_status"] = ledger_award_category(
@@ -3333,6 +3335,8 @@ class PostgresReadModelProvider:
             )
             if pending := _json_dict(evidence).get("_contract_file_details_pending"):
                 contract["file_details_pending"] = pending
+            if ordinary_vendor_ambiguity(evidence):
+                ambiguous_imports.add(contract["id"])
         contract_ids = [
             _text(row.get("id")) for row in payload["contracts"] if _text(row.get("id"))
         ]
@@ -3344,13 +3348,15 @@ class PostgresReadModelProvider:
                 """/* contract_page_directories */
                 with page as materialized (
                   select %s::text as org_id,input.* from jsonb_to_recordset(%s::jsonb)
-                    as input(id text,project_id text,vendor_id text,vendor_name text)
+                    as input(id text,project_id text,vendor_id text,vendor_name text,ambiguous_import boolean)
                 ), vendors as materialized (
                   select vendor_id,vendor_name,lower(btrim(vendor_name)) as match_key
                   from cloud_vendor_master where org_id=%s and coalesce(is_deleted,0)=0
                 ), named_vendors as (
-                  select distinct on (match_key) match_key,vendor_id,vendor_name
-                  from vendors order by match_key,vendor_id
+                  select match_key,count(*) as candidates,
+                    case when count(*)=1 then min(vendor_id) end as vendor_id,
+                    case when count(*)=1 then min(vendor_name) end as vendor_name
+                  from vendors group by match_key
                 ), page_lines as materialized (
                   select contract_id,project_id from cloud_contract_ledger_lines
                   where org_id=%s and contract_id=any(%s) and coalesce(is_deleted,0)=0
@@ -3376,11 +3382,15 @@ class PostgresReadModelProvider:
                 )
                 select page.id,coalesce(projects.project_name,'') as project_name,
                   coalesce(projects.project_ids,'{}'::text[]) as project_ids,
-                  coalesce(manual.vendor_id,direct.vendor_id,named.vendor_id,'') as recognized_vendor_id,
-                  coalesce(manual.vendor_name,direct.vendor_name,named.vendor_name,page.vendor_name,'')
+                  coalesce(manual.vendor_id,direct.vendor_id,
+                    case when not page.ambiguous_import then named.vendor_id end,'') as recognized_vendor_id,
+                  coalesce(manual.vendor_name,direct.vendor_name,
+                    case when not page.ambiguous_import then named.vendor_name end,page.vendor_name,'')
                     as recognized_vendor_name,
                   case when manual.vendor_id is not null then 'user'
-                       when direct.vendor_id is not null or named.vendor_id is not null then 'confirmed'
+                       when direct.vendor_id is not null then 'confirmed'
+                       when page.ambiguous_import or named.candidates>1 then 'ambiguous'
+                       when named.vendor_id is not null then 'confirmed'
                        when nullif(btrim(page.vendor_name),'') is null then 'empty'
                        else 'unmatched' end as recognized_vendor_state,
                   coalesce(override.revision,0) as contract_vendor_override_revision
@@ -3393,7 +3403,8 @@ class PostgresReadModelProvider:
                 left join named_vendors named on named.match_key=lower(btrim(page.vendor_name))
                 left join projects on projects.contract_id=page.id""",
                 (self._org_id, json.dumps([
-                    {key: row.get(key) for key in ("id", "project_id", "vendor_id", "vendor_name")}
+                    {**{key: row.get(key) for key in ("id", "project_id", "vendor_id", "vendor_name")},
+                     "ambiguous_import": row["id"] in ambiguous_imports}
                     for row in payload["contracts"]
                 ], ensure_ascii=False), self._org_id, self._org_id, contract_ids, self._org_id),
             )

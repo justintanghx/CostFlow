@@ -741,17 +741,26 @@ def _compute_project_financial_variants(inputs, flow_variants):
         return tuple(({}, {}, {}, {}) for _ in flow_variants)
     current_budgets = require_single_current_budget_versions(project_ids, inputs.budget_versions)
     off_process_rows, cost_code_rows = inputs.off_process_rows, inputs.cost_code_rows
-    from costflow.services.contract_source_records import cost_eligible_contract_rows
+    from costflow.services.contract_source_records import (
+        cost_eligible_contract_rows,
+        source_contract_paused_payment_lines,
+    )
 
     physical_contract_rows = reconcile_effective_contract_line_amounts(inputs.contract_rows)
+    dictionary = {str(row.get("code") or "") for row in cost_code_rows}
     contract_rows = cost_eligible_contract_rows(
-        physical_contract_rows, {str(row.get("code") or "") for row in cost_code_rows},
+        physical_contract_rows, dictionary,
         complete_contract_rows=physical_contract_rows,
+    )
+    # Preserve exact, existing manual shares across an award downgrade. Only
+    # contract_rows below can create a commitment or accept a deduction.
+    payment_lines = contract_rows + source_contract_paused_payment_lines(
+        physical_contract_rows, dictionary, complete_contract_rows=physical_contract_rows,
     )
     contract_lines = {str(row.get("line_id")): (
         str(row.get("contract_id") or ""),
         str(row.get("line_project_id") or row.get("contract_project_id") or ""),
-        str(row.get("scope_cost_code") or "")) for row in contract_rows if row.get("line_id")}
+        str(row.get("scope_cost_code") or "")) for row in payment_lines if row.get("line_id")}
     overrides_by_project = _cost_code_overrides_by_project(project_ids, inputs.override_rows)
     cost_code_index = _cost_code_index(cost_code_rows)
     legacy_budget_rows = _legacy_budget_rows_by_project(inputs.legacy_budget_rows, cost_code_index)
@@ -1350,6 +1359,7 @@ def _contract_commitments_by_scope(
         if not contract_id or not project_id:
             continue
         key = (contract_id, project_id)
+        source_packet = _source_contract_packet(row)
         contract = grouped.setdefault(
             key,
             {
@@ -1360,11 +1370,12 @@ def _contract_commitments_by_scope(
                 "amount": float(_decimal(row.get("contract_amount"))),
                 "signed_date": str(row.get("signed_date") or ""),
                 "contract_method": str(row.get("contracting_method") or ""),
-                "award_status": row.get("award_status"),
+                # Packet-only compatibility is distinct from an explicit blank ledger status.
+                "award_status": row.get("award_status", source_packet is not None),
                 "raw": row.get("contract_raw_json"),
                 "project_id": project_id,
                 "vendor_id": str(row.get("vendor_id") or ""),
-                "source_packet": _source_contract_packet(row),
+                "source_packet": source_packet,
                 "lines": [],
             },
         )
@@ -1394,8 +1405,7 @@ def _contract_commitments_by_scope(
                for contract in all_contracts}
     scopes: dict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
     for contract in contracts:
-        if ((contract.source_packet is None and not is_awarded(contract.award_status, contract.raw))
-                or contract.project not in project_ids):
+        if not is_awarded(contract.award_status, contract.raw) or contract.project not in project_ids:
             continue
         for raw_code, amount in contract.lines:
             if contract.source_packet is not None:

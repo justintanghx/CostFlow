@@ -537,6 +537,7 @@ def build_contract_ledger_rows(
 
     from costflow.db import ContractLedgerDAO, MasterDataMirrorDAO
     from costflow.services.budget_recognition import recognize_contract_leaf_code
+    from costflow.services.contract_matching import ordinary_vendor_ambiguity
 
     rows: List[GridRow] = []
     if db is None:
@@ -602,6 +603,8 @@ def build_contract_ledger_rows(
         if imported_id in vendor_names_by_id:
             return vendor_names_by_id[imported_id], imported_id, "confirmed"
         exact_ids = vendor_ids_by_name.get(raw_name.casefold(), []) if raw_name else []
+        if len(exact_ids) > 1 or ordinary_vendor_ambiguity(contract["raw_json"]):
+            return raw_name, "", "ambiguous"
         if len(exact_ids) == 1:
             vendor_id = exact_ids[0]
             return vendor_names_by_id[vendor_id], vendor_id, "confirmed"
@@ -795,7 +798,7 @@ def build_contract_ledger_rows(
             first.tooltips["led_recognized_vendor"] = _tooltip(
                 "grid.tooltip.vendor.empty"
             )
-        elif recognized_vendor_state == "unmatched":
+        elif recognized_vendor_state in {"ambiguous", "unmatched"}:
             first.cell_backgrounds["led_recognized_vendor"] = (
                 ui_colors.RECOGNITION_UNMATCHED
             )

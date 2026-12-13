@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -53,6 +54,16 @@ def _same_normalized_vendor(flow: str, contract: str) -> bool:
     return flow == contract
 
 
+def ordinary_vendor_ambiguity(raw) -> bool:
+    """Read an ordinary import's unresolved supplier decision."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return False
+    return isinstance(raw, dict) and raw.get("_ordinary_vendor_ambiguous") is True
+
+
 @dataclass
 class LeafKey:
     """一条取数叶子的匹配输入(由控制层从 Record/SplitRow 提取, 保持引擎纯净)。"""
@@ -83,7 +94,7 @@ class LedgerContract:
     amount: float = 0.0  # contract_amount(合同总金额)
     signed_date: str = ""
     contract_method: str = ""  # contracting_method 承包方式(Task#45 owner: 科目视角合同范围列显示)
-    award_status: str | bool = ""  # 投标状态(owner 2026-06-20 承诺口径: 仅「已中标」计已发生)
+    award_status: str | bool | None = None
     lines: List[Tuple[str, float]] = field(default_factory=list)  # (裸 scope_cost_code, split_amount)
 
     project_id: str = ""
@@ -91,6 +102,7 @@ class LedgerContract:
     source_packet: dict | None = None
     physical_lines: list[dict] | None = None
     raw: dict | str | None = None
+    vendor_name_ambiguous: bool = False
 
     def codes(self) -> Set[str]:
         return {str(c).strip() for c, _ in self.lines if str(c).strip()}
@@ -196,10 +208,14 @@ def match_contracts(
     # 的流程就归属它; 供应商识别不全不该让归属落空(真实库 560: 必带供应商→仅 4 命中, 放宽→57)。
     by_project: Dict[str, List[LedgerContract]] = defaultdict(list)
     normalized_vendor_by_key: dict[tuple[str, str], str] = {}
+    ambiguous_vendor_keys = set()
     for c in eligible:
         project = _norm(c.project)
         by_project[project].append(c)
-        normalized_vendor_by_key[(c.contract_id, project)] = _vendor_norm(c.vendor)
+        key = (c.contract_id, project)
+        normalized_vendor_by_key[key] = _vendor_norm(c.vendor)
+        if c.vendor_name_ambiguous or ordinary_vendor_ambiguity(c.raw):
+            ambiguous_vendor_keys.add(key)
 
     # 已签订金额 + 各码合同名: 纯台账聚合, 与流程匹配无关。
     incurred_by_code: Dict[str, float] = defaultdict(float)
@@ -278,7 +294,8 @@ def match_contracts(
         for c in by_project.get(project, ()):
             contract_key = (c.contract_id, project)
             if not (leaf.vendor_id == c.vendor_id if leaf.vendor_id and c.vendor_id else
-                    _same_normalized_vendor(vendor, normalized_vendor_by_key[contract_key])):
+                    contract_key not in ambiguous_vendor_keys
+                    and _same_normalized_vendor(vendor, normalized_vendor_by_key[contract_key])):
                 continue
             m = _hier_match(codes_by_key[contract_key], code)
             if m is not None:
@@ -314,6 +331,9 @@ def match_contracts(
     )
 
 
+_SOURCE_LEDGER_NOT_AWARDED = "source_contract_ledger_not_awarded"
+
+
 def assess_ledger_source_contract(contract, dictionary):
     """Source eligibility plus current physical ledger agreement, fail closed."""
     from dataclasses import replace
@@ -342,6 +362,11 @@ def assess_ledger_source_contract(contract, dictionary):
                  and len(cost_eligible_contract_rows(rows, frozenset(dictionary))) == len(rows))
     if not valid:
         return replace(assessment, reasons=assessment.reasons + ("source_contract_physical_ledger_mismatch",))
+    # Older packet-only callers have no persisted header. Ledger readers always
+    # pass the current value, including an explicit empty string for NULL.
+    if contract.award_status is not None and not is_awarded(
+            contract.award_status, {"_source_contract": contract.source_packet}):
+        return replace(assessment, reasons=(_SOURCE_LEDGER_NOT_AWARDED,))
     return assessment
 
 
@@ -511,7 +536,8 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
                 for cid in chosen:
                     item = assessed.get(cid)
                     lines_by_contract[cid] = tuple(line.line_id for line in item.contract.details
-                        if line.project_id == leaf.project_id and line.code == leaf.code) if item and item.eligible else ()
+                        if line.project_id == leaf.project_id and line.code == leaf.code) if item and (
+                            item.eligible or item.reasons == (_SOURCE_LEDGER_NOT_AWARDED,)) else ()
                 if any(not ids for ids in lines_by_contract.values()):
                     result.ambiguous_row_ids.add(leaf.row_id)
                     continue
@@ -566,9 +592,11 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
                         or not allocation.contract_line_ids
                         or not set(allocation.contract_line_ids) <= valid_line_ids))):
                 result.ambiguous_row_ids.add(leaf.row_id)
-                if allocation.contract_id and by_name:
+                paused = assessment and assessment.reasons == (_SOURCE_LEDGER_NOT_AWARDED,)
+                if paused or (allocation.contract_id and by_name):
+                    basis = _SOURCE_LEDGER_NOT_AWARDED if paused else "source_supplier_name_ambiguous"
                     independent = FlowAllocation(leaf.row_id, leaf.project_id, leaf.code,
-                        money_minor(leaf.amount), basis="source_supplier_name_ambiguous")
+                        money_minor(leaf.amount), basis=basis)
                     result.allocations_by_row[leaf.row_id] = (independent,)
                     result.uncontracted_by_code[leaf.code] = (
                         result.uncontracted_by_code.get(leaf.code, 0) + independent.amount_minor / 100)
@@ -612,7 +640,7 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
         result.allocations_by_row[leaf.row_id] = allocations
         matched = []
         for row in allocations:
-            if row.contract_id:
+            if row.contract_id and assessed[row.contract_id].eligible:
                 if leaf.participates_in_cost:
                     covered[row.project_id, row.contract_id, row.code] += row.amount_minor
                 contract = by_id[row.contract_id]

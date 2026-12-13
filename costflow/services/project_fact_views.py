@@ -1590,7 +1590,7 @@ def _financial_values_object(value: Any) -> dict[str, Any]:
     raise ReadModelUnavailable("authoritative JSON object is missing")
 
 
-def build_contract_displays(allocations, *, flow_rows, contract_rows=()):
+def build_contract_displays(allocations, *, flow_rows, contract_rows=(), paused_payment_lines=()):
     """Format server-recognized contract allocations against canonical leaves."""
     from .contract_cost_shares import ContractAllocationError, flow_contract_cost_shares
 
@@ -1603,10 +1603,14 @@ def build_contract_displays(allocations, *, flow_rows, contract_rows=()):
             if contract_lines is None:
                 contract_lines = {}
                 display_scopes = {(item["contract_id"], item["leaf_code"]) for item in allocations}
-                for row in contract_rows:
+                payment_lines = [
+                    row for row in contract_rows
+                    if (_text(row.get("contract_id")), _text(row.get("scope_cost_code"))) in display_scopes
+                ]
+                for row in (*payment_lines, *paused_payment_lines):
                     cid, line_id = _text(row.get("contract_id")), _text(row.get("line_id"))
                     line_code = _text(row.get("scope_cost_code"))
-                    if not line_id or (cid, line_code) not in display_scopes:
+                    if not line_id:
                         continue
                     if line_id in contract_lines:
                         raise ReadModelUnavailable("contract display contains duplicate physical lines")

@@ -295,6 +295,28 @@ def cost_eligible_contract_rows(rows, dictionary, *, complete_contract_rows=None
     return result
 
 
+def source_contract_paused_payment_lines(rows, dictionary, *, complete_contract_rows=None):
+    """Verify old payment shares against physical lines of a currently paused award.
+
+    These lines authenticate retained payment splits only. They cannot authorize
+    a commitment or automatic attribution.
+    """
+    def paused(records):
+        for row in records:
+            if "award_status" not in row:
+                continue
+            try:
+                packet = source_contract_packet_from_raw(row.get("contract_raw_json"))
+            except ValueError:
+                continue
+            if packet is not None and not is_awarded(row["award_status"], row.get("contract_raw_json")):
+                # Original packet and the complete physical ledger still have to agree.
+                yield {**row, "award_status": True}
+
+    complete = None if complete_contract_rows is None else list(paused(complete_contract_rows))
+    return cost_eligible_contract_rows(list(paused(rows)), dictionary, complete_contract_rows=complete)
+
+
 def strict_complete_physical_contract_lines(rows, dictionary):
     """Validate the whole physical obligation without fabricating a provider packet."""
     if not rows:
@@ -406,7 +428,9 @@ def _cost_eligible_contract_rows(rows, dictionary, *, require_complete=False):
             continue
         try:
             assessment = assess_source_contract_packet(packet, contract_id=cid, dictionary=dictionary)
-            if not assessment.eligible:
+            if not assessment.eligible or any(
+                    "award_status" in row and not is_awarded(row["award_status"], {"_source_contract": packet})
+                    for row, _ in items):
                 continue
             contract = assessment.contract
             expected = {detail.line_id: detail for detail in contract.details}

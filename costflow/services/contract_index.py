@@ -17,7 +17,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from ..cost_code import CostCodeIndex
 from .budget_recognition import classify_contracting_method, recognize_contract_leaf_code
 from .contract_award_status import is_awarded
-from .contract_matching import LedgerContract, _norm
+from .contract_matching import LedgerContract, _norm, ordinary_vendor_ambiguity
 
 _is_signed = is_awarded
 
@@ -39,6 +39,8 @@ def vendor_key(resolver, raw_name) -> Tuple[str, str]:
         res = resolver.resolve(raw)
     except Exception:  # noqa: BLE001 — 解析失败退回归一原名, 不崩
         return (_norm(raw), raw)
+    if getattr(res, "state", "") == "ambiguous":
+        return ("", raw)
     if (getattr(res, "state", "") == "confirmed" and getattr(res, "vendor_id", "")
             and getattr(res, "method", "exact_name") in {"exact_name", "normalized", "alias"}):
         return (str(res.vendor_id), str(getattr(res, "vendor_name", "") or raw))
@@ -165,7 +167,12 @@ class ContractIndex:
                 continue
 
             signed = c.ordinary_cost_eligible()
-            vk, vname = (c.vendor_id, c.vendor) if c.vendor_id else vendor_key(vendor_resolver, c.vendor)
+            if c.vendor_id:
+                vk, vname = c.vendor_id, c.vendor
+            elif c.vendor_name_ambiguous or ordinary_vendor_ambiguity(c.raw):
+                vk, vname = "", c.vendor
+            else:
+                vk, vname = vendor_key(vendor_resolver, c.vendor)
             method = getattr(c, "contract_method", "")
             msuffix = classify_contracting_method(method)
             name = getattr(c, "name", "")
@@ -349,6 +356,10 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
         for row in MasterDataMirrorDAO(db).list_vendors(org_id)
         if str(row["vendor_id"] or "").strip() and str(row["vendor_name"] or "").strip()
     }
+    vendor_name_counts: dict[str, int] = {}
+    for name in vendor_names_by_id.values():
+        key = _norm(name)
+        vendor_name_counts[key] = vendor_name_counts.get(key, 0) + 1
     override_vendor_ids = ledger_dao.recognized_vendor_overrides(org_id)
     contracts: List[LedgerContract] = []
     for c, lines in ledger_dao.list_with_lines(org_id):
@@ -361,7 +372,7 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
                 contract_id=str(c["id"]), name=str(c["contract_name"] or ""),
                 vendor=str(c["vendor_name"] or ""), project=project_canon(str(c["project_id"] or "")),
                 project_id=str(c["project_id"] or ""), vendor_id=str(c["vendor_id"] or ""),
-                amount=c["contract_amount"],
+                amount=c["contract_amount"], award_status=c["award_status"] or "",
                 source_packet=source_packet,
                 physical_lines=[{"line_id": str(ln["id"]),
                     "line_project_id": str(ln["project_id"] or ""),
@@ -409,6 +420,7 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
                             for line in lines],
             vendor_id=(override_vendor_id if override_vendor_id in vendor_names_by_id else
                        imported_vendor_id if imported_vendor_id in vendor_names_by_id else ""),
+            vendor_name_ambiguous=vendor_name_counts.get(_norm(effective_vendor_name), 0) > 1,
         )
         for proj, plines in by_proj.items():
             contracts.append(LedgerContract(project=proj, lines=plines, **common))

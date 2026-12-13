@@ -56,6 +56,10 @@ def ledger_award_category(value, raw=None) -> str:
         except ValueError:
             return "unknown" if token == "won" else category
     if isinstance(raw, Mapping):
+        if "_source_contract" in raw:
+            packet = raw["_source_contract"]
+            source = packet.get("source_contract") if isinstance(packet, Mapping) else None
+            return category if isinstance(source, Mapping) and source.get("awarded") is True else "unknown"
         if raw.get("_manual_award_status") == token:
             return category
         original = raw.get("raw")

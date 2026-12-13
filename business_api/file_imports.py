@@ -1636,6 +1636,7 @@ async def _apply_off_process_cost(cur: Any, rows: list[dict[str, Any]]) -> int:
 
 
 async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]], *, user: UserContext) -> int:
+    from costflow.services.contract_award_status import award_category
     from costflow.services.contract_ledger_import import file_contract_line
 
     from .contract_edit_history import publish_cascade_line_revisions
@@ -1671,12 +1672,14 @@ async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]], *, user: 
         identified = set(vendor_identifiers.get(raw_vendor.casefold(), ()))
         if resolved.state == "confirmed" and resolved.vendor_id:
             identified.add(resolved.vendor_id)
-        vendor_id = next(iter(identified)) if len(identified) == 1 and resolved.state != "ambiguous" else ""
+        vendor_ambiguous = len(identified) > 1 or resolved.state == "ambiguous"
+        vendor_id = next(iter(identified)) if len(identified) == 1 and not vendor_ambiguous else ""
         # A legacy fallback is an identity lookup key only. It is not a vendor ID.
         legacy = contract_identity(row, project_id, _normalized_id(raw_vendor))
         preferred = contract_identity(row, project_id, vendor_id) if vendor_id else legacy
         identities = sorted({preferred, legacy, *retained_ids.get(_ordinary_contract_source_key(row), ())})
-        prepared.append((row, project_id, vendor_id, preferred, identities))
+        prepared.append(({**row, "_ordinary_vendor_ambiguous": vendor_ambiguous},
+                         project_id, vendor_id, preferred, identities))
     await lock_accounting_mutation_scopes(cur, [MutationDryRunRequest(
         operation="upsert", entity_type="contract_ledger", entity_id=identity, client_mutation_id=f"import-lock:{identity}",
         payload={"project_id": project_id, "project_name": row.get("project_name")})
@@ -1685,7 +1688,8 @@ async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]], *, user: 
     for row, project_id, _vendor, _preferred, _identities in prepared:
         if await _resolve_project_id(cur, row.get("project_name")) != project_id:
             raise MutationRejected(409, "project_scope_changed", "project changed; refresh the import preview")
-    seen: dict[str, bool] = {}
+    seen: dict[str, dict[str, Any]] = {}
+    written = 0
     for row, project_id, vendor_id, preferred, identities in prepared:
         await cur.execute(
             """select * from cloud_contract_ledger
@@ -1698,9 +1702,15 @@ async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]], *, user: 
         existing = dict(candidates[0]) if candidates else {}
         contract_id = existing.get("id") or preferred
         details = row.get("details") or []
-        if contract_id in seen and (details or seen[contract_id]):
-            raise MutationRejected(409, "contract_file_identity_ambiguous", "contract detail ownership requires review")
-        seen[contract_id] = bool(details)
+        previous = seen.get(contract_id)
+        if previous is not None:
+            if details or previous.get("details"):
+                raise MutationRejected(409, "contract_file_identity_ambiguous", "contract detail ownership requires review")
+            if award_category(previous.get("award_status")) != award_category(row.get("award_status")):
+                raise MutationRejected(409, "contract_file_identity_ambiguous", "contract award status requires review")
+            if previous == row:
+                continue
+        seen[contract_id] = row
         if existing.get("is_deleted"):
             raise MutationRejected(409, "contract_file_identity_ambiguous", "deleted contract requires explicit restore")
         old_import = json.loads(existing.get("raw_json") or "{}")
@@ -1768,7 +1778,8 @@ async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]], *, user: 
             lines = [file_contract_line(detail, _text(row.get("contract_name")), dictionary)
                      for detail in details]
             await _apply_ordinary_contract_lines(cur, contract_id, project_id, lines, now)
-    return len(prepared)
+        written += 1
+    return written
 
 
 def _ordinary_contract_source_key(row):
