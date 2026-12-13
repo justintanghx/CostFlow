@@ -404,11 +404,12 @@ async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepare
         packet["source_contract"]["contract_id"]: packet["source_identity"] for packet in packets
     }
     await cur.execute(
-        "select id,org_id,project_id,vendor_id,vendor_name,raw_json from cloud_contract_ledger where id=any(%s::text[]) for update",
+        "select * from cloud_contract_ledger where id=any(%s::text[]) order by id for update",
         (contract_ids,),
     )
     from .source_contract_changes import contract_owners
     old_owners = {}
+    existing = {}
     for old in await cur.fetchall():
         raw = old.get("raw_json") or {}
         raw = json.loads(raw) if isinstance(raw, str) else raw
@@ -419,6 +420,7 @@ async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepare
         )
         if old["org_id"] != user.org_id or identity != expected[old["id"]]:
             raise ValueError("source_contract_existing_identity_collision")
+        existing[old["id"]] = (old, raw)
     line_owners = {
         line["line_id"]: packet["source_contract"]["contract_id"]
         for packet in packets
@@ -438,18 +440,7 @@ async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepare
         cid = contract["contract_id"]
         assessed = assess_source_contract_packet(packet, contract_id=cid, dictionary=dictionary)
         heads.append({
-            "id": cid, "org_id": user.org_id, "contract_name": contract["scope"],
-            # Source-owned heads cannot retain old manual captions or a source
-            # record URL masquerading as an attachment preview after rebuild.
-            "contract_no": "", "payment_terms": "", "contract_plan_no": "",
-            "contract_plan_name": "", "contract_type": "", "contract_status": "",
-            "contract_kind": "", "attachment_url": "", "preview_url": packet["display"].get("preview_url", ""), "download_url": "",
-            "vendor_id": contract["supplier_key"], "vendor_name": packet["display"]["vendor_name"],
-            "contract_amount": contract["total_minor"] / 100 if contract["total_minor"] is not None else None,
-            "signed_date": contract["signed_date"], "remark": " | ".join(assessed.reasons),
-            "project_id": contract["projects"][0] if len(contract["projects"]) == 1 else "",
-            "contracting_method": packet["display"]["contracting_method"],
-            "award_status": "中标" if contract["awarded"] is True else "",
+            "id": cid, "org_id": user.org_id, **_source_header_values(packet, assessed.reasons),
             "created_at": now, "updated_at": now, "revision": 1, "is_deleted": 0, "content_hash": "",
             "raw_json": json.dumps({"_source_contract": packet}, ensure_ascii=False, sort_keys=True),
         })
@@ -462,6 +453,14 @@ async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepare
                 "raw_json": json.dumps({"source_identity": packet["source_identity"],
                                         "source_detail": line}, ensure_ascii=False, sort_keys=True),
             })
+    review_changes = []
+    if replacement is None and existing:
+        held, review_changes = await _protect_source_upserts(
+            cur, existing, heads, lines, packets, dictionary, org_id=user.org_id, now=now,
+        )
+        heads = [row for row in heads if row["id"] not in held]
+        lines = [row for row in lines if row["contract_id"] not in held]
+        contract_ids = [row["id"] for row in heads]
     head_changes = await _upsert_source_rows(cur, "cloud_contract_ledger", heads)
     changed_rows.extend(row["id"] for row in head_changes)
     # Retire obsolete source-owned details once, not once per source record.
@@ -475,20 +474,145 @@ async def apply_source_contract_rows(cur, parsed, *, user, changed_rows, prepare
     line_changes = [dict(row) for row in await cur.fetchall()]
     line_changes.extend(await _upsert_source_rows(cur, "cloud_contract_ledger_lines", lines))
     changed_rows.extend(row["contract_id"] for row in line_changes)
-    await publish_cascade_line_revisions(cur, head_changes, entity_type="contract_ledger")
+    await publish_cascade_line_revisions(cur, head_changes + review_changes, entity_type="contract_ledger")
     await publish_cascade_line_revisions(cur, line_changes, entity_type="contract_ledger_line")
     if changed_owners is not None:
         changed_ids = set(changed_rows)
-        for packet, head in zip(packets, heads, strict=True):
+        by_id = {packet["source_contract"]["contract_id"]: packet for packet in packets}
+        for head in heads:
             cid = head["id"]
             if cid in changed_ids:
-                changed_owners[cid] = old_owners.get(cid, set()) | contract_owners(head, packet)
+                changed_owners[cid] = old_owners.get(cid, set()) | contract_owners(head, by_id[cid])
     del heads, lines, head_changes, line_changes
     await finish_replacement(
         cur, replacement, packets, dictionary, user=user, changed_rows=changed_rows
     )
     changed_rows[:] = sorted(set(changed_rows))
     return len(packets)
+
+
+def _source_header_values(packet, reasons):
+    contract = packet["source_contract"]
+    display = packet["display"]
+    return {
+        "contract_name": contract["scope"],
+        "contract_no": "", "payment_terms": "", "contract_plan_no": "",
+        "contract_plan_name": "", "contract_type": "", "contract_status": "",
+        "contract_kind": "", "attachment_url": "", "preview_url": display.get("preview_url", ""), "download_url": "",
+        "vendor_id": contract["supplier_key"], "vendor_name": display["vendor_name"],
+        "contract_amount": contract["total_minor"] / 100 if contract["total_minor"] is not None else None,
+        "signed_date": contract["signed_date"], "remark": " | ".join(reasons),
+        "project_id": contract["projects"][0] if len(contract["projects"]) == 1 else "",
+        "contracting_method": display["contracting_method"],
+        "award_status": "中标" if contract["awarded"] is True else "",
+    }
+
+
+async def _protect_source_upserts(cur, existing, heads, lines, packets, dictionary, *, org_id, now):
+    """Keep the effective contract intact when a verified capture conflicts with manual authority."""
+    from collections import defaultdict
+    from decimal import Decimal
+
+    from psycopg.types.json import Jsonb
+
+    from costflow.services.contract_source_records import assess_source_contract_packet
+
+    def normalized(key, value):
+        if key == "contract_amount":
+            return Decimal(str(value)) if value is not None else None
+        return str(value or "")
+
+    def line_values(project, code, amount):
+        return project, code, Decimal(str(amount)) if amount is not None else None
+
+    ids = list(existing)
+    incoming_lines = defaultdict(dict)
+    stored_lines = defaultdict(dict)
+    for line in lines:
+        incoming_lines[line["contract_id"]][line["id"]] = line_values(
+            line["project_id"], line["scope_cost_code"], line["split_amount"],
+        )
+    await cur.execute(
+        """select id,contract_id,project_id,scope_cost_code,split_amount,raw_json
+        from cloud_contract_ledger_lines where org_id=%s and contract_id=any(%s::text[])
+          and coalesce(is_deleted,0)=0 order by contract_id,id for update""", (org_id, ids),
+    )
+    explicit_lines = set()
+    for row in await cur.fetchall():
+        cid = row["contract_id"]
+        stored_lines[cid][row["id"]] = line_values(row["project_id"], row["scope_cost_code"], row["split_amount"])
+        raw = json.loads(row["raw_json"] or "{}")
+        if not isinstance(raw, dict) or raw.get("user_edited") or "source_detail" not in raw:
+            explicit_lines.add(cid)
+
+    await cur.execute(
+        """select entity_id,payload->>'field_key' as field from business_mutations
+        where entity_type='contract_ledger' and entity_id=any(%s::text[])
+          and operation in ('upsert','update') and payload ? 'field_key'""", (ids,),
+    )
+    manual_fields = defaultdict(set)
+    for row in await cur.fetchall():
+        manual_fields[row["entity_id"]].add(row["field"])
+    await cur.execute(
+        """select row_key from cloud_custom_cell_values where org_id=%s and view_key='contract_ledger'
+          and column_key='recognized_vendor_id' and coalesce(is_deleted,0)=0 and row_key=any(%s::text[])""", (org_id, ids),
+    )
+    manual_vendors = {row["row_key"] for row in await cur.fetchall()}
+    await cur.execute(
+        """select distinct choice.contract_id from cloud_contract_row_overrides r
+        cross join lateral jsonb_array_elements_text(coalesce(nullif(r.contract_ids_json,''),'[]')::jsonb) choice(contract_id)
+        where r.org_id=%s and coalesce(r.is_deleted,0)=0 and choice.contract_id=any(%s::text[])""", (org_id, ids),
+    )
+    manual_payments = {row["contract_id"] for row in await cur.fetchall()}
+
+    held, reviews = set(), []
+    for head, packet in zip(heads, packets, strict=True):
+        cid = head["id"]
+        if cid not in existing:
+            continue
+        old, raw = existing[cid]
+        previous = raw.get("_source_contract")
+        reasons = set()
+        if previous is None or old["is_deleted"]:
+            reasons.add("local_contract_identity_requires_review")
+        else:
+            prior = assess_source_contract_packet(previous, contract_id=cid, dictionary=dictionary)
+            baseline = _source_header_values(previous, prior.reasons)
+            different = {key for key in baseline if normalized(key, old.get(key)) != normalized(key, head[key])}
+            overridden = {key for key in baseline if normalized(key, old.get(key)) != normalized(key, baseline[key])}
+            reasons.update(different & (overridden | manual_fields[cid]))
+            if "award_status" in different and raw.get("_manual_award_status") is not None:
+                reasons.add("award_status")
+            if previous["source_contract"]["awarded"] is not True and packet["source_contract"]["awarded"] is True:
+                reasons.add("source_award_requires_review")
+            old_lines = {line.line_id: line_values(line.project_id, line.code, Decimal(line.amount_minor) / 100)
+                         for line in prior.contract.details} if prior.eligible else {}
+            details_changed = stored_lines[cid] != incoming_lines[cid]
+            if stored_lines[cid] != old_lines or cid in explicit_lines:
+                reasons.add("manual_contract_lines")
+            if cid in manual_vendors and different & {"vendor_id", "vendor_name"}:
+                reasons.add("manual_vendor")
+            if cid in manual_payments and (details_changed or different & {"award_status", "project_id", "vendor_id", "contract_amount"}):
+                reasons.add("manual_payment_assignment")
+        if reasons:
+            held.add(cid)
+            evidence = {"reasons": sorted(reasons), "incoming_source": packet}
+            reviews.append({"id": cid, "raw_json": json.dumps(
+                {**raw, "_source_contract_upsert_review": evidence}, ensure_ascii=False, sort_keys=True,
+            )})
+        else:
+            kept = {key: value for key, value in raw.items() if key != "_source_contract_upsert_review"}
+            head["raw_json"] = json.dumps({**kept, "_source_contract": packet}, ensure_ascii=False, sort_keys=True)
+
+    if not reviews:
+        return held, []
+    await cur.execute(
+        """update cloud_contract_ledger c set raw_json=i.raw_json, updated_at=%s, revision=c.revision+1
+        from jsonb_to_recordset(%s) as i(id text,raw_json text)
+        where c.org_id=%s and c.id=i.id and c.raw_json::jsonb is distinct from i.raw_json::jsonb
+        returning c.id,c.revision""", (now, Jsonb(reviews), org_id),
+    )
+    return held, [dict(row) for row in await cur.fetchall()]
 
 
 async def _upsert_source_rows(cur, table, rows):

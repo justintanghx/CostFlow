@@ -3333,8 +3333,12 @@ class PostgresReadModelProvider:
             contract["effective_award_status"] = ledger_award_category(
                 contract.get("award_status"), evidence,
             )
-            if pending := _json_dict(evidence).get("_contract_file_details_pending"):
+            source_evidence = _json_dict(evidence)
+            if pending := source_evidence.get("_contract_file_details_pending"):
                 contract["file_details_pending"] = pending
+            review = source_evidence.get("_source_contract_upsert_review")
+            if isinstance(review, dict):
+                contract["source_sync_review"] = {"reasons": review.get("reasons", [])}
             if ordinary_vendor_ambiguity(evidence):
                 ambiguous_imports.add(contract["id"])
         contract_ids = [

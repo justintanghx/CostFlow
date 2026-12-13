@@ -353,30 +353,31 @@ class Cursor:
     async def execute(self, sql, params=()):
         sql = sql if isinstance(sql, str) else sql.as_string()
         self.result = []
-        if sql.startswith("select id,org_id,project_id,vendor_id,vendor_name,raw_json"):
-            self.result = [
-                {"id": key, "org_id": "local", "raw_json": row[-1]}
-                for key, row in self.heads.items()
-                if key in params[0]
-            ]
+        if sql.startswith("select * from cloud_contract_ledger where id="):
+            self.result = [row for key, row in self.heads.items() if key in params[0]]
         elif sql.startswith("select id,org_id,contract_id"):
             self.result = [
-                {"id": key, "org_id": "local", "contract_id": row[2]}
+                {"id": key, "org_id": "local", "contract_id": row["contract_id"]}
                 for key, row in self.lines.items()
                 if key in params[0]
             ]
+        elif sql.startswith("select id,contract_id,project_id,scope_cost_code,split_amount"):
+            self.result = [row for row in self.lines.values() if row["contract_id"] in params[1]]
+        elif sql.startswith(("select entity_id,payload", "select row_key from cloud_custom_cell_values",
+                            "select distinct choice.contract_id")):
+            pass
         elif sql.startswith('insert into "cloud_contract_ledger"'):
             for row in params[0].obj:
                 old = self.heads.get(row["id"])
-                self.heads[row["id"]] = tuple(row.values())
-                if old is None or old[-1] != row["raw_json"]:
+                self.heads[row["id"]] = row
+                if old is None or old["raw_json"] != row["raw_json"]:
                     self.result.append({"id": row["id"], "revision": 1})
                     self.writes += 1
         elif sql.startswith('insert into "cloud_contract_ledger_lines"'):
             for row in params[0].obj:
                 old = self.lines.get(row["id"])
-                self.lines[row["id"]] = tuple(row.values())
-                if old is None or old[-1] != row["raw_json"]:
+                self.lines[row["id"]] = row
+                if old is None or old["raw_json"] != row["raw_json"]:
                     self.result.append({"id": row["id"], "revision": 1,
                                         "contract_id": row["contract_id"]})
                     self.writes += 1
@@ -441,7 +442,7 @@ def test_actual_apply_dispatch_writes_source_head_and_true_line_once(monkeypatch
         changed = []
         assert await _apply_rows(cur, parse(), user=user, changed_master_rows=changed) == 1
         assert len(cur.heads) == len(cur.lines) == len(changed) == 1
-        raw = json.loads(next(iter(cur.heads.values()))[-1])
+        raw = json.loads(next(iter(cur.heads.values()))["raw_json"])
         assert raw["_source_contract"]["source_identity"][-1] == "recOne"
         changed = []
         assert await _apply_rows(cur, parse(), user=user, changed_master_rows=changed) == 1
@@ -449,7 +450,7 @@ def test_actual_apply_dispatch_writes_source_head_and_true_line_once(monkeypatch
         pending = manifest()
         pending["capture"]["records"][0]["fields"]["codes"] = "06-11-0030 | 08-50-0030"
         await _apply_rows(cur, parse(pending), user=user, changed_master_rows=[])
-        assert json.loads(next(iter(cur.heads.values()))[-1])["_source_contract"]["pending_reasons"]
+        assert json.loads(next(iter(cur.heads.values()))["raw_json"])["_source_contract"]["pending_reasons"]
         with pytest.raises(ValueError, match="global_import_actor"):
             await _apply_rows(
                 cur,
