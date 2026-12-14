@@ -586,8 +586,15 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
                 result.ambiguous_row_ids.add(leaf.row_id)
                 continue
             assessment = assessed.get(allocation.contract_id)
+            from .contract_source_allocation import selected_expense_work
+
+            work = selected_expense_work(leaf.contract_allocation, leaf.code)
+            # A source-selected expense can be covered by a contract recorded
+            # at its ancestor. Keep line validation on the actual ledger code.
+            covered_code = bool(work and allocation.contract_id and not work.get("original_code_description")
+                                and _hier_match({allocation.code}, leaf.code))
             valid_line_ids = {line.line_id for line in assessment.contract.details
-                              if line.project_id == leaf.project_id and line.code == leaf.code} if assessment else set()
+                              if line.project_id == leaf.project_id and line.code == allocation.code} if assessment else set()
             source_name_valid = False
             by_name = allocation.basis.removeprefix("remaining_contract_amount:") == "exact_source_supplier_name"
             if allocation.contract_id and by_name and not leaf.vendor_is_manual:
@@ -600,7 +607,7 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
                                         and assessment.contract.supplier_key == effective_supplier))
             if (allocation.amount_minor != money_minor(leaf.amount)
                     or allocation.project_id != leaf.project_id
-                    or allocation.code != leaf.code
+                    or (allocation.code != leaf.code and not covered_code)
                     or (allocation.contract_id and (assessment is None or not assessment.eligible
                         or not supplier_valid
                         or not allocation.contract_line_ids

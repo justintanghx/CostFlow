@@ -33,6 +33,7 @@ from costflow.services.contract_source_allocation import (
 )
 from costflow.services.cost_code_utils import (
     flow_dictionary_cost_code,
+    original_expense_selection,
     source_cost_code_items,
     source_cost_code_labels,
     source_has_code,
@@ -291,6 +292,18 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
     declared = str(entry.get("project") or "").strip()
     header = str(entry.get("header_project") or "").strip()
     primary = declared or header
+    if not primary:
+        # A short legal matter label is not a street name. Use its door
+        # only if the directory has exactly one physical project owner.
+        matter = re.search(r"(?<![\w$#-])(\d{3,5})\s+(?:(?:potential|loan|escrow|mortgage)\s+)*"
+                           r"(?:fraud|litigation|lawsuit|legal dispute)\b", work, re.I)
+        if matter and not re.search(r"\b(?:case|file|claim|invoice|reference)\s*(?:no\.?)?\s*$", work[:matter.start()], re.I):
+            door = matter[1]
+            if (len(resolver.index.by_door.get(door, ())) == 1
+                    and door not in resolver.ignores and not site_mentions(work[:matter.start()], project_field=False)):
+                result = resolver.resolve_token(door)
+                if result.project_id:
+                    return [("work_description", result)]
     global_project = " ".join(primary.casefold().split()) in {"all project", "all projects"}
     if global_project:
         primary = ""
@@ -482,7 +495,7 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
                 if precise:
                     return [("work_description", p) for p in precise.values()]
                 return [("project", p) for p in resolver.declared_site_projects(primary)]
-        if re.fullmatch(r"\d{2,5}(?:[/.]\d{2,5}){2,}|\d{2,5}[/,]\d{2,5}|\d{3,5}\.\d{4,5}", primary) and not re.fullmatch(r"\d{1,3},\d{3}", primary):
+        if re.fullmatch(r"\d{2,5}(?:[/.,]\d{2,5}){2,}|\d{2,5}[/,]\d{2,5}|\d{3,5}\.\d{4,5}", primary) and not re.fullmatch(r"\d{1,3}(?:,\d{3})+", primary):
             parts = re.split(r"[/.,]", primary)
             if all(resolver.index.catalog_sites.get(n) or resolver.index.door_evidence.get(n) for n in parts):
                 return [("project", p) for p in {p.key: p for n in parts for p in resolver.declared_site_projects(n)}.values()]
@@ -1079,6 +1092,44 @@ def _explicit_daily_items(entries, total, resolver):
     return result if observed_days == days else entries
 
 
+def _reconcile_item_prices(entries, total):
+    """Keep original prices as weights and assign the invoice cents once."""
+    if not total or not entries or any(e.get("allocation_percent") not in (None, "") for e in entries):
+        return ""
+    values = [money_minor(e["amount"]) for e in entries]
+    if sum(values) == total:
+        return ""
+    # Repeated invoice totals for different sites have a separate rule.
+    if (len(entries) > 1 and all(v == total for v in values)
+            and len({e.get("project") or "" for e in entries}) == len(entries)):
+        return ""
+    credits = [i for i, e in enumerate(entries) if values[i] > 0 and re.search(
+        r"\b(?:credit memo|refund|credit note)\b", str(e.get("work_description") or "").replace("_", " "), re.I)]
+    if credits and sum(values) - 2 * sum(values[i] for i in credits) == total:
+        shares = [-v if i in credits else v for i, v in enumerate(values)]
+        basis = "verified_credit_memo"
+    elif (((len(entries) > 1 and any(e.get("code") for e in entries))
+           or (len(entries) == 1 and source_has_code(entries[0].get("code"))
+               and len(source_cost_code_items(entries[0]["code"])) == 1))
+          and all(v * total >= 0 for v in values) and sum(values)):
+        weights = [abs(v) for v in values]
+        denominator = sum(weights)
+        parts = [divmod(abs(total) * v, denominator) for v in weights]
+        shares = [q for q, _ in parts]
+        for i in sorted(range(len(parts)), key=lambda j: -parts[j][1])[:abs(total)-sum(shares)]:
+            shares[i] += 1
+        if total < 0:
+            shares = [-v for v in shares]
+        basis = "proportional_original_item_prices"
+    else:
+        return ""
+    for item, price, share in zip(entries, values, shares, strict=True):
+        item["original_price_minor"] = price
+        item["amount_basis"] = basis
+        item["amount"] = str(Decimal(share).scaleb(-2))
+    return basis
+
+
 def _priced_milestones(detail):
     """Only a complete, balanced payment schedule can subdivide one work item."""
     work = detail.work_description
@@ -1173,6 +1224,19 @@ def adapt_source_transaction(
                             and selection and selection["amount"] == str(entry.get("amount"))):
                         entry["code"] = selection["code"]
             if native_instance and source.get("source_key") == "payment_lark":
+                # Some older forms have only a labeled description column.
+                # A single unpriced selector cannot be assigned to siblings.
+                if len(entries) == 1 and "code" not in entries[0] and not source.get("sw_cost_code"):
+                    label = str(source.get("desc_cost_code") or "").strip()
+                    evidence = source.get("raw_json")
+                    if isinstance(evidence, str):
+                        try:
+                            evidence = json.loads(evidence)
+                        except ValueError:
+                            evidence = None
+                    if (isinstance(evidence, dict) and label and evidence.get("流程描述COST CODE") == label
+                            and original_expense_selection(label)[0] and not flow_dictionary_cost_code(label, code_index)):
+                        entries[0]["code"] = label
                 observed = source.get("observed_refund_projects") or {}
                 for entry in entries:
                     if not entry.get("project") and (title := observed.get(entry.get("source_item_id"))):
@@ -1292,6 +1356,9 @@ def adapt_source_transaction(
     if total is not None and not reasons and entries:
         try:
             _complete_entry_amounts(entries, total)
+            if native_instance and structured_details is not None and (
+                    basis := _reconcile_item_prices(entries, total)):
+                diagnostics.append(basis)
         except ValueError as exc:
             reasons.append(str(exc))
     expanded = []
@@ -1381,6 +1448,7 @@ def adapt_source_transaction(
         if not vendor_id:
             diagnostics.append(f"item:{pos}:supplier_unresolved")
         original_code = entry.get("code") or ""
+        original_description = ""
         work = str(entry.get("work_description") or "")
         if source_has_code(original_code):
             code = flow_dictionary_cost_code(original_code, code_index, work)
@@ -1395,6 +1463,7 @@ def adapt_source_transaction(
                     diagnostics.append(f"item:{pos}:source_code_outside_dictionary")
                 else:
                     diagnostics.append(f"item:{pos}:code_unrecognized")
+                code, original_description = original_expense_selection(original_code)
         else:
             code, _, _ = recognize_split_cost_code(original_code, work, code_index)
         details.append(
@@ -1407,6 +1476,10 @@ def adapt_source_transaction(
                 work,
                 project_evidence=(project_field, project_caption) if project_field else (),
                 source_supplier_name=vendor.vendor_name if vendor.state == "unmatched" else "",
+                selected_code=bool(code and source_has_code(original_code)),
+                original_code_description=original_description,
+                original_price_minor=entry.get("original_price_minor"),
+                price_basis=entry.get("amount_basis") if "original_price_minor" in entry else "",
                 item_supplier=bool(entry.get("supplier")) or (channel == "payment_lark" and contract_supplier == ""),
             )
         )

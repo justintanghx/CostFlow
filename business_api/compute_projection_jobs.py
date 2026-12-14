@@ -1145,6 +1145,15 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         # eligible write set, while the publisher retains excluded old seals.
         if not repair_sources and not global_job_types:
             return ()
+        # Finish the audited supplier-only upgrade before the next poll
+        # rebuilds leaf identities. Keep the global financial fence when
+        # every project is eligible, preserving each target's retry budget.
+        if (policy_upgrade and state.get("project_policy_stale") and financial_targets
+                and len(financial_targets) == len(project_ids)):
+            return await _enqueue_projection_bootstrap(cur, repair_sources=[],
+                global_job_types=global_job_types, project_ids=[], policy_upgrade=True,
+                target=target, targets=targets, scoped=False, financial_targets={},
+                empty_financial=True, integrity_repair=integrity_repair)
         return await _enqueue_projection_bootstrap(cur, repair_sources=repair_sources,
             global_job_types=global_job_types, project_ids=project_ids, policy_upgrade=policy_upgrade,
             target=target, targets=targets, scoped=False, financial_targets=financial_targets,

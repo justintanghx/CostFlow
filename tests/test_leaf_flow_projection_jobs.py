@@ -2140,7 +2140,8 @@ def test_worker_source_payload_applies_only_permitted_business_overrides() -> No
     assert "jsonb_object_agg(input.key,input.value)" in sql
     assert "where input.value is not null)::text as raw_json" in sql
     assert set(re.findall(r"::jsonb->'([^']+)'", sql)) == {
-        "_original_form", "__payment_capture_new_only", "__payment_capture_file"}
+        "_original_form", "__payment_capture_new_only", "__payment_capture_file", "流程描述cost code"}
+    assert "case when source.source_key='payment_lark' and nullif(source.sw_cost_code,'') is null" in sql
     assert "jsonb_strip_nulls" not in sql
     assert "source_artifact_path" not in sql
     assert "imported_at" not in sql

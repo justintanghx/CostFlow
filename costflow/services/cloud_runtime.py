@@ -5608,7 +5608,7 @@ def _canonical_flow_row_bytes(raw: Mapping[str, Any]) -> bytes:
                 row.get(field_name, values.get(field_name, "")) or ""
             ).strip().casefold()
             value = "no" if raw_value in {"否", "no", "false", "0"} else "yes"
-        elif field_name in {"payee", "recognized_vendor_name"} and values.get("vendor_recognition_schema_version") in ("vendor_names.v8", "vendor_names.v9"):
+        elif field_name in {"payee", "recognized_vendor_name"} and values.get("vendor_recognition_schema_version") in ("vendor_names.v8", "vendor_names.v9", "vendor_names.v10"):
             value = source_value(field_name) or ""
         elif field_name == "payee":
             value = source_value("payee") or source_value("recognized_vendor_name") or ""

@@ -8,6 +8,19 @@ def row(i, n, s=False, a=()):
 
 
 class Tests(unittest.TestCase):
+    def test_attested_trade_stems_and_short_reversed_names(self):
+        resolver = m.supplier_resolver([
+            row("merchant", "88 Lumber & Hardware", True), row("old", "88 Lumber", True),
+            row("brand", "Aquiva Coast (Aquiva Inc.)dba Serena Bath & Shower"),
+            row("installer", "BSI - Best Stone Tile Installation Inc"),
+            row("owner", "Bin He"), row("company", "BMP Solutions", True),
+        ], prefer_standard=True)
+        for value, key in [("88 Lumber", "merchant"), ("88 Lumber & Hardwar", "merchant"),
+                           ("AquivaCoast", "brand"), ("Best Stone Installer", "installer"),
+                           ("BSI -Best stone tile installer Inc", "installer"),
+                           ("He Bin", "owner"), ("BMP Solutions Michelle Moris", "company")]:
+            self.assertEqual(resolver.resolve(value).vendor_id, key, value)
+
     def test_memberships_use_the_same_merchant(self):
         resolver = m.supplier_resolver([
             row("store", "Meridian"),

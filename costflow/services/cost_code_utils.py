@@ -81,17 +81,55 @@ def mixed_expense_text(text):
                           r"|\bmaterials?\s*(?:&|and|/|\+)\s*(?:labor|labour|installation)\b", text, re.I))
 
 
+# Approved migrations from retired expense selectors. These do not extend
+# the set of valid budget or contract codes. Never guess a missing target.
+_EXPENSE_REPLACEMENTS = {
+    **dict.fromkeys(("01-30-0000", "01-30-0010", "01-30-0020", "01-30-0030",
+                     "01-31-0013", "01-31-0021", "01-41-0023", "01-41-0026"), "01-21-0018"),
+    "01-45-0023": "01-45-0000", "01-45-0029": "01-45-0000",
+    "02-50-0020": "02-40-0000", "02-50-0030": "02-40-0000",
+    "03-33-0030": "03-30-0030",
+    "009-2400": "07-24-0030", "022-4100": "22-01-0020", "022-4120": "22-01-0020",
+    "028-3100": "25-31-0000", "031-2500": "01-57-0000", "032-3120": "32-36-0021",
+    "04-1400": "09-02-0020",
+}
+
+
+def original_expense_selection(value):
+    """A single labeled, well-formed expense outside the standard workbook."""
+    text = str(value or "").strip()
+    match = _SOURCE_CODE.match(text)
+    if not match or len(source_cost_code_items(text)) != 1:
+        return "", ""
+    token = match.group()
+    caption = " ".join(text[match.end():].strip(" |:\t").split())
+    if (token in _EXPENSE_REPLACEMENTS or not re.fullmatch(r"(?:\d{2}-\d{2}-(?:\d{4}|\d{6})|0?\d\d-\d{4})", token)
+            or not re.search(r"[a-zA-Z]{2}", caption) or "|" in caption):
+        return "", ""
+    return token, caption
+
+
 def flow_dictionary_cost_code(value: str, index, detail_text="") -> str:
     """Resolve an expense only. Never use legacy labels as budget or ledger authority."""
     items = source_cost_code_items(value)
     if not items or len(set(items)) != 1:
         return ""
     token = items[0]
+    replacement = _EXPENSE_REPLACEMENTS.get(token)
+    if replacement and exact_cost_code_entry(replacement, index) is not None:
+        return replacement
     if not (looks_like_cost_code(token) or re.fullmatch(r"0\d{2}-\d{4}", token)):
         return ""
     code = explicit_cost_code(token)
     entry = exact_cost_code_entry(code, index)
     if entry is not None and not code.endswith("-0000"):
+        # A retired selector can share a current number but explicitly
+        # specify the other cost type of the very same trade.
+        tail = _label(re.split(r"\s+[-–—]\s+", str(value))[-1])
+        if tail.endswith((" labor", " material", " subcontractor")):
+            peers = {c for c in _flow_labels(index).get(tail, ()) if c[:6] == code[:6]}
+            if len(peers) == 1:
+                return peers.pop()
         return code
     # A retired number may have moved within a division. Require the complete
     # terminal label of the original selection, never prose or a nearby number.
@@ -145,7 +183,7 @@ def normalise_cost_code(value: str) -> str:
             f"{int(compact.group(1)):02d}-{int(compact.group(2)):02d}-"
             f"{int(compact.group(3)):04d}"
         )
-    m = re.match(r"^(\d{1,2})\s*-\s*(\d{1,2})\s*-\s*(\d{1,4})", text)
+    m = re.match(r"^(\d{1,2})\s*-\s*(\d{1,2})\s*-\s*(\d{1,4})(?!\d)", text)
     if not m:
         return text
     return f"{int(m.group(1)):02d}-{int(m.group(2)):02d}-{int(m.group(3)):04d}"

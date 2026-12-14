@@ -74,6 +74,12 @@ class PersonNames:
             self.targets[_key(person)].add(uid)
             if len(parts) == 2:
                 self.targets["".join(parts)].add(uid)
+                # Short reversed payees require an observed two-word spelling
+                # and one official owner. Do not reverse unlisted names.
+                if min(map(len, parts)) >= 2 and 5 <= len("".join(parts)) < 7:
+                    flipped = " ".join(reversed(parts))
+                    self.targets[flipped].add(uid)
+                    self.targets[flipped.replace(" ", "")].add(uid)
                 if min(map(len, parts)) >= 2 and len("".join(parts)) >= 7:
                     self.targets["".join(reversed(parts))].add(uid)
                     if match:

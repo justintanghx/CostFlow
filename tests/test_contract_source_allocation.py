@@ -31,6 +31,17 @@ def flow(code='', amount=10000, **kwargs):
     return FlowDetail('source-row-1', 'p975', 'v1', amount, code, **kwargs)
 
 
+def test_explicit_expense_requires_contract_coverage_and_never_crosses_trades():
+    item = flow("03-31-0010", selected_code=True)
+    unmatched, = allocate_source_detail(item, allowed(contract(codes=("08-50-0030",))))
+    assert not unmatched.contract_id and unmatched.code == item.code
+    parent = assess_contract(contract(codes=("03-00-0000",)), CODES | {"03-00-0000"})
+    covered, = allocate_source_detail(item, (parent,))
+    assert (covered.contract_id, covered.code, item.code) == ("c1", "03-00-0000", "03-31-0010")
+    original = replace(item, original_code_description="Retired labor")
+    assert not allocate_source_detail(original, (parent,))[0].contract_id
+
+
 def test_priced_milestones_never_use_unrelated_contract_balances():
     from costflow.services.source_flow_details import _priced_milestones
 

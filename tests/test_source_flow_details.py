@@ -71,6 +71,35 @@ def test_expense_recovery_keeps_retired_captions_with_their_own_amounts():
         ("09-02-0020", 2697069), ("01-74-0012", 45552)]
 
 
+def test_native_priced_expenses_preserve_unlisted_selectors_and_balance_to_header():
+    from costflow.cost_code_display import format_cost_code_display
+
+    items = [{"source_item_id": str(i), "code": code, "amount": amount}
+             for i, (code, amount) in enumerate([
+                 ("99-12-010102 | Planning - Building Permit", "445"),
+                 ("99-12-010103 Building Plan Check", "7231"),
+                 ("99-12-020302 Fire Review", "790")])]
+    before = deepcopy(items)
+    result = adapt(dict(source(), amount="2780"), native_instance=True, structured_details=items)
+    assert result.ready and items == before
+    assert [(d.code, d.amount_minor, d.original_price_minor) for d in result.details] == [
+        ("99-12-010102", 14613, 44500), ("99-12-010103", 237446, 723100), ("99-12-020302", 25941, 79000)]
+    assert all(d.selected_code and d.price_basis == "proportional_original_item_prices" for d in result.details)
+    first = result.details[0]
+    assert format_cost_code_display(first.code, first.original_code_description).text == "99-12-010102 Planning - Building Permit"
+
+
+def test_verified_credit_is_not_an_additional_charge_and_one_selector_takes_header():
+    entries = [
+        {"source_item_id": "a", "code": "08-50-0030", "amount": "2495.89"},
+        {"source_item_id": "b", "code": "06-11-0030", "amount": "959.02", "work_description": "Credit Memo_CM0098"}]
+    result = adapt(dict(source(), amount="1536.87"), native_instance=True, structured_details=entries)
+    assert result.ready and [d.amount_minor for d in result.details] == [249589, -95902]
+    single = adapt(dict(source(), amount="2595.89"), native_instance=True, structured_details=entries[:1])
+    assert single.ready and single.details[0].amount_minor == 259589
+    assert single.details[0].original_price_minor == 249589
+
+
 def test_native_expense_rejects_outside_code_and_uses_bound_parent_only():
     index = CostCodeIndex([CostCodeEntry("08-50-0000", "Window", level=2)])
     row = dict(source(), observed_expense_codes={"a": {"amount": "455.52", "code": "08-50-0000 Window"}})
@@ -81,6 +110,31 @@ def test_native_expense_rejects_outside_code_and_uses_bound_parent_only():
     assert result.ready
     assert [(r.code, r.amount_minor) for r in result.details] == [("", 2697069), ("08-50-0000", 45552)]
     assert "item:0:source_code_outside_dictionary" in result.diagnostics
+
+
+def test_labeled_unlisted_payment_requires_unchanged_source_description():
+    label = "99-11-010108 Design - Architecture - Construction Administration"
+    row = dict(source(), source_key="payment_lark", sw_cost_code="", desc_cost_code=label,
+               raw_json={"流程描述COST CODE": label})
+    items = [{"source_item_id": "a", "amount": row["amount"]}]
+    result = adapt(row, native_instance=True, structured_details=items)
+    assert result.ready and result.details[0].code == "99-11-010108"
+    row["raw_json"] = {}
+    assert not adapt(row, native_instance=True, structured_details=items).details[0].code
+    assert "code" not in items[0]
+
+
+def test_legal_matter_door_needs_one_directory_owner_and_cannot_be_a_case_number():
+    from costflow.services.source_flow_details import _item_project_evidence
+
+    def projects(text, resolver=PROJECTS):
+        return [p.project_id for _, p in _item_project_evidence(
+            {"work_description": text}, {}, resolver, single_item=True) if p.project_id]
+
+    assert projects("Legal fee for 975 loan fraud case") == ["P1"]
+    assert not projects("File 975 loan fraud case")
+    shared = ProjectResolver(ProjectIndex([Project("P1", "975 Berry Ave"), Project("P2", "975 Oak St")]))
+    assert not projects("975 potential fraud case", shared)
 
 
 def test_verified_contract_supplier_is_distinct_from_payment_recipient():

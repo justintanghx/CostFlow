@@ -678,13 +678,16 @@ def test_original_form_unit_counts_do_not_republish_legacy_projects_in_either_wo
         output_revision=2, project_identities={})
     assert len(automatic) == 1 and automatic[0].contract_allocation["source_item_id"]
     assert automatic[0].recognized_project_id == "S0037"
-    assert automatic[0].recognized_cost_code == ""
+    assert automatic[0].recognized_cost_code == "99-11-010201"
+    assert automatic[0].recognized_cost_code_desc == "Design - Landscape Architecture - Schematic Design"
+    assert automatic[0].recognized_cost_code_state == "original"
     _, manual = source_rows(rows)
     project_index, identities = projection._project_recognition_authority_from_rows(projects)
     result = _merge_manual_projection_rows(automatic, manual, source_bound=True,
         project_index=project_index, project_identities=identities)
     assert [r.recognized_project_id for r in result[1:]] == ["S0037", "S0037", "chosen-project"]
-    assert all(r.recognized_cost_code == "" for r in result[1:])
+    assert all(r.recognized_cost_code == "99-11-010201" and r.recognized_cost_code_state == "original"
+               and r.recognized_cost_code_desc == automatic[0].recognized_cost_code_desc for r in result[1:])
     assert [r.split_amount for r in result] == [1530, 510, 510, 510]
     assert not result[0].is_leaf and all(not r.contract_allocation for r in result)
     expected = projection._projection_copy_batch(result)
@@ -923,6 +926,26 @@ def test_mapped_fragment_stays_ignored_and_complete_root_keeps_own_project_name(
         "", "ignored", "Excluded")
 
 
+def test_mismatched_legacy_tree_restores_priced_items_and_only_unambiguous_edits():
+    source = {"amount": "100", "raw_json": {"_original_form": {"native_details": [
+        {"source_item_id": k, "amount": amount} for k, amount in [("a", 20), ("b", 30), ("c", 50)]]}}}
+    original = [leaf(row_id=k, recognized_project_id=project, split_amount=amount, is_user_modified=False,
+                     contract_allocation={"source_item_id": "speed:record:" + k, "contract_id": "prior"})
+                for k, project, amount in [("a", "P1", 20), ("b", "P2", 30), ("c", "P2", 50)]]
+    saved = [leaf(row_id="old" + p, recognized_project_id=p, split_amount=0,
+                  protected_fields=("recognized_cost_code",), recognized_cost_code_state="user",
+                  recognized_cost_code="06-11-0010") for p in ("P1", "P2")]
+    before = deepcopy((source, original, saved))
+    result = _merge_manual_projection_rows(original, saved, native_source=source)
+    assert [(r.recognized_cost_code, r.split_amount) for r in result] == [
+        ("06-11-0010", 20), ("03-00-0000", 30), ("03-00-0000", 50)]
+    assert result[0].contract_allocation["contract_id"] == ""
+    assert result[0].contract_allocation["source_item_id"] == "speed:record:a"
+    assert "manual_source_item_mapping_required" in result[1].warning_flags
+    assert (source, original, saved) == before
+    assert _merge_manual_projection_rows(original, saved, native_source=source) == result
+
+
 def test_retained_whole_with_only_manual_code_follows_distinct_source_projects():
     from costflow.project_map import ProjectIndex
 
@@ -939,3 +962,19 @@ def test_retained_whole_with_only_manual_code_follows_distinct_source_projects()
         ("P1", 42, "manual-code"), ("P2", 58, "manual-code")]
     assert all(not row.contract_allocation.get("contract_id") for row in result if row.is_leaf)
     assert [row.contract_allocation["source_item_id"] for row in result if row.is_leaf] == ["item-0", "item-1"]
+
+
+def test_native_code_refreshes_unlocked_historical_fragments_without_moving_money():
+    from business_api.flow_leaf_projection import _refresh_fragment_codes
+
+    source = {"raw_json": {"_original_form": {"native_details": [
+        {"source_item_id": "a", "code": "003-3110 Slab on grade Labor"}]}}}
+    original = leaf(recognized_cost_code="03-31-0010", contract_allocation={
+        "source_item_id": "speed:record:a", "source_work": {"expense_code": "03-31-0010"}})
+    old = leaf(cost_code="003-3110", recognized_project_state="user", split_amount=20,
+               warning_flags=("manual_source_item_mapping_required",))
+    locked = replace(old, recognized_cost_code_state="user")
+    result, unchanged = _refresh_fragment_codes(source, [original], [old, locked])
+    assert (result.recognized_cost_code, result.split_amount) == ("03-31-0010", 20)
+    assert result.contract_allocation["source_work"]["expense_code"] == "03-31-0010"
+    assert unchanged == locked

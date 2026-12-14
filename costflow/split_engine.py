@@ -33,7 +33,11 @@ from .constants import EMPTY_PROJECT_LABEL, UNMATCHED_PROJECT_LABEL
 from .cost_code import CostCodeIndex
 from .project_map import ProjectIndex, ProjectMatch
 from .schema import Record, split_multi_token
-from .services.cost_code_utils import source_cost_code_items, source_cost_code_labels
+from .services.cost_code_utils import (
+    original_expense_selection,
+    source_cost_code_items,
+    source_cost_code_labels,
+)
 
 # P3(增补15/16) 增量重识别 + un-sign 回退 总开关。默认开('1'); 置 "0" 退回原行为(align-only
 # 不回退)做全量对照。同一 flag 管 re_recognize_flows 里 is_user_modified 自动码行在「合同被取消/
@@ -365,10 +369,26 @@ class SplitEngine:
             if len(captions) == 1:
                 code_input = captions.pop()
         code, desc_zh, state = recognize_split_cost_code(code_input, detail, self.cost_code_index)
+        if not code and self.cost_code_index is not None:
+            original, caption = original_expense_selection(code_input)
+            if original:
+                code, desc_zh, state = original, caption, "original"
         row.recognized_cost_code = code
         row.recognized_cost_code_desc = desc_zh
         row.recognized_cost_code_state = state
         self._align_to_contract(row, record)
+
+    @staticmethod
+    def _has_source_selection(row: SplitRow, record) -> bool:
+        """Protect a labeled choice. Bare legacy codes retain signed-contract alignment."""
+        from .services.cost_code_utils import source_has_code
+
+        raw = (getattr(record, "derived", None) or {}).get("original_source") or getattr(record, "raw", {})
+        token = source_cost_code_items(row.cost_code)
+        if len(token) != 1 or not source_has_code(token[0]):
+            return False
+        return any(source_cost_code_items(label) == token and label.strip() != token[0]
+                   for label in source_cost_code_labels(raw.get("sw_cost_code")))
 
     def _contract_hit_for_row(self, row: SplitRow, record=None):
         """P3-3b: 按 ``_align_to_contract`` **同一口径**找该行当前码对应的已签合同(``RecognizedContract``)
@@ -379,7 +399,7 @@ class SplitEngine:
         「无 hit」恒等价于「无可对齐合同」(含合同被取消/删除使该 section 不再有签约)。state=='user'
         显式行不在此判定内(调用方已先跳过)。"""
         ci = self.contract_index
-        if getattr(ci, "source_mode", False) or row.contract_allocation:
+        if getattr(ci, "source_mode", False) or row.contract_allocation or self._has_source_selection(row, record):
             return None
         if ci is None:
             return None
@@ -413,7 +433,7 @@ class SplitEngine:
         ci = self.contract_index
         if ci is None:
             return
-        if row.recognized_cost_code_state == "user":
+        if row.recognized_cost_code_state in {"user", "original"}:
             return  # 安全阀: 仅当用户**显式**设过此 Cost Code(state=='user')才冻结对齐(WYSIWYG: 尊重
             # 显式选择)。因别的字段(项目/金额)被改而 is_user_modified、但 Cost Code 仍是 auto 的行, 其码
             # 应继续向合同对齐——否则它停在与合同不同的兄弟码上, 承诺与实付落两个键被 max 各算一次 = 双计
@@ -457,7 +477,7 @@ class SplitEngine:
                 before_state = row.recognized_cost_code_state
                 before_desc = row.recognized_cost_code_desc
                 before_flags = list(row.warning_flags or [])
-                if row.is_user_modified:
+                if row.is_user_modified and not self._has_source_selection(row, record):
                     # 行因别字段(项目/金额)被改而冻结, 但 Cost Code 仍是 auto。
                     # 默认(有签约): **只向合同对齐**(防双计, 审计 #1)——不从原始码重识别, 不动用户已审过
                     # 这行的其它识别。这维持落地前现状(对齐把码归回合同叶子码)。
@@ -1400,6 +1420,10 @@ class SplitEngine:
             rows.append(SplitRow(root_id, record.record_id, None, 1, 0,
                                  split_amount=source.total_minor / 100))
         for index, allocation in enumerate(allocations):
+            source_item = next(item for item in source.details
+                               if item.source_item_id == allocation.source_item_id)
+            expense = source_item.code if source_item.selected_code else allocation.code
+            caption = source_item.original_code_description
             identity = repr((allocation.source_item_id, allocation.project_id,
                              allocation.code, allocation.contract_id))
             row_id = (root_id if leaf_count == 1 else
@@ -1409,23 +1433,29 @@ class SplitEngine:
             row = SplitRow(row_id, record.record_id,
                 root_id if leaf_count > 1 else None,
                 3 if leaf_count > 1 else 0, index + 1,
-                project_name=project_name, cost_code=allocation.code,
+                project_name=project_name, cost_code=expense,
                 split_amount=allocation.amount_minor / 100, split_basis=allocation.basis,
                 recognized_project_id="" if allocation.project_id.startswith("raw:") else allocation.project_id,
                 recognized_project_name=project_name,
                 recognized_project_state="confirmed" if allocation.project_id and not allocation.project_id.startswith("raw:") else "unmatched",
-                recognized_cost_code=allocation.code,
-                recognized_cost_code_state="confirmed" if allocation.code else "unmatched",
+                recognized_cost_code=expense, recognized_cost_code_desc=caption,
+                recognized_cost_code_state="original" if caption else "confirmed" if expense else "unmatched",
                 warning_flags=(["assumed_average"] if allocation.assumed_average else [])
                     + ([] if allocation.project_id else ["no_project_name"])
                     + ([allocation.basis] if allocation.basis in SOURCE_CONTRACT_REVIEW_BASES else []))
             row.contract_allocation = asdict(allocation)
-            source_item = next(item for item in source.details
-                               if item.source_item_id == allocation.source_item_id)
             row.contract_allocation["source_work"] = {
                 "source_item_id": source_item.source_item_id,
                 "description": source_item.work_description,
             }
+            if source_item.selected_code:
+                row.contract_allocation["source_work"]["expense_code"] = expense
+                if caption:
+                    row.contract_allocation["source_work"]["original_code_description"] = caption
+            if source_item.original_price_minor is not None:
+                row.contract_allocation["source_work"].update(
+                    original_price_minor=source_item.original_price_minor, price_basis=source_item.price_basis)
+                row.warning_flags.append(source_item.price_basis)
             if source_item.item_supplier:
                 row.contract_allocation["source_work"]["item_supplier"] = True
             if source_item.invoice_components:

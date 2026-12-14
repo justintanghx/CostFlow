@@ -14,6 +14,19 @@ pytestmark = pytest.mark.unit
 
 
 class CostCodeUtilsTest(unittest.TestCase):
+    def test_expense_replacements_and_same_trade_terminal_label_do_not_change_dictionary(self):
+        self.assertEqual(normalise_cost_code("99-12-010103"), "99-12-010103")
+        index = CostCodeIndex([CostCodeEntry("07-24-0030", "Exterior Stucco Subcontractor"),
+                               CostCodeEntry("02-40-0010", "Demolition Labor"),
+                               CostCodeEntry("02-40-0030", "Demolition Subcontractor"),
+                               CostCodeEntry("01-21-0018", "Construction Admin")])
+        for label, code in [("009-2400 Stucco", "07-24-0030"),
+                            ("01-31-0021 | General Requirement - Deliver Fee", "01-21-0018"),
+                            ("02-40-0010 Existing Conditions - Demolition - Demolition Subcontractor", "02-40-0030")]:
+            self.assertEqual(flow_dictionary_cost_code(label, index), code)
+        self.assertEqual(dictionary_cost_code("009-2400 Stucco", index), "")
+        self.assertEqual(flow_dictionary_cost_code("02-40-0010", index), "02-40-0010")
+
     def test_incidental_fragments_cannot_choose_an_expense(self):
         from costflow.services.budget_recognition import recognize_split_cost_code
 

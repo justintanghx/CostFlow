@@ -136,6 +136,20 @@ class FlowDetail:
     code_protected: bool = False
     project_evidence: tuple[str, ...] = ()
     item_supplier: bool = False
+    # The source selection is independent of the contract's billing scope.
+    selected_code: bool = False
+    original_code_description: str = ""
+    original_price_minor: int | None = None
+    price_basis: str = ""
+
+
+def selected_expense_work(metadata, code):
+    """Accept only a selection bound to this exact item and current expense."""
+    work = (metadata or {}).get("source_work")
+    if (code and isinstance(work, dict) and work.get("expense_code") == code
+            and work.get("source_item_id") and work["source_item_id"] == metadata.get("source_item_id")):
+        return work
+    return {}
 
 
 def effective_supplier_key(derived, allocation):
@@ -374,6 +388,12 @@ def allocate_source_detail(
         source_name_match = bool(candidates)
     if detail.code_protected:
         candidates = [(c, line) for c, line in candidates if detail.code and line.code == detail.code]
+    if detail.selected_code:
+        from .contract_matching import _hier_match
+
+        coverage = None if detail.original_code_description else _hier_match(
+            {line.code for _, line in candidates}, detail.code)
+        candidates = [(c, line) for c, line in candidates if coverage and line.code == coverage[1]]
     if detail.invoice_relation_state == "priced_milestone":
         work = _text(detail.work_description)
         selected = [(c, line) for c, line in candidates

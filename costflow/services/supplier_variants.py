@@ -108,6 +108,17 @@ def _trade_family(name):
     """A complete trade stem, including the brand. No substring matching."""
     value = _name_key(name).replace("&", " and ")
     value = re.sub(r"\s+", " ", value).strip()
+    # Require the whole trading name. An initials prefix is removable only
+    # when witnessed by the expanded name (optionally omitting a modifier).
+    value = re.sub(r",?\s+(?:inc|llc)\.?$", "", value)
+    stone = re.fullmatch(r"(?:([a-z]{2,6})\s*-\s*)?(.+?) stone (?:tile )?(?:installer|installation)", value)
+    if stone:
+        initials = "".join(w[0] for w in stone[2].split())
+        if not stone[1] or stone[1] in {initials+"si", initials+"sti"}:
+            return stone[2].replace(" ", "")+"stoneinstaller"
+    lumber = re.fullmatch(r"(.+? lumber)(?: and hardwar[e]?)?", value)
+    if lumber:
+        return lumber[1].replace(" ", "")
     value = re.sub(r"\bde\dcor\b", "decor", value)
     value = re.sub(r"\bvallet(?= collections?\b)", "valley", value)
     value = re.sub(r"\bcollections?(?: and (?:rec|recollection|recycling))?$", "collection", value)
@@ -137,6 +148,7 @@ class SupplierVariants:
         self.families = defaultdict(list)
         self.standard = set()
         self.literal = defaultdict(set)
+        self.trading_stems = defaultdict(set)
         self.compact = defaultdict(set)
         self.prefix = defaultdict(set)
         self.forms = {}
@@ -176,6 +188,13 @@ class SupplierVariants:
             ):
                 continue
             self.literal[_name_key(name)].add(uid)
+            if not row.get("is_supplemental"):
+                stem = re.split(r"\bd\.?b\.?a\.?\s+", _name_key(name), maxsplit=1)
+                if len(stem) == 2:
+                    brand = re.sub(r"\s*\([^()]+\)\s*$", "", stem[0])
+                    compact_brand = re.sub(r"[\s.]+", "", brand)
+                    if len(compact_brand) >= 7:
+                        self.trading_stems[compact_brand].add(uid)
             family = _trade_family(name)
             if family:
                 self.families[family].append((uid, name))
@@ -206,6 +225,15 @@ class SupplierVariants:
 
     def target(self, raw):
         from .supplier_identity import _one_typo
+
+        stem = self.trading_stems.get(re.sub(r"[\s.]+", "", _name_key(raw)), ())
+        if len(stem) == 1:
+            return next(iter(stem))
+        contact = re.fullmatch(r"([a-z]{2,6} solutions) ([a-z]{3,} [a-z]{3,})", _name_key(raw))
+        if contact and not self.literal.get(contact[2]):
+            owners = self.literal.get(contact[1], ())
+            if len(owners) == 1:
+                return next(iter(owners))
 
         if not raw or non_supplier_label(raw) or re.search(r"\||\n", raw):
             return ""
@@ -255,7 +283,7 @@ class SupplierVariants:
                 return min(
                     group,
                     key=lambda x: (
-                        bool(re.search(r"de\dcor|vallet\b|rec(?:ollection)?$", x[1], re.I)),
+                        bool(re.search(r"de\dcor|vallet\b|rec(?:ollection)?$|hardwar$", x[1], re.I)),
                         -len(x[1]),
                         x[1],
                         x[0],

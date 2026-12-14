@@ -6,7 +6,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from costflow.services.cost_code_utils import looks_like_cost_code, normalise_cost_code
+from costflow.services.cost_code_utils import (
+    explicit_cost_code,
+    looks_like_cost_code,
+    normalise_cost_code,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +56,7 @@ def format_cost_code_display(
             raw_description = (
                 description_tokens[index] if index < len(description_tokens) else ""
             )
-            normalized = normalise_cost_code(raw_code)
+            normalized = explicit_cost_code(raw_code)
             code = (
                 normalized
                 if raw_description and looks_like_cost_code(normalized)

@@ -76,6 +76,14 @@ class FlowContractAlignTest(unittest.TestCase):
         self.eng._align_to_contract(row, _Rec(vid="V2"))  # 收款单位不匹配
         self.assertEqual(row.recognized_cost_code, "06-11-0020")
 
+    def test_bound_original_selector_is_independent_of_contract_scope(self):
+        row = _Row("06-11-0020")
+        row.cost_code = "06-11-0020"
+        rec = _Rec(vid="V1")
+        rec.raw = {"sw_cost_code": "06-11-0020 Framing Material"}
+        self.eng._align_to_contract(row, rec)
+        self.assertEqual(row.recognized_cost_code, "06-11-0020")
+
     def test_no_change_without_vendor(self):
         row = _Row("06-11-0020")
         self.eng._align_to_contract(row, _Rec())  # 无收款单位

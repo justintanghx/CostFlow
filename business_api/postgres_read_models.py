@@ -2579,7 +2579,8 @@ class PostgresReadModelProvider:
                          as flow_cost_code_display,
                        coalesce(flow_code_dictionary.all_matched, false)
                          as flow_cost_code_all_matched,
-                       coalesce(recognized_code_dictionary.description, '')
+                       coalesce(case when leaf.recognized_cost_code_state='original'
+                                     then leaf.recognized_cost_code_desc end, recognized_code_dictionary.description, '')
                          as recognized_cost_code_description,
                        {split_amount_sql} as split_amount,
                         {_flow_query_cell_sql('split_basis', split_amount_sql=split_amount_sql)} as split_basis,
