@@ -579,7 +579,7 @@ class DockerBackend:
             actual = self.inspect(name)
             require(
                 actual["Id"] == self.old[name]["Id"]
-                and actual["Image"] == self.current
+                and actual["Image"] == self.current_image(name)
                 and runtime(actual) == runtime(self.old[name]),
                 "Original container changed during drain",
             )
