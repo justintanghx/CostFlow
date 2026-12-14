@@ -520,7 +520,11 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
             projects.append({"original_name": caption, "property_reference": ref,
                              "reference_record": (source_key, row["record_key"])})
     if recognition_peers is not None:
-        recognition_peers.update(tuple(r["reference_record"]) for r in prior_ref_rows if r["property_reference"] in affected_refs)
+        resubmissions = {ref.split(":")[1] for ref in affected_refs if ref.startswith("resubmit:")}
+        for witness in prior_ref_rows:
+            ref = witness["property_reference"]
+            if ref in affected_refs or (ref.startswith("resubmit:") and ref.split(":")[1] in resubmissions):
+                recognition_peers.add(tuple(witness["reference_record"]))
     observed = source_project_captions(incoming)
     prior = [row["original_name"] for row in projects if row.get("original_priority", 3) == 2]
     declared = source_project_captions(incoming, declared_only=True)

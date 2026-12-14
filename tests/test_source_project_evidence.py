@@ -818,3 +818,57 @@ def test_short_address_does_not_unify_confirmed_different_cities():
         "874 Camino De Oro, San Jacinto, CA 92582", project_field=True,
     )] == ["B"]
     assert all(not hit.project_id for hit in finder.field_projects("874 Camino De Oro", project_field=True))
+
+
+def test_civic_ranges_and_combined_development():
+    finder = resolver([make_project("C", "111 & 113 Oak St, Example City, CA 94555")])
+    assert [h.original_name for h in finder.field_projects("801–805 Elm St", project_field=True)] == ["801-805 Elm St"]
+    assert [h.project_id for h in finder.field_projects(
+        "111 & 113 Oak St, Oak, CA 9455", project_field=True)] == ["C"]
+    assert len(finder.field_projects("111 & 115 Oak St, Oak, CA 9455", project_field=True)) != 1
+
+
+def test_declared_adu_requires_unambiguous_unit_evidence():
+    base = make_project("MAIN", "301 Birch Ct, Example City")
+    adu = make_project("SECOND", "301 Birch Ct, Example City (ADU)")
+    history = ["301 Birch Ct ADU Unit 2", "301 Birch Ct Unit 2"]
+    finder = ProjectResolver(ProjectIndex([base, adu], original_names=history))
+    for label in ("301 ADU", "301 Birch Ct ADU Unit 2", "301 Birch Ct Unit 2"):
+        assert [h.project_id for h in finder.declared_site_projects(label)] == ["SECOND"]
+    assert not any(h.project_id == "SECOND" for h in finder.declared_site_projects("301 Birch Ct Unit 3"))
+    other = make_project("THIRD", "301 Birch Ct Unit 2")
+    finder = ProjectResolver(ProjectIndex([base, adu, other], original_names=history))
+    assert [h.project_id for h in finder.declared_site_projects("301 Birch Ct Unit 2")] == ["THIRD"]
+
+
+def test_explicit_travel_list_keeps_city_only_share_unallocated():
+    result = adapt("123,456,Other City", work="Gas consumption")
+    assert [(d.project_id, d.amount_minor) for d in result.details] == [("A", 371), ("B", 371), ("", 371)]
+
+
+def test_resubmission_requires_matching_form_evidence_not_just_a_similar_door():
+    from costflow.services.source_flow_details import source_reference_captions
+
+    def row(request, address, amount, status="Approved"):
+        return dict(source_key="speed_lark", request_no=request, payee="Carpentry Supplies",
+                    source_record_id=request, sw_project_addr=address, amount=amount, status=status)
+
+    def resolve(case, peers):
+        finder = ProjectResolver(ProjectIndex([make_project("F", "7123 Faircrest Lake Cmn, Example City")],
+                                 reference_captions=source_reference_captions([case, *peers])))
+        result = adapt_source_transaction(case, project_resolver=finder, vendor_resolver=VendorResolver(VendorIndex([])),
+            code_index=CostCodeIndex([]), structured_details=[{"source_item_id": "x", "amount": case["amount"],
+                                                             "project": case["sw_project_addr"]}])
+        return result.details[0].project_id
+
+    wrong = row("202609020001", "7124 Faircrest Lk", 235, "Rejected")
+    approved = row("202609020002", "7123 Faircrest", 235)
+    assert resolve(wrong, [approved]) == "F"
+    for field, value in (("payee", "Other Payee"), ("amount", 236), ("request_no", "202609030002")):
+        assert resolve(wrong, [{**approved, field: value}]) != "F"
+    assert resolve({**wrong, "status": "Approved"}, [approved]) != "F"
+
+    old = [row(f"20260902000{i}", "7123 Faircrest Lake Cmn", price) for i, price in enumerate([54, 91, 312])]
+    batch = [row(f"20261001000{i}", "71230 Faircrest Lake Cmn", price) for i, price in enumerate([54, 91, 312])]
+    assert resolve(batch[0], old + batch[1:]) == "F"
+    assert resolve(batch[0], old[:2] + batch[1:]) != "F"

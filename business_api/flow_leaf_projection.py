@@ -1665,6 +1665,8 @@ async def _source_rows(
             order by source.source_key,source.record_key""",
             (source_key, source_key),
         )
+    from costflow.integrations.payment_original_source import REFUND_GROUP, missing_refund_projects
+
     from .linked_supplier import enrich_sources
 
     sources = [dict(row) for row in await cur.fetchall()]
@@ -1684,6 +1686,24 @@ async def _source_rows(
             if isinstance(packet, dict) and packet.get("tenant_key"):
                 candidates.append((source, {**source, "original_form": packet}))
         await enrich_sources(cur, ORG_ID, [row for _, row in candidates])
+        refunds = {s["record_key"]: (s, r["original_form"]) for s, r in candidates
+                   if s["source_key"] == "payment_lark" and any(
+                       isinstance(item, dict) and not item.get("project")
+                       and str(item.get("source_item_id")).startswith(REFUND_GROUP + ":")
+                       for item in r["original_form"].get("native_details") or ())}
+        if refunds:
+            await cur.execute("""
+                select applied_record_key, tenant_key, instance_code::text, approval_code::text, serial_number,
+                       jsonb_path_query_array(
+                           case when instance->>'form' is json array then (instance->>'form')::jsonb else '[]'::jsonb end,
+                           '$[*] ? (@.id == $id)', jsonb_build_object('id',%s::text)) as controls
+                from business_native_approval_instances where org_id=%s and applied_record_key=any(%s::text[])
+                """, (REFUND_GROUP, ORG_ID, list(refunds)))
+            for record in await cur.fetchall():
+                source, packet = refunds[record["applied_record_key"]]
+                if (source["request_no"] == record["serial_number"] and all(
+                        packet.get(key) == record[key] for key in ("tenant_key", "instance_code", "approval_code"))):
+                    source["observed_refund_projects"] = missing_refund_projects(packet, record["controls"])
         for source, row in candidates:
             for evidence_field in ("linked_supplier_name", "observed_payment_recipient"):
                 if row.get(evidence_field):
@@ -1970,6 +1990,18 @@ async def _project_authority_rows(cur: Any, *, include_original_names=False) -> 
             else:
                 rows.append(dict(name))
         from costflow.project_addresses import property_references
+        from costflow.services.source_flow_details import resubmission_reference
+
+        await cur.execute("""
+            select source_key,record_key,request_no,status,amount,payee,sw_project_addr,desc_details
+            from source_transactions where org_id=%s and coalesce(is_deleted,0)=0
+              and sw_project_addr ~ '^[0-9]{2,5} [a-zA-Z]{4}' and nullif(payee,'') is not null
+            """, (ORG_ID,))
+        for witness in await cur.fetchall():
+            if reference := resubmission_reference(witness):
+                ref, caption = reference
+                rows.append({"original_name": caption, "property_reference": ref,
+                             "reference_record": (witness["source_key"], witness["record_key"])})
 
         await cur.execute(
             """select s.source_key,s.record_key,item->>'project' caption,item->>'work_description' work

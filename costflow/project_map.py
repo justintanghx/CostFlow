@@ -646,6 +646,7 @@ class ProjectIndex:
     ):
         self.source_aliases = source_aliases or {}
         self.reference_captions = {}
+        self.resubmissions = {}
         self.observe_reference_captions(reference_captions)
         # Ordered financial captions are fallback scopes only. They never
         # become fuzzy master candidates or acquire a standard project ID.
@@ -856,6 +857,11 @@ class ProjectIndex:
             if road in DIRECTIONS and road not in label.direction:
                 continue
             if (road == label.street
+                    or road == label.street + " city" and not site.city
+                    or (len(road) >= 5 and label.street.startswith(road) and any(
+                        witness.street.startswith(road + " ")
+                        and witness.street.replace(" ", "") == label.street
+                        for witness in self.original_sites.get(site.door, ())))
                     or len(road) >= 4 and label.street.startswith(road + " ")
                     or len(road) == 1 and label.street.startswith(road)
                     or len(road) >= 6 and sorted(road) == sorted(label.street)):
@@ -875,6 +881,17 @@ class ProjectIndex:
         if reviewed:
             return reviewed
         if not owners:
+            # A copied development range can lose the first digit. Require
+            # an exact directory range sharing both the other endpoint and road.
+            if (not site.part and site.suffix and (span := re.fullmatch(r"(\d{4,5})-(\d{5,6})", site.door))
+                    and len(span[1]) + 1 == len(span[2]) and int(span[2]) - int(span[1]) > 1000):
+                full = span[2][0] + site.door
+                if 0 < int(span[2]) - int(span[2][0] + span[1]) < 100:
+                    candidates = [uid for uid, sites in self.catalog_sites.get(full, {}).items()
+                                  if any(s.suffix == site.suffix and replace(site, door=full).same_street(s)
+                                         for s in sites)]
+                    if len(candidates) == 1:
+                        return self._wrap(site.caption, self.by_id[candidates[0].upper()], "address_evidence", 0.9)
             suffixed = re.fullmatch(r"(\d+)([a-z])", site.door)
             if suffixed and self.catalog_sites.get(suffixed[1]):
                 if suffixed[2] in DIRECTIONS:
@@ -889,6 +906,22 @@ class ProjectIndex:
                         if any(label.part == site.part and site.same_street(label) for label in labels)]
             if len(specific) == 1:
                 return self._wrap(site.caption, specific[0], "site_part", 1.0)
+            # A source explicitly naming both "ADU" and its unit links that
+            # unit to a listed ADU only when no other unit or lot competes.
+            if not specific and re.fullmatch(r"(?:adu )?unit \w+", site.part):
+                unit = site.part.removeprefix("adu ")
+                related = [s for s in self.door_evidence.get(site.door, ())
+                           if s.part and site.same_street(replace(s, part=site.part))]
+                units = {s.part for s in related if s.part.startswith("adu unit ")}
+                subprojects = {uid for uid, labels in owners.items()
+                               if any(s.part and site.same_street(replace(s, part=site.part)) for s in labels)}
+                if (units == {"adu " + unit} and len(subprojects) == 1
+                        and len({s.city for s in related if s.city}) <= 1):
+                    uid = next(iter(subprojects))
+                    if any(s.part == "adu" and site.same_street(replace(s, part=site.part))
+                           and not (s.postal_code and site.postal_code and s.postal_code != site.postal_code)
+                           for s in owners[uid]):
+                        return self._wrap(site.caption, self.by_id[uid.upper()], "site_part", 1.0)
             defaults = [self.by_id[uid.upper()] for uid, labels in owners.items()
                         if self.by_id[uid.upper()].default_project_id
                         and any(self._compatible_stem(site, label) for label in labels)]
@@ -1020,6 +1053,10 @@ class ProjectIndex:
 
     def observe_reference_captions(self, pairs):
         for reference, caption in pairs:
+            if reference.startswith("resubmit:"):
+                _, key, request, amount, status, invoice = reference.split(":")
+                self.resubmissions.setdefault(key, set()).add((request, amount, status, invoice, caption))
+                continue
             if caption and re.search(r"\d", caption):
                 self.reference_captions.setdefault(reference, set()).add(caption)
 
@@ -1072,6 +1109,16 @@ class ProjectIndex:
         # Resolve against the whole source vocabulary, independent of row order.
         site = self._complete_street_label(self._located_site(site))
         neighbors = self.original_sites.get(site.door, ())
+        # A payroll label may append a tenant, facility and city initials.
+        # Keep the address only if another original form actually names it.
+        if site.door and not site.suffix and not site.part and not site.city:
+            facility = re.fullmatch(r"([a-z]{4,}) [a-z]+ (?:warehouse|showroom|office)(?: [a-z]{2})?", site.street)
+            if facility:
+                witnessed = {s for s in self.declared_streets.get(site.door, ())
+                             if s.street == facility[1] and not s.part}
+                if len(witnessed) == 1:
+                    site = next(iter(witnessed))
+
         def stem(street):
             street = re.sub(r"^the ", "", street)
             street = re.sub(r"^mac(?=[a-z])", "mc", street)
@@ -1582,6 +1629,10 @@ class ProjectResolver:
                     return self.field_projects(caption, project_field=True) or [ProjectResolution(door, original_name=caption)]
                 if any(m[2].casefold() in street.split() for street in self.index.directory_streets):
                     return [ProjectResolution(door, original_name=caption)]
+            if m := re.fullmatch(r"(\d{1,6})\s*([nsew]?)\s*\(?\s*(j?adu)\s*\)?", door, re.I):
+                qualified = " ".join(filter(None, m.groups()))
+                if hits := self._qualified_caption(qualified):
+                    return hits
             if m := re.fullmatch(r"(\d{1,6})\s*(\(?\s*(?:j?adu|lot|unit|apt)\s*#?\s*[\da-z]*\)?)", door, re.I):
                 part, tail = site_part(m[2].strip("() "))
                 if part and not tail.strip():
@@ -1645,10 +1696,24 @@ class ProjectResolver:
         if not catalog and not history and len(self.index.by_door.get(door, ())) == 1:
             project = self.index.by_door[door][0]
             return [self._from_project(door, project, "door", 1.0, "suggested")]
+        if not catalog and not history:
+            # Only named endpoints of an observed range attest to its street.
+            # A work entry for one door does not identify the whole range.
+            endpoints = {replace(s, door=door) for span, sites in self.index.door_evidence.items()
+                         if "-" in span and door in span.split("-") for s in sites if s.suffix and not s.part}
+            if len(endpoints) == 1:
+                return [ProjectResolution(door, original_name=next(iter(endpoints)).caption)]
         if history and len({site.city for site in history if site.city}) <= 1:
             names = {self.index.original_caption(site) for site in history}
             if len(names) == 1:
-                return [ProjectResolution(door, original_name=names.pop())]
+                name = names.pop()
+                if len(self.index.by_door.get(door, ())) == 1:
+                    project = self.index.by_door[door][0]
+                    if _name_key(project.name).startswith(_name_key(name) + " ") and not any(s.part for s in history):
+                        hit = self.resolve_token(name)
+                        if hit.project_id == project.project_id and hit.method == "exact_name":
+                            return [replace(hit, raw_token=door)]
+                return [ProjectResolution(door, original_name=name)]
         if (not history or len({site.postal_code for site in history if site.postal_code}) > 1
                 or any(not left.same_street(right) for left in history for right in history)):
             return [fallback]
@@ -2055,6 +2120,19 @@ class ProjectResolver:
         for component in project_label_positions(text, self):
             if "||" in component:
                 component = project_label_address(component, self)
+            # A complete pair of doors on the same road can identify one
+            # development even when the locality suffix has a truncated ZIP.
+            if project_field and (pair := re.fullmatch(
+                    r"(\d+\s*&\s*\d+\s+[a-z. ]+),\s*[a-z ]+,\s*CA\s+(\d{4})", str(component), re.I)):
+                doors = re.findall(r"\d+", pair[1])
+                combined = [p for p in self.index.by_door.get(doors[0], ())
+                            if _name_key(p.name.split(",")[0]) == _name_key(pair[1])
+                            and re.search(r"\b" + pair[2] + r"\d\b", p.name)]
+                if len(combined) == 1:
+                    hit = self.resolve_token(combined[0].name)
+                    if hit.project_id:
+                        results.setdefault(hit.key, replace(hit, raw_token=component))
+                        continue
             for label in numbered_address_parts(str(component or "")):
                 label = label.strip()
                 if not label or is_project_placeholder(label):

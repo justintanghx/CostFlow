@@ -13,6 +13,7 @@ SUFFIXES = {
     "boulevard": "blvd",
     "blv": "blvd",
     "circle": "cir",
+    "common": "cmn",
     "court": "ct",
     "drive": "dr",
     "drv": "dr",
@@ -244,9 +245,12 @@ def _site(match, tail):
             extra, _ = site_part(after_city[separator.end():])
             qualifier = " ".join(filter(None, (qualifier, extra)))
     else:
-        plain_city = re.fullmatch(r"\s*,\s*([a-z]+(?:[ -][a-z]+){0,3})\s*", remaining, re.I)
+        plain_city = re.fullmatch(
+            r"\s*,\s*([a-z]+(?:[ -][a-z]+){0,3})(?:\s+\((j?adu)\))?\s*", remaining, re.I)
         if plain_city and not NON_SITE.search(plain_city[1]):
             city_name = re.sub(r"\s+ca$", "", plain_city[1].casefold())
+            if plain_city[2] and not qualifier:
+                qualifier = plain_city[2].casefold()
     if not qualifier and (letter := UNIT_LETTER.match(tail)):
         qualifier = f"unit {letter[1].upper()}"
         if next_city := LOCALITY.match(tail[letter.end():]):
@@ -334,7 +338,8 @@ def normalize_street_layout(text):
 
 
 def separate_postal_address_list(text):
-    """Separate a state and ZIP from the next civic address."""
+    """Normalize civic ranges and separate a state and ZIP from the next address."""
+    text = re.sub(r"(?<=\d)[‐‑‒–—−](?=\d)", "-", text)
     return re.sub(r"\b((?:CA|SCA|California)\s+\d{5}(?:-\d{4})?)\s*(?:/|&|and)\s*(?=\d+[a-z]?\s+[a-z])",
                   r"\1; ", text, flags=re.I)
 

@@ -121,6 +121,9 @@ class PaymentOriginalAdapter:
         )
 
 
+REFUND_GROUP = "widget17849130294380001"
+
+
 def native_payment_details(instance, *, amount_controls=None):
     """Project registered Payment line items and optionally return their source amount controls."""
     if str(instance.get("approval_code") or "").lower() != "bd3715b7-879f-4014-b3cb-43d3eff9fdb5":
@@ -140,7 +143,7 @@ def native_payment_details(instance, *, amount_controls=None):
         "widget17677488583790001": ("widget17891537855200001", ("widget17677489238850001","widget17677489410120001"),
                                     "widget17677488584280001", "widget17677488584760001"),
         "widget16794530484870001": (None, (), "widget0", "widget17674123004970001"),
-        "widget17849130294380001": ("widget17849130829200001", (), "widget17849131739050001", "widget17849131551240001"),
+        REFUND_GROUP: ("widget17849130829200001", (), "widget17849131739050001", "widget17849131551240001"),
     }
     rows = []
     seen = set()
@@ -159,7 +162,9 @@ def native_payment_details(instance, *, amount_controls=None):
         fields = {code:("code","radioV2") for code in codes}
         fields.update({reason:("work_description","textarea"),amount:("amount","amount")})
         if project:
-            fields[project] = ("project", "input" if gid == "widget17849130294380001" else "radioV2")
+            fields[project] = ("project", "input" if gid == REFUND_GROUP else "radioV2")
+            if gid == REFUND_GROUP:
+                fields["widget17891538470280001"] = ("project", "radioV2")
         for ordinal, controls in enumerate(group["value"]):
             if not isinstance(controls,list):
                 raise ValueError("native_payment_detail_row_invalid")
@@ -207,6 +212,25 @@ def native_payment_details(instance, *, amount_controls=None):
                 row["project_evidence"] = evidence
             rows.append(row)
     return rows or None
+
+
+def missing_refund_projects(packet, groups):
+    """Replay the registered refund picker against the exact saved rows only."""
+    try:
+        observed = native_payment_details({"approval_code": packet["approval_code"], "form": groups})
+        saved = [item for item in packet["native_details"]
+                 if str(item.get("source_item_id")).startswith(REFUND_GROUP + ":")]
+        result = {}
+        for old, new in zip(saved, observed or (), strict=True):
+            if (old["source_item_id"] != new["source_item_id"]
+                    or money_minor(old["amount"]) != money_minor(new["amount"])
+                    or old.get("work_description") != new.get("work_description")):
+                return {}
+            if not old.get("project") and isinstance(new.get("project"), str):
+                result[old["source_item_id"]] = new["project"]
+        return result
+    except (KeyError, ValueError, TypeError):
+        return {}
 
 
 def verified_payment_contract_supplier(evidence, index, request_no):

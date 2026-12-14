@@ -4,6 +4,7 @@ This adapter never loads split_rows or inferred prior allocations. A caller may
 supply structured rows only after decoding a verified upstream detail schema.
 """
 
+import hashlib
 import json
 import re
 import unicodedata
@@ -117,8 +118,69 @@ def project_field_captions(value, *, declared):
                  if site.suffix or not site.door)
 
 
+def resubmission_reference(source):
+    """Bucket original single-site requests for comparison, never by project code."""
+    label = str(source.get("sw_project_addr") or "").strip()
+    supplier = " ".join(str(source.get("payee") or "").casefold().split())
+    request = str(source.get("request_no") or "")
+    if (not re.fullmatch(r"20\d{10}", request) or len(supplier) < 4
+            or source.get("status") not in {"Approved", "Rejected", "Recalled", "Under Review"}
+            or not (road := re.fullmatch(r"\d{2,5}\s+([a-z]{4,})\b[a-z .,()]*", label, re.I))):
+        return None
+    try:
+        amount = money_minor(source.get("amount"))
+    except ValueError:
+        return None
+    if amount <= 0:
+        return None
+    bucket = (str(source.get("source_key") or ""), supplier, road[1].casefold())
+    key = hashlib.sha256(json.dumps(bucket).encode()).hexdigest()
+    invoice = re.search(r"\binv(?:oice)?\s*#\s*(\d+)", str(source.get("desc_details")), re.I)
+    return f"resubmit:{key}:{request}:{amount}:{source['status']}:{invoice[1] if invoice else ''}", label
+
+
+def _resubmitted_site(source, label, resolver):
+    reference = resubmission_reference(source)
+    if not reference or reference[1] != label:
+        return None
+    _, key, request, amount, status, invoice = reference[0].split(":")
+    door, road = label.casefold().split(maxsplit=1)
+    if door in resolver.index.by_door or re.search(r"\b(?:lot|unit|apt|adu|suite)\b", road):
+        return None
+    records = resolver.index.resubmissions.get(key, ())
+    amounts = {v for req, v, _, _, text in records if req[:8] == request[:8] and text == label}
+    candidates = {}
+    for req, cents, state, ref_invoice, text in records:
+        if req == request or cents != amount or text == label:
+            continue
+        number, street = text.casefold().split(maxsplit=1)
+        # A rejected or recalled request and a same-day approved replacement
+        # need a matching address stem as well as the identical payee and amount.
+        replaced = (status in {"Rejected", "Recalled"} and state == "Approved" and req[:8] == request[:8]
+                    and (door == number or len(door) == len(number) and len(door) >= 4
+                         and sum(a != b for a, b in zip(door, number, strict=True)) == 1))
+        # An extra trailing zero must be corroborated by the entire batch
+        # of at least three distinct prices at an independently listed site.
+        repeated = (door == number + "0" and len(amounts) >= 3 and number in resolver.index.by_door
+                    and road == re.sub(r"\s*\(adu\),?$", "", street).strip(" ,")
+                    and amounts <= {v for prior, v, _, _, title in records
+                                    if prior[:8] < request[:8] and re.sub(r"\s*\(adu\),?$", "", title.casefold()).strip(" ,") == f"{number} {road}"})
+        if not (replaced or repeated):
+            continue
+        if replaced and not (invoice and invoice == ref_invoice and number == door):
+            if (len(road.split()[0]) < 6 or road.split()[0] != street
+                    or len(road.split()) > 2 or invoice or ref_invoice):
+                continue
+        matches = resolver.field_projects(text, project_field=True)
+        if len(matches) == 1 and (matches[0].project_id or replaced and number == door):
+            candidates[matches[0].key] = replace(matches[0], raw_token=label)
+    return next(iter(candidates.values())) if len(candidates) == 1 else None
+
+
 def source_reference_captions(sources):
     for source in sources:
+        if reference := resubmission_reference(source):
+            yield reference
         raw = source.get("raw_json") or {}
         if isinstance(raw, str):
             try:
@@ -297,6 +359,10 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
                 return [("work_description", targets[0])]
     primary_sites = site_mentions(primary, project_field=True)
     primary_matches = resolver.field_projects(primary, project_field=True) if primary else []
+    if (single_item and primary and len(primary_matches) == 1 and not primary_matches[0].project_id
+            and primary_matches[0].method != "location_conflict" and primary.casefold() not in resolver.ignores
+            and (correction := _resubmitted_site(source, primary, resolver))):
+        return [("project", correction)]
     if not primary_matches and primary.casefold() not in resolver.ignores:
         listings = re.findall(r"\blisting expense for\s+(\d{1,6}),?\s+"
                               r"([a-z][a-z .'-]+?,\s*[a-z .'-]+?,\s*[a-z ]+\s+\d{5})"
@@ -762,13 +828,20 @@ def _quantity_site_schedule(entry, resolver):
 def _mixed_site_schedule(entry, resolver):
     """Preserve every declared destination in a mixed payroll list, including unlocated ones."""
     label = str(entry.get("project") or entry.get("header_project") or "")
-    if "/" not in label or not re.search(r"\bpayroll\b", str(entry.get("work_description") or ""), re.I):
-        return []
     work = str(entry.get("work_description") or "")
+    travel = re.fullmatch(r"\s*(?:\d{2,5}\s*,\s*){2,}[a-z][a-z ]+ city\s*", label, re.I)
+    if travel:
+        if not re.search(r"\b(?:gas|mileage|travel|fuel)\b", work, re.I):
+            return []
+    elif "/" not in label or not re.search(r"\bpayroll\b", work, re.I):
+        return []
     if re.search(r"\$|\b(?:days?|hrs?|hours?|rate|amounts?)\b", work, re.I):
         return []
-    parts = [p.strip() for p in label.split("/")]
-    if (not any(re.fullmatch(r"\d{2,5}", p) for p in parts)
+    parts = [p.strip() for p in label.split("," if travel else "/")]
+    if travel and not all(resolver.index.catalog_sites.get(n) or resolver.index.door_evidence.get(n)
+                          for n in parts[:-1]):
+        return []
+    if not travel and (not any(re.fullmatch(r"\d{2,5}", p) for p in parts)
             or not any(re.fullmatch(r"[a-z][a-z ]+ (?:lot|unit)\s*\d+[a-z]?", p, re.I) for p in parts)
             or not all(re.fullmatch(r"[\w -]{1,45}", p) for p in parts)):
         return []
@@ -1062,6 +1135,11 @@ def adapt_source_transaction(
             entries = []
         else:
             entries = deepcopy(list(structured_details))
+            if native_instance and source.get("source_key") == "payment_lark":
+                observed = source.get("observed_refund_projects") or {}
+                for entry in entries:
+                    if not entry.get("project") and (title := observed.get(entry.get("source_item_id"))):
+                        entry["project"] = title
     else:
         amounts = _positions(source.get("flow_split_amount"))
         if not amounts:

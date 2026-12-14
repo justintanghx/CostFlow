@@ -349,3 +349,27 @@ def test_payment_preserves_earlier_project_input_on_each_expense_line():
     rows[0].append({"id": "widget17891537419350001", "name": "Project", "type": "radioV2", "value": "C"})
     with pytest.raises(ValueError, match="control_invalid"):
         native_payment_details(instance)
+
+
+def test_refund_picker_replays_by_native_row_and_amount():
+    from costflow.integrations.payment_original_source import (
+        missing_refund_projects,
+        native_payment_details,
+    )
+
+    def item(title, value):
+        return [{"id": "widget17891538470280001", "name": "Project ID and Name", "type": "radioV2", "value": title},
+                {"id": "widget17849131551240001", "name": "Refund Amount", "type": "amount", "value": value}]
+
+    form = [{"id": "widget17849130294380001", "type": "fieldList",
+             "value": [item("P01 | 101 Oak Dr", 42), item("P02 | 102 Pine Rd", 20)]}]
+    approval = "bd3715b7-879f-4014-b3cb-43d3eff9fdb5"
+    fresh = native_payment_details({"approval_code": approval, "form": form})
+    assert [(row["project"], row["amount"]) for row in fresh] == [("P01 | 101 Oak Dr", 42), ("P02 | 102 Pine Rd", 20)]
+    saved = [{k: v for k, v in row.items() if k != "project"} for row in fresh]
+    packet = {"approval_code": approval, "native_details": saved}
+    assert missing_refund_projects(packet, form) == {r["source_item_id"]: r["project"] for r in fresh}
+    saved[0]["project"] = "preserved"
+    assert missing_refund_projects(packet, form) == {fresh[1]["source_item_id"]: "P02 | 102 Pine Rd"}
+    form[0]["value"].reverse()
+    assert missing_refund_projects(packet, form) == {}
