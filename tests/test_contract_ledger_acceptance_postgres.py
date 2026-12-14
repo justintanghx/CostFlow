@@ -1,6 +1,7 @@
 """Focused readbacks for the independently reproduced contract ledger regressions."""
 
 import asyncio
+import base64
 import json
 import uuid
 from decimal import Decimal
@@ -19,18 +20,81 @@ from business_api.authority_jobs import _rebuild_contract_attributions
 from business_api.file_imports import apply_business_file_import, parse_import_file
 from business_api.impact import ImpactGraph
 from business_api.models import UserContext
-from business_api.postgres_read_models import PostgresReadModelProvider
+from business_api.postgres_read_models import PostgresReadModelProvider, _a8_scope_hash
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.project_rollup_jobs import _load_p1_project_financial_facts
 from business_api.repository import MutationRejected
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_business_api_read_models import _client, _headers
 from tests.test_contract_financial_rollup import CODE, _source_contract
 from tests.test_master_edit_history_postgres import _commit
 
 postgres_dsn = _postgres_dsn
 PROJECT = "project-1"
 USER = UserContext(user_id="contract-acceptance", role="super_admin", project_ids=[PROJECT])
+
+
+def test_contract_ledger_https_paginates_empty_and_null_projects(postgres_dsn):
+    contracts = [
+        ("contract-f", "project-2"),
+        ("contract-d", PROJECT),
+        ("contract-c", ""),
+        ("contract-a", ""),
+        ("contract-e", PROJECT),
+        ("contract-b", None),
+    ]
+    with Connection.connect(postgres_dsn) as conn, conn.cursor() as cur:
+        cur.executemany(
+            "insert into cloud_contract_ledger(id,org_id,project_id) values(%s,'local',%s)",
+            contracts,
+        )
+    provider = PostgresReadModelProvider(postgres_dsn)
+    try:
+        client = _client(read_model_provider=provider)
+        path = "/read-models/contract-ledger"
+
+        def page(**params):
+            return client.get(path, params={"limit": 2, **params}, headers=_headers())
+
+        first = page()
+        assert first.status_code == 200
+        payload = first.json()["payload"]
+        first_cursor = payload["next_cursor"]
+        assert first_cursor
+        observed = [(row["id"], row["project_id"]) for row in payload["contracts"]]
+        for _ in range(2):
+            assert payload["has_more"] and payload["next_cursor"]
+            following = page(cursor=payload["next_cursor"])
+            assert following.status_code == 200
+            payload = following.json()["payload"]
+            observed.extend((row["id"], row["project_id"]) for row in payload["contracts"])
+        assert observed == sorted(contracts)
+        assert not payload["has_more"] and not payload["next_cursor"]
+
+        scoped = page(project_ids=PROJECT)
+        assert scoped.status_code == 200
+        assert [row["id"] for row in scoped.json()["payload"]["contracts"]] == ["contract-d", "contract-e"]
+        wrong_scope = page(cursor=first_cursor, project_ids=PROJECT)
+        assert wrong_scope.status_code == 400
+        assert wrong_scope.json()["code"] == "invalid_cursor"
+
+        key = json.loads(base64.urlsafe_b64decode(first_cursor + "=" * (-len(first_cursor) % 4)))
+        for invalid in (
+            ["wrong-revision", *key[1:]],
+            [*key[:-1], ""],
+            [*key[:2], None, key[-1]],
+            [key[0], _a8_scope_hash("contract_ledger:"), "project-1", "contract-d"],
+        ):
+            cursor = base64.urlsafe_b64encode(json.dumps(invalid).encode()).decode().rstrip("=")
+            response = page(cursor=cursor)
+            assert response.status_code == 400
+            assert response.json()["code"] == "invalid_cursor"
+        malformed = page(cursor="not-a-cursor")
+        assert malformed.status_code == 400
+        assert malformed.json()["code"] == "invalid_cursor"
+    finally:
+        provider.close()
 
 
 async def _setup(repository):

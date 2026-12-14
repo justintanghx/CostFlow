@@ -3310,7 +3310,6 @@ class PostgresReadModelProvider:
                       coalesce((select business.revision from business_revisions business
                         where business.entity_key='contract_ledger:' || cloud_contract_ledger.id),
                         revision) as revision, updated_at""",
-            order_by="project_id asc, id asc",
             cursor_columns=("project_id", "id"),
             rows_key="contracts",
             projection_revision=_a8_component_revision(
@@ -3542,7 +3541,6 @@ class PostgresReadModelProvider:
                         where project.org_id=cloud_cost_snapshots.org_id
                           and project.project_id=cloud_cost_snapshots.project_id
                           and coalesce(project.is_deleted,0)=0 limit 1),'') as project_name""",
-            order_by="project_id asc, id asc",
             cursor_columns=("project_id", "id"),
             rows_key="snapshots",
         )
@@ -3561,7 +3559,6 @@ class PostgresReadModelProvider:
         cursor: str,
         table: str,
         select: str,
-        order_by: str,
         cursor_columns: tuple[str, str],
         rows_key: str,
         projection_revision: str = "",
@@ -3584,21 +3581,29 @@ class PostgresReadModelProvider:
             scope_params,
         )[0]
         projection_revision = projection_revision or str(_int(revision_row.get("revision")))
-        scope_hash = _a8_scope_hash(f"{read_model}:{','.join(project_scope)}")
+        contract_ledger = read_model == "contract_ledger"
+        cursor_scope = f"{read_model}:{','.join(project_scope)}"
+        if contract_ledger:
+            # Cursors issued with the old NULL ordering must start a new scan.
+            cursor_scope += ":null_project_id_as_empty"
+        scope_hash = _a8_scope_hash(cursor_scope)
         after = _decode_a8_cursor(
-            cursor, projection_revision=projection_revision, scope_hash=scope_hash
+            cursor, projection_revision=projection_revision, scope_hash=scope_hash,
+            contract_ledger=contract_ledger,
         )
         first_column, second_column = cursor_columns
+        # Contract headers without a project share one sort key, including SQL NULL.
+        first_sort_key = f"coalesce({first_column}, '')" if contract_ledger else first_column
         where = ""
         params = scope_params
         if after:
-            where = f" and ({first_column}, {second_column}) > (%s, %s)"
+            where = f" and ({first_sort_key}, {second_column}) > (%s, %s)"
             params += after
         rows = self._fetchall(
             f"""select {select}
                 from {table}
                 where org_id=%s{scope_sql} and coalesce(is_deleted, 0)=0 {where}
-                order by {order_by}
+                order by {first_sort_key} asc, {second_column} asc
                 limit %s""",
             params + (clean_limit + 1,),
         )
@@ -3607,10 +3612,14 @@ class PostgresReadModelProvider:
         next_cursor = ""
         if has_more and page_rows:
             last = page_rows[-1]
+            key = (
+                (last[first_column] or "", last[second_column])
+                if contract_ledger else (_text(last.get(first_column)), _text(last.get(second_column)))
+            )
             next_cursor = _encode_a8_cursor(
                 projection_revision=projection_revision,
                 scope_hash=scope_hash,
-                key=(_text(last.get(first_column)), _text(last.get(second_column))),
+                key=key,
             )
         payload = {
             "schema_version": f"a8_{read_model}.v1",
@@ -6073,6 +6082,7 @@ def _decode_a8_cursor(
     projection_revision: str,
     scope_hash: str,
     key_size: int = 2,
+    contract_ledger: bool = False,
 ) -> tuple[str, ...] | None:
     clean = _text(cursor)
     if not clean:
@@ -6087,10 +6097,15 @@ def _decode_a8_cursor(
         or len(value) != key_size + 2
         or _text(value[0]) != _text(projection_revision)
         or _text(value[1]) != scope_hash
-        or not all(_text(item) for item in value[2:])
     ):
         raise InvalidReadModelCursor("A8 read-model cursor does not match this revision or scope")
-    return tuple(_text(item) for item in value[2:])
+    if contract_ledger:
+        project_id, contract_id = value[2:]
+        if isinstance(project_id, str) and isinstance(contract_id, str) and contract_id.strip():
+            return project_id, contract_id
+    elif all(_text(item) for item in value[2:]):
+        return tuple(_text(item) for item in value[2:])
+    raise InvalidReadModelCursor("A8 read-model cursor does not match this revision or scope")
 
 
 def _a8_canonical_hash(payload: Mapping[str, Any]) -> str:
