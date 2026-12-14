@@ -31,6 +31,23 @@ def flow(code='', amount=10000, **kwargs):
     return FlowDetail('source-row-1', 'p975', 'v1', amount, code, **kwargs)
 
 
+def test_priced_milestones_never_use_unrelated_contract_balances():
+    from costflow.services.source_flow_details import _priced_milestones
+
+    item = flow(amount=15000000, work_description=(
+        "6- After roof install $50,000.00\n10- After floor & tiles installation $50,000.00\n"
+        "13- After exterior finish $50,000.00\nInvoice Amount: $150,000.00"))
+    parts = _priced_milestones(item)
+    roofing = replace(contract("r"), scope="Roofing")
+    pool = allowed(roofing, replace(contract("t"), scope="Tiles"), replace(contract("s"), scope="Stucco"))
+    result = allocate_original_flow(item.amount_minor, parts, pool)
+    assert len({r.source_item_id for r in result}) == 3
+    assert [(r.contract_id, r.amount_minor) for r in result] == [("r", 5000000), ("", 5000000), ("", 5000000)]
+    assert all(r.basis == "source_contract_source_item_review" for r in result[1:])
+    assert not allocate_source_detail(parts[0], allowed(roofing, replace(contract("r2"), scope="Roofing")))[0].contract_id
+    assert len(_priced_milestones(replace(item, amount_minor=item.amount_minor+1))) == 1
+
+
 @pytest.mark.parametrize('value, expected', [('0', 0), (0, 0), ('27426.21', 2742621), ('-0.01', -1), ('1.005', 101)])
 def test_money_minor(value, expected):
     assert money_minor(value) == expected

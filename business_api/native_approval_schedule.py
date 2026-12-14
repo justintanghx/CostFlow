@@ -44,8 +44,11 @@ async def _evidence_gaps(conn, settings, template, as_of):
         where observed_at is null or (observed_at<%(today)s and (missing or not applied or
               exists (select 1 from business_flow_projection_leaf_rows l
                       where l.org_id=%(org)s and l.source_key=%(source)s and l.record_key=c.record_key
-                        and l.is_leaf and coalesce(l.recognized_project_state,'') not in ('user','manual_override','ignored')
-                        and lower(btrim(coalesce(l.recognized_project_name,''))) in ('','all projects'))
+                        and l.is_leaf and (
+                          (coalesce(l.recognized_project_state,'') not in ('user','manual_override','ignored')
+                            and lower(btrim(coalesce(l.recognized_project_name,''))) in ('','all projects'))
+                          or (coalesce(l.recognized_cost_code_state,'') not in ('user','manual_override','ignored')
+                            and nullif(btrim(l.recognized_cost_code),'') is null)))
               or exists (select 1 from business_vendor_resolution_rows v
                          where v.org_id=%(org)s and v.source_key=%(source)s and v.record_key=c.record_key
                            and nullif(btrim(v.recognized_vendor_name),'') is null)))

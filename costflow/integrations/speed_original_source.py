@@ -282,6 +282,23 @@ def verified_speed_currency(proof, *, record, table_id, request_no, amount):
     if not valid:
         raise ValueError("speed_approval_currency_unverified")
     return "USD"
+
+
+def missing_expense_code(value):
+    return str(value or "").strip().casefold() in {"", "-", "n/a", "na", "none", "not applicable"}
+
+
+def selected_expense_code(cells):
+    """Use the most specific non-placeholder selection of a single form or item."""
+    for label in ("Cost Code Detail", "Cost Code Level 3", "Hard Cost Cost Code",
+                  "Cost Code", "Cost Code Level 2", "Cost Code Level 1"):
+        choices = {c["value"].strip() for c in cells if isinstance(c, dict) and c.get("name") == label
+                   and isinstance(c.get("value"), str) and not missing_expense_code(c["value"])}
+        if choices:
+            return choices.pop() if len(choices) == 1 else ""
+    return ""
+
+
 def native_speed_details(form):
     """Read each Payment Details fieldList row without flattening sibling controls."""
     roles = {"Project ID and Name": "project", "Project Name": "project", "Project": "project",
@@ -307,9 +324,16 @@ def native_speed_details(form):
             value = cell.get("value")
             if value in ("", None):
                 continue
+            if key == "code" and missing_expense_code(value):
+                row.setdefault(key, value)
+                continue
+            if key == "code" and missing_expense_code(row.get(key)):
+                row.pop(key, None)
             if key in row or not isinstance(value, (str, int, float)) or isinstance(value, bool):
                 raise ValueError("native_speed_detail_control_invalid")
             row[key] = value
+        if missing_expense_code(row.get("code")) and (selected := selected_expense_code(cells)):
+            row["code"] = selected
         if not set(roles.values()).intersection(row):
             raise ValueError("native_speed_no_recognized_detail")
         if evidence := form_project_text(cells, observed_work=row.get("work_description")):

@@ -14,6 +14,28 @@ pytestmark = pytest.mark.unit
 
 
 class CostCodeUtilsTest(unittest.TestCase):
+    def test_incidental_fragments_cannot_choose_an_expense(self):
+        from costflow.services.budget_recognition import recognize_split_cost_code
+
+        index = CostCodeIndex([CostCodeEntry("07-21-0000", "Insulation"),
+                               CostCodeEntry("08-70-0020", "Hardware Materials")])
+        for detail in ("Consultation Fee", "For Record Only - Smith Hardware\nMaterials", "Materials",
+                       "Hardware Materials - $500\nEquipment - $800", "Hardware materials and labor",
+                       "Hardware Materials / Tools"):
+            self.assertEqual(recognize_split_cost_code("", detail, index)[0], "")
+        self.assertEqual(recognize_split_cost_code("", "Hardware materials delivery", index)[0], "08-70-0020")
+
+    def test_expense_uses_scope_phrases_and_separate_work_lines(self):
+        from costflow.services.budget_recognition import recognize_split_cost_code
+
+        index = CostCodeIndex([CostCodeEntry("01-74-0019", "Waste Management", scope_en="Includes dumpster rental"),
+                               CostCodeEntry("01-56-0000", "Temp Fencing"),
+                               CostCodeEntry("22-00-0000", "Plumbing"), CostCodeEntry("32-36-0000", "Fence")])
+        for detail, code in [("10 yard dumpster rental", "01-74-0019"), ("Fence repair", "32-36-0000"),
+                             ("For record only (temporary fence rental)", "01-56-0000"),
+                             ("Plumbing Pros\nMaterials", ""), ("Fence repair\nPlumbing work", "")]:
+            self.assertEqual(recognize_split_cost_code("", detail, index)[0], code)
+
     def test_expense_code_recovery_keeps_strict_dictionary_lookup_separate(self):
         index = CostCodeIndex([CostCodeEntry("08-50-0020", "Window Materials")])
         self.assertEqual(flow_dictionary_cost_code("008-5020 Window Materials", index), "08-50-0020")
@@ -38,6 +60,21 @@ class CostCodeUtilsTest(unittest.TestCase):
         self.assertEqual(normalise_cost_code("006-1110"), "06-11-0010")
         self.assertEqual(normalise_cost_code("010-1400 Signage"), "10-14-0000")
         self.assertEqual(normalise_cost_code("not a code"), "not a code")
+
+    def test_retired_expense_requires_unique_label_in_same_division(self):
+        index = CostCodeIndex([CostCodeEntry("09-02-0020", "Interior Finishes Materials"),
+                               CostCodeEntry("09-02-0010", "Interior Finishes Labor"),
+                               CostCodeEntry("01-74-0012", "Final Cleaning")])
+        for text, expected in (("009-0020 Interior Finishes Material", "09-02-0020"),
+                               ("01-74-0023 | Final Cleaning", "01-74-0012"),
+                               ("09-00-0010 Finishes - Interior Finishes Labour", "09-02-0010")):
+            self.assertEqual(flow_dictionary_cost_code(text, index), expected)
+            self.assertEqual(dictionary_cost_code(text, index), "")
+        for text in ("09-00-0020", "008-0020 Interior Finishes Material", "009-00201 Interior Finishes Material",
+                     "009-0020 Interior Finishes Material | 009-0010", "09-04-0070 Materials"):
+            self.assertEqual(flow_dictionary_cost_code(text, index), "")
+        other = CostCodeIndex([*index.ordered, CostCodeEntry("09-15-0020", "Interior Finishes Material")])
+        self.assertEqual(flow_dictionary_cost_code("009-0020 Interior Finishes Materials", other), "")
 
     def test_looks_like_cost_code_requires_canonical_shape(self):
         self.assertTrue(looks_like_cost_code("04-02-0010"))

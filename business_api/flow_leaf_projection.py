@@ -348,6 +348,7 @@ async def _project_source_rows(cur, sources, *, source_key, source_records, outp
                         deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[index]),
                         scope_recomputed="_scope_allocations" in source,
                         source_bound=_source_bound_rules(source, source_bound),
+                        expense_index=scope_engine.cost_code_index if source_bound else None,
                         project_index=_project_index,
                         original_project=(source.get("_original_source") or source).get("sw_project_addr", ""),
                         project_identities=project_identities,
@@ -1229,6 +1230,7 @@ def _project_initialized_copy_lane(
                     scope_recomputed="_scope_allocations" in source,
                     source_bound=_source_bound_rules(source, getattr(_WORKER_ENGINE.contract_index, "source_mode", False)),
                     project_index=_WORKER_PROJECT_INDEX,
+                    expense_index=_WORKER_ENGINE.cost_code_index,
                     original_project=(source.get("_original_source") or source).get("sw_project_addr", ""),
                     project_identities=_WORKER_PROJECT_IDENTITIES,
                 )
@@ -1448,6 +1450,7 @@ def _project_manual_copy_chunk(
                 deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[source_index]),
                 scope_recomputed="_scope_allocations" in source,
                 source_bound=_source_bound_rules(source, getattr(engine.contract_index, "source_mode", False)),
+                expense_index=engine.cost_code_index,
                 project_index=project_index, project_identities=project_identities or identities)
         else:
             completed_rows = manual_rows
@@ -1666,6 +1669,7 @@ async def _source_rows(
             (source_key, source_key),
         )
     from costflow.integrations.payment_original_source import REFUND_GROUP, missing_refund_projects
+    from costflow.integrations.speed_original_source import missing_expense_code
 
     from .linked_supplier import enrich_sources
 
@@ -1704,6 +1708,34 @@ async def _source_rows(
                 if (source["request_no"] == record["serial_number"] and all(
                         packet.get(key) == record[key] for key in ("tenant_key", "instance_code", "approval_code"))):
                     source["observed_refund_projects"] = missing_refund_projects(packet, record["controls"])
+        # Older Speed packets retained NA even when the same control group
+        # supplied a usable parent. Re-read only the exactly bound archive.
+        speed = {s["record_key"]: (s, r["original_form"]) for s, r in candidates
+                 if s["source_key"] == "speed_lark" and any(
+                     isinstance(item, dict) and missing_expense_code(item.get("code"))
+                     for item in r["original_form"].get("native_details") or ())}
+        if speed:
+            from costflow.integrations.native_approval_source import native_source_values
+
+            await cur.execute("""select applied_record_key,tenant_key,instance_code::text,approval_code::text,
+                    serial_number,instance from business_native_approval_instances
+                    where org_id=%s and applied and applied_record_key=any(%s::text[])
+                    and instance->>'form' like '%%Cost Code%%'""", (ORG_ID, list(speed)))
+            for record in await cur.fetchall():
+                source, packet = speed[record["applied_record_key"]]
+                if (source["request_no"] != record["serial_number"] or any(
+                        packet.get(key) != record[key] for key in ("tenant_key", "instance_code", "approval_code"))):
+                    continue
+                try:
+                    observed = native_source_values(record["instance"], record["tenant_key"])["raw_json"]["_original_form"]
+                except (ValueError, TypeError, KeyError):
+                    continue
+                if any(observed.get(key) != packet.get(key) for key in (
+                        "instance_code", "request_no", "approval_code", "total_minor", "currency")):
+                    continue
+                source["observed_expense_codes"] = {
+                    item["source_item_id"]: {"amount": str(item.get("amount")), "code": item["code"]}
+                    for item in observed["native_details"] if item.get("code")}
         for source, row in candidates:
             for evidence_field in ("linked_supplier_name", "observed_payment_recipient"):
                 if row.get(evidence_field):
@@ -2118,7 +2150,11 @@ async def _cost_code_index(cur: Any) -> CostCodeIndex:
 
 async def _cost_code_rows(cur: Any) -> list[dict[str, Any]]:
     await cur.execute(
-        """select code,description,desc_zh,scope_en,scope_zh,level,sort_index
+        """select code,description,desc_zh,scope_en,scope_zh,level,sort_index,source,
+                  (select max((payload->>'rows_imported')::integer) from business_mutations
+                   where entity_type='cost_code_dict' and operation='import'
+                     and payload->>'business_changed'='true'
+                     and payload->>'rows_imported' ~ '^[0-9]{1,8}$') as imported_count
         from cloud_cost_code_dict
         where org_id=%s and coalesce(is_deleted,0)=0
         order by sort_index,code""",
@@ -2285,6 +2321,13 @@ def _projection_engine_from_rows(
         cost_code_index=cost_code_index,
         vendor_resolver=vendor_resolver,
     )
+    # A complete standard workbook supersedes seeded import rows for expense
+    # recognition only. Partial amendments cannot retire other dictionary keys.
+    imported = [row for row in cost_code_rows if row.get("source") == "file_import"]
+    if (imported and str(len(imported)) == str(imported[0].get("imported_count"))
+            and {r["code"][:2] for r in cost_code_rows if r.get("source") == "import"}
+            <= {r["code"][:2] for r in imported if r.get("level") == 1}):
+        cost_code_index = _cost_code_index_from_rows([r for r in cost_code_rows if r.get("source") != "import"])
     source_project_index = ProjectIndex(
         [_project_from_row(row) for row in project_rows if "original_name" not in row],
         original_names=(row["original_name"] for row in project_rows if "original_name" in row),
@@ -2745,6 +2788,7 @@ def _merge_manual_projection_rows(
     source_bound: bool = False,
     scope_recomputed: bool = False,
     original_project: str = "",
+    expense_index: CostCodeIndex | None = None,
     project_index: ProjectIndex | None = None,
     project_identities: dict[str, dict[str, Any]] | None = None,
 ) -> list[FlowLeafProjectionRow]:
@@ -2907,6 +2951,19 @@ def _merge_manual_projection_rows(
     refreshed = []
     for row in result:
         manual = own_project_rows.get(row.row_id)
+        # A retained sibling can have no current item mapping. Its old
+        # automatic code is not authority after the dictionary retires it.
+        if (manual and row.is_leaf and expense_index is not None and row.recognized_cost_code
+                and row.recognized_cost_code_state in {"confirmed", "suggested"}
+                and "recognized_cost_code" not in manual.protected_fields
+                and not row.contract_allocation.get("contract_id")
+                and row.recognized_cost_code not in expense_index.by_code):
+            from costflow.services.cost_code_utils import flow_dictionary_cost_code
+
+            code = flow_dictionary_cost_code(manual.cost_code, expense_index)
+            row = replace(row, recognized_cost_code=code,
+                          recognized_cost_code_desc=expense_index.by_code[code].desc_zh if code else "",
+                          recognized_cost_code_state="confirmed" if code else "unmatched")
         if not row.is_leaf or manual is None:
             refreshed.append(row)
             continue

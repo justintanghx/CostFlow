@@ -229,6 +229,28 @@ def test_native_payment_projection_preserves_form_row_boundaries():
     assert "SECRET" not in str(result)
 
 
+def test_native_speed_code_prefers_valid_detail_then_same_item_parent():
+    from costflow.integrations.native_approval_source import native_source_values
+
+    rows = [[{"name": "Amount", "value": 21},
+             {"name": "Cost Code Level 3", "value": "NA"},
+             {"name": "Cost Code Level 2", "value": "08-50-0000 Window"}],
+            [{"name": "Amount", "value": 9},
+             {"name": "Cost Code", "value": "NA"},
+             {"name": "Hard Cost Cost Code", "value": "06-11-0010 Framing Labor"}],
+            [{"name": "Amount", "value": 5}]]
+    source = native_source_values({
+        "approval_code": "ea761c59-6afc-4c28-80e0-ebbbcc799443",
+        "instance_code": "00000000-0000-0000-0000-000000000123",
+        "serial_number": "expense-test", "status": "APPROVED",
+        "form": [{"name": "Confirm Total Amount", "value": 35, "ext": {"currency": "USD"}},
+                 {"name": "Cost Code", "value": "01-74-0012 Final Cleaning"},
+                 {"id": "lines", "name": "Payment Details", "type": "fieldList", "value": rows}],
+    }, "tenant")
+    assert [(d["amount"], d.get("code")) for d in source["raw_json"]["_original_form"]["native_details"]] == [
+        (21, "08-50-0000 Window"), (9, "06-11-0010 Framing Labor"), (5, None)]
+
+
 def test_native_window_counts_partial_reads_and_returns_provider_cursor(monkeypatch):
     from uuid import UUID
 

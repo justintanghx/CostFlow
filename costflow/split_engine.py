@@ -33,7 +33,7 @@ from .constants import EMPTY_PROJECT_LABEL, UNMATCHED_PROJECT_LABEL
 from .cost_code import CostCodeIndex
 from .project_map import ProjectIndex, ProjectMatch
 from .schema import Record, split_multi_token
-from .services.cost_code_utils import source_cost_code_items
+from .services.cost_code_utils import source_cost_code_items, source_cost_code_labels
 
 # P3(增补15/16) 增量重识别 + un-sign 回退 总开关。默认开('1'); 置 "0" 退回原行为(align-only
 # 不回退)做全量对照。同一 flag 管 re_recognize_flows 里 is_user_modified 自动码行在「合同被取消/
@@ -356,9 +356,15 @@ class SplitEngine:
                     and 0 <= entry_index < len(descriptions)
                     else ""
                 )
-        code, desc_zh, state = recognize_split_cost_code(
-            row.cost_code, detail, self.cost_code_index
-        )
+        code_input = row.cost_code
+        if record is not None and code_input:
+            # Split rows store numeric tokens. Preserve the matching source
+            # caption for retired-code recovery without borrowing a sibling.
+            labels = source_cost_code_labels(record.get("sw_cost_code"))
+            captions = {label for label in labels if source_cost_code_items(label) == [code_input]}
+            if len(captions) == 1:
+                code_input = captions.pop()
+        code, desc_zh, state = recognize_split_cost_code(code_input, detail, self.cost_code_index)
         row.recognized_cost_code = code
         row.recognized_cost_code_desc = desc_zh
         row.recognized_cost_code_state = state

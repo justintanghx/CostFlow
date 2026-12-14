@@ -400,10 +400,53 @@ def recognize_split_cost_code(
     return result
 
 
+def _expense_work_match(detail, index):
+    """Use work evidence without matching incidental words in a merchant or address."""
+    from .cost_code_utils import _flow_labels, _label
+
+    labels = _flow_labels(index)
+    matcher = _explanation_matcher(index)
+    hits = set()
+    for line in str(detail or "").splitlines():
+        words = _label(line)
+        if not words or re.search(r"\b(?:llc|inc|corp|warehouse|supply|supplier|pros|distributors?)\b", words):
+            continue
+        if re.search(r"\b(?:and|or)\b|[&+/]", line, re.I):
+            continue
+        # A trade alone can establish its parent when the line names the
+        # work explicitly. Do not infer a labor/material split.
+        trade = re.fullmatch(
+            r"(?:(?:purpose|for record only) )?(?:(?:repair|repair of|replace|install|installation of) )?"
+            r"([a-z]{4,})(?: repair| replacement| installation| work| delivery| deposit)?", words)
+        if trade:
+            hits.update(labels.get(trade[1], ()))
+        match = matcher.match(line)
+        if match:
+            shared = _explain_feats(line) & _explain_feats(match.scope_en + " " + match.description)
+            if any(" " in feat for feat in shared) and not match.code.endswith(("-0010", "-0020", "-0030")):
+                hits.add(match.code)
+        # A distinctive object and an action in the same scope phrase,
+        # e.g. the rented item and its rental. Generic fees alone do not count.
+        for word, action in re.findall(r"\b([a-z]{5,}) (rental|disposal|removal)\b", words):
+            owners = matcher.inv.get(word, ())
+            if len(owners) == 1:
+                owner = matcher.entries[owners[0]]
+                if f" {word} {action} " in f" {_label(owner.scope_en)} ":
+                    hits.add(owner.code)
+    return index.get(next(iter(hits))) if len(hits) == 1 else None
+
+
 def _recognize_split_impl(
     cost_code_cell, detail_text, index: CostCodeIndex
 ) -> tuple[str, str, str]:
-    from .cost_code_utils import flow_dictionary_cost_code, source_has_code
+    from .cost_code_utils import (
+        _flow_labels,
+        _label,
+        _specific_labels,
+        flow_dictionary_cost_code,
+        mixed_expense_text,
+        source_has_code,
+    )
     if source_has_code(cost_code_cell):
         explicit = flow_dictionary_cost_code(cost_code_cell, index, detail_text)
         if not explicit:
@@ -411,6 +454,10 @@ def _recognize_split_impl(
         entry = index.get(explicit)
         return (explicit, getattr(entry, "desc_zh", ""), "confirmed")
     raw = str(cost_code_cell or "").strip()
+    if _label(raw) in {"na", "n a", "none", "not applicable"}:
+        raw = ""
+    if not raw and (not _label(detail_text) or mixed_expense_text(detail_text)):
+        return ("", "", "unmatched")
     if raw:
         entry = None
         norm = normalise_cost_code(raw)
@@ -426,7 +473,40 @@ def _recognize_split_impl(
     #    描述往往与字典完全一致。故把**单元格文本(含描述)**与流程详情一起做模糊匹配 ——
     #    字典描述作为子串命中即得 0.9; 同分时偏好更长(更具体)的描述, 避免 "Framing" 抢过
     #    "Framing Labor"。这修复 owner 报障"流程视角很多明显能识别的 Cost Code 没识别出来"。
-    text = _normalise_text(f"{cost_code_cell or ''} {detail_text or ''}")
+    text = _normalise_text(f"{raw} {detail_text or ''}")
+    phrases = _specific_labels(raw, index) or _specific_labels(detail_text, index)
+    if len(phrases) > 1:
+        return ("", "", "unmatched")
+    if phrases:
+        entry = index.get(phrases.pop())
+        if not raw:
+            label = re.escape(_label(entry.description))
+            # One side of a combined trade is insufficient, even when the
+            # other side uses a shorthand missing from the vocabulary.
+            for line in str(detail_text or "").splitlines():
+                normal = _label(re.sub(r"[&+/]", " and ", line))
+                if re.search(rf"\b(?:{label} and|and {label})\b", normal):
+                    return ("", "", "unmatched")
+        return entry.code, entry.desc_zh, "suggested"
+    if not raw:
+        # Free-form work can mention a supplier, a product or several trades.
+        # A spelling score alone cannot establish an expense category.
+        subject = _label(detail_text)
+        subject = re.sub(r"^(?:purpose|for record only) ", "", subject)
+        subject = re.sub(r"(?: n a| na)$", "", subject)
+        subject = re.sub(r" (?:works?|payment|deposit|downpayment)$", "", subject)
+        exact = _flow_labels(index).get(subject, ())
+        # A short trade label can still be a leaf in an older dictionary.
+        # Its cost type must agree with the words immediately following it.
+        if not exact and (trade := re.match(r"^([a-z]{4,}) (labor|material|subcontractor)\b", subject)):
+            exact = {c for c in _flow_labels(index).get(trade[1], ())
+                     if trade[2] in _COSTTYPE_TAIL.get(c[-4:], ())}
+        if len(exact) == 1:
+            entry = index.get(next(iter(exact)))
+            return entry.code, entry.desc_zh, "suggested"
+        if not exact and (entry := _expense_work_match(detail_text, index)):
+            return entry.code, entry.desc_zh, "suggested"
+        return ("", "", "unmatched")
     if text:
         best = None
         best_key = (0.0, 0)
@@ -442,7 +522,8 @@ def _recognize_split_impl(
             indices_by_length=indices_by_length,
         )
         for candidate_index, (entry, cand, sm) in enumerate(candidates):
-            is_sub = cand in text or text in cand
+            is_sub = (f" {cand} " in f" {text} " or
+                      (bool(raw) and len(text) >= 5 and f" {text} " in f" {cand} "))
             if eligible is not None and candidate_index not in eligible:
                 continue
             try:

@@ -34,6 +34,7 @@ from costflow.services.contract_source_allocation import (
 from costflow.services.cost_code_utils import (
     flow_dictionary_cost_code,
     source_cost_code_items,
+    source_cost_code_labels,
     source_has_code,
 )
 
@@ -1078,6 +1079,33 @@ def _explicit_daily_items(entries, total, resolver):
     return result if observed_days == days else entries
 
 
+def _priced_milestones(detail):
+    """Only a complete, balanced payment schedule can subdivide one work item."""
+    work = detail.work_description
+    if (detail.amount_minor <= 0 or detail.code or detail.code_protected or detail.invoice_components
+            or detail.invoice_relation_state or work.count("$") < 2
+            or re.search(r"\b(?:change order|credit|refund|deduct\w*|retainage)\b", work, re.I)):
+        return (detail,)
+    parts = []
+    for line in work.splitlines():
+        if "$" not in line or re.match(r"^\s*(?:contract|invoice|total)\s*(?:amount)?\s*[:=]?\s*\$", line, re.I):
+            continue
+        hit = re.fullmatch(
+            r"\s*(?:(?:\d+\s*[-.):]|\*|-)\s*)?((?:after|upon|when|on completion of)\b[^$]+?)"
+            r"\s*[:=]?\s*\$\s*((?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.\d{1,2})?)\s*", line, re.I)
+        if not hit or hit[1].rstrip().endswith(("-", "(")):
+            return (detail,)
+        amount = money_minor(hit[2].replace(",", ""))
+        if amount <= 0:
+            return (detail,)
+        parts.append(replace(detail, amount_minor=amount, work_description=hit[1].strip(),
+                             source_item_id=f"{detail.source_item_id}:milestone:{len(parts)}",
+                             invoice_relation_state="priced_milestone"))
+    if len(parts) < 2 or sum(p.amount_minor for p in parts) != detail.amount_minor:
+        return (detail,)
+    return tuple(parts)
+
+
 def adapt_source_transaction(
     source,
     *,
@@ -1135,6 +1163,15 @@ def adapt_source_transaction(
             entries = []
         else:
             entries = deepcopy(list(structured_details))
+            if native_instance and source.get("source_key") == "speed_lark":
+                from costflow.integrations.speed_original_source import missing_expense_code
+
+                selections = source.get("observed_expense_codes") or {}
+                for entry in entries:
+                    selection = selections.get(entry.get("source_item_id"))
+                    if (missing_expense_code(entry.get("code"))
+                            and selection and selection["amount"] == str(entry.get("amount"))):
+                        entry["code"] = selection["code"]
             if native_instance and source.get("source_key") == "payment_lark":
                 observed = source.get("observed_refund_projects") or {}
                 for entry in entries:
@@ -1144,7 +1181,7 @@ def adapt_source_transaction(
         amounts = _positions(source.get("flow_split_amount"))
         if not amounts:
             amounts = [source.get("amount")]
-        codes = source_cost_code_items(source.get("sw_cost_code"), preserve_empty=True)
+        codes = source_cost_code_labels(source.get("sw_cost_code"), preserve_empty=True)
         projects = project_label_positions(source.get("sw_project_addr"), project_resolver, len(amounts))
         work = _positions(source.get("desc_details"))
         if not work:
@@ -1355,8 +1392,6 @@ def adapt_source_transaction(
                     # not fill missing amounts in a contract's own ledger.
                     diagnostics.append(f"item:{pos}:multiple_codes_without_item_amounts")
                 elif native_instance:
-                    from .cost_code_utils import explicit_cost_code
-                    code = explicit_cost_code(source_cost_code_items(original_code)[0])
                     diagnostics.append(f"item:{pos}:source_code_outside_dictionary")
                 else:
                     diagnostics.append(f"item:{pos}:code_unrecognized")
@@ -1421,6 +1456,7 @@ def adapt_source_transaction(
         details = [replace(item, invoice_components=relations.get(item.source_item_id, ()),
                            invoice_relation_state=relation_states.get(item.source_item_id, ""))
                    for item in details]
+        details = [part for item in details for part in _priced_milestones(item)]
     return SourceFlowResult(
         (channel, identity),
         total,

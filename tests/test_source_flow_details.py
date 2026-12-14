@@ -61,6 +61,28 @@ def test_real_minimized_request_amount_relations():
     assert row == original == result.raw_source
 
 
+def test_expense_recovery_keeps_retired_captions_with_their_own_amounts():
+    row = dict(source(), sw_cost_code="009-0020 Interior Finishes Materials | 01-74-0023 | Final Cleaning")
+    index = CostCodeIndex([CostCodeEntry("09-02-0020", "Interior Finishes Materials"),
+                           CostCodeEntry("01-74-0012", "Final Cleaning")])
+    result = adapt_source_transaction(row, project_resolver=PROJECTS, vendor_resolver=VENDORS, code_index=index)
+    assert result.ready
+    assert [(r.code, r.amount_minor) for r in result.details] == [
+        ("09-02-0020", 2697069), ("01-74-0012", 45552)]
+
+
+def test_native_expense_rejects_outside_code_and_uses_bound_parent_only():
+    index = CostCodeIndex([CostCodeEntry("08-50-0000", "Window", level=2)])
+    row = dict(source(), observed_expense_codes={"a": {"amount": "455.52", "code": "08-50-0000 Window"}})
+    result = adapt_source_transaction(row, project_resolver=PROJECTS, vendor_resolver=VENDORS,
+        native_instance=True, code_index=index, structured_details=[
+            {"source_item_id": "b", "amount": "26970.69", "code": "01-41-0023 Fees"},
+            {"source_item_id": "a", "amount": "455.52", "code": "NA"}])
+    assert result.ready
+    assert [(r.code, r.amount_minor) for r in result.details] == [("", 2697069), ("08-50-0000", 45552)]
+    assert "item:0:source_code_outside_dictionary" in result.diagnostics
+
+
 def test_verified_contract_supplier_is_distinct_from_payment_recipient():
     row = source()
     row["payee"] = "Recipient Escrow Account"

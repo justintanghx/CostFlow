@@ -6,7 +6,11 @@ from decimal import Decimal
 from uuid import UUID
 
 from costflow.integrations.payment_original_source import native_payment_details
-from costflow.integrations.speed_original_source import native_speed_details
+from costflow.integrations.speed_original_source import (
+    missing_expense_code,
+    native_speed_details,
+    selected_expense_code,
+)
 from costflow.services.contract_source_allocation import money_minor
 
 CHANNELS = {
@@ -96,18 +100,8 @@ def _legacy_amount_controls(instance, form, control, channel):
             dict.fromkeys(x for x in descriptions if isinstance(x, str) and x.strip())
         ),
     }
-    for label in (
-        "Cost Code Detail",
-        "Cost Code Level 3",
-        "Cost Code Level 2",
-        "Cost Code Level 1",
-        "Hard Cost Cost Code",
-        "Cost Code",
-    ):
-        original_code = control(label).get("value")
-        if original_code:
-            detail["code"] = original_code
-            break
+    if original_code := selected_expense_code(form):
+        detail["code"] = original_code
     return total, [detail], [total]
 
 
@@ -210,6 +204,10 @@ def native_source_values(instance, tenant_key, previous=None, *, related_instanc
     from costflow.project_addresses import form_project_text
 
     for item in details:
+        if (channel == "speed_lark" and len(details) == 1
+                and missing_expense_code(item.get("code"))
+                and (selection := selected_expense_code(form))):
+            item["code"] = selection
         if project and not item.get("project"):
             item["project"] = project
             if item.get("source_item_id") != "total":

@@ -22,7 +22,7 @@ from .project_grouping import project_group_sql
 FLOW_JOB_TYPE = "rebuild_split_rows"
 # Bump for changes that invalidate previously computed project identities,
 # even when neither the source content nor the project directory changed.
-PROJECT_IDENTITY_POLICY = "project-evidence.v1"
+PROJECT_IDENTITY_POLICY = "project-evidence.v3-expense-scope"
 
 
 @dataclass(frozen=True)

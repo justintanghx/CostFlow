@@ -73,6 +73,7 @@ async def capture_page(
     retry_codes=None,
     with_digest=False,
     expected_serials=None,
+    read_transport=None,
 ):
     """One provider page. A retry updates the same organization/tenant instances."""
     if (
@@ -91,7 +92,7 @@ async def capture_page(
     if period.page_token:
         params["page_token"] = period.page_token
     path = "/open-apis/approval/v4/instances"
-    async with LarkReadTransport() as transport:
+    async with (read_transport if read_transport is not None else LarkReadTransport()) as transport:
         settings = transport.provider.settings
         if settings.org_id != user.org_id:
             raise ValueError("native_approval_org_mismatch")

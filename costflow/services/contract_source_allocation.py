@@ -319,6 +319,15 @@ def source_supplier_candidates(project_id, name, assessments):
     return matches, ambiguous
 
 
+def _milestone_scope_matches(work, scope):
+    if _work_mentions_scope(work, scope):
+        return True
+    # A single trade can be written as a noun in a payment condition
+    # and as a gerund in the agreement (e.g. roof / roofing).
+    trade = re.fullmatch(r"([a-z]{4,})ing", _text(scope))
+    return bool(trade and _work_mentions_scope(work, trade[1]))
+
+
 def allocate_source_detail(
     detail: FlowDetail, eligible_contracts: tuple[ContractEligibility, ...], *, covered=None
 ) -> tuple[FlowAllocation, ...]:
@@ -365,6 +374,16 @@ def allocate_source_detail(
         source_name_match = bool(candidates)
     if detail.code_protected:
         candidates = [(c, line) for c, line in candidates if detail.code and line.code == detail.code]
+    if detail.invoice_relation_state == "priced_milestone":
+        work = _text(detail.work_description)
+        selected = [(c, line) for c, line in candidates
+                    if _milestone_scope_matches(work, c.scope) or _milestone_scope_matches(work, line.description)]
+        if (len({(c.contract_id, line.code) for c, line in selected}) != 1
+                or (detail.code and selected[0][1].code != detail.code)
+                or (not detail.code_protected and re.search(r"\b(?:and|or)\b|[&+/]", work))):
+            return (FlowAllocation(detail.source_item_id, detail.project_id, detail.code, detail.amount_minor,
+                                   basis="source_contract_source_item_review"),)
+        candidates = selected
     if not candidates:
         basis = ("source_project_unresolved" if not detail.project_id else
                  "source_supplier_unresolved" if not detail.supplier_key else
@@ -431,6 +450,8 @@ def allocate_source_detail(
         committed[c.contract_id, line.code] += line.amount_minor
     if source_name_match:
         basis = "exact_source_supplier_name"
+    elif detail.invoice_relation_state == "priced_milestone":
+        basis = "original_work_description"
     output = []
     targets = sorted(committed)
     balances = covered if covered is not None else {}
