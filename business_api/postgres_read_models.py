@@ -39,7 +39,7 @@ from .canonical_cost_facts import effective_contract_ids_sql
 from .currency import BASE_CURRENCY
 from .financial_authority import p1_effective_in_dynamic_sql
 from .financial_consistency import build_financial_contract
-from .leaf_cell_overrides import leaf_override_sql
+from .leaf_cell_overrides import leaf_override_sql, recognized_vendor_caption_sql
 from .models import UserContext
 from .postgres_mutations import source_project_tokens
 from .project_analysis_outputs import (
@@ -462,6 +462,7 @@ class PostgresReadModelProvider:
             return deepcopy(dict(self._publication_source_coverage))
 
         from .empty_flow_coverage import proven_empty_sources
+        from .vendor_supplier_jobs import VENDOR_RECOGNITION_SCHEMA_VERSION
 
         empty_sources = proven_empty_sources(self._fetchall, org_id=self._org_id)
         empty_counts: dict[str, int] = {}
@@ -573,7 +574,8 @@ class PostgresReadModelProvider:
                   where resolution.source_batch_id is not distinct from
                           active.source_batch_id
                     and resolution.flow_output_revision=active.flow_output_revision
-                    and resolution.effective_match_key is not null)
+                    and resolution.effective_match_key is not null
+                    and resolution.recognition_schema_version=%s)
                   as current_vendor_count,
                 (select count(*) from business_supplier_rollup_rows
                   where org_id=%s) as supplier_row_count,
@@ -651,6 +653,7 @@ class PostgresReadModelProvider:
                 self._org_id,
                 self._org_id,
                 self._org_id,
+                VENDOR_RECOGNITION_SCHEMA_VERSION,
                 self._org_id,
                 self._org_id,
                 list(source_job_types),
@@ -879,7 +882,7 @@ class PostgresReadModelProvider:
                 v.vendor_name,
                 v.vendor_name as payee_name,
                 coalesce(v.scope_of_work, '') as scope_of_work,
-                v.scope_cost_codes,v.scope_codes_manual,v.retirement_notes,
+                v.scope_cost_codes,v.scope_codes_manual,v.retirement_notes,v.recognition_aliases,v.is_supplemental,
                 coalesce(r.revision, v.revision, 0) as revision
             from cloud_vendor_master v
             left join business_revisions r
@@ -899,6 +902,8 @@ class PostgresReadModelProvider:
                 "scope_cost_codes": _text(row.get("scope_cost_codes")),
                 "scope_codes_manual": bool(row.get("scope_codes_manual")),
                 "retirement_notes": row.get("retirement_notes") or [],
+                "recognition_aliases": row.get("recognition_aliases") or [],
+                "is_supplemental": bool(row.get("is_supplemental")),
                 "revision": _int(row.get("revision")),
             }
             for row in rows
@@ -2596,7 +2601,7 @@ class PostgresReadModelProvider:
                            'resolved', contract.id is not null,
                            'name', contract.contract_name,
                            'vendor', coalesce(contract_manual_vendor.vendor_name,contract_vendor.vendor_name,
-                             contract_named_vendor.vendor_name,contract.vendor_name,''),
+                             contract.vendor_name,''),
                            'contract_method', contract.contracting_method,
                            'total_amount', contract.contract_amount
                          ) order by selected.position), '[]'::jsonb)
@@ -2619,12 +2624,6 @@ class PostgresReadModelProvider:
                            on contract_vendor.org_id=contract.org_id
                           and contract_vendor.vendor_id=contract.vendor_id
                           and coalesce(contract_vendor.is_deleted,0)=0
-                         left join lateral (
-                           select vendor_name from cloud_vendor_master named
-                           where named.org_id=contract.org_id and coalesce(named.is_deleted,0)=0
-                             and lower(btrim(named.vendor_name))=lower(btrim(contract.vendor_name))
-                           order by named.vendor_id limit 1
-                         ) contract_named_vendor on true
                        ) as attributed_contract_entries,
                        coalesce(override.revision, attribution.output_revision, 0)
                          as contract_override_revision,
@@ -2642,7 +2641,8 @@ class PostgresReadModelProvider:
                         coalesce(source.payer, '') as payer,
                         coalesce(source.payee, '') as raw_payee,
                         {leaf_override_sql("recognized_vendor_id", "coalesce(vendor.recognized_vendor_id, '')")} as vendor_id,
-                        {leaf_override_sql("recognized_vendor_name", "coalesce(nullif(vendor.recognized_vendor_name, ''),source.payee,'')")} as vendor_name,
+                        {leaf_override_sql("recognized_vendor_name", recognized_vendor_caption_sql())} as vendor_name,
+                        vendor.recognition_schema_version as vendor_recognition_schema_version,
                         case when manual.leaf_overrides_json::jsonb ? 'recognized_vendor_name' then 'user'
                              else coalesce(vendor.recognized_vendor_state, '') end as vendor_state,
                         coalesce(source.flow_type, '') as flow_type,
@@ -3328,12 +3328,16 @@ class PostgresReadModelProvider:
         from costflow.services.contract_matching import ordinary_vendor_ambiguity
 
         ambiguous_imports = set()
+        source_owned = set()
         for contract in payload["contracts"]:
             evidence = contract.pop("award_evidence", None)
             contract["effective_award_status"] = ledger_award_category(
                 contract.get("award_status"), evidence,
             )
-            if pending := _json_dict(evidence).get("_contract_file_details_pending"):
+            decoded_evidence = _json_dict(evidence)
+            if "_source_contract" in decoded_evidence:
+                source_owned.add(contract["id"])
+            if pending := decoded_evidence.get("_contract_file_details_pending"):
                 contract["file_details_pending"] = pending
             if ordinary_vendor_ambiguity(evidence):
                 ambiguous_imports.add(contract["id"])
@@ -3341,8 +3345,8 @@ class PostgresReadModelProvider:
             _text(row.get("id")) for row in payload["contracts"] if _text(row.get("id"))
         ]
         if contract_ids:
-            # Resolve the page against each directory once. PostgreSQL keeps the
-            # existing trim/case/collation and independent NULL fallback rules.
+            # Read the page against each directory once. Unbound ordinary
+            # contracts use the shared supplier matcher for legacy display.
             # Pin the header inputs so a concurrent edit cannot mix raw and recognized values.
             directory_rows = self._fetchall(
                 """/* contract_page_directories */
@@ -3350,13 +3354,11 @@ class PostgresReadModelProvider:
                   select %s::text as org_id,input.* from jsonb_to_recordset(%s::jsonb)
                     as input(id text,project_id text,vendor_id text,vendor_name text,ambiguous_import boolean)
                 ), vendors as materialized (
-                  select vendor_id,vendor_name,lower(btrim(vendor_name)) as match_key
+                  select vendor_id,vendor_name,vendor_number,is_supplemental,recognition_aliases
                   from cloud_vendor_master where org_id=%s and coalesce(is_deleted,0)=0
-                ), named_vendors as (
-                  select match_key,count(*) as candidates,
-                    case when count(*)=1 then min(vendor_id) end as vendor_id,
-                    case when count(*)=1 then min(vendor_name) end as vendor_name
-                  from vendors group by match_key
+                ), ambiguous_names as (
+                  select lower(btrim(vendor_name)) as match_key
+                  from vendors group by 1 having count(*)>1
                 ), page_lines as materialized (
                   select contract_id,project_id from cloud_contract_ledger_lines
                   where org_id=%s and contract_id=any(%s) and coalesce(is_deleted,0)=0
@@ -3382,25 +3384,24 @@ class PostgresReadModelProvider:
                 )
                 select page.id,coalesce(projects.project_name,'') as project_name,
                   coalesce(projects.project_ids,'{}'::text[]) as project_ids,
-                  coalesce(manual.vendor_id,direct.vendor_id,
-                    case when not page.ambiguous_import then named.vendor_id end,'') as recognized_vendor_id,
-                  coalesce(manual.vendor_name,direct.vendor_name,
-                    case when not page.ambiguous_import then named.vendor_name end,page.vendor_name,'')
-                    as recognized_vendor_name,
+                  coalesce(manual.vendor_id,direct.vendor_id,'') as recognized_vendor_id,
+                  coalesce(manual.vendor_name,direct.vendor_name,page.vendor_name,'') as recognized_vendor_name,
                   case when manual.vendor_id is not null then 'user'
                        when direct.vendor_id is not null then 'confirmed'
-                       when page.ambiguous_import or named.candidates>1 then 'ambiguous'
-                       when named.vendor_id is not null then 'confirmed'
+                       when page.ambiguous_import or ambiguous_names.match_key is not null then 'ambiguous'
                        when nullif(btrim(page.vendor_name),'') is null then 'empty'
                        else 'unmatched' end as recognized_vendor_state,
-                  coalesce(override.revision,0) as contract_vendor_override_revision
+                  coalesce(override.revision,0) as contract_vendor_override_revision,
+                  case when page.id=(select min(id) from page) then
+                    (select jsonb_agg(to_jsonb(vendors) order by vendor_id) from vendors)
+                  end as supplier_directory_rows
                 from page
                 left join cloud_custom_cell_values override on override.org_id=page.org_id
                   and override.view_key='contract_ledger' and override.row_key=page.id
                   and override.column_key='recognized_vendor_id' and coalesce(override.is_deleted,0)=0
                 left join vendors manual on manual.vendor_id=override.value
                 left join vendors direct on direct.vendor_id=page.vendor_id
-                left join named_vendors named on named.match_key=lower(btrim(page.vendor_name))
+                left join ambiguous_names on ambiguous_names.match_key=lower(btrim(page.vendor_name))
                 left join projects on projects.contract_id=page.id""",
                 (self._org_id, json.dumps([
                     {**{key: row.get(key) for key in ("id", "project_id", "vendor_id", "vendor_name")},
@@ -3408,11 +3409,28 @@ class PostgresReadModelProvider:
                     for row in payload["contracts"]
                 ], ensure_ascii=False), self._org_id, self._org_id, contract_ids, self._org_id),
             )
-            by_contract = {_text(row.get("id")): row for row in directory_rows}
+            catalog = []
+            by_contract = {}
+            for directory_row in directory_rows:
+                row = dict(directory_row)
+                catalog = row.pop("supplier_directory_rows", None) or catalog
+                by_contract[_text(row.get("id"))] = row
             if set(by_contract) != set(contract_ids):
                 raise ReadModelUnavailable("contract ledger changed during directory read")
+            resolver = None
             for contract in payload["contracts"]:
                 contract.update(by_contract[_text(contract.get("id"))])
+                if (not catalog or contract["id"] in source_owned
+                        or contract.get("recognized_vendor_state") != "unmatched"):
+                    continue
+                from costflow.services.supplier_directory import resolve_ordinary_contract_supplier
+                from costflow.services.supplier_identity import supplier_resolver
+
+                if resolver is None:
+                    resolver = supplier_resolver(catalog, prefer_standard=True)
+                caption, identity, state = resolve_ordinary_contract_supplier(contract.get("vendor_name"), resolver)
+                contract.update(recognized_vendor_name=caption, recognized_vendor_id=identity,
+                                recognized_vendor_state=state)
         contract_lines = (
             [
                 _row_dict(row)
@@ -4507,13 +4525,13 @@ class PostgresReadModelProvider:
     ) -> tuple[
         int,
         str,
-        tuple[tuple[str, int, str], ...],
+        tuple[tuple[str, int, str, bool], ...],
         dict[str, float],
         tuple[bytes, ...],
     ]:
         ordered_query = (
             "select source_key,record_key,row_id,record_id,is_leaf,split_amount,"
-            "flow_amount,canonical_content_row from ("
+            "flow_amount,canonical_content_row,recognized_project_name from ("
             + unpaged_detail_query
             + ") canonical_rows order by cursor_project_id,record_id,"
             "sort_order,row_id,source_key"
@@ -4540,15 +4558,16 @@ class PostgresReadModelProvider:
     def _flow_inventory_from_rows(
         rows: Sequence[Mapping[str, Any]],
         *, retain_inventory: bool = True,
-    ) -> tuple[int, str, tuple[tuple[str, int, str], ...], dict[str, float], tuple[bytes, ...]]:
+    ) -> tuple[int, str, tuple[tuple[str, int, str, bool], ...], dict[str, float], tuple[bytes, ...]]:
         digest = hashlib.sha256()
-        inventory: list[tuple[str, int, str]] = []
+        inventory: list[tuple[str, int, str, bool]] = []
         encoded_inventory: list[bytes] = []
         for row in rows:
             entry = (
                 _text(row.get("row_id")),
                 _int(row.get("record_id")),
                 _text(row.get("canonical_content_row")),
+                bool(_text(row.get("recognized_project_name"))),
             )
             encoded = _flow_inventory_line(entry[2])
             digest.update(encoded)
@@ -4616,7 +4635,7 @@ class PostgresReadModelProvider:
         if not record_ids:
             return None
         changed_rows = self._fetchall(
-            "select row_id,record_id,canonical_content_row from ("
+            "select row_id,record_id,canonical_content_row,recognized_project_name from ("
             + unpaged_detail_query
             + ") canonical_rows where record_id=any(%s::bigint[])",
             (*detail_params, record_ids),
@@ -4626,11 +4645,12 @@ class PostgresReadModelProvider:
                 _text(row.get("row_id")),
                 _int(row.get("record_id")),
                 _text(row.get("canonical_content_row")),
+                bool(_text(row.get("recognized_project_name"))),
             )
             for row in changed_rows
         }
         inventory = tuple(cached.get("content_inventory") or ())
-        expected_keys = {row_id for row_id, record_id, _ in inventory if record_id in record_ids}
+        expected_keys = {entry[0] for entry in inventory if entry[1] in record_ids}
         if not expected_keys or set(changed) != expected_keys:
             return None
         updated_inventory = tuple(changed.get(entry[0], entry) for entry in inventory)
@@ -4973,6 +4993,8 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "vendor_id": _text(row.get("vendor_id")),
         "vendor_name": _text(row.get("vendor_name")),
         "vendor_state": _text(row.get("vendor_state")),
+        **({"vendor_recognition_schema_version": row["vendor_recognition_schema_version"]}
+           if row.get("vendor_recognition_schema_version") else {}),
         "desc_reason": _text(row.get("desc_reason")),
         "desc_details": _text(row.get("desc_details")),
         "desc_project": _text(row.get("desc_project")),
@@ -5596,21 +5618,15 @@ def _flow_query_cell_sql(
             "nullif(source.desc_project_addr, ''), source.desc_project, '')"
         )
     if key == "recognized_project_name":
-        return (
-            f"case when leaf.recognized_project_state in ('user','manual_override','ignored') "
-            f"then coalesce(({recognized_project_name_sql}), '') "
-            f"else coalesce(nullif(({recognized_project_name_sql}), ''), "
-            f"case when leaf.is_leaf then coalesce(leaf.project_name,'') "
-            f"else {_flow_query_cell_sql('project_name')} end) end"
-        )
+        return f"coalesce(({recognized_project_name_sql}), '')"
     if key == "split_basis":
         return _published_allocation_basis_sql(split_amount_sql=split_amount_sql)
     if key == "payer":
         return "coalesce(source.payer, '')"
     if key == "payee":
-        return "coalesce(nullif(source.payee, ''), vendor.recognized_vendor_name, '')"
+        return "coalesce(source.payee, '')"
     if key == "recognized_vendor_name":
-        return leaf_override_sql("recognized_vendor_name", "coalesce(nullif(vendor.recognized_vendor_name, ''), source.payee, '')")
+        return leaf_override_sql("recognized_vendor_name", recognized_vendor_caption_sql())
     if key == "flow_type":
         return "coalesce(source.flow_type, '')"
     if key == "request_no":
@@ -5807,7 +5823,7 @@ def _apply_flow_query(
 
 
 def _flow_query_inventory_result(
-    inventory: tuple[tuple[str, int, str], ...],
+    inventory: tuple[tuple[str, int, str, bool], ...],
     query: Mapping[str, Any],
     *,
     offset: int,
@@ -5888,11 +5904,14 @@ def _flow_query_inventory_result(
     )
 
 
-def _flow_query_inventory_row(entry: tuple[str, int, str]) -> dict[str, Any]:
-    row_id, record_id, serialized = entry
+def _flow_query_inventory_row(entry: tuple[str, int, str, bool]) -> dict[str, Any]:
+    row_id, record_id, serialized = entry[:3]
     values = _decode_flow_inventory_values(serialized)
     if not values:
         raise ReadModelUnavailable("flow query canonical inventory row is invalid")
+    if len(entry) == 4 and not entry[3]:
+        # Historical content digest carries the source caption for a blank recognition.
+        values["recognized_project_name"] = ""
     row = {
         **values,
         "row_id": row_id,

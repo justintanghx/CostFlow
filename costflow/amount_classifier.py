@@ -620,6 +620,25 @@ def _positional_amounts(
     return None
 
 
+def split_bound_work_times(segments, total_minor):
+    """Allocate a source item's cents from durations already bound to distinct sites."""
+    weights = []
+    for spans in segments:
+        terms = [_combined_day_weight(span) for span in spans]
+        if not all(terms):
+            return None
+        weights.append(sum(Decimal(str(term)) for term in terms))
+    total_weight = sum(weights)
+    if not total_weight or not all(weights):
+        return None
+    shares = [int((total_minor * weight / total_weight).quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
+              for weight in weights]
+    residual = total_minor - sum(shares)
+    for offset in range(abs(residual)):
+        shares[-1 - offset % len(shares)] += 1 if residual > 0 else -1
+    return shares
+
+
 def classify_and_split(
     reason: str,
     details: str,

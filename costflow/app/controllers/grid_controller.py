@@ -129,21 +129,8 @@ class GridMixin:
         )
 
     def _v2_commitment_vendor_resolver(self):
-        """缓存的 **plain** VendorResolver(vendors)(与 recognize_vendors_if_missing 同基准, 否则
-        vendor_id 对不上)。优先复用引擎上 load_worker 暖好的那个(免冷启 6s); 否则本地建一个并缓存。
-        ``_costflow_vendors`` 重载时由 _on_v2_loaded 清缓存。"""
-        engine = getattr(self, "_costflow_split_engine", None)
-        r = getattr(engine, "_commitment_vendor_resolver", None) if engine is not None else None
-        if r is None:
-            r = getattr(self, "_v2_commitment_vendor_resolver_cache", None)
-        if r is None:
-            from costflow.project_map import VendorResolver
-
-            r = VendorResolver(getattr(self, "_costflow_vendors", None))
-            self._v2_commitment_vendor_resolver_cache = r
-            if engine is not None:
-                engine._commitment_vendor_resolver = r
-        return r
+        """合同和流程复用同一供应商目录与别名。"""
+        return self._v2_vendor_resolver()
 
     def _v2_build_commitment_index(self):
         """v18 合同口径(owner 2026-06-20): 用**当前**合同台账建 ContractIndex(承诺口径 + 流程对齐索引)。

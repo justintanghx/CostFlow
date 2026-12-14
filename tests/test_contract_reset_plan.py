@@ -618,6 +618,8 @@ def test_projection_mapping_conflict_reaches_real_rollup_matcher_without_blockin
                 )
             if "select code from cloud_cost_code_dict" in self.query:
                 return [{"code": CODE}]
+            if self.query.lstrip().startswith(("select caption as original_name", "select s.source_key,s.record_key,item->>'project' caption")):
+                return []
             if "from cloud_project_master" in self.query:
                 return [
                     {

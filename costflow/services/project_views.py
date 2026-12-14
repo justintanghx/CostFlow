@@ -1782,11 +1782,14 @@ def _commitment_incurred_by_project(
     from costflow.db import CellStateDAO
     manual_vendor = {rid: value.value for (rid, column), value in CellStateDAO(db).all_overrides().items()
                      if column == "recognized_vendor_id" and value.is_user_modified}
-    flow_vd: dict[str, tuple[str, str]] = {}
+    from .contract_source_allocation import effective_supplier_key
+    from .runtime_presentation import _recognized_vendor_display
+
+    flow_vd = {}
     for f in flow_rows:
-        vendor = str(f.get("vendor_name") or f.get("raw_payee") or "")
+        vendor = _recognized_vendor_display(f)
         detail = " ".join(str(f.get(k) or "") for k in ("desc_details", "desc_reason"))
-        flow_vd[str(f.get("record_key") or f.get("row_key") or "")] = (vendor, detail)
+        flow_vd[str(f.get("record_key") or f.get("row_key") or "")] = (vendor, detail, f)
     leaves: list[LeafKey] = []
     for r in rows:
         rid = str(r["row_id"])
@@ -1795,7 +1798,12 @@ def _commitment_incurred_by_project(
             continue
         if "source_currency_unsupported_or_ambiguous" in (r["warning_flags"] or ""):
             continue
-        vendor, detail = flow_vd.get(rkey, ("", ""))
+        vendor, detail, flow = flow_vd.get(rkey, ("", "", {}))
+        derived = {"recognized_vendor_state": flow.get("vendor_state") or flow.get("recognized_vendor_state"),
+                   "recognized_vendor_id": flow.get("vendor_id") or flow.get("recognized_vendor_id")}
+        allocation = json.loads(r["contract_allocation"] or "{}")
+        if r["record_id"] in manual_vendor:
+            derived.update(recognized_vendor_state="user", recognized_vendor_id=manual_vendor[r["record_id"]])
         leaves.append(
             LeafKey(
                 row_id=rid,
@@ -1805,9 +1813,10 @@ def _commitment_incurred_by_project(
                 amount=_to_float(r["split_amount"]),
                 detail=detail,
                 project_id=str(r["recognized_project_id"] or ""),
-                vendor_id=str(manual_vendor.get(r["record_id"]) or ""),
-                vendor_is_manual=r["record_id"] in manual_vendor,
-                contract_allocation=json.loads(r["contract_allocation"] or "{}"),
+                vendor_id=effective_supplier_key(derived, allocation),
+                vendor_is_manual=derived["recognized_vendor_state"] == "user",
+                vendor_resolved=bool(derived["recognized_vendor_state"]),
+                contract_allocation=allocation,
             )
         )
     # 2) 合同台账 + 人工归属覆盖。owner 2026-06-21: 台账装配 + 项目名归一(标准名)+ 去重(同一合同两种
@@ -1827,14 +1836,14 @@ def _commitment_incurred_by_project(
     try:
         from costflow.cost_code import load_cost_codes_from_db
         from costflow.master_data_sync import load_vendors_from_db
-        from costflow.project_map import VendorResolver
         from costflow.services.contract_index import build_contract_index
+        from costflow.services.supplier_directory import supplier_resolver_from_index
 
         commitment_index = build_contract_index(
             db,
             org_id,
             load_cost_codes_from_db(db, org_id),
-            VendorResolver(load_vendors_from_db(db, org_id)),  # plain, 与流程侧同款
+            supplier_resolver_from_index(load_vendors_from_db(db, org_id)),
         )
     except Exception as e:  # noqa: BLE001 — 索引失败回退旧逐(合同,码)口径(commitment_by_code=None)
         print(f"_commitment_incurred_by_project contract index warning: {e}")

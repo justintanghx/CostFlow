@@ -507,9 +507,24 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
             physical_id = str(record_id_for_key(row["record_key"]))
             original = dict(row["_original_source"], source_record_id=physical_id)
             incoming.append(dict(row, source_record_id=physical_id, _original_source=original))
+    from costflow.services.source_flow_details import source_reference_captions
+
+    incoming_keys = {(source_key, row["record_key"]) for row in incoming}
+    affected_refs = {r["property_reference"] for r in projects
+                     if r.get("property_reference") and tuple(r["reference_record"]) in incoming_keys}
+    prior_ref_rows = [r for r in projects if r.get("property_reference")]
+    projects = [r for r in projects if not r.get("property_reference") or tuple(r["reference_record"]) not in incoming_keys]
+    for row in incoming:
+        for ref, caption in source_reference_captions([row]):
+            affected_refs.add(ref)
+            projects.append({"original_name": caption, "property_reference": ref,
+                             "reference_record": (source_key, row["record_key"])})
+    if recognition_peers is not None:
+        recognition_peers.update(tuple(r["reference_record"]) for r in prior_ref_rows if r["property_reference"] in affected_refs)
     observed = source_project_captions(incoming)
     prior = [row["original_name"] for row in projects if row.get("original_priority", 3) == 2]
-    projects.extend({"original_name": value} for value in sorted(observed))
+    declared = source_project_captions(incoming, declared_only=True)
+    projects.extend({"original_name": value, "door_evidence": value in declared} for value in sorted(observed))
     _, identities = _project_recognition_authority_from_rows(projects)
     codes = await _cost_code_rows(cur)
     vendors = await _vendor_authority_rows(cur)
@@ -520,6 +535,12 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
         # A better spelling in this capture can change a previous raw identity.
         # Include the previous rows in the existing guarded job before allocating costs.
         touched = {site.door for value in observed for site in site_mentions(value, project_field=True)}
+        doors = sorted({door for door in touched if door and door.isdigit()})
+        if doors:
+            await cur.execute("""select distinct source_key,record_key from business_flow_projection_leaf_rows
+                where org_id='local' and is_leaf and coalesce(recognized_project_state,'') not in ('user','manual_override','ignored')
+                  and contract_allocation->'project_evidence'->>'extracted'=any(%s::text[])""", (doors,))
+            recognition_peers.update((row["source_key"],row["record_key"]) for row in await cur.fetchall())
         directory = engine._source_project_resolver
         changed_names = []
         for name in prior:
@@ -533,7 +554,7 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
             await cur.execute("""select distinct source_key,record_key from business_flow_projection_leaf_rows
                 where org_id='local' and is_leaf and coalesce(recognized_project_id,'')=''
                   and coalesce(recognized_project_state,'') not in ('user','manual_override','ignored')
-                  and project_name=any(%s::text[])""", (changed_names,))
+                  and recognized_project_name=any(%s::text[])""", (changed_names,))
             recognition_peers.update((row["source_key"],row["record_key"]) for row in await cur.fetchall())
     candidates = set()
     for offset in range(0, len(rows), 128):
@@ -551,7 +572,7 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
             for row in leaves:
                 if not row.is_leaf or (not row.recognized_project_id and row.recognized_project_state == "ignored"):
                     continue
-                project = row.recognized_project_id or "raw:" + (row.project_name.strip() or EMPTY_PROJECT_BUCKET_ID)
+                project = row.recognized_project_id or "raw:" + (row.recognized_project_name.strip() or EMPTY_PROJECT_BUCKET_ID)
                 candidates.add(project)
                 if contract_candidates is not None:
                     from costflow.integrations.source_flow_evidence import source_supplier_name

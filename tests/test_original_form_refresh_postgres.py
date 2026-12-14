@@ -354,7 +354,7 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                 assert pair["split_amount"] == 40
             if global_vendor == "transient":
                 from business_api.project_financial_versions import (
-                    _original_source_financial_groups,
+                    _admitted_raw_financial_groups,
                 )
 
                 await execute(pages[0]["recalculate_supplier_rollups"])
@@ -365,7 +365,7 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                     await cur.execute("select project_ids from business_compute_jobs where job_id=%s", (original,))
                     old_groups = (await cur.fetchone())["project_ids"]
                     assert len(old_groups) == 1 and old_groups[0].startswith("raw:")
-                    assert await _original_source_financial_groups(cur, original, old_groups + ["raw:Never Published"]) == set(old_groups)
+                    assert await _admitted_raw_financial_groups(cur, original, old_groups + ["raw:Never Published"]) == set(old_groups)
                     await cur.execute("select 1 from business_project_financial_publications where project_id=%s", (old_groups[0],))
                     assert await cur.fetchone() is None
                     data["form"][-1]["value"][0][-1]["value"] = sites[0]["project_name"]
@@ -1038,6 +1038,38 @@ def test_earlier_payment_rows_reach_official_import_without_duplicate_cost(postg
                     assert not p1_effective_in_dynamic(row["flow_type"], "Approved")
                 assert row["sw_project_addr"] == "Oak Unit 3" and row["amount"] == "22.00"
                 assert [(x["project"], x["amount"]) for x in row["details"]] == [("Oak Unit 3", 22)]
+        finally:
+            await repo._pool.close()
+
+    _run_async(scenario())
+
+def test_vendor_rebuild_binds_native_payment_amount_and_inactive_status(postgres_dsn):
+    from psycopg.types.json import Jsonb
+
+    from business_api.vendor_supplier_jobs import _projected_source_rows
+    from costflow.integrations.native_approval_source import SCHEMA
+    from costflow.integrations.source_flow_evidence import source_supplier_name
+
+    async def scenario():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repo._pool.connection() as conn, conn.cursor() as cur:
+                packet = {"schema": SCHEMA, "source_identity": ["payment_lark", "native-id"],
+                          "approval_code": "bd3715b7-879f-4014-b3cb-43d3eff9fdb5",
+                          "instance_code": "native-id", "tenant_key": "tenant", "request_no": "P1",
+                          "total_minor": 1250, "currency": "", "unmarked_inactive_amount": True,
+                          "native_details": [], "contract_supplier": "Original Supplier"}
+                await cur.execute("""insert into source_transactions(source_key,record_key,source_record_id,
+                    request_no,amount,status,payee,raw_json) values
+                    ('payment_lark','p1','native-id','P1',12.50,'Recalled','',%s)""",
+                    (Jsonb({"_original_form": packet}),))
+                await cur.execute("""insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,
+                    record_id,row_id,level,sort_order,is_leaf,output_revision)
+                    values('local','payment_lark','p1',1,'payment-leaf',1,1,true,1)""")
+                [row] = await _projected_source_rows(cur, source_key="payment_lark", source_records=None)
+                assert source_supplier_name(row) == "Original Supplier"
+                assert source_supplier_name({**row, "amount": "12.51"}) == ""
+                assert source_supplier_name({**row, "status": "Approved"}) == ""
         finally:
             await repo._pool.close()
 

@@ -4,6 +4,7 @@ import hashlib
 import uuid
 from collections import defaultdict
 
+from costflow.project_map import non_supplier_label
 from costflow.services.supplier_identity import supplier_resolver, supplier_spelling_key
 
 SUPPLIER_MASTER_LOCK = 0x4346_564D
@@ -102,15 +103,33 @@ async def supplement_refresh_suppliers(cur, job, *, source_key=""):
         ) eligible
         order by source.name""", ("local", source_key, source_key, exact_labels, "local"),
     )
-    groups = defaultdict(list)
-    for row in await cur.fetchall():
-        name = row["name"]
-        if name.casefold() in exact_names or resolver.resolve(name).state == "confirmed":
+    # Keep the bounded eligibility query, but never create a supplier from
+    # an unchecked label. The same payee can have different native evidence.
+    from costflow.services.supplier_identity import observed_vendor_resolution
+
+    from .vendor_supplier_jobs import _projected_source_rows
+
+    labels = [row["name"] for row in await cur.fetchall()
+              if row["name"].casefold() not in exact_names and not non_supplier_label(row["name"])]
+    if not labels:
+        return []
+    sources = await _projected_source_rows(cur, source_key=source_key, source_records=None,
+                                           supplement_payees=labels)
+    groups = defaultdict(set)
+    observations = defaultdict(set)
+    for source in sources:
+        result = observed_vendor_resolution(source, resolver)
+        name = result.vendor_name
+        if result.vendor_id or non_supplier_label(name) or name.casefold() in exact_names:
             continue
-        groups[supplier_spelling_key(name)].append(name)
+        key = supplier_spelling_key(name)
+        groups[key].add(name)
+        observations[key].add(source["payee"].strip())
     changed = []
     changed_names = []
-    for key, names in groups.items():
+    for key in sorted(groups):
+        names = sorted(groups[key])
+        raw_names = sorted(observations[key])
         identity = "supplier-auto-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
         await cur.execute(
             """insert into cloud_vendor_master(org_id,vendor_id,vendor_number,vendor_name,
@@ -120,7 +139,7 @@ async def supplement_refresh_suppliers(cur, job, *, source_key=""):
             updated_at=now(),revision=cloud_vendor_master.revision+1
             where cloud_vendor_master.is_supplemental and coalesce(cloud_vendor_master.is_deleted,0)<>0
             returning vendor_id,vendor_name,revision""",
-            (identity, names[0], Jsonb(names), Jsonb({"source_payee_names": names})),
+            (identity, names[0], Jsonb(names), Jsonb({"source_payee_names": raw_names})),
         )
         row = await cur.fetchone()
         if row is None:
@@ -140,11 +159,11 @@ async def supplement_refresh_suppliers(cur, job, *, source_key=""):
             %s,%s,'{}'::jsonb,%s,'{}'::jsonb,%s,%s,'row','is_supplemental')""",
             (uuid.uuid4().hex, str(job.get("operation_id") or ""), str(job.get("diagnostics_id") or ""),
              f"vendor_master:{identity}", audit_key, audit_key, identity, revision - 1, revision,
-             Jsonb({"job_id": job["job_id"], "source_payee_names": names, "action": "created" if revision == 1 else "restored"}),
+             Jsonb({"job_id": job["job_id"], "source_payee_names": raw_names, "action": "created" if revision == 1 else "restored"}),
              Jsonb(dict(row)), revision - 1),
         )
         changed.append(identity)
-        changed_names.extend(names)
+        changed_names.extend(raw_names)
     if changed:
         # Only matching raw names need recomputation; source/flow amounts stay intact.
         await cur.execute(

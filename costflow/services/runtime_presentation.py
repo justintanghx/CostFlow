@@ -1291,7 +1291,7 @@ def _runtime_style_defaults(
             elif project_state == "suggested" and not _door_only_name(value("project_name")):
                 backgrounds.setdefault("recognized_project_name", ui_colors.RECOGNITION_UNMATCHED)
                 tip("recognized_project_name", "grid.tooltip.project.suggested")
-            elif not project_id and not project_name:
+            elif not project_id and not project_name and project_state != "ambiguous":
                 backgrounds.setdefault("recognized_project_name", ui_colors.RECOGNITION_EMPTY)
                 tip("recognized_project_name", "grid.tooltip.project.empty")
             elif project_state in {"ambiguous", "unmatched"} or not project_id:
@@ -1560,21 +1560,26 @@ def flow_display_aliases(
 
 
 def _recognized_project_display(values: Mapping[str, Any]) -> str:
-    name = _text(values.get("recognized_project_name"))
-    if name or values.get("recognized_project_state") in {"user", "manual_override", "ignored"}:
-        return name
-    if values.get("row_kind") == "detail" and "split_project_name" in values:
-        return _text(values["split_project_name"])
-    return _text(values.get("project_name"))
+    return _text(values.get("recognized_project_name"))
 
 
 def _recognized_vendor_display(values: Mapping[str, Any]) -> str:
-    name = _text(values.get("recognized_vendor_name") or values.get("vendor_name"))
+    name = _text(values.get("recognized_vendor_name", values.get("vendor_name")))
     state = _text(values.get("recognized_vendor_state") or values.get("vendor_state"))
-    if state != "user" and not (values.get("recognized_vendor_id") or values.get("vendor_id")):
-        if "raw_payee" in values or "payee" in values:
-            return _text(values.get("raw_payee") or values.get("payee"))
-    return name or _text(values.get("payee"))
+    raw = _text(values.get("raw_payee") or values.get("payee"))
+    if values.get("vendor_recognition_schema_version") in ("vendor_names.v8", "vendor_names.v9") or values.get("recognized_vendor_method") == "invalid_payee":
+        return name
+    if state == "user":
+        if values.get("vendor_recognition_schema_version") == "vendor_names.v7" or values.get("recognized_vendor_method"):
+            return name
+        return name or raw
+    if (values.get("recognized_vendor_id") or values.get("vendor_id")
+            or values.get("vendor_recognition_schema_version") == "vendor_names.v7"
+            or values.get("recognized_vendor_method") == "original_name"):
+        return name or raw
+    if "raw_payee" in values or "payee" in values:
+        return raw
+    return name
 
 
 def _effective_in_dynamic_token(values: Mapping[str, Any]) -> str:
@@ -1912,7 +1917,7 @@ def cost_code_display_aliases(
             else values.get("include_in_dynamic", "")
         ),
         "payer": values.get("payer", ""),
-        "payee": values.get("payee") or values.get("vendor_name", ""),
+        "payee": values.get("payee", "") if values.get("vendor_recognition_schema_version") == "vendor_names.v9" else values.get("payee") or values.get("vendor_name", ""),
         "recognized_vendor_name": _recognized_vendor_display(values),
         "project_name": values.get("project_name", ""),
         "recognized_project_name": _recognized_project_display(values),
@@ -2070,7 +2075,7 @@ def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, An
             else values.get("include_in_dynamic", "")
         ),
         "payer": values.get("payer", ""),
-        "payee": values.get("payee") or values.get("vendor_name", ""),
+        "payee": values.get("payee", "") if values.get("vendor_recognition_schema_version") == "vendor_names.v9" else values.get("payee") or values.get("vendor_name", ""),
         "recognized_vendor_name": _recognized_vendor_display(values),
         "project_name": values.get("project_name", ""),
         "recognized_project_name": _recognized_project_display(values),

@@ -26,6 +26,7 @@ def _match_key_updates(
             _effective_vendor_match_key(
                 row.get("recognized_vendor_name"),
                 row.get("raw_payee"),
+                row.get("recognition_schema_version"),
             ),
             str(row["org_id"]),
             str(row["source_key"]),
@@ -58,7 +59,7 @@ def upgrade_vendor_match_keys(
             while True:
                 cur.execute(
                     """
-                    select org_id,source_key,record_key,recognized_vendor_name,raw_payee
+                    select org_id,source_key,record_key,recognized_vendor_name,raw_payee,recognition_schema_version
                     from business_vendor_resolution_rows
                     where effective_match_key is null
                     order by org_id,source_key,record_key
@@ -91,7 +92,7 @@ def upgrade_vendor_match_keys(
                     cur.execute(
                         """
                         select org_id,source_key,record_key,recognized_vendor_name,
-                               raw_payee,effective_match_key
+                               raw_payee,recognition_schema_version,effective_match_key
                         from business_vendor_resolution_rows
                         order by org_id,source_key,record_key
                         limit %s
@@ -102,7 +103,7 @@ def upgrade_vendor_match_keys(
                     cur.execute(
                         """
                         select org_id,source_key,record_key,recognized_vendor_name,
-                               raw_payee,effective_match_key
+                               raw_payee,recognition_schema_version,effective_match_key
                         from business_vendor_resolution_rows
                         where (org_id,source_key,record_key)>(%s,%s,%s)
                         order by org_id,source_key,record_key
@@ -117,6 +118,7 @@ def upgrade_vendor_match_keys(
                     expected = _effective_vendor_match_key(
                         row.get("recognized_vendor_name"),
                         row.get("raw_payee"),
+                        row.get("recognition_schema_version"),
                     )
                     observed = row.get("effective_match_key")
                     if observed is None:

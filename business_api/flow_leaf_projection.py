@@ -8,6 +8,7 @@ import hashlib
 import json
 import multiprocessing
 import os
+import re
 import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -35,19 +36,35 @@ from costflow.project_map import (
     ProjectIndex,
     ProjectResolver,
     VendorResolver,
-    make_project,
     recognize_split_project,
+    retained_project_evidence,
 )
 from costflow.schema import Record, record_id_for_key, split_multi_token
 from costflow.services.contract_index import ContractIndex, _dedup_ledger_contracts
 from costflow.services.contract_matching import LedgerContract
 from costflow.services.contract_source_records import source_contract_packet_from_raw
+from costflow.services.project_directory_authority import (
+    project_from_master_row as _project_from_row,
+)
+from costflow.services.project_directory_authority import project_source_alias_owners
 from costflow.services.retained_recognition import apply_retained_recognition
 from costflow.split_engine import SplitEngine, SplitRow
 
 from .job_control import checkpoint_job
 
 ORG_ID = "local"
+# Project only the approved merchant evidence. FLOW and supplier jobs bind
+# the very same six fields without sending entire Ramp records to workers.
+RAMP_SUPPLIER_EVIDENCE_SQL = """case when source.source_key='ramp' then jsonb_build_object(
+    'canonical_fields', jsonb_build_object(
+        'merchant_name',source.raw_json::jsonb #>> '{canonical_fields,merchant_name}',
+        'ramp_category',source.raw_json::jsonb #>> '{canonical_fields,ramp_category}'),
+    'raw_values', jsonb_build_object(
+        'Merchant Name',source.raw_json::jsonb #>> '{raw_values,Merchant Name}',
+        'Intacct Vendor',source.raw_json::jsonb #>> '{raw_values,Intacct Vendor}',
+        'Accounting Merchant',source.raw_json::jsonb #>> '{raw_values,Accounting Merchant}',
+        'Intacct Vendor ID',source.raw_json::jsonb #>> '{raw_values,Intacct Vendor ID}'))
+    end"""
 LEAF_INSERT_BATCH_SIZE = FLOW_PROJECTION_LEAF_INSERT_BATCH_SIZE
 COPY_BUFFER_BYTES = FLOW_PROJECTION_COPY_BUFFER_BYTES
 PROJECTION_PARALLEL_THRESHOLD = FLOW_PROJECTION_PARALLEL_THRESHOLD
@@ -195,7 +212,9 @@ async def _project_source_rows(cur, sources, *, source_key, source_records, outp
     project_rows = await _project_authority_rows(cur, include_original_names=True)
     from costflow.services.source_flow_details import source_project_captions
 
-    project_rows.extend({"original_name": value} for value in sorted(source_project_captions(sources)))
+    declared = source_project_captions(sources, declared_only=True)
+    project_rows.extend({"original_name": value, "door_evidence": value in declared}
+                        for value in sorted(source_project_captions(sources)))
     _project_index, project_identities = _project_recognition_authority_from_rows(project_rows)
     cost_code_rows = await _cost_code_rows(cur)
     vendor_rows = await _vendor_authority_rows(cur)
@@ -205,7 +224,8 @@ async def _project_source_rows(cur, sources, *, source_key, source_records, outp
         from .flow_contract_scope import expand_payment_scope, prepare_flow_scope
         scope_engine, scope_resolver = _projection_engine_from_rows(project_rows=project_rows,
             cost_code_rows=cost_code_rows,vendor_rows=vendor_rows,contract_rows=contract_rows)
-        prepare_flow_scope(sources, manual_by_key, manual_by_record_id, scope_engine, scope_resolver)
+        await _run_projection_thread(prepare_flow_scope, sources, manual_by_key, manual_by_record_id,
+                                     scope_engine, scope_resolver)
         if source_records is not None or source_key:
             selected = {(s["source_key"],s["record_key"]) for s in sources}
             membership = [(s["source_key"],s["record_key"],row.project_id,detail.supplier_key,row.contract_id)
@@ -217,8 +237,8 @@ async def _project_source_rows(cur, sources, *, source_key, source_records, outp
             if peers:
                 other = await _source_rows(cur,source_key="",source_records=peers)
                 by_key, by_id = await _manual_rows(cur,sources=other,full_scope=False)
-                prepare_flow_scope([*sources,*other],manual_by_key | by_key,manual_by_record_id | by_id,
-                                   scope_engine,scope_resolver)
+                await _run_projection_thread(prepare_flow_scope, [*sources, *other], manual_by_key | by_key,
+                                             manual_by_record_id | by_id, scope_engine, scope_resolver)
     manual_sources: list[tuple[int, dict[str, Any]]] = []
     manual_rows_by_index: dict[int, list[dict[str, Any]]] = {}
     automatic_sources: list[tuple[int, dict[str, Any]]] = []
@@ -329,6 +349,7 @@ async def _project_source_rows(cur, sources, *, source_key, source_records, outp
                         scope_recomputed="_scope_allocations" in source,
                         source_bound=_source_bound_rules(source, source_bound),
                         project_index=_project_index,
+                        original_project=(source.get("_original_source") or source).get("sw_project_addr", ""),
                         project_identities=project_identities,
                     )
                     manual_projection_by_index[index] = annotate_manual_source_amounts(
@@ -588,7 +609,9 @@ async def stage_cost_code_projection_candidates(
     project_rows = await _project_authority_rows(cur, include_original_names=True)
     from costflow.services.source_flow_details import source_project_captions
 
-    project_rows.extend({"original_name": value} for value in sorted(source_project_captions(sources)))
+    declared = source_project_captions(sources, declared_only=True)
+    project_rows.extend({"original_name": value, "door_evidence": value in declared}
+                        for value in sorted(source_project_captions(sources)))
     _project_index, project_identities = _project_recognition_authority_from_rows(project_rows)
     cost_code_rows = await _cost_code_rows(cur)
     vendor_rows = await _vendor_authority_rows(cur)
@@ -627,8 +650,12 @@ async def stage_cost_code_projection_candidates(
 
 
 async def _run_inline_projection_chunk(payload):
+    return await _run_projection_thread(_project_automatic_chunk, payload)
+
+
+async def _run_projection_thread(function, *args):
     """Keep DB/control tasks responsive and drain owned work before rollback."""
-    task = asyncio.create_task(asyncio.to_thread(_project_automatic_chunk, payload))
+    task = asyncio.create_task(asyncio.to_thread(function, *args))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
@@ -1202,6 +1229,7 @@ def _project_initialized_copy_lane(
                     scope_recomputed="_scope_allocations" in source,
                     source_bound=_source_bound_rules(source, getattr(_WORKER_ENGINE.contract_index, "source_mode", False)),
                     project_index=_WORKER_PROJECT_INDEX,
+                    original_project=(source.get("_original_source") or source).get("sw_project_addr", ""),
                     project_identities=_WORKER_PROJECT_IDENTITIES,
                 )
             else:
@@ -1603,6 +1631,7 @@ async def _source_rows(
           payer,payee,amount,flow_split_amount,sw_split_amount,d_door_numbers,
           fg_door_numbers,desc_project_addr,sw_project_addr,split_row_type,
           split_basis,remark,source_sheet,source_record_id,
+          """ + RAMP_SUPPLIER_EVIDENCE_SQL + """ as ramp_source_evidence,
           (select coalesce(jsonb_object_agg(input.key,input.value),'{}'::jsonb)
            from (values
              ('_original_form',coalesce(nullif(source.raw_json::text,''),'{}')::jsonb->'_original_form'),
@@ -1634,7 +1663,25 @@ async def _source_rows(
             order by source.source_key,source.record_key""",
             (source_key, source_key),
         )
+    from .linked_supplier import enrich_sources
+
     sources = [dict(row) for row in await cur.fetchall()]
+    for start in range(0, len(sources), 500):
+        batch = sources[start:start + 500]
+        candidates = []
+        for source in batch:
+            ramp = source.pop("ramp_source_evidence", None)
+            if ramp:
+                source["raw_json"] = {**_json_dict(source.get("raw_json")), **ramp}
+            if source.get("source_key") not in {"speed_lark", "payment_lark"}:
+                continue
+            packet = _json_dict(source.get("raw_json")).get("_original_form")
+            if isinstance(packet, dict) and packet.get("tenant_key"):
+                candidates.append((source, {**source, "original_form": packet}))
+        await enrich_sources(cur, ORG_ID, [row for _, row in candidates])
+        for source, row in candidates:
+            if row.get("linked_supplier_name"):
+                source["linked_supplier_name"] = row["linked_supplier_name"]
     for source in sources:
         source["_original_source"] = deepcopy(source)
     sources = await _apply_source_overrides(
@@ -1874,7 +1921,7 @@ async def _project_authority_rows(cur: Any, *, include_original_names=False) -> 
         # into the same input snapshot and serialized projection workers.
         # A budget-bound caption precedes a named contract, then a flow caption.
         await cur.execute(
-            """select caption as original_name,min(priority) as original_priority from (
+            """select caption as original_name,min(priority) as original_priority,bool_or(priority=3) as door_evidence from (
                  select substring(project_id from 5) caption, 0 priority from cloud_project_budget_versions
                    where org_id=%(org)s and left(project_id,4)='raw:' and coalesce(is_deleted,0)=0
                  union all select substring(project_id from 5),1 from cloud_contract_ledger
@@ -1887,9 +1934,20 @@ async def _project_authority_rows(cur: Any, *, include_original_names=False) -> 
                    cross join lateral (values (s.sw_project_addr,3),(s.desc_project,3),(s.desc_project_addr,4))
                      observed(caption,priority)
                    where s.org_id=%(org)s and coalesce(s.is_deleted,0)=0 and nullif(btrim(observed.caption),'') is not null
-                 union all select distinct btrim(l.project_name),2 from business_flow_projection_leaf_rows l
+                 union all select distinct item->>'project',3 from source_transactions s
+                   cross join lateral jsonb_array_elements(case when jsonb_typeof(s.raw_json::jsonb
+                     ->'_original_form'->'native_details')='array' then s.raw_json::jsonb->'_original_form'->'native_details'
+                     else '[]'::jsonb end) item
+                   where s.org_id=%(org)s and coalesce(s.is_deleted,0)=0 and item->>'project' ~ '[0-9]'
+                 union all select distinct proof.caption,3 from business_flow_projection_leaf_rows l
+                   join source_transactions s using(org_id,source_key,record_key)
+                   cross join lateral (select btrim(l.contract_allocation->'project_evidence'->>'extracted') caption) proof
+                   where l.org_id=%(org)s and l.is_leaf and coalesce(s.is_deleted,0)=0
+                     and proof.caption ~ '^[0-9]+ [^0-9]' and length(proof.caption)>5
+                     and strpos(lower(s.desc_details),lower(proof.caption))>0
+                 union all select distinct btrim(l.recognized_project_name),2 from business_flow_projection_leaf_rows l
                    where l.org_id=%(org)s and l.is_leaf and nullif(btrim(l.recognized_project_id),'') is null
-                     and coalesce(l.recognized_project_state,'')<>'ignored' and nullif(btrim(l.project_name),'') is not null
+                     and coalesce(l.recognized_project_state,'')<>'ignored' and nullif(btrim(l.recognized_project_name),'') is not null
                      and exists(select 1 from source_transactions s where (s.org_id,s.source_key,s.record_key)
                        =(l.org_id,l.source_key,l.record_key) and coalesce(s.is_deleted,0)=0)
             ) names where caption<>''
@@ -1905,6 +1963,25 @@ async def _project_authority_rows(cur: Any, *, include_original_names=False) -> 
                             for caption in project_field_captions(name["original_name"], declared=False))
             else:
                 rows.append(dict(name))
+        from costflow.project_addresses import property_references
+
+        await cur.execute(
+            """select s.source_key,s.record_key,item->>'project' caption,item->>'work_description' work
+               from source_transactions s cross join lateral jsonb_array_elements(case when
+                 jsonb_typeof(s.raw_json::jsonb->'_original_form'->'native_details')='array'
+                 then s.raw_json::jsonb->'_original_form'->'native_details' else '[]'::jsonb end) item
+               where s.org_id=%s and coalesce(s.is_deleted,0)=0 and coalesce(s.raw_json::jsonb->'_original_form'->>'binding_invalidated_reason','')=''
+                 and item->>'work_description' ~* '(bond|APN|policy|campus (RFP|RFI))'""",
+            (ORG_ID,),
+        )
+        for witness in await cur.fetchall():
+            if campus := re.search(r"\b(?:services (?:related to|for)|work on) (?:the )?"
+                                   r"([a-z][\w /&'-]{3,65}? campus (?:RFI|RFP))\b", witness["work"], re.I):
+                rows.append({"original_name": campus[1], "original_priority": 3})
+            caption = _text(witness["caption"])
+            for ref in sorted(property_references(witness["work"])):
+                rows.append({"original_name": caption, "property_reference": ref,
+                             "reference_record": (witness["source_key"], witness["record_key"])})
     return rows
 
 
@@ -1957,6 +2034,7 @@ def _project_recognition_authority_from_rows(
                 street_tokens=list(project.street_tokens),
                 is_parent=project.is_parent,
                 parent_id=compatibility_ids.get(project.parent_id),
+                default_project_id=compatibility_ids.get(project.default_project_id, ""),
                 project_number=project.project_number,
                 participates_in_cost=project.participates_in_cost,
             )
@@ -1967,7 +2045,10 @@ def _project_recognition_authority_from_rows(
         }
     alias_owners = {alias: compatibility_ids[uid] for alias, uid in project_source_alias_owners(rows).items()}
     return ProjectIndex(projects, legacy_fuzzy_identity_labels=True, original_names=original_names,
+                        door_evidence_names=(r["original_name"] for r in rows if r.get("door_evidence")),
                         original_scopes=(r["original_name"] for r in rows if r.get("original_priority", 3) < 2),
+                        reference_captions=((r["property_reference"], r["original_name"]) for r in rows
+                            if r.get("property_reference")),
                         source_aliases=alias_owners), identities
 
 
@@ -2096,6 +2177,9 @@ def _contract_index_from_rows(
         for row in project_rows
         if _text(row.get("project_id"))
     }
+    from .source_contract_import import contract_project_identity, contract_project_resolver
+
+    resolver = contract_project_resolver(project_rows) if rows else None
     contracts: dict[tuple[str, str], LedgerContract] = {}
     physical_lines = {}
     for row in rows:
@@ -2109,11 +2193,12 @@ def _contract_index_from_rows(
             else _text(row.get("project_id"))
         )
         project_id = project_id or _text(row.get("project_id"))
-        project_name = project_names.get(project_id, project_id)
+        packet = source_contract_packet_from_raw(row.get("contract_raw_json"))
+        project_id, project_name = contract_project_identity(
+            project_id, project_names, resolver, source_bound=packet is not None)
         key = (contract_id, project_name)
         contract = contracts.get(key)
         if contract is None:
-            source_packet = source_contract_packet_from_raw(row.get("contract_raw_json"))
             contract = LedgerContract(
                 contract_id=contract_id,
                 name=_text(row.get("contract_name")),
@@ -2126,9 +2211,9 @@ def _contract_index_from_rows(
                 raw=row.get("contract_raw_json"),
                 lines=[],
                 project_id=project_id,
-                vendor_id=_text(row.get("vendor_id") if source_packet is not None else row.get("effective_vendor_id")),
+                vendor_id=_text(row.get("vendor_id") if packet is not None else row.get("effective_vendor_id")),
                 vendor_name_ambiguous=bool(row.get("vendor_name_ambiguous")),
-                source_packet=source_packet,
+                source_packet=packet,
                 physical_lines=physical_lines.get(contract_id, []),
             )
             contracts[key] = contract
@@ -2144,48 +2229,6 @@ def _contract_index_from_rows(
         cost_code_index,
         vendor_resolver,
     )
-
-
-def project_source_alias_owners(rows: list[dict[str, Any]], *, ambiguous_aliases: set[str] | None = None) -> dict[str, str]:
-    """Validate source aliases against current internal UIDs, without matching IDs or numbers."""
-    canonical_owners: dict[str, set[str]] = {}
-    for row in rows:
-        key = _text(row.get("project_name")).casefold()
-        uid = _text(row.get("project_id"))
-        if key and uid:
-            canonical_owners.setdefault(key, set()).add(uid)
-    aliases: dict[str, str] = {}
-    for row in rows:
-        raw = _json_dict(row.get("raw_json"))
-        if "_api_name_aliases" not in raw:
-            continue
-        values = raw["_api_name_aliases"]
-        uid = _text(row.get("project_id"))
-        canonical = _text(row.get("project_name")).casefold()
-        if not isinstance(values, list) or not uid:
-            raise ValueError("project_source_aliases_invalid")
-        for value in values:
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError("project_source_aliases_invalid")
-            alias = value.strip().casefold()
-            # Current names keep the original name index's ambiguity semantics.
-            if alias == canonical:
-                continue
-            # These old child captions have no address authority on their own.
-            # Keep their historical alias metadata, but do not assign an
-            # unqualified LOT/HORIZONTAL token to either parent's child.
-            import re
-            if re.fullmatch(r"(?:horizontal|lot\s*[0-9]+)", alias):
-                if ambiguous_aliases is not None:
-                    ambiguous_aliases.add(alias)
-                continue
-            if canonical_owners.get(alias, set()) - {uid}:
-                raise ValueError("project_source_alias_conflict")
-            if alias in aliases and aliases[alias] != uid:
-                raise ValueError("project_source_alias_conflict")
-            aliases[alias] = uid
-    return aliases
-
 
 
 def _projection_engine_from_rows(
@@ -2207,7 +2250,10 @@ def _projection_engine_from_rows(
     source_project_index = ProjectIndex(
         [_project_from_row(row) for row in project_rows if "original_name" not in row],
         original_names=(row["original_name"] for row in project_rows if "original_name" in row),
+        door_evidence_names=(r["original_name"] for r in project_rows if r.get("door_evidence")),
         original_scopes=(r["original_name"] for r in project_rows if r.get("original_priority", 3) < 2),
+        reference_captions=((r["property_reference"], r["original_name"]) for r in project_rows
+                            if r.get("property_reference")),
         source_aliases=project_source_alias_owners(project_rows),
     )
     if contract_index.source_mode:
@@ -2236,21 +2282,6 @@ def _cost_code_index_from_rows(rows: list[dict[str, Any]]) -> CostCodeIndex:
             )
         )
     return CostCodeIndex(entries)
-
-
-def _project_from_row(row: dict[str, Any]) -> Project:
-    project_id = _text(row.get("project_id"))
-    project_number = _text(row.get("project_number"))
-    raw = _json_dict(row.get("raw_json"))
-    parent_override = raw.get("parent_id") if "parent_id" in raw else None
-    from .project_grouping import project_profile_participates
-    return make_project(
-        project_id,
-        _text(row.get("project_name")),
-        parent_override,
-        project_number=project_number or project_id,
-        participates_in_cost=project_profile_participates(row),
-    )
 
 
 def _record_from_source(source: dict[str, Any]) -> Record:
@@ -2289,18 +2320,18 @@ def _record_from_source(source: dict[str, Any]) -> Record:
 
 
 def _stamp_record_vendor(record: Record, resolver: VendorResolver) -> None:
-    from costflow.integrations.source_flow_evidence import source_supplier_name
-    from costflow.project_map import _name_text
+    from costflow.services.supplier_identity import observed_vendor_resolution
 
     if (record.derived or {}).get("recognized_vendor_state") == "user":
         return
     original = (record.derived or {}).get("original_source") or record.raw
-    raw_payee = _name_text(source_supplier_name(original))
-    resolution = resolver.resolve(raw_payee)
-    if resolution.state not in {"confirmed", "suggested"} or not resolution.vendor_id:
-        return
+    resolution = observed_vendor_resolution(original, resolver)
     record.derived["recognized_vendor_id"] = resolution.vendor_id
-    record.derived["recognized_vendor_name"] = resolution.vendor_name or raw_payee
+    record.derived["recognized_vendor_name"] = resolution.vendor_name
+    record.derived["recognized_vendor_state"] = resolution.state
+    record.derived["recognized_vendor_method"] = (
+        resolution.method if resolution.vendor_id else "original_name" if resolution.vendor_name else "invalid_payee"
+    )
 
 
 def _automatic_projection_rows(
@@ -2490,7 +2521,7 @@ def _deleted_manual_row_ids(rows):
     return {_text(row.get("row_id")) for packed in rows
             if _int((row := _unpack_manual_projection_row(packed)).get("is_deleted"))}
 
-def automatic_leaf_allocation(leaf, assessments):
+def automatic_leaf_allocation(leaf, assessments, *, code_protected=False, changed_owner=False):
     """Refresh one automatic scope using the existing allocator, without splitting."""
     from dataclasses import asdict
 
@@ -2501,7 +2532,8 @@ def automatic_leaf_allocation(leaf, assessments):
     )
 
     metadata = leaf.contract_allocation or {}
-    if (metadata.get("contract_id") and metadata.get("code") == leaf.code
+    changed_supplier = changed_owner or ("supplier_key" in metadata and metadata["supplier_key"] != leaf.vendor_id)
+    if (not changed_supplier and metadata.get("contract_id") and metadata.get("code") == leaf.code
             and metadata.get("project_id") == leaf.project_id
             and metadata.get("amount_minor") == money_minor(leaf.amount)):
         return None
@@ -2513,13 +2545,13 @@ def automatic_leaf_allocation(leaf, assessments):
     # that the normal matcher would retain independently. Valid persisted
     # sibling allocations returned above are not vetoed by aggregate text.
     rows = allocate_source_detail(FlowDetail(source_item_id, leaf.project_id,
-        leaf.vendor_id, money_minor(leaf.amount), leaf.code, description,
+        leaf.vendor_id, money_minor(leaf.amount), leaf.code, description, code_protected=code_protected,
         invoice_components=work.get("invoice_components", ()) if isinstance(work, dict)
             and work.get("source_item_id") == source_item_id else (),
         invoice_relation_state=work.get("invoice_relation_state", "") if isinstance(work, dict)
             and work.get("source_item_id") == source_item_id else "",
         source_supplier_name="" if getattr(leaf, "vendor_is_manual", False) else getattr(leaf, "source_supplier_name", "")), assessments)
-    if (len(rows) != 1 or not rows[0].contract_id or rows[0].project_id != leaf.project_id
+    if (len(rows) != 1 or (not rows[0].contract_id and not changed_supplier) or rows[0].project_id != leaf.project_id
             or rows[0].basis.startswith("remaining_contract_amount:")):
         return None
     allocation = {**metadata, **asdict(rows[0]), "supplier_key": leaf.vendor_id}
@@ -2674,6 +2706,7 @@ def _merge_manual_projection_rows(
     deleted_row_ids: set[str] | frozenset[str] = frozenset(),
     source_bound: bool = False,
     scope_recomputed: bool = False,
+    original_project: str = "",
     project_index: ProjectIndex | None = None,
     project_identities: dict[str, dict[str, Any]] | None = None,
 ) -> list[FlowLeafProjectionRow]:
@@ -2708,6 +2741,45 @@ def _merge_manual_projection_rows(
         return manual_rows
     automatic_by_id = {row.row_id: row for row in automatic_rows}
     source_bound = source_bound or any(row.contract_allocation for row in automatic_rows)
+    if (project_index is not None and len(manual_rows) == 1 and len(source_leaves) > 1
+            and not deleted_row_ids):
+        root = manual_rows[0]
+        if (root.is_leaf and root.level == 0 and root.parent_row_id is None
+                and root.recognized_project_state not in {"user", "ignored", "manual_override"}
+                and not {"recognized_project_id", "project_name", "attributed_contract"}.intersection(root.protected_fields)
+                and not root.contract_allocation.get("contract_id")
+                and all(leaf.contract_allocation.get("source_item_id") for leaf in source_leaves)):
+            from costflow.services.contract_source_allocation import money_minor
+
+            actual = {leaf.recognized_project_id or leaf.recognized_project_name for leaf in source_leaves}
+            owns_amount = ("split_amount" in root.protected_fields or
+                           root.is_user_modified and root.amount_origin != "auto")
+            balanced = sum(money_minor(leaf.split_amount) for leaf in source_leaves) == money_minor(root.split_amount)
+            if len(actual) > 1 and "" not in actual and (not owns_amount or balanced):
+                # The retained whole amount and each source-item charge agree.
+                # A code edit belongs to all of this root's newly observed scopes.
+                code_locked = ("recognized_cost_code" in root.protected_fields
+                               or root.recognized_cost_code_state == "user")
+                if not code_locked:
+                    return automatic_rows
+                result = []
+                for row in automatic_rows:
+                    preserved = replace(row, recognized_cost_code=root.recognized_cost_code,
+                        recognized_cost_code_desc=root.recognized_cost_code_desc,
+                        recognized_cost_code_state=root.recognized_cost_code_state,
+                        protected_fields=("recognized_cost_code",), is_user_modified=True,
+                        amount_origin="auto", contract_allocation={})
+                    merged_row = _merge_manual_leaf(row, preserved)
+                    if row.is_leaf and not merged_row.contract_allocation:
+                        # Keep the source item identifiable when its old
+                        # contract no longer matches the edited cost code.
+                        lineage = {key: value for key, value in row.contract_allocation.items()
+                                   if key in {"source_item_id", "source_work", "project_evidence", "amount_minor",
+                                              "project_id", "supplier_key", "amount_origin"}}
+                        lineage["code"] = root.recognized_cost_code
+                        merged_row = replace(merged_row, contract_allocation=lineage)
+                    result.append(merged_row)
+                return result
     preserve_source_tree = source_bound and (
         not manual_ids.issubset(automatic_ids) or bool(deleted_row_ids)
         or any(row.row_id in automatic_by_id and
@@ -2791,6 +2863,9 @@ def _merge_manual_projection_rows(
         return result
     resolver = ProjectResolver(project_index)
     identities = project_identities or {}
+    for old in manual_rows:
+        if old.project_name and old.project_name.isdigit() and retained_project_evidence(old.project_name, original_project) != old.project_name:
+            own_project_rows[old.row_id] = old
     refreshed = []
     for row in result:
         manual = own_project_rows.get(row.row_id)
@@ -2805,16 +2880,16 @@ def _merge_manual_projection_rows(
             project_id, state, name = (manual.recognized_project_id,
                 manual.recognized_project_state, manual.recognized_project_name)
         else:
-            if row.contract_allocation.get("project_evidence") and row.contract_allocation.get("source_item_id"):
+            if ((row.contract_allocation.get("project_evidence") and row.contract_allocation.get("source_item_id"))
+                    or (row.split_basis == "source_flow_pending" and row.recognized_project_name)):
                 refreshed.append(row)
                 continue
-            recognized = recognize_split_project(resolver, manual.project_name)
-            row = replace(row, project_name=manual.project_name)
+            recognized = recognize_split_project(resolver, retained_project_evidence(manual.project_name, original_project))
             identity = identities.get(recognized.project_id, {})
             project_id = _text(identity.get("project_id")) or recognized.project_id
             state = recognized.state
-            name = _text(identity.get("project_name")) or recognized.project_name or row.project_name
-        refreshed.append(replace(row, recognized_project_id=project_id,
+            name = _text(identity.get("project_name")) or recognized.project_name
+        refreshed.append(replace(row, project_name=manual.project_name, recognized_project_id=project_id,
             recognized_project_state=state, recognized_project_name=name))
     return refreshed
 
@@ -2939,7 +3014,7 @@ def _leaf_values(row: FlowLeafProjectionRow) -> tuple[Any, ...]:
         row.level,
         row.sort_order,
         row.is_leaf,
-        row.project_name,
+        row.recognized_project_name if row.is_leaf else row.project_name,
         row.cost_code,
         row.recognized_project_id,
         row.recognized_project_state,

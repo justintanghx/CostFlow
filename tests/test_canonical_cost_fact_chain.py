@@ -84,7 +84,7 @@ def test_original_name_financial_group_keeps_manual_leaf_and_standard_identity_s
     assert ProjectResolution(raw_token="345 Morse").key == "raw:345 Morse"
     sql = _normalized(canonical_flow_cost_facts_cte(project_scoped=True))
     assert _normalized(project_group_sql()) + " as project_id" in sql
-    assert "'raw:' || btrim(leaf.project_name)" in sql
+    assert "'raw:' || btrim(leaf.recognized_project_name)" in sql
     assert "leaf.recognized_project_id,leaf.recognized_project_name" in sql
     assert "leaf.is_user_modified" in sql
     assert "source.desc_project" not in project_group_sql()

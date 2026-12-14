@@ -25,6 +25,9 @@ from costflow.services.runtime_presentation import (
     _door_only_name,
     contract_award_status_translation_key,
 )
+from costflow.services.runtime_presentation import (
+    _recognized_vendor_display as _flow_vendor_display,
+)
 
 from .. import cost_rollup, ui_colors
 from ..amount_classifier import BASIS_MANUAL as _BASIS_MANUAL
@@ -537,7 +540,6 @@ def build_contract_ledger_rows(
 
     from costflow.db import ContractLedgerDAO, MasterDataMirrorDAO
     from costflow.services.budget_recognition import recognize_contract_leaf_code
-    from costflow.services.contract_matching import ordinary_vendor_ambiguity
 
     rows: List[GridRow] = []
     if db is None:
@@ -549,9 +551,12 @@ def build_contract_ledger_rows(
         for row in MasterDataMirrorDAO(db).list_vendors(org_id)
         if str(row["vendor_id"] or "").strip() and str(row["vendor_name"] or "").strip()
     }
-    vendor_ids_by_name: dict[str, list[str]] = {}
-    for vendor_id, vendor_name in vendor_names_by_id.items():
-        vendor_ids_by_name.setdefault(vendor_name.casefold(), []).append(vendor_id)
+    from costflow.services.supplier_directory import contract_supplier, supplier_resolver_from_index
+
+    if vendor_resolver is None:
+        from costflow.master_data_sync import load_vendors_from_db
+
+        vendor_resolver = supplier_resolver_from_index(load_vendors_from_db(db, org_id))
     contract_vendor_overrides = ledger_dao.recognized_vendor_overrides(org_id)
 
     def _scope_code_display(raw: str) -> tuple[str, bool]:
@@ -586,45 +591,7 @@ def build_contract_ledger_rows(
         return _scope_code_display(code)
 
     def _recognized_vendor_display(contract) -> tuple[str, str, str]:
-        """Return direct master name + internal id + recognition state.
-
-        User override identity wins, then the imported contract vendor id, then
-        automatic recognition of the immutable contract supplier text.  A
-        deleted/missing master identity never leaks an id into the cell: the
-        original supplier text remains visible and is marked unmatched.
-        """
-
-        contract_id = str(contract["id"] or "").strip()
-        raw_name = str(contract["vendor_name"] or "").strip()
-        override_id = contract_vendor_overrides.get(contract_id, "")
-        if override_id in vendor_names_by_id:
-            return vendor_names_by_id[override_id], override_id, "user"
-        imported_id = str(contract["vendor_id"] or "").strip()
-        if imported_id in vendor_names_by_id:
-            return vendor_names_by_id[imported_id], imported_id, "confirmed"
-        exact_ids = vendor_ids_by_name.get(raw_name.casefold(), []) if raw_name else []
-        if len(exact_ids) > 1 or ordinary_vendor_ambiguity(contract["raw_json"]):
-            return raw_name, "", "ambiguous"
-        if len(exact_ids) == 1:
-            vendor_id = exact_ids[0]
-            return vendor_names_by_id[vendor_id], vendor_id, "confirmed"
-        if not raw_name:
-            return "", "", "empty"
-        if vendor_resolver is None:
-            return raw_name, "", "unmatched"
-        try:
-            res = vendor_resolver.resolve(raw_name)
-            if getattr(res, "state", "") in ("confirmed", "suggested") and getattr(
-                res, "vendor_name", ""
-            ):
-                return (
-                    str(res.vendor_name),
-                    str(getattr(res, "vendor_id", "") or ""),
-                    str(getattr(res, "state", "") or "confirmed"),
-                )
-        except Exception:  # noqa: BLE001 — 解析失败回退原名, 不崩渲染
-            pass
-        return raw_name, "", "unmatched"
+        return contract_supplier(contract, vendor_resolver, vendor_names_by_id, contract_vendor_overrides)
 
     def _project_display(token: str) -> str:
         # 第二验收批·本批3: 合同项目像流程视角一样识别 → 统一显示主数据规范项目名,
@@ -1596,7 +1563,7 @@ def _populate(
         elif _pstate == "suggested" and not _door_only_name(sr.project_name):
             grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_UNMATCHED
             grow.tooltips["recognized_project_name"] = _tooltip("grid.tooltip.project.suggested")
-        elif _proj_empty:
+        elif _proj_empty and _pstate != "ambiguous":
             grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_EMPTY
             grow.tooltips["recognized_project_name"] = _tooltip(
                 "grid.tooltip.project.empty"
@@ -1608,17 +1575,11 @@ def _populate(
             )
         # 识别供应商名称 per-flow(loader 存 Record.derived)。同一套色规则。
         _vd = getattr(rec, "derived", None) or {}
-        _vname = str(_vd.get("recognized_vendor_name") or "").strip()
+        _vname = _recognized_payee_name(rec)
         _vstate = str(_vd.get("recognized_vendor_state") or "")
         _vid = str(_vd.get("recognized_vendor_id") or "").strip()
-        if not _vid and _vstate != "user":
-            _vname = ""
-        if _vname:
-            cells["recognized_vendor_name"] = _vname
-        else:
-            _payee = str(rec.get("payee") or "").strip()
-            cells["recognized_vendor_name"] = _payee or _ui_t("bucket.vendor.empty")
-        _vendor_empty = not _vname and not str(rec.get("payee") or "").strip()
+        _vendor_empty = not _vname
+        cells["recognized_vendor_name"] = _vname if _vstate == "user" else _vname or _ui_t("bucket.vendor.empty")
         grow.raw_cells["recognized_vendor_bucket_id"] = (
             EMPTY_VENDOR_LABEL if _vendor_empty else ""
         )
@@ -3017,7 +2978,7 @@ def _build_supplier_view(
             continue
         vd = getattr(rec, "derived", None) or {}
         vid = str(vd.get("recognized_vendor_id") or "").strip()
-        payee = str(rec.get("payee") or "").strip()
+        payee = str(rec.get("payee") or "").strip() if vid else _recognized_payee_name(rec)
         if vid and vid in master_key_by_vid:
             target = clusters[master_key_by_vid[vid]]  # ① 正常识别
         elif not payee:
@@ -3112,10 +3073,9 @@ def _build_supplier_view(
 def _recognized_payee_name(rec: Record) -> str:
     """一条流程的「识别供应商名称」: 冻结识别名(rec.derived) → 回退原始 payee。"""
     vd = getattr(rec, "derived", None) or {}
-    name = str(vd.get("recognized_vendor_name") or "").strip()
-    if name:
-        return name
-    return str(rec.get("payee") or "").strip()
+    if vd.get("recognized_vendor_state") == "user":
+        return str(vd.get("recognized_vendor_name") or "").strip()
+    return _flow_vendor_display({**vd, "payee": rec.get("payee")})
 
 
 def _norm_name(value) -> str:

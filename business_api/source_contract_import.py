@@ -231,28 +231,27 @@ async def verify_current_capture(parsed):
     return rows
 
 
-def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=None):
-    """One mapper for interactive imports and an authorized future source worker."""
-    from costflow.integrations.lark_business_mapping import bind_fields
-    from costflow.integrations.sfh_contract_mapping import SFH_BINDINGS
+def contract_project_identity(token, names, resolver, *, source_bound=False):
+    # An SFH line and its verified packet already share a persisted scope.
+    # Only a joint project rebuild may migrate it, never a supplier refresh.
+    if source_bound and token.startswith("raw:"):
+        return token, token[4:]
+    if token in names:
+        return getattr(resolver, "accounting_owners", {}).get(token, (token, names[token]))
+    if not token:
+        return "", ""
+    result = resolver.resolve_token(token.removeprefix("raw:"))
+    if result.project_id:
+        return result.project_id, result.project_name
+    return token, token.removeprefix("raw:")
+
+
+def contract_project_resolver(project_rows):
     from costflow.project_map import ProjectResolution, ProjectResolver
-    from costflow.services.supplier_identity import supplier_resolver
 
-    from .flow_leaf_projection import (
-        _cost_code_index_from_rows,
-        _project_recognition_authority_from_rows,
-    )
+    from .flow_leaf_projection import _project_recognition_authority_from_rows
 
-    if reviewed_lots is not None:
-        from costflow.services.reviewed_contract_lots import ReviewedLotRegistry
-        if type(reviewed_lots) is not ReviewedLotRegistry:
-            raise ValueError("reviewed_lot_registry_type")
-        reviewed_lots.bind_source(rows, schema)
-    field = bind_fields(schema, SFH_BINDINGS)["project"]
-    captions = {(row.get("fields") or {}).get(field) for row in rows
-                if isinstance(row.get("fields"), dict) and isinstance(row["fields"].get(field), str)}
-    index, identities = _project_recognition_authority_from_rows(
-        [*projects, *({"original_name": caption} for caption in sorted(captions))])
+    index, identities = _project_recognition_authority_from_rows(project_rows)
     resolver = ProjectResolver(index)
 
     @cache
@@ -272,6 +271,31 @@ def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=Non
             return matches[0]
         return ProjectResolution(raw_token=token, state="ambiguous" if matches else "unmatched")
 
+    owners = {}
+    for key, identity in identities.items():
+        owner = identities[index.accounting_project(index.by_id[key.upper()]).project_id]
+        owners[identity["project_id"]] = owner["project_id"], owner["project_name"]
+    return SimpleNamespace(resolve_token=resolve_project, field_projects=field_projects,
+                           index=index, authority_identities=identities, accounting_owners=owners)
+
+
+def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=None):
+    """One mapper for interactive imports and an authorized future source worker."""
+    from costflow.integrations.lark_business_mapping import bind_fields
+    from costflow.integrations.sfh_contract_mapping import SFH_BINDINGS
+    from costflow.services.supplier_identity import supplier_resolver
+
+    from .flow_leaf_projection import _cost_code_index_from_rows
+
+    if reviewed_lots is not None:
+        from costflow.services.reviewed_contract_lots import ReviewedLotRegistry
+        if type(reviewed_lots) is not ReviewedLotRegistry:
+            raise ValueError("reviewed_lot_registry_type")
+        reviewed_lots.bind_source(rows, schema)
+    field = bind_fields(schema, SFH_BINDINGS)["project"]
+    captions = {(row.get("fields") or {}).get(field) for row in rows
+                if isinstance(row.get("fields"), dict) and isinstance(row["fields"].get(field), str)}
+    project_resolver = contract_project_resolver([*projects, *({"original_name": caption} for caption in sorted(captions))])
     vendor_resolver = supplier_resolver(vendors, prefer_standard=True)
 
     @cache
@@ -282,7 +306,7 @@ def prepare_packets(rows, schema, *, projects, vendors, codes, reviewed_lots=Non
     mapper = SFHContractMapper(
         TARGET,
         schema,
-        project_resolver=SimpleNamespace(resolve_token=resolve_project, field_projects=field_projects, index=index, authority_identities=identities),
+        project_resolver=project_resolver,
         vendor_resolver=SimpleNamespace(resolve=resolve_vendor),
         code_index=dictionary,
     )
@@ -532,3 +556,78 @@ async def _upsert_source_rows(cur, table, rows):
         await cur.execute(statement, (Jsonb(rows[offset:offset + 256]),))
         changed.extend(dict(row) for row in await cur.fetchall())
     return changed
+
+
+async def refresh_contract_suppliers(cur, *, org_id):
+    """Refresh only derived fields under the global contract writer fence.
+
+    Keep the raw SFH record, review proof, line IDs, manual selections and
+    contract eligibility intact. Ordinary Excel heads retain their input name.
+    """
+    from psycopg.types.json import Jsonb
+
+    from costflow.services.contract_matching import ordinary_vendor_ambiguity
+    from costflow.services.contract_source_records import source_contract_packet_from_raw
+    from costflow.services.supplier_directory import (
+        resolve_ordinary_contract_supplier,
+        source_contract_supplier,
+    )
+
+    from .contract_edit_history import publish_cascade_line_revisions
+    from .flow_leaf_projection import _vendor_authority_rows, _vendor_resolver_from_rows
+
+    await cur.execute("""
+        select c.id,c.vendor_id,c.vendor_name,c.raw_json,c.revision
+        from cloud_contract_ledger c
+        where c.org_id=%s and coalesce(c.is_deleted,0)=0
+          and not exists (select 1 from cloud_custom_cell_values v where v.org_id=c.org_id
+              and v.view_key='contract_ledger' and v.row_key=c.id
+              and v.column_key='recognized_vendor_id' and coalesce(v.is_deleted,0)=0)
+        order by c.id""", (org_id,))
+    heads = await cur.fetchall()
+    if not heads:
+        return 0
+    resolver = _vendor_resolver_from_rows(await _vendor_authority_rows(cur))
+    changes = []
+    for head in heads:
+        raw = head["raw_json"]
+        packet = source_contract_packet_from_raw(raw)
+        old_id = head["vendor_id"] or ""
+        old_name = head["vendor_name"] or ""
+        caption = old_name
+        evidence = None
+        if packet is not None:
+            caption, uid, refreshed = source_contract_supplier(head, packet, resolver)
+            if refreshed is packet:
+                continue
+            evidence = refreshed["source_supplier"]
+        else:
+            ordinary = json.loads(raw or "{}") if isinstance(raw, str) else raw or {}
+            if (not old_name or ordinary_vendor_ambiguity(ordinary)
+                    or "vendor_id" in (ordinary.get("_manual_contract_fields") or ())):
+                continue
+            _, uid, _ = resolve_ordinary_contract_supplier(old_name, resolver)
+            if uid == old_id:
+                continue
+        changes.append(dict(id=head["id"], revision=head["revision"], uid=uid, caption=caption,
+                            evidence=evidence))
+    updated = []
+    for offset in range(0, len(changes), 256):
+        await cur.execute("""
+            with inputs as (
+              select * from jsonb_to_recordset(%s::jsonb)
+                as t(id text,revision bigint,uid text,caption text,evidence jsonb)
+            )
+            update cloud_contract_ledger c set vendor_id=t.uid, vendor_name=t.caption,
+              raw_json=case when t.evidence is not null then
+                jsonb_set(jsonb_set(jsonb_set(c.raw_json::jsonb,'{_source_contract,source_supplier}',t.evidence),
+                    '{_source_contract,source_contract,supplier_key}',to_jsonb(t.uid)),
+                    '{_source_contract,display,vendor_name}',to_jsonb(t.caption))::text
+                else c.raw_json end,revision=c.revision+1,updated_at=now()
+            from inputs t where c.id=t.id and c.revision=t.revision and c.org_id=%s and coalesce(c.is_deleted,0)=0
+            returning c.id,c.revision""", (Jsonb(changes[offset:offset+256]), org_id))
+        updated.extend(await cur.fetchall())
+    if len(updated) != len(changes):
+        raise RuntimeError("contract supplier authority changed during recognition")
+    await publish_cascade_line_revisions(cur, updated, entity_type="contract_ledger")
+    return len(updated)

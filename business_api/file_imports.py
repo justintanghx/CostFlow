@@ -1638,6 +1638,7 @@ async def _apply_off_process_cost(cur: Any, rows: list[dict[str, Any]]) -> int:
 async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]], *, user: UserContext) -> int:
     from costflow.services.contract_award_status import award_category
     from costflow.services.contract_ledger_import import file_contract_line
+    from costflow.services.supplier_directory import resolve_ordinary_contract_supplier
 
     from .contract_edit_history import publish_cascade_line_revisions
     from .financial_ledger_accounting import lock_accounting_mutation_scopes
@@ -1655,25 +1656,15 @@ async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]], *, user: 
         return "contract-" + hashlib.sha1(basis.encode("utf-8")).hexdigest()[:16]
 
     now = _now()
-    vendor_rows = await _vendor_authority_rows(cur)
-    resolver = _vendor_resolver_from_rows(vendor_rows)
-    vendor_identifiers: dict[str, set[str]] = defaultdict(set)
-    for vendor in vendor_rows:
-        for value in (_text(vendor.get("vendor_id")), _text(vendor.get("vendor_number"))):
-            if value:
-                vendor_identifiers[value.casefold()].add(vendor["vendor_id"])
+    resolver = _vendor_resolver_from_rows(await _vendor_authority_rows(cur))
     dictionary = await _cost_code_index(cur) if any(row.get("details") for row in rows) else None
     retained_ids = await _ordinary_contract_source_ids(cur, rows)
     prepared = []
     for row in rows:
         project_id = await _resolve_project_id(cur, row.get("project_name"))
         raw_vendor = _text(row.get("vendor_name"))
-        resolved = resolver.resolve(raw_vendor)
-        identified = set(vendor_identifiers.get(raw_vendor.casefold(), ()))
-        if resolved.state == "confirmed" and resolved.vendor_id:
-            identified.add(resolved.vendor_id)
-        vendor_ambiguous = len(identified) > 1 or resolved.state == "ambiguous"
-        vendor_id = next(iter(identified)) if len(identified) == 1 and not vendor_ambiguous else ""
+        _, vendor_id, supplier_state = resolve_ordinary_contract_supplier(raw_vendor, resolver)
+        vendor_ambiguous = supplier_state == "ambiguous"
         # A legacy fallback is an identity lookup key only. It is not a vendor ID.
         legacy = contract_identity(row, project_id, _normalized_id(raw_vendor))
         preferred = contract_identity(row, project_id, vendor_id) if vendor_id else legacy
@@ -1717,6 +1708,10 @@ async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]], *, user: 
         if not isinstance(old_import, dict) or "_source_contract" in old_import:
             raise MutationRejected(409, "contract_file_identity_ambiguous", "contract identity requires review")
         header, evidence = _ordinary_contract_header(row, existing, old_import, project_id, vendor_id)
+        manual_fields = evidence.get("_manual_contract_fields") or ()
+        if "vendor_name" in manual_fields and "vendor_id" not in manual_fields:
+            _, header["vendor_id"], supplier_state = resolve_ordinary_contract_supplier(header["vendor_name"], resolver)
+            evidence["_ordinary_vendor_ambiguous"] = supplier_state == "ambiguous"
         if details:
             if (header["project_id"] != project_id or any(
                     _text(detail.get("detail_project")).casefold() not in {"", _text(row.get("project_name")).casefold()}

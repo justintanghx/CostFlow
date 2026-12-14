@@ -833,15 +833,19 @@ def test_flow_entry_refreshes_retained_leaf_project_from_its_own_name(case, monk
     asyncio.run(projection.rebuild_flow_leaf_projection(cursor, source_key=source["source_key"], output_revision=500))
     values = [params for sql, params in cursor.calls if sql.startswith("insert into business_flow_projection_leaf_rows(")]
     target = next(row for row in values if row[4] == target_id)
-    assert target[11:13] == (project_id, "confirmed")
+    expected_name = next(project["project_name"] for project in projects if project["project_id"] == project_id)
+    assert target[11:14] == (project_id, "confirmed", expected_name)
     saved = {row["row_id"]: row for row in rows if not row["is_deleted"]}
     assert {row[4] for row in values} == set(saved)
     for row in values:
         old = saved[row[4]]
+        # A leaf's persisted grouping caption is its recognized name. Original
+        # source fields and the input manual rows are checked separately below.
         assert (row[5], row[6], row[9], row[17], row[20]) == (
-            old["parent_row_id"], old["level"], old["project_name"], old["split_amount"], bool(old["is_user_modified"]))
+            old["parent_row_id"], old["level"], row[13] if row[8] else old["project_name"],
+            old["split_amount"], bool(old["is_user_modified"]))
         if old["recognized_project_state"] == "user":
-            assert row[11:13] == (old["recognized_project_id"], "user")
+            assert row[11:14] == (old["recognized_project_id"], "user", old["recognized_project_name"])
         if row[8]:
             assert row[14] == old["recognized_cost_code"]
     expected_copy = b"".join(("\t".join(map(projection._copy_text_value, row)) + "\n").encode() for row in values)
@@ -917,3 +921,21 @@ def test_mapped_fragment_stays_ignored_and_complete_root_keeps_own_project_name(
     excluded = next(row for row in result if row.row_id == "ignored-fragment")
     assert (excluded.recognized_project_id, excluded.recognized_project_state, excluded.recognized_project_name) == (
         "", "ignored", "Excluded")
+
+
+def test_retained_whole_with_only_manual_code_follows_distinct_source_projects():
+    from costflow.project_map import ProjectIndex
+
+    root = leaf(level=0, split_amount=100, recognized_cost_code="manual-code",
+        recognized_cost_code_state="user", protected_fields=("recognized_cost_code",),
+        attribution_locked=True)
+    parent = replace(root, is_leaf=False, is_user_modified=False, protected_fields=())
+    children = [replace(parent, row_id=f"item-{pos}", parent_row_id=root.row_id, is_leaf=True,
+        recognized_project_id=uid, split_amount=amount, recognized_cost_code="automatic-code",
+        contract_allocation={"source_item_id": f"item-{pos}", "contract_id": "prior"})
+        for pos, (uid, amount) in enumerate((("P1", 42), ("P2", 58)))]
+    result = _merge_manual_projection_rows([parent, *children], [root], project_index=ProjectIndex([]))
+    assert [(row.recognized_project_id, row.split_amount, row.recognized_cost_code) for row in result if row.is_leaf] == [
+        ("P1", 42, "manual-code"), ("P2", 58, "manual-code")]
+    assert all(not row.contract_allocation.get("contract_id") for row in result if row.is_leaf)
+    assert [row.contract_allocation["source_item_id"] for row in result if row.is_leaf] == ["item-0", "item-1"]

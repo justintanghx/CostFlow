@@ -81,6 +81,7 @@ class LeafKey:
     warning_flags: tuple[str, ...] = ()
     source_supplier_name: str = ""
     participates_in_cost: bool = True
+    vendor_resolved: bool = False
 
 
 @dataclass
@@ -463,6 +464,7 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
         FlowDetail,
         _source_contract_conflict,
         allocate_source_detail,
+        contract_supplier_pools,
         money_minor,
         source_supplier_candidates,
     )
@@ -516,6 +518,7 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
     # Rows produced by the projector already carry their exact allocation. Resolve the
     # remaining legacy leaves together, reserving explicit matches before ambiguous ones.
     covered = defaultdict(int)
+    candidates = contract_supplier_pools(assessed.values())
     initial, details = {}, {}
     fixed, deferred = [], []
     for leaf in sorted(leaves, key=lambda item: item.row_id):
@@ -525,7 +528,7 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
         detail = FlowDetail(leaf.row_id, leaf.project_id, leaf.vendor_id, money_minor(leaf.amount),
                             leaf.code, leaf.detail, source_supplier_name=(
                                 "" if leaf.vendor_is_manual else leaf.source_supplier_name))
-        rows = allocate_source_detail(detail, tuple(assessed.values()))
+        rows = allocate_source_detail(detail, candidates(detail.project_id, detail.supplier_key, detail.source_supplier_name))
         if any(row.basis.startswith("remaining_contract_amount:") for row in rows):
             details[leaf.row_id] = detail
             deferred.append(leaf)
@@ -577,7 +580,7 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
             try:
                 metadata = dict(leaf.contract_allocation)
                 supplier_key = metadata.pop("supplier_key", "")
-                effective_supplier = leaf.vendor_id if leaf.vendor_is_manual else (leaf.vendor_id or supplier_key)
+                effective_supplier = leaf.vendor_id if leaf.vendor_is_manual or leaf.vendor_resolved else (leaf.vendor_id or supplier_key)
                 allocation = decode(metadata)
             except (TypeError, ValueError, AttributeError):
                 result.ambiguous_row_ids.add(leaf.row_id)
@@ -636,7 +639,7 @@ def _match_source_contracts(leaves, contracts, overrides, dictionary):
             else:
                 allocations = (allocation,)
         else:
-            allocations = (allocate_source_detail(details[leaf.row_id], tuple(assessed.values()), covered=covered)
+            allocations = (allocate_source_detail(details[leaf.row_id], candidates(leaf.project_id, leaf.vendor_id, leaf.source_supplier_name), covered=covered)
                            if leaf.row_id in details else initial[leaf.row_id])
             if any(row.project_id != leaf.project_id or row.code != leaf.code for row in allocations):
                 # Original-form allocation may legitimately infer/split codes.

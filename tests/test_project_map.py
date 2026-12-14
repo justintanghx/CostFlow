@@ -311,3 +311,23 @@ class ProjectMapTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_directory_range_and_zip_need_corroborating_location():
+    from costflow.project_map import make_project
+
+    resolver = ProjectResolver(ProjectIndex([
+        make_project("parent", "50 Oak Ave Mesa SCA 91234 (60-82 Redstone Ln)"),
+        make_project("unit", "62 Redstone Ln Lot 1, Mesa, CA 91234"),
+        make_project("site", "700 Pine Ct, Alpine, CA 94501"),
+    ]))
+
+    def ids(label):
+        return [p.project_id for p in resolver.field_projects(label, project_field=True)]
+
+    assert ids("Red Stone Mesa") == ["parent"]
+    assert not any(ids("Red Stone Aurora"))
+    assert ids("700 Pine, Ct Alpina CA 94501") == ["site"]
+    assert not any(ids("700 Pine Ct, Alpina CA 90210"))
+    assert ids("62 Redstone Ln Lot 1, Mesa, CA 91234") == ["unit"]
+    phase = resolver.field_projects("The Terrace @ Ninth Street – Phase 4", project_field=True)
+    assert len(phase) == 1 and "phase 4" in phase[0].original_name.casefold()

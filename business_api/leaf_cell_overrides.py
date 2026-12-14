@@ -31,3 +31,16 @@ def effective_recognized_code_sql(alias: str = "leaf") -> str:
     return (f"case when {alias}.recognized_cost_code_state in ('user','manual_override') "
             f"then coalesce({alias}.recognized_cost_code,'') else "
             f"coalesce(nullif({alias}.recognized_cost_code,''),{alias}.cost_code,'') end")
+
+
+def unlisted_supplier_caption_sql() -> str:
+    """Effective non-master group caption, including deliberately empty edits."""
+    return ("coalesce(fact.leaf_vendor_name, case when resolution.is_user_override or "
+            "resolution.recognition_schema_version in ('vendor_names.v7','vendor_names.v8','vendor_names.v9') then resolution.recognized_vendor_name end, "
+            "nullif(resolution.raw_payee,''), fact.payee, '')")
+
+
+def recognized_vendor_caption_sql(raw: str = "source.payee") -> str:
+    return ("case when vendor.is_user_override or vendor.recognition_schema_version in ('vendor_names.v8','vendor_names.v9') "
+            "then coalesce(vendor.recognized_vendor_name,'') "
+            f"else coalesce(nullif(vendor.recognized_vendor_name,''),{raw},'') end")

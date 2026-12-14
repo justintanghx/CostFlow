@@ -120,7 +120,7 @@ def test_contract_catalog_reads_directories_once_per_page_and_keeps_recognition(
             2: ("catalog-v0002", "Vendor0002", "confirmed", 0),
             3: ("catalog-v0003", "Vendor0003", "confirmed", 0),
             4: ("", "Duplicate Name", "ambiguous", 0),
-            5: ("", "\tVendor0003", "unmatched", 0),
+            5: ("catalog-v0003", "Vendor0003", "confirmed", 0),
             6: ("", "   ", "empty", 0),
             7: ("catalog-v0003", "Vendor0003", "confirmed", 7),
             8: ("null-name", "Vendor0003", "confirmed", 0),

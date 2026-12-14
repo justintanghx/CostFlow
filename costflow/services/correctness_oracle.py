@@ -156,9 +156,10 @@ def _build_contracts_by_row(db, records, engine, project_resolver) -> dict:
             continue
         rec = rec_by_id.get(getattr(sr, "record_id", None))
         derived = (getattr(rec, "derived", None) or {}) if rec is not None else {}
-        vendor = str(
-            derived.get("recognized_vendor_name") or (rec.get("payee") if rec else "") or ""
-        )
+        from costflow.services.contract_source_allocation import effective_supplier_key
+        from costflow.services.runtime_presentation import _recognized_vendor_display
+
+        vendor = _recognized_vendor_display({**derived, "payee": rec.get("payee") if rec else ""})
         detail = (
             " ".join(str(rec.get(k) or "") for k in ("desc_details", "desc_reason"))
             if rec is not None
@@ -175,8 +176,9 @@ def _build_contracts_by_row(db, records, engine, project_resolver) -> dict:
                 amount=float(getattr(sr, "split_amount", 0.0) or 0.0),
                 detail=detail,
                 project_id=sr.recognized_project_id,
-                vendor_id=str(derived.get("recognized_vendor_id") or "") if derived.get("recognized_vendor_state") == "user" else str((sr.contract_allocation or {}).get("supplier_key") or (derived.get("recognized_vendor_id") if derived.get("recognized_vendor_state") == "confirmed" else "") or ""),
-                        vendor_is_manual=derived.get("recognized_vendor_state") == "user",
+                vendor_id=effective_supplier_key(derived, sr.contract_allocation),
+                vendor_resolved=bool(derived.get("recognized_vendor_state")),
+                vendor_is_manual=derived.get("recognized_vendor_state") == "user",
                 contract_allocation=dict(sr.contract_allocation),
             )
         )

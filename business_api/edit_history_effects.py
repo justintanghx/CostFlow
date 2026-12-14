@@ -442,9 +442,11 @@ async def describe_edit(cur, body, before, after, user, *, effects=None):
             contract_labels = {row["id"]: " / ".join(str(row[key]) for key in ("contract_no", "contract_name") if row[key])
                                for row in await cur.fetchall()}
     if body.entity_type == "vendor_resolution_override":
+        from .leaf_cell_overrides import recognized_vendor_caption_sql
+
         record_id = before[0]["target"]["keys"]["record_id"]
         await cur.execute(
-            """select distinct coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'') as name
+            f"""select distinct {recognized_vendor_caption_sql()} as name
             from business_flow_projection_leaf_rows leaf join source_transactions source
               on source.org_id=leaf.org_id and source.source_key=leaf.source_key and source.record_key=leaf.record_key
             left join business_vendor_resolution_rows vendor on vendor.org_id=source.org_id

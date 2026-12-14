@@ -545,8 +545,8 @@ def test_attribution_project_predicate_preserves_standard_states_and_raw_names(p
     predicate = query[start:end].strip()
     with sqlite3.connect(":memory:") as db:
         db.create_function("btrim", 1, lambda value: value.strip() if value is not None else None)
-        row = db.execute("with leaf(recognized_project_id,recognized_project_state,project_name) as (values(?,?,?)) "
-            f"select {project_group_sql()} from leaf where {predicate}", (project_id, state, name)).fetchone()
+        row = db.execute("with leaf(recognized_project_id,recognized_project_state,project_name,recognized_project_name) as (values(?,?,?,?)) "
+            f"select {project_group_sql()} from leaf where {predicate}", (project_id, state, name, name)).fetchone()
     assert (row[0] if row else None) == expected
 
 
@@ -705,3 +705,44 @@ def test_project_contract_record_membership_change_fails_existing_lock_recheck(m
     with pytest.raises(MutationRejected, match="Project ownership changed"):
         asyncio.run(dependency_scopes.lock_projection_scope(Cursor(), {
             "job_type": "recalculate_contract_rollups", "project_ids": ["P1"], "request_scope": {}}))
+
+
+@pytest.mark.parametrize("clear", [False, True])
+def test_supplier_rebind_refreshes_saved_contract_without_repricing_manual_code(monkeypatch, clear):
+    from business_api.analysis_projections import _p1_ledger_contracts
+    from business_api.authority_jobs import _synchronize_automatic_leaf_allocations
+    from costflow.services.contract_matching import LeafKey, match_contracts
+    from costflow.services.contract_source_allocation import effective_supplier_key
+
+    inputs, _ = allocation_inputs()
+    contracts = _p1_ledger_contracts(
+        [{**inputs.contract_rows[0], "physical_lines": [inputs.contract_rows[0]]}],
+        project_rows=[{"project_id": "project-1", "project_name": "Project"}],
+    )
+    old = {"source_item_id": "item", "project_id": "project-1", "supplier_key": "stale",
+           "contract_id": "old", "contract_line_ids": ["old-line"], "code": CODE,
+           "amount_minor": 3700, "source_work": {"source_item_id": "item", "description": ""}}
+    current = {"recognized_vendor_state": "user" if clear else "confirmed",
+               "recognized_vendor_id": "" if clear else "supplier-1"}
+    item = {**old, "source_work": {**old["source_work"], "item_supplier": True}}
+    assert effective_supplier_key(current, item) == ("" if clear else "stale")
+    leaf = LeafKey("row", CODE, amount=37, project_id="project-1", contract_allocation=old,
+                   vendor_id=effective_supplier_key(current, old), vendor_is_manual=clear)
+    writes = []
+
+    async def publish(_cur, rows, **_kwargs):
+        writes.extend(rows)
+
+    monkeypatch.setattr("business_api.authority_jobs._publish_automatic_leaf_allocations", publish)
+    updated = asyncio.run(_synchronize_automatic_leaf_allocations(
+        None, [leaf], contracts, {}, {CODE}, protected_row_ids={"row"},
+        leaf_rows=[{"row_id": "row", "contract_is_manual": False}],
+    ))
+    assert len(writes) == 1
+    saved = json.loads(writes[0][2])
+    assert saved["supplier_key"] == current["recognized_vendor_id"]
+    assert saved["contract_id"] == ("" if clear else contracts[0].contract_id)
+    assert (saved["amount_minor"], saved["code"]) == (3700, CODE)
+    matched = match_contracts(updated, contracts, cost_code_dictionary={CODE})
+    assert ("row" in matched.contracts_by_row) is not clear
+    assert matched.uncontracted_by_code == ({CODE: 37} if clear else {})

@@ -46,7 +46,11 @@ def _business_key(row: Mapping) -> tuple | None:
         total = money_minor(row.get("amount"))
     except ValueError:
         return None
-    return projects, supplier, tuple(sorted({_text(item) for item in scope})), codes, total
+    key = projects, supplier, tuple(sorted({_text(item) for item in scope})), codes, total
+    # Multiple physical lots can use one accounting parent. Their contracts
+    # still have distinct source scopes even with identical prices and trades.
+    parts = tuple(row.get("source_site_parts") or ())
+    return (*key, parts) if parts else key
 
 
 def _financial_fingerprint(row: Mapping) -> tuple | None:

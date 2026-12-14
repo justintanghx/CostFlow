@@ -6,14 +6,18 @@ supply structured rows only after decoding a verified upstream detail schema.
 
 import json
 import re
+import unicodedata
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
+from costflow.amount_classifier import BASIS_AVERAGE, classify_and_split, split_bound_work_times
+from costflow.project_addresses import property_references, site_mentions
 from costflow.project_map import (
     ProjectResolution,
     expanded_address_cores,
+    is_project_placeholder,
     project_label_address,
     project_label_positions,
 )
@@ -105,8 +109,6 @@ def _original_project_key(value, resolved):
 
 def project_field_captions(value, *, declared):
     """Only independent site text can teach the resolver a new address."""
-    from costflow.project_addresses import site_mentions
-
     if not isinstance(value, str) or not value.strip():
         return ()
     if declared:
@@ -115,7 +117,27 @@ def project_field_captions(value, *, declared):
                  if site.suffix or not site.door)
 
 
-def source_project_captions(sources):
+def source_reference_captions(sources):
+    for source in sources:
+        raw = source.get("raw_json") or {}
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                continue
+        original = raw.get("_original_form") if isinstance(raw, dict) else None
+        if not isinstance(original, dict) or original.get("binding_invalidated_reason"):
+            continue
+        items = original.get("native_details")
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if isinstance(item, dict):
+                for ref in property_references(item.get("work_description")):
+                    yield ref, str(item.get("project") or "")
+
+
+def source_project_captions(sources, *, declared_only=False):
     """Build one vocabulary before resolving any monetary row in a capture."""
     names = set()
     for source in sources:
@@ -133,41 +155,400 @@ def source_project_captions(sources):
                 fields.extend(((item.get("project"), True), (item.get("work_description"), False)))
                 fields.extend((text, False) for text in (item.get("project_evidence") or {}).values())
         for value, explicit in fields:
+            if declared_only and not explicit:
+                continue
             names.update(project_field_captions(value, declared=explicit))
     return names
 
 
+def _stated_site_amounts(caption, resolver):
+    stated = {}
+    for line in caption.splitlines():
+        if m := re.fullmatch(r"\s*[-•]\s*(.+?)\s*=\s*\$([\d,]+\.\d{2})\s*", line):
+            matches = resolver.field_projects(m[1], project_field=True)
+            if len(matches) == 1:
+                if matches[0].key in stated:
+                    return {}
+                stated[matches[0].key] = money_minor(m[2].replace(",", ""))
+    return stated
+
+
+def _bind_shared_project_amounts(entries, total, resolver):
+    """Bind a repeated multi-site caption to each native item's own work site."""
+    if len(entries) < 2 or total is None:
+        return
+    captions = {str(e.get("project") or e.get("header_project") or "").strip() for e in entries}
+    if len(captions) != 1:
+        return
+    caption = captions.pop()
+    targets = {}
+    for line in re.split(r"[\r\n]+|\s+[&|]\s+", caption):
+        name = re.sub(r"^\s*[-•]\s*", "", line.split("=")[0]).strip()
+        for p in resolver.field_projects(name, project_field=True):
+            targets[p.key] = name
+    if len(targets) != len(entries):
+        return
+    bound = []
+    for entry in entries:
+        matches = resolver.field_projects(entry.get("work_description"), project_field=False)
+        keys = {p.key for p in matches} & targets.keys()
+        if len(keys) != 1:
+            return
+        bound.append(keys.pop())
+    if set(bound) != targets.keys():
+        return
+    try:
+        observed = [money_minor(e["amount"]) for e in entries]
+    except (KeyError, ValueError):
+        return
+    shares = observed
+    if sum(observed) != total:
+        stated = _stated_site_amounts(caption, resolver)
+        if stated.keys() == targets.keys() and sum(stated.values()) == total:
+            shares = [stated[k] for k in bound]
+        elif len(set(observed)) == 1 and abs(total - sum(observed)) < len(entries):
+            shares = cent_shares(total, len(entries))
+        else:
+            return
+    for e, key, cents in zip(entries, bound, shares, strict=True):
+        e["project"] = targets[key]
+        e["amount"] = str(Decimal(cents).scaleb(-2))
+
+
 def _item_project_evidence(entry, source, resolver, *, single_item):
+    evidence = entry.get("project_evidence") or {}
+    work = str(entry.get("work_description") or evidence.get("desc_details") or evidence.get("desc_reason") or "")
+    destinations = {label.strip().casefold() for label in re.findall(
+        r"(?<![a-z])(?:days?|hours?|hrs?|h|min(?:utes?)?)\s+at\s+([^|\r\n]+)", work, re.I)}
+    destinations.update(label.strip().casefold() for label in re.findall(
+        r"(?:^|[|\r\n])\s*([^|\r\n]+?)\s*[-:–]\s*\d+(?:\.\d+)?\s*(?:days?|hours?|hrs?|h)\b",
+        work, re.I))
+    if entry.get("amount_basis") == "explicit_days_times_daily_rate":
+        return [("project", p) for p in resolver.declared_site_projects(entry["project"])]
+    declared = str(entry.get("project") or "").strip()
+    header = str(entry.get("header_project") or "").strip()
+    primary = declared or header
+    if not primary:
+        # A school district may name both sites in one RFP fee in either order.
+        district = re.match(r"([A-Z]{2,8}USD) RFP FOR ([a-z][a-z '-]+?) & ([a-z][a-z '-]+?)\s*(?:\n|$)", work, re.I)
+        if not district:
+            district = re.fullmatch(r"Professional Services for RFP Phase of ([a-z ]+ USD) - "
+                                    r"([a-z][a-z '-]+?) & ([a-z][a-z '-]+?) Sites", work.strip(), re.I)
+        if district:
+            words = district[1].upper().split()
+            owner = "".join(w[0] for w in words[:-1]) + words[-1]
+            names = [f"{owner} {site.strip().title()}" for site in district.groups()[1:]]
+            if names[0] != names[1]:
+                return [("work_description", ProjectResolution(n, original_name=n)) for n in names]
+        shared = re.search(r"\bfor ([a-z]{4,}) and ([a-z]{4,}) project (?:marketing|advertising)\b"
+                           r"[^.]*\.[^\n]*?\bbill to ([a-z]+) and ([a-z]+)\b",
+                           " ".join(work.split()), re.I)
+        if shared:
+            targets = []
+            for name, billed in zip(shared.groups()[:2], shared.groups()[2:], strict=True):
+                name, billed = name.casefold(), billed.casefold()
+                streets = [road for road in resolver.index.directory_streets
+                           if road == name or (len(name) >= 6 and len(road) == len(name) + 1
+                                               and any(road[:i] + road[i+1:] == name for i in range(len(road))))]
+                if len(streets) != 1 or not any(term in billed for term in (name, streets[0])):
+                    break
+                road = streets[0]
+                sites = resolver.index.street_sites[road]
+                bases = {replace(s, part="").caption for s in sites if s.door and s.suffix}
+                historical = resolver.index.declared_sites_by_street.get(road, ())
+                unique_door = len({s.door for s in (*sites, *historical) if s.door}) == 1
+                found = (resolver.field_projects(next(iter(bases)), project_field=True)
+                         if len(bases) == 1 and unique_door else resolver.declared_site_projects(road))
+                if len(found) != 1:
+                    break
+                targets.append(("work_description", found[0]))
+            if len(targets) == 2 and targets[0][1].key != targets[1][1].key:
+                return targets
+    if re.search(r"\b(?:salary|labor)\b", work, re.I) and not resolver.field_projects(primary, project_field=True):
+        net = re.search(r"=\s*\$([\d,]+(?:\.\d{1,2})?)\s+\d+(?:\.\d+)?\s+days? at (\d{2,5})\b", work, re.I)
+        destinations_in_work = set(re.findall(r"\bat\s+(\d{2,5})\b", work, re.I))
+        if net and destinations_in_work == {net[2]} and re.fullmatch(r"[\d,.]+", str(entry.get("amount") or "")):
+            if money_minor(net[1].replace(",", "")) == money_minor(entry["amount"]):
+                return [("work_description", p) for p in resolver.declared_site_projects(net[2])]
+    if not primary or re.fullmatch(r"multi(?:ple)?\s+(?:projects?|jobs?)", primary, re.I):
+        # Only the current item's own work can qualify a shared header.
+        lot_work = re.fullmatch(r"([a-z][a-z .'-]*?)\s*[-,]\s*(lot\s*#?\s*\d+[a-z]?)"
+                                r"\s+(?:(?:\d+(?:st|nd|rd|th)|&|and|floor|subfloor|rough|finish)\s+)*"
+                                r"(?:framing|plumbing|grading|electrical|demolition|inspection)", work.strip(), re.I)
+        if lot_work:
+            targets = resolver.field_projects(" ".join(lot_work.groups()), project_field=True)
+            if len(targets) == 1:
+                return [("work_description", targets[0])]
+    primary_sites = site_mentions(primary, project_field=True)
+    primary_matches = resolver.field_projects(primary, project_field=True) if primary else []
+    if not primary_matches and primary.casefold() not in resolver.ignores:
+        listings = re.findall(r"\blisting expense for\s+(\d{1,6}),?\s+"
+                              r"([a-z][a-z .'-]+?,\s*[a-z .'-]+?,\s*[a-z ]+\s+\d{5})"
+                              r"(?=\s*(?:[.!?](?:\s|$)|$))", work, re.I)
+        if len(listings) == 1:
+            door, location = listings[0]
+            targets = resolver.field_projects(f"{door} {location}", project_field=True)
+            if len(targets) == 1:
+                return [("work_description", targets[0])]
+    if not primary and re.search(r"\b(?:RFI|RFP)\b", work, re.I):
+        short = re.search(r"\b(?:for|invoice:)\s+([a-z][a-z ]{3,60}?)\s+(RFI|RFP)\s+(?:proposal|response preparation)\b", work, re.I)
+        if short:
+            short_name = re.sub(r"\bcal(?:ifornia)? state university\b", "CSU", short[1], flags=re.I)
+            words = set(short_name.casefold().split())
+            titles = {n.casefold(): n for n in sorted(resolver.index.campus_tenders)
+                      if n.upper().endswith(" " + short[2].upper()) and words <= set(n.casefold().split())}
+            if len(words) >= 3 and len(titles) == 1:
+                title = next(iter(titles.values()))
+                return [("work_description", ProjectResolution(short[0], original_name=title))]
+    # A site-specific tender may identify a development before it has a civic address.
+    tender = re.fullmatch(r"([A-Z][\w /&'-]{3,65} (?:Campus|Station|TOD) (?:RFI|RFP))", primary, re.I)
+    if not primary:
+        tender = re.search(r"\b(?:services (?:related to|for)|work on) (?:the )?"
+                           r"([A-Z][\w /&'-]{3,65}? (?:Campus|Station|TOD) (?:RFI|RFP))\b", work, re.I)
+    if tender and not primary_matches and primary.casefold() not in resolver.ignores:
+        name = " ".join(tender[1].split())
+        return [("project" if primary else "work_description", ProjectResolution(name, original_name=name))]
+    if primary and not primary_matches and primary.casefold() not in resolver.ignores:
+        if re.search(r"\b(?:salary|labor|wages)\b", primary, re.I):
+            shift = re.fullmatch(r"[^|]*?\bwork at\s+(\d{1,5})[.! ]*", work.strip(), re.I)
+            if shift:
+                return [("work_description", p) for p in resolver.declared_site_projects(shift[1])]
+
+        corrected = re.sub(r"\btowhomes\b", "Townhomes", primary, flags=re.I)
+        if corrected != primary and re.fullmatch(r"[a-z][a-z '-]+ Townhomes", corrected, re.I):
+            targets = resolver.field_projects(corrected, project_field=True)
+            if targets:
+                return [("project", target) for target in targets]
+        commission = re.fullmatch(r"(?:agent|broker(?:age)?|sales) commission", primary, re.I)
+        if commission:
+            entity = re.fullmatch(re.escape(primary) + r"\s*[-:]\s*([a-z][\w& '-]{2,60} (?:learning center|"
+                                  r"shopping center|business park|industrial park|townhomes|residences))", work.strip(), re.I)
+            if entity:
+                return [("work_description", ProjectResolution(entity[1], original_name=entity[1].title()))]
+            scopes = [m[1].strip() for line in work.splitlines() if (m := re.fullmatch(
+                re.escape(primary) + r"\s*[-:]\s*(\d{1,6}\s+[^|\n]+?,\s*[a-z ]+,\s*[a-z]{2}\s+\d{5})", line.strip(), re.I))]
+            if len(scopes) == 1:
+                targets = resolver.field_projects(scopes[0], project_field=True)
+                if len(targets) == 1:
+                    return [("work_description", targets[0])]
+        if (re.fullmatch(r"[a-z0-9][\w '-]+ (?:sfh development|townhomes|street project)", primary, re.I)
+                and (primary.casefold() in work.casefold() or re.search(r"\b(?:marketing|design|construction)\b", work, re.I))):
+            return [("project", ProjectResolution(primary, original_name=primary))]
+        if (primary.casefold() in resolver.index.directory_streets and primary.casefold() not in resolver.index.directory_cities
+                and len(primary) >= 4 and not is_project_placeholder(primary)
+                and not resolver.field_projects(work, project_field=False)
+                and not re.search(r"\b(?:city|county|business licen[cs]e)\b", work, re.I)):
+            if re.search(r"\b(?:survey|community listing)\b", work, re.I):
+                return [("project", ProjectResolution(primary, original_name=primary.title()))]
+            return [("project", p) for p in resolver.declared_site_projects(primary)]
+        if m := re.fullmatch(r"([a-z. ]+?)\s+(?:and|&)\s+([a-z. ]+?),?", primary, re.I):
+            roads = [site_mentions(t, project_field=True) for t in m.groups()]
+            if all(len(v) == 1 and not v[0].door and v[0].suffix for v in roads):
+                name = " & ".join(sorted(v[0].caption for v in roads))
+                return [("project", ProjectResolution(primary, original_name=name))]
+        intersection = re.fullmatch(r"([a-z. ]+?)\s+(?:and|&)\s+([a-z. ]+?)(?:,\s*|\s+)([a-z ]+)", primary, re.I)
+        if not intersection or intersection[3].strip().casefold() not in resolver.index.directory_cities:
+            intersection = None
+            for city in resolver.index.directory_cities if re.search(r"\s(?:and|&)\s", primary, re.I) else ():
+                if primary.casefold().endswith(" " + city):
+                    intersection = re.fullmatch(r"([a-z. ]+?)\s+(?:and|&)\s+([a-z. ]+?)\s*,?\s+("
+                                                + re.escape(city) + ")", primary, re.I)
+                    if intersection:
+                        break
+        if intersection:
+            roads = [site_mentions(t, project_field=True) for t in intersection.groups()[:2]]
+            if all(len(road) == 1 and road[0].suffix and not road[0].door for road in roads):
+                lots = re.findall(r"\blot\s*#?\s*(\d+[a-z]?)\b", work, re.I)
+                if len(set(lots)) == 1:
+                    targets = {p.key: p for road in roads for p in resolver.field_projects(
+                        f"{road[0].caption} Lot {lots[0]}", project_field=True) if p.project_id}
+                    if len(targets) == 1:
+                        return [("work_description", next(iter(targets.values())))]
+                name = " & ".join(sorted(road[0].caption for road in roads))
+                return [("project", ProjectResolution(primary, original_name=f"{name}, {intersection[3].title()}"))]
+        if (m := re.fullmatch(r"([A-Z][a-z]+(?: [A-Z][a-z]+)* Home) Remodel(?:ing)?", primary)) and re.search(
+                r"subcontract|remodel|labor", work, re.I):
+            return [("project", ProjectResolution(primary, original_name=m[1] + " Remodeling"))]
+        if name := _community_name(primary, work, resolver):
+            return [("project", name)]
+        if m := re.fullmatch(r"([a-z][a-z .]+?)\s+(\d{1,3}(?:/\d{1,3})+)", primary, re.I):
+            if m[1].casefold() in resolver.index.directory_streets:
+                labels = [f"{m[1].title()} {n}" for n in dict.fromkeys(m[2].split("/"))]
+                return [("project", ProjectResolution(name, original_name=name)) for name in labels]
+        # Typed detail labels can name a design without providing a construction
+        # address. Preserve plan variants, floor area and stated locality.
+        plan = re.fullmatch(r"(\d{2,4})\s*(?:sf|sq\.?\s*ft)\s+ADU(?:\s*[-,]?\s+(.+))?", primary, re.I)
+        if plan and (not plan[2] or re.search(r"\b(?:design|truss|engineering|plan|layout)\b",
+                                               work + " " + str(entry.get("code") or ""), re.I)):
+            name = f"{plan[1]} SF ADU" + (f" {plan[2].strip()}" if plan[2] else "")
+            return [("project", ProjectResolution(primary, original_name=name))]
+        typed = re.sub(r"^P\d+\s*\|\s*", "", primary, flags=re.I)
+        if (re.search(r"\b(?:design|specialized consultant)\s*-", str(entry.get("code") or ""), re.I)
+                and re.fullmatch(r"[a-z][a-z -]{2,45} (?:triangle(?: properties)?|townhomes|development)", typed, re.I)):
+            return [("project", ProjectResolution(primary, original_name=typed.title()))]
+        if re.fullmatch(r"\d{1,5}", primary) and (resolver.index.catalog_sites.get(primary)
+                or resolver.index.door_evidence.get(primary)):
+            try:
+                equals_amount = money_minor(primary) == money_minor(entry.get("amount"))
+            except ValueError:
+                equals_amount = True
+            if not equals_amount:
+                precise = {p.key: p for site in site_mentions(work, project_field=False)
+                           if site.door == primary and site.suffix
+                           for p in resolver.field_projects(site.caption, project_field=True)}
+                if precise:
+                    return [("work_description", p) for p in precise.values()]
+                return [("project", p) for p in resolver.declared_site_projects(primary)]
+        if re.fullmatch(r"\d{2,5}(?:[/.]\d{2,5}){2,}|\d{2,5}[/,]\d{2,5}|\d{3,5}\.\d{4,5}", primary) and not re.fullmatch(r"\d{1,3},\d{3}", primary):
+            parts = re.split(r"[/.,]", primary)
+            if all(resolver.index.catalog_sites.get(n) or resolver.index.door_evidence.get(n) for n in parts):
+                return [("project", p) for p in {p.key: p for n in parts for p in resolver.declared_site_projects(n)}.values()]
+        if re.fullmatch(r"\d+\s*\(?\s*(?:j?adu|lot|unit|apt)\s*#?\s*[\da-z]*\)?", primary, re.I):
+            return [("project", p) for p in resolver.declared_site_projects(primary)]
+    if declared and not primary_matches and re.fullmatch(r"\$?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}", declared):
+        slots = project_label_positions(source.get("sw_project_addr"), resolver)
+        captions = {v.strip() for v in slots if v.strip() and not re.fullmatch(r"[\d,.$ ]+", v)}
+        if len(captions) == 1:
+            found = resolver.field_projects(captions.pop(), project_field=True)
+            work_sites = resolver.field_projects(work, project_field=False)
+            if len(found) == 1 and all(p.key == found[0].key for p in work_sites):
+                return [("header_project", found[0])]
+    if declared and not primary_matches and re.search(r"\bDesign\s+-", str(entry.get("code")), re.I):
+        titled = re.fullmatch(r"[A-Z][\w '-]+,\s*([a-z ]+)", declared, re.I)
+        if ((titled and titled[1].casefold() in resolver.index.directory_cities)
+                or re.fullmatch(r"[A-Z][\w -]+ (?:Panels|Plans)(?: structural)?", declared, re.I)
+                or re.fullmatch(r"[A-Z][a-z]+(?: [A-Z][a-z]+)+ for [A-Z][a-z]+", declared)):
+            return [("project", ProjectResolution(declared, original_name=declared))]
+    if single_item and not primary_matches and source.get("source_key") == "ramp" and primary.casefold() not in resolver.ignores:
+        packet = source.get("raw_json")
+        if isinstance(packet, str):
+            try:
+                packet = json.loads(packet)
+            except ValueError:
+                packet = None
+        canonical = packet.get("canonical") if isinstance(packet, dict) else None
+        if isinstance(canonical, dict) and isinstance(canonical.get("project"), str):
+            observed = resolver.field_projects(canonical["project"], project_field=True)
+            if observed:
+                return [("Intacct Project", p) for p in observed]
+    if not primary_matches and primary.casefold() not in resolver.ignores:
+        references = property_references(work)
+        proof = {caption for ref in references for caption in resolver.index.reference_captions.get(ref, ())}
+        if proof and len(references) == len({ref.split(":")[0] for ref in references}):
+            bindings = [resolver.field_projects(caption, project_field=True) for caption in proof]
+            # A shared bond or a multi-address deed does not select a single parcel.
+            def concrete_site(group):
+                if len(group) != 1:
+                    return False
+                if group[0].project_id:
+                    return True
+                sites = site_mentions(group[0].original_name, project_field=True)
+                return len(sites) == 1 and bool(sites[0].door and sites[0].street and sites[0].suffix)
+
+            if all(concrete_site(group) for group in bindings):
+                unique = {group[0].key: group[0] for group in bindings}
+                if len(unique) == 1:
+                    return [("work_description", next(iter(unique.values())))]
+    # A monetary project cell can accompany a street directly followed by Chinese work text.
+    if primary.isdecimal() and re.fullmatch(re.escape(primary) + r"(?:\.0+)?", str(entry.get("amount") or "")):
+        caption = re.match(r"^(\d{1,6}\s+(?:[NSEW]\.?\s+)?[a-z]+(?: [a-z]+){0,3})(?=[\u3400-\u9fff])", work.strip(), re.I)
+        if caption and not re.search(r"\b\d{1,6}\s+(?:[a-z]+\s+)?[a-z]{3,}", work[caption.end():], re.I):
+            address = site_mentions(caption[1], project_field=True)
+            if len(address) == 1 and any(s.street == address[0].street and s.suffix
+                    for s in resolver.index.original_sites.get(address[0].door, ())):
+                targets = resolver.field_projects(caption[1], project_field=True)
+                if len(targets) == 1:
+                    return [("work_description", targets[0])]
+    if primary_matches and not primary.isdigit() and (
+            primary_sites or all(p.project_id for p in primary_matches)):
+        field = "header_project" if header and primary == header else "project"
+        # A detail's explicit site can narrow a shared form header. A
+        # subaddress of the declared street can refine its Lot/Unit identity.
+        if field == "header_project":
+            for key, value in (("project_details", entry.get("project_details")), *evidence.items()):
+                if key.casefold() in {"project_details", "project address", "job site", "site address", "desc_project_addr"}:
+                    located = resolver.field_projects(value, project_field=False)
+                    if located and site_mentions(value, project_field=True):
+                        return [(key, p) for p in located]
+        if len(primary_sites) == len(primary_matches) == 1 and not primary_matches[0].project_id:
+            base = primary_sites[0]
+            if base.door and base.postal_code:
+                # A corrected city in the same item's work can confirm the
+                # primary street. Keep the declared unit, door and ZIP intact.
+                matches = {}
+                for site in site_mentions(work, project_field=False):
+                    if (site.postal_code == base.postal_code and site.city
+                            and base.same_street(replace(site, city=base.city))):
+                        hit = resolver.index.match_site(site)
+                        if hit and hit.is_matched:
+                            matches[hit.matched.project_id] = site
+                if len(matches) == 1:
+                    uid, site = next(iter(matches.items()))
+                    for target in resolver.field_projects(work, project_field=False):
+                        if target.project_id == uid:
+                            return [("work_description", target)]
+        finer = [site for site in site_mentions(work, project_field=False)
+                 if site.part and any(not base.part and site.door == base.door
+                                      and site.same_street(base) for base in primary_sites)]
+        if finer and len(primary_matches) == 1:
+            hits = {p.key: p for site in finer for p in resolver.field_projects(site.caption, project_field=True)}
+            if hits:
+                return [("work_description", p) for p in hits.values()]
+        if field == "project" or len(primary_matches) == 1:
+            return [(field, p) for p in primary_matches]
+    # A named housing development may have no street address in the directory.
+    # Require the same title in this item's own architectural work description.
+    if (declared and re.fullmatch(r"[a-z][a-z '-]{1,45} (?:homes|village)", declared, re.I)
+            and work.casefold().startswith(declared.casefold())
+            and re.search(r"\b(?:design|entitlement|plan check|schematic|construction documents)\b",
+                          work + " " + str(entry.get("code") or ""), re.I)):
+        return [("project", ProjectResolution(declared, original_name=declared.title()))]
+    if len(destinations) > 1 and (declared.casefold() == "labor"
+            or not resolver.field_projects(declared, project_field=True)):
+        # A partially understood time sheet cannot assign its entire wage
+        # to the one named street that happens to be in the directory.
+        return []
     fields = [] if entry.get("header_project") else [("project", entry.get("project"), True)]
     for field in ("project_details", "work_description", "payment_reason", "remark"):
         fields.append((field, entry.get(field), field == "project_details"))
     for field, value in (entry.get("project_evidence") or {}).items():
         fields.append((field, value, field.casefold() in {
             "desc_project", "project address", "job site", "site address"}))
+    header_start = len(fields)
     fields.append(("header_project", entry.get("header_project"), True))
     if single_item:
         fields.extend((field, text, False) for field, text in (entry.get("header_text") or {}).items())
         fields.extend((field, source.get(field), field in {"sw_project_addr", "desc_project"})
                       for field in ("sw_project_addr", "desc_project", "desc_details", "desc_reason", "remark", "desc_project_addr"))
-    fallback = []
+    detail_sites = {}
+    header_sites = {}
+    declared_door = str(entry.get("project") or "").strip()
     door_only = []
-    for field, value, project_field in fields:
-        if field == "header_project" and fallback:
-            return fallback
+    for pos, (field, value, project_field) in enumerate(fields):
+        sites = detail_sites if pos < header_start else header_sites
+        if sites is header_sites and detail_sites:
+            break
         if not value:
             continue
         if project_field and " ".join(str(value).casefold().split()) in resolver.ignores:
             return []
+        # A form's descriptive project caption may name the development. Once
+        # the expense item identifies a site, extract supporting sites from the
+        # caption without turning its free-form title into another charge.
+        if field == "desc_project" and detail_sites:
+            project_field = False
         projects = resolver.field_projects(value, project_field=project_field)
-        if not projects and field == "project" and re.fullmatch(r"[1-9]\d{0,4}", str(value).strip()):
+        if field in {"project", "header_project"} and re.fullmatch(r"[1-9]\d{0,4}", str(value).strip()):
             door = str(value).strip()
             labels = project_label_positions(source.get("sw_project_addr"), resolver)
             declared = len(labels) > 1 and door in [str(label).strip() for label in labels]
-            if declared or re.search(r"\bat\s+" + door + r"\b", str(entry.get("work_description") or ""), re.I):
-                projects = [ProjectResolution(door, original_name=door)]
+            if projects or declared or re.search(r"\bat\s+" + door + r"\b", str(entry.get("work_description") or ""), re.I):
+                projects = resolver.declared_site_projects(door)
         if not projects:
             continue
         found = [(field, item) for item in projects]
+        if project_field and " ".join(str(value).casefold().split()) in resolver.aliases:
+            return found
         if str(value).strip().isdigit():
             # A bare number can support an otherwise unambiguous project column.
             # Prefer a named site; never adopt the detail's monetary amount as its door.
@@ -178,11 +559,364 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
             if not same_amount and not door_only:
                 door_only = found
             continue
-        if any(item.project_id for item in projects) or len(projects) > 1:
-            return found
-        if not fallback:
-            fallback = found
-    return fallback or door_only
+        for item in projects:
+            sites.setdefault(item.key, (field, item))
+    sites = list((detail_sites or header_sites).values())
+    if declared_door.isdigit() and sites:
+        pattern = re.compile(re.escape(declared_door) + r"\b")
+        corroborated = [pair for pair in sites if pattern.match(pair[1].raw_token)]
+        if corroborated:
+            return corroborated
+    return sites or door_only
+
+
+def _community_name(label, work, resolver):
+    if not re.search(r"\bcommunity listing\b", work, re.I):
+        return None
+    matches = resolver.field_projects(label, project_field=True)
+    if len(matches) == 1:
+        return matches[0]
+    named = re.fullmatch(r"([a-z][a-z '-]+?)\s+(?:at|@)\s+([a-z][a-z ]+)", label.strip(), re.I)
+    if named and named[2].casefold() in resolver.index.directory_cities:
+        return ProjectResolution(label, original_name=f"{named[1].title()} at {named[2].title()}")
+    return None
+
+
+def _listing_charges(entry, resolver):
+    work = str(entry.get("work_description") or "")
+    label = str(entry.get("project") or entry.get("header_project") or "")
+    if "&" not in label or not re.search(r"\bcommunity listing\b", work, re.I):
+        return []
+    names = [name.strip() for name in label.split("&")]
+    sections = re.split(r"\r?\n\s*\r?\n", work.strip())
+    if len(sections) != len(names) or len(set(names)) != len(names):
+        return []
+    allocations = {}
+    for section in sections:
+        title, *charges = section.splitlines()
+        if title.strip() not in names or not charges:
+            return []
+        prices = [re.fullmatch(r"\s*>\s*[^$]+\s*[-:]\s*\$([\d,]+(?:\.\d{1,2})?)\s*", line) for line in charges]
+        target = _community_name(title.strip(), work, resolver)
+        if target is None or not all(prices):
+            return []
+        allocations[title.strip()] = target, sum(money_minor(m[1].replace(",", "")) for m in prices)
+    try:
+        total = money_minor(entry.get("amount"))
+    except ValueError:
+        return []
+    if len(allocations) != len(names) or sum(v[1] for v in allocations.values()) != total:
+        return []
+    return [({**entry, "source_item_id": f"{entry['source_item_id']}:listing:{i}", "amount": str(Decimal(n).scaleb(-2))},
+             "project", title, target.key) for i, (title, (target, n)) in enumerate(allocations.items())]
+
+
+def _declared_door_schedule(entry, resolver):
+    label = unicodedata.normalize("NFKC", str(entry.get("project") or entry.get("header_project") or "")).strip()
+    percent = r"(\d{1,5})\s*\(\s*(\d+(?:\.\d+)?)%\s*\)"
+    if not re.fullmatch(rf"(?:{percent}\s*){{2,}}", label):
+        explicit = False
+        enumerated = re.fullmatch(r"\d{1,5}(?:\s*[/,]\s*\d{1,5})+", label) and not re.fullmatch(r"\d{1,3}(?:,\d{3})+", label)
+        generic = re.fullmatch(r"mix(?:ed)?|multiple (?:projects|jobs)", label, re.I)
+        if not enumerated and not generic:
+            return []
+        work = unicodedata.normalize("NFKC", str(entry.get("work_description") or ""))
+        amounts = re.findall(r"(?m)^\s*(\d{1,5})\s*:\s*\$?(\d+(?:\.\d{1,2})?)\s*$", work)
+        doors = [n.strip() for n in re.split(r"[/,]", label)] if enumerated else [n for n, _ in amounts]
+        if (len(doors) < 2 or set(doors) != {n for n, _ in amounts} or len(amounts) != len(doors)
+                or (generic and not all(resolver.index.catalog_sites.get(n) or resolver.index.door_evidence.get(n) for n in doors))):
+            return []
+    else:
+        explicit = True
+        amounts = re.findall(percent, label)
+    try:
+        total = money_minor(entry["amount"])
+        children = [{**entry, "source_item_id": f"{entry['source_item_id']}:door:{n}",
+                     "amount": None if explicit else value, "allocation_percent": value if explicit else None}
+                    for n, value in amounts]
+        if len({e["source_item_id"] for e in children}) != len(children):
+            return []
+        _complete_entry_amounts(children, total)
+        difference = total - sum(money_minor(e["amount"]) for e in children)
+        if difference and (explicit or not 0 < difference < min(money_minor(e["amount"]) for e in children)):
+            return []
+    except (ValueError, KeyError):
+        return []
+    result = []
+    for child, (n, _) in zip(children, amounts, strict=True):
+        matches = resolver.declared_site_projects(n)
+        if len(matches) != 1:
+            return []
+        resolved = matches[0]
+        result.append((child, "project", n, resolved.key))
+    if difference:
+        result.append(({**entry, "source_item_id": f"{entry['source_item_id']}:unallocated-total-difference",
+                        "amount": str(Decimal(difference).scaleb(-2))}, "", "", ""))
+    return result
+
+
+def _lot_due_schedule(entry, resolver):
+    """Bind each stated due amount to the lots on its own property line."""
+    work = str(entry.get("work_description") or "")
+    if not re.search(r"(?im)^total due\s*:", work):
+        return []
+    base = str(entry.get("project") or "").strip()
+    if not base or len(resolver.field_projects(base, project_field=True)) != 1:
+        return []
+    money = r"\$?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?)"
+    blocks = re.split(r"\r?\n\s*\r?\n", work.strip())
+    total = re.fullmatch(r"Total due\s*:\s*" + money, blocks[-1], re.I)
+    try:
+        entry_total = money_minor(entry.get("amount"))
+    except ValueError:
+        return []
+    if not total:
+        return []
+    due = re.compile(r"^(?:minimum|amount) due\s*:\s*" + money + r"\s*$", re.I | re.M)
+    lot = re.compile(r"\blots?\s+(\d+[a-z]?(?:\s*(?:&|and|,)\s*\d+[a-z]?)*)(?:\s*)$", re.I)
+    items = []
+    summed = 0
+    for block in blocks[:-1]:
+        if not due.search(block) and not items and base.casefold() not in block.casefold():
+            continue
+        lines = block.strip().splitlines()
+        amounts = due.findall(block)
+        if len(amounts) != 1 or not lines or not lines[0].casefold().startswith(base.casefold() + " "):
+            return []
+        parts = lot.search(lines[0])
+        if not parts:
+            return []
+        numbers = re.findall(r"\d+[a-z]?", parts[1], re.I)
+        cents = money_minor(amounts[0].replace(",", ""))
+        summed += cents
+        for number, share in zip(numbers, cent_shares(cents, len(numbers)), strict=True):
+            caption = f"{base} Lot {number}"
+            targets = resolver.field_projects(caption, project_field=True)
+            if len(targets) != 1:
+                return []
+            items.append(({**entry, "amount": str(Decimal(share).scaleb(-2)),
+                "work_description": block,
+                "source_item_id": f"{entry['source_item_id']}:due:{len(items)}"},
+                "work_description", targets[0].raw_token,
+                targets[0].project_id or _original_project_key(caption, targets[0])))
+    if summed != money_minor(total[1].replace(",", "")) or summed != entry_total:
+        return []
+    return items
+
+
+_TIME = r"(?:\d+(?:\.\d+)?\s*(?:days?|hours?|hrs?|h|minutes?|mins?|天|小时)|half day)"
+_TIME_SPAN = rf"{_TIME}(?:\s*(?:plus|and|&|\+)?\s*{_TIME})*"
+
+
+def _quantity_site_schedule(entry, resolver):
+    """Split a single material line whose project field apportions units to two destinations."""
+    label = unicodedata.normalize("NFKC", str(entry.get("project") or entry.get("header_project") or ""))
+    match = re.fullmatch(r"([1-9]\d{0,4}) for (\d{2,5}),\s*([1-9]\d{0,4}) for (warehouse|inventory)", label.strip(), re.I)
+    work = str(entry.get("work_description") or "").strip()
+    if not match or not re.fullmatch(r"[a-z]+(?: [a-z]+){0,5}[_#-]\d+", work, re.I):
+        return []
+    targets = resolver.declared_site_projects(match[2])
+    if len(targets) != 1:
+        return []
+    try:
+        cents = money_minor(entry.get("amount"))
+    except ValueError:
+        return []
+    quantity, stored = int(match[1]), int(match[3])
+    used = int((Decimal(cents) * quantity / (quantity + stored)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    allocations = []
+    for i, (caption, key, share) in enumerate(((match[2], targets[0].key, used), (match[4], "", cents - used))):
+        detail = {**entry, "source_item_id": f"{entry['source_item_id']}:quantity:{i}",
+                  "amount": str(Decimal(share).scaleb(-2))}
+        allocations.append((detail, "project", caption, key))
+    return allocations
+
+
+def _mixed_site_schedule(entry, resolver):
+    """Preserve every declared destination in a mixed payroll list, including unlocated ones."""
+    label = str(entry.get("project") or entry.get("header_project") or "")
+    if "/" not in label or not re.search(r"\bpayroll\b", str(entry.get("work_description") or ""), re.I):
+        return []
+    work = str(entry.get("work_description") or "")
+    if re.search(r"\$|\b(?:days?|hrs?|hours?|rate|amounts?)\b", work, re.I):
+        return []
+    parts = [p.strip() for p in label.split("/")]
+    if (not any(re.fullmatch(r"\d{2,5}", p) for p in parts)
+            or not any(re.fullmatch(r"[a-z][a-z ]+ (?:lot|unit)\s*\d+[a-z]?", p, re.I) for p in parts)
+            or not all(re.fullmatch(r"[\w -]{1,45}", p) for p in parts)):
+        return []
+    targets = {}
+    for part in parts:
+        matches = resolver.declared_site_projects(part)
+        if len(matches) > 1:
+            return []
+        key = matches[0].key if matches else ""
+        targets.setdefault(key or part.casefold(), (part, key))
+    try:
+        shares = cent_shares(money_minor(entry.get("amount")), len(targets))
+    except ValueError:
+        return []
+    allocations = []
+    for i, ((part, key), share) in enumerate(zip(targets.values(), shares, strict=True)):
+        detail = {**entry, "source_item_id": f"{entry['source_item_id']}:destination:{i}",
+                  "amount": str(Decimal(share).scaleb(-2))}
+        allocations.append((detail, "project", part, key))
+    return allocations
+
+
+def _rated_site_days(entry, resolver):
+    """Bind site * days entries to the wage rate printed in the same schedule."""
+    work = str(entry.get("work_description") or "")
+    lines = [line.strip() for line in work.splitlines() if line.strip()]
+    if len(lines) < 2 or not re.search(r"\b(?:salary|labor|wages)\b", lines[0], re.I):
+        return []
+    rate = re.search(r"\b\d+(?:\.\d+)?\s*days?\s*[*x×]\s*\$?(\d+(?:\.\d{1,2})?)\s*$", lines[0], re.I)
+    if not rate:
+        rate = re.search(r"\b\d+(?:\.\d+)?\s*[*x×]\s*\$(\d+(?:\.\d{1,2})?)\s+"
+                         r"[a-z]{3,9}\s*\d{1,2}\s*[-–]\s*\d{1,2}\s*$", lines[0], re.I)
+    if resolver.field_projects(entry.get("project") or entry.get("header_project"), project_field=True):
+        return []
+    if not rate or not any(re.search(r"\*\s*\d+(?:\.\d+)?\s*days?\b", line, re.I) for line in lines[1:]):
+        return []
+    try:
+        total = money_minor(entry.get("amount"))
+    except ValueError:
+        return []
+    result = []
+    remainder = total
+    for pos, line in enumerate(lines[1:]):
+        match = re.fullmatch(r"([^*$]+?)\s*\*\s*(\d+(?:\.\d+)?)(?:\s*days?)?", line, re.I)
+        if not match:
+            return []
+        label = match[1].strip()
+        hits = resolver.declared_site_projects(label)
+        if len(hits) != 1:
+            return []
+        amount = money_minor(Decimal(match[2]) * Decimal(rate[1]))
+        child = {**entry, "source_item_id": f"{entry['source_item_id']}:shift:{pos}",
+                 "amount": str(Decimal(amount).scaleb(-2))}
+        result.append((child, "work_description", label, hits[0].key))
+        remainder -= amount
+    if remainder < 0:
+        return []
+    if remainder:
+        result.append(({**entry, "source_item_id": f"{entry['source_item_id']}:unallocated-total-difference",
+                        "amount": str(Decimal(remainder).scaleb(-2))}, "", "", ""))
+    return result
+
+
+def _timesheet_items(entry, resolver):
+    """Allocate one original detail without transferring unknown sites' shares."""
+    work = str(entry.get("work_description") or "")
+    declared = str(entry.get("project") or entry.get("header_project") or "").strip()
+    numbers = re.fullmatch(r"\d{1,5}(?:\s*/\s*\d{1,5}){2,}", declared)
+    if (not work and not numbers) or entry.get("amount_basis") == "explicit_days_times_daily_rate":
+        return []
+    if not numbers and resolver.field_projects(declared, project_field=True):
+        return []
+    try:
+        amount = money_minor(entry.get("amount"))
+    except ValueError:
+        return []
+    # A printed rate multiplied by a quantity gives the exact site amount.
+    # Accept the schedule only when every monetary line reconciles.
+    parts = [line.strip() for line in work.splitlines() if line.strip()]
+    if len(parts) > 1 and re.search(r"\b(?:labor|salary|wages)\b", parts[0], re.I):
+        rates = [re.fullmatch(r"\$(\d+(?:\.\d{1,2})?)\s*[*×]\s*(\d+(?:\.\d+)?)\s+at\s+(\d{1,5})", line, re.I)
+                 for line in parts[1:]]
+        if all(rates):
+            cents = [money_minor(Decimal(m[1]) * Decimal(m[2])) for m in rates]
+            if sum(cents) == amount:
+                work = "\n".join(f"1 day at {m[3]} $" + str(Decimal(n).scaleb(-2)) for m, n in zip(rates, cents, strict=True))
+    slots = {}
+    durations = {}
+    stated = {}
+    tokens = []
+    # Forms also use slash-delimited shifts, including "1500/1 Day".
+    # A slash between two doors in one destination remains a joint site.
+    schedule = re.sub(rf"(?<!\w)(\d{{1,5}})\s*/\s*(?={_TIME}(?:\s*(?:/|$)))", r"\1 ", work, flags=re.I | re.M)
+    separator = rf"[|;\r\n]+|/(?=\s*(?:\d+\s+{_TIME}|break\s+with\s+pay))|,(?=\s*{_TIME_SPAN}\s+at\b)"
+    for part in re.split(separator, schedule, flags=re.I):
+        part = re.sub(r"^\s*(?:salary|labor)\s+(?=\d+\s+(?:\d|half\b))", "", part.strip(), flags=re.I)
+        explicit = re.search(r"\s+(?:=\s*)?\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*$", part)
+        if explicit:
+            part = part[:explicit.start()].strip()
+        rate = re.search(r"(?<=[a-z天时])\s*[*×x]\s*\$?\s*(\d+(?:\.\d+)?)(?=\s*(?:at\b|at\d|$))", part, re.I)
+        if rate:
+            part = part[:rate.start()] + " " + part[rate.end():]
+        before = re.fullmatch(rf"({_TIME_SPAN})\s*(?:at\s*|(?=\s+\d)\s+)(.+)", part.strip(), re.I)
+        after = re.fullmatch(rf"(.+?)\.?\s+(?:[-:–]\s*)?({_TIME_SPAN})", part.strip(), re.I)
+        if before:
+            duration, label = before.groups()
+        elif after:
+            label, duration = after.groups()
+            # Payroll headers often end in a day count and rate. A person's
+            # name is not a site; accept a doorless suffix only with evidence.
+            if (not label[:1].isdigit() and not re.search(r"[-:–]", part)
+                    and not resolver.field_projects(label, project_field=True)
+                    and label.casefold() not in {"break with pay", "paid leave"}):
+                continue
+            if not re.fullmatch(r"\d+[a-z]?(?:[-/& ]+[a-z0-9]+){0,6}|[a-z][a-z '-]{1,35}", label, re.I):
+                continue
+        elif site_line := re.fullmatch(r"(?:at\s+|(?:job site|project site)\s*:\s*)(.+)", part, re.I):
+            label, duration = site_line[1].strip(), ""
+        else:
+            continue
+        if re.search(r"salary|labor|total|合计|[=$*]", label, re.I):
+            continue
+        cents = money_minor(explicit[1].replace(",", "")) if explicit else None
+        derived = None
+        if cents is None and rate and (days := re.fullmatch(r"(\d+(?:\.\d+)?)\s*days?", duration, re.I)):
+            derived = money_minor(Decimal(days[1]) * Decimal(rate[1]))
+        tokens.append((label.strip(), duration, cents, derived))
+    field = "work_description"
+    if not tokens and numbers:
+        tokens = [(door.strip(), "", None, None) for door in declared.split("/")]
+        field = "project"
+    computed = [cents if cents is not None else derived for _, _, cents, derived in tokens]
+    reconciled = all(c is not None for c in computed) and sum(computed) == amount
+    for label, duration, cents, derived in tokens:
+        if cents is None and reconciled:
+            cents = derived
+        labels = re.split(r"\s*(?:&|/|,|and)\s*", label, flags=re.I) if re.fullmatch(
+            r"\d{1,5}(?:\s*(?:&|/|,|and)\s*\d{1,5})+", label, re.I) else [label]
+        targets = {}
+        for part in labels:
+            matches = resolver.declared_site_projects(part)
+            if not matches:
+                targets.setdefault("unresolved:" + part.casefold(), (part, None))
+            for hit in matches:
+                targets.setdefault(hit.key, (part, hit))
+        key = tuple(sorted(targets))
+        slots.setdefault(key, targets)
+        if cents is None:
+            durations.setdefault(key, []).append(duration)
+        else:
+            stated[key] = stated.get(key, 0) + cents
+    if not slots or not any(hit for targets in slots.values() for _, hit in targets.values()):
+        return []
+    residual = amount - sum(stated.values())
+    conflict = bool(stated) and (residual * amount < 0 or not durations and residual != 0)
+    shares = dict(stated)
+    if conflict:
+        # Conflicting line amounts cannot replace the authoritative item total.
+        # Keep the known destinations and apply the existing equal-share rule.
+        shares = dict(zip(slots, cent_shares(amount, len(slots)), strict=True))
+    elif durations:
+        remaining = split_bound_work_times(durations.values(), residual) or cent_shares(residual, len(durations))
+        for key, share in zip(durations, remaining, strict=True):
+            shares[key] = shares.get(key, 0) + share
+    result = []
+    for key, targets in slots.items():
+        for target, share in zip(targets.values(), cent_shares(shares[key], len(targets)), strict=True):
+            label, hit = target
+            child = {**entry, "source_item_id": f"{entry['source_item_id']}:timesheet:{len(result)}",
+                     "amount": str(Decimal(share).scaleb(-2))}
+            if conflict:
+                child["allocation_note"] = "stated_project_amounts_conflict_equal_share"
+            result.append((child, field, label,
+                           (hit.project_id or _original_project_key(label, hit)) if hit else ""))
+    return result
 
 
 def _explicit_daily_items(entries, total, resolver):
@@ -195,33 +929,49 @@ def _explicit_daily_items(entries, total, resolver):
     if len(entries) != 1 or total is None:
         return entries
     entry = entries[0]
-    if (entry.get("source_item_id") != "original-total"
-            or str(entry.get("project") or "").strip().casefold() != "labor"):
+    if (not entry.get("source_item_id")
+            or str(entry.get("project") or entry.get("header_project") or "").strip().casefold() not in {"labor", "salary"}):
         return entries
     text = str(entry.get("work_description") or "").splitlines()
-    if len(text) != 2:
+    if len(text) < 2:
         return entries
     rates = re.findall(r"(?<![\w.])(\d+(?:\.\d+)?)\s*days?\s*\*\s*\$?(\d+(?:\.\d+)?)", text[0], re.I)
+    if not rates:
+        # Payroll forms also state the same operands in rate-first order.
+        # Extra arithmetic (deductions, adjustments) requires its own evidence.
+        if re.search(r"=|deduction|adjustment", text[0], re.I):
+            return entries
+        rates = [(days, rate) for rate, days in re.findall(
+            r"\$(\d+(?:\.\d+)?)\s*(?:/\s*day)?\s*[x×*]\s*(\d+(?:\.\d+)?)\s*days?\b",
+            text[0], re.I)]
     if len(rates) != 1:
         return entries
     days, rate = map(Decimal, rates[0])
     if days <= 0 or rate < 0 or days * rate * 100 != total:
         return entries
     result, observed_days = [], Decimal(0)
-    for pos, token in enumerate(text[1].split("|")):
+    for pos, token in enumerate("|".join(text[1:]).split("|")):
         match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*days?\s+at\s+(.+?)\s*", token, re.I)
         if not match:
             return entries
         quantity, project = Decimal(match[1]), match[2]
-        resolved = resolver.resolve_token(project)
-        if (quantity <= 0 or resolved.state not in {"confirmed", "suggested"}
-                or not resolved.project_id or resolved.method == "fuzzy"):
+        targets = resolver.field_projects(project, project_field=True)
+        if quantity <= 0:
             return entries
+        if len(targets) != 1 or not targets[0].project_id:
+            # Preserve a balanced, previously supported timesheet's observed
+            # monetary slots even if a short site label has no safe identity.
+            # The shared field resolver still decides attribution for each slot.
+            prior = resolver.resolve_token(project)
+            if (str(entry.get("project") or entry.get("header_project") or "").strip().casefold() != "labor"
+                    or prior.state not in {"confirmed", "suggested"}
+                    or not prior.project_id or prior.method == "fuzzy"):
+                return entries
         amount = quantity * rate
         if amount * 100 != (amount * 100).to_integral_value():
             return entries
         observed_days += quantity
-        result.append({**entry, "source_item_id": f"original-total:daily:{pos}",
+        result.append({**entry, "source_item_id": f"{entry['source_item_id']}:daily:{pos}",
                        "project": project, "amount": str(amount),
                        "amount_basis": "explicit_days_times_daily_rate",
                        "source_days": match[1], "source_daily_rate": rates[0][1]})
@@ -264,6 +1014,8 @@ def adapt_source_transaction(
     except ValueError:
         total = None
         reasons.append("source_total_missing_or_invalid")
+    from .supplier_identity import observed_vendor_resolution
+
     vendor_raw = source.get("payee") or ""
     if not vendor_raw and supplier_from_raw is not None:
         vendor_raw = supplier_from_raw(raw)
@@ -391,17 +1143,10 @@ def adapt_source_transaction(
                     if value:
                         entry.setdefault("project_evidence", {}).setdefault(field, value)
     if structured_details is not None and not reasons:
-        expanded_days = _explicit_daily_items(entries, total, project_resolver)
-        if expanded_days is entries and len(entries) == 1:
-            item = entries[0]
-            schedule = str(item.get("work_description") or "")
-            if (item.get("source_item_id") == "original-total"
-                    and str(item.get("project") or "").strip().casefold() == "labor"
-                    and re.search(r"\bdays?\s*\*", schedule, re.I)
-                    and re.search(r"\b(?:days?|hours?|h)\s+at\b", schedule, re.I)):
-                reasons.append("daily_schedule_amounts_or_projects_unresolved")
-        entries = expanded_days
+        entries = _explicit_daily_items(entries, total, project_resolver)
     raw_entries = tuple(deepcopy(entries))
+    if structured_details is not None and not reasons:
+        _bind_shared_project_amounts(entries, total, project_resolver)
     if total is not None and not reasons and entries:
         try:
             _complete_entry_amounts(entries, total)
@@ -409,6 +1154,27 @@ def adapt_source_transaction(
             reasons.append(str(exc))
     expanded = []
     for entry in entries:
+        if schedule := _quantity_site_schedule(entry, project_resolver):
+            expanded.extend(schedule)
+            continue
+        if schedule := _mixed_site_schedule(entry, project_resolver):
+            expanded.extend(schedule)
+            continue
+        if schedule := _listing_charges(entry, project_resolver):
+            expanded.extend(schedule)
+            continue
+        if schedule := _declared_door_schedule(entry, project_resolver):
+            expanded.extend(schedule)
+            continue
+        if schedule := _rated_site_days(entry, project_resolver):
+            expanded.extend(schedule)
+            continue
+        if schedule := _timesheet_items(entry, project_resolver):
+            expanded.extend(schedule)
+            continue
+        if schedule := _lot_due_schedule(entry, project_resolver):
+            expanded.extend(schedule)
+            continue
         projects = _item_project_evidence(entry, source, project_resolver, single_item=len(entries) == 1)
         if not projects:
             expanded.append((entry, "", "", ""))
@@ -419,11 +1185,24 @@ def adapt_source_transaction(
             expanded.append((entry, *identities[0]))
             continue
         try:
-            shares = cent_shares(money_minor(entry.get("amount")), len(identities))
+            cents = money_minor(entry.get("amount"))
+            identities.sort(key=lambda item: item[2])
+            shares = cent_shares(cents, len(identities))
+            work = str(entry.get("work_description") or "")
+            stated = _stated_site_amounts(str(entry.get("project") or entry.get("header_project") or ""), project_resolver)
+            if stated.keys() == {key for _, _, key in identities} and sum(stated.values()) == cents:
+                shares = [stated[key] for _, _, key in identities]
+            elif cents > 0 and ("$" in work or "%" in work):
+                allocated = classify_and_split("", work, "", [caption for _, caption, _ in identities],
+                                               float(Decimal(cents).scaleb(-2)))
+                amounts = [money_minor(item.amount) for item in allocated]
+                if (len(amounts) == len(identities) and sum(amounts) == cents
+                        and all(item.basis != BASIS_AVERAGE and not item.note for item in allocated)):
+                    shares = amounts
         except ValueError:
             expanded.append((entry, "", "", ""))
             continue
-        for (field, caption, key), cents in zip(sorted(identities, key=lambda item: item[2]), shares, strict=True):
+        for (field, caption, key), cents in zip(identities, shares, strict=True):
             child = {**entry, "source_item_id": f"{entry['source_item_id']}:project:{key}",
                      "amount": str(Decimal(cents).scaleb(-2))}
             expanded.append((child, field, caption, key))
@@ -439,12 +1218,23 @@ def adapt_source_transaction(
         except ValueError:
             reasons.append(f"item:{pos}:amount_missing_or_invalid")
             continue
+        if entry.get("allocation_note") == "stated_project_amounts_conflict_equal_share":
+            diagnostics.append(f"item:{pos}:stated_project_amounts_conflict_equal_share")
+        if project_id.startswith("raw:"):
+            bound = project_resolver.accounting_destination(
+                ProjectResolution(project_caption, original_name=project_id.removeprefix("raw:")))
+            project_id = bound.key
         if not project_id:
             diagnostics.append(f"item:{pos}:no_project_name")
         elif project_id.startswith("raw:"):
             diagnostics.append(f"item:{pos}:project_original_name")
         raw_supplier = entry.get("supplier") or vendor_raw
-        vendor = vendor_resolver.resolve(str(raw_supplier))
+        # Verified approval suppliers and per-item observations must never be
+        # replaced with a payment recipient. Otherwise use the complete source
+        # (including Ramp accounting evidence), just like the supplier job.
+        independent = bool(entry.get("supplier")) or contract_supplier is not None or raw_supplier != source.get("payee")
+        evidence = {"payee": raw_supplier} if independent else source
+        vendor = observed_vendor_resolution(evidence, vendor_resolver)
         vendor_id = vendor.vendor_id if vendor.state == "confirmed" else ""
         if not vendor_id:
             diagnostics.append(f"item:{pos}:supplier_unresolved")
@@ -476,11 +1266,30 @@ def adapt_source_transaction(
                 code,
                 work,
                 project_evidence=(project_field, project_caption) if project_field else (),
-                source_supplier_name=raw_supplier if isinstance(raw_supplier, str) and vendor.state == "unmatched" else "",
+                source_supplier_name=vendor.vendor_name if vendor.state == "unmatched" else "",
+                item_supplier=bool(entry.get("supplier")) or (channel == "payment_lark" and contract_supplier == ""),
             )
         )
     if total is not None and sum(item.amount_minor for item in details) != total:
-        reasons.append("detail_total_mismatch")
+        difference = total - sum(item.amount_minor for item in details)
+        # A verified form may state a larger total than its independent site
+        # amounts. Keep each observed charge and leave only the excess unassigned.
+        if (native_instance and not reasons and total and len(details) == len(entries) > 1
+                and len({d.project_id for d in details if d.project_id}) == len(details)
+                and all(d.amount_minor == total for d in details)):
+            # Each distinct project's row repeats the full invoice. There is
+            # no per-site price in these slots; split the authoritative total.
+            details = [replace(d, amount_minor=amount) for d, amount in zip(
+                details, cent_shares(total, len(details)), strict=True)]
+            diagnostics.append("repeated_source_total_equal_share")
+        elif (native_instance and not reasons and len(details) == len(entries) > 1
+                and all(d.project_id for d in details) and len({d.project_id for d in details}) > 1
+                and all(0 < difference < d.amount_minor for d in details)):
+            details.append(FlowDetail(f"{channel}:{identity}:unallocated-total-difference",
+                                      "", "", difference, work_description="Unallocated source total difference"))
+            diagnostics.append("source_total_difference_unallocated")
+        else:
+            reasons.append("detail_total_mismatch")
     if not reasons:
         # Establish the relation only while all original items are present.
         # Generated leaves and manual amounts cannot supply missing siblings.

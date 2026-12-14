@@ -41,10 +41,10 @@ def vendor_key(resolver, raw_name) -> Tuple[str, str]:
         return (_norm(raw), raw)
     if getattr(res, "state", "") == "ambiguous":
         return ("", raw)
-    if (getattr(res, "state", "") == "confirmed" and getattr(res, "vendor_id", "")
-            and getattr(res, "method", "exact_name") in {"exact_name", "normalized", "alias"}):
+    if getattr(res, "state", "") == "confirmed" and getattr(res, "vendor_id", ""):
         return (str(res.vendor_id), str(getattr(res, "vendor_name", "") or raw))
-    return (_norm(raw), raw)
+    caption = getattr(res, "unlisted_name", "") or raw
+    return (_norm(caption), caption)
 
 
 @dataclass(frozen=True)
@@ -273,7 +273,13 @@ def _default_project_canon(db, org_id):
 
         def _canon(tok):
             try:
-                return pr.resolve_token(str(tok or "")).project_name or str(tok or "")
+                token = str(tok or "")
+                master = pr.index.by_id.get(token.upper())
+                if master:
+                    return pr.index.accounting_project(master).name
+                caption = token.removeprefix("raw:")
+                matches = pr.field_projects(caption, project_field=True)
+                return (matches[0].project_name or matches[0].original_name) if len(matches) == 1 else caption
             except Exception:
                 return str(tok or "")
 
@@ -339,7 +345,7 @@ def _h1_recanon_ambiguous(db, org_id, contracts: List[LedgerContract]) -> List[L
     return contracts
 
 
-def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract]:
+def load_ledger_contracts(db, org_id, project_canon=None, *, vendor_resolver=None) -> list[LedgerContract]:
     """读合同台账 → **去重后**的 ``LedgerContract`` 列表(承诺索引/合同匹配/成本汇总 三处共用)。
 
     ``project_canon(token)->规范项目名``; 缺省 ``None`` → :func:`_default_project_canon` 按项目主数据
@@ -356,11 +362,17 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
         for row in MasterDataMirrorDAO(db).list_vendors(org_id)
         if str(row["vendor_id"] or "").strip() and str(row["vendor_name"] or "").strip()
     }
+    from .supplier_directory import contract_supplier, supplier_resolver_from_index
+
     vendor_name_counts: dict[str, int] = {}
     for name in vendor_names_by_id.values():
         key = _norm(name)
         vendor_name_counts[key] = vendor_name_counts.get(key, 0) + 1
     override_vendor_ids = ledger_dao.recognized_vendor_overrides(org_id)
+    if vendor_resolver is None:
+        from ..master_data_sync import load_vendors_from_db
+
+        vendor_resolver = supplier_resolver_from_index(load_vendors_from_db(db, org_id))
     contracts: List[LedgerContract] = []
     for c, lines in ledger_dao.list_with_lines(org_id):
         keys = c.keys()
@@ -368,11 +380,16 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
         from .contract_source_records import source_contract_packet_from_raw
         source_packet = source_contract_packet_from_raw(raw)
         if source_packet is not None:
+            from .supplier_directory import source_contract_supplier
+
+            name, uid = str(c["vendor_name"] or ""), str(c["vendor_id"] or "")
+            if str(c["id"]) not in override_vendor_ids:
+                name, uid, source_packet = source_contract_supplier(c, source_packet, vendor_resolver)
             contracts.append(LedgerContract(
                 contract_id=str(c["id"]), name=str(c["contract_name"] or ""),
-                vendor=str(c["vendor_name"] or ""), project=project_canon(str(c["project_id"] or "")),
-                project_id=str(c["project_id"] or ""), vendor_id=str(c["vendor_id"] or ""),
-                amount=c["contract_amount"], award_status=c["award_status"] or "",
+                vendor=name, project=project_canon(str(c["project_id"] or "")),
+                project_id=str(c["project_id"] or ""), vendor_id=uid,
+                amount=c["contract_amount"], award_status=c["award_status"] if "award_status" in keys else None,
                 source_packet=source_packet,
                 physical_lines=[{"line_id": str(ln["id"]),
                     "line_project_id": str(ln["project_id"] or ""),
@@ -398,17 +415,13 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
         if not by_proj:  # 无明细行 → 合同头一份(空 lines, 承诺退合同金额)
             by_proj[head_proj] = []
         contract_id = str(c["id"])
-        override_vendor_id = override_vendor_ids.get(contract_id, "")
-        imported_vendor_id = str(c["vendor_id"] or "").strip()
-        effective_vendor_name = (
-            vendor_names_by_id.get(override_vendor_id)
-            or vendor_names_by_id.get(imported_vendor_id)
-            or str(c["vendor_name"] or "")
+        effective_vendor_name, identity, _ = contract_supplier(
+            c, vendor_resolver, vendor_names_by_id, override_vendor_ids
         )
         common = dict(
             contract_id=contract_id,
             name=str(c["contract_name"] or ""),
-            vendor=effective_vendor_name,
+            vendor=effective_vendor_name, vendor_id=identity,
             amount=float(c["contract_amount"] or 0.0),
             signed_date=str(c["signed_date"] or ""),
             contract_method=str(
@@ -418,8 +431,6 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
             raw=raw,
             physical_lines=[{"contract_amount": c["contract_amount"], "split_amount": line["split_amount"]}
                             for line in lines],
-            vendor_id=(override_vendor_id if override_vendor_id in vendor_names_by_id else
-                       imported_vendor_id if imported_vendor_id in vendor_names_by_id else ""),
             vendor_name_ambiguous=vendor_name_counts.get(_norm(effective_vendor_name), 0) > 1,
         )
         for proj, plines in by_proj.items():
@@ -434,5 +445,5 @@ def build_contract_index(
     """从 ``ContractLedgerDAO`` 读台账 → ``ContractIndex``(承诺口径)。台账装配+归一+去重见
     :func:`load_ledger_contracts`(owner 2026-06-21 项目名唯一索引去重)。"""
     return ContractIndex.build(
-        load_ledger_contracts(db, org_id, project_canon), cost_code_index, vendor_resolver
+        load_ledger_contracts(db, org_id, project_canon, vendor_resolver=vendor_resolver), cost_code_index, vendor_resolver
     )

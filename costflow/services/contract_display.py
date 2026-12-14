@@ -124,8 +124,8 @@ def published_allocation_basis(values: Mapping) -> str:
             or success.removeprefix("equal_contract_then_code:").removeprefix("remaining_contract_amount:") not in AUTOMATIC_ALLOCATION_DISPLAY_BASES):
         return basis
     project = str(values.get("project_id") or values.get("recognized_project_id") or "").strip()
-    if not project and str(values.get("split_project_name") or "").strip():
-        project = "raw:" + str(values["split_project_name"]).strip()
+    if not project and str(values.get("recognized_project_name") or "").strip():
+        project = "raw:" + str(values["recognized_project_name"]).strip()
     code = values.get("recognized_cost_code_key", values.get("recognized_cost_code"))
     amount = allocation.get("amount_minor")
     try:

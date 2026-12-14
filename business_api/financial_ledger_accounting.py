@@ -33,6 +33,7 @@ from costflow.services.financial_ledger_import import payment_date
 from costflow.services.financial_ledger_limits import check_ledger_fields, check_ledger_rows
 
 from .financial_authority import p1_effective_in_dynamic_sql
+from .leaf_cell_overrides import recognized_vendor_caption_sql
 from .models import MutationDryRunRequest, UserContext
 from .repository import MutationRejected, _entity_key
 
@@ -462,7 +463,7 @@ async def _load_flow_comparison_inputs(cur, *, org_id, scope=None, candidate_sco
 
     effective = p1_effective_in_dynamic_sql(source_alias="source", cell_alias="cell")
     effective = leaf_override_sql("include_in_dynamic", f"case when {effective} then 'yes' else 'no' end")
-    vendor_name = leaf_override_sql("recognized_vendor_name", "coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'')")
+    vendor_name = leaf_override_sql("recognized_vendor_name", recognized_vendor_caption_sql())
     vendor_id = leaf_override_sql("recognized_vendor_id", "coalesce(vendor.recognized_vendor_id,'')")
     predicate = """(%s or leaf.recognized_project_id=any(%s::text[])
           or btrim(coalesce(source.request_no,''))=any(%s::text[]) or (%s and source.source_key='ramp'))"""
@@ -550,9 +551,9 @@ async def _load_alias_rows(cur, *, org_id, ledger_project_ids=None):
     # Alias uniqueness is organization-wide. Keep this small identity read
     # independent from the much larger split/financial rows; alias writers use
     # the exclusive master gate, so scoped accounting sees one alias generation.
-    await cur.execute("""select distinct source.source_key,source.record_key,
+    await cur.execute(f"""select distinct source.source_key,source.record_key,
         source.payee as source_payee,vendor.raw_payee as payee,
-        coalesce(nullif(vendor.recognized_vendor_name,''),vendor.raw_payee,'') as recognized_vendor_name,
+        {recognized_vendor_caption_sql("vendor.raw_payee")} as recognized_vendor_name,
         coalesce(vendor.recognized_vendor_id,'') as recognized_vendor_id,
         vendor.flow_output_revision as vendor_revision,generation.leaf_revision
         from source_transactions source join business_vendor_resolution_rows vendor

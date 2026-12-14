@@ -147,6 +147,13 @@ class _Cursor:
             return [{"source_key": source, "record_key": key} for source, key in self.calls[-1][1][1].obj]
         if "from cloud_project_mapping" in normalized or normalized.startswith("select caption as original_name"):
             return []
+        if "item->>'work_description' work" in normalized:
+            return [{"source_key": src["source_key"], "record_key": src["record_key"],
+                     "caption": item.get("project"), "work": item["work_description"]}
+                    for src in self.sources if isinstance(src.get("raw_json"), dict)
+                    for form in [src["raw_json"].get("_original_form")] if isinstance(form, dict)
+                    for items in [form.get("native_details")] if isinstance(items, list)
+                    for item in items if isinstance(item, dict) and item.get("work_description")]
         if "from source_transactions" in normalized:
             return self.sources
         if "from cloud_project_master" in normalized:
@@ -3581,3 +3588,10 @@ def test_rebuild_persists_migrated_code_from_total_flow_authority():
         "source_key": source["source_key"], "source_batch_id": source["source_batch_id"]}))
     leaves = [row for row in _inserted_rows(cursor, "business_flow_projection_leaf_rows") if row["is_leaf"]]
     assert {row["recognized_cost_code"] for row in leaves} == {"01-00-0020"}
+
+def test_projection_index_retains_a_numbered_address_as_bond_witness():
+    index, _ = _project_recognition_authority_from_rows([
+        {"project_id": "A", "project_name": "31 Aspen Ave", "raw_json": {}},
+        {"original_name": "31 Aspen Ave", "property_reference": "bond:1234567"},
+    ])
+    assert index.reference_captions["bond:1234567"] == {"31 Aspen Ave"}

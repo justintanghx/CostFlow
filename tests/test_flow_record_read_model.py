@@ -418,13 +418,14 @@ def test_desktop_flow_record_snapshot_uses_standard_cloud_validation() -> None:
 
 
 @pytest.mark.parametrize("vendor_state", ["suggested", "user", "ignored"])
-def test_exact_record_hash_retains_vendor_authority_before_runtime_fallback(vendor_state):
+@pytest.mark.parametrize("version", ["vendor_names.v6", "vendor_names.v7", "vendor_names.v8", "vendor_names.v9"])
+def test_exact_record_hash_retains_vendor_authority_before_runtime_fallback(vendor_state, version):
     from costflow.services.cloud_runtime import canonical_flow_content_hash
 
     runner = _FlowRecordRunner()
 
     def with_vendor_state(query, params):
-        return [{**row, "vendor_id": "", "vendor_state": vendor_state} if "row_id" in row else row
+        return [{**row, "vendor_id": "", "vendor_state": vendor_state, "vendor_recognition_schema_version": version} if "row_id" in row else row
                 for row in runner(query, params)]
 
     native = PostgresReadModelProvider("postgresql://offline", query_runner=with_vendor_state).flow_record(
@@ -436,5 +437,20 @@ def test_exact_record_hash_retains_vendor_authority_before_runtime_fallback(vend
         assert native[key] == expected_hash
     for row in packet["rows"]:
         values = row["values"]
-        assert values["recognized_vendor_name"] == ("Recognized Vendor" if vendor_state == "user" else "Original Vendor")
+        assert values["recognized_vendor_name"] == ("Recognized Vendor" if vendor_state == "user" or version in ("vendor_names.v7", "vendor_names.v8", "vendor_names.v9") else "Original Vendor")
         assert values["_source_recognized_vendor_name"] == values["vendor_name"] == "Recognized Vendor"
+
+
+@pytest.mark.parametrize("version", ["vendor_names.v8", "vendor_names.v9"])
+def test_empty_supplier_preserves_raw_payee_in_its_own_column(version):
+    from costflow.services.runtime_presentation import flow_display_aliases
+
+    values = {"vendor_recognition_schema_version": version, "vendor_state": "unmatched",
+              "recognized_vendor_name": "", "raw_payee": "50% of remaining balance"}
+    assert flow_display_aliases(values)["recognized_vendor_name"] == ""
+    assert values["raw_payee"] == "50% of remaining balance"
+    from costflow.services.cloud_runtime import canonical_flow_content_hash
+
+    detail = {**values, "row_id": "r", "payee": values["raw_payee"], "_source_recognized_vendor_name": ""}
+    repopulated = {**detail, "_source_recognized_vendor_name": values["raw_payee"]}
+    assert canonical_flow_content_hash([detail]) != canonical_flow_content_hash([repopulated])

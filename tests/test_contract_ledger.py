@@ -336,6 +336,7 @@ class ContractLedgerDAOTest(unittest.TestCase):
 
         class _StubVRes:
             state = "confirmed"
+            vendor_id = "acme-uid"
             vendor_name = "ACME Inc"
 
         class _StubVResolver:

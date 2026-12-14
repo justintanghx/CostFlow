@@ -1066,6 +1066,19 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
                     "comparison_project_ids": list(scope.project_ids), "financial_scope_pending": True,
                     "vendor_input_repair": True})
 
+        # A full invalidation (e.g. a supplier retirement), or the same
+        # operation outside deferred mode, is not a previous deployed policy.
+        if policy_upgrade and policy["old_policy_count"] == policy["invalidated_count"]:
+            policy_upgrade = False
+
+        if (policy and policy["old_policy_count"] and CONTRACT_ROLLUP_JOB_TYPE not in global_job_types):
+            # The contract table can have the right count even when the
+            # suppliers used for its deductions have changed.
+            await cur.execute("select 1 from cloud_contract_ledger where org_id='local' "
+                              "and coalesce(is_deleted,0)=0 limit 1")
+            if await cur.fetchone():
+                global_job_types.insert(global_job_types.index(PROJECT_ROLLUP_JOB_TYPE), CONTRACT_ROLLUP_JOB_TYPE)
+
     if (deferred and repair_projects and not repair_sources and not state.get("vendor_missing")
             and not state.get("supplier_missing") and not state.get("contract_rollup_missing")
             and statuses is not None):

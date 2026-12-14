@@ -135,6 +135,27 @@ class FlowDetail:
     source_supplier_name: str = ""
     code_protected: bool = False
     project_evidence: tuple[str, ...] = ()
+    item_supplier: bool = False
+
+
+def effective_supplier_key(derived, allocation):
+    """The latest supplier recognition supersedes automatic allocation history.
+
+    An explicitly observed item supplier belongs to that detail alone. It must
+    not inherit a different payee from the header, even if it is unresolved.
+    """
+    state = derived.get("recognized_vendor_state")
+    current = str(derived.get("recognized_vendor_id") or "")
+    if state == "user" or derived.get("vendor_is_manual"):
+        return current
+    metadata = allocation or {}
+    work = metadata.get("source_work")
+    if (isinstance(work, dict) and work.get("item_supplier") is True
+            and work.get("source_item_id") and work["source_item_id"] == metadata.get("source_item_id")):
+        return str(metadata.get("supplier_key") or "")
+    if state:
+        return current if state == "confirmed" else ""
+    return current or str(metadata.get("supplier_key") or "")
 
 
 @dataclass(frozen=True)
@@ -459,11 +480,8 @@ def allocate_original_flow(
     return allocate_flow_scope({0: details}, eligible_contracts, covered=covered)[0]
 
 
-def allocate_flow_scope(flows, eligible_contracts, *, covered=None, nonbilling=frozenset()):
-    """Reserve explicit items across all parents before spending their common balances."""
-    balances = defaultdict(int, covered or {})
-    selected = defaultdict(list)
-    deferred = []
+def contract_supplier_pools(eligible_contracts):
+    """Index one validated contract scope for both projection and reattribution."""
     by_supplier, by_name = defaultdict(list), defaultdict(list)
     source_ids, contract_ids = set(), set()
     for assessment in eligible_contracts:
@@ -483,6 +501,21 @@ def allocate_flow_scope(flows, eligible_contracts, *, covered=None, nonbilling=f
             for name in names:
                 by_name[project_id, name].append(assessment)
 
+    def candidates(project_id, supplier_key, observed_name):
+        if supplier_key:
+            return by_supplier.get((project_id, supplier_key), ())
+        return by_name.get((project_id, source_supplier_name_key(observed_name)), ())
+
+    return candidates
+
+
+def allocate_flow_scope(flows, eligible_contracts, *, covered=None, nonbilling=frozenset()):
+    """Reserve explicit items across all parents before spending their common balances."""
+    balances = defaultdict(int, covered or {})
+    selected = defaultdict(list)
+    deferred = []
+    candidates = contract_supplier_pools(eligible_contracts)
+
     def reserve(key, rows):
         selected[key].extend(rows)
         for row in rows:
@@ -494,9 +527,7 @@ def allocate_flow_scope(flows, eligible_contracts, *, covered=None, nonbilling=f
         if len({item.source_item_id for item in details}) != len(details):
             raise ValueError("duplicate_flow_source_item_identity")
         for detail in sorted(details, key=lambda item: item.source_item_id):
-            pool = (by_supplier.get((detail.project_id, detail.supplier_key), ())
-                    if detail.supplier_key else
-                    by_name.get((detail.project_id, source_supplier_name_key(detail.source_supplier_name)), ()))
+            pool = candidates(detail.project_id, detail.supplier_key, detail.source_supplier_name)
             rows = allocate_source_detail(detail, pool)
             if rows[0].basis.startswith("remaining_contract_amount:"):
                 deferred.append((key, detail, pool))

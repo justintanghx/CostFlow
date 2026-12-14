@@ -55,7 +55,8 @@ class SplitRecognitionTest(unittest.TestCase):
     def test_unmatched_is_yellow(self):
         r = recognize_split_project(_resolver(), "99999 Nowhere Rd")
         self.assertEqual(r.state, "unmatched")
-        self.assertEqual(r.project_name, "")
+        self.assertEqual(r.project_name, "99999 Nowhere Rd")
+        self.assertEqual(r.project_id, "")
         self.assertTrue(r.needs_confirm)
 
     def test_empty_token_is_unmatched(self):

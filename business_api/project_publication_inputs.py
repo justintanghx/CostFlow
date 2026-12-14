@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .change_events import canonical_content_hash
 from .dependency_scopes import (
@@ -85,6 +85,22 @@ async def _snapshot_scope(cur, job, *, org_id, selected, write, global_write, ca
         scope = await _requested_scope(cur, org_id, selected, records, write, captured_scopes=captured_scopes,
                                        exact_write=projection_write_projects(job) is not None)
         scope = _explicit_projection_scope(scope, job)
+        if write and scope.write_project_ids is None:
+            # A legacy fence follows old split owners as well as current ones.
+            # An inferred raw owner needs financial work only if it still has
+            # business references or a current publication to retire.
+            inferred = sorted(p for p in set(scope.project_ids) - set(selected) if p.startswith("raw:"))
+            if inferred:
+                await cur.execute(f"""select project_id from {project_directory_sql()} project
+                    where org_id=%s and coalesce(is_deleted,0)=0 and project_id=any(%s::text[])
+                    union select project_id from business_project_financial_snapshot_read
+                    where org_id=%s and project_id=any(%s::text[]) and output_revision=(
+                        select max(output_revision) from business_project_rollup_outputs)""",
+                    (org_id, inferred, org_id, inferred))
+                current = {row["project_id"] for row in await cur.fetchall()}
+                if removed := set(inferred) - current:
+                    scope = replace(scope, write_project_ids=tuple(p for p in scope.project_ids if p not in removed),
+                                    comparison_project_ids=scope.project_ids if scope.comparison_write else ())
         mutation_scope = job.get("_edit_mutation_scope")
         if mutation_scope is not None:
             if (not isinstance(mutation_scope, DependencyScope)

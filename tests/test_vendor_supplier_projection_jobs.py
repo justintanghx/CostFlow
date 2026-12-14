@@ -10,6 +10,7 @@ from business_api.compute_projection_jobs import complete_compute_job
 from business_api.impact import ImpactGraph
 from business_api.postgres_repository import _source_import_job_request_scope
 from business_api.vendor_supplier_jobs import (
+    VENDOR_RECOGNITION_SCHEMA_VERSION,
     SupplierRollupResult,
     VendorResolutionResult,
     rebuild_vendor_resolution,
@@ -323,6 +324,7 @@ class _SupplierCursor(DependencyCursor):
                     "record_id": 101,
                     "split_amount": "10.00",
                     "leaf_output_revision": 11,
+                    "recognition_schema_version": VENDOR_RECOGNITION_SCHEMA_VERSION,
                     "raw_payee": "Home Depot",
                     "recognized_vendor_id": "V-1",
                     "vendor_number": "V-001",
@@ -337,6 +339,7 @@ class _SupplierCursor(DependencyCursor):
                     "record_id": 101,
                     "split_amount": "5.00",
                     "leaf_output_revision": 11,
+                    "recognition_schema_version": VENDOR_RECOGNITION_SCHEMA_VERSION,
                     "raw_payee": "Home Depot",
                     "recognized_vendor_id": "V-1",
                     "vendor_number": "V-001",
@@ -351,6 +354,7 @@ class _SupplierCursor(DependencyCursor):
                     "record_id": 102,
                     "split_amount": "7.00",
                     "leaf_output_revision": 11,
+                    "recognition_schema_version": VENDOR_RECOGNITION_SCHEMA_VERSION,
                     "raw_payee": "Mystery Payee",
                     "recognized_vendor_id": "",
                     "vendor_number": "",
@@ -365,6 +369,7 @@ class _SupplierCursor(DependencyCursor):
                     "record_id": 103,
                     "split_amount": "5000.00",
                     "leaf_output_revision": 11,
+                    "recognition_schema_version": VENDOR_RECOGNITION_SCHEMA_VERSION,
                     "raw_payee": "Bulkbuild Material",
                     "recognized_vendor_id": "",
                     "vendor_number": "",
@@ -504,7 +509,7 @@ def test_proven_record_vendor_freshness_does_not_relax_master_coverage(
         assert not any("insert into business_vendor_resolution_outputs" in sql for sql, _params in cursor.calls)
 
 
-def test_standard_preference_keeps_suggested_owner_out_of_financial_rollup() -> None:
+def test_standard_preference_resolves_complete_attested_trade_typo() -> None:
     from decimal import Decimal
 
     from business_api.flow_leaf_projection import _vendor_resolver_from_rows
@@ -516,20 +521,46 @@ def test_standard_preference_keeps_suggested_owner_out_of_financial_rollup() -> 
         {"vendor_id": "supplement-B", "vendor_name": "Example State Lumer", "is_supplemental": True,
          "recognition_aliases": ["The Example State Lumer"]},
     ]
-    source = {"source_key": "speed_lark", "record_key": "suggested-owner",
+    source = {"source_key": "speed_lark", "record_key": "attested-owner",
               "payee": "Example State Lumer", "flow_output_revision": 1}
-    by_id = {m["vendor_id"]: m for m in masters}
     resolver = supplier_resolver(masters, prefer_standard=True)
-    assert resolver.resolve("The Example State Lumer").vendor_id == ""
-    assert _vendor_resolver_from_rows(masters).resolve(source["payee"]).vendor_id == ""
-    resolved = _resolve_row(source, resolver=resolver, master_by_id=by_id, overrides={})
-    assert (resolved.state, resolved.method, resolved.vendor_id) == ("suggested", "fuzzy_token", "")
-    assert resolved.vendor_name == "Example State Lumber"  # Candidate remains available for review.
+    assert resolver.resolve("The Example State Lumer").vendor_id == "standard-A"
+    assert _vendor_resolver_from_rows(masters).resolve(source["payee"]).vendor_id == "standard-A"
+    resolved = _resolve_row(source, resolver=resolver, master_by_id={m["vendor_id"]: m for m in masters}, overrides={})
+    assert (resolved.state, resolved.vendor_id, resolved.vendor_name) == ("confirmed", "standard-A", "Example State Lumber")
     leaf = {"project_id": "project", "raw_payee": source["payee"],
             "recognized_vendor_id": resolved.vendor_id, "split_amount": "100.00"}
     rows = _supplier_rollup_rows(masters=masters, leaf_rows=[leaf])
     assert [(r.group_key, r.split_amount) for r in rows if r.split_amount] == [
-        ("unmatched:Example State Lumer", Decimal("100.00"))]
+        ("master:standard-A", Decimal("100.00"))]
+
+
+def test_standard_preference_keeps_suggested_owner_out_of_financial_rollup() -> None:
+    from decimal import Decimal
+
+    from business_api.flow_leaf_projection import _vendor_resolver_from_rows
+    from business_api.vendor_supplier_jobs import _resolve_row, _supplier_rollup_rows
+    from costflow.services.supplier_identity import supplier_resolver
+
+    masters = [
+        {"vendor_id": "standard-A", "vendor_number": "STD-A", "vendor_name": "Example State Lumber"},
+        {"vendor_id": "supplement-B", "vendor_name": "Example Stat Lumer", "is_supplemental": True,
+         "recognition_aliases": ["The Example Stat Lumer"]},
+    ]
+    source = {"source_key": "speed_lark", "record_key": "suggested-owner",
+              "payee": "Example Stat Lumer", "flow_output_revision": 1}
+    by_id = {m["vendor_id"]: m for m in masters}
+    resolver = supplier_resolver(masters, prefer_standard=True)
+    assert resolver.resolve("The Example Stat Lumer").vendor_id == ""
+    assert _vendor_resolver_from_rows(masters).resolve(source["payee"]).vendor_id == ""
+    resolved = _resolve_row(source, resolver=resolver, master_by_id=by_id, overrides={})
+    assert (resolved.state, resolved.method, resolved.vendor_id) == ("suggested", "fuzzy_token", "")
+    assert resolved.vendor_name == "Example Stat Lumer"  # An unbound suggestion cannot rename the payee.
+    leaf = {"project_id": "project", "raw_payee": source["payee"],
+            "recognized_vendor_id": resolved.vendor_id, "split_amount": "100.00"}
+    rows = _supplier_rollup_rows(masters=masters, leaf_rows=[leaf])
+    assert [(r.group_key, r.split_amount) for r in rows if r.split_amount] == [
+        ("unmatched:Example Stat Lumer", Decimal("100.00"))]
     manual = _resolve_row(source, resolver=resolver, master_by_id=by_id, overrides={
         record_id_for_key(source["record_key"]): {"recognized_vendor_id": "supplement-B",
                                                  "recognized_vendor_name": "Manual B"}})
@@ -538,6 +569,40 @@ def test_standard_preference_keeps_suggested_owner_out_of_financial_rollup() -> 
         "recognized_vendor_id": manual.vendor_id}])
     assert [(r.group_key, r.split_amount) for r in manual_rows if r.split_amount] == [
         ("master:supplement-B", Decimal("100.00"))]
+
+
+def test_unlisted_caption_only_unifies_safe_spelling_and_reuses_previous_batches():
+    from business_api.vendor_supplier_jobs import _resolve_row, _unlisted_captions
+
+    resolver = VendorResolver(VendorIndex([]))
+    names = ["Greenleaf Electric, LLC.", "Greenleaf Electric, LLC.", "GREENLEAF ELECTRIC LLC",
+             "Greenleaf Electric Inc.", "Branch 1.5", "Branch 15", ""]
+    rows = [_resolve_row({"record_key": str(i), "payee": name},
+                         resolver=resolver, master_by_id={}, overrides={}) for i, name in enumerate(names)]
+    changed = _unlisted_captions(rows, [])
+    assert [r.vendor_name for r in changed] == [names[0], names[0], names[0], *names[3:]]
+    assert [r.raw_payee for r in changed] == names
+    assert all(not r.vendor_id for r in changed)
+    assert _unlisted_captions([rows[2]], [names[0]])[0].vendor_name == names[0]
+    assert _unlisted_captions(rows, [names[0], names[2]]) == changed
+
+
+def test_unlisted_separators_keep_joined_parties_and_account_numbers_distinct():
+    from costflow.services.supplier_identity import unlisted_supplier_captions
+
+    pairs = [("O’Neil Jr. / Laurel Tree Co", "O'Neil Jr/Laurel Tree Co"),
+             ("Guild A-B.,Inc.", "Guild A-B., Inc"), ("99-Green", "99 Green"),
+             ("Cedar's Florist Studio", "Cedars Florist Studio"),
+             ("County of Silver Oaks", "Silver Oaks County"),
+             ("Silver Water Board (SWB)", "Silver Water Board")]
+    distinct = ["O'Neil Jr", "O'Neil Jr / Lane Tree Co", "Account 99-Green", "Account 99 Green",
+                "1,200", "1200", "Ann's Roe", "Anns Roe", "Guild A B., Inc", "City of Silver Oaks",
+                "Other Water Board (SWB)", "Silver Water Board (SF)"]
+    names = [n for pair in pairs for n in pair] + distinct
+    captions = unlisted_supplier_captions(names)
+    for left, right in pairs:
+        assert captions[left] == captions[right]
+    assert [captions[n] for n in distinct] == distinct
 
 
 def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_rows() -> None:
@@ -612,7 +677,7 @@ def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_
             "raw_payee": "Mystery Payee",
             "vendor_id": "",
             "vendor_number": "",
-            "vendor_name": "",
+            "vendor_name": "Mystery Payee",
             "state": "unmatched",
             "method": "",
             "score": 0.0,
@@ -691,6 +756,7 @@ def test_vendor_match_key_uses_effective_python_casefold_semantics() -> None:
 
     assert _effective_vendor_match_key(" ß ", "ignored") == "ss"
     assert _effective_vendor_match_key("", " Raw Payee ") == "raw payee"
+    assert _effective_vendor_match_key("", "$100", VENDOR_RECOGNITION_SCHEMA_VERSION) == ""
 
 
 def test_legacy_vendor_match_key_upgrade_uses_exact_casefold_per_identity() -> None:
@@ -885,10 +951,12 @@ def test_source_vendor_and_project_impacts_queue_resolution_before_supplier_roll
     ]
     assert "vendor_resolution" in source.read_models
     assert "supplier_analysis" in source.read_models
-    for impact in (vendor_upsert, vendor_delete):
+    for impact in (vendor_upsert, vendor_delete, graph.resolve("import", "vendor_master"),
+                   graph.resolve("restore", "vendor_master")):
         assert impact.compute_jobs == [
             "rebuild_vendor_resolution",
             "recalculate_supplier_rollups",
+            "recalculate_contract_rollups",
             "recalculate_project_rollups",
         ]
     for impact in project_impacts:
@@ -1025,6 +1093,8 @@ def test_supplier_rollup_keeps_original_name_amount_and_vendor_boundaries():
     from business_api.vendor_supplier_jobs import _resolved_leaf_rows, _supplier_rollup_rows
 
     class Cursor:
+        policy = VENDOR_RECOGNITION_SCHEMA_VERSION
+
         async def execute(self, sql, params):
             assert "join " + project_directory_sql() + " project" in sql
             assert "fact.include_in_dynamic='yes'" in sql
@@ -1033,8 +1103,13 @@ def test_supplier_rollup_keeps_original_name_amount_and_vendor_boundaries():
         async def fetchall(self):
             return [{"project_id": "raw:345 Morse", "row_id": "L3-9", "record_id": 481578611471259461,
                      "recognized_vendor_id": "vendor-A", "raw_payee": "Supplier A",
+                     "recognition_schema_version": self.policy,
                      "split_amount": Decimal("1755.29"), "leaf_output_revision": 1}]
 
+    stale = Cursor()
+    stale.policy = "vendor_names.v8"
+    with pytest.raises(RuntimeError, match="current supplier recognition"):
+        asyncio.run(_resolved_leaf_rows(stale, project_ids=("raw:345 Morse",)))
     leaves = asyncio.run(_resolved_leaf_rows(Cursor(), project_ids=("raw:345 Morse",)))
     masters = [{"vendor_id": "vendor-A", "vendor_name": "Supplier A"},
                {"vendor_id": "vendor-B", "vendor_name": "Supplier B"}]

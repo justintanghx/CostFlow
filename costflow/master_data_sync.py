@@ -1,8 +1,6 @@
 """Master-data mirror sync and flow recognition cache services.
 
-Phase 3 intentionally reuses ``project_map`` for all Project/Vendor matching
-rules. This module only adapts those resolvers to local SQLite mirror/cache
-writes.
+Reuse the shared project and supplier recognition rules for local SQLite recovery.
 """
 
 from __future__ import annotations
@@ -10,10 +8,9 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, Iterable, List, Mapping, Optional
 
-from .cost_logic import participates_in_cost_summary
 from .db import Database, MasterDataMirrorDAO
 from .project_map import (
     ProjectIndex,
@@ -22,7 +19,6 @@ from .project_map import (
     VendorIndex,
     VendorResolution,
     VendorResolver,
-    make_project,
     make_vendor,
 )
 from .schema import Record
@@ -80,27 +76,14 @@ def load_projects_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> ProjectIn
         "ORDER BY COALESCE(m.project_number,m.project_id),m.project_name",
         (org_id,),
     )
-    projects = []
-    for row in rows:
-        pid = str(row["project_id"] or "").strip()
-        project_number = str(row["project_number"] if row["project_number"] is not None else pid)
-        project_number = project_number.strip()
-        name = str(row["project_name"] or "").strip()
-        if not pid and not name:
-            continue
-        # honour an explicit 父子项目 override stored in raw_json; else derive.
-        parent_override = None
-        raw = row["raw_json"]
-        if raw:
-            try:
-                data = json.loads(raw)
-                if isinstance(data, dict) and "parent_id" in data:
-                    parent_override = data.get("parent_id")
-            except (ValueError, TypeError):
-                pass
-        projects.append(make_project(pid, name, parent_override, project_number=project_number,
-            participates_in_cost=participates_in_cost_summary(row["show_in_cost_summary"],row["cost_owner"])))
-    return ProjectIndex(projects)
+    from .services.project_directory_authority import (
+        project_from_master_row,
+        project_source_alias_owners,
+    )
+
+    rows = [dict(row) for row in rows if row["project_id"] or row["project_name"]]
+    return ProjectIndex([project_from_master_row(row) for row in rows], source_aliases=project_source_alias_owners(rows))
+
 
 
 @dataclass(frozen=True)
@@ -361,11 +344,7 @@ def import_master_indexes(
 
 
 def recognize_vendors_if_missing(db, vendor_index, *, batch_size: int = 2000, should_abort=None) -> int:
-    """One-time per-flow 收款单位(vendor) recognition for flows that have none yet
-    (item 1C-2 识别供应商名称). FROZEN: only fills rows whose recognised vendor state
-    is empty, so it runs once then is a cheap no-op (guarded by a COUNT). Vendor is
-    per-flow (payee) → the same on every split row of that flow. Returns the number
-    of flows newly recognised."""
+    """Refresh automatic supplier cache entries and return the changed row count."""
     if db is None or vendor_index is None:
         return 0
     from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
@@ -385,60 +364,41 @@ def recognize_vendors_if_missing(db, vendor_index, *, batch_size: int = 2000, sh
 
 
 def rerecognize_unmatched_vendors(records, vendor_resolver, *, valid_vendor_ids=None) -> list:
-    """第二批 ④ + ① 动态识别(供应商侧): 重新识别"没认出来"或"指向已删供应商"的流程。
+    """Recompute automatic identities from the source, even if the previous ID still exists."""
+    from .services.supplier_identity import unlisted_supplier_captions
 
-    重识别范围:
-    - Case A (原 ④): ``recognized_vendor_id`` 为空(=未匹配) 且 state≠"user"
-    - Case B (新 ①): ``recognized_vendor_id`` 已设, 但该 ID 不在 valid_vendor_ids 中
-      (供应商被删除 → 孤儿 ID, 行仍显示旧供应商名)
-    state=user 的行一律冻结。
-
-    valid_vendor_ids: 当前活跃供应商 ID 集合(None=不检查孤儿, 向后兼容)。
-
-    Case B 结果:
-    - 能匹配到新供应商 → 更新
-    - 匹配不到 → 清空 vendor_id, state=unmatched (不再显示已删供应商旧名称)
-    """
-    changed: list = []
     if vendor_resolver is None:
-        return changed
-    for rec in records or []:
+        return []
+    # The old no-directory call cannot establish that an absent ID was deleted.
+    partial_index = valid_vendor_ids is None and type(vendor_resolver) is VendorResolver
+    vendor_resolver = _directory_resolver(vendor_resolver)
+    pending = []
+    for rec in records or ():
         derived = getattr(rec, "derived", None) or {}
-        if str(derived.get("recognized_vendor_state") or "") == "user":
-            continue  # 人工确认 → 冻结
-        vid = str(derived.get("recognized_vendor_id") or "").strip()
-        if vid:
-            # 有 ID: 检查是否孤儿(仅当传入了 valid_vendor_ids)
-            if valid_vendor_ids is None or vid in valid_vendor_ids:
-                continue  # 有效 ID 或不检查孤儿 → 冻结
-            # Case B: 孤儿 ID → 往下走重识别
-        # Case A (vid 空) 或 Case B (vid 孤儿) → 尝试重识别
-        payee = str((rec.get("payee") if hasattr(rec, "get") else "") or "").strip()
-        if not payee:
+        if _protected_vendor(derived):
             continue
-        try:
-            res = vendor_resolver.resolve(payee)
-        except Exception as e:  # pragma: no cover - defensive
-            print(f"rerecognize_unmatched_vendors resolve warning: {e}")
+        vid = derived.get("recognized_vendor_id")
+        if partial_index and vid and vid.upper() not in vendor_resolver.index.by_id:
             continue
-        d = getattr(rec, "derived", None)
-        if d is None:
-            d = {}
-            rec.derived = d
-        if not getattr(res, "vendor_id", ""):
-            # 匹配不到:
-            # Case A: 还是认不出 → 原样不动(不产生无谓写入)
-            # Case B: 孤儿, 清空旧 ID, 标 unmatched(不再显示已删供应商名称)
-            if vid:
-                d["recognized_vendor_id"] = ""
-                d["recognized_vendor_name"] = ""
-                d["recognized_vendor_state"] = "unmatched"
-                changed.append(rec)
+        source = derived.get("original_source") or getattr(rec, "effective", None) or {"payee": rec.get("payee")}
+        resolution = _recognize_vendor(source, vendor_resolver)
+        if not resolution.vendor_name and not vid and not derived.get("recognized_vendor_name") and not rec.get("payee"):
             continue
-        d["recognized_vendor_id"] = res.vendor_id
-        d["recognized_vendor_name"] = res.vendor_name
-        d["recognized_vendor_state"] = res.state
-        changed.append(rec)
+        pending.append((rec, resolution))
+    captions = unlisted_supplier_captions(v.vendor_name for _, v in pending if not v.vendor_id)
+    changed = []
+    for rec, resolution in pending:
+        name = resolution.vendor_name if resolution.vendor_id else captions.get(resolution.vendor_name, resolution.vendor_name)
+        updates = {"recognized_vendor_id": resolution.vendor_id, "recognized_vendor_name": name,
+                   "recognized_vendor_state": resolution.state,
+                   "recognized_vendor_method": resolution.method,
+                   "recognized_vendor_score": resolution.score}
+        derived = getattr(rec, "derived", None)
+        if derived is None:
+            rec.derived = derived = {}
+        if any(derived.get(key) != value for key, value in updates.items()):
+            derived.update(updates)
+            changed.append(rec)
     return changed
 
 
@@ -518,11 +478,12 @@ def load_vendors_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> VendorInde
     """Build a ``VendorIndex`` from the local ``cloud_vendor_master`` table
     (DB is the source of truth; see :func:`load_projects_from_db`)."""
     rows = db.fetchall(
-        "SELECT vendor_id, vendor_number, vendor_name FROM cloud_vendor_master "
+        "SELECT vendor_id, vendor_number, vendor_name, raw_json, source, scope_of_work FROM cloud_vendor_master "
         "WHERE org_id=? AND COALESCE(is_deleted, 0)=0 "
         "ORDER BY COALESCE(vendor_number, vendor_id), vendor_name",
         (org_id,),
     )
+    supplier_rows = []
     vendors = []
     seen = set()
     for row in rows:
@@ -537,7 +498,22 @@ def load_vendors_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> VendorInde
             continue
         seen.add(key)
         vendors.append(make_vendor(vid, name, vendor_number=vendor_number))
-    return VendorIndex(vendors)
+        try:
+            payload = json.loads(row["raw_json"] or "{}")
+        except (TypeError, ValueError):
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        aliases = payload.get("recognition_aliases", payload.get("source_payee_names"))
+        supplier_rows.append({
+            "vendor_id": vid, "vendor_number": vendor_number, "vendor_name": name,
+            "is_supplemental": payload.get("is_supplemental", row["source"] == "auto_supplier" or vid.startswith("supplier-auto-")),
+            "recognition_aliases": aliases if isinstance(aliases, list) else [],
+            "scope_of_work": row["scope_of_work"] or payload.get("scope_of_work") or "",
+        })
+    index = VendorIndex(vendors)
+    index.supplier_rows = supplier_rows
+    return index
 
 
 @dataclass(frozen=True)
@@ -573,9 +549,36 @@ def sync_master_indexes_to_local(
     vendor_count = dao.replace_vendors(
         org_id,
         vendor_index.all,
+        supplier_rows=getattr(vendor_index, 'supplier_rows', ()),
         source_file_hash=source_file_hash,
     )
     return MasterDataSyncResult(project_count=project_count, vendor_count=vendor_count)
+
+
+def _directory_resolver(resolver):
+    from .services.supplier_directory import supplier_resolver_from_index
+
+    if type(resolver) is VendorResolver:
+        return supplier_resolver_from_index(resolver.index, aliases=resolver.aliases)
+    return resolver
+
+
+def _protected_vendor(row):
+    return row.get("vendor_is_manual") or row.get("recognized_vendor_state") in ("user", "manual")
+
+
+def _recognize_vendor(row, resolver):
+    from .services.supplier_identity import observed_vendor_resolution
+
+    if _protected_vendor(row):
+        return VendorResolution(
+            raw_name=_clean(row.get("payee")), vendor_id=_clean(row.get("recognized_vendor_id")),
+            vendor_name=_clean(row.get("recognized_vendor_name")), state=row.get("recognized_vendor_state") or "user",
+            method=_clean(row.get("recognized_vendor_method")), score=float(row.get("recognized_vendor_score") or 0),
+        )
+    payee = row["payee"] if "payee" in row else _first_text(row, ("raw_vendor_name", "flow_payee", "vendor_name"))
+    result = observed_vendor_resolution({**row, "payee": payee}, resolver)
+    return result if result.vendor_id else replace(result, method="original_name" if result.vendor_name else "invalid_payee")
 
 
 class FlowRecognitionService:
@@ -583,7 +586,7 @@ class FlowRecognitionService:
 
     def __init__(self, project_resolver: ProjectResolver, vendor_resolver: VendorResolver):
         self.project_resolver = project_resolver
-        self.vendor_resolver = vendor_resolver
+        self.vendor_resolver = _directory_resolver(vendor_resolver)
 
     @classmethod
     def from_indexes(
@@ -595,77 +598,53 @@ class FlowRecognitionService:
         project_ignores: Optional[Iterable[str]] = None,
         vendor_aliases: Optional[Dict[str, str]] = None,
     ) -> "FlowRecognitionService":
+        from .services.supplier_directory import supplier_resolver_from_index
+
         return cls(
             ProjectResolver(project_index, aliases=project_aliases, ignores=project_ignores),
-            VendorResolver(vendor_index, aliases=vendor_aliases),
+            supplier_resolver_from_index(vendor_index, aliases=vendor_aliases),
         )
 
     def recognize_row(self, row_or_record: Mapping[str, object] | Record) -> FlowRecognitionResult:
         row = _row_values(row_or_record)
         record_key = _clean(row.get("record_key"))
         project = self.recognize_project(row)
-        vendor = self.recognize_vendor(row)
+        source = row
+        if isinstance(row_or_record, Record):
+            derived = row_or_record.derived
+            source = derived.get("original_source") or row
+            if _protected_vendor(derived):
+                source = {**source, **derived}
+        vendor = self.recognize_vendor(source)
         return FlowRecognitionResult(record_key=record_key, project=project, vendor=vendor)
 
     def recognize_project(self, row: Mapping[str, object]) -> ProjectResolution:
-        tokens = _project_tokens(row)
-        if not tokens:
-            return ProjectResolution(raw_token="", state="unmatched", method="none", score=0.0)
-        resolutions: List[ProjectResolution] = []
-        for token in tokens:
-            resolutions.extend(self.project_resolver.resolve_text(token) or [])
-        if not resolutions:
-            return ProjectResolution(raw_token=" | ".join(tokens), state="unmatched", method="none")
-        if any(res.state == "ambiguous" for res in resolutions):
-            candidates = []
-            for res in resolutions:
-                candidates.extend(res.candidates)
-            return ProjectResolution(
-                raw_token=" | ".join(tokens),
-                state="ambiguous",
-                method="ambiguous",
-                score=max((res.score for res in resolutions), default=0.0),
-                candidates=candidates,
-            )
-        matched = [res for res in resolutions if res.project_id]
-        unmatched = [res for res in resolutions if not res.project_id]
-        if not matched:
-            return ProjectResolution(
-                raw_token=" | ".join(tokens),
-                state="unmatched",
-                method=resolutions[0].method or "none",
-                score=max((res.score for res in resolutions), default=0.0),
-            )
-        project_ids = {res.project_id for res in matched}
-        if len(project_ids) > 1:
-            return ProjectResolution(
-                raw_token=" | ".join(tokens),
-                state="ambiguous",
-                method="multi_project",
-                score=max(res.score for res in matched),
-            )
-        best = max(matched, key=lambda res: res.score)
-        state = best.state
-        method = best.method
-        score = best.score
-        if unmatched:
-            state = "suggested"
-            method = f"{method}+partial" if method else "partial"
-            score = min(score, 0.75)
-        return ProjectResolution(
-            raw_token=best.raw_token,
-            project_id=best.project_id,
-            project_name=best.project_name,
-            state=state,
-            method=method,
-            score=score,
-        )
+        from dataclasses import replace
+
+        from .services.source_flow_details import _item_project_evidence
+
+        primary = _first_text(row, ("sw_project_addr", "source_project_text", "source_project_token"))
+        entry = {"project": primary, "amount": row.get("amount"), "project_evidence": row}
+        targets = {result.key: result for _, result in
+                   _item_project_evidence(entry, row, self.project_resolver, single_item=True)}
+        if len(targets) == 1:
+            result = next(iter(targets.values()))
+            if result.state == "ambiguous":
+                return replace(result, method="ambiguous")
+            if result.original_name and not result.project_id:
+                return replace(result, project_name=result.original_name)
+            return result
+        if targets:
+            return ProjectResolution(raw_token=primary, state="ambiguous", method="multi_project")
+        hint = self.project_resolver.resolve_token(primary)
+        if hint.state == "ambiguous":
+            return replace(hint, method="ambiguous")
+        if hint.state == "ignored":
+            return hint
+        return ProjectResolution(raw_token=primary, state="unmatched", method="none")
 
     def recognize_vendor(self, row: Mapping[str, object]) -> VendorResolution:
-        raw_name = _first_text(row, ("raw_vendor_name", "payee", "flow_payee", "vendor_name"))
-        if not raw_name:
-            return VendorResolution(raw_name="", state="unmatched", method="none", score=0.0)
-        return self.vendor_resolver.resolve(raw_name)
+        return _recognize_vendor(row, self.vendor_resolver)
 
     def recognize_flow_transactions(self, db: Database) -> List[FlowRecognitionResult]:
         from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
@@ -715,27 +694,6 @@ def _row_values(row_or_record: Mapping[str, object] | Record) -> Dict[str, objec
         data["record_key"] = row_or_record.record_key
         return data
     return dict(row_or_record)
-
-
-def _project_tokens(row: Mapping[str, object]) -> List[str]:
-    values = [
-        _clean(row.get("source_project_token")),
-        _clean(row.get("source_project_text")),
-        _clean(row.get("sw_project_addr")),
-        _clean(row.get("desc_project_addr")),
-        _clean(row.get("desc_project")),
-    ]
-    seen: set[str] = set()
-    out: List[str] = []
-    for value in values:
-        if not value:
-            continue
-        key = value.casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(value)
-    return out
 
 
 def _first_text(row: Mapping[str, object], keys: Iterable[str]) -> str:

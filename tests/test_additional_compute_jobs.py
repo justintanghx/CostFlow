@@ -123,6 +123,8 @@ class _Cursor:
         return self.fetchones.pop(0) if self.fetchones else None
 
     async def fetchall(self) -> list[dict[str, Any]]:
+        if self.calls and self.calls[-1][0].startswith(("select caption as original_name", "select s.source_key,s.record_key,item->>'project' caption")):
+            return []  # These fixtures have no historical raw captions or reference witnesses.
         if self.calls and self.calls[-1][0].startswith("select 'project' as kind,count(*)"):
             return []  # Stable empty candidate-directory fingerprint in these unit fixtures.
         if self.calls and "/* empty_flow_candidates */" in self.calls[-1][0]:
@@ -1270,7 +1272,7 @@ def test_contract_rollup_persists_shared_matcher_leaf_attribution() -> None:
                     "project_id": "Project One",
                     "contract_amount": 100,
                     "signed_date": "2026-01-01",
-                    "contract_status": "active",
+                    "award_status": "中标",
                     "scope_cost_code": "01-00-0010",
                     "split_amount": 100,
                 }
@@ -1351,7 +1353,7 @@ def test_contract_attribution_groups_one_contract_by_each_line_project() -> None
                     "line_project_id": "project-2",
                     "contract_amount": 100,
                     "signed_date": "2026-01-01",
-                    "contract_status": "active",
+                    "award_status": "中标",
                     "scope_cost_code": "01-00-0010",
                     "split_amount": 100,
                 }
@@ -1420,7 +1422,7 @@ def test_contract_rollup_keeps_equal_name_candidates_ambiguous_after_canonicaliz
                     "project_id": project_text,
                     "contract_amount": 100,
                     "signed_date": "2026-01-01",
-                    "contract_status": "active",
+                    "award_status": "中标",
                     "scope_cost_code": "01-00-0010",
                     "split_amount": 100,
                 }
