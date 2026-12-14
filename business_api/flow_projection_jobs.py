@@ -20,6 +20,9 @@ from .models import ComputeJobRunItem, ComputeJobRunResponse
 from .project_grouping import project_group_sql
 
 FLOW_JOB_TYPE = "rebuild_split_rows"
+# Bump for changes that invalidate previously computed project identities,
+# even when neither the source content nor the project directory changed.
+PROJECT_IDENTITY_POLICY = "project-evidence.v1"
 
 
 @dataclass(frozen=True)
@@ -388,7 +391,8 @@ async def complete_flow_job(
         update business_compute_jobs
         set status='succeeded', output_revision=%s,
             output_detail=jsonb_build_object(
-              'detail_rows',%s,'rollup_rows',%s,'leaf_rows',%s,'empty_source_records',%s::jsonb
+              'detail_rows',%s,'rollup_rows',%s,'leaf_rows',%s,'empty_source_records',%s::jsonb,
+              'project_identity_policy',%s::text
             ),
             finished_at=now(), lease_owner=null, lease_token=null,
             lease_expires_at=null, heartbeat_at=now(), last_error=null
@@ -401,6 +405,7 @@ async def complete_flow_job(
             result.rollup_rows,
             result.leaf_rows,
             json.dumps(result.empty_source_records),
+            PROJECT_IDENTITY_POLICY,
             str(job.get("job_id") or ""),
             str(job.get("lease_token") or ""),
         ),

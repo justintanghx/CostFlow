@@ -200,6 +200,33 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
                 async with repo._pool.connection() as conn:
                     coverage=await (await conn.execute("select complete,listed,read_count,failed from business_native_approval_windows")).fetchone()
                     assert dict(coverage)=={"complete":True,"listed":1,"read_count":1,"failed":[]}
+                    # The creation window is already complete. An older archive
+                    # whose business binding failed must still get a direct GET.
+                    await conn.execute("""update business_native_approval_instances
+                        set applied=false,observed_at=now()-interval '2 days' where instance_code=%s""", (code,))
+                data["form"][-1]["value"][0][1]["value"] = "120 Orchard Way"
+                await schedule.request_update("speed_lark",str(uuid4()),user=user,requested_by=user,actor_session_id="test-session")
+                assert (await worker.run_once())["status"] == "published"
+                assert reads == ["list", "read", "read", "read"]
+                async with repo._pool.connection() as conn:
+                    recovered = await (await conn.execute("""select raw_json::jsonb#>>'{_original_form,native_details,0,project}' as project
+                        from source_transactions where request_no='T123'""")).fetchone()
+                    assert recovered["project"] == "120 Orchard Way"
+                    from business_api.flow_leaf_projection import rebuild_flow_leaf_projection
+
+                    async with conn.cursor() as cur:
+                        await rebuild_flow_leaf_projection(cur, source_key="speed_lark", output_revision=1,
+                            job={"request_scope": {"source_records": [
+                                {"source_key": "speed_lark", "record_key": first.changed_record_keys[0]}]}})
+                        await cur.execute("""select recognized_project_name,split_amount
+                            from business_flow_projection_leaf_rows where is_leaf and record_key=%s""",
+                            (first.changed_record_keys[0],))
+                        assert [(row["recognized_project_name"], row["split_amount"]) for row in await cur.fetchall()] == [
+                            ("120 Orchard Way", 55)]
+                await schedule.request_update("speed_lark",str(uuid4()),user=user,requested_by=user,actor_session_id="test-session")
+                assert (await worker.run_once())["status"] == "published"
+                assert reads == ["list", "read", "read", "read"]
+                async with repo._pool.connection() as conn:
                     # A repeatedly failing window must not starve older changes
                     # in approvals whose previous scans completed successfully.
                     start = (await (await conn.execute("select start_ms from business_native_approval_windows")).fetchone())["start_ms"]
@@ -299,7 +326,7 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                     await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values('local',%s,%s,%s)",
                                        (item["code"], item["description"], item["level"]))
                 await conn.execute("""insert into cloud_contract_ledger(id,org_id,project_id,contract_name,
-                    vendor_id,vendor_name,contract_amount,raw_json) values(%s,'local',%s,%s,'V1','Supplier',20000,%s)""",
+                    vendor_id,vendor_name,contract_amount,award_status,raw_json) values(%s,'local',%s,%s,'V1','Supplier',20000,'won',%s)""",
                     (matched["contract_id"], sites[0]["project_id"], matched["contract_name"],
                      Jsonb(matched["contract_raw_json"])))
                 await conn.execute("""insert into cloud_contract_ledger_lines(id,org_id,contract_id,scope_cost_code,
@@ -633,6 +660,47 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
 
 
 @pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
+def test_new_and_removed_original_address_revisit_only_related_doors(postgres_dsn):
+    from business_api.flow_leaf_projection import rebuild_flow_leaf_projection
+    from business_api.source_import_changes import incoming_project_candidates
+
+    async def scenario():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repo._pool.connection() as conn, conn.cursor() as cur:
+                async def change(key, address, revision):
+                    peers = set()
+                    rows = [{"record_key": key, "sw_project_addr": address}] if address else []
+                    await incoming_project_candidates(cur, source_key="speed_lark", rows=rows,
+                        removed_keys=() if rows else (key,), recognition_peers=peers, peers_only=True)
+                    if address:
+                        await cur.execute("""insert into source_transactions
+                            (source_key,record_key,source_record_id,request_no,amount,sw_project_addr,status,flow_type,raw_json)
+                            values('speed_lark',%s,%s,%s,'10',%s,'Approved','Speed Lark','{}')""",
+                            (key, key, key, address))
+                    else:
+                        await cur.execute("update source_transactions set is_deleted=1 where record_key=%s", (key,))
+                    records = [{"source_key": s, "record_key": k} for s,k in peers | {("speed_lark", key)}]
+                    await rebuild_flow_leaf_projection(cur, source_key="speed_lark", output_revision=revision,
+                        job={"request_scope": {"source_records": records}})
+                    await cur.execute("""select recognized_project_name from business_flow_projection_leaf_rows
+                        where record_key='short' and is_leaf""")
+                    return peers, (await cur.fetchone())["recognized_project_name"]
+
+                await change("short", "706 final payment", 1)
+                await change("bare", "706", 2)
+                assert not (await change("other", "720 Hill Rd", 3))[0]
+                assert await change("first", "706 Cedar Ave", 4) == (
+                    {("speed_lark", "short"), ("speed_lark", "bare")}, "706 Cedar Ave")
+                peers, name = await change("second", "706 Elm Rd", 5)
+                assert ("speed_lark", "short") in peers and name == "706"
+                assert (await change("second", None, 6))[1] == "706 Cedar Ave"
+        finally:
+            await repo._pool.close()
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["092"], indirect=True)
 @pytest.mark.parametrize("specific_first", [True, False])
 def test_contract_balance_across_projected_batches(postgres_dsn, specific_first):
     import json
@@ -654,7 +722,7 @@ def test_contract_balance_across_projected_batches(postgres_dsn, specific_first)
                                       (code["code"],code["description"],code["level"]))
                 for c in contracts:
                     await cur.execute("""insert into cloud_contract_ledger(id,org_id,project_id,contract_name,vendor_id,vendor_name,
-                        contract_amount,raw_json) values(%s,'local',%s,%s,'V1','Supplier',20000,%s)""",
+                        contract_amount,award_status,raw_json) values(%s,'local',%s,%s,'V1','Supplier',20000,'won',%s)""",
                         (c["contract_id"],project["project_id"],c["contract_name"],json.dumps(c["contract_raw_json"])))
                     await cur.execute("""insert into cloud_contract_ledger_lines(id,org_id,contract_id,scope_cost_code,
                         project_id,split_amount) values(%s,'local',%s,%s,%s,20000)""",

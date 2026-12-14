@@ -816,6 +816,10 @@ async def apply_business_file_import(
             elif parsed.import_type == "project_master" and business_changed:
                 project_ids, request_scope = await _project_master_import_job_scope(
                     cur, parsed.rows, changed_project_ids=changed_master_rows)
+            if parsed.import_type == "project_master" and business_changed:
+                from .flow_contract_scope import with_project_contract_refresh
+
+                impact = await with_project_contract_refresh(cur, impact)
             if business_changed:
                 await cur.execute(
                     """
@@ -1126,6 +1130,11 @@ async def _project_master_import_job_scope(
         (ORG_ID, project_ids, ORG_ID, tokens),
     )
     records = [dict(row) for row in await cur.fetchall()]
+    from .source_import_changes import address_evidence_peers
+
+    peers = await address_evidence_peers(cur, names, directory_change=True)
+    existing = {(r["source_key"], r["record_key"]) for r in records}
+    records.extend({"source_key": sk, "record_key": key} for sk, key in sorted(peers - existing))
     if records:
         source_keys = [str(row["source_key"]) for row in records]
         record_keys = [str(row["record_key"]) for row in records]

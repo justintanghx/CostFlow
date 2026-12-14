@@ -293,7 +293,7 @@ class SplitEngine:
             self._project_resolver = ProjectResolver(self.project_index)
         return self._project_resolver
 
-    def _recognize_row(self, row: SplitRow) -> None:
+    def _recognize_row(self, row: SplitRow, *, declared_doors=()) -> None:
         """Recognize a 无需拆分行(level 0) / 二级行(level 2)'s split project name
         against the master Project list and stamp the FROZEN mapping (id/state)
         + a snapshot name. L1 aggregate rows are not recognised. The displayed
@@ -304,6 +304,10 @@ class SplitEngine:
         from .project_map import recognize_split_project
 
         rec = recognize_split_project(self._ensure_project_resolver(), row.project_name)
+        # The full item established a job site. Its shortened label alone
+        # cannot prove that fact again when more than one street is possible.
+        if not rec.project_id and not rec.project_name and rec.state != "ignored" and row.project_name in declared_doors:
+            rec.project_name = row.project_name
         row.recognized_project_id = rec.project_id or ""
         row.recognized_project_state = rec.state or ""
         if not rec.project_id and rec.project_name and rec.state != "ignored":
@@ -1234,6 +1238,9 @@ class SplitEngine:
                         or {"recognized_project_id", "recognized_project_name"}.intersection(overrides)):
                     continue
                 rec = recognize_split_project(resolver, row.project_name)
+                if (not rec.project_id and not rec.project_name and rec.state != "ignored"
+                        and row.project_name.isdigit() and row.recognized_project_name == row.project_name):
+                    rec.project_name = row.project_name
                 existing = resolver.index.by_id.get((row.recognized_project_id or "").upper())
                 if (existing and not rec.project_id and rec.state == "unmatched"
                         and row.recognized_project_state == "confirmed" and existing.name != row.project_name
@@ -1530,6 +1537,7 @@ class SplitEngine:
         money_slots = str(record.get("flow_split_amount") or "").split("|")
         slots = max(len(labels), len(money_slots))
         proj_raw = []
+        declared_doors = set()
         for pos in range(slots):
             explicit = labels[pos] if len(labels) == slots else labels[0] if len(labels) == 1 else ""
             related = {key: values[pos] for key, values in columns.items() if len(values) == slots}
@@ -1544,6 +1552,7 @@ class SplitEngine:
                         and str(explicit).strip().casefold() in resolver.index.by_name_lower):
                     matches = [("project", declared[0])]
             names = [result.project_name or result.original_name for _, result in matches]
+            declared_doors.update(name for name in names if name and name.isdigit())
             if names:
                 proj_raw.extend(names)
             elif str(explicit or "").strip().isdigit() and resolver.resolve_token(explicit).candidates:
@@ -1611,7 +1620,7 @@ class SplitEngine:
                     split_dim="none",
                 )
                 self._mark_unknown_cost_codes(row)
-            self._recognize_row(row)  # 无需拆分行(level 0) 也要识别项目 (item 1C-2)
+            self._recognize_row(row, declared_doors=declared_doors)
             self._recognize_cost_code_row(row, record)  # 动态成本大改造 M1: 识别Cost Code
             self._install(record.record_id, [row])
             return [row]
@@ -1675,7 +1684,7 @@ class SplitEngine:
                 warning_flags=flags,
             )
             self._mark_unknown_cost_codes(leaf)
-            self._recognize_row(leaf)  # 两层: 项目识别落在拆分科目行(叶子)自身
+            self._recognize_row(leaf, declared_doors=declared_doors)
             self._recognize_cost_code_row(leaf, record)  # 动态成本大改造 M1: 识别Cost Code
             children.append(leaf)
             return leaf

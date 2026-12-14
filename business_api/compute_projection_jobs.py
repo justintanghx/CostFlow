@@ -48,6 +48,7 @@ from .deferred_project_publication import (
 )
 from .flow_projection_jobs import (
     FLOW_JOB_TYPE,
+    PROJECT_IDENTITY_POLICY,
     FlowProjectionResult,
     fail_flow_job,
     lock_running_flow_job,
@@ -722,6 +723,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     foundational_types = (
         SOURCE_FINGERPRINT_JOB_TYPE,
         FLOW_JOB_TYPE,
+        PROJECT_RESOLUTION_JOB_TYPE,
         VENDOR_RESOLUTION_JOB_TYPE,
         SUPPLIER_ROLLUP_JOB_TYPE,
         CONTRACT_ROLLUP_JOB_TYPE,
@@ -870,6 +872,16 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
           from revisions
         )
         select candidate_directory_stale_count,
+          active_leaf_count>0 and exists (
+            select 1 from business_flow_projection_leaf_rows l
+            where l.org_id='local' and l.is_leaf and not exists (
+              select 1 from business_compute_jobs producer
+              where producer.output_revision=l.output_revision
+                and producer.job_type in ('rebuild_split_rows','rebuild_project_resolution')
+                and producer.status in ('succeeded','done')
+                and producer.output_detail->>'project_identity_policy'=%s
+            )
+          ) as project_policy_stale,
           (project_analysis_missing_count>0
             and project_revision is not distinct from project_output_revision
             and project_row_count is not distinct from project_output_rows
@@ -910,6 +922,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
             json.dumps(sorted(PROJECT_ANALYSIS_VIEWS)),
             PRESENTATION_CONTRACT_VERSION,
             PROJECT_FACTS_SCHEMA_VERSION,
+            PROJECT_IDENTITY_POLICY,
             list(foundational_types),
             deferred,
         ),
@@ -965,9 +978,16 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         # contract-only partial chain cannot consume all project targets.
         if PROJECT_ROLLUP_JOB_TYPE not in global_job_types:
             global_job_types.append(PROJECT_ROLLUP_JOB_TYPE)
+    # Use one durable admission per algorithm generation. A financial target
+    # per old project would omit newly discovered groups and retain old ones.
+    policy_target = None
+    if state.get("project_policy_stale") and not repair_sources and not state.get("vendor_missing"):
+        target = canonical_content_hash({"project_identity_policy": PROJECT_IDENTITY_POLICY})
+        if not await _projection_recovery_target_retained(cur, target):
+            policy_target = target
     candidate_only = (not deferred and bool(state.get("candidate_directory_stale_count"))
                       and not repair_sources and not global_job_types and not repair_projects)
-    if not repair_sources and not global_job_types and not repair_projects and not candidate_only:
+    if not policy_target and not repair_sources and not global_job_types and not repair_projects and not candidate_only:
         return ()
 
     # Do the expensive diagnosis without blocking normal edits. Only admission
@@ -988,6 +1008,14 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     # An upstream lease may have failed while the unfenced diagnosis ran.
     # Settle its old children before the successor's target-only drain as well.
     await _dead_letter_expired_compute_jobs(cur)
+    if policy_target:
+        return await _enqueue_projection_bootstrap(
+            cur, repair_sources=[], global_job_types=[
+                PROJECT_RESOLUTION_JOB_TYPE, VENDOR_RESOLUTION_JOB_TYPE, CONTRACT_ROLLUP_JOB_TYPE,
+                SUPPLIER_ROLLUP_JOB_TYPE, PROJECT_ROLLUP_JOB_TYPE,
+            ], project_ids=[], policy_upgrade=False, target=policy_target, targets=[policy_target],
+            scoped=False, financial_targets={}, empty_financial=True,
+        )
     if deferred:
         try:
             statuses = await _build_with_transaction_reader(cur, lambda fetchall:
@@ -1841,9 +1869,11 @@ async def complete_compute_job(
         if int(manifest.get("leaf_rows") or 0) != result.leaf_rows:
             raise RuntimeError("compute job cannot succeed with a partial leaf output manifest")
         output_detail_sql = (
-            "jsonb_build_object('detail_rows',%s,'rollup_rows',%s,'leaf_rows',%s,'empty_source_records',%s::jsonb)"
+            "jsonb_build_object('detail_rows',%s,'rollup_rows',%s,'leaf_rows',%s,'empty_source_records',%s::jsonb,"
+            "'project_identity_policy',%s::text)"
         )
-        output_params = (result.detail_rows, result.rollup_rows, result.leaf_rows, json.dumps(result.empty_source_records))
+        output_params = (result.detail_rows, result.rollup_rows, result.leaf_rows,
+                         json.dumps(result.empty_source_records), PROJECT_IDENTITY_POLICY)
 
     from .source_flow_preparation import source_flow_dependency_step
 

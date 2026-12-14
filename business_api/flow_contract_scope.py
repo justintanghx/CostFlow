@@ -10,6 +10,20 @@ from costflow.services.contract_source_allocation import (
 )
 
 
+async def with_project_contract_refresh(cur, impact):
+    """Reassign existing contracts between the FLOW and financial publications."""
+    kinds = list(impact.compute_jobs)
+    if "rebuild_project_resolution" not in kinds or "recalculate_contract_rollups" in kinds:
+        return impact
+    await cur.execute("""select exists(select 1 from cloud_contract_ledger
+        where org_id='local' and coalesce(is_deleted,0)=0) as active""")
+    if not (await cur.fetchone())["active"]:
+        return impact
+    kinds.insert(kinds.index("rebuild_vendor_resolution") + 1, "recalculate_contract_rollups")
+    return impact.model_copy(update={"compute_jobs": kinds,
+        "cache_scopes": list(dict.fromkeys([*impact.cache_scopes, "contract"]))})
+
+
 async def accounting_family(cur, project_id):
     await cur.execute(
         """with directory as (select project_id,

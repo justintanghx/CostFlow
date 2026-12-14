@@ -944,6 +944,10 @@ async def _derive_mutation_job_scope(
             )
             records.update(_source_record_pairs(await cur.fetchall()))
 
+        if project_name:
+            from .source_import_changes import address_evidence_peers
+
+            records.update(await address_evidence_peers(cur, [project_name], directory_change=True))
     ordered_records = sorted(records)
     if ordered_records:
         source_keys = [item[0] for item in ordered_records]
@@ -1343,6 +1347,10 @@ class PostgresBusinessRepository:
             from .impact import ImpactGraph
 
             impact = ImpactGraph().resolve(body.operation, body.entity_type)
+        if "rebuild_project_resolution" in impact.compute_jobs:
+            from .flow_contract_scope import with_project_contract_refresh
+
+            impact = await with_project_contract_refresh(cur, impact)
         if scalar_edit is not None:
             from .financial_edit import publish_scalar_edit, scalar_committed_delta
 
@@ -2168,18 +2176,20 @@ class PostgresBusinessRepository:
 
                 membership = []
                 record_scope = tuple((SOURCE_RAMP, key) for key in scoped_keys)
-                if source_scope_v2:
-                    from .dependency_scopes import _expand_scope
-
+                recognition_peers = set()
+                if business_changed:
                     changed_inputs = [dict(incoming_rows[int(action["input_index"])],
                                            record_key=str(action["record_key"]))
                                       for action in changed_actions if action.get("input_index") is not None]
                     incoming_groups = set()
-                    recognition_peers = set()
                     incoming_projects = await incoming_project_candidates(
                         cur, source_key=SOURCE_RAMP, rows=changed_inputs, allocation_groups=incoming_groups,
-                        recognition_peers=recognition_peers)
+                        recognition_peers=recognition_peers, removed_keys=set(scoped_keys) -
+                        {row["record_key"] for row in changed_inputs}, peers_only=not source_scope_v2)
                     record_scope = tuple(sorted(set(record_scope) | recognition_peers))
+                if source_scope_v2:
+                    from .dependency_scopes import _expand_scope
+
                     needs_contract_attribution = bool(incoming_groups) or await has_projected_contracts(cur, record_scope)
                     if needs_contract_attribution:
                         from .flow_contract_scope import expand_payment_scope
@@ -2579,6 +2589,9 @@ class PostgresBusinessRepository:
                         content_hash=source_content_hash,
                     )
                     request_scope = None
+                    if recognition_peers:
+                        request_scope = {"source_records": [dict(source_key=sk, record_key=key)
+                            for sk, key in sorted(set(record_scope) | {(SOURCE_RAMP, k) for k in affected_record_keys})]}
                     if source_scope_v2:
                         request_scope = {
                             "scope_version": 2, "scope_kind": "records", "global_reason": None,
@@ -2837,12 +2850,14 @@ class PostgresBusinessRepository:
                             and coalesce(is_deleted,0)=0 and nullif(raw_json::text,'')::jsonb ? '_source_contract') as active""",
                             (user.org_id,))
                         has_contracts = (await cur.fetchone())["active"]
-                    if source_scope_v2 or has_contracts:
+                    if source_scope_v2 or has_contracts or source_key in {"payment_lark", "speed_lark"}:
                         from .source_import_changes import incoming_project_candidates
                         incoming_groups = set()
                         recognition_peers = set()
                         incoming_projects = await incoming_project_candidates(cur,source_key=source_key,
-                            rows=changes.changed_rows,allocation_groups=incoming_groups, recognition_peers=recognition_peers)
+                            rows=changes.changed_rows, allocation_groups=incoming_groups,
+                            recognition_peers=recognition_peers, removed_keys=changes.removed_keys,
+                            peers_only=not (source_scope_v2 or has_contracts))
                         record_scope = tuple(sorted(set(record_scope) | recognition_peers))
                         if has_contracts:
                             from .flow_contract_scope import expand_payment_scope

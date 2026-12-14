@@ -2063,8 +2063,8 @@ def test_contract_line_cost_code_update_preserves_explicit_unknown_allocation() 
                if sql.startswith("update cloud_contract_ledger_lines")]
     assert len(updates) == 1
     statement, values = updates[0]
-    assert values == ("99-99-9999 Unknown", "local", "line-1")
-    assert "set scope_cost_code=%s,updated_at=now(), revision=revision+1" in statement
+    assert values == ("99-99-9999 Unknown", None, "local", "line-1")
+    assert "set scope_cost_code=%s,raw_json=%s,updated_at=now(), revision=revision+1" in statement
     assert "split_amount=" not in statement and "project_id=" not in statement
 
 

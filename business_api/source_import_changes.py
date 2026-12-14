@@ -473,7 +473,45 @@ async def supports_resolved_source_scope(cur, *, org_id, source_key, record_keys
     return bool((await cur.fetchone())["supported"])
 
 
-async def incoming_project_candidates(cur, *, source_key, rows, allocation_groups=None, contract_candidates=None, recognition_peers=None, persisted=False):
+async def address_evidence_peers(cur, captions, *, directory_change=False):
+    """Find dependents of changed address evidence, including previous positive matches.
+
+    A door is a read fence, never a match. Only the normal resolver may choose
+    a street, child or owner. A second street can invalidate a former unique hit.
+    """
+    from costflow.project_addresses import site_mentions
+
+    doors = sorted({part for caption in captions for site in site_mentions(caption, project_field=True)
+                    for part in site.door.split("-") if part.isdigit()})
+    if not doors:
+        return set()
+    await cur.execute("""
+        with evidence as (
+            select l.source_key,l.record_key,l.recognized_project_name,l.recognized_project_id,
+                   btrim(l.contract_allocation->'project_evidence'->>'extracted') as token,
+                   s.sw_project_addr,s.desc_project,s.raw_json
+            from business_flow_projection_leaf_rows l
+            join source_transactions s using(org_id,source_key,record_key)
+            where l.org_id='local' and l.is_leaf and coalesce(s.is_deleted,0)=0
+              and coalesce(l.recognized_project_state,'') not in ('user','manual_override','ignored')
+        ) select distinct source_key,record_key from evidence
+          where (substring(token from '^([0-9]+)')=any(%s::text[])
+                 or substring(recognized_project_name from '^([0-9]+)')=any(%s::text[])
+                 or (lower(btrim(coalesce(recognized_project_name,''))) in ('','all projects') and (
+                     substring(btrim(sw_project_addr) from '^([0-9]+)')=any(%s::text[])
+                     or substring(btrim(desc_project) from '^([0-9]+)')=any(%s::text[])
+                     or exists (select 1 from jsonb_array_elements(case when
+                         jsonb_typeof(raw_json::jsonb#>'{_original_form,native_details}')='array'
+                         then raw_json::jsonb#>'{_original_form,native_details}' else '[]'::jsonb end) item
+                         where substring(btrim(item->>'project') from '^([0-9]+)')=any(%s::text[])))))
+            and (%s or nullif(recognized_project_id,'') is null
+                 or token is distinct from recognized_project_name)
+        """, (doors, doors, doors, doors, doors, directory_change))
+    return {(row["source_key"], row["record_key"]) for row in await cur.fetchall()}
+
+
+async def incoming_project_candidates(cur, *, source_key, rows, allocation_groups=None, contract_candidates=None,
+                                      recognition_peers=None, persisted=False, removed_keys=(), peers_only=False):
     """Read fences only: final financial ownership comes from resolved deltas."""
     from costflow.constants import EMPTY_PROJECT_BUCKET_ID
 
@@ -487,10 +525,9 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
         _vendor_authority_rows,
     )
 
-    if not rows:
+    if not rows and not removed_keys:
         return ()
     projects = await _project_authority_rows(cur, include_original_names=True)
-    from costflow.project_addresses import site_mentions
     from costflow.services.source_flow_details import source_project_captions
 
     # Database-loaded rows retain the original amount and cell override provenance
@@ -510,6 +547,7 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
     from costflow.services.source_flow_details import source_reference_captions
 
     incoming_keys = {(source_key, row["record_key"]) for row in incoming}
+    incoming_keys.update((source_key, key) for key in removed_keys)
     affected_refs = {r["property_reference"] for r in projects
                      if r.get("property_reference") and tuple(r["reference_record"]) in incoming_keys}
     prior_ref_rows = [r for r in projects if r.get("property_reference")]
@@ -526,8 +564,22 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
             if ref in affected_refs or (ref.startswith("resubmit:") and ref.split(":")[1] in resubmissions):
                 recognition_peers.add(tuple(witness["reference_record"]))
     observed = source_project_captions(incoming)
-    prior = [row["original_name"] for row in projects if row.get("original_priority", 3) == 2]
     declared = source_project_captions(incoming, declared_only=True)
+    if recognition_peers is not None:
+        # Compare both sides before upsert/delete. A correction can remove the
+        # only witness for yesterday's abbreviated address.
+        await cur.execute("""select sw_project_addr,desc_project,desc_project_addr,desc_reason,desc_details,
+                   remark,jsonb_build_object('_original_form',raw_json::jsonb->'_original_form') as raw_json
+            from source_transactions where org_id='local' and source_key=%s
+              and record_key=any(%s::text[]) and coalesce(is_deleted,0)=0""",
+            (source_key, sorted(key for _, key in incoming_keys)))
+        previous = await cur.fetchall()
+        changed = (observed ^ source_project_captions(previous)) | (
+            declared ^ source_project_captions(previous, declared_only=True))
+        recognition_peers.update(await address_evidence_peers(cur, changed))
+        recognition_peers.difference_update(incoming_keys)
+    if peers_only or not rows:
+        return ()
     projects.extend({"original_name": value, "door_evidence": value in declared} for value in sorted(observed))
     _, identities = _project_recognition_authority_from_rows(projects)
     codes = await _cost_code_rows(cur)
@@ -535,31 +587,6 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
     contracts = await _contract_authority_rows(cur)
     engine, resolver = _projection_engine_from_rows(project_rows=projects,
         cost_code_rows=codes, vendor_rows=vendors, contract_rows=contracts)
-    if recognition_peers is not None:
-        # A better spelling in this capture can change a previous raw identity.
-        # Include the previous rows in the existing guarded job before allocating costs.
-        touched = {site.door for value in observed for site in site_mentions(value, project_field=True)}
-        doors = sorted({door for door in touched if door and door.isdigit()})
-        if doors:
-            await cur.execute("""select distinct source_key,record_key from business_flow_projection_leaf_rows
-                where org_id='local' and is_leaf and coalesce(recognized_project_state,'') not in ('user','manual_override','ignored')
-                  and contract_allocation->'project_evidence'->>'extracted'=any(%s::text[])""", (doors,))
-            recognition_peers.update((row["source_key"],row["record_key"]) for row in await cur.fetchall())
-        directory = engine._source_project_resolver
-        changed_names = []
-        for name in prior:
-            sites = site_mentions(name, project_field=True)
-            if len(sites) != 1 or sites[0].door not in touched:
-                continue
-            matches = directory.field_projects(name, project_field=True)
-            if len(matches) == 1 and matches[0].key != "raw:" + name:
-                changed_names.append(name)
-        if changed_names:
-            await cur.execute("""select distinct source_key,record_key from business_flow_projection_leaf_rows
-                where org_id='local' and is_leaf and coalesce(recognized_project_id,'')=''
-                  and coalesce(recognized_project_state,'') not in ('user','manual_override','ignored')
-                  and recognized_project_name=any(%s::text[])""", (changed_names,))
-            recognition_peers.update((row["source_key"],row["record_key"]) for row in await cur.fetchall())
     candidates = set()
     for offset in range(0, len(rows), 128):
         sources = list(enumerate(incoming[offset:offset + 128]))

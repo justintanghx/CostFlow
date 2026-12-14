@@ -72,6 +72,7 @@ async def capture_page(
     scheduled_claim=None,
     retry_codes=None,
     with_digest=False,
+    expected_serials=None,
 ):
     """One provider page. A retry updates the same organization/tenant instances."""
     if (
@@ -138,6 +139,11 @@ async def capture_page(
                 continue
             if UUID(data["approval_code"]) != period.approval_code:
                 raise ValueError("native_approval_template_mismatch")
+            if expected_serials is not None and (
+                code not in expected_serials or str(data.get("serial_number") or "") != expected_serials[code]
+            ):
+                failed.append({"instance_code": code, "reason": "native_approval_serial_mismatch"})
+                continue
             await check_actor()
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:

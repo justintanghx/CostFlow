@@ -938,6 +938,23 @@ def test_projection_worker_bootstrap_enqueues_missing_required_outputs_once() ->
     assert contract_job[6].obj == []
 
 
+def test_old_project_policy_replays_unchanged_sources_once_with_financial_dependents() -> None:
+    state = {"project_policy_stale": True, "foundational_job_active": False}
+    def cursor(*responses):
+        return _Cursor(fetchones=[{"summary": {"completed": True}}, state, *responses],
+                       fetchalls=[[], [], [{"project_id": "old"}]])
+
+    first = cursor()
+    assert asyncio.run(ensure_required_projection_bootstrap_jobs(first)) == (
+        "rebuild_project_resolution", "rebuild_vendor_resolution", "recalculate_contract_rollups",
+        "recalculate_supplier_rollups", "recalculate_project_rollups",
+    )
+    jobs = [args for sql, args in first.calls if sql.startswith("insert into business_compute_jobs")]
+    assert len(jobs) == 5 and len({args[2] for args in jobs}) == 1
+    assert all(args[6].obj == [] for args in jobs)
+    assert asyncio.run(ensure_required_projection_bootstrap_jobs(cursor({"audit_id": "retained"}))) == ()
+
+
 def test_projection_worker_bootstrap_repairs_source_and_full_dependent_chain() -> None:
     cursor = _Cursor(
         fetchones=[
@@ -1184,6 +1201,7 @@ def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
                     "raw_json": {},
                 }
             ],
+            [],  # No resubmissions.
             [
                 {
                     "contract_id": "c1",
@@ -1264,6 +1282,7 @@ def test_contract_rollup_persists_shared_matcher_leaf_attribution() -> None:
                     "raw_json": {},
                 }
             ],
+            [],  # No resubmissions.
             [
                 {
                     "id": "contract-1",
@@ -1344,6 +1363,7 @@ def test_contract_attribution_groups_one_contract_by_each_line_project() -> None
                     "raw_json": {},
                 },
             ],
+            [],  # No resubmissions.
             [
                 {
                     "id": "contract-multi-project",

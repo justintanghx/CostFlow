@@ -15,6 +15,72 @@ from .native_approval_instances import capture_page
 from .source_refresh_router import NativeApprovalPage
 
 
+async def _evidence_gaps(conn, settings, template, as_of):
+    """Prefer missing originals, then rotate unresolved approvals by last successful read."""
+    from costflow.integrations.native_approval_source import CHANNELS, SCHEMA
+
+    channel = CHANNELS[str(template)]
+    params = dict(org=settings.org_id, tenant=settings.tenant_key, template=str(template),
+                  source=channel, schema=SCHEMA, today=as_of)
+    rows = await (await conn.execute("""
+        with bound as materialized (
+            select s.record_key, s.request_no, s.raw_json::jsonb->'_original_form' packet
+            from source_transactions s
+            where s.org_id=%(org)s and s.source_key=%(source)s and coalesce(s.is_deleted,0)=0
+              and nullif(btrim(s.request_no),'') is not null
+        ), candidates as (
+            select b.*, a.observed_at, a.applied,
+                (jsonb_typeof(b.packet->'native_details') is distinct from 'array'
+                 or b.packet->'native_details'='[]'::jsonb) as missing
+            from bound b left join business_native_approval_instances a
+              on a.org_id=%(org)s and a.tenant_key=%(tenant)s and a.approval_code=%(template)s::text::uuid
+              and a.instance_code::text=b.packet->>'instance_code' and a.serial_number=b.request_no
+            where b.packet->>'schema'=%(schema)s and b.packet->>'tenant_key'=%(tenant)s
+              and b.packet->>'approval_code'=%(template)s::text and b.packet->>'request_no'=b.request_no
+              and b.packet->>'instance_code' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+              and (a.applied_record_key is null or a.applied_record_key=b.record_key)
+        )
+        select packet->>'instance_code' as code, request_no from candidates c
+        where observed_at is null or (observed_at<%(today)s and (missing or not applied or
+              exists (select 1 from business_flow_projection_leaf_rows l
+                      where l.org_id=%(org)s and l.source_key=%(source)s and l.record_key=c.record_key
+                        and l.is_leaf and coalesce(l.recognized_project_state,'') not in ('user','manual_override','ignored')
+                        and lower(btrim(coalesce(l.recognized_project_name,''))) in ('','all projects'))
+              or exists (select 1 from business_vendor_resolution_rows v
+                         where v.org_id=%(org)s and v.source_key=%(source)s and v.record_key=c.record_key
+                           and nullif(btrim(v.recognized_vendor_name),'') is null)))
+        order by observed_at nulls first,missing desc,md5(record_key || %(today)s::text) limit 25
+        """, params)).fetchall()
+    return {row["code"]: row["request_no"] for row in rows}
+
+
+async def _missing_creation_window(conn, settings, template, before_ms):
+    """For a legacy request without an instance ID, search by date only, never bind by date."""
+    from costflow.integrations.native_approval_source import CHANNELS
+
+    rows = await (await conn.execute("""
+        select distinct left(s.request_no,8) as day from source_transactions s
+        where s.org_id=%s and s.source_key=%s and coalesce(s.is_deleted,0)=0
+          and s.request_no ~ '^20[0-9]{10}$'
+          and nullif(s.raw_json::jsonb#>>'{_original_form,instance_code}','') is null
+          and coalesce(s.raw_json::jsonb#>>'{_original_form,tenant_key}',%s)=%s
+          and not exists (select 1 from business_native_approval_windows w
+              where w.org_id=s.org_id and w.tenant_key=%s and w.approval_code=%s
+                and to_char(to_timestamp(w.start_ms/1000) at time zone 'UTC','YYYYMMDD')=left(s.request_no,8)
+                and w.end_ms-w.start_ms=86400000 and w.complete)
+        order by day
+        """, (settings.org_id, CHANNELS[str(template)], settings.tenant_key, settings.tenant_key,
+              settings.tenant_key, template))).fetchall()
+    for row in rows:
+        try:
+            start = int(datetime.strptime(row["day"], "%Y%m%d").replace(tzinfo=UTC).timestamp()*1000)
+        except ValueError:
+            continue
+        if start + 86400000 <= before_ms:
+            return start, start + 86400000
+    return None
+
+
 async def process_window_page(repo, user, session, period, check_actor, *, scheduled_claim=None):
     from psycopg.types.json import Jsonb
 
@@ -154,6 +220,7 @@ def install_native_schedule(app, authenticate, source_id, template):
         end = int(datetime.combine(claim.slot_date, time(), tzinfo=UTC).timestamp() * 1000)
         recent = (end - 86400000, end)
         async with repo._pool.connection() as conn:
+            missing = await _missing_creation_window(conn, settings, template, recent[0])
             old = await (
                 await conn.execute(
                     """select start_ms,end_ms,complete from business_native_approval_windows
@@ -178,7 +245,8 @@ def install_native_schedule(app, authenticate, source_id, template):
                 )
             ).fetchone()
         windows = list(
-            dict.fromkeys([recent, *((r["start_ms"], r["end_ms"]) for r in (gap, old) if r)])
+            dict.fromkeys([recent, *((r["start_ms"], r["end_ms"]) for r in (gap, old) if r),
+                           *([missing] if missing else [])])
         )
         # Capture pages under the worker's renewable capture deadline. Each
         # committed page is resumable; only the small completion receipt uses
@@ -225,6 +293,21 @@ def install_native_schedule(app, authenticate, source_id, template):
                 if page["complete"]:
                     proofs.append((start, end, page["observed_digest"]))
                     break
+        # Reuse the scheduled claim, transport, archive and audited source delta.
+        # Fetch by exact instance only after ordinary windows have had a chance
+        # to refresh those rows. No network operation holds the database cursor.
+        await check()
+        async with repo._pool.connection() as conn:
+            serials = await _evidence_gaps(conn, settings, template, datetime.combine(claim.slot_date, time(), tzinfo=UTC))
+        if serials:
+            page = await capture_page(
+                repo, user, NativeApprovalPage(approval_code=template, start_time=recent[0],
+                                               end_time=recent[1], page_size=25),
+                check, session_id="", scheduled_claim=(schedule, claim), retry_codes=list(serials),
+                with_digest=True, expected_serials=serials,
+            )
+            unresolved |= bool(page["failed"] or page.get("processing_errors"))
+            proofs.append(("evidence", len(serials), page["page_digest"]))
         if unresolved:
             raise SourceRetryableError("capture_failed")
         return {
