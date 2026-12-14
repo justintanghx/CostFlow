@@ -1714,34 +1714,26 @@ async def _source_rows(
                 if (source["request_no"] == record["serial_number"] and all(
                         packet.get(key) == record[key] for key in ("tenant_key", "instance_code", "approval_code"))):
                     source["observed_refund_projects"] = missing_refund_projects(packet, record["controls"])
-        # Older Speed packets retained NA even when the same control group
-        # supplied a usable parent. Re-read only the exactly bound archive.
-        speed = {s["record_key"]: (s, r["original_form"]) for s, r in candidates
-                 if s["source_key"] == "speed_lark" and any(
-                     isinstance(item, dict) and missing_expense_code(item.get("code"))
-                     for item in r["original_form"].get("native_details") or ())}
-        if speed:
-            from costflow.integrations.native_approval_source import native_source_values
+        # A prior native packet can omit selectors, item projects and work
+        # controls. Verify the complete schedule before filling any gaps.
+        incomplete = {r["original_form"].get("instance_code"): (s, r["original_form"]) for s, r in candidates
+                      if any(isinstance(item, dict) and (missing_expense_code(item.get("code"))
+                             or str(item.get("project") or "").strip().casefold() in {"", "all project", "all projects"})
+                             for item in r["original_form"].get("native_details") or ())}
+        if incomplete:
+            from costflow.integrations.native_approval_source import verified_detail_evidence
 
             await cur.execute("""select applied_record_key,tenant_key,instance_code::text,approval_code::text,
                     serial_number,instance from business_native_approval_instances
-                    where org_id=%s and applied and applied_record_key=any(%s::text[])
-                    and instance->>'form' like '%%Cost Code%%'""", (ORG_ID, list(speed)))
+                    where org_id=%s and instance_code::text=any(%s::text[])
+                    and processing_error is null""", (ORG_ID, list(incomplete)))
             for record in await cur.fetchall():
-                source, packet = speed[record["applied_record_key"]]
-                if (source["request_no"] != record["serial_number"] or any(
+                source, packet = incomplete[record["instance_code"]]
+                if (record["applied_record_key"] not in (None, source["record_key"])
+                        or source["request_no"] != record["serial_number"] or any(
                         packet.get(key) != record[key] for key in ("tenant_key", "instance_code", "approval_code"))):
                     continue
-                try:
-                    observed = native_source_values(record["instance"], record["tenant_key"])["raw_json"]["_original_form"]
-                except (ValueError, TypeError, KeyError):
-                    continue
-                if any(observed.get(key) != packet.get(key) for key in (
-                        "instance_code", "request_no", "approval_code", "total_minor", "currency")):
-                    continue
-                source["observed_expense_codes"] = {
-                    item["source_item_id"]: {"amount": str(item.get("amount")), "code": item["code"]}
-                    for item in observed["native_details"] if item.get("code")}
+                source["verified_native_items"] = verified_detail_evidence(packet, record["instance"])
         for source, row in candidates:
             for evidence_field in ("linked_supplier_name", "observed_payment_recipient"):
                 if row.get(evidence_field):

@@ -102,7 +102,37 @@ def _legacy_amount_controls(instance, form, control, channel):
     }
     if original_code := selected_expense_code(form):
         detail["code"] = original_code
+    # Earlier Speed approvals have no code picker. Preserve the distinction
+    # between the header trade and the type(s) on its unpriced work schedule.
+    types = []
+    for cells in [form, *(row for group in groups for row in group["value"])]:
+        for cell in cells:
+            if (cell.get("name") == "Type" and cell.get("type") in {"radio", "radioV2"}
+                    and isinstance(cell.get("value"), str) and cell["value"].strip()):
+                types.append(cell["value"].strip())
+    if types:
+        detail["expense_types"] = list(dict.fromkeys(types))
     return total, [detail], [total]
+
+
+def verified_detail_evidence(packet, instance):
+    """Rehydrate an older packet only across an identical monetary schedule."""
+    try:
+        fresh = native_source_values(instance, packet["tenant_key"])["raw_json"]["_original_form"]
+        if any(fresh.get(key) != packet.get(key) for key in (
+                "instance_code", "approval_code", "request_no", "total_minor", "currency")):
+            return {}
+
+        def schedule(items):
+            return [(item["source_item_id"], money_minor(item["amount"])) for item in items]
+
+        items = fresh["native_details"]
+        if schedule(items) != schedule(packet["native_details"]):
+            return {}
+        result = {item["source_item_id"]: item for item in items}
+        return result if len(result) == len(items) else {}
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return {}
 
 
 def native_source_values(instance, tenant_key, previous=None, *, related_instances=()):

@@ -21,6 +21,15 @@ class Tests(unittest.TestCase):
                            ("He Bin", "owner"), ("BMP Solutions Michelle Moris", "company")]:
             self.assertEqual(resolver.resolve(value).vendor_id, key, value)
 
+    def test_record_only_requires_a_unique_directory_merchant(self):
+        from costflow.integrations.source_flow_evidence import _recorded_payee
+
+        resolver = m.supplier_resolver([row("one", "Sample Shop"), row("two", "Local Store")],
+                                      prefer_standard=True)
+        self.assertEqual(_recorded_payee("For record only - Sample Shop materials", resolver), "Sample Shop")
+        self.assertEqual(_recorded_payee("For record only - Sample Shop, Local Store", resolver), "")
+        self.assertEqual(_recorded_payee("For record only - refund", resolver), "")
+
     def test_memberships_use_the_same_merchant(self):
         resolver = m.supplier_resolver([
             row("store", "Meridian"),

@@ -265,6 +265,33 @@ def test_native_legacy_speed_descriptive_rows_share_one_actual_amount(group_name
     }]
 
 
+def test_native_speed_rehydrates_only_same_schedule_and_preserves_trade():
+    from copy import deepcopy
+
+    from costflow.integrations.native_approval_source import (
+        native_source_values,
+        verified_detail_evidence,
+    )
+
+    instance = {
+        "approval_code": "ea761c59-6afc-4c28-80e0-ebbbcc799443",
+        "instance_code": "00000000-0000-0000-0000-000000000002",
+        "serial_number": "T1", "status": "APPROVED",
+        "form": [{"name": "Amount", "id": "total", "type": "number", "value": 200},
+                 {"name": "Currency", "value": ["USD"]},
+                 {"name": "Type", "type": "radioV2", "value": "Framing"},
+                 {"name": "Details", "type": "fieldList", "value": [
+                     [{"name": "Type", "type": "radioV2", "value": "Labor"}]]}],
+    }
+    packet = native_source_values(instance, "tenant")["raw_json"]["_original_form"]
+    old = deepcopy(packet)
+    old["native_details"][0].pop("expense_types")
+    assert verified_detail_evidence(old, instance)["total"]["expense_types"] == ["Framing", "Labor"]
+    assert verified_detail_evidence(old, dict(instance, serial_number="T2")) == {}
+    old["native_details"][0]["amount"] = 100
+    assert verified_detail_evidence(old, instance) == {}
+
+
 def test_native_historical_payment_keeps_declined_face_amount_and_currency_state():
     from costflow.integrations.native_approval_source import native_source_values
 

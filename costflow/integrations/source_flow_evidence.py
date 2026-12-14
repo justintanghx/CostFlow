@@ -133,6 +133,31 @@ def _project_used_as_supplier(name, bound):
                for line in str(detail.get(field) or "").splitlines())
 
 
+def _recorded_payee(line, resolver):
+    """Accept a named merchant/recipient only in a complete payment statement."""
+    match = re.fullmatch(
+        r"(?:for records? only\.?\s*[-:–]+\s*(.+?)(?:\s+materials?)?"
+        r"|(.+?)\s+record only\s*[-:–]+\s*material refund(?:\s*\(material paid by us\))?"
+        r"|(?:gas |material )?reimbursement to (.+?))\.?", line, re.I)
+    if not match:
+        return ""
+    name = next(v for v in match.groups() if v).strip()
+    if (len(name) < 5 or re.search(r"[,/&+():$]|\b(?:and|or|gas|fuel|materials?|refund|labor|service|payment)\b",
+                                   name, re.I)):
+        return ""
+    hit = resolver.resolve(name)
+    if hit.state != "confirmed" or not hit.vendor_id:
+        return ""
+    # An abbreviated shop name may resolve to a longer catalog entry. An
+    # exact spell-out must nevertheless exist in the supplier directory.
+    from costflow.project_map import _name_key
+
+    if (_name_key(name) in getattr(getattr(resolver, "index", None), "by_name_lower", {})
+            or "".join(_name_words(name)) == "".join(_name_words(hit.vendor_name))):
+        return hit.vendor_name
+    return ""
+
+
 def _invoice_suppliers(bound, resolver):
     """Read only role-bound or corroborated supplier lines from authenticated details."""
     if not bound.native_instance or bound.reasons or not bound.structured_details or resolver is None:
@@ -156,12 +181,13 @@ def _invoice_suppliers(bound, resolver):
             invoice_context = any(_INVOICE_LINE.match(line) for line in lines)
             for i, line in enumerate(lines):
                 explicit = _PAY_TO_LINE.fullmatch(line)
-                label = explicit[1].strip() if explicit else line
+                recorded = _recorded_payee(line, resolver) if i == 0 and field == detail.get("work_description") else ""
+                label = explicit[1].strip() if explicit else recorded or line
                 if (not label or len(label) > 150 or non_supplier_label(label) or _OTHER_PARTY.match(label)
                         or _INVOICE_LINE.match(label) or _project_used_as_supplier(label, bound)
                         or re.search(r"[:：@\n]|https?://", label, re.I)):
                     continue
-                if not explicit:
+                if not explicit and not recorded:
                     # Issuer at top, or directly below a job address/payment header.
                     after_context = (i == 1 and (non_supplier_label(lines[0]) or _project_used_as_supplier(lines[0], bound)
                                                   or re.match(r"^\d+(?:\.\d+)?\s*%", lines[0])))

@@ -61,6 +61,31 @@ def test_real_minimized_request_amount_relations():
     assert row == original == result.raw_source
 
 
+def test_area_label_needs_matching_design_line_in_its_own_item():
+    from costflow.services.source_flow_details import _item_project_evidence
+
+    def matched(work):
+        entry = {"project": "700 SF", "work_description": work}
+        return [p.original_name for _, p in _item_project_evidence(entry, {}, PROJECTS, single_item=True)]
+
+    assert matched("For record only\n700 SF ADU\nVanity mirror") == ["700 SF ADU"]
+    assert not matched("Tile materials")
+    assert not matched("850 SF ADU")
+
+
+def test_approved_type_refines_one_trade_without_forcing_mixed_or_generic_work():
+    from costflow.services.cost_code_utils import expense_control_code
+
+    index = CostCodeIndex([CostCodeEntry("06-11-0000", "Framing"), CostCodeEntry("06-11-0010", "Framing Labor"),
+                           CostCodeEntry("01-51-0013", "Temp Power"), CostCodeEntry("07-40-0000", "Roofing")])
+    assert expense_control_code(["Labor", "Framing"], "Second draw", index) == "06-11-0010"
+    assert expense_control_code(["Labor", "Material", "Framing"], "", index) == ""
+    assert expense_control_code(["Roofing", "Framing"], "", index) == ""
+    assert expense_control_code(["Finished Material"], "Store review", index) == ""
+    assert expense_control_code([], "For Record Only (temp pole rental)\nN/A", index) == "01-51-0013"
+    assert expense_control_code([], "Temp pole / toilet combo", index) == ""
+
+
 def test_expense_recovery_keeps_retired_captions_with_their_own_amounts():
     row = dict(source(), sw_cost_code="009-0020 Interior Finishes Materials | 01-74-0023 | Final Cleaning")
     index = CostCodeIndex([CostCodeEntry("09-02-0020", "Interior Finishes Materials"),

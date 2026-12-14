@@ -32,6 +32,7 @@ from costflow.services.contract_source_allocation import (
     money_minor,
 )
 from costflow.services.cost_code_utils import (
+    expense_control_code,
     flow_dictionary_cost_code,
     original_expense_selection,
     source_cost_code_items,
@@ -473,6 +474,13 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
                 return [("project", ProjectResolution(name, original_name=name)) for name in labels]
         # Typed detail labels can name a design without providing a construction
         # address. Preserve plan variants, floor area and stated locality.
+        # A floor area alone is neither a door nor a plan. A separate line
+        # on this same item can supply the omitted, matching design label.
+        area = re.fullmatch(r"(\d{2,4})\s*(?:sf|sq\.?\s*ft)", primary, re.I)
+        if area and not site_mentions(work, project_field=False):
+            plans = re.findall(r"(?im)^[ \t]*(\d{2,4})[ \t]*(?:sf|sq\.?[ \t]*ft)[ \t]+ADU[ \t]*$", work)
+            if set(plans) == {area[1]}:
+                primary = f"{area[1]} SF ADU"
         plan = re.fullmatch(r"(\d{2,4})\s*(?:sf|sq\.?\s*ft)\s+ADU(?:\s*[-,]?\s+(.+))?", primary, re.I)
         if plan and (not plan[2] or re.search(r"\b(?:design|truss|engineering|plan|layout)\b",
                                                work + " " + str(entry.get("code") or ""), re.I)):
@@ -1214,6 +1222,19 @@ def adapt_source_transaction(
             entries = []
         else:
             entries = deepcopy(list(structured_details))
+            if native_instance and source.get("verified_native_items"):
+                from costflow.integrations.speed_original_source import missing_expense_code
+
+                for entry in entries:
+                    fresh = source["verified_native_items"].get(entry.get("source_item_id"), {})
+                    if missing_expense_code(entry.get("code")) and fresh.get("code"):
+                        entry["code"] = fresh["code"]
+                    if (str(entry.get("project") or "").strip().casefold() in {"", "all project", "all projects"}
+                            and fresh.get("project")):
+                        entry["project"] = fresh["project"]
+                    for field in ("work_description", "project_evidence", "header_text", "expense_types"):
+                        if not entry.get(field) and fresh.get(field):
+                            entry[field] = fresh[field]
             if native_instance and source.get("source_key") == "speed_lark":
                 from costflow.integrations.speed_original_source import missing_expense_code
 
@@ -1466,6 +1487,10 @@ def adapt_source_transaction(
                 code, original_description = original_expense_selection(original_code)
         else:
             code, _, _ = recognize_split_cost_code(original_code, work, code_index)
+            if not code or code.endswith("-0000"):
+                observed_code = expense_control_code(entry.get("expense_types") or (), work, code_index)
+                if observed_code and (not code or observed_code[:6] == code[:6]):
+                    code = observed_code
         details.append(
             FlowDetail(
                 f"{channel}:{identity}:{item_id}",

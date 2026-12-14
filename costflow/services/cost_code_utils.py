@@ -95,6 +95,50 @@ _EXPENSE_REPLACEMENTS = {
 }
 
 
+def expense_control_code(types, work, index):
+    """Read typed expense observations, never a vendor's trade or a budget."""
+    if not index or mixed_expense_text(work):
+        return ""
+    labels = _flow_labels(index)
+    # Earlier work schedules encode the trade and cost type separately.
+    # Multiple types for one unpriced amount cannot establish a single leaf.
+    choices = {_label(t) for t in types if isinstance(t, str)}
+    kind = choices.intersection({"labor", "material", "subcontractor"})
+    if len(kind) > 1:
+        return ""
+    aliases = {"sheetrock": "gypsum board", "painting": "painting and touch up",
+               "mechanical hvac": "heating ventilating and air conditioning hvac",
+               "demo": "demolition", "scaffolds": "scaffolding"}
+    # These phrases describe the expense itself. Supplier names, general
+    # construction stages and payment methods are deliberately not inputs.
+    subjects = {
+        "temp pole": "temp power", "temp pole rental": "temp power",
+        "temp power pole": "temp power", "temp toilet rental": "temp toilet",
+        "portable toilet rental": "temp toilet", "temp fence rental": "temp fence",
+        "dumpster": "waste management and disposal construction waste management and disposal",
+        "dumpster rental": "waste management and disposal construction waste management and disposal",
+        "dumpster service": "waste management and disposal construction waste management and disposal",
+    }
+    lines = {_label(line) for line in str(work or "").splitlines()}
+    lines = {re.sub(r"^(?:for records? only|purpose) ", "", line) for line in lines}
+    lines -= {"", "n a", "na", "for record only", "for records only", "just for record"}
+    if len(lines) == 1 and (subject := subjects.get(next(iter(lines)))):
+        choices.add(subject)
+    trades = {code for name in choices - kind
+              for code in labels.get(aliases.get(name, name), ())}
+    if len(trades) != 1:
+        return ""
+    parent = trades.pop()
+    if not parent.endswith("-0000") or not kind:
+        return parent
+    # Restrict to the literal trade or one unambiguous child. Never
+    # manufacture a child number by appending a type suffix.
+    suffix = kind.pop()
+    peers = {code for name, codes in labels.items() if name.endswith(" " + suffix)
+             for code in codes if code[:6] == parent[:6]}
+    return next(iter(peers)) if len(peers) == 1 else parent
+
+
 def original_expense_selection(value):
     """A single labeled, well-formed expense outside the standard workbook."""
     text = str(value or "").strip()

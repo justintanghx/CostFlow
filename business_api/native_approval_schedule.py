@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from .api_source_nightly_schedule import require_original_import_config_authority
-from .api_source_nightly_worker import ApiSourceNightlyWorker, SourceRetryableError
+from .api_source_nightly_worker import CAPTURE_SECONDS, ApiSourceNightlyWorker, SourceRetryableError
 from .api_source_staging import digest
 from .lark_provider import LarkSettings
 from .native_approval_instances import capture_page
@@ -46,13 +46,14 @@ async def _evidence_gaps(conn, settings, template, as_of):
                       where l.org_id=%(org)s and l.source_key=%(source)s and l.record_key=c.record_key
                         and l.is_leaf and (
                           (coalesce(l.recognized_project_state,'') not in ('user','manual_override','ignored')
-                            and lower(btrim(coalesce(l.recognized_project_name,''))) in ('','all projects'))
+                            and lower(btrim(coalesce(l.recognized_project_name,''))) in ('','all project','all projects'))
                           or (coalesce(l.recognized_cost_code_state,'') not in ('user','manual_override','ignored')
                             and nullif(btrim(l.recognized_cost_code),'') is null)))
               or exists (select 1 from business_vendor_resolution_rows v
                          where v.org_id=%(org)s and v.source_key=%(source)s and v.record_key=c.record_key
-                           and nullif(btrim(v.recognized_vendor_name),'') is null)))
-        order by observed_at nulls first,missing desc,md5(record_key || %(today)s::text) limit 25
+                             and not coalesce(v.is_user_override,false)
+                             and nullif(btrim(v.recognized_vendor_name),'') is null)))
+        order by observed_at nulls first,missing desc,md5(record_key || %(today)s::text)
         """, params)).fetchall()
     return {row["code"]: row["request_no"] for row in rows}
 
@@ -213,6 +214,10 @@ def install_native_schedule(app, authenticate, source_id, template):
         return await schedule.configured_import_actor(source_id)
 
     async def collect(claim):
+        # Reserve time to complete the last audited page. The archive read
+        # watermark rotates unvisited requests to the front of the next run.
+        loop = asyncio.get_running_loop()
+        evidence_deadline = loop.time() + CAPTURE_SECONDS * 0.85
         actor = await resolve()
         await schedule.require_backend_import_authorization(source_id, user=actor, claim=claim)
         settings = LarkSettings.from_env()
@@ -302,15 +307,21 @@ def install_native_schedule(app, authenticate, source_id, template):
         await check()
         async with repo._pool.connection() as conn:
             serials = await _evidence_gaps(conn, settings, template, datetime.combine(claim.slot_date, time(), tzinfo=UTC))
-        if serials:
+        codes = list(serials)
+        for start in range(0, len(codes), 100):
+            if loop.time() >= evidence_deadline:
+                break
+            batch = {code: serials[code] for code in codes[start:start + 100]}
             page = await capture_page(
                 repo, user, NativeApprovalPage(approval_code=template, start_time=recent[0],
-                                               end_time=recent[1], page_size=25),
-                check, session_id="", scheduled_claim=(schedule, claim), retry_codes=list(serials),
-                with_digest=True, expected_serials=serials,
+                                               end_time=recent[1], page_size=100),
+                check, session_id="", scheduled_claim=(schedule, claim), retry_codes=list(batch),
+                with_digest=True, expected_serials=batch,
             )
             unresolved |= bool(page["failed"] or page.get("processing_errors"))
-            proofs.append(("evidence", len(serials), page["page_digest"]))
+            proofs.append(("evidence", len(batch), page["page_digest"]))
+            if page["failed"]:
+                break
         if unresolved:
             raise SourceRetryableError("capture_failed")
         return {
