@@ -715,6 +715,8 @@ def test_child_number_in_address_label_obeys_the_project_accounting_option():
         assert [item.project_id for item in finder.field_projects(
             "125 Kirk Ave | 17", project_field=True,
         )] == [expected]
+        result = adapt("125 Kirk Ave | 17", projects=finder)
+        assert [(detail.project_id, detail.amount_minor) for detail in result.details] == [(expected, 1113)]
 
 
 def test_year_prefix_requires_an_independently_witnessed_street():

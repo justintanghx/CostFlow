@@ -198,6 +198,12 @@ def numbered_address_parts(label):
 def project_label_positions(value, resolver, count=None):
     if isinstance(value, str) and _PROJECT_NUMBER_LABEL.fullmatch(value):
         return [value]
+    if (isinstance(value, str) and count in (None, 1)
+            and (qualified_child := getattr(resolver, "_qualified_child", None))
+            and qualified_child(value)):
+        # A witnessed address plus child number describes one monetary slot.
+        # Leave positional multi-amount forms to the ordinary alignment rules.
+        return [value]
     ordinary = list(value) if isinstance(value, (list, tuple)) else str(value or "").split("|")
     if isinstance(value, str) and "||" not in value:
         grouped = []
@@ -1727,10 +1733,8 @@ class ProjectResolver:
             return candidate
         return ""
 
-    def _qualified_caption(self, text):
-        """Interpret short forms only inside an explicitly declared project field."""
-        if directional := self._directional_destination(text):
-            return directional
+    def _qualified_child(self, text):
+        """Bind a standalone numeric suffix to a named child of the address."""
         compact_lot = re.fullmatch(r"(.+?)\s*\|\s*(\d{1,2}[a-z]?)", text, re.I)
         if compact_lot:
             sites = site_mentions(compact_lot[1], project_field=True)
@@ -1743,8 +1747,16 @@ class ProjectResolver:
                     choices = [p for p in self.index.all if p.parent_id == root and suffix.search(p.name)]
                     if len(choices) == 1:
                         chosen = self.index.accounting_project(choices[0])
-                        return [self._from_project(text, chosen, "site_part", 1.0, "confirmed")]
+                        return self._from_project(text, chosen, "site_part", 1.0, "confirmed")
 
+        return None
+
+    def _qualified_caption(self, text):
+        """Interpret short forms only inside an explicitly declared project field."""
+        if directional := self._directional_destination(text):
+            return directional
+        if child := self._qualified_child(text):
+            return [child]
         door_part = re.fullmatch(r"(\d{1,6})\s+(?:([nsew])\s+)?((?:lot|unit|apt|j?adu)\b.*)", text, re.I)
         if door_part:
             door, direction, qualifier = door_part.groups()
