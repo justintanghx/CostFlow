@@ -685,3 +685,76 @@ def test_contract_reference_uses_same_accounting_destination_for_stored_id_and_c
     raw = "raw:180 Aspen Ave Unit B"
     assert contract_project_identity(raw, names, reader, source_bound=True) == (raw, raw[4:])
     assert contract_project_identity(raw, names, reader) == ("parent", "180 Aspen Ave")
+
+
+def test_alternate_doors_and_abbreviated_ordinal_share_the_directory_address():
+    catalog = [
+        make_project("PAIR", "11891(11893) Berlyn Dove Ct, Jurupa Valley, CA 91752"),
+        make_project("STREET", "669 17th Ave, Menlo Park, CA 94025"),
+        make_project("LOOKALIKE", "17 Th Ave"),
+        make_project("ALMADEN", "882 South Almaden Ave, San Jose, CA 95110"),
+    ]
+    finder = ProjectResolver(ProjectIndex(catalog, door_evidence_names=["882 S Almaden Ave, San Jose, CA 95110"]))
+    for text, key in (
+        ("11893 Berlyn Dove Ct\\nINV00494", "PAIR"),
+        ("669 17 TH Ave Menlo Park CA", "STREET"),
+        ("882 Unit 2 S Almaden Ave San Jose, CA 9511", "ALMADEN"),
+    ):
+        assert [item.project_id for item in finder.field_projects(text, project_field=True)] == [key]
+
+
+def test_child_number_in_address_label_obeys_the_project_accounting_option():
+    parent = make_project("PARENT", "125 Kirk Ave, San Jose, CA 95127")
+    child = make_project("CHILD", "125 Kirk Ave - 17", "PARENT")
+    parent.participates_in_cost = True
+    child.participates_in_cost = False
+    catalog = [parent, child, make_project("OTHER", "17 Th Ave")]
+    for separate, expected in ((False, "PARENT"), (True, "CHILD")):
+        child.participates_in_cost = separate
+        finder = ProjectResolver(ProjectIndex(catalog))
+        assert [item.project_id for item in finder.field_projects(
+            "125 Kirk Ave | 17", project_field=True,
+        )] == [expected]
+
+
+def test_year_prefix_requires_an_independently_witnessed_street():
+    finder = ProjectResolver(ProjectIndex([
+        make_project("PLAIN", "3604 Green Acre Rd, Oakland, CA 94619"),
+        make_project("RANGE", "2024-2028 Cedar Ave, Oakland, CA 94619"),
+    ]))
+    assert [hit.project_id for hit in finder.field_projects(
+        "2024-3604 Green Acre Rd, Oakland, CA 94619", project_field=True,
+    )] == ["PLAIN"]
+    assert [hit.project_id for hit in finder.field_projects(
+        "2024-2028 Cedar Ave, Oakland, CA 94619", project_field=True,
+    )] == ["RANGE"]
+    assert [hit.original_name for hit in finder.field_projects(
+        "2024-3604 Other Rd", project_field=True,
+    )] == ["2024-3604 Other Rd"]
+
+
+def test_descriptive_double_bar_keeps_the_parcel_number_attached():
+    parent = make_project("PARENT", "N Capitol Ave, San Jose, CA 95127")
+    one = make_project("LOT1", "N Capitol Ave Lot 1 / 2710 Gay Avenue (APN: 484-16-169)", "PARENT")
+    four = make_project("LOT4", "N Capitol Ave Lot 4 / 140 N Capitol (APN: 484-16-167)", "PARENT")
+    finder = ProjectResolver(ProjectIndex([parent, one, four]))
+    for text, project_id in (
+        ("N Capitol Ave || Lot 1 (APN: 484-16-169), SFH", "LOT1"),
+        ("N Capitol Ave || Lot 4A, SB9 Unit 1 SFH", "LOT4"),
+    ):
+        assert [hit.project_id for hit in finder.field_projects(text, project_field=True)] == [project_id]
+
+
+def test_short_address_does_not_unify_confirmed_different_cities():
+    catalog = [
+        make_project("A", "874 Camino De Oro, Mountain View, CA 94040"),
+        make_project("B", "874 Camino De Oro, San Jacinto, CA 92582"),
+    ]
+    finder = ProjectResolver(ProjectIndex(catalog))
+    assert [hit.project_id for hit in finder.field_projects(
+        "874 Camino De Oro, Mountain View, CA 94040", project_field=True,
+    )] == ["A"]
+    assert [hit.project_id for hit in finder.field_projects(
+        "874 Camino De Oro, San Jacinto, CA 92582", project_field=True,
+    )] == ["B"]
+    assert all(not hit.project_id for hit in finder.field_projects("874 Camino De Oro", project_field=True))

@@ -45,6 +45,8 @@ from costflow.project_addresses import (
     SUFFIXES,
     WRONG_ADDRESS,
     expense_site_text,
+    join_site_qualifiers,
+    normalize_street_layout,
     site_mentions,
     site_part,
 )
@@ -168,6 +170,15 @@ def _site_part_key(label):
 
 def numbered_address_parts(label):
     """Expand explicit house numbers with one shared street, preserving unit labels."""
+    # A bare numeric parenthesis after the door lists its alternate doors.
+    # Keep other parentheses (units, APNs and annotations) on the original label.
+    alternate = re.fullmatch(
+        r"\s*(\d+[a-z]?)\s*\(\s*(\d+[a-z]?(?:\s*[/&,]\s*\d+[a-z]?)*(?:\s*/\s*ADU)?)\s*\)\s*([a-z].*)",
+        label, re.I,
+    )
+    if alternate:
+        doors = [alternate[1], *re.findall(r"\d+[a-z]?", alternate[2], re.I)]
+        return [f"{door} {alternate[3]}" for door in dict.fromkeys(doors)]
     ranges = re.split(r"\s+(?:&|and)\s+(?=\d+-\d+\s+[a-z])", label, flags=re.I)
     if len(ranges) > 1 and all(re.match(r"^\s*\d+-\d+\s+", r) for r in ranges):
         return ranges
@@ -204,6 +215,9 @@ def project_label_positions(value, resolver, count=None):
     if not isinstance(value, str) or (count is not None and len(ordinary) in (0, 1, count)):
         # Exact positional alignment wins, including an empty middle item.
         return ordinary
+    normalized = join_site_qualifiers(value)
+    if normalized != value:
+        return project_label_positions(normalized, resolver, count=count)
     labels = re.split(r"(?<!\|)\|(?!\|)", value)
     if count is not None and len(labels) not in (1, count):
         return ordinary
@@ -450,7 +464,8 @@ def _directory_address_cores(name: str) -> list[str]:
 
 def _project_name_doors(name: str) -> set[str]:
     doors = {_door_number(core) for core in _directory_address_cores(name)} - {""}
-    doors.update(match.group(1) for match in _ADDRESS_DOOR_RE.finditer(_name_key(name)))
+    doors.update(match.group(1) for label in numbered_address_parts(name)
+                 for match in _ADDRESS_DOOR_RE.finditer(_name_key(label)))
     return doors
 
 
@@ -815,8 +830,39 @@ class ProjectIndex:
                     return self._wrap(site.caption, self.by_id[uid.upper()], "alias", 1.0)
         return None
 
+    def _complete_street_label(self, site):
+        """Complete a short street only from full addresses that agree at this door."""
+        if not site.door or site.suffix or not site.street:
+            return site
+        attested = set(self.door_evidence.get(site.door, ()))
+        for labels in self.catalog_sites.get(site.door, {}).values():
+            attested.update(labels)
+        candidates = []
+        for label in attested:
+            if not label.suffix or (site.part and label.part and label.part != site.part):
+                continue
+            road = re.sub(r"\s+(?:ca|california)$", "", site.street)
+            if label.city and road.endswith(" " + label.city):
+                road = road[:-(len(label.city) + 1)]
+            elif site.city and label.city and site.city != label.city:
+                continue
+            if road in DIRECTIONS and road not in label.direction:
+                continue
+            if (road == label.street
+                    or len(road) >= 4 and label.street.startswith(road + " ")
+                    or len(road) == 1 and label.street.startswith(road)
+                    or len(road) >= 6 and sorted(road) == sorted(label.street)):
+                candidates.append(label)
+        roads = {(row.street, row.suffix) for row in candidates}
+        cities = {row.city for row in candidates if row.city}
+        if len(roads) == 1 and len(cities) <= 1:
+            street, suffix = next(iter(roads))
+            return replace(site, street=street, suffix=suffix,
+                           city=site.city or next(iter(cities), ""))
+        return site
+
     def match_site(self, site):
-        site = self._located_site(site)
+        site = self._complete_street_label(self._located_site(site))
         owners = self.catalog_sites.get(site.door, {})
         reviewed = self._reviewed_lot(site)
         if reviewed:
@@ -1011,7 +1057,7 @@ class ProjectIndex:
 
     def original_caption(self, site):
         # Resolve against the whole source vocabulary, independent of row order.
-        site = self._located_site(site)
+        site = self._complete_street_label(self._located_site(site))
         neighbors = self.original_sites.get(site.door, ())
         def stem(street):
             street = re.sub(r"^the ", "", street)
@@ -1496,7 +1542,7 @@ class ProjectResolver:
         if shorthand:
             number, direction = shorthand.groups()
             labels = {s for s in self.index.door_evidence.get(number, ()) if s.suffix
-                      and (not s.direction or direction.lower() in s.direction)}
+                      and direction.lower() in s.direction}
             labels.update(s for group in self.index.catalog_sites.get(number, {}).values() for s in group
                           if direction.lower() in s.direction)
             targets = {}
@@ -1660,8 +1706,65 @@ class ProjectResolver:
             return self._from_project(text, candidates[0], "address_evidence", 1.0, "suggested")
         return None
 
+    def _year_address(self, text):
+        """Strip an invoice-year prefix only when the remaining door has street evidence."""
+        prefix = re.fullmatch(r"(19[89]\d|20[0-3]\d)-(\d{1,6})\s+(.+)", text)
+        if prefix is None or (0 < int(prefix[2]) - int(prefix[1]) <= 100):
+            return ""
+        original = site_mentions(text, project_field=True)
+        if len(original) != 1 or self.index.catalog_sites.get(original[0].door):
+            return ""
+        candidate = prefix[2] + " " + prefix[3]
+        sites = site_mentions(candidate, project_field=True)
+        if len(sites) != 1:
+            return ""
+        site = self.index._located_site(sites[0])
+        observed = set(self.index.door_evidence.get(site.door, ()))
+        for labels in self.index.catalog_sites.get(site.door, {}).values():
+            observed.update(labels)
+        if any(label.suffix and replace(site, part="").same_street(replace(label, part=""))
+               for label in observed):
+            return candidate
+        return ""
+
     def _qualified_caption(self, text):
         """Interpret short forms only inside an explicitly declared project field."""
+        if directional := self._directional_destination(text):
+            return directional
+        compact_lot = re.fullmatch(r"(.+?)\s*\|\s*(\d{1,2}[a-z]?)", text, re.I)
+        if compact_lot:
+            sites = site_mentions(compact_lot[1], project_field=True)
+            if len(sites) == 1 and sites[0].door and sites[0].suffix:
+                match = self.index.match_site(sites[0])
+                if match and match.is_matched:
+                    raw = match.raw_match or match.matched
+                    root = raw.parent_id or raw.project_id
+                    suffix = re.compile(r"\s+-\s+(?:(?:lot|unit)\s+)?0*" + re.escape(compact_lot[2]) + r"$", re.I)
+                    choices = [p for p in self.index.all if p.parent_id == root and suffix.search(p.name)]
+                    if len(choices) == 1:
+                        chosen = self.index.accounting_project(choices[0])
+                        return [self._from_project(text, chosen, "site_part", 1.0, "confirmed")]
+
+        door_part = re.fullmatch(r"(\d{1,6})\s+(?:([nsew])\s+)?((?:lot|unit|apt|j?adu)\b.*)", text, re.I)
+        if door_part:
+            door, direction, qualifier = door_part.groups()
+            part, rest = site_part(qualifier)
+            if part and not rest.strip():
+                labels = set(self.index.door_evidence.get(door, ()))
+                for sites in self.index.catalog_sites.get(door, {}).values():
+                    labels.update(sites)
+                labels = {label for label in labels if label.part == part and label.suffix
+                          and (not direction or direction.lower() in label.direction)}
+                targets = {}
+                for label in labels:
+                    match = self.index.match_site(label)
+                    result = (self._from_project(text, match.matched, "site_part", match.score, "suggested")
+                              if match and match.is_matched
+                              else ProjectResolution(text, original_name=self.index.original_caption(label)))
+                    targets[result.key] = result
+                if len(targets) == 1:
+                    return list(targets.values())
+
         # The project column sometimes joins a street and its road type.
         compact = re.fullmatch(r"([a-z]{3,}?)(avenue|ave|blvd|road|rd|street|st|drive|dr|lane|ln|court|ct)", text, re.I)
         if compact:
@@ -1704,11 +1807,14 @@ class ProjectResolver:
                     parent = self.index.child_to_parent.get(project.project_id.upper())
                     if parent and re.search(r",\s*" + re.escape(city.strip()) + r"\s*,", parent.name, re.I):
                         return [replace(scoped, raw_token=text)]
+        # A comma-delimited SB9 note describes dwellings within the lot.
+        # Keep a literal "Lot 4 Unit 2" as a physical subaddress.
+        lot_caption = re.split(r",\s*SB9\b", text, maxsplit=1, flags=re.I)[0]
         parcel = re.fullmatch(
             r"([a-z][a-z .]+?)\s*[,(-]?\s*(?:lots?\s*#?\s*(\d+[a-z]?(?:\s*(?:&|and|,)\s*\d+[a-z]?)*))?"
-            r"(?:\)\s*[a-z ,]+|_[a-z]+_\d+|\s+[-,]\s*[^|\n]+)?", text, re.I)
+            r"(?:\)\s*[a-z ,]+|_[a-z]+_\d+|\s*[,]\s*[^|\n]+|\s+-\s+[^|\n]+)?", lot_caption, re.I)
         if (parcel and self.index.parcel_lots and
-                not re.search(r"\b(?:unit|apt|suite|j?adu)\s*#?\s*\w", text, re.I)):
+                not re.search(r"\b(?:unit|apt|suite|j?adu)\s*#?\s*\w", lot_caption, re.I)):
             road = _name_key(parcel[1]).replace(".", "")
             words = road.split()
             if words and words[-1] in SUFFIXES:
@@ -1781,9 +1887,9 @@ class ProjectResolver:
                         and (not locality or s.city and locality.casefold().startswith(s.city))]
             if len({s.caption for s in attested}) == 1 and len({s.city for s in attested if s.city}) <= 1:
                 return self.field_projects(attested[0].caption, project_field=True)
-        if m := re.fullmatch(r"(\d+)(?:\s+-\s*|\s*-\s+)(\d+)\s+([a-z][a-z .]+)", text, re.I):
+        if m := re.fullmatch(r"(\d+)(?:\s+-\s*|\s*-\s+)(\d+)\s+([a-z][^|\n]+)", text, re.I):
             ends = [self.field_projects(f"{n} {m[3]}", project_field=True) for n in m.groups()[:2]]
-            if all(len(end) == 1 and end[0].project_id for end in ends):
+            if all(len(end) == 1 for end in ends) and any(end[0].project_id for end in ends):
                 return list({end[0].key: end[0] for end in ends}.values())
         if m := re.fullmatch(r"(\d+)\s+\((\d+)\)\s+([a-z][a-z .]+?)(?:\s+-\s+.+)?", text, re.I):
             # A parenthesized alternative is one declared site. Keep the joint
@@ -1854,9 +1960,11 @@ class ProjectResolver:
             explicit = self.resolve_token(text)
             return [explicit] if explicit.project_id else []
         if project_field:
-            qualified = self._qualified_caption(text)
-            if qualified:
-                return qualified
+            text = join_site_qualifiers(text)
+            if related := self._qualified_caption(text):
+                return related
+            if invoice := self._year_address(text):
+                return self.field_projects(invoice, project_field=True)
         if project_field and re.fullmatch(r"[a-z]+(?: [a-z]+){1,5}", authority_key):
             words = authority_key.split()
             owners = {uid for pos in range(1, len(words)) for uid in self.index.development_ranges.get(
@@ -1958,7 +2066,7 @@ class ProjectResolver:
                     ):
                         results.setdefault(resolved.project_id, resolved)
                         continue
-                probe = coded[2] if coded else label
+                probe = normalize_street_layout(coded[2] if coded else label)
                 for line in probe.splitlines():
                     if WRONG_ADDRESS.search(line):
                         continue

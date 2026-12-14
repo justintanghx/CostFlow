@@ -235,6 +235,7 @@ def _site(match, tail):
     locality_part = re.match(r"^\s*,?\s*([a-z]+(?: [a-z]+){0,2}?)\s*[,;-]?\s+(?=lots?\b|units?\b)", remaining, re.I)
     if not qualifier and locality_part and not NON_SITE.search(locality_part[1]):
         qualifier, remaining = site_part(remaining[locality_part.end():])
+    remaining = re.sub(r"^\s*,?\s*area of\s+", " ", remaining, flags=re.I)
     city = LOCALITY.match(remaining)
     city_name = (city[1] or city[3]).lower() if city else (locality_part[1].lower() if locality_part else "")
     if city:
@@ -300,13 +301,41 @@ def property_references(text):
     return refs
 
 
+def join_site_qualifiers(text):
+    """Join an address and its qualifier across a descriptive double bar."""
+    return re.sub(r"\s*\|\|\s*(?=(?:lots?|units?|suite|apt|apartment|j?adu)\b)", " ", text, flags=re.I)
+
+
+def _ordinal(number):
+    value = int(number)
+    ending = "th" if 10 < value % 100 < 14 else {1: "st", 2: "nd", 3: "rd"}.get(value % 10, "th")
+    return str(value) + ending
+
+
+def normalize_street_layout(text):
+    road_type = rf"(?=\s+{SUFFIX}\b)"
+    # Restrict ordinal repair to a street number after a house number. This
+    # does not turn a standalone number or a bare direction into an address.
+    prefix = r"(\b\d+[a-z]?\s+(?:(?:north|south|east|west|[nsew])\.?\s+){0,2})"
+    text = re.sub(prefix + r"(\d{1,3})\s+(?:st|nd|rd|th)" + road_type,
+                  lambda m: m[1] + _ordinal(m[2]), text, flags=re.I)
+    text = re.sub(r"(\b\d+[a-z]?)\s+(\d{1,3})(?:st|nd|rd|th)?\s+"
+                  r"(north|south|east|west|[nsew])\.?" + road_type,
+                  lambda m: f"{m[1]} {m[3]} {_ordinal(m[2])}", text, flags=re.I)
+    text = re.sub(prefix + r"(\d+)(?=\s+st(?:reet)?\b)",
+                  lambda m: m[1] + _ordinal(m[2]), text, flags=re.I)
+    # A leading Unit belongs to the larger address, never to its own door.
+    return re.sub(
+        START + rf"(?P<door>{DOOR})\s+(?P<part>(?:unit|apt|apartment|suite|ste)\s*#?\s*[a-z]?\d+[a-z]?)"
+        rf"\s+(?P<road>(?:{WORD}\.?\s+){{1,5}}?{SUFFIX})\b",
+        lambda m: f"{m['door']} {m['road']} {m['part']}",
+        text, flags=re.I,
+    )
+
+
 def site_mentions(value, *, project_field):
     text = unicodedata.normalize("NFKC", str(value or "")).strip()
-    def numbered_street(m):
-        n = int(m[2])
-        ending = "th" if 10 < n % 100 < 14 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
-        return m[1] + str(n) + ending
-    text = re.sub(r"(\b\d+[a-z]?\s+(?:(?:north|south|east|west|[nsew])\.?\s+){0,2})(\d+)(?=\s+st(?:reet)?\b)", numbered_street, text, flags=re.I)
+    text = normalize_street_layout(join_site_qualifiers(text))
     text = expense_site_text(text).replace("_", " - ")
     text = re.sub(r"\ball\s+(?:lots|units)\b(?:\s*,)?", " ", text, flags=re.I)
     text = re.sub(r"[,;；\s]*[;；]\s*(?=(?:lots?|units?|suite|apt|j?adu)\b)", " ", text, flags=re.I)
@@ -392,6 +421,11 @@ def site_mentions(value, *, project_field):
             )
             qualifier, _ = site_part(segment[street.end() :].lstrip("."))
             if qualifier or project_field:
+                ordinals = "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split()
+                words = bare.split()
+                if words[-1] in ordinals:
+                    words[-1] = _ordinal(ordinals.index(words[-1]) + 1)
+                bare = " ".join(words)
                 mentions.append(
                     Site(
                         "",
