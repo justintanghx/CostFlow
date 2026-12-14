@@ -762,6 +762,49 @@ def test_closed_lot_range_allocates_to_each_registered_lot():
     assert unresolved.details[0].project_id == "raw:West Cedar Ave Lot 3-6"
 
 
+def test_lot_range_uses_numbered_children_and_their_accounting_parent():
+    parent = make_project("PARENT", "719 Fir Avenue, Example City", participates_in_cost=True)
+    children = [make_project(f"L{number}", f"719 Fir Ave - {number:02}", parent.project_id,
+                             participates_in_cost=False) for number in range(1, 5)]
+    result = adapt("719 Fir Ave, Lot 1-4", projects=resolver([parent, *children]))
+    assert [(item.project_id, item.amount_minor) for item in result.details] == [("PARENT", 1113)]
+
+
+def test_global_project_uses_a_site_from_the_same_expense_first():
+    result = adapt("All Projects", work="Job site: 123 Maple Avenue")
+    assert [(item.project_id, item.amount_minor) for item in result.details] == [("A", 1113)]
+    assert [item.project_id for item in adapt("All Projects", work="office overhead").details] == ["ALL"]
+
+
+def test_slash_after_zip_cannot_create_a_house_number():
+    result = adapt("123 Maple Ave, Example City, CA 94555/456 Birch St, Example City, CA 94556")
+    assert [(item.project_id, item.amount_minor) for item in result.details] == [("A", 557), ("B", 556)]
+
+
+def test_derived_summary_cannot_add_a_zip_as_a_third_header_site():
+    header = "123 Maple Ave, Example City, CA 94555 & 456 Birch St, Example City, CA 94556"
+    source = {"source_key": "speed_lark", "source_record_id": "original", "amount": "15",
+              "sw_project_addr": header, "desc_project_addr": "94555 Birch St | 456 Birch St | 123 Maple Ave"}
+    result = adapt_source_transaction(source, project_resolver=resolver(),
+        vendor_resolver=VendorResolver(VendorIndex([])), code_index=CostCodeIndex([]),
+        structured_details=[{"source_item_id": "original", "amount": "15", "project": header,
+                             "header_project": header, "work_description": "Shared site expense"}])
+    assert [(item.project_id, item.amount_minor) for item in result.details] == [("A", 750), ("B", 750)]
+
+
+def test_verified_street_zip_can_correct_locality_without_merging_other_doors():
+    known = make_project("KNOWN", "550 Grove Ave, Alpha City, CA 94555")
+    index = ProjectIndex([known], original_names=[
+        "550 Grove Ave, Gamma City, CA 94555", "550 Grove Ave, Alpha City, CA 94555",
+    ])
+    finder = ProjectResolver(index)
+    assert [hit.project_id for hit in finder.declared_site_projects("550")] == ["KNOWN"]
+    assert [hit.project_id for hit in finder.field_projects(
+        "550 Grove Ave, Gamma City, CA 94555", project_field=True)] == ["KNOWN"]
+    for label in ("550 Grove Ave, Gamma City, CA 94556", "551 Grove Ave, Alpha City, CA 94555"):
+        assert not any(hit.project_id for hit in finder.field_projects(label, project_field=True))
+
+
 def test_short_address_does_not_unify_confirmed_different_cities():
     catalog = [
         make_project("A", "874 Camino De Oro, Mountain View, CA 94040"),

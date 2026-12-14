@@ -17,6 +17,26 @@ VENDORS = VendorResolver(VendorIndex([Vendor("V1", "Contract Supplier")]))
 CODES = CostCodeIndex([CostCodeEntry("06-11-0030", "Framing")])
 
 
+def test_bound_payment_recipient_can_fill_display_without_claiming_contract():
+    from costflow.integrations.native_approval_source import SCHEMA
+    from costflow.services.supplier_identity import observed_vendor_resolution
+
+    row = {
+        "source_key": "payment_lark", "source_record_id": "original", "request_no": "R1",
+        "amount": "100", "payee": "",
+        "original_form": {"schema": SCHEMA, "source_identity": ["payment_lark", "original"],
+                          "approval_code": "bd3715b7-879f-4014-b3cb-43d3eff9fdb5",
+                          "request_no": "R1", "total_minor": 10000, "currency": "USD",
+                          "instance_code": PAYMENT, "tenant_key": "example", "native_details": [],
+                          "contract_supplier": "", "observed_payment_recipient": "Contract Supplier"},
+    }
+    result = observed_vendor_resolution(row, VENDORS)
+    assert (result.vendor_name, result.vendor_id, result.method) == (
+        "Contract Supplier", "", "verified_payment_recipient",
+    )
+    assert not observed_vendor_resolution({**row, "request_no": "different"}, VENDORS).vendor_name
+
+
 def payment_source():
     identity = ["payment_lark", "preserved-source-id"]
     return {

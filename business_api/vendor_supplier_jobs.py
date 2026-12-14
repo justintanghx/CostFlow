@@ -37,8 +37,8 @@ SUPPLIER_ROLLUP_KEY = "supplier_rollup"
 # This migration supports exactly the retained old matcher and this candidate.
 # A version label alone is not evidence that the matching implementation agrees.
 _POLICY_MATCHER_HASHES = {
-    "vendor_names.v9": {("f06406217aedfa697df6d7c934114ccba31f11e784eea01bfbe57f5c91b50e56",
-                         "096de15de73afd5e2b6a862c6a8acc846f375e9396c7dc9218c652a856942fe9",
+    "vendor_names.v9": {("3200a637a80a703a3e3279f25e4cdc7ee02cf07200450ea6232ca04d808ecb5d",
+                         "fade7dda5f1b69ee7598b71cba491e8ecc829a76315620e7e18317af43159814",
                          "01a8f0f34feb6e3fd4b0a8bf935d9eda575550db68b9f0e8c607f8601cbfa06e",
                          "653811ba31fa9ba5b80a207fecc1e0457b1ead037a456a588f0dbfabde0324ad")},
     "vendor_names.v7": {("9682760d41a3e73e642428e77cc760c823d47dbdce6766c1179aa989d546eeae",
@@ -77,7 +77,7 @@ _POLICY_MATCHER_HASHES = {
 
 
 _SUPPLIER_EVIDENCE_HASHES = {
-    "vendor_names.v9": "1d2f2b4515a9f6a4aeca419bb9c6fcb1912085512f1ca51f43e05391cef09005",
+    "vendor_names.v9": "58ad278ecdccbd0653ff8e7bb3e260870469cd4d9eb253d1e39da47ae6fd15d1",
     "vendor_names.v7": "01a19e27e875f6b9e558516d5725df99fe319a4fb501bf2494c448c4213bbf83",
     "vendor_names.v8": "075028dc31ed93a14dc5c446fdeae174c5f340280ae7680b587237864cf2cf07",
 }
@@ -86,7 +86,7 @@ _SUPPLIER_EVIDENCE_HASHES = {
 _V8_RAMP_EVIDENCE_SHA256 = "8072c0420d9f5811b5eb7c709d9b984dbf2131b5f6f884e60434f06a7a4d533f"
 
 
-_V8_LINKED_SUPPLIER_SHA256 = "ebed483e3e44304b9ba7ba470476f48b3794876ce33041f51d6347070d367aef"
+_V8_LINKED_SUPPLIER_SHA256 = "f49459b41ec8b7bc689a31fa1556bd998f94d8fe0f5a55e18f11b57dcaa9cddc"
 
 
 def require_recognition_runtime_policy():

@@ -47,6 +47,7 @@ from costflow.project_addresses import (
     expense_site_text,
     join_site_qualifiers,
     normalize_street_layout,
+    separate_postal_address_list,
     site_mentions,
     site_part,
 )
@@ -904,13 +905,11 @@ class ProjectIndex:
                             and city[len(site.city):].isalpha())
                            or (len(site.city) >= 2 and site.city == "".join(w[0] for w in city.split()))}
             if site.postal_code and site.city not in cities:
-                # Only the identical ZIP, door, street and unit can corroborate a
-                # city spelling change; a genuinely different city stays distinct.
+                # The same door, street, unit and ZIP can corroborate the
+                # directory locality when the stated city has no catalog match.
                 corroborated = {label.city for labels in owners.values() for label in labels
                     if label.city and label.postal_code == site.postal_code
-                    and site.same_street(replace(label, city=site.city))
-                    and len(label.city) == len(site.city)
-                    and sum(a != b for a, b in zip(label.city, site.city, strict=True)) == 1}
+                    and site.same_street(replace(label, city=site.city))}
                 if len(corroborated) == 1:
                     site = replace(site, city=corroborated.pop())
             if site.city not in cities and len(completions) == 1:
@@ -990,6 +989,13 @@ class ProjectIndex:
             return False
         if a == b:
             return True
+        if (site.suffix and site.suffix == label.suffix and not site.city and not site.postal_code
+                and min(len(a), len(b)) >= 3 and a.isalpha() and b.isalpha()):
+            if (len(a) == len(b) and len(a) >= 4 and a[0] == b[0] and a[-1] == b[-1]
+                    and sum(x != y for x, y in zip(a, b, strict=True)) == 1):
+                return True
+            if re.sub(r"(.)\1+", r"\1", a) == re.sub(r"(.)\1+", r"\1", b):
+                return True
         # Vowel substitutions or transpositions preserve the consonant sequence.
         # Require the same house, road type, word length and initial letters.
         consonants = re.sub("[aeiou]", "", a)
@@ -1034,7 +1040,8 @@ class ProjectIndex:
                         self.declared_sites_by_street.setdefault(site.street, set()).add(site)
                     if site.door and not site.suffix and re.fullmatch(r"[a-z]{4,}", site.street):
                         self.declared_streets.setdefault(site.door, set()).add(site)
-                    if site.door and (site.suffix or (site.city in self.directory_cities and not site.city_hint)):
+                    if site.door and (site.suffix or (site.city and not site.city_hint
+                                                     and (site.postal_code or site.city in self.directory_cities))):
                         located = self._located_site(site)
                         # A bare door cannot dismiss a conflicting trailing city
                         # just because the city is absent from the standard directory.
@@ -1069,7 +1076,7 @@ class ProjectIndex:
             street = re.sub(r"^the ", "", street)
             street = re.sub(r"^mac(?=[a-z])", "mc", street)
             return re.sub(r"^cam(?= de )", "camino", street)
-        spellings = [s for s in neighbors if s.suffix and (
+        spellings = [s for s in neighbors if (s.suffix or s.city and s.postal_code) and (
             stem(s.street) == stem(site.street) or (
                 len(site.street) >= 6 and s.street[:2] == site.street[:2]
                 and sorted(s.street) == sorted(site.street)))
@@ -1627,9 +1634,6 @@ class ProjectResolver:
         if owners:
             project = next(iter(owners.values()))
             for site in history:
-                if site.city and site.city not in {"etc"} and not self.index._located_site(site).city and not any(
-                        site.city in _name_key(project.name) for project in owners.values()):
-                    return [fallback]
                 match = self.index.match_site(site)
                 if match and match.method == "alias" and site.part:
                     # A reviewed lot can bill to a different civic address.
@@ -1707,9 +1711,11 @@ class ProjectResolver:
             return None
         candidates = [p for p in self.index.by_door.get(doors[0], ())
                       if set(doors) <= self.index._project_doors[id(p)]
-                      and re.search(r",\s*" + re.escape(locality) + r"\s*,", p.name, re.I)]
-        if len(candidates) == 1:
-            return self._from_project(text, candidates[0], "address_evidence", 1.0, "suggested")
+                      and any(s.city == locality or s.city.startswith(locality + " ")
+                              for s in self.index.catalog_sites.get(doors[0], {}).get(p.project_id, ()))]
+        owners = {p.project_id: p for p in map(self.index.accounting_project, candidates)}
+        if len(owners) == 1:
+            return self._from_project(text, next(iter(owners.values())), "address_evidence", 1.0, "suggested")
         return None
 
     def _year_address(self, text):
@@ -1759,13 +1765,17 @@ class ProjectResolver:
             first, last = int(first), int(last)
             key = _site_part_key(f"{road} Lot {first}")
             if key and 0 < first <= last:
-                lots = [self.index._site_parts.get((*key[:3], f"lot {number}"), ())
-                        for number in range(first, last + 1)]
-                if all(len(options) == 1 for options in lots):
-                    targets = [self._from_project(text, options[0], "site_part", 1.0, "confirmed")
-                               for options in lots]
+                targets = []
+                for number in range(first, last + 1):
+                    options = self.index._site_parts.get((*key[:3], f"lot {number}"), ())
+                    target = (self._from_project(text, self.index.accounting_project(options[0]),
+                                                 "site_part", 1.0, "confirmed") if len(options) == 1
+                              else self._qualified_child(f"{road} | {number}") if not options else None)
+                    if target:
+                        targets.append(replace(target, raw_token=text))
+                if len(targets) == last - first + 1:
                     return list({target.key: target for target in targets}.values())
-                if (key[0] and key[2]) or any(lots):
+                if (key[0] and key[2]) or targets:
                     # Do not allocate the whole expense to the first known lot.
                     return [ProjectResolution(text, original_name=text)]
         if directional := self._directional_destination(text):
@@ -1940,7 +1950,7 @@ class ProjectResolver:
     def accounting_destination(self, result):
         """Bind a recovered single-site caption before splitting amounts by owner."""
         name = result.original_name
-        if result.project_id or not name or result.state == "ignored":
+        if result.project_id or not name or result.state == "ignored" or result.method == "location_conflict":
             return result
         key = _name_key(name)
         if re.fullmatch(r"\d{1,6}(?:\s*[nsew])?", name, re.I) and key not in self.aliases:
@@ -2041,7 +2051,7 @@ class ProjectResolver:
                     intersection = " & ".join(sorted(road[0].caption for road in roads))
                     return [ProjectResolution(text, original_name=f"{intersection}, {cross[3].strip().title()}")]
         results = {}
-        text = expense_site_text(text)
+        text = expense_site_text(separate_postal_address_list(text))
         for component in project_label_positions(text, self):
             if "||" in component:
                 component = project_label_address(component, self)
@@ -2151,7 +2161,8 @@ class ProjectResolver:
                         else:
                             resolved = self._from_project(caption, match.matched, match.method, match.score, "suggested")
                     elif site.door and self.index.catalog_sites.get(site.door) and _name_key(caption) not in self.aliases:
-                        resolved = ProjectResolution(caption, state="ambiguous" if match else "unmatched")
+                        resolved = ProjectResolution(caption, state="ambiguous" if match else "unmatched",
+                                                     method="location_conflict" if site.city and site.postal_code else "none")
                     else:
                         resolved = self.resolve_token(caption)
                         # A named development without a door cannot acquire a

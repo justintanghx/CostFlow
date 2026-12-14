@@ -1632,6 +1632,8 @@ async def _source_rows(
           fg_door_numbers,desc_project_addr,sw_project_addr,split_row_type,
           split_basis,remark,source_sheet,source_record_id,
           """ + RAMP_SUPPLIER_EVIDENCE_SQL + """ as ramp_source_evidence,
+          case when source.source_key='ramp' then source.raw_json::jsonb #>> '{canonical,project}' end
+              as ramp_project_observation,
           (select coalesce(jsonb_object_agg(input.key,input.value),'{}'::jsonb)
            from (values
              ('_original_form',coalesce(nullif(source.raw_json::text,''),'{}')::jsonb->'_original_form'),
@@ -1671,8 +1673,11 @@ async def _source_rows(
         candidates = []
         for source in batch:
             ramp = source.pop("ramp_source_evidence", None)
+            ramp_project = source.pop("ramp_project_observation", None)
             if ramp:
                 source["raw_json"] = {**_json_dict(source.get("raw_json")), **ramp}
+            if ramp_project:
+                source["raw_json"]["canonical"] = {"project": ramp_project}
             if source.get("source_key") not in {"speed_lark", "payment_lark"}:
                 continue
             packet = _json_dict(source.get("raw_json")).get("_original_form")
@@ -1680,8 +1685,9 @@ async def _source_rows(
                 candidates.append((source, {**source, "original_form": packet}))
         await enrich_sources(cur, ORG_ID, [row for _, row in candidates])
         for source, row in candidates:
-            if row.get("linked_supplier_name"):
-                source["linked_supplier_name"] = row["linked_supplier_name"]
+            for evidence_field in ("linked_supplier_name", "observed_payment_recipient"):
+                if row.get(evidence_field):
+                    source[evidence_field] = row[evidence_field]
     for source in sources:
         source["_original_source"] = deepcopy(source)
     sources = await _apply_source_overrides(

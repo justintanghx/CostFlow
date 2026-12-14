@@ -40,6 +40,41 @@ def dictionary_cost_code(value: str, index) -> str:
     return str(getattr(entry, "code", token)) if entry is not None else ""
 
 
+def flow_dictionary_cost_code(value: str, index, detail_text="") -> str:
+    """Resolve legacy approval codes using the flow dictionary's exact identities."""
+    if code := dictionary_cost_code(value, index):
+        return code
+    items = source_cost_code_items(value)
+    if not items or len(set(items)) != 1:
+        return ""
+    token = items[0]
+    if not re.fullmatch(r"0\d{2}-\d{4}", token):
+        return ""
+    code = explicit_cost_code(token)
+    if exact_cost_code_entry(code, index) is None:
+        return ""
+    if not code.endswith("-0000") or not detail_text:
+        return code
+    # The old category can describe both labor and materials. Only narrow it
+    # when this expense names one specific child in that same dictionary family.
+    def words(text):
+        return re.sub(r"\bmaterials\b", "material", " ".join(re.findall(r"\w+", text.casefold())))
+
+    description = words(str(detail_text))
+    if re.search(r"\b(?:material (?:and )?(?:labor|installation|subcontractor)"
+                 r"|(?:labor|installation|subcontractor) (?:and )?material)\b", description):
+        return code
+    mapping = getattr(index, "by_code", index)
+    matches = set()
+    for child, entry in mapping.items():
+        if child == code or not child.startswith(code[:-4]):
+            continue
+        label = words(str(getattr(entry, "description", "") or ""))
+        if " " in label and re.search(r"\b" + re.escape(label) + r"\b", description):
+            matches.add(child)
+    return next(iter(matches)) if len(matches) == 1 else code
+
+
 def normalise_cost_code(value: str) -> str:
     text = str(value or "").strip()
     # Legacy Speed/Lark exports compact the canonical three segments as

@@ -55,6 +55,7 @@ def _approved_name(instance):
 
 async def enrich_sources(cur, org_id, rows):
     """Join by tenant, instance and request, without changing the stored source packet."""
+    from costflow.integrations.native_approval_source import native_payment_recipient
     from costflow.integrations.original_form_input_status import bind_original_form_input
 
     sources = defaultdict(lambda: defaultdict(list))
@@ -71,21 +72,26 @@ async def enrich_sources(cur, org_id, rows):
 
     for (tenant, template), by_code in sources.items():
         control, label = _CONNECT[template]
-        # Send only the specified connect controls over the database connection.
+        # Send only the specified supplier and recipient controls.
         # Older provider responses encode the form array inside a JSON string.
         await cur.execute("""
             select instance_code,serial_number,jsonb_path_query_array(
                 case when instance->>'form' is json array then (instance->>'form')::jsonb else '[]'::jsonb end,
-                '$[*] ? (@.id == $id && @.name == $label && @.type == "connect")',
-                jsonb_build_object('id',%s::text,'label',%s::text)) as controls
+                '$[*] ? ((@.id == $id && @.name == $label && @.type == "connect")
+                           || ($payment == true && @.name == "Payee Name" && @.type == "input"))',
+                jsonb_build_object('id',%s::text,'label',%s::text,'payment',%s::boolean)) as controls
             from business_native_approval_instances where org_id=%s and tenant_key=%s
             and approval_code=%s and instance_code=any(%s::uuid[])
-            """, (control, label, org_id, tenant, template, list(by_code)))
+            """, (control, label, template == PAYMENT, org_id, tenant, template, list(by_code)))
         targets = defaultdict(list)
         for record in await cur.fetchall():
             code = str(record["instance_code"])
+            matched = [row for row in by_code[code] if row["request_no"] == record["serial_number"]]
+            if template == PAYMENT and (recipient := native_payment_recipient(record["controls"])):
+                for row in matched:
+                    row["observed_payment_recipient"] = recipient
             for ref in supplier_links({"approval_code": template, "form": record["controls"]}):
-                targets[ref].extend(r for r in by_code[code] if r["request_no"] == record["serial_number"])
+                targets[ref].extend(matched)
         if targets:
             await cur.execute("""
                 select instance_code,instance from business_native_approval_instances

@@ -31,7 +31,7 @@ from costflow.services.contract_source_allocation import (
     money_minor,
 )
 from costflow.services.cost_code_utils import (
-    dictionary_cost_code,
+    flow_dictionary_cost_code,
     source_cost_code_items,
     source_has_code,
 )
@@ -228,6 +228,22 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
     declared = str(entry.get("project") or "").strip()
     header = str(entry.get("header_project") or "").strip()
     primary = declared or header
+    global_project = " ".join(primary.casefold().split()) in {"all project", "all projects"}
+    if global_project:
+        primary = ""
+    # Some retained source adapters supplied the preceding location's ZIP
+    # as the next line item's door. Repair only against the original list.
+    original_sites = str(source.get("sw_project_addr") or "")
+    if primary and primary != original_sites and re.match(r"^\d{5}\b", primary):
+        declared_sites = site_mentions(primary, project_field=True)
+        if len(declared_sites) == 1:
+            [site] = declared_sites
+            original = site_mentions(original_sites, project_field=True)
+            if any(other.postal_code == site.door and other.door != site.door for other in original):
+                candidates = {other.caption for other in original if other.door and other.door != site.door
+                              and replace(site, door=other.door).same_street(other)}
+                if len(candidates) == 1:
+                    primary = candidates.pop()
     if not primary:
         # A school district may name both sites in one RFP fee in either order.
         district = re.match(r"([A-Z]{2,8}USD) RFP FOR ([a-z][a-z '-]+?) & ([a-z][a-z '-]+?)\s*(?:\n|$)", work, re.I)
@@ -522,12 +538,17 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
                       for field in ("sw_project_addr", "desc_project", "desc_details", "desc_reason", "remark", "desc_project_addr"))
     detail_sites = {}
     header_sites = {}
+    global_sites = {}
     declared_door = str(entry.get("project") or "").strip()
     door_only = []
     for pos, (field, value, project_field) in enumerate(fields):
         sites = detail_sites if pos < header_start else header_sites
         if sites is header_sites and detail_sites:
             break
+        if sites is header_sites and header == primary and len(primary_matches) > 1 and primary_sites:
+            # The original multi-site header is complete. A derived address
+            # summary may contain spurious sites and cannot add another charge.
+            return [("header_project", item) for item in primary_matches]
         if not value:
             continue
         if project_field and " ".join(str(value).casefold().split()) in resolver.ignores:
@@ -544,6 +565,12 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
             declared = len(labels) > 1 and door in [str(label).strip() for label in labels]
             if projects or declared or re.search(r"\bat\s+" + door + r"\b", str(entry.get("work_description") or ""), re.I):
                 projects = resolver.declared_site_projects(door)
+        if not projects:
+            continue
+        for item in projects:
+            if " ".join((item.project_name or item.original_name).casefold().split()) in {"all project", "all projects"}:
+                global_sites.setdefault(item.key, (field, item))
+        projects = [item for item in projects if item.key not in global_sites]
         if not projects:
             continue
         found = [(field, item) for item in projects]
@@ -567,7 +594,7 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
         corroborated = [pair for pair in sites if pattern.match(pair[1].raw_token)]
         if corroborated:
             return corroborated
-    return sites or door_only
+    return sites or door_only or list(global_sites.values())
 
 
 def _community_name(label, work, resolver):
@@ -1241,7 +1268,7 @@ def adapt_source_transaction(
         original_code = entry.get("code") or ""
         work = str(entry.get("work_description") or "")
         if source_has_code(original_code):
-            code = dictionary_cost_code(original_code, code_index)
+            code = flow_dictionary_cost_code(original_code, code_index, work)
             if not code:
                 if len(source_cost_code_items(original_code)) > 1:
                     # The project-specific amount is observed. Only its code /

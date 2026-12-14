@@ -14,6 +14,7 @@ CHANNELS = {
     "ea761c59-6afc-4c28-80e0-ebbbcc799443": "speed_lark",
 }
 SCHEMA = "costflow.native-approval.v1"
+PAYMENT_RECIPIENT_FIELDS = frozenset({"Payee Name"})
 STATES = {
     "PENDING": "Under Review",
     "APPROVED": "Approved",
@@ -22,6 +23,15 @@ STATES = {
     "REVERTED": "Recalled",
     "DELETED": "Recalled",
 }
+
+
+def native_payment_recipient(form):
+    """Read a unique typed Payment recipient control."""
+    names = {cell["value"].strip() for cell in form
+             if isinstance(cell, dict) and cell.get("type") == "input"
+             and cell.get("name") in PAYMENT_RECIPIENT_FIELDS
+             and isinstance(cell.get("value"), str) and cell["value"].strip()}
+    return next(iter(names)) if len(names) == 1 else ""
 
 
 def _legacy_amount_controls(instance, form, control, channel):
@@ -221,6 +231,8 @@ def native_source_values(instance, tenant_key, previous=None, *, related_instanc
         "contract_supplier": vendor or payee or "",
         "native_details": details,
     }
+    if channel == "payment_lark" and (recipient := native_payment_recipient(form)):
+        packet["observed_payment_recipient"] = recipient
     if unmarked_inactive:
         packet["unmarked_inactive_amount"] = True
     raw = old.get("raw_json") or {}

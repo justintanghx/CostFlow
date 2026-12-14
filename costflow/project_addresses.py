@@ -333,9 +333,15 @@ def normalize_street_layout(text):
     )
 
 
+def separate_postal_address_list(text):
+    """Separate a state and ZIP from the next civic address."""
+    return re.sub(r"\b((?:CA|SCA|California)\s+\d{5}(?:-\d{4})?)\s*(?:/|&|and)\s*(?=\d+[a-z]?\s+[a-z])",
+                  r"\1; ", text, flags=re.I)
+
+
 def site_mentions(value, *, project_field):
     text = unicodedata.normalize("NFKC", str(value or "")).strip()
-    text = normalize_street_layout(join_site_qualifiers(text))
+    text = normalize_street_layout(join_site_qualifiers(separate_postal_address_list(text)))
     text = expense_site_text(text).replace("_", " - ")
     text = re.sub(r"\ball\s+(?:lots|units)\b(?:\s*,)?", " ", text, flags=re.I)
     text = re.sub(r"[,;；\s]*[;；]\s*(?=(?:lots?|units?|suite|apt|j?adu)\b)", " ", text, flags=re.I)

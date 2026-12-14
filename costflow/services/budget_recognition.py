@@ -403,9 +403,9 @@ def recognize_split_cost_code(
 def _recognize_split_impl(
     cost_code_cell, detail_text, index: CostCodeIndex
 ) -> tuple[str, str, str]:
-    from .cost_code_utils import dictionary_cost_code, source_has_code
+    from .cost_code_utils import flow_dictionary_cost_code, source_has_code
     if source_has_code(cost_code_cell):
-        explicit = dictionary_cost_code(cost_code_cell, index)
+        explicit = flow_dictionary_cost_code(cost_code_cell, index, detail_text)
         if not explicit:
             return ("", "", "unmatched")
         entry = index.get(explicit)

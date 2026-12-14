@@ -760,9 +760,17 @@ def unlisted_supplier_captions(names, retained=()):
 
 def observed_vendor_resolution(row, resolver):
     """Resolve trusted supplier evidence and keep its spelling when unbound."""
-    from costflow.integrations.source_flow_evidence import observed_supplier_name
+    from costflow.integrations.source_flow_evidence import (
+        observed_payment_recipient,
+        observed_supplier_name,
+    )
 
     observed = _name_text(observed_supplier_name(row, resolver))
+    if not observed and (recipient := _name_text(observed_payment_recipient(row))):
+        found = resolver.resolve(recipient)
+        return replace(resolver.resolve(""), raw_name=recipient,
+                       vendor_name=found.vendor_name if found.vendor_id else recipient,
+                       state="suggested", method="verified_payment_recipient")
     result = resolver.resolve(observed)
     if observed.isdecimal():
         # Only the bound processor merchant field can retain a numeric name.

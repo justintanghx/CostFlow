@@ -195,6 +195,44 @@ def invoice_supplier_name(bound, resolver):
     return next(iter(observations.values())) if complete and len(observations) == 1 else ""
 
 
+def _declared_legacy_recipient(source, bound):
+    """Read an explicitly labelled recipient in a verified single-item legacy form."""
+    if (bound.reasons or bound.native_instance or source.get("source_key") not in {"payment_lark", "speed_lark"}
+            or "|" in str(source.get("flow_split_amount") or "")):
+        return ""
+    from costflow.project_map import _name_key, non_supplier_label
+
+    names = {}
+    for field in ("desc_reason", "desc_details", "remark"):
+        for line in str(source.get(field) or "").splitlines():
+            if match := _PAY_TO_LINE.fullmatch(line.strip()):
+                name = match[1].strip()
+                if (not non_supplier_label(name) and not _project_used_as_supplier(name, bound)
+                        and len(name) <= 150 and not re.search(r"[:：@|]|https?://", name, re.I)):
+                    names[_name_key(name)] = name
+    return next(iter(names.values())) if len(names) == 1 else ""
+
+
+def observed_payment_recipient(source):
+    """Recover a recipient's display name without asserting a contract supplier."""
+    from costflow.project_map import non_supplier_label
+
+    if source.get("source_key") != "payment_lark":
+        return ""
+    bound = bind_original_form_input(source)
+    if not bound.native_instance or bound.reasons:
+        return ""
+    raw = source.get("raw_json") or {}
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    packet = source.get("original_form") or raw.get("_original_form", {})
+    name = str(source.get("observed_payment_recipient") or packet.get("observed_payment_recipient") or "").strip()
+    if (len(name) > 150 or non_supplier_label(name) or _project_used_as_supplier(name, bound)
+            or re.fullmatch(r"(?i)(?:see attached|[a-z]{0,8}test|x{2,})[.! ]*", name)):
+        return ""
+    return name
+
+
 def _name_words(name):
     return re.findall(r"[^\W_]+", str(name or "").casefold())
 
@@ -343,7 +381,7 @@ def observed_supplier_name(source, resolver):
                 supplier = bound.contract_supplier
                 if supplier and not non_supplier_label(supplier) and not _project_used_as_supplier(supplier, bound):
                     return _bound_supplier_fallback(source, bound, resolver, supplier)
-                return _bound_supplier_fallback(source, bound, resolver)
+                return _bound_supplier_fallback(source, bound, resolver) or _declared_legacy_recipient(source, bound)
             return _bound_supplier_fallback(source, bound, resolver, name)
     if non_supplier_label(name) and not _numeric_merchant(source, name):
         return ""
