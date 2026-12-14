@@ -1753,6 +1753,21 @@ class ProjectResolver:
 
     def _qualified_caption(self, text):
         """Interpret short forms only inside an explicitly declared project field."""
+        lot_range = re.fullmatch(r"(.+?)[ ,]+lots?\s*#?\s*(\d{1,3})\s*[-–—]\s*(\d{1,3})\.?", text, re.I)
+        if lot_range:
+            road, first, last = lot_range.groups()
+            first, last = int(first), int(last)
+            key = _site_part_key(f"{road} Lot {first}")
+            if key and 0 < first <= last:
+                lots = [self.index._site_parts.get((*key[:3], f"lot {number}"), ())
+                        for number in range(first, last + 1)]
+                if all(len(options) == 1 for options in lots):
+                    targets = [self._from_project(text, options[0], "site_part", 1.0, "confirmed")
+                               for options in lots]
+                    return list({target.key: target for target in targets}.values())
+                if (key[0] and key[2]) or any(lots):
+                    # Do not allocate the whole expense to the first known lot.
+                    return [ProjectResolution(text, original_name=text)]
         if directional := self._directional_destination(text):
             return directional
         if child := self._qualified_child(text):

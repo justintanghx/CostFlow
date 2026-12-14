@@ -747,6 +747,21 @@ def test_descriptive_double_bar_keeps_the_parcel_number_attached():
         assert [hit.project_id for hit in finder.field_projects(text, project_field=True)] == [project_id]
 
 
+def test_closed_lot_range_allocates_to_each_registered_lot():
+    parent = make_project("PARENT", "West Cedar Ave, Example City")
+    lots = [make_project(f"LOT{number}",
+                         f"West Cedar Ave Lot {number} / {100 + number} Oak Avenue (APN: 01-{number})",
+                         parent.project_id) for number in range(1, 5)]
+    finder = resolver([parent, *lots])
+    result = adapt("West Cedar Ave || Lot 01-4", "92500.01", projects=finder)
+    assert [(item.project_id, item.amount_minor) for item in result.details] == [
+        ("LOT1", 2312501), ("LOT2", 2312500), ("LOT3", 2312500), ("LOT4", 2312500),
+    ]
+    unresolved = adapt("West Cedar Ave || Lot 3-6", projects=finder)
+    assert len(unresolved.details) == 1
+    assert unresolved.details[0].project_id == "raw:West Cedar Ave Lot 3-6"
+
+
 def test_short_address_does_not_unify_confirmed_different_cities():
     catalog = [
         make_project("A", "874 Camino De Oro, Mountain View, CA 94040"),
