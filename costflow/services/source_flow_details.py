@@ -313,6 +313,53 @@ def _complete_multisite_lines(text, resolver, found):
     return found
 
 
+def _directory_caption_sites(entry, primary, resolver):
+    """Accept shorthand only with a corroborating observation from the same item."""
+    titles = [re.sub(r"[_]+", " ", str(s).rsplit(".", 1)[0]) for s in entry.get("attachment_names") or ()]
+    if not primary or not titles:
+        return []
+    # The association suffix belongs to the legal entity. Keep a phase
+    # only when the attached document names the same development and phase.
+    association = re.fullmatch(r"([a-z][a-z '-]{2,32})\s+(?:at|@)\s+([a-z0-9]+ street) association",
+                               primary, re.I)
+    if association:
+        pattern = (r"\b" + re.escape(association[1]) + r"\s+(?:at|@)\s+" + re.escape(association[2])
+                   + r"\s*[-–]?\s*(?:phase|ph\.?)\s+(\d{1,3})\b")
+        phases = {p for title in titles for p in re.findall(pattern, title, re.I)}
+        if len(phases) == 1:
+            label = f"{association[1]} @ {association[2]} – Phase {phases.pop()}"
+            matches = resolver.field_projects(label, project_field=True)
+            if len(matches) == 1:
+                return [("project", matches[0])]
+    parts = re.split(r"\s+[-–&]\s+", primary)
+    if (len(parts) == 2 and all(re.fullmatch(r"[a-z][a-z ]{4,35}", part, re.I) for part in parts)
+            and any(primary.casefold() in title.casefold() for title in titles)):
+        hits = []
+        for part in parts:
+            sites = resolver.index.street_sites.get(part.strip().lower(), ())
+            roads = {site.caption for site in sites if not site.part and site.door}
+            if len(roads) != 1:
+                return []
+            match = resolver.field_projects(roads.pop(), project_field=True)
+            if len(match) != 1 or not match[0].project_id:
+                return []
+            hits.append(("project", match[0]))
+        if hits[0][1].key != hits[1][1].key:
+            return hits
+    # A singular development label may have been written in the plural
+    # on the invoice. A different street in the narrative is not a second fee.
+    home = re.fullmatch(r"([a-z][a-z '-]{4,36}) home", primary, re.I)
+    if home and any(re.search(r"\b" + re.escape(primary) + r"s\b", t, re.I) for t in titles):
+        sites = resolver.index.street_sites.get(home[1].lower(), ())
+        if len({s.door for s in sites if s.door}) == 1:
+            matches = resolver.field_projects(primary + "s", project_field=True)
+            if len(matches) == 1:
+                return [("project", matches[0])]
+            if not matches and (primary + "s").casefold() not in resolver.ignores:
+                return [("project", ProjectResolution(primary, original_name=(primary + "s").title()))]
+    return []
+
+
 def _item_project_evidence(entry, source, resolver, *, single_item):
     evidence = entry.get("project_evidence") or {}
     work = str(entry.get("work_description") or evidence.get("desc_details") or evidence.get("desc_reason") or "")
@@ -332,6 +379,14 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
     header = str(entry.get("header_project") or "").strip()
     primary = declared or header
     if not primary:
+        if re.search(r"\b(?:hoa|association)\b", work, re.I) and not site_mentions(work, project_field=False):
+            # Repeated named community in separate charges, no competing address.
+            titles = re.findall(r"\b(The [a-z][a-z'-]{2,25})\s*(?:@|\bat\b)\s*"
+                                r"(\d{1,3}(?:st|nd|rd|th))\s+St(?:reet)?\b", work, re.I)
+            if len(titles) >= 2 and len(set(titles)) == 1:
+                matches = resolver.field_projects(f"{titles[0][0]} @ {titles[0][1]} Street", project_field=True)
+                if len(matches) == 1:
+                    return [("work_description", matches[0])]
         # A short legal matter label is not a street name. Use its door
         # only if the directory has exactly one physical project owner.
         matter = re.search(r"(?<![\w$#-])(\d{3,5})\s+(?:(?:potential|loan|escrow|mortgage)\s+)*"
@@ -475,6 +530,8 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
         name = " ".join(tender[1].split())
         return [("project" if primary else "work_description", ProjectResolution(name, original_name=name))]
     if primary and not primary_matches and primary.casefold() not in resolver.ignores:
+        if single_item and (shorthand := _directory_caption_sites(entry, primary, resolver)):
+            return shorthand
         if re.search(r"\b(?:salary|labor|wages)\b", primary, re.I):
             shift = re.fullmatch(r"[^|]*?\bwork at\s+(\d{1,5})[.! ]*", work.strip(), re.I)
             if shift:
@@ -809,11 +866,66 @@ def _listing_charges(entry, resolver):
              "project", title, target.key) for i, (title, (target, n)) in enumerate(allocations.items())]
 
 
+def _calendar_sites(schedule, resolver):
+    """Decode wrapped door/street text, leaving unclear cells out of specific projects."""
+    columns = schedule.get("columns")
+    if (not re.fullmatch(r"[0-9a-f]{64}", str(schedule.get("sha256", "")))
+            or not isinstance(columns, list) or not 2 <= len(columns) <= 64):
+        return []
+    by_door = {}
+    for entries in (resolver.index.street_sites, resolver.index.declared_sites_by_street):
+        for sites in entries.values():
+            for site in sites:
+                if site.door.isdecimal() and not site.part and site.suffix:
+                    by_door.setdefault(site.door, set()).add(site)
+    found = {}
+    for column in columns:
+        if not isinstance(column, str) or len(column) > 512:
+            return []
+        text = re.sub(r"[^a-z0-9]", "", column.casefold())
+        for hit in re.finditer(r"(?<!\d)\d{1,7}", text):
+            if re.search(r"(?:unit|lot|suite|apt|hours?)$", text[:hit.start()]):
+                continue
+            choices = {}
+            for width in range(1, min(len(hit[0]), 5) + 1):
+                door = hit[0][:width]
+                tail = text[hit.start() + width:]
+                for site in by_door.get(door, ()):
+                    road = site.street.replace(" ", "")
+                    if not road or not (tail.startswith(road) or
+                            len(road) >= 6 and tail.startswith(road[:5]) and len(tail) < len(road)):
+                        continue
+                    if len(road) < 4 and not tail.startswith(road + site.suffix):
+                        continue
+                    remainder = tail[len(road):]
+                    if re.match(r"(?:[a-z]{0,4})?(?:unit|lot|suite|apt)\d", remainder):
+                        continue
+                    targets = resolver.field_projects(site.caption, project_field=True)
+                    if len(targets) == 1:
+                        choices[targets[0].key] = targets[0]
+            if len(choices) == 1:
+                found.update(choices)
+    return list(found.values()) if len(found) >= 2 else []
+
+
 def _attachment_schedule(entry, resolver, total):
     schedule = entry.get("site_schedule")
     if not isinstance(schedule, dict) or not is_multiple_project_label(entry.get("project") or entry.get("header_project")):
         return []
     basis = schedule.get("basis")
+    if basis == "calendar_columns":
+        sites = _calendar_sites(schedule, resolver)
+        if not sites or not total or total <= 0 or entry.get("amount") is None:
+            return []
+        try:
+            if money_minor(entry["amount"]) != total:
+                return []
+        except ValueError:
+            return []
+        return [({**entry, "source_item_id": f"{entry['source_item_id']}:timesheet:{i}",
+                  "amount": str(Decimal(cents).scaleb(-2)), "amount_basis": "calendar_equal"},
+                 "attachment_project", site.raw_token, site.project_id or _original_project_key(site.raw_token, site))
+                for i, (site, cents) in enumerate(zip(sites, cent_shares(total, len(sites)), strict=True))]
     rows = schedule.get("rows")
     if not isinstance(rows, (list, tuple)) or len(rows) < 2:
         return []
@@ -1241,6 +1353,38 @@ def _explicit_daily_items(entries, total, resolver):
     return result if observed_days == days else entries
 
 
+def _completed_work_items(entry, total, index):
+    """Use itemized payment instructions only when the work text confirms every charge."""
+    header = entry.get("header_text")
+    if not isinstance(header, dict) or not total or total <= 0 or source_has_code(entry.get("code")):
+        return []
+    memo = str(header.get("Memo") or "")
+    if not re.search(r"(?i)\bpayment is only for .{0,40}completed work items\b", memo):
+        return []
+    work = " ".join(str(entry.get("work_description") or "").casefold().split())
+    parts = []
+    for line in memo.splitlines():
+        if "$" not in line and not re.match(r"^\s*\d+[.)]", line):
+            continue
+        match = re.fullmatch(r"\s*(\d{1,3})[.)]\s+([a-z][\w &'/-]{2,90}?)\s+[-–:]\s+"
+                             r"\$((?:\d{1,3}(?:,\d{3}){1,3}|\d{1,12})(?:\.\d\d)?)\s*", line, re.I)
+        if not match or int(match[1]) != len(parts) + 1 or " ".join(
+                line[match.start(2):].casefold().split()) not in work:
+            return []
+        price = money_minor(match[3].replace(",", ""))
+        if price <= 0:
+            return []
+        tag = match[2]
+        subject, _, _ = recognize_split_cost_code("", tag, index, expense_context={})
+        parts.append((tag, price, subject))
+    if len(parts) < 2 or not any(p[2] for p in parts) or sum(p[1] for p in parts) != total:
+        return []
+    return [{**entry, "source_item_id": f"{entry['source_item_id']}:fragment:{pos}",
+             "work_description": label, "amount": str(Decimal(cost).scaleb(-2)),
+             "original_price_minor": cost, "amount_basis": "completed_work_prices"}
+            for pos, (label, cost, _) in enumerate(parts)]
+
+
 def _reconcile_item_prices(entries, total):
     """Keep original prices as weights and assign the invoice cents once."""
     if not total or not entries or any(e.get("allocation_percent") not in (None, "") for e in entries):
@@ -1540,6 +1684,12 @@ def adapt_source_transaction(
                 diagnostics.append(basis)
         except ValueError as exc:
             reasons.append(str(exc))
+    if (native_instance and not reasons and len(entries) == 1 and entries[0].get("project")
+            and entries[0].get("header_text") and not entries[0].get("amount_basis")
+            and (priced := _completed_work_items(entries[0], total, code_index))
+            and money_minor(entries[0].get("amount")) == total
+            and len(project_resolver.field_projects(entries[0]["project"], project_field=True)) == 1):
+        entries = priced
     expanded = []
     for entry in entries:
         if schedule := _quantity_site_schedule(entry, project_resolver):

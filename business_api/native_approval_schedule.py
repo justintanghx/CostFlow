@@ -45,7 +45,8 @@ async def _evidence_gaps(conn, settings, template, as_of, *, run_id=None):
                  and lower(left(btrim(b.packet#>>'{native_details,0,project}'),5))='multi'
                  and b.packet#>'{native_details,1}' is null
                  and b.packet#>'{native_details,0,site_schedule}' is null
-                 and (b.packet->'approval_files')::text ilike '%%.xlsx%%'
+                 and ((b.packet->'approval_files')::text ilike '%%.xlsx%%'
+                      or (b.packet->'approval_files')::text ~* '(time[ _-]?sheet|crew[ _-]?calendar)[^"]*[.](jpe?g|png)')
                  and a.observed_at < (select created_at from business_api_source_schedule_slots
                      where org_id=%(org)s and source_id='payment' and run_id=%(run_id)s::uuid
                        and trigger_kind='request' and state='running')) is true as retry_table,
@@ -62,7 +63,8 @@ async def _evidence_gaps(conn, settings, template, as_of, *, run_id=None):
                  or (lower(left(btrim(b.packet#>>'{native_details,0,project}'),5))='multi'
                      and b.packet#>'{native_details,1}' is null
                      and b.packet#>'{native_details,0,site_schedule}' is null
-                     and not (b.packet ? 'approval_files'))
+                     and (not (b.packet ? 'approval_files')
+                          or (b.packet->'approval_files')::text ~* '(time[ _-]?sheet|crew[ _-]?calendar)[^"]*[.](jpe?g|png)'))
                  or (b.no_link and b.packet->'approval_files' is distinct from '[]'::jsonb)) as missing
             from bound b left join business_native_approval_instances a
               on a.org_id=%(org)s and a.tenant_key=%(tenant)s and a.approval_code=%(template)s::text::uuid

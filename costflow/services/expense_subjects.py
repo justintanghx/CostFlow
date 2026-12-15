@@ -76,13 +76,20 @@ def _purchased_material(work, index):
 # alone does not establish which type was billed, keep the trade-level choice.
 _PHRASES = {
     "01-45-0030": r"(?:structural|rebar|field welding|shear wall(?: nailing)?|hold ?downs?|reinforcing steel|foundation bolt) inspections?",
+    "01-45-0020": r"soils? testing",
+    "01-45-0040": r"(?:roof|waterproofing) (?:leak )?testing",
+    "01-45-0050": r"hers (?:rat(?:er|ing)|test(?:ing)?|verification|certification)",
+    "01-45-0070": r"concrete (?:compression )?testing",
+    "01-45-0080": r"civil inspection",
+    "01-45-0060": r"landscape inspection",
+    "01-45-0010": r"architectural inspection",
     "01-51-0013": r"temp(?:orary)? (?:electric )?(?:power(?: pole)?|poles?)(?: combo)?(?: rental| service| installation| connection)?",
     "01-52-0019": r"(?:portable|temp(?:orary)?|job ?site) toilets?|porta (?:potty|potties|john)|toilet (?:combo )?rental",
     "01-56-0000": r"temp(?:orary)? fenc(?:e|ing)|fence rental",
     "01-57-0000": r"swppp|erosion (?:and sediment(?:ation)? )?control(?:s)?",
     "01-71-0000": r"(?:construction|survey|building|foundation) staking",
     "01-74-0011": r"rough (?:cleaning|clean ?up)",
-    "01-74-0012": r"(?:final|post construction) (?:cleaning|clean ?up)",
+    "01-74-0012": r"(?:final|(?:post|after) construction) (?:deep )?(?:cleaning|clean ?up)",
     "01-74-0013": r"street (?:sweeping|cleaning)",
     "01-74-0019": (r"(?:waste|trash|garbage|debris|rubbish|junk) (?:management|removal|disposal|hauling|collection|pickup|dumping)"
                    r"|(?:haul(?:ing)? away|remov(?:e|al of)) (?:construction )?(?:debris|trash|garbage|junk)"
@@ -102,7 +109,8 @@ _PHRASES = {
     "07-10-0000": r"water ?proofing",
     "07-21-0000": r"insulation",
     "07-24-0000": r"stucco",
-    "07-40-0000": r"roofing|roof (?:installation|replacement|repair|shingles?|tiles?)",
+    "07-40-0000": (r"roofing|roof (?:installation|replacement|repair|shingles?|tiles?|leak service)"
+                   r"|repair(?:ed|ing)? (?:the )?roof leak"),
     "07-46-0000": r"siding",
     "07-84-0000": r"fire ?stopping|fire (?:barrier|caulking)",
     "08-10-0000": r"(?:(?:exterior|interior|front|entry|patio) )?doors?",
@@ -132,13 +140,14 @@ _PHRASES = {
     "26-05-0000": r"rough electrical",
     "26-08-0000": r"finish electrical|light fixtures?|pendant lights?|ceiling lights?|chandeliers?",
     "26-32-0000": r"solar panels?",
-    "31-13-0013": r"tree (?:removal|stump removal)",
+    "31-13-0013": r"tree (?:removal|stump removal)|(?:remov(?:e|ing|al of)|cut down) (?:the )?trees?(?= number|$)",
     "31-22-0000": r"(?:lot |site )?grading",
     "31-23-0000": r"excavation",
     "32-17-0000": r"driveway approach",
     "32-32-0000": r"retaining walls?",
     "32-80-0000": r"irrigation",
     "32-90-0000": r"planting|sod installation",
+    "33-30-0000": r"(?:main |sanitary )?sewer lateral (?:replacement|repair)",
     "33-40-0000": r"storm drain(?:age)? (?:pipes?|systems?|utilities|installation)",
 }
 _TERMS = [(key, re.compile(rf"\b(?:{pattern})\b")) for key, pattern in _PHRASES.items()]
@@ -157,7 +166,7 @@ _CONFLICT = re.compile(
     r"(?:labor|labour) [\d ]+and materials?|(?:phone|laptop|computer|monitor) screen)\b"
 )
 _SERVICE = re.compile(r"\b(?:pay(?:ing|ment)?|installation|install|materials?|labor|labour|subcontractor|work|"
-                      r"replacement|purchase|services?|rental|delivery|repair|invoice|deposit|refund|ordered|cost)\b")
+                      r"replacement|purchase|services?|rental|delivery|repair(?:ed|ing)?|invoice|deposit|refund|ordered|cost)\b")
 
 
 def excludes_expense_inference(work, reason="", supplier=""):
@@ -200,13 +209,29 @@ def expense_subject(work, index, *, kinds=(), supplier="", reason="", attachment
     if not index:
         return ""
     text = "\n".join(dict.fromkeys(v.strip() for v in (str(work or ""), str(reason or "")) if v.strip()))
-    if not text or len(text) > 6000 or mixed_expense_text(text) or excludes_expense_inference(text, supplier=supplier):
+    if not text or len(text) > 6000 or excludes_expense_inference(text, supplier=supplier):
+        return ""
+    # A quoted total and a payment against it are not two trades. Remove
+    # only standalone summary lines, never amounts next to actual work.
+    text = re.sub(r"(?im)^[ \t]*(?:(?:contract|invoice) amount|total|half payment)[ \t:]*"
+                  r"\$?[ \t]*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?[ \t\r]*$", "", text)
+    if re.fullmatch(r"(?:purpose )?shared fence replacement (?:cost shared with the neighbor )?total [\d ]+"
+                    r"neighbor (?:already )?paid (?:half|[\d ]+) (?:remaining|balance) [\d ]+", _label(text)):
+        text = "shared fence replacement"
+    if mixed_expense_text(text):
         return ""
     merchant = _label(supplier).replace("_", " ")
     found = set()
     kinds = {_label(v) for v in kinds if isinstance(v, str)} & {"labor", "material", "subcontractor"}
     unclassified_work = False
+    # A line break in a trade name or after a site label is common on
+    # payment forms. Do not concatenate unrelated invoice lines.
+    text = re.sub(r"(?i)\b(asbestos|hers|concrete|soil|soils|roof|final)[ \t]*[\r\n]+[ \t]*"
+                  r"(?=abatement\b|testing\b|test\b|repair\b|cleaning\b|replacement\b)", r"\1 ", text)
     for part in text.splitlines():
+        # Strip only a leading job address with an explicit separator.
+        part = re.sub(r"(?i)^\s*\d{1,6}\s+[a-z0-9 .'-]{2,52}\s+"
+                      r"(?:dr|ct|rd|st|ave|blvd|ln|way|pl|street|avenue|drive|road)\.?\s+[-–:]\s+", "", part)
         line = _label(part.replace("_", " ")).strip()
         if not line or line in {"n a", "na"}:
             continue
@@ -216,12 +241,25 @@ def expense_subject(work, index, *, kinds=(), supplier="", reason="", attachment
             line = re.sub(rf"\b{re.escape(merchant)}\b", " ", line).strip()
         if not line or _BUSINESS.search(line):
             continue
+        if re.fullmatch(r"remove trees? (?:number )?\d+(?: (?:and )?\d+)*", line):
+            line = "tree removal"
         line = re.sub(r"\b(?:for records? only|for payment|add on|purpose|review)\b", " ", line)
         line = re.sub(r"\b(?:inv|est|s|in|so|po|svc?inv|wo|invoice number)?\s*\d+\b", " ", line)
         line = " ".join(line.split())
+        if re.fullmatch(r"(?:to )?replace (?:the )?main sewer lateral from (?:the )?(?:left |right )?"
+                        r"side of the house (?:all the way )?to the property line", line):
+            line = "sewer lateral replacement"
         if not line or re.search(r"\b(?:st|ave|avenue|drive|road|ln|rd|ct|dr|blvd|way|street)\b", line):
             continue
-        if re.search(r"\b(?:demo|plumbing|electrical|concrete|landscaping|hvac|toilets?|fence)\b", line):
+        if re.fullmatch(r"(?:purpose )?concrete haul away and dump fees?", line):
+            line = "dump fee"
+        if re.fullmatch(r"(?:hvac|air conditioning|ac) repair(?: service)?", line):
+            found.add("23-00-0000")
+            continue
+        if re.fullmatch(r"(?:shared )?fence replacement(?: cost shared with the neighbor)?", line):
+            found.add("32-36-0000")
+            continue
+        if re.search(r"\b(?:demo|plumbing|electrical|concrete(?! (?:compression )?testing)|landscaping|hvac|toilets?|fence)\b", line):
             if not re.search(r"\b(?:rough|finish) (?:electrical|plumbing)|plumbing fixtures?"
                              r"|\b(?:temporary|temp|portable|job site) toilets?|\btoilet rental|\bfence rental\b", line):
                 return ""
@@ -237,7 +275,8 @@ def expense_subject(work, index, *, kinds=(), supplier="", reason="", attachment
         code = next(iter(hits))
         if code.endswith("-0000") and (len(line.split()) > 14 or not _SERVICE.search(line) and len(line.split()) > 4):
             continue
-        if re.search(r"\b(?:design|inspection|engineering|consulting|estimate|rent|fee|payment processing)\b", line) and code.endswith("-0000"):
+        if (re.search(r"\b(?:design|inspection|engineering|consulting|estimate|rent|fee|payment processing)\b", line)
+                and code.endswith("-0000") and not re.fullmatch("roof leak service call fee", line)):
             continue
         found.add(code)
         kinds.update(set(line.split()) & {"labor", "material", "subcontractor"})

@@ -1136,7 +1136,10 @@ def test_payment_worker_continues_same_day_packet_backfill_and_stops_at_blanks(p
         monkeypatch.setenv(name, "1")
     monkeypatch.setattr(scheduling, "_EVIDENCE_LIMIT", 1)
     template = "bd3715b7-879f-4014-b3cb-43d3eff9fdb5"
+    scope = ["HERS\nTesting", "HERS\nTesting"]
     forms = {str(uuid4()): n for n in range(3)}
+    monkeypatch.setenv("BUSINESS_SOURCE_FLOW_DELTAS", "1")
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     reads = []
     settings = SimpleNamespace(org_id="local", tenant_key="tenant")
 
@@ -1154,11 +1157,17 @@ def test_payment_worker_continues_same_day_packet_backfill_and_stops_at_blanks(p
                 return {"data": {"instance_list": [{"instance": {"code": k}} for k in forms], "has_more": False}}
             key = path.rsplit("/", 1)[-1]
             reads.append(key)
+            fields = [] if forms[key] == 2 else [
+                {"id": "widget17891538221160001", "type": "radioV2", "value": "975 Berry Ave"},
+                {"id": "widget17685074300760001", "type": "textarea", "value": scope[forms[key]]}]
             return {"data": {"instance_code": key, "approval_code": template, "serial_number": f"P{forms[key]}",
                     "status": "APPROVED", "form": [
+                        {"name": "Level", "value": "Project Expense (Hard Cost)"},
+                        {"name": "Vendor Name", "value": "Example Contractor"},
                         {"name": "Confirm Total Amount", "type": "amount", "value": 22, "ext": {"currency": "USD"}},
-                        {"id": "widget17674121858430001", "type": "fieldList", "value": [[
-                            {"id": "widget17674122606190001", "name": "Amount", "type": "amount", "value": 22}]]}]}}
+                        {"id": "widget17685074295810001", "type": "fieldList", "value": [[
+                            *fields,
+                            {"id": "widget17685074301300001", "name": "Amount", "type": "amount", "value": 22}]]}]}}
 
     monkeypatch.setattr(LarkSettings, "from_env", lambda: settings)
     monkeypatch.setattr(native, "LarkReadTransport", Reader)
@@ -1186,8 +1195,59 @@ def test_payment_worker_continues_same_day_packet_backfill_and_stops_at_blanks(p
                                               actor_session_id="test-session")
                 assert (await worker.run_once())["status"] == "published"
 
-            await request()
+            async def drain():
+                for _ in range(12):
+                    batch = await repo.run_queued_compute_jobs(max_jobs=50)
+                    if not batch.items:
+                        return
+                    failures = [(job.job_type, job.detail) for job in batch.items if job.status != "succeeded"]
+                    assert not failures, failures
+                pytest.fail("Payment jobs did not converge")
+
+            # Exercise incremental publication against an initialized financial baseline.
+            from business_api.vendor_supplier_jobs import SUPPLIER_ROLLUP_KEY
+            from tests.test_projection_project_concurrency_postgres import _queue_job
+
+            async with repo._pool.connection() as conn:
+                await _queue_job(conn, "payment-prior-financial", [], request_scope={"publication_mode": "deferred_v1"})
+                await conn.execute("""insert into business_projection_revisions(projection_key,revision,updated_at)
+                    values(%s,1,now()) on conflict(projection_key) do update set revision=1""", (SUPPLIER_ROLLUP_KEY,))
+                await conn.execute("""insert into business_supplier_rollup_outputs(
+                    output_revision,job_id,job_type,project_ids,row_count,vendor_resolution_revision,leaf_output_revision)
+                    values(1,'prior','recalculate_supplier_rollups','[]',0,1,1)""")
+                await conn.execute("""insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count)
+                    values(1,'prior-contract','recalculate_contract_rollups',0)""")
+            await drain()
+            async with repo._pool.connection() as conn:
+                await conn.execute("""insert into cloud_project_master(org_id,project_id,project_name)
+                    values('local','berry','975 Berry Ave')""")
+                await conn.execute("""insert into cloud_project_profile(org_id,project_id,show_in_cost_summary)
+                    values('local','berry',true)""")
+                await conn.execute("""insert into cloud_vendor_master(org_id,vendor_id,vendor_name)
+                    values('local','V1','Example Contractor')""")
+                await conn.execute("""insert into cloud_cost_code_dict(org_id,code,description,level)
+                    values('local','01-45-0050','HERS Testing',3),('local','07-40-0000','Roofing',2)""")
+
+            async def snapshot():
+                async with repo._pool.connection() as conn:
+                    rows = await (await conn.execute("""select s.request_no,l.output_revision,
+                        l.recognized_cost_code,l.split_amount from business_flow_projection_leaf_rows l
+                        join source_transactions s using(source_key,record_key)
+                        where l.is_leaf and l.source_key='payment_lark' order by s.request_no""")).fetchall()
+                    assert len(rows) == 3
+                    return {r["request_no"]: tuple(r.values())[1:] for r in rows}
+
+            # Move only the test activation before today's scheduled slot.
+            # The first import must be claimed without a refresh request.
+            async with repo._pool.connection() as conn:
+                await conn.execute("""update business_api_source_schedule_configs
+                    set activated_at=clock_timestamp()-interval '1 day' where source_id='payment'""")
+            assert (await worker.run_once())["status"] == "published"
             assert len(reads) == 3
+            await drain()
+            initial = await snapshot()
+            assert initial["P0"][1:] == ("01-45-0050", 22)
+            scope[0] = "Roof repair"
             reads.clear()
             async with repo._pool.connection() as conn:
                 await conn.execute("""update source_transactions set
@@ -1198,9 +1258,25 @@ def test_payment_worker_continues_same_day_packet_backfill_and_stops_at_blanks(p
             assert (await worker.run_once())["status"] == "published"
             assert {forms[k] for k in reads} == {0, 1} and len(reads) == 2
             assert (await worker.run_once())["status"] == "not_due"
+            await drain()
+            changed = await snapshot()
+            assert changed["P0"][1:] == ("07-40-0000", 22)
+            assert initial["P2"] == changed["P2"]
             await request()
             assert len(reads) == 2
+            await drain()
+            assert await snapshot() == changed
             async with repo._pool.connection() as conn:
+                leaves = await (await conn.execute("""select l.recognized_cost_code, l.recognized_project_name,
+                    v.recognized_vendor_name from business_flow_projection_leaf_rows l
+                    join business_vendor_resolution_rows v using(org_id,source_key,record_key)
+                    where l.source_key='payment_lark' and l.is_leaf and l.recognized_project_id='berry'""")).fetchall()
+                assert len(leaves) == 2
+                assert {tuple(row.values()) for row in leaves} == {
+                    (c, "975 Berry Ave", "Example Contractor") for c in ("01-45-0050", "07-40-0000")}
+                financial = await (await conn.execute("""select values->>'summary_dynamic_cost' as cost
+                    from business_project_financial_current_read where project_id='berry'""")).fetchall()
+                assert financial and float(financial[0]["cost"]) == 44, financial
                 row = await (await conn.execute("""select count(*) as current from source_transactions
                     where source_key='payment_lark' and raw_json::jsonb#>'{_original_form,payment_controls}' is not null""")).fetchone()
                 assert row["current"] == 3

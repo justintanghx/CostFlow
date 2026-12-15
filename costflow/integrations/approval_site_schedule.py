@@ -341,7 +341,9 @@ def _payroll_or_receipts(lines, total):
 
 def schedule_files(form):
     return [(meta, url) for meta, url in approval_files(form)
-            if meta["type"] == "attachmentV2" and meta["name"].lower().endswith((".xlsx", ".pdf"))]
+            if meta["type"] == "attachmentV2" and (
+                meta["name"].lower().endswith((".xlsx", ".pdf")) or
+                re.search(r"(?:time[ _-]?sheet|crew[ _-]?calendar).*\.(?:jpe?g|png)$", meta["name"], re.I))]
 
 
 async def _fetch(client, url, *, span=None, version=None):
@@ -434,7 +436,8 @@ async def read_site_schedule(client, form, total, work=""):
         return None
     schedules = []
     sheets = [(m, u) for m, u in files if m["name"].lower().endswith(".xlsx")]
-    candidates = sheets or files
+    documents = [pair for pair in files if pair[0]["name"].lower().endswith(".pdf")]
+    candidates = sheets or documents or files
     if len(candidates) > 6:
         return None
     for meta, url in candidates:
@@ -446,7 +449,14 @@ async def read_site_schedule(client, form, total, work=""):
             else:
                 payload, _ = await asyncio.wait_for(_fetch(client, url), 40)
                 hash_field = "sha256"
-                evidence = await asyncio.to_thread(_pdf_schedule, payload, total)
+                if documents:
+                    evidence = await asyncio.to_thread(_pdf_schedule, payload, total)
+                elif len(candidates) == 1:
+                    from .approval_calendar import calendar_image
+
+                    evidence = await asyncio.to_thread(calendar_image, payload)
+                else:
+                    return None
         except Exception:
             # Never expose a signed URL or turn an incomplete download into
             # an allocation. The verified form remains independently usable.

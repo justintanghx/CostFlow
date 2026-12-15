@@ -87,6 +87,43 @@ def adapt(row, **kwargs):
     )
 
 
+def test_calendar_wraps_are_bound_to_one_verified_item():
+    from costflow.integrations.approval_calendar import calendar_columns
+
+    def box(x, y, label):
+        return ([[x, y], [x + 45, y], [x + 45, y + 10], [x, y + 10]], label, 0.93)
+
+    cells = [box(100 + i * 60, 30, day) for i, day in enumerate(("Mo", "Tu", "We", "Th", "Fr"))]
+    cells += [box(100, 70, "97"), box(102, 90, "5 Ber"), box(103, 110, "ry Ave"),
+              box(160, 80, "100 Test"), box(220, 80, "975 Berry"), box(280, 80, "100 Missing")]
+    assert not calendar_columns(cells)
+    columns = calendar_columns([box(0, 0, "Team Scope"), *cells])
+    row = dict(source(), amount="9.01", sw_project_addr="Multiple Projects", sw_cost_code="", desc_reason="")
+    schedule = {"basis": "calendar_columns", "sha256": "f" * 64, "columns": columns}
+    entry = dict(source_item_id="crew", amount="9.01", project="Multiple Projects",
+                 work_description="Cleaning", site_schedule=schedule)
+    result = adapt(row, native_instance=True, structured_details=[entry])
+    assert [(d.project_id, d.amount_minor) for d in result.details] == [("P1", 451), ("P2", 450)]
+    schedule.pop("sha256")
+    assert not any(d.project_id for d in adapt(row, native_instance=True, structured_details=[entry]).details)
+
+
+def test_completed_work_prices_must_be_itemized_twice_and_balanced():
+    index = CostCodeIndex([CostCodeEntry("09-90-0000", "Painting"), CostCodeEntry("02-40-0000", "Demolition")])
+    memo = "Payment is only for the completed work items\n1. Interior Painting - $1,200\n2. Demolition - $300"
+    entry = dict(project="975 Berry Ave", source_item_id="one", amount="1500", header_text={"Memo": memo},
+                 work_description="Interior Painting - $1,200\nDemolition - $300")
+
+    def read(memo):
+        return adapt_source_transaction(dict(source(), amount="1500", sw_cost_code="", desc_reason=""),
+            project_resolver=PROJECTS, vendor_resolver=VENDORS, code_index=index, native_instance=True,
+            structured_details=[dict(entry, header_text={"Memo": memo})]).details
+
+    assert [(d.code, d.amount_minor) for d in read(memo)] == [("09-90-0000", 120000), ("02-40-0000", 30000)]
+    for other in ("", memo.replace("300", "400"), memo.replace("1,200", "1,,200")):
+        assert [d.amount_minor for d in read(other)] == [150000]
+
+
 def test_real_minimized_request_amount_relations():
     row = source()
     original = deepcopy(row)

@@ -352,6 +352,16 @@ def native_source_values(instance, tenant_key, previous=None, *, related_instanc
         # Only refresh fields supplied by this adapter or not yet filled.
         # The named recipient can differ from the contract vendor.
         prior = existing.get("payment_controls", {})
+        # Earlier native packets can predate the mirror ledger. Recover an
+        # exact prior mirror only for this same approval. An independent
+        # imported reason must never be replaced just because it is nonempty.
+        if ("payment_controls" not in existing and existing.get("schema") == SCHEMA
+                and existing.get("instance_code") == code and existing.get("request_no") == number
+                and existing.get("source_identity") == packet["source_identity"]
+                and (former_items := existing.get("native_details"))
+                and isinstance(former_items, list) and all(isinstance(d, dict) for d in former_items)):
+            prior = {"desc_reason": " | ".join(str(d.get("work_description") or "") for d in former_items
+                                              if d.get("work_description"))}
         observed = {
             "payer": str(control("Payment Company").get("value") or "").strip(),
             "payee": packet.get("observed_payment_recipient") or vendor,

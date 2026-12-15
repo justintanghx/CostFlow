@@ -264,9 +264,13 @@ def _project_publication_inputs_ready_sql(publisher: str) -> str:
             and (({publisher}.request_scope->'bootstrap'='true'::jsonb
                   and jsonb_array_length({publisher}.project_ids)>1)
               or ({publisher}.request_scope->>'scope_kind'='records'
-                  and {publisher}.request_scope->'source_contract_followup_v1'='true'::jsonb
-                  and publication_input.job_type in ('fingerprint_source_rows','rebuild_split_rows',
-                                                     'rebuild_project_resolution')))))
+                  and (({publisher}.request_scope->'source_contract_followup_v1'='true'::jsonb
+                        and publication_input.job_type in ('fingerprint_source_rows','rebuild_split_rows',
+                                                           'rebuild_project_resolution'))
+                    or (publication_input.job_type in ('fingerprint_source_rows','rebuild_split_rows',
+                                                        'rebuild_project_resolution','rebuild_vendor_resolution')
+                        and exists (select 1 from jsonb_array_elements({publisher}.request_scope->'source_records') src
+                                    where src->>'source_key' in ('payment_lark','speed_lark'))))))))
     ))"""
 
 
