@@ -21,6 +21,51 @@ from tests.test_project_analysis_outputs_postgres import (
 postgres_dsn = _postgres_dsn
 
 
+def test_policy_check_inherits_contract_and_scalar_publications_only_after_full_run(postgres_dsn):
+    from business_api.compute_projection_jobs import (
+        _STALE_PROJECT_POLICY_SQL,
+        PROJECT_IDENTITY_POLICY,
+    )
+
+    async def scenario():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repo)
+            async with repo._pool.connection() as conn, conn.cursor() as cur:
+                async def stale(policy=PROJECT_IDENTITY_POLICY):
+                    await cur.execute("select " + _STALE_PROJECT_POLICY_SQL + " as stale", (policy,))
+                    return (await cur.fetchone())["stale"]
+
+                await cur.execute("""insert into business_mutations(audit_id,operation_id,diagnostics_id,user_id,
+                    entity_key,operation,entity_type,base_revision,revision)
+                    values ('run','run','test','test','test','import','cost_code',0,1)""")
+                await cur.execute("""insert into business_compute_jobs(job_id,audit_id,operation_id,diagnostics_id,
+                    job_type,status,output_revision,output_detail) values
+                    ('full','run','run','test','rebuild_project_resolution','succeeded',1,
+                      jsonb_build_object('project_identity_policy',%s::text)),
+                    ('correct','run','run','test','recalculate_contract_rollups','succeeded',9,
+                      '{"source_contract_attribution":{"flow_successor_revision":2}}')""", (PROJECT_IDENTITY_POLICY,))
+                await cur.execute("""insert into business_flow_projection_outputs
+                    (output_revision,source_key,leaf_rows,detail_rows) values (2,'',2,1),(3,'ramp',1,1)""")
+                await cur.execute("""update business_flow_projection_leaf_rows set output_revision=2
+                                     where record_key='published-1'""")
+                assert await stale()  # Missing contract publication.
+                await cur.execute("""insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count)
+                                     values (9,'correct','recalculate_contract_rollups',1)""")
+                assert not await stale()
+                await cur.execute("""update business_flow_projection_leaf_rows set output_revision=3,is_user_modified=true
+                                     where record_key='published-2'""")
+                assert not await stale()
+                assert await stale("another-policy")
+                await cur.execute("""update business_compute_jobs set request_scope='{"source_records":[]}'
+                                     where job_id='full'""")
+                assert await stale()
+        finally:
+            await repo._pool.close()
+
+    _run_async(scenario())
+
+
 def test_bootstrap_recheck_accepts_published_facts_and_repairs_missing_bundle(postgres_dsn):
     """The shipping worker rechecks its outputs after draining, not just before publication."""
     from business_api.compute_projection_jobs import ensure_required_projection_bootstrap_jobs

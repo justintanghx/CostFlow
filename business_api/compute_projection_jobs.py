@@ -584,6 +584,55 @@ def _projection_bootstrap_recheck_due(
     return not checked_since_work or current >= float(next_check)
 
 
+# A contract correction publishes a FLOW revision without re-running project
+# recognition. A scalar edit does the same for a single user-modified leaf.
+# They may inherit only a proven, full policy run, never a scoped refresh or
+# a different policy. Compare distinct revisions, not every fee to every job.
+_STALE_PROJECT_POLICY_SQL = """
+exists (
+  with producers as materialized (
+    select j.output_revision, j.output_detail->>'project_identity_policy'=%s as matches,
+      j.job_type='rebuild_project_resolution' and j.source_key='' and j.source_batch_id=''
+      and j.project_ids='[]'::jsonb and not (j.request_scope ? 'source_records') as full_run
+    from business_compute_jobs j
+    where j.status in ('succeeded','done') and j.cancel_requested_at is null
+      and j.request_scope->'source_records' is distinct from '[]'::jsonb
+      and (j.job_type in ('rebuild_split_rows','rebuild_project_resolution')
+        or (j.job_type='scan_cost_code_projection_changes'
+            and j.output_detail->>'superseded'='false'
+            and j.output_detail->>'changed_records' ~ '^[1-9][0-9]*$'))
+  ), baseline as (
+    select max(p.output_revision) as revision from producers p
+    join business_flow_projection_outputs o using(output_revision)
+    where p.matches and p.full_run and o.source_key='' and o.source_batch_id=''
+      and p.output_revision>coalesce((select max(output_revision) from producers where matches is not true),0)
+  ), generations as (
+    select l.output_revision, count(*)=1 and bool_and(l.is_user_modified) as scalar_edit,
+      min(l.source_key) as source_key, min(l.source_batch_id) as source_batch_id
+    from business_flow_projection_leaf_rows l
+    where l.org_id='local' and l.is_leaf group by l.output_revision
+  )
+  select 1 from generations g
+  where not exists (select 1 from producers p where p.output_revision=g.output_revision and p.matches)
+    and not exists (
+      select 1 from baseline b join business_flow_projection_outputs o on o.output_revision>b.revision
+      where o.output_revision=g.output_revision and (
+        (g.scalar_edit and o.detail_rows=1 and o.leaf_rows=1
+           and g.source_key=o.source_key and g.source_batch_id=o.source_batch_id)
+        or (o.source_key='' and o.source_batch_id='' and exists (
+          select 1 from business_contract_rollup_outputs c
+          join business_compute_jobs j on j.job_id=c.job_id and j.output_revision=c.output_revision
+          where j.job_type='recalculate_contract_rollups' and j.status='succeeded' and j.cancel_requested_at is null
+            and (j.output_detail#>>'{source_contract_attribution,flow_successor_revision}'=o.output_revision::text
+              or (not (j.output_detail ? 'source_contract_attribution') and c.created_at=o.created_at
+                  and c.xmin=o.xmin and c.xmin::text not in ('0','1','2')))
+        ))
+      )
+    )
+)
+"""
+
+
 async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]:
     """Queue a complete repair chain for missing or inconsistent projections.
 
@@ -873,19 +922,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         )
         select candidate_directory_stale_count,
           vendor_output_revision is null as vendor_unpublished,
-          active_leaf_count>0 and exists (
-            select 1 from business_flow_projection_leaf_rows l
-            where l.org_id='local' and l.is_leaf and not exists (
-              select 1 from business_compute_jobs producer
-              where producer.output_revision=l.output_revision
-                and (producer.job_type in ('rebuild_split_rows','rebuild_project_resolution')
-                     or (producer.job_type='scan_cost_code_projection_changes'
-                         and producer.output_detail->>'superseded'='false'
-                         and producer.output_detail->>'changed_records' ~ '^[1-9][0-9]*$'))
-                and producer.status in ('succeeded','done')
-                and producer.output_detail->>'project_identity_policy'=%s
-            )
-          ) as project_policy_stale,
+          active_leaf_count>0 and __STALE_PROJECT_POLICY__ as project_policy_stale,
           (project_analysis_missing_count>0
             and project_revision is not distinct from project_output_revision
             and project_row_count is not distinct from project_output_rows
@@ -916,6 +953,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         from coverage
         """.replace("__COST_PROJECT_DIRECTORY__", cost_project_directory_sql())
             .replace("__PROJECT_INPUTS_UNSEALED__", unsealed_inputs_sql)
+            .replace("__STALE_PROJECT_POLICY__", _STALE_PROJECT_POLICY_SQL)
             .replace("__LIVE_FOUNDATIONAL_OWNER__", _compute_job_live_owner_sql("job")),
         (
             len(empty_sources),
@@ -1907,8 +1945,7 @@ async def complete_compute_job(
     scope = job.get("request_scope") or {}
     successor = job.get("_automatic_allocation_flow_revision")
     if (job_type == CONTRACT_ROLLUP_JOB_TYPE
-            and (scope.get("source_contract_attribution_stage") is True
-                 or (scope.get("source_contract_rebuild") is True and successor))):
+            and (scope.get("source_contract_attribution_stage") is True or successor)):
         from psycopg.types.json import Jsonb
 
         output_detail_sql += " || %s::jsonb"
