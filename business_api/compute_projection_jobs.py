@@ -1309,7 +1309,7 @@ async def _projection_recovery_target_retained(cur, target, *, failed_only=False
 
 
 async def _coalesce_source_recovery_projects(cur, *, operation_id=None):
-    """Use one financial calculation for unclaimed siblings of a source or ledger repair.
+    """Use one financial calculation for unclaimed siblings of a global repair.
 
     Keep the original recovery receipts and budgets. Never extend a lease,
     merge separate imports or include an already attempted or retired project.
@@ -1326,6 +1326,12 @@ async def _coalesce_source_recovery_projects(cur, *, operation_id=None):
         where m.user_id='system:projection-bootstrap' and m.operation='bootstrap'
           and m.entity_type='compute_projection' and (%s::text is null or j.operation_id=%s)
           and (jsonb_array_length(m.payload->'repair_sources')>0 or (
+              m.payload->'repair_sources'='[]'::jsonb
+              and m.payload->'required_outputs'='["recalculate_project_rollups"]'::jsonb
+              and jsonb_array_length(m.payload->'recovery_targets')>2
+              and m.payload->'recovery_targets' ? substr(j.operation_id,length('projection-bootstrap-')+1)
+              and j.operation_id <> 'projection-bootstrap-' || (j.request_scope->>'recovery_target')
+          ) or (
               m.payload->'repair_sources'='[]'::jsonb
               and m.payload->'required_outputs'='["recalculate_contract_rollups","recalculate_project_rollups"]'::jsonb
               and exists (select 1 from business_compute_jobs ledger
