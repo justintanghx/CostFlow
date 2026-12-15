@@ -290,7 +290,10 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
 
 
 @pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
-@pytest.mark.parametrize(("untouched_peer", "global_vendor"), [(False, False), (True, False), (True, True), (True, "recover"), (True, "mixed"), (True, "successor"), (False, "other_source"), (False, "transient")])
+@pytest.mark.parametrize(("untouched_peer", "global_vendor"), [
+    (False, False), (True, False), (True, True), (True, "recover"), (True, "mixed"), (True, "successor"),
+    (False, "other_source"), (False, "transient"), (True, "directory"), (True, "directory_vendor"),
+])
 def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postgres_dsn, monkeypatch, untouched_peer, global_vendor):
     from uuid import UUID
 
@@ -339,6 +342,9 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
 
             _, _, sites, codes, _, source_contracts = retained_exact_code_inputs("07-25-0030")
             matched = source_contracts[0]
+            if global_vendor in ("directory", "directory_vendor"):
+                matched["contract_raw_json"]["_source_contract"].update(
+                    display={"vendor_name": "Supplier"}, raw_record={"fields": {"Vendor": "Supplier"}})
             async with repo._pool.connection() as conn:
                 for item in codes:
                     await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values('local',%s,%s,%s)",
@@ -515,8 +521,37 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
                     original_codes.append(other["instance_code"])
                     expected_keys.add("speed_lark:request:s5")
             page = await import_archived_page(repo, user, "test-session", "tenant", template, original_codes, check)
-            for stage in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution"):
+            for stage in ("fingerprint_source_rows", "rebuild_split_rows"):
                 await execute(next(j.job_id for j in page.queued_jobs if j.job_type == stage))
+
+            async def replace_directory():
+                # A directory refresh may overtake both kinds of ordinary follow-up.
+                async with repo._pool.connection() as conn:
+                    await _queue_job(conn, "dir-flow", [], job_type="rebuild_project_resolution",
+                                     request_scope={"dependency_global": True})
+                    await conn.execute("""update business_mutations set operation='import',entity_type='project_master',
+                        entity_id='project_master' where audit_id='dir-flow'""")
+                    for name, kind in (("dir-vendor", "rebuild_vendor_resolution"),
+                                       ("dir-contract", "recalculate_contract_rollups")):
+                        await conn.execute("""insert into business_compute_jobs(job_id,audit_id,operation_id,
+                            diagnostics_id,job_type,project_ids,status,not_before,request_scope)
+                            select %s,audit_id,operation_id,diagnostics_id,%s,project_ids,'queued',not_before,request_scope
+                            from business_compute_jobs where job_id='dir-flow'""", (name, kind))
+                for name in ("dir-flow", "dir-vendor", "dir-contract"):
+                    await execute(name)
+
+            if global_vendor == "directory_vendor":
+                await replace_directory()
+                await execute(next(j.job_id for j in page.queued_jobs if j.job_type == "rebuild_vendor_resolution"))
+                async with repo._pool.connection() as conn:
+                    vendor = await (await conn.execute("""select r.output_revision=j.output_revision as current_owner
+                        from business_vendor_resolution_rows r cross join business_compute_jobs j
+                        where j.job_id='dir-vendor' and r.record_key='speed_lark:request:s3'""")).fetchone()
+                    assert vendor["current_owner"]
+                    assert not await (await conn.execute("""select 1 from business_compute_jobs where
+                        source_batch_id=%s and job_type='recalculate_contract_rollups'""", (page.source_batch_id,))).fetchone()
+                return
+            await execute(next(j.job_id for j in page.queued_jobs if j.job_type == "rebuild_vendor_resolution"))
             async with repo._pool.connection() as conn:
                 child = await (await conn.execute("""select job_id,request_scope from business_compute_jobs
                     where source_batch_id=%s and job_type='recalculate_contract_rollups'""",
@@ -527,6 +562,30 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
             # A later page for the same contract can publish a new split for the
             # prior page's peers before its contract job gets a worker.
             previous_child = child["job_id"]
+            if global_vendor == "directory":
+                from business_api.authority_jobs import _require_ordinary_source_attribution_input
+                from business_api.flow_leaf_projection import source_record_scope
+
+                await replace_directory()
+                async with repo._pool.connection() as conn, conn.transaction(force_rollback=True), conn.cursor() as cur:
+                    owner = await (await cur.execute("select * from business_compute_jobs where job_id=%s",
+                                                     (previous_child,))).fetchone()
+                    records = source_record_scope(owner)
+                    assert await _require_ordinary_source_attribution_input(cur, owner, records) == ()
+                    await cur.execute("""update business_contract_attribution_rows set output_revision=output_revision+1
+                        where row_id in (select row_id from business_flow_projection_leaf_rows
+                        where record_key='speed_lark:request:s3' and is_leaf)""")
+                    assert cur.rowcount == 1
+                    with pytest.raises(ValueError, match="input was superseded"):
+                        await _require_ordinary_source_attribution_input(cur, owner, records)
+                await execute(previous_child)
+                async with repo._pool.connection() as conn:
+                    result = await (await conn.execute("""select a.output_revision=j.output_revision as intact,
+                        a.contract_ids_json::jsonb ids from business_contract_attribution_rows a
+                        join business_flow_projection_leaf_rows l using(org_id,row_id) cross join business_compute_jobs j
+                        where j.job_id='dir-contract' and l.record_key='speed_lark:request:s3'""")).fetchone()
+                    assert result["intact"] and result["ids"] == [matched["contract_id"]]
+                return
             fourth = {**third, "instance_code": str(UUID(int=4)), "serial_number": "S4"}
             async with repo._pool.connection() as conn:
                 await conn.execute("""insert into business_native_approval_instances

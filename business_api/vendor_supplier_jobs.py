@@ -623,7 +623,15 @@ async def rebuild_vendor_resolution(
         await supplement_refresh_suppliers(cur, job, source_key=source_key)
     record_flow_proven = False
     if source_records and not scope.get("vendor_input_repair"):
-        required_flow_revision = await _require_record_flow_provenance(cur, job, source_records)
+        if source_batch_id and scope.get("source_contract_followup_v1"):
+            from .flow_attribution_provenance import project_import_successors
+
+            covered = await project_import_successors(cur, job, source_records, ORG_ID)
+            if covered:
+                source_records = tuple(pair for pair in source_records if pair not in covered)
+                required_flow_revision = max(covered.values())
+        if source_records:
+            required_flow_revision = max(required_flow_revision, await _require_record_flow_provenance(cur, job, source_records))
         record_flow_proven = True
     elif source_records is not None:
         await cur.execute(
@@ -667,7 +675,9 @@ async def rebuild_vendor_resolution(
             raise RuntimeError("vendor resolution requires the matching persisted leaf projection")
         required_flow_revision = int(flow_output.get("output_revision") or 0)
 
-    if source_records == ():
+    # An ordinary batch fully covered by a newer directory import has no
+    # remaining records. It must never enter the organization-wide repair.
+    if repairing_stale_scope:
         if not policy_only:
             await cur.execute(
             """delete from business_vendor_resolution_rows resolution
@@ -1208,6 +1218,11 @@ async def _queue_scoped_source_contract_attribution(cur, job, guard, *, source_k
     }
     if global_import:
         attribution_request["source_global_vendor_job_id"] = job["job_id"]
+    elif len(source_records) != len(request["source_records"]):
+        pending = set(source_records)
+        attribution_request["source_records"] = [
+            item for item in request["source_records"] if (item["source_key"], item["record_key"]) in pending
+        ]
     # Vendor job replay normally exits before scheduling. Reuse only its exact
     # prior child if an idempotent recovery nevertheless reaches this point.
     await cur.execute("""select job_id,request_scope,project_ids

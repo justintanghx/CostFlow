@@ -513,8 +513,14 @@ async def recalculate_contract_rollups(
 
 async def _require_ordinary_source_attribution_input(cur, job, source_records):
     """Only publish records still owned by this split, preserving newer completed work."""
-    from .flow_attribution_provenance import COMPLETED_ATTRIBUTION_SUCCESSORS_SQL
+    from .flow_attribution_provenance import (
+        COMPLETED_ATTRIBUTION_SUCCESSORS_SQL,
+        project_import_successors,
+    )
 
+    covered = await project_import_successors(cur, job, source_records, ORG_ID)
+    if covered:
+        source_records = tuple(pair for pair in source_records if pair not in covered)
     if await _ordinary_attribution_matches(cur, job, source_records):
         return source_records
     from psycopg.types.json import Jsonb
