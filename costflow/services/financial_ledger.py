@@ -217,7 +217,7 @@ def group_flow_leaves(rows, *, aliases=None) -> tuple[FlowGroup, ...]:
             {project, *(str(value) for value in row.get("project_ids", ()) if value)}
         )
         flow_no = identifier(row.get("request_no"))
-        if row.get("vendor_schema_version") in ("vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13") or row.get("vendor_recognition_schema_version") in ("vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13"):
+        if row.get("vendor_schema_version") in ("vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13", "vendor_names.v14") or row.get("vendor_recognition_schema_version") in ("vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13", "vendor_names.v14"):
             payee = str(row.get("recognized_vendor_name") or "")
         else:
             payee = str(row.get("recognized_vendor_name") or row.get("payee") or "")

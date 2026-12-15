@@ -54,3 +54,18 @@ def test_existing_distinct_directory_recipient_is_protected():
     resolver = supplier_resolver([{"vendor_id": "A", "vendor_name": merchant},
                                   {"vendor_id": "B", "vendor_name": booked}], prefer_standard=True)
     assert ramp_observed_supplier(entry(merchant, booked), resolver, merchant) == merchant
+
+
+def test_other_ramp_requires_bound_vendor_and_compatible_merchant():
+    merchant, booked = "Acme Appliance", "Acme Home Appliance"
+    resolver = supplier_resolver([{"vendor_id": "A", "vendor_name": booked}], prefer_standard=True)
+    source = entry(merchant, booked)
+    payload = source["raw_json"]
+    payload["form_key"] = "other_ramp"
+    del payload["raw_values"]["Accounting Merchant"]
+    assert ramp_observed_supplier(source, resolver, merchant) == booked
+    payload["raw_values"]["Intacct Vendor ID"] = ""
+    assert ramp_observed_supplier(source, resolver, merchant) == merchant
+    payload["raw_values"]["Intacct Vendor ID"] = "V123"
+    payload["raw_values"]["Accounting Merchant"] = "Other"
+    assert ramp_observed_supplier(source, resolver, merchant) == merchant

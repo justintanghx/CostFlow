@@ -287,6 +287,11 @@ def is_multiple_project_label(value):
 def _item_project_evidence(entry, source, resolver, *, single_item):
     evidence = entry.get("project_evidence") or {}
     work = str(entry.get("work_description") or evidence.get("desc_details") or evidence.get("desc_reason") or "")
+    if single_item and source.get("source_key") == "ramp":
+        from costflow.integrations.ramp_line_evidence import ramp_work
+
+        work = ramp_work(source, work)
+        evidence = {**evidence, "desc_details": work}
     destinations = {label.strip().casefold() for label in re.findall(
         r"(?<![a-z])(?:days?|hours?|hrs?|h|min(?:utes?)?)\s+at\s+([^|\r\n]+)", work, re.I)}
     destinations.update(label.strip().casefold() for label in re.findall(
@@ -1417,6 +1422,10 @@ def adapt_source_transaction(
             if count == 1:
                 codes = [source.get("sw_cost_code") or ""]
                 work = ["\n".join(str(value or "") for value in work)]
+                if channel == "ramp":
+                    from costflow.integrations.ramp_line_evidence import ramp_work
+
+                    work = [ramp_work(source, work[0])]
         elif len(projects) > 1 and len(projects) != count:
             # Explicit money slots already exist. Duplicated project tokens
             # may share a scope, not change those slots or their code/work.

@@ -175,7 +175,42 @@ def _changed_fields(
         key
         for key in sorted(set(before) | set(after))
         if before.get(key) != after.get(key)
-    )
+    ) + (("ramp_evidence",) if _extra_inputs(existing) != _extra_inputs(incoming) else ())
+
+
+def _extra_inputs(row):
+    from costflow.integrations.ramp_line_evidence import ramp_inputs
+
+    return ramp_inputs(row)
+
+
+def _economic_line(row):
+    """Compare occurrences inside one receipt and fingerprint, never across them."""
+    fields = _canonical_fields(row)
+    fields.pop("assignee", None)
+    return (*_identity_group(row), _decimal(row.get("amount"), field="amount"),
+            json.dumps(fields, sort_keys=True, default=str), _extra_inputs(row))
+
+
+def _expanded_receipts(existing, incoming):
+    """Identify replacement by an itemized statement, not a correction to one amount."""
+    prior, current = defaultdict(list), defaultdict(list)
+    for old in existing:
+        if not old.get("is_deleted"):
+            prior[_identity_group(old)[0]].append(old)
+    for new in incoming:
+        current[_identity_group(new)[0]].append(new)
+    for parent, rows in current.items():
+        if len(prior[parent]) != 1 or len(rows) < 2:
+            continue
+        old = prior[parent][0]
+        if not _has_manual_amount_tree(old):
+            continue
+        amount = _decimal(old.get("amount"), field="amount")
+        parts = [_decimal(r.get("amount"), field="amount") for r in rows]
+        if (all(amount * part > 0 for part in parts) and sum(parts) == amount
+                and len({_identity_group(r) for r in rows}) > 1):
+            yield _text(old["record_key"])
 
 
 def _manual_leaves(row: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -618,14 +653,13 @@ def plan_ramp_reconciliation(
     scoped_existing = [
         row for row in existing if _text(row.get("source_form_key")) == selected_form
     ]
-    existing_exact: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
-    incoming_exact: dict[tuple[str, str, str], list[tuple[int, dict[str, Any]]]] = defaultdict(
-        list
-    )
+    existing_exact = defaultdict(list)
+    incoming_exact = defaultdict(list)
+    expanded = set(_expanded_receipts(scoped_existing, incoming))
     for row in scoped_existing:
-        existing_exact[_content_group(row)].append(row)
+        existing_exact[(_content_group(row), _extra_inputs(row))].append(row)
     for index, row in enumerate(incoming):
-        incoming_exact[_content_group(row)].append((index, row))
+        incoming_exact[(_content_group(row), _extra_inputs(row))].append((index, row))
 
     matched_existing: set[str] = set()
     matched_incoming: set[int] = set()
@@ -666,11 +700,40 @@ def plan_ramp_reconciliation(
                 }
             )
 
+    # Full-content matches win. Pair the remaining equal economic occurrences
+    # one-to-one before deciding if a duplicate has an ambiguous amount change.
+    same = defaultdict(list)
+    for row in sorted(scoped_existing, key=_preservation_rank):
+        if not row.get("is_deleted") and row["record_key"] not in matched_existing:
+            same[_economic_line(row)].append(row)
+    for index, row in enumerate(incoming):
+        if index in matched_incoming:
+            continue
+        candidates = same.get(_economic_line(row))
+        if not candidates or _changed_fields(candidates[0], row) != ("assignee",):
+            continue
+        old = candidates.pop(0)
+        matched_existing.add(old["record_key"])
+        matched_incoming.add(index)
+        counts["exact_existing"] += 1
+        actions.append(dict(kind="exact_existing", input_index=index, record_key=old["record_key"],
+                            occurrence_ordinal=_ordinal(old["occurrence_ordinal"]), raw_audit_changed=True,
+                            manual_overlay_hash=_text(old.get("manual_overlay_hash"))))
+
     remaining_existing: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     remaining_incoming: dict[tuple[str, str], list[tuple[int, dict[str, Any]]]] = defaultdict(
         list
     )
     for row in scoped_existing:
+        if row["record_key"] in expanded:
+            # The old tree remains attached to its historical source. No new
+            # child can inherit the entire old amount or all of its overrides.
+            counts["retire"] += 1
+            actions.append(dict(kind="retire", record_key=row["record_key"],
+                                occurrence_ordinal=_ordinal(row["occurrence_ordinal"]),
+                                manual_overlay_becomes_inactive=True,
+                                manual_overlay_hash=_text(row.get("manual_overlay_hash"))))
+            continue
         if _text(row.get("record_key")) not in matched_existing:
             remaining_existing[_identity_group(row)].append(row)
     for index, row in enumerate(incoming):
@@ -706,7 +769,7 @@ def plan_ramp_reconciliation(
             amount_changed = "amount" in fields or _decimal(
                 old.get("amount"), field="old_amount"
             ) != _decimal(new.get("amount"), field="new_amount")
-            non_amount_fields = tuple(field for field in fields if field != "amount")
+            non_amount_fields = tuple(field for field in fields if field not in {"amount", "assignee"})
             if (
                 _has_manual_amount_tree(old)
                 and amount_changed

@@ -41,31 +41,63 @@ async def ensure_bundled_cost_codes(repository):
     class ChangedDirectory(Exception):
         pass
 
-    async def eligible(cur):
+    async def eligible_rows(cur):
         await cur.execute("""select code,description,desc_zh,scope_en,scope_zh,level,sort_index,source,is_deleted
             from cloud_cost_code_dict where org_id='local'""")
         current = await cur.fetchall()
-        if not current:
-            return True
-        if any(r["is_deleted"] or r["source"] not in ("import", "file_import") for r in current):
-            return False
+        if any(r["source"] not in ("import", "file_import", "manual") for r in current):
+            return []
+        # A few locally maintained codes can coexist with bootstrap seeds.
+        # Exclude them and tombstones from both the write set and the old
+        # edition comparison. An independent file import remains authoritative.
+        protected = {r["code"] for r in current if r["source"] == "manual" or r["is_deleted"]}
+        selected = [r for r in rows if r["code"] not in protected]
         imported = {r["code"]: {k: r[k] for k in rows[0]} for r in current if r["source"] == "file_import"}
         if not imported:
-            return True  # original bootstrap seeds, no file imports or edits
+            return selected
         previous = {r["code"]: dict(r) for r in rows}
         previous["07-46-0030"]["description"] = previous["07-46-0020"]["description"]
-        return imported == previous
+        return selected if ({k: v for k, v in imported.items() if k not in protected}
+                            == {k: v for k, v in previous.items() if k not in protected}) else []
 
     async def validate(cur):
-        if not await eligible(cur):
+        if await eligible_rows(cur) != selected_rows:
             raise ChangedDirectory
+
+    async def supersede_bootstrap(cur, result):
+        # A new bundled edition schedules a complete publication in this
+        # transaction. Old, independent per-project recovery requests would
+        # each recalculate stale inputs before the upgrade could start.
+        publications = [j for j in result["queued_jobs"] if j["job_type"] == PROJECT_ROLLUP_JOB_TYPE
+                        and not j["project_ids"] and "source_records" not in j["request_scope"]
+                        and j["request_scope"].get("scope_kind", "global") == "global"]
+        if len(publications) != 1:
+            return
+        await cur.execute("""
+            update business_compute_jobs j set status='cancelled', cancelled_at=now(), finished_at=now(),
+                progress_stage='cancelled', progress_updated_at=now(), cancel_requested_at=now(),
+                cancel_requested_by='system:projection-bootstrap',
+                request_scope=j.request_scope || jsonb_build_object('superseded_by_job_id',%s::text)
+            from business_mutations m
+            where m.audit_id=j.audit_id and m.operation_id=j.operation_id
+              and m.user_id='system:projection-bootstrap' and m.operation='bootstrap'
+              and j.job_type='recalculate_project_rollups' and j.status in ('queued','failed')
+              and j.cancel_requested_at is null and j.lease_token is null
+              and j.request_scope @> '{"bootstrap":true,"scope_kind":"projects","scope_version":2}'::jsonb
+              and not (j.request_scope ?| array['source_records','source_schedule_import'])
+              and not exists (select 1 from business_compute_jobs sibling
+                  where sibling.operation_id=j.operation_id and sibling.job_type<>j.job_type)
+            """, (publications[0]["job_id"],))
 
     async with repository._pool.connection() as conn, conn.cursor() as cur:
         await cur.execute("""select coalesce((select revision from business_revisions
             where entity_key='file_import:cost_code_dict'),0) as revision,
             exists(select 1 from business_mutations where idempotency_key=%s) as applied""", (operation,))
         state = await cur.fetchone()
-        if state["applied"] or not await eligible(cur):
+        if state["applied"]:
+            return None
+        selected_rows = await eligible_rows(cur)
+        if not selected_rows:
             return None
     try:
         # The bundled edition migrates the expense policy as well as its
@@ -77,11 +109,12 @@ async def ensure_bundled_cost_codes(repository):
                              PROJECT_ROLLUP_JOB_TYPE],
         })
         return await apply_business_file_import(
-            repository, _parsed("cost_code_dict", "Explanation of Scope 12.10", rows),
+            repository, _parsed("cost_code_dict", "Explanation of Scope 12.10", selected_rows),
             user=UserContext(user_id="system:projection-bootstrap"),
             impact=impact,
             operation_id=operation, diagnostics_id=operation, idempotency_key=operation,
             base_revision=state["revision"], validate_in_transaction=validate,
+            finalize_in_transaction=supersede_bootstrap,
         )
     except (ChangedDirectory, ImportRevisionConflictError):
         # A concurrent explicit import owns the newer dictionary.

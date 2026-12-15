@@ -52,11 +52,16 @@ def ramp_observed_supplier(source, resolver, name):
     if not isinstance(payload, dict):
         return name
     raw = payload.get("raw_values")
-    fields = payload.get("canonical_fields")
+    fields = payload.get("canonical_fields") or payload.get("canonical")
     if not isinstance(raw, dict) or not isinstance(fields, dict):
         return name
     merchant = _name_key(name)
     accounting = raw.get("Accounting Merchant")
+    # The other-card export has no Accounting Merchant column. Still require
+    # an Intacct ID, a compatible original merchant and a unique directory
+    # owner. Never replace a conflicting accounting name or confirmed owner.
+    if payload.get("form_key") == "other_ramp" and accounting is None:
+        accounting = raw.get("Intacct Vendor")
     if (not isinstance(accounting, str) or not accounting.strip()
             or not str(raw.get("Intacct Vendor ID") or "").strip()
             or _name_key(fields.get("merchant_name")) != merchant

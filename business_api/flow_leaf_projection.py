@@ -54,12 +54,17 @@ from .job_control import checkpoint_job
 
 ORG_ID = "local"
 # Project only the approved merchant evidence. FLOW and supplier jobs bind
-# the very same six fields without sending entire Ramp records to workers.
+# the same evidence without sending entire Ramp records to workers.
 RAMP_SUPPLIER_EVIDENCE_SQL = """case when source.source_key='ramp' then jsonb_build_object(
+    'form_key',source.source_form_key,
     'canonical_fields', jsonb_build_object(
+        'user',source.raw_json::jsonb #>> '{canonical_fields,user}',
+        'memo',source.raw_json::jsonb #>> '{canonical_fields,memo}',
+        'line_memo',source.raw_json::jsonb #>> '{canonical_fields,line_memo}',
         'merchant_name',source.raw_json::jsonb #>> '{canonical_fields,merchant_name}',
         'ramp_category',source.raw_json::jsonb #>> '{canonical_fields,ramp_category}'),
     'raw_values', jsonb_build_object(
+        'Header Memo',source.raw_json::jsonb #>> '{raw_values,Header Memo}',
         'Merchant Name',source.raw_json::jsonb #>> '{raw_values,Merchant Name}',
         'Intacct Vendor',source.raw_json::jsonb #>> '{raw_values,Intacct Vendor}',
         'Accounting Merchant',source.raw_json::jsonb #>> '{raw_values,Accounting Merchant}',

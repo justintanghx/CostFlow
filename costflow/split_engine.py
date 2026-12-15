@@ -342,6 +342,10 @@ class SplitEngine:
                 str(record.get(k) or "") for k in ("desc_details", "desc_reason", "desc_project")
             )
             entry_amounts = split_multi_token(record.get("flow_split_amount"))
+            if len(entry_amounts) <= 1 and record.get("source_key") == "ramp":
+                from .integrations.ramp_line_evidence import ramp_work
+
+                detail = ramp_work(record.derived.get("original_source") or record.raw, detail)
             if row.level == 3 and len(entry_amounts) >= 2:
                 # Generated leaf IDs retain source position across sorting and
                 # re-recognition. Never use the parent description for an item.
@@ -1581,7 +1585,10 @@ class SplitEngine:
             related = {key: values[pos] for key, values in columns.items() if len(values) == slots}
             entry = {"project": explicit, "project_evidence": related,
                      "amount": money_slots[pos] if len(money_slots) == slots else record.get("amount")}
-            matches = _item_project_evidence(entry, record.raw, resolver, single_item=slots == 1)
+            source = record.raw
+            if record.get("source_key") == "ramp":
+                source = record.derived.get("original_source") or source
+            matches = _item_project_evidence(entry, source, resolver, single_item=slots == 1)
             if len(labels) == len(money_slots) > 1:
                 # A standard project explicitly paired with this amount owns
                 # the item even when copied description columns are stale.

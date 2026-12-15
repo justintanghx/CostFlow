@@ -87,6 +87,60 @@ def test_unknown_raw_column_change_is_audit_only_not_business_change() -> None:
     assert len(plan["canonical_multiset_hash"]) == 64
 
 
+def test_reassigned_identical_lines_keep_occurrences_and_audit():
+    olds = [_existing(1), _existing(2, manual=True)]
+    news = [_incoming(content_hash="9"*64, raw_hash="8"*64) for _ in range(3)]
+    for row in olds:
+        row["canonical_fields"]["assignee"] = "A"
+    for row in news:
+        row["canonical_fields"]["assignee"] = "B"
+    plan = plan_ramp_reconciliation(existing_rows=olds, incoming_rows=news, form_key="other_ramp")
+    assert plan["confirm_allowed"] and plan["counts"]["new"] == 1
+    assert [a["occurrence_ordinal"] for a in plan["actions"]] == [2, 1, 3]
+    assert all(a["raw_audit_changed"] for a in plan["actions"][:2])
+    plan = plan_ramp_reconciliation(existing_rows=olds, incoming_rows=news[:2], form_key="other_ramp")
+    assert not plan["business_changed"]
+    news[0]["canonical_fields"]["approval_status"] = "approved"
+    assert plan_ramp_reconciliation(existing_rows=olds, incoming_rows=news[:2],
+                                    form_key="other_ramp")["counts"]["content_change"] == 1
+
+
+def test_itemized_replacement_keeps_old_manual_tree_on_inactive_source():
+    old = _existing(1, manual=True)
+    rows = [_incoming(content_hash="1"*64, amount="6.00"), _incoming(content_hash="2"*64, amount="4.00")]
+    rows[0]["canonical_fields"]["statement_amount"] = "6.00"
+    rows[1]["canonical_fingerprint"] = "d"*64
+    plan = plan_ramp_reconciliation(existing_rows=[old], incoming_rows=rows, form_key="other_ramp")
+    assert plan["confirm_allowed"] and plan["counts"]["new"] == 2
+    assert [a["record_key"] for a in plan["actions"] if a["kind"] == "retire"
+            and a["manual_overlay_becomes_inactive"]] == [old["record_key"]]
+    assert all(a["record_key"] != old["record_key"] for a in plan["actions"] if a["kind"] == "new")
+    rows[1]["amount"] = "3.99"
+    assert not plan_ramp_reconciliation(existing_rows=[old], incoming_rows=rows,
+                                        form_key="other_ramp")["confirm_allowed"]
+
+
+def test_bound_line_memo_and_supplier_change_require_recognition():
+    from costflow.integrations.ramp_line_evidence import ramp_work
+
+    row = _incoming(raw_hash="1"*64)
+    row["source_key"] = "ramp"
+    raw = {"Line Memo": "Member - Roofing Materials", "User": "Member",
+           "Header Memo": "Ramp Card transactions 01.01.26 to 01.31.26"}
+    row["raw_json"] = {"raw_values": raw}
+    assert ramp_work(row, "") == "Roofing Materials"
+    raw["Line Memo"] = "Member"
+    assert ramp_work(row, "") == ""
+    raw["Header Memo"] = "Project: 123 Pine Ave"
+    assert ramp_work(row, "") == raw["Header Memo"]
+    assert plan_ramp_reconciliation(existing_rows=[_existing(1)], incoming_rows=[row],
+                                    form_key="other_ramp")["business_changed"]
+    raw["Header Memo"] = ""
+    raw["Intacct Vendor"] = "Test Vendor"
+    assert plan_ramp_reconciliation(existing_rows=[_existing(1)], incoming_rows=[row],
+                                    form_key="other_ramp")["business_changed"]
+
+
 def test_new_occurrence_uses_global_historical_max_across_forms() -> None:
     plan = plan_ramp_reconciliation(
         existing_rows=[

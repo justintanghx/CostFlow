@@ -459,11 +459,12 @@ async def _update_ramp_raw_audit(
         form_key=form_key,
     )
     await cur.execute(
-        """update source_transactions set raw_json=%s,raw_row_hash=%s
+        """update source_transactions set raw_json=%s,raw_row_hash=%s,canonical_content_hash=%s
         where source_key=%s and record_key=%s""",
         (
             Jsonb(raw_json),
             str(import_row.get("raw_row_hash") or ""),
+            str(import_row["canonical_content_hash"]),
             SOURCE_RAMP,
             record_key,
         ),

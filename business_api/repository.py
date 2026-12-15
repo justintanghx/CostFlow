@@ -1654,6 +1654,9 @@ class InMemoryBusinessRepository:
                                     "raw_row_hash"
                                 ),
                                 "raw_json": incoming.get("raw_json"),
+                                "canonical_fields": incoming["canonical_fields"],
+                                "canonical_content_hash": incoming["canonical_content_hash"],
+                                "source_content_hash": incoming.get("source_content_hash"),
                             }
                             raw_audit_record_keys.append(record_key)
                         continue

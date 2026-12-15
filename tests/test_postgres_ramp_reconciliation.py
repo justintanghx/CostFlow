@@ -1834,7 +1834,13 @@ class _ConfirmCursor(_PreviewCursor):
         self.authoritative_form = ""
 
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
-        assert sql.count("%s") == len(params), "SQL placeholder mismatch"
+        if isinstance(params, dict):
+            import re
+
+            assert set(re.findall(r"%\((\w+)\)s", sql)) == set(params), "SQL named placeholder mismatch"
+            assert "%s" not in sql
+        else:
+            assert sql.count("%s") == len(params), "SQL placeholder mismatch"
         await super().execute(sql, params)
         self._dependency_rows = self.dependency.dependency_rows(sql, params)
         if "insert into source_transactions" in self.sql:

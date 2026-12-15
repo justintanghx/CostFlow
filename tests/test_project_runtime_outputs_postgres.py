@@ -21,6 +21,38 @@ from tests.test_project_analysis_outputs_postgres import (
 postgres_dsn = _postgres_dsn
 
 
+def test_bundled_upgrade_preserves_manual_code_and_supersedes_only_automatic_repair(postgres_dsn):
+    from business_api.cost_code_projection_jobs import ensure_bundled_cost_codes
+
+    async def scenario():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repo._pool.connection() as conn:
+                await conn.execute("""insert into cloud_cost_code_dict(org_id,code,description,source)
+                    values ('local','07-10-0020','Custom materials','manual')""")
+                await conn.execute("""insert into business_mutations(audit_id,operation_id,diagnostics_id,user_id,
+                    entity_key,operation,entity_type,base_revision,revision)
+                    values ('prior','prior','test','system:projection-bootstrap','test','bootstrap','compute_projection',0,1)""")
+                await conn.execute("""insert into business_compute_jobs(job_id,audit_id,operation_id,diagnostics_id,
+                    job_type,status,request_scope) values
+                    ('old','prior','prior','test','recalculate_project_rollups','failed',
+                        '{"bootstrap":true,"scope_kind":"projects","scope_version":2}'),
+                    ('other','prior','prior','test','recalculate_project_rollups','queued','{}')""")
+            result = await ensure_bundled_cost_codes(repo)
+            assert await ensure_bundled_cost_codes(repo) is None
+            async with repo._pool.connection() as conn:
+                codes = await (await conn.execute("select code,description from cloud_cost_code_dict")).fetchall()
+                assert {r["code"]: r["description"] for r in codes}.items() >= {
+                    "07-10-0020": "Custom materials", "07-46-0030": "Siding Subcontractor"}.items()
+                jobs = await (await conn.execute("select * from business_compute_jobs where operation_id='prior' "
+                                                 "order by job_id")).fetchall()
+                assert [j["status"] for j in jobs] == ["cancelled", "queued"]
+                assert jobs[0]["request_scope"]["superseded_by_job_id"] == result["queued_jobs"][-1]["job_id"]
+        finally:
+            await repo._pool.close()
+    _run_async(scenario())
+
+
 def test_policy_check_inherits_contract_and_scalar_publications_only_after_full_run(postgres_dsn):
     from business_api.compute_projection_jobs import (
         _STALE_PROJECT_POLICY_SQL,

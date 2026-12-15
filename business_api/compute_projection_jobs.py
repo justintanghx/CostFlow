@@ -1552,7 +1552,13 @@ async def claim_compute_job(
                 and dependency.status not in ('succeeded','done')
                 and not {_coalesced_dependency_sql(require_success=True)}
             )
-          order by candidate_job.not_before,candidate_job.created_at,
+          -- Newly imported rows with no project yet can invalidate even
+          -- unrelated financial reads. Drain their inputs before retrying
+          -- per-project recovery, retaining all scope and lease checks.
+          order by (candidate_job.job_type='recalculate_project_rollups'
+                    and candidate_job.operation_id like 'projection-bootstrap-%%'
+                    and candidate_job.request_scope->>'scope_kind'='projects') is true,
+                   candidate_job.not_before,candidate_job.created_at,
                    {_compute_job_dependency_order_sql("candidate_job.job_type")},
                    candidate_job.job_id
           for update skip locked

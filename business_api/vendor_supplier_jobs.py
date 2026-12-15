@@ -30,7 +30,7 @@ from .project_grouping import project_directory_sql
 ORG_ID = "local"
 VENDOR_RESOLUTION_JOB_TYPE = "rebuild_vendor_resolution"
 VENDOR_RESOLUTION_KEY = "vendor_resolution"
-VENDOR_RECOGNITION_SCHEMA_VERSION = "vendor_names.v13"
+VENDOR_RECOGNITION_SCHEMA_VERSION = "vendor_names.v14"
 SUPPLIER_ROLLUP_JOB_TYPE = "recalculate_supplier_rollups"
 SUPPLIER_ROLLUP_KEY = "supplier_rollup"
 
@@ -103,6 +103,9 @@ _SUPPLIER_EVIDENCE_HASHES = {
 }
 
 
+_POLICY_MATCHER_HASHES["vendor_names.v14"] = _POLICY_MATCHER_HASHES["vendor_names.v13"]
+_SUPPLIER_EVIDENCE_HASHES["vendor_names.v14"] = _SUPPLIER_EVIDENCE_HASHES["vendor_names.v13"]
+_V14_RAMP_EVIDENCE_SHA256 = "837252445efd07b0c4c83c628387abcf018f663f31e50b5e1e46a8e0e353655b"
 _V8_RAMP_EVIDENCE_SHA256 = "8072c0420d9f5811b5eb7c709d9b984dbf2131b5f6f884e60434f06a7a4d533f"
 
 
@@ -114,7 +117,7 @@ def require_recognition_runtime_policy():
     import costflow.services.supplier_identity
 
     modules = (costflow.project_map, costflow.services.supplier_identity)
-    if VENDOR_RECOGNITION_SCHEMA_VERSION in ("vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13"):
+    if VENDOR_RECOGNITION_SCHEMA_VERSION in ("vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13", "vendor_names.v14"):
         from costflow.services import supplier_person_names, supplier_variants
 
         modules += (supplier_person_names, supplier_variants)
@@ -122,18 +125,20 @@ def require_recognition_runtime_policy():
                    for m in modules)
     if hashes not in _POLICY_MATCHER_HASHES.get(VENDOR_RECOGNITION_SCHEMA_VERSION, ()):
         raise RuntimeError("recognition policy label does not match the actual matcher sources")
-    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13"}:
+    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13", "vendor_names.v14"}:
         from costflow.integrations import source_flow_evidence
 
         evidence = Path(source_flow_evidence.__file__).read_bytes().replace(b"\r\n", b"\n")
         expected = _SUPPLIER_EVIDENCE_HASHES[VENDOR_RECOGNITION_SCHEMA_VERSION]
         if hashlib.sha256(evidence).hexdigest() != expected:
             raise RuntimeError("recognition policy label does not match the supplier evidence source")
-    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13"}:
+    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13", "vendor_names.v14"}:
         from costflow.integrations import ramp_supplier_evidence
 
         evidence = Path(ramp_supplier_evidence.__file__).read_bytes().replace(b"\r\n", b"\n")
-        if hashlib.sha256(evidence).hexdigest() != _V8_RAMP_EVIDENCE_SHA256:
+        ramp_hash = (_V14_RAMP_EVIDENCE_SHA256 if VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v14"
+                     else _V8_RAMP_EVIDENCE_SHA256)
+        if hashlib.sha256(evidence).hexdigest() != ramp_hash:
             raise RuntimeError("recognition policy label does not match the Ramp evidence source")
         from . import linked_supplier
 
@@ -708,7 +713,7 @@ async def rebuild_vendor_resolution(
         from costflow.services.supplier_identity import supplier_resolver
 
         resolver = (supplier_resolver(masters, prefer_standard=True)
-                    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v3", "vendor_names.v4", "vendor_names.v5", "vendor_names.v6", "vendor_names.v7", "vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13"}
+                    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v3", "vendor_names.v4", "vendor_names.v5", "vendor_names.v6", "vendor_names.v7", "vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13", "vendor_names.v14"}
                     else supplier_resolver(masters))
         source_rows = await _projected_source_rows(
             cur,
@@ -755,7 +760,7 @@ async def rebuild_vendor_resolution(
     current = await cur.fetchone()
     output_revision = int((current or {}).get("revision") or 0) + 1
 
-    if (VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13"} and
+    if (VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13", "vendor_names.v14"} and
             any(not row.vendor_id and not row.is_user_override and row.vendor_name for row in resolved_rows)):
         retained = []
         if not policy_only and (source_key or source_records is not None):
@@ -1814,7 +1819,7 @@ def _resolve_row(
             flow_output_revision=int(row.get("flow_output_revision") or 0),
         )
 
-    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13"}:
+    if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13", "vendor_names.v14"}:
         from costflow.services.supplier_identity import observed_vendor_resolution
 
         resolution = observed_vendor_resolution(row, resolver)
@@ -1964,6 +1969,6 @@ def _text(value: Any) -> str:
 def _effective_vendor_match_key(recognized_vendor_name: Any, raw_payee: Any, policy: str = "") -> str:
     # An explicitly cleared or invalid recipient must not retain the rejected
     # source text as a searchable identity. Retain the old migration contract.
-    if policy in ("vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13"):
+    if policy in ("vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13", "vendor_names.v14"):
         return _text(recognized_vendor_name).casefold()
     return _text(recognized_vendor_name or raw_payee).casefold()
