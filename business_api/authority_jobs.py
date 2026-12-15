@@ -153,6 +153,18 @@ async def fingerprint_source_rows(
             row_count=int(replay.get("row_count") or 0),
         )
 
+    # A source-wide maintenance job can be requested without an import ID.
+    # Bind the receipt to the manifest we actually read. The active rows may
+    # span many import batches, so a batch from any one row is not sufficient.
+    # Never give a scoped refresh the coverage of an entire source.
+    if source_key and not source_batch_id and source_records is None:
+        await cur.execute(
+            "select source_batch_id from business_source_snapshot_manifests "
+            "where source_key=%s for share", (source_key,),
+        )
+        manifest = await cur.fetchone()
+        if manifest:
+            source_batch_id = _text(manifest["source_batch_id"])
     projection_key = f"source_fingerprint:{source_key or '__all__'}"
     output_revision = await _next_projection_revision(cur, projection_key)
     await cur.execute(SOURCE_FINGERPRINT_BINDING_CAPABILITY_SQL)

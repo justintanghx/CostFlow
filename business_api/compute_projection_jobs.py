@@ -1291,16 +1291,81 @@ async def _projection_recovery_target_retained(cur, target, *, failed_only=False
     # upstream work. An unsuccessful attempt for the same project input target
     # stays spent, even if an older attempt had succeeded. Missing old per-job
     # metadata retains the prior all-project financial job's completion rule.
-    failed = (""" and not exists(select 1 from business_compute_jobs publication
+    failed = (f""" and not exists(select 1 from business_compute_jobs publication
         where publication.audit_id=business_mutations.audit_id
           and publication.job_type='recalculate_project_rollups'
-          and publication.status in ('succeeded','done')
+          and (publication.status in ('succeeded','done') or
+               ({_coalesced_dependency_sql(require_success=True, dependency_alias="publication")}
+                and exists(select 1 from business_compute_jobs combined
+                  where combined.job_id=publication.request_scope->>'_coalesced_into_job_id'
+                    and combined.audit_id=publication.audit_id
+                    and combined.project_ids @> publication.project_ids)))
           and (publication.request_scope->>'recovery_target'=%s
             or publication.request_scope->>'recovery_target' is null))""" if failed_only else "")
     await cur.execute("select audit_id from business_mutations where entity_type='compute_projection' "
                       "and operation='bootstrap' and payload->'recovery_targets' @> %s::jsonb" + failed + " limit 1",
                       (Jsonb([target]), *((target,) if failed_only else ())))
     return bool(await cur.fetchone())
+
+
+async def _coalesce_source_recovery_projects(cur):
+    """Use one financial calculation for unclaimed siblings of a source repair.
+
+    Keep the original recovery receipts and budgets. Never extend a lease,
+    merge separate imports or include an already attempted or retired project.
+    Called under the bootstrap mutex before the worker starts claiming jobs.
+    """
+    from psycopg.types.json import Jsonb
+
+    from .project_grouping import cost_project_directory_sql
+
+    if not deferred_publication_enabled():
+        return
+    await cur.execute("""select j.job_id,j.operation_id,j.project_ids,j.request_scope
+        from business_compute_jobs j join business_mutations m using (audit_id,operation_id)
+        where m.user_id='system:projection-bootstrap' and m.operation='bootstrap'
+          and m.entity_type='compute_projection' and jsonb_array_length(m.payload->'repair_sources')>0
+          and j.job_type='recalculate_project_rollups' and j.status='queued' and j.attempts=0
+          and j.started_at is null and j.lease_token is null and j.cancel_requested_at is null
+          and j.not_before<=now() and j.source_key='' and j.source_batch_id=''
+          and jsonb_array_length(j.project_ids)=1
+          and m.payload->'recovery_targets' ? (j.request_scope->>'recovery_target')
+          and j.idempotency_key=j.operation_id||':'||j.job_type||':'||(j.request_scope->>'recovery_target')
+        order by j.operation_id,j.job_id for update of j skip locked""")
+    batches = {}
+    for row in await cur.fetchall():
+        scope = row["request_scope"]
+        if scope != {
+            "bootstrap": True, "required_output": PROJECT_ROLLUP_JOB_TYPE,
+            "scope_version": 2, "scope_kind": "projects", "publication_mode": DEFERRED_PUBLICATION_MODE,
+            "comparison_project_ids": row["project_ids"], "write_project_ids": row["project_ids"],
+            "recovery_target": scope["recovery_target"],
+        }:
+            continue
+        batches.setdefault(row["operation_id"], []).append(row)
+    if not any(len(batch) > 1 for batch in batches.values()):
+        return
+    await cur.execute(f"select project_id from {cost_project_directory_sql()} p where org_id='local'")
+    live = {row["project_id"] for row in await cur.fetchall()}
+    for batch in batches.values():
+        ready = [row for row in batch if row["project_ids"][0] in live]
+        projects = sorted({row["project_ids"][0] for row in ready})
+        if len(projects) < 2 or len(projects) != len(ready):
+            continue
+        retained, *siblings = ready
+        scope = dict(retained["request_scope"], comparison_project_ids=projects, write_project_ids=projects)
+        await cur.execute("""update business_compute_jobs set project_ids=%s, request_scope=%s
+            where job_id=%s and status='queued' and attempts=0""",
+            (Jsonb(projects), Jsonb(scope), retained["job_id"]))
+        if cur.rowcount != 1:
+            raise RuntimeError("source recovery job changed during coalescing")
+        await cur.execute("""update business_compute_jobs set status='cancelled',cancelled_at=now(),
+            finished_at=now(),progress_stage='cancelled',progress_updated_at=now(),
+            request_scope=request_scope || jsonb_build_object('_coalesced_into_job_id',%s::text)
+            where job_id=any(%s) and status='queued' and attempts=0""",
+            (retained["job_id"], [row["job_id"] for row in siblings]))
+        if cur.rowcount != len(siblings):
+            raise RuntimeError("source recovery cohort changed during coalescing")
 
 
 async def _enqueue_projection_bootstrap(cur, *, repair_sources, global_job_types, project_ids,
@@ -2588,6 +2653,7 @@ async def run_compute_projection_worker(
         async with connection as conn:
             async with conn.cursor() as cur:
                 queued = await ensure_required_projection_bootstrap_jobs(cur)
+                await _coalesce_source_recovery_projects(cur)
             await conn.commit()
         return queued
 

@@ -886,6 +886,19 @@ def test_ramp_audit_only_refresh_keeps_dependency_generation_and_business_inputs
                     assert row["output_revision"] == old["output_revision"]
                     assert row["row_fingerprint"] == digest != old["row_fingerprint"]
                     assert row["input_binding"] == f"{row['fingerprint_input_version']}/{digest}"
+
+                    # Rechecking the entire source without an explicit batch
+                    # must not manufacture a missing-batch recovery on restart.
+                    from business_api.authority_jobs import fingerprint_source_rows
+
+                    async with conn.cursor() as cur:
+                        await fingerprint_source_rows(cur, {"job_id": "refresh-ramp", "source_key": "ramp"})
+                        await cur.execute("""select m.source_batch_id, o.source_batch_id as observed
+                            from business_source_snapshot_manifests m
+                            join business_source_fingerprint_outputs o using (source_key)
+                            where o.job_id='refresh-ramp'""")
+                        receipt = await cur.fetchone()
+                        assert receipt["source_batch_id"] and receipt["observed"] == receipt["source_batch_id"]
         finally:
             await repository._pool.close()
     _run_async(scenario())

@@ -30,6 +30,53 @@ postgres_dsn = _postgres_dsn
 pytestmark = pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
 
 
+def test_repaired_source_publishes_unclaimed_projects_once(postgres_dsn, monkeypatch):
+    from business_api.compute_projection_jobs import (
+        _coalesce_source_recovery_projects,
+        _enqueue_projection_bootstrap,
+        _projection_recovery_target_retained,
+    )
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        projects = ["deferred-peer", "project-1"]
+        try:
+            await _initial_financial(repository)
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                target = await recovery_target(cur)
+                targets = {p: await recovery_target(cur, project_id=p) for p in projects}
+                await _enqueue_projection_bootstrap(
+                    cur, repair_sources=[{"source_key": "retired-source", "source_batch_id": "empty", "row_count": 0}],
+                    global_job_types=["rebuild_vendor_resolution", "recalculate_supplier_rollups",
+                                      "recalculate_project_rollups"],
+                    project_ids=projects, policy_upgrade=False, target=target, targets=[target, *targets.values()],
+                    scoped=False, financial_targets=targets)
+                await _coalesce_source_recovery_projects(cur)
+                await _coalesce_source_recovery_projects(cur)
+                for t in targets.values():
+                    assert await _projection_recovery_target_retained(cur, t, failed_only=True)
+            run = await repository.run_queued_compute_jobs(max_jobs=8)
+            assert run.completed == 5, run.model_dump()
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                await cur.execute("""select project_ids,status,job_id,request_scope from business_compute_jobs
+                    where operation_id=%s and job_type='recalculate_project_rollups' order by status""",
+                    ("projection-bootstrap-" + target,))
+                old, live = await cur.fetchall()
+                assert old["status"] == "cancelled" and live["status"] == "succeeded"
+                assert old["request_scope"]["_coalesced_into_job_id"] == live["job_id"]
+                assert live["project_ids"] == live["request_scope"]["write_project_ids"] == projects
+                for t in targets.values():
+                    assert not await _projection_recovery_target_retained(cur, t, failed_only=True)
+            for project in projects:
+                assert _status(postgres_dsn, project)["state"] == "ready"
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_other_project_commit_does_not_republish_consumed_project_seal(postgres_dsn, monkeypatch):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
 
@@ -50,7 +97,25 @@ def test_other_project_commit_does_not_republish_consumed_project_seal(postgres_
 
             async with repository._pool.connection() as conn, conn.cursor() as cur:
                 await ensure_supplier_retirement(cur)
-            await _initial_financial(repository)
+
+            async def current_identity(conn):
+                # The initial financial fixture seeds FLOW revision 1 directly.
+                # Include its producer so this scenario exercises an independent
+                # project edit after startup, without a pending policy migration.
+                from business_api.compute_projection_jobs import (
+                    _STALE_PROJECT_POLICY_SQL,
+                    PROJECT_IDENTITY_POLICY,
+                )
+
+                await _queue_job(conn, "initial-identity", [], status="succeeded", job_type="rebuild_project_resolution")
+                await conn.execute("""update business_compute_jobs set output_revision=1,
+                    output_detail=jsonb_build_object('project_identity_policy',%s::text)
+                    where job_id='initial-identity'""", (PROJECT_IDENTITY_POLICY,))
+                state = await (await conn.execute("select " + _STALE_PROJECT_POLICY_SQL + " as stale",
+                                                  (PROJECT_IDENTITY_POLICY,))).fetchone()
+                assert state["stale"] is False
+
+            await _initial_financial(repository, seed_extension=current_identity)
             p1_before = await _rows(repository, publication_sql)
             assert len(p1_before) == 1
             async with repository._pool.connection() as conn:

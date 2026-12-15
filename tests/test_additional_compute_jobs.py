@@ -103,6 +103,8 @@ class _Cursor:
         self.fingerprint_capability_pending = sql == authority_jobs.SOURCE_FINGERPRINT_BINDING_CAPABILITY_SQL
 
     async def fetchone(self) -> dict[str, Any] | None:
+        if self.calls and self.calls[-1][0].startswith("select source_batch_id from business_source_snapshot_manifests "):
+            return None
         if self.calls and self.calls[-1][0].startswith("insert into business_mutations") and "returning audit_id" in self.calls[-1][0]:
             return {"audit_id": self.calls[-1][1][0]}
         if self.calls and self.calls[-1][1] == ("costflow-dependency:local:gate",):
