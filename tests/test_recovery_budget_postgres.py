@@ -99,8 +99,17 @@ def test_joint_recovery_waits_for_live_native_page_before_its_project_set_is_kno
                                    "source_records": [{"source_key": "payment_lark", "record_key": "row"}]})
                 assert not await _project_publication_inputs_ready(cur, publisher)
                 assert await _project_publication_inputs_ready(cur, dict(publisher, project_ids=["first"]))
+                previous_page = dict(publisher, request_scope={
+                    "scope_version": 2, "scope_kind": "records", "source_contract_followup_v1": True,
+                    "source_records": [{"source_key": "payment_lark", "record_key": "previous"}]})
+                assert not await _project_publication_inputs_ready(cur, previous_page)
+                await cur.execute("""update business_compute_jobs set project_ids='["unrelated"]'::jsonb
+                                     where job_id='unassigned-page'""")
+                assert await _project_publication_inputs_ready(cur, previous_page)
+                await cur.execute("update business_compute_jobs set project_ids='[]'::jsonb where job_id='unassigned-page'")
                 await cur.execute("update business_compute_jobs set status='succeeded' where job_id='unassigned-page'")
                 assert await _project_publication_inputs_ready(cur, publisher)
+                assert await _project_publication_inputs_ready(cur, previous_page)
         finally:
             await repository._pool.close()
 
