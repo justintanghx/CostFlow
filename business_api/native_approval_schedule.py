@@ -2,7 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, time
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
@@ -14,14 +14,16 @@ from .lark_provider import LarkSettings
 from .native_approval_instances import capture_page
 from .source_refresh_router import NativeApprovalPage
 
+_EVIDENCE_LIMIT = 1000
 
-async def _evidence_gaps(conn, settings, template, as_of):
+
+async def _evidence_gaps(conn, settings, template, as_of, *, run_id=None):
     """Prefer missing originals, then rotate unresolved approvals by last successful read."""
     from costflow.integrations.native_approval_source import CHANNELS, SCHEMA
 
     channel = CHANNELS[str(template)]
     params = dict(org=settings.org_id, tenant=settings.tenant_key, template=str(template),
-                  source=channel, schema=SCHEMA, today=as_of)
+                  source=channel, schema=SCHEMA, today=as_of, probe=_EVIDENCE_LIMIT + 1, run_id=run_id)
     rows = await (await conn.execute("""
         with bound as materialized (
             select s.record_key, s.request_no, nullif(btrim(s.url),'') is null as no_link,
@@ -35,6 +37,18 @@ async def _evidence_gaps(conn, settings, template, as_of):
               and nullif(btrim(s.request_no),'') is not null
         ), candidates as (
             select b.*, a.observed_at, a.applied,
+                (%(source)s='payment_lark' and not (b.packet ? 'payment_controls')) as needs_controls,
+                -- A signed file reference does not prove its worksheet was read.
+                -- An explicit refresh can retry an unresolved table once, even
+                -- on the same day. Normal unresolved rows keep their rotation.
+                (%(source)s='payment_lark'
+                 and lower(left(btrim(b.packet#>>'{native_details,0,project}'),5))='multi'
+                 and b.packet#>'{native_details,1}' is null
+                 and b.packet#>'{native_details,0,site_schedule}' is null
+                 and (b.packet->'approval_files')::text ilike '%%.xlsx%%'
+                 and a.observed_at < (select created_at from business_api_source_schedule_slots
+                     where org_id=%(org)s and source_id='payment' and run_id=%(run_id)s::uuid
+                       and trigger_kind='request' and state='running')) is true as retry_table,
                 (jsonb_typeof(b.packet->'native_details') is distinct from 'array'
                  or b.packet->'native_details'='[]'::jsonb
                  or (%(source)s='payment_lark' and not (b.packet ? 'payment_controls'))
@@ -58,8 +72,8 @@ async def _evidence_gaps(conn, settings, template, as_of):
               and b.packet->>'instance_code' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
               and (a.applied_record_key is null or a.applied_record_key=b.record_key)
         )
-        select packet->>'instance_code' as code, request_no from candidates c
-        where observed_at is null or (observed_at<%(today)s and (missing or not applied or
+        select packet->>'instance_code' as code, request_no, needs_controls from candidates c
+        where needs_controls or retry_table or observed_at is null or (observed_at<%(today)s and (missing or not applied or
             (observed_at < %(today)s - interval '7 days' and (
               exists (select 1 from business_flow_projection_leaf_rows l
                       where l.org_id=%(org)s and l.source_key=%(source)s and l.record_key=c.record_key
@@ -73,11 +87,39 @@ async def _evidence_gaps(conn, settings, template, as_of):
                          where v.org_id=%(org)s and v.source_key=%(source)s and v.record_key=c.record_key
                              and not coalesce(v.is_user_override,false)
                              and nullif(btrim(v.recognized_vendor_name),'') is null)))))
-        order by (observed_at is null or missing or not applied) desc,
+        order by needs_controls desc, retry_table desc, (observed_at is null or missing or not applied) desc,
                  observed_at nulls first,md5(record_key || %(today)s::text)
-        limit 1000
+        limit %(probe)s
         """, params)).fetchall()
-    return {row["code"]: row["request_no"] for row in rows}
+    return ({row["code"]: row["request_no"] for row in rows[:_EVIDENCE_LIMIT]},
+            {row["code"] for row in rows if row["needs_controls"]})
+
+
+async def _continue_payment_backfill(cur, claim, org_id):
+    """Commit the next bounded batch with its predecessor's receipt, under the same config.
+
+    A new claim renews its own lease and checks the current actor. Never reuse a
+    user's session, reset attempt counters, or consume the next nightly slot.
+    """
+    if claim.source_id != "payment" or not claim.run_id:
+        return
+    key = "payment-controls:" + str(claim.run_id)
+    await cur.execute("""
+        insert into business_api_source_schedule_slots
+          (org_id,source_id,run_id,slot_date,config_revision,state,generation,claim_id,lease_until,
+           trigger_key,trigger_kind,request_hash,created_at)
+        select org_id,source_id,%s,slot_date,config_revision,'ready',0,%s,clock_timestamp(),
+               %s,'nightly',%s,clock_timestamp()
+          from business_api_source_schedule_slots parent
+         where org_id=%s and source_id='payment' and run_id=%s and config_revision=%s
+           and state='published' and claim_id=%s and generation=%s
+           and not exists (select 1 from business_api_source_schedule_slots pending
+                           where pending.org_id=parent.org_id and pending.source_id=parent.source_id
+                             and pending.config_revision=parent.config_revision
+                             and pending.state in ('ready','running','retry_wait'))
+        on conflict (org_id,source_id,trigger_key) do nothing
+        """, (str(uuid4()), str(uuid4()), key, digest([org_id, claim.source_id, key]),
+              org_id, claim.run_id, claim.config_revision, claim.claim_id, claim.generation))
 
 
 async def _missing_creation_window(conn, settings, template, before_ms):
@@ -337,8 +379,10 @@ def install_native_schedule(app, authenticate, source_id, template):
         # to refresh those rows. No network operation holds the database cursor.
         await check()
         async with repo._pool.connection() as conn:
-            serials = await _evidence_gaps(conn, settings, template, datetime.combine(claim.slot_date, time(), tzinfo=UTC))
+            serials, needs_controls = await _evidence_gaps(
+                conn, settings, template, datetime.combine(claim.slot_date, time(), tzinfo=UTC), run_id=claim.run_id)
         codes = list(serials)
+        advanced = False
         for start in range(0, len(codes), 100):
             if loop.time() >= evidence_deadline:
                 break
@@ -350,6 +394,12 @@ def install_native_schedule(app, authenticate, source_id, template):
                 with_digest=True, expected_serials=batch,
             )
             unresolved |= bool(page["failed"] or page.get("processing_errors"))
+            # The presence of the control packet, even an empty object, records
+            # a successful read. A genuinely blank project or code is not work
+            # for an immediate loop. Leave those to the normal rotation.
+            if needs_controls.intersection(batch) and page.get("changed_record_keys"):
+                advanced = True
+            needs_controls.difference_update(batch)
             proofs.append(("evidence", len(batch), page["page_digest"]))
             if page["failed"]:
                 break
@@ -362,6 +412,7 @@ def install_native_schedule(app, authenticate, source_id, template):
             "source_hash": digest(proofs),
             "base_version": str(claim.config_revision),
             "dependency_versions": {"template": template},
+            "continue_payment_controls": advanced and bool(needs_controls),
         }
 
     async def publish(*, claim, captured, receipt, user, mark_published):
@@ -371,6 +422,8 @@ def install_native_schedule(app, authenticate, source_id, template):
                     source_id, user=user, claim=claim, cursor=cur
                 )
                 await mark_published(cur, claim, user=user, receipt=receipt)
+                if captured.get("continue_payment_controls"):
+                    await _continue_payment_backfill(cur, claim, user.org_id)
 
     worker = ApiSourceNightlyWorker(
         repo,

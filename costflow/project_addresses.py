@@ -343,6 +343,14 @@ def normalize_street_layout(text):
                   lambda m: f"{m[1]} {m[3]} {_ordinal(m[2])}", text, flags=re.I)
     text = re.sub(prefix + r"(\d+)(?=\s+st(?:reet)?\b)",
                   lambda m: m[1] + _ordinal(m[2]), text, flags=re.I)
+    # A dwelling letter before the street belongs to the same address.
+    # Preserve both the ADU and its unit for separately accounted children.
+    text = re.sub(
+        START + rf"(?P<door>{DOOR})\s+(?P<unit>[a-z])\s*[-–—]\s*(?P<dwelling>j?adu)\s+"
+        rf"(?P<road>(?:{WORD}\.?\s+){{1,5}}?{SUFFIX})\b",
+        lambda m: f"{m['door']} {m['road']} {m['dwelling']} Unit {m['unit']}",
+        text, flags=re.I,
+    )
     # A leading Unit belongs to the larger address, never to its own door.
     return re.sub(
         START + rf"(?P<door>{DOOR})\s+(?P<part>(?:unit|apt|apartment|suite|ste)\s*#?\s*[a-z]?\d+[a-z]?)"

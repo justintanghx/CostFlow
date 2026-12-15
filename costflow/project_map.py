@@ -1005,7 +1005,16 @@ class ProjectIndex:
         prefix = (not site.suffix and not site.part and any(
             site.street.startswith(label.street + " ") and len(label.street) >= 4
             for labels in owners.values() for label in labels))
-        if not prefix and not any(self._compatible_stem(site, known) for known in self.door_evidence.get(site.door, ())):
+        # Narrative-only street evidence can arrive before a projected caption
+        # exists. A sole office suite at the exact street is already supported
+        # by the directory. Do not depend on whether another batch ran first.
+        sole_suite = (not site.part and site.suffix and len(owners) == 1 and any(
+            label.part.startswith("suite ") and label.suffix == site.suffix
+            and label.street == site.street and site.same_street(replace(label, part=""))
+            and not (site.postal_code and label.postal_code and site.postal_code != label.postal_code)
+            for label in next(iter(owners.values()))))
+        if not prefix and not sole_suite and not any(
+                self._compatible_stem(site, known) for known in self.door_evidence.get(site.door, ())):
             return None
         owners_by_street = {}
         for uid, labels in owners.items():

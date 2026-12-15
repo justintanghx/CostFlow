@@ -1109,6 +1109,108 @@ def test_linked_approval_amendment_recall_and_old_page_replay(postgres_dsn, with
 
 
 @pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
+def test_payment_worker_continues_same_day_packet_backfill_and_stops_at_blanks(postgres_dsn, monkeypatch):
+    from datetime import time
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from fastapi import FastAPI
+
+    from business_api import native_approval_instances as native
+    from business_api import native_approval_schedule as scheduling
+    from business_api.api_source_nightly_schedule import ApiSourceNightlySchedule
+    from business_api.lark_provider import LarkSettings
+    from tests.test_business_api_postgres_roundtrip import _schema_scoped_sql
+    from tests.test_source_generation_lease_postgres import (
+        _install_refresh_schema,
+        _refresh_test_admin,
+    )
+
+    _install_refresh_schema(postgres_dsn)
+    with _refresh_test_admin(postgres_dsn) as conn:
+        schema = conn.execute("select current_schema()").fetchone()[0]
+        for name in ("095_native_approval_instances", "096_native_approval_progress", "097_native_currency_confirmation"):
+            conn.execute(_schema_scoped_sql("business_api/sql/" + name + ".sql", schema))
+    for name in ("BUSINESS_API_LARK_API_SYNC_ENABLED", "BUSINESS_API_LARK_SOURCE_NIGHTLY_ENABLED",
+                 "BUSINESS_API_LARK_ATOMIC_PUBLISH_ENABLED"):
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setattr(scheduling, "_EVIDENCE_LIMIT", 1)
+    template = "bd3715b7-879f-4014-b3cb-43d3eff9fdb5"
+    forms = {str(uuid4()): n for n in range(3)}
+    reads = []
+    settings = SimpleNamespace(org_id="local", tenant_key="tenant")
+
+    class Reader:
+        provider = SimpleNamespace(settings=settings)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def request(self, method, path, **kwargs):
+            if method == "POST":
+                return {"data": {"instance_list": [{"instance": {"code": k}} for k in forms], "has_more": False}}
+            key = path.rsplit("/", 1)[-1]
+            reads.append(key)
+            return {"data": {"instance_code": key, "approval_code": template, "serial_number": f"P{forms[key]}",
+                    "status": "APPROVED", "form": [
+                        {"name": "Confirm Total Amount", "type": "amount", "value": 22, "ext": {"currency": "USD"}},
+                        {"id": "widget17674121858430001", "type": "fieldList", "value": [[
+                            {"id": "widget17674122606190001", "name": "Amount", "type": "amount", "value": 22}]]}]}}
+
+    monkeypatch.setattr(LarkSettings, "from_env", lambda: settings)
+    monkeypatch.setattr(native, "LarkReadTransport", Reader)
+
+    async def scenario():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        repo.source_refresh = PostgresSourceRefresh(repo._pool)
+        user = UserContext(user_id="native-test", role="admin")
+
+        async def actor(user_id):
+            assert user_id == user.user_id
+            return user
+
+        try:
+            schedule = ApiSourceNightlySchedule(repo._pool, repository=repo, native_actor_resolvers={"payment": actor})
+            app = FastAPI()
+            app.state.repository = repo
+            app.state.scheduled_original_import_authorizer = schedule.require_backend_import_authorization
+            worker = scheduling.install_native_schedule(app, lambda: user, "payment", template)
+            await schedule.configure("payment", enabled=True, user=user, time_zone="UTC", local_time=time(0),
+                                     expected_config_revision=0, bind_import_actor=True, actor_session_id="test-session")
+
+            async def request():
+                await schedule.request_update("payment", str(uuid4()), user=user, requested_by=user,
+                                              actor_session_id="test-session")
+                assert (await worker.run_once())["status"] == "published"
+
+            await request()
+            assert len(reads) == 3
+            reads.clear()
+            async with repo._pool.connection() as conn:
+                await conn.execute("""update source_transactions set
+                    raw_json=raw_json::jsonb #- '{_original_form,payment_controls}'
+                    where source_key='payment_lark' and request_no in ('P0','P1')""")
+            await request()
+            assert len(reads) == 1
+            assert (await worker.run_once())["status"] == "published"
+            assert {forms[k] for k in reads} == {0, 1} and len(reads) == 2
+            assert (await worker.run_once())["status"] == "not_due"
+            await request()
+            assert len(reads) == 2
+            async with repo._pool.connection() as conn:
+                row = await (await conn.execute("""select count(*) as current from source_transactions
+                    where source_key='payment_lark' and raw_json::jsonb#>'{_original_form,payment_controls}' is not null""")).fetchone()
+                assert row["current"] == 3
+        finally:
+            await repo._pool.close()
+
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
 @pytest.mark.parametrize("layout", ["earlier", "accounting", "refund", "bare_rejected"])
 def test_earlier_payment_rows_reach_official_import_without_duplicate_cost(postgres_dsn, layout):
     from psycopg.types.json import Jsonb

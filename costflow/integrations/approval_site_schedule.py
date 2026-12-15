@@ -19,14 +19,18 @@ def _number(value):
     return Decimal(text) if re.fullmatch(r"\d{1,9}(?:\.\d{1,18})?", text) else None
 
 
+def _members(archive):
+    members = archive.infolist()
+    if len(members) > 512 or sum(f.file_size for f in members) > 80 * 1024 * 1024:
+        raise ValueError("approval_table_too_large")
+    return members
+
+
 def _tables(payload):
     from openpyxl import load_workbook
 
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-        members = archive.infolist()
-        if len(members) > 512 or sum(f.file_size for f in members) > 80 * 1024 * 1024:
-            raise ValueError("approval_table_too_large")
-        for entry in members:
+        for entry in _members(archive):
             if entry.filename.endswith((".xml", ".rels")):
                 text = archive.read(entry).lower()
                 if b"<!doctype" in text or b"<!entity" in text:
@@ -340,18 +344,88 @@ def schedule_files(form):
             if meta["type"] == "attachmentV2" and meta["name"].lower().endswith((".xlsx", ".pdf"))]
 
 
-async def _fetch(client, url):
+async def _fetch(client, url, *, span=None, version=None):
     if not signed_approval_file(url):
         raise ValueError("invalid_file_link")
     data = bytearray()
-    async with client.stream("GET", url, follow_redirects=False) as res:
-        if res.status_code != 200:
+    headers = {"Accept-Encoding": "identity"}
+    if span:
+        headers["Range"] = f"bytes={span[0]}-{span[1]-1}"
+    async with client.stream("GET", url, follow_redirects=False, headers=headers) as res:
+        tag = res.headers.get("etag", "")
+        if res.status_code == 206 and span:
+            match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", res.headers.get("content-range", ""))
+            if not match:
+                raise ValueError("approval_table_range_invalid")
+            start, last, size = map(int, match.groups())
+            if (size > LIMIT or start != span[0] or last != min(span[1], size)-1 or last < start
+                    or version and version != (tag, size)):
+                raise ValueError("approval_table_range_changed")
+            limit = last - start + 1
+        elif res.status_code == 200 and not version:
+            limit = LIMIT
+        else:
             raise ValueError("approval_table_unavailable")
         async for block in res.aiter_bytes(65536):
             data.extend(block)
-            if len(data) > LIMIT:
+            if len(data) > limit:
                 raise ValueError("approval_table_too_large")
-    return bytes(data)
+        if res.status_code == 206:
+            if len(data) != limit:
+                raise ValueError("approval_table_incomplete")
+            return bytes(data), (tag, size)
+    return bytes(data), (tag, len(data))
+
+
+async def _workbook(client, url):
+    """Read every workbook part except embedded pictures on large, versioned XLSX files."""
+    first, version = await _fetch(client, url, span=(0, 32768))
+    tag, size = version
+    if len(first) == size:
+        return first, "sha256"
+    if size < 1024 * 1024 or not tag or tag.startswith("W/"):
+        return (await _fetch(client, url))[0], "sha256"
+    # Keep original offsets for the ZIP directory. A skipped picture never
+    # supplies a cell, a sheet relationship or a formula result.
+    buf = io.BytesIO(first)
+
+    async def fill(start, end):
+        part, _ = await _fetch(client, url, span=(start, end), version=version)
+        buf.seek(start)
+        buf.write(part)
+
+    tail = size - 65558
+    await fill(tail, size)
+    with zipfile.ZipFile(buf) as archive:
+        members = sorted(_members(archive), key=lambda entry: entry.header_offset)
+        pictures = {f.filename for f in members if re.fullmatch(
+            r"xl/media/[^/]+\.(?:png|jpe?g|gif|bmp|tiff?|emf|wmf|webp)", f.filename, re.I)}
+        if not pictures:
+            await fill(len(first), tail)
+            return buf.getvalue(), "sha256"
+        pos = len(first)
+        runs = []
+        for entry, following in zip(members, members[1:] + [None], strict=True):
+            if entry.filename not in pictures:
+                continue
+            if pos < min(tail, entry.header_offset):
+                runs.append((pos, min(tail, entry.header_offset)))
+            pos = max(pos, following.header_offset if following else archive.start_dir)
+        if pos < tail:
+            runs.append((pos, tail))
+        if len(runs) > 8:
+            await fill(len(first), tail)
+            return buf.getvalue(), "sha256"
+        for start, end in runs:
+            await fill(start, end)
+        # Verify each retained member's CRC. The digest describes only this
+        # table archive, never the bytes of the original attachment.
+        tables = io.BytesIO()
+        with zipfile.ZipFile(tables, "w") as target:
+            for entry in members:
+                if entry.filename not in pictures:
+                    target.writestr(zipfile.ZipInfo(entry.filename), archive.read(entry))
+        return tables.getvalue(), "table_archive_sha256"
 
 
 async def read_site_schedule(client, form, total, work=""):
@@ -366,17 +440,19 @@ async def read_site_schedule(client, form, total, work=""):
     for meta, url in candidates:
         try:
             is_workbook = meta["name"].lower().endswith(".xlsx")
-            payload = await asyncio.wait_for(_fetch(client, url), 180 if is_workbook else 40)
             if is_workbook:
+                payload, hash_field = await asyncio.wait_for(_workbook(client, url), 180)
                 evidence = await asyncio.to_thread(_read_schedule, payload, total, work)
             else:
+                payload, _ = await asyncio.wait_for(_fetch(client, url), 40)
+                hash_field = "sha256"
                 evidence = await asyncio.to_thread(_pdf_schedule, payload, total)
         except Exception:
             # Never expose a signed URL or turn an incomplete download into
             # an allocation. The verified form remains independently usable.
             return None
         if evidence:
-            schedules.append({**evidence, "sha256": hashlib.sha256(payload).hexdigest()})
+            schedules.append({**evidence, hash_field: hashlib.sha256(payload).hexdigest()})
     priced = [s for s in schedules if s["basis"] == "attachment_prices"]
     candidates = priced or schedules
     if candidates and all(c == candidates[0] for c in candidates):

@@ -29,6 +29,21 @@ def resolver(extra=()):
     ]))
 
 
+def test_narrative_office_and_prefixed_dwelling_do_not_depend_on_prior_leaf_captions():
+    office = make_project("office", "310 North Cedar Blvd, Ste 200, Example City")
+    site = make_project("house", "232 Orchard Pl, Example City")
+    label = "232 B-ADU Orchard Dr, Example City"
+    for history in ([], ["310 North Cedar Blvd"]):
+        matcher = ProjectResolver(ProjectIndex([office, site], original_names=[label, *history]))
+        hits = matcher.field_projects("Moving from 310 N Cedar Blvd", project_field=False)
+        assert [p.project_id for p in hits] == ["office"]
+        assert [p.project_id for p in matcher.field_projects(label, project_field=True)] == ["house"]
+    matcher = resolver([office, make_project("other", "310 North Cedar Blvd, Ste 500, Example City")])
+    assert not any(p.project_id for p in matcher.field_projects("310 N Cedar Blvd", project_field=True))
+    units = resolver([make_project(letter, f"232 Orchard Pl ADU Unit {letter}, Example City") for letter in "AB"])
+    assert [p.project_id for p in units.field_projects("232 B-ADU Orchard Pl", project_field=True)] == ["B"]
+
+
 def adapt(project, amounts="11.13", work="", *, projects=None, total=None):
     from decimal import Decimal
     row = {"source_key": "speed_lark", "source_record_id": "anonymous-source",

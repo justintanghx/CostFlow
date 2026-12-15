@@ -404,6 +404,55 @@ def test_site_workbooks_require_balanced_prices_and_ignore_hidden_sheets():
     assert _read_schedule(buf.getvalue(), 315) is None
 
 
+def test_large_site_workbook_reads_all_sheets_but_skips_photos_and_rejects_changed_ranges():
+    import asyncio
+    import io
+    import zipfile
+
+    import httpx
+    from openpyxl import Workbook
+
+    from costflow.integrations.approval_site_schedule import read_site_schedule
+
+    url = "https://lf16-approval-file-sign.larksuitecdn.com/f/doc?x-expires=10000&x-signature=a"
+    form = [{"type": "attachmentV2", "id": "docs", "ext": "sites.xlsx", "value": [url]}]
+    book = Workbook()
+    book.active.append(["Job Address", "Invoice Amount"])
+    book.active.append(["100 Sample St", 1.25])
+    book.active.append(["200 Other Ave", 3.15])
+    book.active.append(["Total", 4.40])
+    data = io.BytesIO()
+    book.save(data)
+    with zipfile.ZipFile(data, "a") as archive:
+        archive.writestr("xl/media/photo.jpeg", b"x" * 2**21)
+        archive.writestr("xl/worksheets/extra.xml", b" " * 100000 + b"<unused/>")
+    raw = data.getvalue()
+
+    async def check(mode):
+        served = []
+
+        def serve(request):
+            first, last = map(int, request.headers["range"][6:].split("-"))
+            piece = raw[first:last + 1]
+            tag = '"second"' if served and mode == "changed" else '"first"'
+            if served and mode == "truncated":
+                piece = piece[:-1]
+            served.append(len(piece))
+            return httpx.Response(206, content=piece, headers={
+                "ETag": tag, "Content-Range": f"bytes {first}-{last}/{len(raw)}"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(serve)) as client:
+            result = await read_site_schedule(client, form, 440)
+        assert sum(served) < len(raw) // 4
+        return result
+
+    result = asyncio.run(check("stable"))
+    assert result["rows"] == [("100 Sample St", 125), ("200 Other Ave", 315)]
+    assert "table_archive_sha256" in result and "sha256" not in result
+    assert asyncio.run(check("changed")) is None
+    assert asyncio.run(check("truncated")) is None
+
+
 def test_hourly_pdf_uses_site_column_and_verified_worker_subtotal():
     import pymupdf
 
