@@ -2902,7 +2902,7 @@ _Project only financial observations from registered native approval templates..
 | function | `native_payment_recipient` | 32 | Read a unique typed Payment recipient control. |
 | function | `_legacy_amount_controls `(private)`` | 41 | Read the earlier flat Speed amount or the monetary rows on a Payment form. |
 | function | `verified_detail_evidence` | 118 | Rehydrate an older packet only across an identical monetary schedule. |
-| function | `native_source_values` | 138 |  |
+| function | `native_source_values` | 140 |  |
 
 ### `costflow/integrations/native_attachments.py`
 

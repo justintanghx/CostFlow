@@ -256,7 +256,7 @@ async def apply_archived_batch(cur, batch, body, changes, *, user):
     ):
         raise ValueError("native_approval_schedule_binding_invalid")
     await cur.execute(
-        """select instance_code,instance,applied_record_key from business_native_approval_instances
+        """select instance_code,instance,applied_record_key,usd_confirmation from business_native_approval_instances
         where org_id=%s and tenant_key=%s and approval_code=%s and instance_code=any(%s::uuid[])
         order by instance_code for update""",
         (user.org_id, batch.tenant_key, UUID(batch.template), list(batch.codes)),
@@ -307,6 +307,7 @@ async def apply_archived_batch(cur, batch, body, changes, *, user):
             old = dict(parents[0]) if parents else None
             schedule = (batch.schedules or {}).get(str(UUID(instance["instance_code"])))
             row = native_source_values(instance, batch.tenant_key, old, related_instances=revisions,
+                usd_confirmation=doc["usd_confirmation"],
                 site_schedule=schedule["schedule"] if schedule and schedule["digest"] == digest(instance) else None)
             packet = row["raw_json"]["_original_form"]
             if body.source_key == "payment_lark" and not packet["contract_supplier"]:

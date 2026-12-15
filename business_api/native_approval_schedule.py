@@ -25,6 +25,10 @@ async def _evidence_gaps(conn, settings, template, as_of):
     rows = await (await conn.execute("""
         with bound as materialized (
             select s.record_key, s.request_no, nullif(btrim(s.url),'') is null as no_link,
+                   (lower(btrim(coalesce(s.desc_cost_code,''))) in ('','na','n/a','-','none','not applicable')
+                    and btrim(coalesce(s.sw_cost_code,''),' |')<>'') as check_code,
+                   (nullif(btrim(s.desc_project),'') is null
+                    and btrim(coalesce(s.sw_project_addr,''),' |')<>'') as check_project,
                    s.raw_json::jsonb->'_original_form' packet
             from source_transactions s
             where s.org_id=%(org)s and s.source_key=%(source)s and coalesce(s.is_deleted,0)=0
@@ -34,6 +38,12 @@ async def _evidence_gaps(conn, settings, template, as_of):
                 (jsonb_typeof(b.packet->'native_details') is distinct from 'array'
                  or b.packet->'native_details'='[]'::jsonb
                  or (%(source)s='payment_lark' and not (b.packet ? 'payment_controls'))
+                 or ((b.check_code or b.check_project) and exists(
+                       select 1 from jsonb_array_elements(case when jsonb_typeof(b.packet->'native_details')='array'
+                           then b.packet->'native_details' else '[]'::jsonb end) d
+                       where (b.check_code and lower(btrim(coalesce(d->>'code','')))
+                                  not in ('','na','n/a','-','none','not applicable'))
+                          or (b.check_project and btrim(coalesce(d->>'project',d->>'header_project',''))<>'')))
                  -- A prior guess on a single placeholder line can hide a missing schedule.
                  or (lower(left(btrim(b.packet#>>'{native_details,0,project}'),5))='multi'
                      and b.packet#>'{native_details,1}' is null
@@ -245,7 +255,16 @@ def install_native_schedule(app, authenticate, source_id, template):
                 await conn.execute(
                     """select start_ms,end_ms,complete from business_native_approval_windows
                 where org_id=%s and tenant_key=%s and approval_code=%s and (start_ms,end_ms)<>(%s,%s)
-                order by last_read nulls first,complete,start_ms limit 1""",
+                order by (not complete and listing_complete and exists(
+                    select 1 from jsonb_array_elements(failed) f
+                      join business_native_approval_instances a
+                        on a.org_id=business_native_approval_windows.org_id
+                       and a.tenant_key=business_native_approval_windows.tenant_key
+                       and a.approval_code=business_native_approval_windows.approval_code
+                       and a.instance_code::text=f->>'instance_code'
+                    where f->>'reason'='native_approval_currency_requires_review'
+                      and a.usd_confirmation is not null and not a.applied)) desc,
+                    last_read nulls first,complete,start_ms limit 1""",
                     (actor.org_id, settings.tenant_key, template, *recent),
                 )
             ).fetchone()

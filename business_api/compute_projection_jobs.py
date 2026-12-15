@@ -220,12 +220,24 @@ def _compute_job_global_scope_sql(alias: str) -> str:
 
 def _compute_job_scopes_overlap_sql(left: str, right: str) -> str:
     """Preserve old admission semantics and compare explicit v2 write sets."""
+    # A complete Ramp form and a native approval page can both carry thousands
+    # of exact (source_key, record_key) pairs. Intersect those sets once instead
+    # of decompressing and walking the other JSON array for every single key.
     return f"""(
       {_compute_job_global_scope_sql(left)} or {_compute_job_global_scope_sql(right)}
       or exists(select 1 from jsonb_array_elements_text({left}.project_ids) project
                 where {right}.project_ids ? project)
       or (case when jsonb_array_length(coalesce({right}.request_scope->'source_records','[]'::jsonb))=0
-          then false else exists(select 1
+          then false
+          when {left}.request_scope->'scope_version'='2'::jsonb
+           and {right}.request_scope->'scope_version'='2'::jsonb
+          then exists(
+            select record->'source_key',record->'record_key'
+              from jsonb_array_elements({left}.request_scope->'source_records') record
+            intersect
+            select record->'source_key',record->'record_key'
+              from jsonb_array_elements({right}.request_scope->'source_records') record)
+          else exists(select 1
                 from jsonb_array_elements(coalesce({left}.request_scope->'source_records','[]'::jsonb)) record
                 where coalesce({right}.request_scope->'source_records','[]'::jsonb) @> jsonb_build_array(record)) end)
     )"""

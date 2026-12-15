@@ -118,7 +118,9 @@ def _legacy_amount_controls(instance, form, control, channel):
 def verified_detail_evidence(packet, instance):
     """Rehydrate an older packet only across an identical monetary schedule."""
     try:
-        fresh = native_source_values(instance, packet["tenant_key"])["raw_json"]["_original_form"]
+        fresh = native_source_values(
+            instance, packet["tenant_key"], usd_confirmation=packet.get("usd_confirmation")
+        )["raw_json"]["_original_form"]
         if any(fresh.get(key) != packet.get(key) for key in (
                 "instance_code", "approval_code", "request_no", "total_minor", "currency")):
             return {}
@@ -135,7 +137,8 @@ def verified_detail_evidence(packet, instance):
         return {}
 
 
-def native_source_values(instance, tenant_key, previous=None, *, related_instances=(), site_schedule=None):
+def native_source_values(instance, tenant_key, previous=None, *, related_instances=(), site_schedule=None,
+                         usd_confirmation=None):
     template = str(UUID(instance["approval_code"]))
     channel = CHANNELS[template]
     code = str(UUID(instance["instance_code"]))
@@ -195,6 +198,15 @@ def native_source_values(instance, tenant_key, previous=None, *, related_instanc
             currencies.add("USD")
     currencies.discard("")
     currency = "USD" if currencies == {"USD"} else ""
+    confirmed = None
+    if not currency and len(currencies) == 1 and usd_confirmation:
+        observed = next(iter(currencies))
+        expected = dict(tenant_key=tenant_key, approval_code=template, instance_code=code,
+                        request_no=number, observed_currency=observed, total_minor=cents)
+        if re.fullmatch(r"[A-Z]{3}", observed) and usd_confirmation == expected:
+            # The owner confirmed the face amount in USD for this document.
+            # Any change of amount, currency or binding requires a new decision.
+            confirmed, currency = expected, "USD"
     # A declined or withdrawn historical form still belongs in FLOW. A bare
     # numeric control preserves its face amount without declaring a currency.
     unmarked_inactive = (
@@ -259,6 +271,8 @@ def native_source_values(instance, tenant_key, previous=None, *, related_instanc
         "contract_supplier": vendor or payee or "",
         "native_details": details,
     }
+    if confirmed:
+        packet["usd_confirmation"] = confirmed
     if channel == "payment_lark" and (recipient := native_payment_recipient(form)):
         packet["observed_payment_recipient"] = recipient
     if unmarked_inactive:
@@ -318,8 +332,22 @@ def native_source_values(instance, tenant_key, previous=None, *, related_instanc
                     site_schedule = former.get("site_schedule")
             if site_schedule:
                 item["site_schedule"] = site_schedule
+    # Only mirror original controls, never classifications or debit accounts.
+    # Retain independent nonempty legacy fields. Previously mirrored fields
+    # follow edits to the same approval, including a correction of the code.
+    prior_controls = existing.get("source_controls") or {}
+    supplied = {"desc_cost_code": " | ".join(dict.fromkeys(c for c in codes if not missing_expense_code(c)))}
     if channel == "speed_lark":
-        values["payee"] = packet["contract_supplier"]
+        supplied.update(desc_project=" | ".join(dict.fromkeys(p for p in projects if p)),
+                        desc_reason=str(control("Reason for payment").get("value") or "").strip())
+    for field, value in supplied.items():
+        mirrored = field in prior_controls and old.get(field) == prior_controls[field]
+        if (value and missing_expense_code(old.get(field))) or mirrored:
+            values[field] = value
+            if value:
+                packet.setdefault("source_controls", {})[field] = value
+    if channel == "speed_lark":
+        values["payee"] = packet["contract_supplier"] or old.get("payee", "")
     else:
         # Only refresh fields supplied by this adapter or not yet filled.
         # The named recipient can differ from the contract vendor.

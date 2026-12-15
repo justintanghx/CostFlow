@@ -31,7 +31,7 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
     _install_refresh_schema(postgres_dsn)
     with _refresh_test_admin(postgres_dsn) as conn:
         schema = conn.execute("select current_schema()").fetchone()[0]
-        for path in ("095_native_approval_instances", "096_native_approval_progress"):
+        for path in ("095_native_approval_instances", "096_native_approval_progress", "097_native_currency_confirmation"):
             conn.execute(_schema_scoped_sql("business_api/sql/" + path + ".sql",schema))
     async def scenario():
         repo = PostgresBusinessRepository(postgres_dsn)
@@ -312,7 +312,7 @@ def test_native_pages_resolve_suppliers_before_the_other_page_is_published(postg
     _install_refresh_schema(postgres_dsn)
     with _refresh_test_admin(postgres_dsn) as conn:
         schema = conn.execute("select current_schema()").fetchone()[0]
-        for name in ("095_native_approval_instances", "096_native_approval_progress"):
+        for name in ("095_native_approval_instances", "096_native_approval_progress", "097_native_currency_confirmation"):
             conn.execute(_schema_scoped_sql(f"business_api/sql/{name}.sql", schema))
 
     async def scenario():
@@ -954,7 +954,7 @@ def test_linked_approval_amendment_recall_and_old_page_replay(postgres_dsn, with
     _install_refresh_schema(postgres_dsn)
     with _refresh_test_admin(postgres_dsn) as conn:
         schema = conn.execute("select current_schema()").fetchone()[0]
-        for name in ("095_native_approval_instances", "096_native_approval_progress"):
+        for name in ("095_native_approval_instances", "096_native_approval_progress", "097_native_currency_confirmation"):
             conn.execute(_schema_scoped_sql("business_api/sql/" + name + ".sql", schema))
 
     async def scenario():
@@ -1064,7 +1064,7 @@ def test_earlier_payment_rows_reach_official_import_without_duplicate_cost(postg
     _install_refresh_schema(postgres_dsn)
     with _refresh_test_admin(postgres_dsn) as conn:
         schema = conn.execute("select current_schema()").fetchone()[0]
-        for name in ("095_native_approval_instances", "096_native_approval_progress"):
+        for name in ("095_native_approval_instances", "096_native_approval_progress", "097_native_currency_confirmation"):
             conn.execute(_schema_scoped_sql("business_api/sql/" + name + ".sql", schema))
 
     async def scenario():

@@ -319,6 +319,32 @@ def test_native_historical_payment_keeps_declined_face_amount_and_currency_state
         native_source_values(instance, "tenant")
 
 
+def test_confirmed_native_currency_is_bound_to_one_amount_and_one_original():
+    from costflow.integrations.native_approval_source import native_source_values
+
+    template = "ea761c59-6afc-4c28-80e0-ebbbcc799443"
+    code = "00000000-0000-0000-0000-000000000004"
+    instance = dict(approval_code=template, instance_code=code, serial_number="S1", status="APPROVED", form=[
+        {"name": "Confirm Total Amount", "value": 37, "ext": {"currency": "CNY"}},
+        {"name": "Project Name", "value": "21 Garden Way"},
+        {"name": "Cost Code", "value": "06-11-0010 Framing Labor"},
+        {"type": "fieldList", "id": "test", "name": "Payment Details", "value": [
+            [{"name": "Amount", "value": 37}]]},
+    ])
+    decision = dict(tenant_key="tenant", approval_code=template, instance_code=code,
+                    request_no="S1", observed_currency="CNY", total_minor=3700)
+    for proof in (None, *({**decision, k: "different"} for k in decision)):
+        with pytest.raises(ValueError, match="native_approval_currency_requires_review"):
+            native_source_values(instance, "tenant", usd_confirmation=proof)
+    row = native_source_values(instance, "tenant", usd_confirmation=decision)
+    packet = row["raw_json"]["_original_form"]
+    assert packet["currency"] == "USD" and packet["usd_confirmation"] == decision
+    assert instance["form"][0]["ext"]["currency"] == "CNY"
+    assert row["amount"] == "37.00" and row["desc_project"] == "21 Garden Way"
+    assert row["desc_cost_code"] == "06-11-0010 Framing Labor"
+    assert native_source_values(instance, "tenant", row, usd_confirmation=decision) == row
+
+
 def test_historical_payment_usd_rows_preserve_amount_without_payee_details():
     from costflow.integrations.native_approval_source import native_source_values
 
