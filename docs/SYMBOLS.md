@@ -3725,18 +3725,18 @@ _Dictionary-based Cost Code recognition for project-budget rows (Feature 2).._
 | function | `_contained_candidate_indices `(private)`` | 357 |  |
 | function | `recognize_split_cost_code` | 369 | Recognize a flow split row's Cost Code (动态成本大改造 M1). |
 | function | `_expense_work_match `(private)`` | 417 | Use work evidence without matching incidental words in a merchant or address. |
-| function | `_recognize_split_impl `(private)`` | 453 |  |
-| function | `_costtype_leaf_mismatch `(private)`` | 581 | 合同范围段配到「成本类型叶子」(…人工/材料/分包, 尾段 0010/0020/0030)但**段本身没提**该成本 |
-| function | `_refine_contract_code `(private)`` | 592 | 成本类型叶子错配 → **升级到其 section 父码**(字典有且与段仍词汇重叠), 否则原样保留(总比留空 |
-| function | `_costtype_to_section `(private)`` | 605 | 预算识别用: 模糊命中了成本类型叶子(…0010人工/0020材料/0030分包)但预算名称里**没提**该成本 |
-| function | `recognize_contract_scope` | 618 | 识别合同范围(R1)里涉及的**多个** Cost Code, 返回有序去重的 ``[(code, desc_zh), …]``。 |
-| function | `classify_contracting_method` | 722 | 承包方式(自由文本) → 三级叶子尾段 ``"0010"``(人工)/``"0020"``(材料)/``"0030"``(分包商)。 |
-| function | `recognize_contract_leaf_code` | 748 | Resolve only the entered dictionary code; preserve unknown/blank as unclassified. |
-| function | `_explain_feats `(private)`` | 790 | 文本 → 特征集 = 单词(≥3字母、非停用词)∪ 相邻单词词组(bigram)。 |
-| class | `_ExplanationMatcher `(private)`` | 803 | 从科目释义字典构建一次(按 IDF 加权关键词/词组), 把流程描述保守匹配到一个 Cost Code。 |
-| method | `_ExplanationMatcher.__init__ `(private)`` | 806 |  |
-| method | `_ExplanationMatcher.match` | 831 | 返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。 |
-| function | `_explanation_matcher `(private)`` | 903 | 惰性构建并缓存在 index 上(字典变更→index 重建→缓存自动刷新)。 |
+| function | `_recognize_split_impl `(private)`` | 475 |  |
+| function | `_costtype_leaf_mismatch `(private)`` | 603 | 合同范围段配到「成本类型叶子」(…人工/材料/分包, 尾段 0010/0020/0030)但**段本身没提**该成本 |
+| function | `_refine_contract_code `(private)`` | 614 | 成本类型叶子错配 → **升级到其 section 父码**(字典有且与段仍词汇重叠), 否则原样保留(总比留空 |
+| function | `_costtype_to_section `(private)`` | 627 | 预算识别用: 模糊命中了成本类型叶子(…0010人工/0020材料/0030分包)但预算名称里**没提**该成本 |
+| function | `recognize_contract_scope` | 640 | 识别合同范围(R1)里涉及的**多个** Cost Code, 返回有序去重的 ``[(code, desc_zh), …]``。 |
+| function | `classify_contracting_method` | 744 | 承包方式(自由文本) → 三级叶子尾段 ``"0010"``(人工)/``"0020"``(材料)/``"0030"``(分包商)。 |
+| function | `recognize_contract_leaf_code` | 770 | Resolve only the entered dictionary code; preserve unknown/blank as unclassified. |
+| function | `_explain_feats `(private)`` | 812 | 文本 → 特征集 = 单词(≥3字母、非停用词)∪ 相邻单词词组(bigram)。 |
+| class | `_ExplanationMatcher `(private)`` | 825 | 从科目释义字典构建一次(按 IDF 加权关键词/词组), 把流程描述保守匹配到一个 Cost Code。 |
+| method | `_ExplanationMatcher.__init__ `(private)`` | 828 |  |
+| method | `_ExplanationMatcher.match` | 853 | 返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。 |
+| function | `_explanation_matcher `(private)`` | 925 | 惰性构建并缓存在 index 上(字典变更→index 重建→缓存自动刷新)。 |
 
 ### `costflow/services/budget_workbook_reader.py`
 
@@ -7859,10 +7859,10 @@ _Build one supplier resolver with unambiguous retained spelling aliases.._
 | method | `_DirectorySupplierResolver.__init__ `(private)`` | 419 |  |
 | method | `_DirectorySupplierResolver.resolve` | 483 |  |
 | method | `_DirectorySupplierResolver._resolve_observation `(private)`` | 489 |  |
-| function | `supplier_resolver` | 685 | Use conservative recognition; priority does not change confidence rules. |
-| function | `_unlisted_spelling_key `(private)`` | 725 |  |
-| function | `unlisted_supplier_captions` | 772 | Choose an attested caption for safe variants and reuse prior choices. |
-| function | `observed_vendor_resolution` | 801 | Resolve trusted supplier evidence and keep its spelling when unbound. |
+| function | `supplier_resolver` | 689 | Use conservative recognition; priority does not change confidence rules. |
+| function | `_unlisted_spelling_key `(private)`` | 729 |  |
+| function | `unlisted_supplier_captions` | 776 | Choose an attested caption for safe variants and reuse prior choices. |
+| function | `observed_vendor_resolution` | 805 | Resolve trusted supplier evidence and keep its spelling when unbound. |
 
 ### `costflow/services/supplier_import_mapping.py`
 

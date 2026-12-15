@@ -425,7 +425,30 @@ def _expense_work_match(detail, index):
         words = _label(line)
         if not words or re.search(r"\b(?:llc|inc|corp|warehouse|supply|supplier|pros|distributors?)\b", words):
             continue
-        if re.search(r"\b(?:and|or)\b|[&+/]", line, re.I):
+        if re.search(r"\bor\b|[&+/]", line, re.I):
+            continue
+        clauses = re.split(r"\band\b", line, flags=re.I)
+        match = matcher.match(line)
+        if match and match.scope_en:
+            # Accept a whole scope expressed as a list of related tasks only
+            # when every clause is supported by the same dictionary entry.
+            scope = _explain_feats(match.scope_en + " " + match.description)
+            parts = [_explain_feats(part) for part in clauses]
+            terms = {term for part in parts for term in part if " " not in term}
+            terms -= {"one", "two", "three"}
+            complete = (
+                len(terms) >= 3 and terms <= scope
+                and all(any(" " in term for term in part & scope) for part in parts)
+            )
+            parent = match.code.endswith("-0000")
+            if parent and len(clauses) == 1 and len(terms) >= 3 and terms <= scope:
+                complete = _label(match.description) in words.split()
+            if complete and (parent or not any(
+                other.code != match.code and other.code[:6] == match.code[:6]
+                for other in index.ordered
+            )):
+                hits.add(match.code)
+        if len(clauses) > 1:
             continue
         # A trade alone can establish its parent when the line names the
         # work explicitly. Do not infer a labor/material split.
@@ -434,7 +457,6 @@ def _expense_work_match(detail, index):
             r"([a-z]{4,})(?: repair| replacement| installation| work| delivery| deposit)?", words)
         if trade:
             hits.update(labels.get(trade[1], ()))
-        match = matcher.match(line)
         if match:
             shared = _explain_feats(line) & _explain_feats(match.scope_en + " " + match.description)
             if any(" " in feat for feat in shared) and not match.code.endswith(("-0010", "-0020", "-0030")):

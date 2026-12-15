@@ -499,6 +499,10 @@ class _DirectorySupplierResolver(VendorResolver):
         base = super().resolve(raw)
         if not raw or non_supplier_label(raw):
             return base
+        # Merchant suffix removal must not bypass a failed agency acronym check.
+        agency = re.fullmatch(r"(.+?)\s*\([A-Za-z]{2,8}(?: [A-Za-z]{2,8})?\)", raw)
+        if agency and _civic_supplier_key(agency[1]) and not _civic_supplier_key(raw):
+            return base
         # Membership plans use the merchant where both entries exist.
         plan = re.fullmatch(r"([A-Za-z]{5,}) (?:business )?prime", raw, re.I)
         if plan:

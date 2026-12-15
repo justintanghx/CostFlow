@@ -176,6 +176,17 @@ class ExplanationRecognitionTest(unittest.TestCase):
         code, _, state = recognize_split_cost_code("06-11-0010", "anything", _idx())
         self.assertEqual((code, state), ("06-11-0010", "confirmed"))
 
+    def test_work_scope_does_not_invent_a_trade_or_a_cost_type(self):
+        sibling = CostCodeEntry("09-90-0020", "Painting Materials", scope_en="Paint and primer")
+        index = CostCodeIndex([*_idx().ordered, sibling])
+        for work in (
+            "temporary electrical service and interior painting",
+            "temporary electrical service and storage",
+            "interior painting two coats finish",
+        ):
+            with self.subTest(work=work):
+                self.assertEqual(recognize_split_cost_code("", work, index), ("", "", "unmatched"))
+
     def test_short_description_match_unchanged(self):
         # ② 短描述子串命中仍走 suggested(回归)。
         code, _, state = recognize_split_cost_code("", "Sheetrock Labor", _idx())
