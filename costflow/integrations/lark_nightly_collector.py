@@ -228,7 +228,15 @@ class LarkNightlyCollector:
 
                 result = await reader.sheet(source.document_token, source.sheet_id, on_master,
                                             columns=tuple(item[0] for item in master.approved_columns))
-                candidates = master.candidates()
+                lookup = getattr(self.sink, "previous_project_ids", None)
+                if (master.project_hierarchy and callable(lookup)
+                        and any(i > 1 and master.observed["B"].get(i) not in (None, "")
+                                and (value is None or isinstance(value, str) and not value.strip())
+                                for i, value in master.observed["A"].items())):
+                    previous = await lookup(source.tenant, source.document_token, source.sheet_id)
+                    candidates = master.candidates(previous_project_ids=previous)
+                else:
+                    candidates = master.candidates()
                 if hasattr(self.sink, "master_candidates"):
                     await self.sink.master_candidates(name, candidates)
                 if hasattr(self.sink, "master_complete"):

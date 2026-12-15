@@ -94,7 +94,7 @@ class MasterCandidateMapper:
             offset = row_no - first
             target[row_no] = values[offset][0] if offset < len(values) and values[offset] else None
 
-    def candidates(self) -> tuple[dict, ...]:
+    def candidates(self, *, previous_project_ids: dict[str, str] | None = None) -> tuple[dict, ...]:
         expected_rows = {frozenset(column) for column in self.observed.values()}
         if len(expected_rows) != 1 or not expected_rows or not next(iter(expected_rows)):
             raise ValueError("lark_master_columns_incomplete")
@@ -131,6 +131,11 @@ class MasterCandidateMapper:
                 entries.append({"name": label, "source_id": source_id, "row_no": row_no})
             elif self.stable_project_identity:
                 source_id = self.observed["A"][row_no]
+                if (self.project_hierarchy and previous_project_ids
+                        and (source_id is None or isinstance(source_id, str) and not source_id.strip())):
+                    # The prior source binding is only for catalog continuity.
+                    # Do not modify the raw grid or match expenses by number.
+                    source_id = previous_project_ids.get(label)
                 if not isinstance(source_id, str) or not source_id.strip():
                     raise ValueError("lark_master_source_id_invalid")
                 if len(source_id.encode("utf-8")) > 256 or source_id in project_ids:

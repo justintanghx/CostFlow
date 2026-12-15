@@ -2780,7 +2780,7 @@ _Map complete, pinned Lark directory columns into existing master candidates.._
 | method | `MasterCandidateMapper.__init__ `(private)`` | 51 |  |
 | method | `MasterCandidateMapper.add_page` | 71 |  |
 | method | `MasterCandidateMapper.candidates` | 97 |  |
-| function | `validate_project_parent_ids` | 180 | Validate explicit source relations; names and ID prefixes are never parents. |
+| function | `validate_project_parent_ids` | 185 | Validate explicit source relations; names and ID prefixes are never parents. |
 
 ### `costflow/integrations/lark_nightly_collector.py`
 

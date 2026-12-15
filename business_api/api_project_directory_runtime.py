@@ -109,9 +109,13 @@ def install_project_directory_runtime(app, authenticate, *, packet_fetcher=None,
         schedule.registered_master_resolver = resolve_registered_master
     if initial_bindings is None:
         initial_bindings = _configured_initial_bindings()
+
+    async def registered_packet(claim):
+        return await capture_project_directory(claim, pool=app.state.repository._pool)
+
     adapter = ProjectDirectoryWorkerAdapter(
         app.state.repository, user=None,
-        fetch_packet=packet_fetcher or capture_project_directory, schedule=schedule,
+        fetch_packet=packet_fetcher or registered_packet, schedule=schedule,
         initial_bindings=initial_bindings,import_service=app.state.secure_import_service,
         session_checker=app.state.session_checker,impact_graph=app.state.impact_graph)
     worker = ApiSourceNightlyWorker(

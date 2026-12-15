@@ -170,6 +170,10 @@ class ImportLifecycleStore:
             raise
 
 
+class ImportApplyInProgress(RuntimeError):
+    """A second authenticated confirmation found an owner with a live lease."""
+
+
 class PostgresImportLifecycleStore:
     """Durable lifecycle state; production composition must use this store."""
 
@@ -594,8 +598,23 @@ class PostgresImportLifecycleStore:
                 )
                 row = await cur.fetchone()
         if row is None:
-            raise RuntimeError("preview confirmation has an active apply lease")
+            raise ImportApplyInProgress("preview confirmation has an active apply lease")
         return self._run(row)
+
+    async def ramp_confirmation_status(self, *, run_id, org_id, user_id, token, base_revision):
+        # Never reload the upload or parsed rows while following an existing
+        # confirmation. Release the connection before sleeping or reauthorizing.
+        async with self._cursor(None) as cur:
+            await cur.execute(
+                """select status,result,apply_lease_until>clock_timestamp() as live
+                   from file_import_runs where run_id=%s and org_id=%s and user_id=%s
+                     and import_type='source_ramp' and base_revision=%s and preview_token_hash=%s""",
+                (str(run_id), org_id, user_id, base_revision, self._token_hash(token)),
+            )
+            row = await cur.fetchone()
+        if row is None:
+            raise RuntimeError("Ramp confirmation binding changed")
+        return row
 
     async def replace_preview(
         self,

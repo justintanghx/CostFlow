@@ -17,10 +17,11 @@ source_transactions(org_id,source_key,record_key,is_deleted) AS (
  VALUES ('local'::text,'fixture'::text,'active'::text,0),
         ('local','fixture','deleted',1),('local','fixture','ignored',0)),
 business_flow_projection_leaf_rows(
- org_id,source_key,record_key,is_leaf,recognized_project_id,recognized_project_state,project_name) AS (
- VALUES ('local'::text,'fixture'::text,'active'::text,true,''::text,'auto'::text,'Example'::text),
-        ('local','fixture','deleted',true,'','auto','Deleted'),
-        ('local','fixture','ignored',true,'','ignored','Ignored')),
+ org_id,source_key,record_key,is_leaf,recognized_project_id,recognized_project_state,
+ project_name,recognized_project_name) AS (
+ VALUES ('local'::text,'fixture'::text,'active'::text,true,''::text,'auto'::text,'Unnormalized','Example'::text),
+        ('local','fixture','deleted',true,'','auto','Deleted','Deleted'),
+        ('local','fixture','ignored',true,'','ignored','Ignored','Ignored')),
 cloud_contract_ledger(org_id,id,project_id,is_deleted) AS (
  VALUES ('local'::text,'fixture-contract'::text,'raw:Example'::text,0),
         ('local','fixture-line-head','standard',0)),

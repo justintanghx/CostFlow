@@ -822,6 +822,45 @@ def test_live_claim_renewal_prevents_reclaim_until_renewed_lease_expires() -> No
     asyncio.run(scenario())
 
 
+def test_ramp_retry_follows_only_the_owned_confirmation_without_applying_twice() -> None:
+    async def scenario() -> None:
+        store = _store(_FakeDatabase(), lease_seconds=30)
+        request = dict(import_type="source_ramp", filename="lines.zip", org_id="local",
+                       import_mode="snapshot", form_key="construction_ramp",
+                       snapshot_mode="complete_form", identity_version="ramp.identity.v2",
+                       project_ids=[], actor_session_id="session-1", idempotency_key="concurrent-ramp",
+                       base_revision=2, operation_id="operation-2", diagnostics_id="diagnostics-2")
+        preview = await store.persist_preview(
+            import_type="source_ramp", user_id="user-1", project_ids=(), org_id="local",
+            actor_session_id="session-1", idempotency_key="concurrent-ramp", base_revision=2,
+            file_hash="c" * 64, file_bytes=3, parser_version="parser-1", preview_token="owned",
+            preview_report={"rows": 1}, preview_metadata={"request": request},
+            upload_payload=b"zip", parsed_state={},
+        )
+        identity = dict(run_id=preview["run_id"], org_id="local", user_id="user-1",
+                        base_revision=2, token="owned")
+        await store.claim_confirmation(**identity)
+        state = {"status": "applying", "live": False}
+
+        async def status(**owner):
+            assert owner == identity
+            return state
+
+        store.ramp_confirmation_status = status
+        service = SecureImportService(repository=None, org_id="local", lifecycle_store=store)
+        arguments = dict(run_id=preview["run_id"], org_id="local", token="owned", base_revision=2,
+                         user=UserContext(user_id="user-1", role="super_admin", project_ids=[]),
+                         apply=lambda *_: pytest.fail("must not apply twice"))
+        with pytest.raises(RuntimeError, match="active apply lease"):
+            await service.confirm(**arguments)
+        state.update(status="succeeded", result={"revision": 3})
+        assert await service.confirm(**arguments) == {"revision": 3}
+        with pytest.raises((RuntimeError, ValueError), match="token"):
+            await service.confirm(**{**arguments, "token": "wrong"})
+
+    asyncio.run(scenario())
+
+
 def test_concurrent_live_confirm_invokes_domain_apply_only_once() -> None:
     async def scenario() -> None:
         database = _FakeDatabase()

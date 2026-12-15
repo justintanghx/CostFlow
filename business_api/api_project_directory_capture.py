@@ -120,12 +120,43 @@ def validate_project_directory_capture(packet):
 
 
 class ProjectDirectorySink:
-    def __init__(self):
+    def __init__(self, *, pool=None):
+        self._pool = pool
         self.run_id = str(uuid.uuid4())
         self.sheet_pages = 0
         self.candidates_seen = None
         self.selected = []
         self.receipt = None
+
+    async def previous_project_ids(self, tenant, document, sheet):
+        """Only unambiguous live bindings in the same resolved sheet qualify."""
+        if self._pool is None:
+            return {}
+        async with self._pool.connection() as conn:
+            rows = await (await conn.execute(
+                """select b.source_values->>'project_name' as label, b.provider_identity->>4 as member,
+                          b.effective_values->>'project_name' as effective, p.project_name as current_name,
+                          b.source_values->>'project_number' as number
+                   from business_api_entity_bindings b
+                   join cloud_project_master p on p.org_id=b.org_id and p.project_id=b.entity_id
+                   where b.org_id='local' and b.entity_type='project_master'
+                     and b.source_active and b.suspended_by is null and p.is_deleted=0
+                     and b.source_origin->>'source'='project_master'
+                     and b.provider_identity->>0=%s and b.provider_identity->>1='international'
+                     and b.provider_identity->>2=%s and b.provider_identity->>3=%s
+                     and jsonb_array_length(b.provider_identity)=5""", (tenant, document, sheet)
+            )).fetchall()
+        previous = {}
+        seen = set()
+        for row in rows:
+            label, number = row["label"], row["number"]
+            if (label in seen or not label or not number or row["member"] != "project-id:" + number
+                    or label != row["effective"] or label != row["current_name"]):
+                previous.pop(label, None)
+            else:
+                previous[label] = number
+            seen.add(label)
+        return previous
 
     async def sheet_page(self, source, _token, _sheet, _proof, _region, _values, _formulas):
         if source != SOURCE or self.receipt is not None:
@@ -178,10 +209,10 @@ class ProjectDirectorySink:
         return packet
 
 
-async def capture_project_directory(claim, *, collector_factory=LarkNightlyCollector):
+async def capture_project_directory(claim, *, collector_factory=LarkNightlyCollector, pool=None):
     if getattr(claim, "source_id", None) != SOURCE:
         raise ValueError("api_project_directory_source_changed")
-    sink = ProjectDirectorySink()
+    sink = ProjectDirectorySink(pool=pool)
     result = await collector_factory(sink=sink,
                                      capture_unit="master:project_master",
                                      stable_project_identity=True, project_hierarchy=True)(claim)

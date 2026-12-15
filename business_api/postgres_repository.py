@@ -178,6 +178,19 @@ def _json_mapping(value: object) -> dict[str, object]:
     return {}
 
 
+async def retire_ramp_vendor_results(cur, *, org_id, record_keys, revision):
+    """Drop only obsolete projections bound to the same complete-form retirement."""
+    await cur.execute(
+        """delete from business_vendor_resolution_rows v
+           using source_transactions s
+           where s.org_id=%s and s.source_key=%s and s.record_key=any(%s::text[])
+             and s.is_deleted=1 and s.revision=%s
+             and s.retirement_reason='complete_form_omission'
+             and (v.org_id,v.source_key,v.record_key)=(s.org_id,s.source_key,s.record_key)""",
+        (org_id, SOURCE_RAMP, record_keys, revision),
+    )
+
+
 def _ramp_canonical_fields(row: dict[str, object]) -> dict[str, object]:
     raw_json = _json_mapping(row.get("raw_json"))
     for candidate in (
@@ -2404,14 +2417,8 @@ class PostgresBusinessRepository:
                     # source. A later scope may publish first, and must not see
                     # another form's inactive identities as extra live results.
                     # The source, split edits and vendor overrides stay archived.
-                    await cur.execute(
-                        """delete from business_vendor_resolution_rows v
-                           using source_transactions s
-                           where s.org_id=%s and s.source_key=%s and s.record_key=any(%s::text[])
-                             and s.is_deleted=1 and s.revision=%s
-                             and s.retirement_reason='complete_form_omission'
-                             and (v.org_id,v.source_key,v.record_key)=(s.org_id,s.source_key,s.record_key)""",
-                        (user.org_id, SOURCE_RAMP, retired_record_keys, next_revision),
+                    await retire_ramp_vendor_results(
+                        cur, org_id=user.org_id, record_keys=retired_record_keys, revision=next_revision,
                     )
 
                 # The source-import gate already fences the whole organization,

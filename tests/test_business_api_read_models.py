@@ -2163,6 +2163,13 @@ def test_standard_name_capture_preserves_source_display_number_without_changing_
     assert candidate["values"] == {"project_name": "1371 Juanita Way", "project_number": "S0357"}
     assert candidate["identity"] == ["tenant", "international", "document", "sheet", "project-id:S0357"]
     assert candidate["parent_source_id"] == ""
+    mapper.observed["A"][2] = " "
+    for prior in (None, {"1371 Juanita": "S0357"}, {"1371 Juanita WAY": "S0357"}):
+        with pytest.raises(ValueError, match="source_id_invalid"):
+            mapper.candidates(previous_project_ids=prior)
+    recovered, = mapper.candidates(previous_project_ids={"1371 Juanita Way": "S0357"})
+    assert recovered == candidate
+    assert mapper.observed["A"][2] == " "
 
 
 def test_registered_project_directory_accepts_only_truly_empty_b1(monkeypatch):

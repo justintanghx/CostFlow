@@ -30,6 +30,7 @@ from .file_imports import (
     parse_import_path,
 )
 from .import_lifecycle import (
+    ImportApplyInProgress,
     ImportLifecycleStore,
     PostgresImportLifecycleStore,
     _scheduled_preview_identity,
@@ -470,13 +471,26 @@ class SecureImportService:
         if self._durable_lifecycle is not None:
             if user is None or apply is None or not org_id:
                 raise RuntimeError("durable import confirmation requires owner and apply callback")
-            claimed = await self._durable_lifecycle.claim_confirmation(
-                run_id=run_id,
-                org_id=org_id,
-                user_id=user.user_id,
-                token=token,
-                base_revision=base_revision,
-            )
+            identity = dict(run_id=run_id, org_id=org_id, user_id=user.user_id,
+                            token=token, base_revision=base_revision)
+            try:
+                claimed = await self._durable_lifecycle.claim_confirmation(**identity)
+            except ImportApplyInProgress:
+                if owned_request.import_type != "source_ramp":
+                    raise
+                # The client may have lost its HTTP response while the original
+                # transaction was still committing. Only follow the same receipt.
+                deadline = asyncio.get_running_loop().time() + 240
+                while True:
+                    state = await self._durable_lifecycle.ramp_confirmation_status(**identity)
+                    if state["status"] == "succeeded" and state["result"] is not None:
+                        if reauthorize is not None:
+                            await reauthorize()
+                        return dict(state["result"])
+                    if (state["status"] != "applying" or not state["live"]
+                            or asyncio.get_running_loop().time() >= deadline):
+                        raise
+                    await asyncio.sleep(2)
             if claimed["status"] == "succeeded" and claimed["result"] is not None:
                 return dict(claimed["result"])
             claim_id = str(claimed.get("apply_claim_id") or "")
