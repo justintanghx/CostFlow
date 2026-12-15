@@ -2425,6 +2425,12 @@ class PostgresBusinessRepository:
                 # including newly unassigned sources and old/new candidates.
                 # Raw-audit corrections change persisted source input even when
                 # the reconciled financial fields and collection revision agree.
+                if raw_audit_record_keys:
+                    from .authority_jobs import refresh_raw_audit_fingerprints
+
+                    await refresh_raw_audit_fingerprints(
+                        cur, org_id=user.org_id, source_key=SOURCE_RAMP, record_keys=raw_audit_record_keys,
+                    )
                 if business_changed or raw_audit_record_keys:
                     await advance_input_revision(
                         cur, DependencyScope(org_id=user.org_id, global_write=True)

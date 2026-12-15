@@ -63,6 +63,43 @@ class ReportSnapshotResult:
     row_count: int
 
 
+async def refresh_raw_audit_fingerprints(cur, *, org_id, source_key, record_keys):
+    """Rebind existing source hashes after an audit-only edit, under the import lock.
+
+    Raw JSON participates in the source proof even when it cannot affect a
+    financial leaf. Leave first publication to the normal source job and
+    do not advance the financial generation or issue another split.
+    """
+    from .empty_flow_coverage import SOURCE_FINGERPRINT_FIELDS
+
+    if not record_keys:
+        return
+    await cur.execute(SOURCE_FINGERPRINT_BINDING_CAPABILITY_SQL)
+    bound = bool((await cur.fetchone() or {}).get("enabled"))
+    version = ",s.fingerprint_input_version::text as input_version" if bound else ""
+    binding = ",input_binding=i.version || '/' || i.digest" if bound else ""
+    fields = ",".join("s." + name for name in SOURCE_FINGERPRINT_FIELDS)
+    for start in range(0, len(record_keys), 250):
+        await cur.execute(
+            f"""select {fields}{version} from source_transactions s
+              join business_source_fingerprint_rows f using(org_id,source_key,record_key)
+              where s.org_id=%s and s.source_key=%s and s.record_key=any(%s::text[])
+                and coalesce(s.is_deleted,0)=0 for update of f""",
+            (org_id, source_key, record_keys[start:start + 250]),
+        )
+        batch = [dict(row) for row in await cur.fetchall()]
+        if not batch:
+            continue
+        versions = [row.pop("input_version", "") for row in batch]
+        await cur.execute(
+            f"""update business_source_fingerprint_rows f
+              set row_fingerprint=i.digest,updated_at=now(){binding}
+              from unnest(%s::text[],%s::text[],%s::text[]) i(record_key,digest,version)
+              where f.org_id=%s and f.source_key=%s and f.record_key=i.record_key""",
+            ([r["record_key"] for r in batch], [_hash(r) for r in batch], versions, org_id, source_key),
+        )
+
+
 async def fingerprint_source_rows(
     cur: Any,
     job: dict[str, Any],

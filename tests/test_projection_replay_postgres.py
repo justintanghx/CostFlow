@@ -820,7 +820,8 @@ def test_worker_typed_vendor_supplier_replay_preserves_all_business_versions(pos
     _run_async(scenario())
 
 
-def test_ramp_audit_only_refresh_keeps_dependency_generation_and_business_inputs(postgres_dsn):
+@pytest.mark.parametrize(("published", "postgres_dsn"), [(False, "077"), (True, "085")], indirect=["postgres_dsn"])
+def test_ramp_audit_only_refresh_keeps_dependency_generation_and_business_inputs(postgres_dsn, published):
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
         user = UserContext(user_id="ramp-refresh", role="super_admin")
@@ -833,6 +834,14 @@ def test_ramp_audit_only_refresh_keeps_dependency_generation_and_business_inputs
         try:
             first = await submit(_request(rows=[_row()], base_revision=0, key="ramp-initial"))
             assert first.business_changed and first.queued_jobs
+            if published:
+                job_id = next(j.job_id for j in first.queued_jobs if j.job_type == "fingerprint_source_rows")
+                result = await repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(job_id,))
+                assert result.completed == 1
+                async with repository._pool.connection() as conn:
+                    old = await (await conn.execute("""select row_fingerprint,output_revision
+                        from business_source_fingerprint_rows where source_key='ramp'""")).fetchone()
+                    assert old
             tables = ("business_revisions", "business_compute_jobs",
                       "business_source_snapshot_manifests", "split_rows", "cell_state")
             before = await _business_hashes(repository, tables)
@@ -866,6 +875,17 @@ def test_ramp_audit_only_refresh_keeps_dependency_generation_and_business_inputs
                 assert current == original
                 audit = await (await conn.execute("select count(*) as count from source_import_batches")).fetchone()
                 assert audit["count"] == 2
+                if published:
+                    from business_api.authority_jobs import _hash
+                    from business_api.empty_flow_coverage import SOURCE_FINGERPRINT_FIELDS
+
+                    row = await (await conn.execute("""select s.*,f.row_fingerprint,f.output_revision,f.input_binding
+                        from source_transactions s join business_source_fingerprint_rows f using(org_id,source_key,record_key)
+                        where s.source_key='ramp'""")).fetchone()
+                    digest = _hash({field: row[field] for field in SOURCE_FINGERPRINT_FIELDS})
+                    assert row["output_revision"] == old["output_revision"]
+                    assert row["row_fingerprint"] == digest != old["row_fingerprint"]
+                    assert row["input_binding"] == f"{row['fingerprint_input_version']}/{digest}"
         finally:
             await repository._pool.close()
     _run_async(scenario())
