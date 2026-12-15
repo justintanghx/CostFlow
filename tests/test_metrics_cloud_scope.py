@@ -32,7 +32,7 @@ def metric_payload(scope):
     payment = {"project_names": {pid: CATALOG[pid]["project_name"] for pid in ids},
         "all_codes": ["01-01-0010"], "desc_by_code": {"01-01-0010": "Labor"},
         "amounts_by_project": {pid: {"01-01-0010": {"budget": 100, "dynamic": 80}} for pid in ids}}
-    contracts = [{"id": "shared", "contract_name": "Shared", "contract_amount": 180,
+    contracts = [{"id": "shared", "contract_name": "Shared", "contract_amount": 180, "award_status": "中标",
         "contract_project_id": "A", "line_id": pid, "line_project_id": pid,
         "scope_cost_code": "01-01-0010", "split_amount": 60} for pid in ids]
     widget = exact_metrics_widget_payload(lambda *_: contracts, org_id="org", project_ids=ids,

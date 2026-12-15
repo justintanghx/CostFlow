@@ -25,7 +25,7 @@ def test_actual_rebuild_entry_replaces_wrong_automatic_tree_without_append():
     contract = packet["source_contract"]
     line = contract["details"][0]
     ledger = {"contract_id": contract["contract_id"], "contract_name": "Framing", "project_id": "P1",
-              "vendor_id": "V1", "vendor_name": "Contract Supplier", "contract_amount": 100,
+              "vendor_id": "V1", "vendor_name": "Contract Supplier", "contract_amount": 100, "award_status": "中标",
               "contract_raw_json": {"_source_contract": packet}, "line_id": line["line_id"],
               "line_project_id": "P1", "scope_cost_code": "06-11-0030", "split_amount": 100}
     old = [{"record_key": source["record_key"], "record_id": record_id_for_key(source["record_key"]),
