@@ -339,13 +339,20 @@ class OriginalMasterImportAdapter:
                     raise SourceQualificationError("api_original_file_preview_unverified")
 
             async def finalize(cur, result):
-                self._job_ids(result, impact.compute_jobs)
-                await self._active(claim=claim, request=request, cursor=cur, job_types=impact.compute_jobs)
+                effective = impact
+                if self.source_id == "project_master" and result.get("business_changed"):
+                    from .flow_contract_scope import with_project_contract_refresh
+
+                    effective = await with_project_contract_refresh(cur, impact)
+                    if result.get("impacted") != effective.model_dump():
+                        raise SourceQualificationError("api_original_file_jobs_unverified")
+                self._job_ids(result, effective.compute_jobs)
+                await self._active(claim=claim, request=request, cursor=cur, job_types=effective.compute_jobs)
                 await self.store.mark_succeeded_in_transaction(
                     cur, run_id=run.run_id, org_id=user.org_id, user_id=user.user_id,
                     claim_id=run.apply_claim_id, result=result)
                 await mark_published(cur, claim, user=user, receipt=receipt)
-                await self._active(claim=claim, request=request, cursor=cur, job_types=impact.compute_jobs)
+                await self._active(claim=claim, request=request, cursor=cur, job_types=effective.compute_jobs)
 
             return await apply_business_file_import(
                 self.repository, parsed, user=user, impact=impact,
@@ -380,6 +387,18 @@ class OriginalMasterImportAdapter:
 
     def _impact(self, entity_type):
         return self.impact_graph.resolve("import", entity_type)
+
+    def _receipt_impact(self, result):
+        impact = self._impact(result.get("entity_type"))
+        if self.source_id == "project_master" and result.get("business_changed"):
+            from .flow_contract_scope import project_contract_impact
+
+            # The ledger may have changed since commit. Accept only the exact
+            # recorded graph, with or without the original contract stage.
+            expanded = project_contract_impact(impact)
+            if result.get("impacted") == expanded.model_dump():
+                return expanded
+        return impact
 
     @staticmethod
     def _job_ids(result, allowed_types):
@@ -488,7 +507,7 @@ class OriginalMasterImportAdapter:
             raise SourceQualificationError("api_original_file_commit_unbound")
         result = dict(row.get("result") or {})
         self.last_import_result = result
-        impact = self._impact(result.get("entity_type"))
+        impact = self._receipt_impact(result)
         ids = self._job_ids(result, impact.compute_jobs)
         await authorize(job_types=impact.compute_jobs)
         receipt_types = ({job["job_id"]: job["job_type"] for job in result["queued_jobs"]}

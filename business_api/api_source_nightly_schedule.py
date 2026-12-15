@@ -54,6 +54,9 @@ def source_import_protocol(source_id):
 
 
 def source_import_jobs(source_id, impact_graph):
+    if source_id == "project_master":
+        from .flow_contract_scope import project_contract_impact
+        return project_contract_impact(impact_graph.resolve("import", source_id)).compute_jobs
     if source_id == "sfh_contracts":
         from .source_contract_authorization import COMPUTE_JOBS
         return COMPUTE_JOBS

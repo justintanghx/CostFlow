@@ -2172,6 +2172,41 @@ def test_standard_name_capture_preserves_source_display_number_without_changing_
     assert mapper.observed["A"][2] == " "
 
 
+def test_directory_receipt_replays_exact_contract_stage_without_accepting_other_jobs():
+    import asyncio
+
+    from business_api.api_source_nightly_schedule import source_import_jobs
+    from business_api.api_source_nightly_worker import (
+        OriginalMasterImportAdapter,
+        SourceQualificationError,
+    )
+    from business_api.flow_contract_scope import with_project_contract_refresh
+    from business_api.impact import ImpactGraph
+
+    class Cursor:
+        async def execute(self, query):
+            assert "cloud_contract_ledger" in query
+
+        async def fetchone(self):
+            return {"active": True}
+
+    adapter = object.__new__(OriginalMasterImportAdapter)
+    adapter.source_id = "project_master"
+    adapter.impact_graph = ImpactGraph()
+    base = adapter._impact(adapter.source_id)
+    expanded = asyncio.run(with_project_contract_refresh(Cursor(), base))
+    assert expanded.compute_jobs == source_import_jobs(adapter.source_id, adapter.impact_graph)
+    assert expanded.compute_jobs[2] == "recalculate_contract_rollups"
+    for expected in (base, expanded):
+        result = dict(entity_type=adapter.source_id, business_changed=True, impacted=expected.model_dump(),
+                      queued_jobs=[dict(job_id=f"{i:032x}", job_type=k) for i, k in enumerate(expected.compute_jobs)])
+        jobs = adapter._receipt_impact(result).compute_jobs
+        assert len(adapter._job_ids(result, jobs)) == len(expected.compute_jobs)
+        result["queued_jobs"][2]["job_type"] = "publish_runtime_transfer"
+        with pytest.raises(SourceQualificationError, match="jobs_unverified"):
+            adapter._job_ids(result, adapter._receipt_impact(result).compute_jobs)
+
+
 def test_registered_project_directory_accepts_only_truly_empty_b1(monkeypatch):
     import asyncio
     from contextlib import nullcontext
