@@ -1692,7 +1692,7 @@ async def _resolved_leaf_rows(
     await cur.execute(
         f"""
         with {canonical_flow_cost_facts_cte()}
-        select fact.project_id,fact.row_id,
+        select fact.project_id,fact.row_id,fact.source_key,fact.record_key,
                resolution.record_id,fact.split_amount,
                fact.output_revision as leaf_output_revision,
                {unlisted_supplier_caption_sql()} as raw_payee,
@@ -1719,7 +1719,24 @@ async def _resolved_leaf_rows(
         (ORG_ID, list(project_ids), list(project_ids)),
     )
     rows = [dict(row) for row in await cur.fetchall()]
-    if any(row.get("recognition_schema_version") != VENDOR_RECOGNITION_SCHEMA_VERSION for row in rows):
+    stale = [r for r in rows if r.get("recognition_schema_version") != VENDOR_RECOGNITION_SCHEMA_VERSION]
+    if stale and all(r.get("recognition_schema_version") == "" for r in stale):
+        # A later refresh may have added a supplier shared by this project.
+        # Only wait for a live producer of the actual invalidated records.
+        from .compute_projection_jobs import _compute_job_live_owner_sql
+        from .project_publication_inputs import ProjectPublicationInputsChanged
+
+        await cur.execute(f"""select exists (
+            select 1 from business_compute_jobs j
+            join unnest(%s::text[],%s::text[]) pending(source_key,record_key)
+              on (j.request_scope->'source_records' @> jsonb_build_array(to_jsonb(pending))
+                  or (coalesce(j.request_scope->'source_records','[]')='[]'
+                      and j.source_key in ('',pending.source_key)))
+            where j.job_type='rebuild_vendor_resolution' and {_compute_job_live_owner_sql('j')}
+            ) as waiting""", ([r["source_key"] for r in stale], [r["record_key"] for r in stale]))
+        if (await cur.fetchone())["waiting"]:
+            raise ProjectPublicationInputsChanged("supplier rollup awaits refreshed vendor inputs")
+    if stale:
         raise RuntimeError("supplier rollup requires current supplier recognition for every included record")
     return rows
 

@@ -293,11 +293,11 @@ async def _defer_project_publication(cur: Any, job: Mapping[str, Any]) -> bool:
         "lease_owner=null,lease_token=null,lease_expires_at=null,last_error=null,"
         "heartbeat_at=clock_timestamp(),progress_stage='queued',progress_current=0,"
         "progress_total=4,progress_updated_at=clock_timestamp(), "
-        "not_before=case when job_type in ('recalculate_contract_rollups','rebuild_vendor_resolution') "
+        "not_before=case when job_type in ('recalculate_contract_rollups','rebuild_vendor_resolution','recalculate_supplier_rollups') "
         "then clock_timestamp()+interval '5 seconds' "
         "else not_before end "
         "where job_id=%s and (job_type in ('recalculate_project_rollups','materialize_project_facts') "
-        "or (job_type='rebuild_vendor_resolution' and request_scope ? 'source_records') "
+        "or job_type='recalculate_supplier_rollups' or (job_type='rebuild_vendor_resolution' and request_scope ? 'source_records') "
         "or (job_type='recalculate_contract_rollups' and request_scope->>'source_contract_attribution_stage'='true' "
         "and request_scope->>'scope_kind'='records')) and status='running' "
         "and lease_token=%s and attempts=%s and attempts>0 and cancel_requested_at is null "
@@ -647,6 +647,81 @@ exists (
 """
 
 
+async def _queue_invalidated_supplier_inputs(cur, records, input_versions, global_job_types, *, concurrent=False):
+    from .read_models import ReadModelUnavailable
+    from .source_import_changes import supports_resolved_source_scope
+
+    by_source = {}
+    for row in records:
+        by_source.setdefault(row["source_key"], []).append(row["record_key"])
+    for source, keys in by_source.items():
+        if not await supports_resolved_source_scope(cur, org_id="local", source_key=source, record_keys=keys):
+            if concurrent:
+                return ()
+            raise ReadModelUnavailable("invalidated vendor inputs require current scoped financial baselines")
+    if not records:
+        return ()
+    from .dependency_scopes import _expand_scope
+
+    scope = await _expand_scope(cur, records=[(r["source_key"], r["record_key"]) for r in records],
+                                expand_ledgers=True, ramp="ramp" in by_source)
+    input_keys = {"global", *scope.keys}
+    target = canonical_content_hash({"vendor_input_repair": records, "policy": VENDOR_RECOGNITION_SCHEMA_VERSION,
+        "inputs": [(k, v) for k, v in input_versions if k in input_keys]})
+    return await _enqueue_projection_bootstrap(cur, repair_sources=[], global_job_types=global_job_types,
+        project_ids=[], policy_upgrade=False, target=target, targets=[target], scoped=True,
+        financial_targets={}, vendor_repair_scope={"scope_version": 2, "scope_kind": "records",
+            "global_reason": None, "source_records": records, "write_project_ids": [],
+            "comparison_project_ids": list(scope.project_ids), "financial_scope_pending": True,
+            "vendor_input_repair": True})
+
+
+async def _recover_unclaimed_supplier_inputs(cur):
+    """A newly supplemented supplier can invalidate payees outside the importing page."""
+    from .recovery_inputs import capture_recovery_inputs
+
+    if not deferred_publication_enabled():
+        return ()
+    await cur.execute("""select exists(select 1 from business_vendor_resolution_rows
+        where org_id='local' and recognition_schema_version='') as invalidated""")
+    if not (await cur.fetchone())["invalidated"]:
+        return ()
+    # Serialize with the ordinary bootstrap and the dependency input snapshot.
+    # Never steal another import's work or treat a policy migration as a name change.
+    await cur.execute("select pg_try_advisory_xact_lock(%s) and "
+                      "pg_try_advisory_xact_lock(hashtextextended('costflow-dependency:local:gate',0)) as acquired",
+                      (REQUIRED_PROJECTION_BOOTSTRAP_LOCK,))
+    if not (await cur.fetchone())["acquired"]:
+        return ()
+    await cur.execute(f"""with waiting as materialized (
+        select j.request_scope, j.source_key from business_compute_jobs j
+        where j.job_type='rebuild_vendor_resolution' and {_compute_job_live_owner_sql('j')}
+      ), covered as materialized (
+        select r->>'source_key' source_key,r->>'record_key' record_key from waiting
+        cross join lateral jsonb_array_elements(request_scope->'source_records') r
+      )
+      select v.source_key,v.record_key from business_vendor_resolution_rows v
+      join source_transactions s using(org_id,source_key,record_key)
+      where v.org_id='local' and v.recognition_schema_version='' and coalesce(s.is_deleted,0)=0
+        and v.source_batch_id is not distinct from s.source_batch_id
+        and not exists(select 1 from waiting where coalesce(request_scope->'source_records','[]')='[]'
+            and source_key in ('',v.source_key))
+        and not exists(select 1 from covered c where (v.source_key,v.record_key)=(c.source_key,c.record_key))
+        and exists(select 1 from business_vendor_resolution_rows where org_id='local' and recognition_schema_version=%s)
+        and not exists(select 1 from business_vendor_resolution_rows where org_id='local'
+            and recognition_schema_version not in ('',%s))
+        and (select bool_and(l.source_batch_id is not distinct from s.source_batch_id)
+                     and max(l.output_revision)=v.flow_output_revision
+             from business_flow_projection_leaf_rows l
+             where (l.org_id,l.source_key,l.record_key)=(v.org_id,v.source_key,v.record_key) and l.is_leaf)
+      order by v.source_key,v.record_key""", (VENDOR_RECOGNITION_SCHEMA_VERSION, VENDOR_RECOGNITION_SCHEMA_VERSION))
+    records = [dict(row) for row in await cur.fetchall()]
+    if not records:
+        return ()
+    return await _queue_invalidated_supplier_inputs(cur, records, await capture_recovery_inputs(cur),
+        [VENDOR_RESOLUTION_JOB_TYPE, SUPPLIER_ROLLUP_JOB_TYPE, PROJECT_ROLLUP_JOB_TYPE], concurrent=True)
+
+
 async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]:
     """Queue a complete repair chain for missing or inconsistent projections.
 
@@ -985,7 +1060,7 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     )
     state = dict(await cur.fetchone() or {})
     if bool(state.get("foundational_job_active")):
-        return ()
+        return await _recover_unclaimed_supplier_inputs(cur) if state.get("vendor_missing") else ()
 
     await cur.execute(f"""select /* cost_projects_for_recovery */ project_id from {cost_project_directory_sql()} project
         where org_id='local' order by project_id""")
@@ -1130,32 +1205,10 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         # policy still uses the separately audited, reversible upgrade.
         if (deferred and policy_upgrade and policy["old_policy_count"] == policy["invalidated_count"] < policy["active_count"]
                 and not state.get("contract_rollup_missing")):
-            from .source_import_changes import supports_resolved_source_scope
-
             await cur.execute("""select source_key,record_key from business_vendor_resolution_rows
                 where org_id='local' and recognition_schema_version='' order by source_key,record_key""")
-            records = [dict(row) for row in await cur.fetchall()]
-            by_source = {}
-            for row in records:
-                by_source.setdefault(row["source_key"], []).append(row["record_key"])
-            for source, keys in by_source.items():
-                if not await supports_resolved_source_scope(cur, org_id="local", source_key=source, record_keys=keys):
-                    raise ReadModelUnavailable("invalidated vendor inputs require current scoped financial baselines")
-            if not records:
-                return ()
-            from .dependency_scopes import _expand_scope
-
-            scope = await _expand_scope(cur, records=[(r["source_key"], r["record_key"]) for r in records],
-                                        expand_ledgers=True, ramp="ramp" in by_source)
-            input_keys = {"global", *scope.keys}
-            target = canonical_content_hash({"vendor_input_repair": records, "policy": VENDOR_RECOGNITION_SCHEMA_VERSION,
-                "inputs": [(k, v) for k, v in input_versions if k in input_keys]})
-            return await _enqueue_projection_bootstrap(cur, repair_sources=[], global_job_types=global_job_types,
-                project_ids=[], policy_upgrade=False, target=target, targets=[target], scoped=True,
-                financial_targets={}, vendor_repair_scope={"scope_version": 2, "scope_kind": "records",
-                    "global_reason": None, "source_records": records, "write_project_ids": [],
-                    "comparison_project_ids": list(scope.project_ids), "financial_scope_pending": True,
-                    "vendor_input_repair": True})
+            return await _queue_invalidated_supplier_inputs(
+                cur, [dict(row) for row in await cur.fetchall()], input_versions, global_job_types)
 
         # A full invalidation (e.g. a supplier retirement), or the same
         # operation outside deferred mode, is not a previous deployed policy.
@@ -2588,6 +2641,12 @@ async def run_compute_projection_worker(
                 )
             if result.attempted:
                 bootstrap_checked_since_work = False
+                if any(item.job_type == VENDOR_RESOLUTION_JOB_TYPE and item.status == "succeeded"
+                       for item in result.items):
+                    connection = await pool.acquire()
+                    async with connection as conn, conn.cursor() as cur:
+                        publish_bootstrap(await _recover_unclaimed_supplier_inputs(cur))
+                        await conn.commit()
                 print(
                     json.dumps(
                         {

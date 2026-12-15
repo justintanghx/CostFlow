@@ -967,6 +967,52 @@ def test_invalidated_supplier_repaired_without_policy_upgrade(postgres_dsn, monk
     _run_async(scenario())
 
 
+def test_cross_batch_supplier_invalidation_precedes_waiting_totals(postgres_dsn, monkeypatch):
+    from business_api.flow_financial_changes import (
+        FinancialLeafBaseline,
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+    )
+    from business_api.project_publication_inputs import ProjectPublicationInputsChanged
+    from business_api.vendor_supplier_jobs import _resolved_leaf_rows
+    from tests.test_deferred_project_publication_postgres import _initial_financial
+    from tests.test_projection_project_concurrency_postgres import _queue_job
+
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _initial_financial(repository)
+            await _policy_jobs(repository)
+            baseline = await repository.run_queued_compute_jobs(max_jobs=30)
+            assert all(item.status == "succeeded" for item in baseline.items), baseline
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                await publish_financial_leaf_baseline(cur, org_id="local", source_key="", source_records=None,
+                    before=FinancialLeafBaseline({}, 0))
+                await publish_resolved_financial_leaf_outputs(cur, org_id="local", source_key="", source_records=None)
+                await cur.execute("update business_vendor_resolution_rows set recognition_schema_version='' "
+                                  "where source_key='ramp' and record_key='published-1'")
+                assert cur.rowcount == 1
+                await _queue_job(conn, "other-page", ["project-1"])
+            queued, jobs = await _policy_jobs(repository)
+            assert queued == ("rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups")
+            assert [j["request_scope"]["source_records"] for j in jobs] == [
+                [{"source_key": "ramp", "record_key": "published-1"}]]
+            assert (await _policy_jobs(repository))[0] == ()
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                with pytest.raises(ProjectPublicationInputsChanged):
+                    await _resolved_leaf_rows(cur, project_ids=())
+            run = await repository.run_queued_compute_jobs(max_jobs=6)
+            assert len(run.items) == 4 and all(i.status == "succeeded" for i in run.items), run
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                assert await _resolved_leaf_rows(cur, project_ids=())
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_supplier_upgrade_revisits_existing_contracts(postgres_dsn, monkeypatch):
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
