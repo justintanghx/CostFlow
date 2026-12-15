@@ -15,6 +15,16 @@ pytestmark = pytest.mark.unit
 
 
 class AmountClassifierTest(unittest.TestCase):
+    def test_two_unbound_rates_do_not_switch_between_sites_when_keys_change(self):
+        work = ("Transfer from 100 Main St to 21000 Park Ave\n"
+                "$240 x 14.5 Hours = $3,480\n$120 x 13 Hours = $1,560\nTotal Amount: $5,040")
+        sites = ["100 Main St", "21000 Park Ave"]
+        for tokens in (sites, sites[::-1]):
+            out = classify_and_split("", work, "", tokens, 5040)
+            self.assertEqual([(x.amount, x.basis) for x in out], [(2520, BASIS_AVERAGE)] * 2)
+        stated = classify_and_split("", work, "3480 | 1560", sites, 5040)
+        self.assertEqual([x.amount for x in stated], [3480, 1560])
+
     def test_large_average_assigns_the_cent_residual_to_the_stable_last_leaf(self):
         out = classify_and_split("", "general note only", "", ["A", "B", "C"], 1_000_000)
 

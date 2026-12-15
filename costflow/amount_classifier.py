@@ -580,6 +580,11 @@ def _positional_amounts(
     it can no longer emit the "1 amount, rest blank" bug (which came from
     accepting fewer segments than projects)."""
     n = len(project_tokens)
+    # Independent hourly rates do not identify which address incurred them.
+    # A change to an accounting ID can reorder the tokens. Only the keyed
+    # stages above may bind a rate or duration to an explicit door.
+    if n > 1 and any(_door_key(token) for token in project_tokens):
+        return None
     fallback_rate = 0.0
     m = re.search(rf"[\*x×]\s*(?P<r>{_NUM})\b", reason or "")
     if m:

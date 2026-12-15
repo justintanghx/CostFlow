@@ -94,9 +94,9 @@ _Classify a payment row's amount split (item 1.⑭).._
 | function | `_percentage_amounts `(private)`` | 475 | ④ 百分比拆分 — when every project has a "<project> … N%" and the |
 | function | `_keyed_amounts `(private)`` | 525 | ①②③⑤ — distribute ``total`` to each project by its 工天/工时 weight, |
 | function | `_positional_amounts `(private)`` | 575 | Legacy by-position parser, kept only for project tokens WITHOUT door |
-| function | `split_bound_work_times` | 623 | Allocate a source item's cents from durations already bound to distinct sites. |
-| function | `classify_and_split` | 642 | Compute per-project amount splits (Phase B v2). |
-| function | `_selftest `(private)`` | 725 |  |
+| function | `split_bound_work_times` | 628 | Allocate a source item's cents from durations already bound to distinct sites. |
+| function | `classify_and_split` | 647 | Compute per-project amount splits (Phase B v2). |
+| function | `_selftest `(private)`` | 730 |  |
 
 ### `costflow/constants.py`
 

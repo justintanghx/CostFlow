@@ -33,7 +33,8 @@ def test_payment_entry_amounts_preserve_repeated_project_empty_code_and_own_desc
                          amount="57881.36")
     seen = []
 
-    def recognize(raw, detail, index):
+    def recognize(raw, detail, index, *, expense_context):
+        assert expense_context == {"supplier": ""}
         seen.append((raw, detail))
         return "", "", "unmatched"
 
@@ -66,8 +67,12 @@ def test_payment_item_reason_fallback_never_borrows_parent_or_shifts_empty_posit
     from costflow.services import budget_recognition
 
     seen = []
-    monkeypatch.setattr(budget_recognition, "recognize_split_cost_code",
-                        lambda raw, detail, index: (seen.append(detail) or ("", "", "unmatched")))
+    def recognize(raw, detail, index, *, expense_context):
+        assert expense_context == {"supplier": ""}
+        seen.append(detail)
+        return "", "", "unmatched"
+
+    monkeypatch.setattr(budget_recognition, "recognize_split_cost_code", recognize)
     for reasons, expected in (("first||third", ["first", "", "third"]),
                               ("parent aggregate", ["", "", ""])):
         seen.clear()
