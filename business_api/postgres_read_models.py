@@ -35,7 +35,7 @@ from .analysis_projections import (
     exact_metrics_widget_payload,
     read_analysis_projection,
 )
-from .canonical_cost_facts import effective_contract_ids_sql
+from .canonical_cost_facts import effective_contract_ids_sql, flow_original_project_sql
 from .currency import BASE_CURRENCY
 from .financial_authority import p1_effective_in_dynamic_sql
 from .financial_consistency import build_financial_contract
@@ -2564,7 +2564,7 @@ class PostgresReadModelProvider:
                        leaf.sort_order, leaf.is_leaf,
                        leaf.project_name as split_project_name,
                        leaf.cost_code as split_cost_code,
-                       {_flow_original_project_sql()} as project_name,
+                       {flow_original_project_sql()} as project_name,
                        coalesce(nullif(source.sw_cost_code, ''),
                                 source.desc_cost_code, '') as cost_code,
                        {recognized_project_state_sql} as recognized_project_state,
@@ -4895,11 +4895,6 @@ def _json_dict(value: Any) -> dict[str, Any]:
     return {}
 
 
-def _flow_original_project_sql() -> str:
-    return ("coalesce(case when source.source_key='ramp' then nullif(source.desc_project,'') end, "
-            "nullif(source.sw_project_addr, ''), nullif(source.desc_project_addr, ''), source.desc_project, '')")
-
-
 def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
     recognized_code = _text(row.get("recognized_cost_code"))
     flow_code = _text(
@@ -5621,7 +5616,7 @@ def _flow_query_cell_sql(
     if key == "include_in_dynamic":
         return _flow_effective_in_dynamic_value_sql()
     if key == "project_name":
-        return _flow_original_project_sql()
+        return flow_original_project_sql()
     if key == "recognized_project_name":
         return f"coalesce(({recognized_project_name_sql}), '')"
     if key == "split_basis":

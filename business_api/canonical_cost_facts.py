@@ -15,6 +15,12 @@ from .project_grouping import project_group_sql
 CANONICAL_FLOW_COST_FACT_INTERFACE = "canonical_flow_cost_facts.v1"
 
 
+def flow_original_project_sql() -> str:
+    """Read the same original caption for FLOW, its filters and financial drilldowns."""
+    return ("coalesce(case when source.source_key='ramp' then nullif(source.desc_project,'') end, "
+            "nullif(source.sw_project_addr, ''), nullif(source.desc_project_addr, ''), source.desc_project, '')")
+
+
 def effective_contract_ids_sql(*, override_alias: str = "override", attribution_alias: str = "attribution") -> str:
     """Unresolved retained manual IDs are locked choices, never deductions.
 
@@ -113,9 +119,7 @@ def canonical_flow_cost_facts_cte(*, name: str = "canonical_flow_cost_facts", pr
              source.request_no,source.flow_type,source.status as flow_status,
              source.desc_reason as flow_reason,
              source.desc_details as flow_details,
-             coalesce(nullif(source.sw_project_addr,''),
-                      nullif(source.desc_project_addr,''),
-                      source.desc_project,'') as flow_project,
+             {flow_original_project_sql()} as flow_project,
              coalesce(nullif(source.sw_cost_code,''),
                       source.desc_cost_code,'') as flow_cost_code,
              source.payer,source.payee,source.has_attachment,

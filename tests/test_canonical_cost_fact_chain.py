@@ -32,6 +32,22 @@ def test_canonical_flow_cost_fact_interface_owns_lineage_and_manual_overlays() -
     assert "else coalesce(remark_state.value,source.remark,'') end as remark" in sql
 
 
+def test_ramp_caption_in_cost_detail_retains_secondary_address() -> None:
+    import sqlite3
+
+    from business_api.canonical_cost_facts import flow_original_project_sql
+
+    caption = "128 Cherry Rd (112 Lot 3)"
+    expression = flow_original_project_sql()
+    assert expression + " as flow_project" in canonical_flow_cost_facts_cte()
+    with sqlite3.connect(":memory:") as db:
+        query = (f"select {expression} from (select ? as source_key, ? as desc_project, "
+                 "'128 Cherry Rd | 112' as sw_project_addr, '' as desc_project_addr) source")
+        assert db.execute(query, ("ramp", caption)).fetchone()[0] == caption
+        assert db.execute(query, ("ramp", "")).fetchone()[0] == "128 Cherry Rd | 112"
+        assert db.execute(query, ("speed_lark", caption)).fetchone()[0] == "128 Cherry Rd | 112"
+
+
 def test_supplier_and_payment_read_the_same_canonical_cost_fact_interface() -> None:
     supplier_calls: list[str] = []
     payment_calls: list[str] = []
