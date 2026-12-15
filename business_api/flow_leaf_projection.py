@@ -1710,18 +1710,19 @@ async def _source_rows(
                        and str(item.get("source_item_id")).startswith(REFUND_GROUP + ":")
                        for item in r["original_form"].get("native_details") or ())}
         if refunds:
+            from .linked_supplier import form_controls
+
             await cur.execute("""
                 select applied_record_key, tenant_key, instance_code::text, approval_code::text, serial_number,
-                       jsonb_path_query_array(
-                           case when instance->>'form' is json array then (instance->>'form')::jsonb else '[]'::jsonb end,
-                           '$[*] ? (@.id == $id)', jsonb_build_object('id',%s::text)) as controls
+                       instance->>'form' as form_text
                 from business_native_approval_instances where org_id=%s and applied_record_key=any(%s::text[])
-                """, (REFUND_GROUP, ORG_ID, list(refunds)))
+                """, (ORG_ID, list(refunds)))
             for record in await cur.fetchall():
                 source, packet = refunds[record["applied_record_key"]]
                 if (source["request_no"] == record["serial_number"] and all(
                         packet.get(key) == record[key] for key in ("tenant_key", "instance_code", "approval_code"))):
-                    source["observed_refund_projects"] = missing_refund_projects(packet, record["controls"])
+                    controls = [c for c in form_controls(record["form_text"]) if c.get("id") == REFUND_GROUP]
+                    source["observed_refund_projects"] = missing_refund_projects(packet, controls)
         # A prior native packet can omit selectors, item projects and work
         # controls. Verify the complete schedule before filling any gaps.
         incomplete = {r["original_form"].get("instance_code"): (s, r["original_form"]) for s, r in candidates

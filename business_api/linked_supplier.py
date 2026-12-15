@@ -20,8 +20,8 @@ def _uuid(value):
         return ""
 
 
-def _values(instance, control_id, name, kind):
-    form = instance.get("form")
+def form_controls(form):
+    """Decode both Lark array encodings, including on PostgreSQL 15."""
     if isinstance(form, str):
         try:
             form = json.loads(form)
@@ -29,8 +29,12 @@ def _values(instance, control_id, name, kind):
             return []
     if not isinstance(form, list):
         return []
-    return [c.get("value") for c in form if isinstance(c, dict)
-            and (c.get("id"), c.get("name"), c.get("type")) == (control_id, name, kind)]
+    return [c for c in form if isinstance(c, dict)]
+
+
+def _values(instance, control_id, name, kind):
+    return [c.get("value") for c in form_controls(instance.get("form"))
+            if (c.get("id"), c.get("name"), c.get("type")) == (control_id, name, kind)]
 
 
 def supplier_links(instance):
@@ -72,25 +76,22 @@ async def enrich_sources(cur, org_id, rows):
 
     for (tenant, template), by_code in sources.items():
         control, label = _CONNECT[template]
-        # Send only the specified supplier and recipient controls.
-        # Older provider responses encode the form array inside a JSON string.
         await cur.execute("""
-            select instance_code,serial_number,jsonb_path_query_array(
-                case when instance->>'form' is json array then (instance->>'form')::jsonb else '[]'::jsonb end,
-                '$[*] ? ((@.id == $id && @.name == $label && @.type == "connect")
-                           || ($payment == true && @.name == "Payee Name" && @.type == "input"))',
-                jsonb_build_object('id',%s::text,'label',%s::text,'payment',%s::boolean)) as controls
+            select instance_code,serial_number,instance->>'form' as form_text
             from business_native_approval_instances where org_id=%s and tenant_key=%s
             and approval_code=%s and instance_code=any(%s::uuid[])
-            """, (control, label, template == PAYMENT, org_id, tenant, template, list(by_code)))
+            """, (org_id, tenant, template, list(by_code)))
         targets = defaultdict(list)
         for record in await cur.fetchall():
             code = str(record["instance_code"])
             matched = [row for row in by_code[code] if row["request_no"] == record["serial_number"]]
-            if template == PAYMENT and (recipient := native_payment_recipient(record["controls"])):
+            controls = [c for c in form_controls(record["form_text"])
+                        if (c.get("id"), c.get("name"), c.get("type")) == (control, label, "connect")
+                        or (template == PAYMENT and (c.get("name"), c.get("type")) == ("Payee Name", "input"))]
+            if template == PAYMENT and (recipient := native_payment_recipient(controls)):
                 for row in matched:
                     row["observed_payment_recipient"] = recipient
-            for ref in supplier_links({"approval_code": template, "form": record["controls"]}):
+            for ref in supplier_links({"approval_code": template, "form": controls}):
                 targets[ref].extend(matched)
         if targets:
             await cur.execute("""
