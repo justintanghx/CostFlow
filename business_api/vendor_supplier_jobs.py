@@ -37,6 +37,12 @@ SUPPLIER_ROLLUP_KEY = "supplier_rollup"
 # This migration supports exactly the retained old matcher and this candidate.
 # A version label alone is not evidence that the matching implementation agrees.
 _POLICY_MATCHER_HASHES = {
+    # The shared ProjectIndex also handles sole-suite addresses. Pin the
+    # reviewed module and keep the prior policy fingerprints immutable.
+    "vendor_names.v14": {("b92c7d89f86ec20d235a03074adcb79a4f011d5d13d07720d42f8092840ad916",
+                          "d892c2ab49feaa400f12d9ed5ca49fb55e1d1c9e37fdb4245020b9740e11beb9",
+                          "bca1663e798c12672a552b637a61bc687f195ffced476b6e235616cb21e68ee1",
+                          "d8483a79c960a8a7bb864d75d97f94852ca62acfa522c2fe6bdbacafb1c208d3")},
     "vendor_names.v13": {("876f3871dd62e13cdff2c3d0bf1197ada67fd547e46f5abae4c83a596be91740",
                           "d892c2ab49feaa400f12d9ed5ca49fb55e1d1c9e37fdb4245020b9740e11beb9",
                           "bca1663e798c12672a552b637a61bc687f195ffced476b6e235616cb21e68ee1",
@@ -103,7 +109,6 @@ _SUPPLIER_EVIDENCE_HASHES = {
 }
 
 
-_POLICY_MATCHER_HASHES["vendor_names.v14"] = _POLICY_MATCHER_HASHES["vendor_names.v13"]
 _SUPPLIER_EVIDENCE_HASHES["vendor_names.v14"] = _SUPPLIER_EVIDENCE_HASHES["vendor_names.v13"]
 _V14_RAMP_EVIDENCE_SHA256 = "837252445efd07b0c4c83c628387abcf018f663f31e50b5e1e46a8e0e353655b"
 _V8_RAMP_EVIDENCE_SHA256 = "8072c0420d9f5811b5eb7c709d9b984dbf2131b5f6f884e60434f06a7a4d533f"
@@ -123,15 +128,16 @@ def require_recognition_runtime_policy():
         modules += (supplier_person_names, supplier_variants)
     hashes = tuple(hashlib.sha256(Path(m.__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
                    for m in modules)
+    mismatches = []
     if hashes not in _POLICY_MATCHER_HASHES.get(VENDOR_RECOGNITION_SCHEMA_VERSION, ()):
-        raise RuntimeError("recognition policy label does not match the actual matcher sources")
+        mismatches.append("actual matcher sources")
     if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v7", "vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13", "vendor_names.v14"}:
         from costflow.integrations import source_flow_evidence
 
         evidence = Path(source_flow_evidence.__file__).read_bytes().replace(b"\r\n", b"\n")
         expected = _SUPPLIER_EVIDENCE_HASHES[VENDOR_RECOGNITION_SCHEMA_VERSION]
         if hashlib.sha256(evidence).hexdigest() != expected:
-            raise RuntimeError("recognition policy label does not match the supplier evidence source")
+            mismatches.append("supplier evidence source")
     if VENDOR_RECOGNITION_SCHEMA_VERSION in {"vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13", "vendor_names.v14"}:
         from costflow.integrations import ramp_supplier_evidence
 
@@ -139,12 +145,14 @@ def require_recognition_runtime_policy():
         ramp_hash = (_V14_RAMP_EVIDENCE_SHA256 if VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v14"
                      else _V8_RAMP_EVIDENCE_SHA256)
         if hashlib.sha256(evidence).hexdigest() != ramp_hash:
-            raise RuntimeError("recognition policy label does not match the Ramp evidence source")
+            mismatches.append("Ramp evidence source")
         from . import linked_supplier
 
         evidence = Path(linked_supplier.__file__).read_bytes().replace(b"\r\n", b"\n")
         if hashlib.sha256(evidence).hexdigest() != _V8_LINKED_SUPPLIER_SHA256:
-            raise RuntimeError("recognition policy label does not match the linked supplier source")
+            mismatches.append("linked supplier source")
+    if mismatches:
+        raise RuntimeError("recognition policy label does not match the " + ", ".join(mismatches))
     return VENDOR_RECOGNITION_SCHEMA_VERSION
 
 
