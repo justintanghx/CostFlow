@@ -74,7 +74,14 @@ vendor-only expired-apply recovery is not broadened to contracts.
 
 Missing source rows do not clear the ledger. Repeated equal imports preserve
 identity and enqueue no new work. New or changed source records use the shared
-source-bound contract rules. Changed imports conservatively enqueue the existing
+source-bound contract rules. An upsert that conflicts with protected contract
+fields, physical lines, or manual payment assignments keeps the effective
+contract and records the incoming source packet and review reasons. The ledger
+exposes the reasons to authorized readers. A previously unawarded source record
+requires review before gaining award eligibility. Recording the same review
+again leaves the revision and compute queue unchanged.
+
+Changed imports conservatively enqueue the existing
 bounded FLOW/vendor and project financial jobs, including previously unmatched
 flows. This candidate does not yet narrow that scan to only changed
 project/vendor combinations. Field-level manual values and explicit clears are

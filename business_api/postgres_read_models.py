@@ -3340,6 +3340,9 @@ class PostgresReadModelProvider:
                 source_owned.add(contract["id"])
             if pending := decoded_evidence.get("_contract_file_details_pending"):
                 contract["file_details_pending"] = pending
+            review = decoded_evidence.get("_source_contract_upsert_review")
+            if isinstance(review, dict):
+                contract["source_sync_review"] = {"reasons": review.get("reasons", [])}
             if ordinary_vendor_ambiguity(evidence):
                 ambiguous_imports.add(contract["id"])
         contract_ids = [

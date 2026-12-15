@@ -16,12 +16,14 @@ from business_api.api_source_nightly_worker import ApiSourceNightlyWorker, _rece
 from business_api.impact import ImpactGraph
 from business_api.import_lifecycle import PostgresImportLifecycleStore
 from business_api.models import UserContext
+from business_api.postgres_read_models import PostgresReadModelProvider
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.secure_file_imports import SecureImportService
 from business_api.source_contract_authorization import SOURCE_ID, source_binding
 from business_api.source_contract_sync import SourceContractImportAdapter
 from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
+from tests.test_master_edit_history_postgres import _commit
 from tests.test_source_contract_import import manifest
 from tests.test_source_contract_sync import GATES
 
@@ -81,6 +83,102 @@ async def setup(dsn):
     worker = ApiSourceNightlyWorker(repo, user=None, source_id=SOURCE_ID, collector=adapter.collect,
         publisher=adapter.publish, schedule=schedule, actor_resolver=adapter.resolve_actor)
     return repo, schedule, store, service, adapter, worker, identity
+
+
+@pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
+def test_scheduled_sfh_upsert_retains_manual_authority_and_verified_conflict(postgres_dsn, import_dsn, gates, monkeypatch):
+    data = manifest()
+    first = data["capture"]["records"][0]
+    unawarded = {"record_id": "recTwo", "fields": {**first["fields"], "scope": ["Other scope"], "awarded": False}}
+    data["capture"]["records"].append(unawarded)
+    data["capture"]["capture"].update(unique_count=2, provider_total=2, pages=[{"page": 1, "records": 2}])
+
+    async def capture(source_id):
+        assert source_id == SOURCE_ID
+        payload = json.dumps(data, sort_keys=True).encode()
+        return {"payload": payload, "filename": "sfh-contracts.json",
+                "source_binding": source_binding(hashlib.sha256(payload).hexdigest())}
+
+    async def verify(parsed):
+        return parsed.rows
+
+    monkeypatch.setattr("business_api.source_contract_sync.capture_source_contracts", capture)
+    monkeypatch.setattr("business_api.source_contract_import.verify_current_capture", verify)
+
+    async def scenario():
+        repo, schedule, _store, _service, adapter, worker, _identity = await setup(postgres_dsn)
+        provider = PostgresReadModelProvider(postgres_dsn)
+
+        async def publish():
+            await schedule.request_update(SOURCE_ID, str(uuid4()), user=USER,
+                requested_by=USER, actor_session_id="isolated-request-session")
+            assert (await worker.run_once())["status"] == "published"
+            return adapter.last_import_result
+
+        async def ledger(conn):
+            rows = await (await conn.execute("select * from cloud_contract_ledger order by id")).fetchall()
+            return {json.loads(row["raw_json"])["_source_contract"]["source_identity"][-1]: row for row in rows}
+
+        async def details(conn, cid):
+            return await (await conn.execute(
+                "select * from cloud_contract_ledger_lines where contract_id=%s order by id", (cid,),
+            )).fetchall()
+
+        try:
+            async with repo._pool.connection() as conn:
+                await conn.execute("insert into cloud_project_master(org_id,project_id,project_number,project_name,raw_json) "
+                                   "values('local','S0047','S0047','975 Berry Ave','{}')")
+                await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_number,vendor_name) "
+                                   "values('local','V1','V1','Supplier')")
+                await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level,sort_index) "
+                                   "values('local','06-11-0030','Framing',3,0)")
+            assert (await publish())["business_changed"] is True
+            async with repo._pool.connection() as conn:
+                initial = await ledger(conn)
+                cid = initial["recOne"]["id"]
+            await _commit(repo, USER, "contract_ledger", cid, revision=initial["recOne"]["revision"],
+                          payload={"project_id": "S0047", "field_key": "award_status", "new_value": "未中标"})
+            async with repo._pool.connection() as conn:
+                await conn.execute("update cloud_contract_ledger set remark='Manual confirmation',revision=revision+1 where id=%s", (cid,))
+                await conn.execute("update cloud_contract_ledger_lines set split_amount=90,revision=revision+1 where contract_id=%s", (cid,))
+                await conn.execute("insert into cloud_contract_row_overrides(org_id,row_id,contract_ids_json,raw_json) "
+                                   "values('local','paid-manual',%s,%s)",
+                                   (json.dumps([cid]), json.dumps({"user_reviewed": True})))
+                before = await ledger(conn)
+                before_lines = await details(conn, cid)
+                manual = await (await conn.execute("select * from cloud_contract_row_overrides where row_id='paid-manual'")).fetchone()
+            first["fields"]["final"] = 150
+            unawarded["fields"]["awarded"] = True
+            snapshots = []
+            for _ in range(2):
+                result = await publish()
+                assert result["business_changed"] is False and result["queued_jobs"] == []
+                async with repo._pool.connection() as conn:
+                    recorded = await ledger(conn)
+                    snapshots.append(recorded)
+                    after = recorded["recOne"]
+                    assert (after["award_status"], after["remark"], after["contract_amount"]) == ("未中标", "Manual confirmation", 100)
+                    assert await details(conn, cid) == before_lines
+                    assert await (await conn.execute("select * from cloud_contract_row_overrides where row_id='paid-manual'")).fetchone() == manual
+                    raw = json.loads(after["raw_json"])
+                    assert raw["_source_contract"] == json.loads(before["recOne"]["raw_json"])["_source_contract"]
+                    conflict = raw["_source_contract_upsert_review"]
+                    assert set(conflict["reasons"]) == {"award_status", "remark", "manual_contract_lines", "manual_payment_assignment"}
+                    assert conflict["incoming_source"]["source_contract"]["total_minor"] == 15000
+                    blocked = json.loads(recorded["recTwo"]["raw_json"])
+                    assert blocked["_source_contract"]["source_contract"]["awarded"] is False
+                    assert blocked["_source_contract_upsert_review"]["reasons"] == ["source_award_requires_review"]
+                    assert await details(conn, recorded["recTwo"]["id"]) == []
+            assert snapshots[0] == snapshots[1]
+            displayed = await asyncio.to_thread(provider.contract_ledger, project_ids=("S0047",))
+            head = next(row for row in displayed["contracts"] if row["id"] == cid)
+            assert head["effective_award_status"] == "lost"
+            assert head["source_sync_review"] == {"reasons": conflict["reasons"]}
+        finally:
+            provider.close()
+            await repo._pool.close()
+
+    _run_async(scenario())
 
 
 @pytest.mark.parametrize("postgres_dsn", ["093_source_schedule"], indirect=True)
