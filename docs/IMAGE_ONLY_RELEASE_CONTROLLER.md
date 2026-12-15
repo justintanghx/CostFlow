@@ -154,3 +154,38 @@ operational source/artifact mapping with controlled release evidence. Applicatio
 documentation generation and unrelated full-Gate/A-B reruns are unnecessary for
 this tooling-only integration; changed operational layers still require their
 own review and affected verification.
+
+## SFH backend candidate 31ce52ca
+
+The migration-free SFH operation binds the reviewed application archive
+separately from the operational commit. Each managed role uses its own current
+image as its recovery target. The controller verifies the full installed
+inventory, both archive descriptors and the retained base and patch digests.
+Only the candidate is staged and loaded. Both resident origins stay protected
+through final readback.
+
+The SFH admission accepts a separate reviewed receipt covering real isolated
+API and executor switches, both mixed-version combinations, the original pair,
+and recovery after a determinate failure. The review binds the operational
+commit, module bytes, archive identities, role-specific candidate runtime
+fingerprints and the fresh backup and capacity inputs. The existing production
+lock and the 12 GiB reserve also apply to this operation.
+
+### Bounded selected-state replay
+
+The SFH collector sends the same COPY text through the same row
+normalization. It sorts batches of 65,536 binary SHA-256 values and merges
+the anonymous runs in global byte order. Every occurrence contributes to the
+same digest. Each COPY section releases its runs after calculation. The
+capacity review binds an independent /dev/shm mount and explicit spill and
+memory reserves. The collector refuses a changed mount, exhausted scratch,
+or a read that exceeds its deadline.
+
+The live comparison uses one read-only REPEATABLE READ transaction. ACCESS
+SHARE locks precede snapshot acquisition for the entire approved table
+set. On PostgreSQL 14 or later, non-inherited heap tables are read in
+disjoint physical page ranges with the unchanged 90-second statement
+limit. A missing table, unsupported layout, or truncated stream fails
+closed. The controller validates freshness from the start of that snapshot.
+Only a reviewed completion for the latest finished hourly archive can enter
+the locked release.
