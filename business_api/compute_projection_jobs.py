@@ -1308,8 +1308,8 @@ async def _projection_recovery_target_retained(cur, target, *, failed_only=False
     return bool(await cur.fetchone())
 
 
-async def _coalesce_source_recovery_projects(cur):
-    """Use one financial calculation for unclaimed siblings of a source repair.
+async def _coalesce_source_recovery_projects(cur, *, operation_id=None):
+    """Use one financial calculation for unclaimed siblings of a source or ledger repair.
 
     Keep the original recovery receipts and budgets. Never extend a lease,
     merge separate imports or include an already attempted or retired project.
@@ -1324,14 +1324,24 @@ async def _coalesce_source_recovery_projects(cur):
     await cur.execute("""select j.job_id,j.operation_id,j.project_ids,j.request_scope
         from business_compute_jobs j join business_mutations m using (audit_id,operation_id)
         where m.user_id='system:projection-bootstrap' and m.operation='bootstrap'
-          and m.entity_type='compute_projection' and jsonb_array_length(m.payload->'repair_sources')>0
+          and m.entity_type='compute_projection' and (%s::text is null or j.operation_id=%s)
+          and (jsonb_array_length(m.payload->'repair_sources')>0 or (
+              m.payload->'repair_sources'='[]'::jsonb
+              and m.payload->'required_outputs'='["recalculate_contract_rollups","recalculate_project_rollups"]'::jsonb
+              and exists (select 1 from business_compute_jobs ledger
+                where ledger.audit_id=j.audit_id and ledger.operation_id=j.operation_id
+                  and ledger.job_type='recalculate_contract_rollups'
+                  and ledger.request_scope->'bootstrap'='true'::jsonb
+                  and ledger.source_key='' and ledger.source_batch_id=''
+                  and ledger.cancel_requested_at is null
+                  and ledger.status in ('queued','running','leased','succeeded','done'))))
           and j.job_type='recalculate_project_rollups' and j.status='queued' and j.attempts=0
           and j.started_at is null and j.lease_token is null and j.cancel_requested_at is null
           and j.not_before<=now() and j.source_key='' and j.source_batch_id=''
           and jsonb_array_length(j.project_ids)=1
           and m.payload->'recovery_targets' ? (j.request_scope->>'recovery_target')
           and j.idempotency_key=j.operation_id||':'||j.job_type||':'||(j.request_scope->>'recovery_target')
-        order by j.operation_id,j.job_id for update of j skip locked""")
+        order by j.operation_id,j.job_id for update of j skip locked""", (operation_id, operation_id))
     batches = {}
     for row in await cur.fetchall():
         scope = row["request_scope"]

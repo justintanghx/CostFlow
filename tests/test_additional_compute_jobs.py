@@ -1216,7 +1216,9 @@ def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
                     "contract_amount": 100,
                     "allocated_amount": 75,
                     "line_count": 2,
-                }
+                },
+                {"contract_id": "bound", "project_id": "raw:N Capitol Ave, San Jose, CA 95127",
+                 "source_bound": True, "allocated_amount": 1, "contract_amount": 1},
             ],
             [],
             [],
@@ -1226,7 +1228,8 @@ def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
                 {
                     "contract_id": "removed-contract",
                     "project_id": "N Capitol Ave, San Jose, CA 95127",
-                }
+                },
+                {"contract_id": "bound", "project_id": "raw:N Capitol Ave, San Jose, CA 95127"},
             ],
         ],
     )

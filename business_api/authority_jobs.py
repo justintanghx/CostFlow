@@ -447,11 +447,15 @@ async def recalculate_contract_rollups(
     )
     rows = []
     project_scope = set(project_ids)
+    bound_ids = set()
     for raw_row in await cur.fetchall():
         row = dict(raw_row)
         project_token = _text(row.get("project_id"))
+        source_bound = bool(row.pop("source_bound", False))
+        if source_bound:
+            bound_ids.add(_text(row.get("contract_id")))
         project_token, _ = contract_project_identity(
-            project_token, project_names, project_resolver, source_bound=bool(row.pop("source_bound", False)))
+            project_token, project_names, project_resolver, source_bound=source_bound)
         if changed_contracts is None and project_scope and project_token not in project_scope:
             continue
         row["project_id"] = project_token
@@ -489,12 +493,15 @@ async def recalculate_contract_rollups(
             (ORG_ID,),
         )
         for old_row in await cur.fetchall():
+            # The removal side must use the same identity as the rebuild.
+            # An SFH raw address can resemble a different, newly eligible
+            # standard project without belonging to its financial scope.
+            old_contract_id = _text(old_row.get("contract_id"))
             old_project = _text(old_row.get("project_id"))
-            old_project, _ = contract_project_identity(old_project, project_names, project_resolver)
-            if old_project in project_scope:
-                old_contract_id = _text(old_row.get("contract_id"))
-                if old_contract_id:
-                    scoped_contract_ids.add(old_contract_id)
+            old_project, _ = contract_project_identity(
+                old_project, project_names, project_resolver, source_bound=old_contract_id in bound_ids)
+            if old_project in project_scope and old_contract_id:
+                scoped_contract_ids.add(old_contract_id)
         await cur.execute(
             """delete from business_contract_rollup_rows
             where org_id=%s
