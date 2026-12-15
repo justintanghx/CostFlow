@@ -22,6 +22,29 @@ PROJECTS = ProjectResolver(
 VENDORS = VendorResolver(VendorIndex([Vendor("V1", "Example Contractor")]))
 
 
+def test_priced_ramp_original_caption_precedes_derived_door_fragments():
+    directory = ProjectResolver(ProjectIndex([
+        Project("child", "975 Berry Ave, San Jose, CA 95112（100 Lot 1）"),
+        Project("parent", "100 Test Ave"),
+        Project("other", "205 Oak St"),
+    ]))
+    source = dict(source_key="ramp", source_record_id="line", amount="13.21",
+                  payee="Example Contractor", sw_cost_code="06-11-0030 Framing",
+                  desc_project="975 Berry Ave, San Jose, CA 95112 (100 Lot 1)",
+                  sw_project_addr="975 Berry Ave, San Jose, CA 95112 | 100")
+
+    def split(row):
+        result = adapt_source_transaction(row, project_resolver=directory, vendor_resolver=VENDORS, code_index=INDEX)
+        assert result.raw_source == row
+        return [(d.project_id, d.amount_minor) for d in result.details]
+
+    assert split(source) == [("child", 1321)]
+    pair = "975 Berry Ave | 205 Oak St"
+    assert split({**source, "desc_project": pair, "sw_project_addr": pair}) == [("child", 661), ("other", 660)]
+    assert split({**source, "flow_split_amount": "10|3.21", "sw_project_addr": pair}) == [
+        ("child", 1000), ("other", 321)]
+
+
 def test_priced_site_qualifiers_preserve_one_actual_owner():
     from costflow.services.source_flow_details import _item_project_evidence
 

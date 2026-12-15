@@ -2564,9 +2564,7 @@ class PostgresReadModelProvider:
                        leaf.sort_order, leaf.is_leaf,
                        leaf.project_name as split_project_name,
                        leaf.cost_code as split_cost_code,
-                       coalesce(nullif(source.sw_project_addr, ''),
-                                nullif(source.desc_project_addr, ''),
-                                source.desc_project, '') as project_name,
+                       {_flow_original_project_sql()} as project_name,
                        coalesce(nullif(source.sw_cost_code, ''),
                                 source.desc_cost_code, '') as cost_code,
                        {recognized_project_state_sql} as recognized_project_state,
@@ -4897,6 +4895,11 @@ def _json_dict(value: Any) -> dict[str, Any]:
     return {}
 
 
+def _flow_original_project_sql() -> str:
+    return ("coalesce(case when source.source_key='ramp' then nullif(source.desc_project,'') end, "
+            "nullif(source.sw_project_addr, ''), nullif(source.desc_project_addr, ''), source.desc_project, '')")
+
+
 def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
     recognized_code = _text(row.get("recognized_cost_code"))
     flow_code = _text(
@@ -4905,7 +4908,8 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         or row.get("cost_code")
     )
     flow_project_name = _text(
-        row.get("sw_project_addr")
+        (row.get("desc_project") if row.get("source_key") == "ramp" else "")
+        or row.get("sw_project_addr")
         or row.get("desc_project_addr")
         or row.get("desc_project")
         or row.get("project_name")
@@ -5617,10 +5621,7 @@ def _flow_query_cell_sql(
     if key == "include_in_dynamic":
         return _flow_effective_in_dynamic_value_sql()
     if key == "project_name":
-        return (
-            "coalesce(nullif(source.sw_project_addr, ''), "
-            "nullif(source.desc_project_addr, ''), source.desc_project, '')"
-        )
+        return _flow_original_project_sql()
     if key == "recognized_project_name":
         return f"coalesce(({recognized_project_name_sql}), '')"
     if key == "split_basis":

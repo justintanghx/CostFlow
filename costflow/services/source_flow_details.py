@@ -1377,7 +1377,20 @@ def adapt_source_transaction(
         if not amounts:
             amounts = [source.get("amount")]
         codes = source_cost_code_labels(source.get("sw_cost_code"), preserve_empty=True)
-        projects = project_label_positions(source.get("sw_project_addr"), project_resolver, len(amounts))
+        project_text = source.get("sw_project_addr")
+        # A Ramp line is already priced. Its legacy address extraction can
+        # flatten a single catalog caption (including its former door or Lot)
+        # into several pipe-separated destinations. Resolve the intact control
+        # before treating those derived fragments as separate monetary slots.
+        if channel == "ramp" and len(amounts) == 1:
+            original = str(source.get("desc_project") or "").strip()
+            if (original and original != project_text and not is_multiple_project_label(original)
+                    and original.casefold() not in {"all project", "all projects"}
+                    and len(project_label_positions(original, project_resolver, 1)) == 1):
+                declared = project_resolver.field_projects(original, project_field=True)
+                if len(declared) == 1 and declared[0].project_id and declared[0].state == "confirmed":
+                    project_text = original
+        projects = project_label_positions(project_text, project_resolver, len(amounts))
         work = _positions(source.get("desc_details"))
         if not work:
             work = _positions(source.get("desc_reason"))
