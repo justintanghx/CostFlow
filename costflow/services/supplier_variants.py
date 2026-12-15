@@ -110,6 +110,9 @@ def _trade_family(name):
     value = re.sub(r"\s+", " ", value).strip()
     # Require the whole trading name. An initials prefix is removable only
     # when witnessed by the expanded name (optionally omitting a modifier).
+    arborist = re.fullmatch(r"(.+) arborists? services?,? llc?\.?", value)
+    if arborist:
+        return arborist[1].replace(" ", "") + "arboristservicesllc"
     value = re.sub(r",?\s+(?:inc|llc)\.?$", "", value)
     stone = re.fullmatch(r"(?:([a-z]{2,6})\s*-\s*)?(.+?) stone (?:tile )?(?:installer|installation)", value)
     if stone:
@@ -130,7 +133,6 @@ def _trade_family(name):
         r"\b(inspection|kitchen and bath|floor and decor) (?:inc\.?|l\.l\.c\.?)$", r"\1", value
     )
     value = re.sub(r"\b(insurance) group$", r"\1", value)
-    value = re.sub(r"\barborists? services llc?$", "arborist services llc", value)
     if not re.search(
         r"\b(?:collection|decor|insurance|inspection|kitchen and bath|arborist services llc|builder corporation|valero)$",
         value,

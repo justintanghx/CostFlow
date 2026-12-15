@@ -8,6 +8,37 @@ def row(i, n, s=False, a=()):
 
 
 class Tests(unittest.TestCase):
+    def test_payment_contact_and_instruction_are_not_additional_merchants(self):
+        label = "For Records Only Zelle: Vincent May 202 555 0123"
+        resolver = m.supplier_resolver([
+            row("person", "Vincent May"), row("imported", label, True),
+            row("card", "Company Card", True), row("other", "May Vincent", True),
+        ], prefer_standard=True)
+        for value in [label, "(202) 555-0123 Vincent May", "May Vincent",
+                      "Pay to: Vincent May. Zelle: example@example.org"]:
+            result = resolver.resolve(value)
+            self.assertEqual(result.raw_name, value)
+            self.assertEqual(result.vendor_id, "person", value)
+        for value in ["Zelle 2025550123", "Company Card", "见明细", "工地卡付款"]:
+            self.assertFalse(resolver.resolve(value).vendor_id)
+            self.assertFalse(m._payee_label(value))
+        both = m.supplier_resolver([row("a", "Vincent May"), row("b", "May Vincent")], prefer_standard=True)
+        self.assertEqual(both.resolve("May Vincent").vendor_id, "b")
+        self.assertEqual(m._payee_label("Paul Cole and Jay Lee"), "Paul Cole and Jay Lee")
+
+    def test_trade_words_allow_minor_errors_without_merging_legal_forms(self):
+        pairs = [
+            ("Green Tree Managemant", "Green Tree Management"),
+            ("R Engineering Concultants Inc.", "R Engineering Consultants Inc."),
+            ("Vista Arborist Services LL", "Vista Arborists Services LLC"),
+            ("Pacific Building Sup", "Pacific Building Supply"),
+        ]
+        captions = m.unlisted_supplier_captions([name for pair in pairs for name in pair])
+        for left, right in pairs:
+            self.assertEqual(captions[left], captions[right])
+        self.assertNotEqual(m._unlisted_spelling_key("Vista Arborist Services LLC"),
+                            m._unlisted_spelling_key("Vista Arborist Services Inc."))
+
     def test_attested_trade_stems_and_short_reversed_names(self):
         resolver = m.supplier_resolver([
             row("merchant", "88 Lumber & Hardware", True), row("old", "88 Lumber", True),

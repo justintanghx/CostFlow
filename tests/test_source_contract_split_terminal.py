@@ -148,7 +148,10 @@ def test_mixed_co_original_components_keep_base_and_change_separate(index, code_
     assert len(leaves) == 2
     base, change = sorted(leaves, key=lambda row: row.sort_order)
     assert base.split_amount * 100 == case["base_minor"]
-    assert base.recognized_cost_code == "09-29-0000"
+    assert base.contract_allocation["code"] == "09-29-0000"
+    assert base.recognized_cost_code == ("09-29-0030" if code_scope == "captured" else "09-29-0000")
+    if code_scope == "captured":
+        assert base.contract_allocation["source_work"]["expense_code"] == "09-29-0030"
     assert base.contract_allocation["contract_id"] == case["contract"]["contract_id"]
     assert not base.warning_flags
     assert change.split_amount * 100 == case["co_minor"]
@@ -216,7 +219,7 @@ def test_mixed_co_relation_is_not_guessed_from_leaf_amount(damage):
 
 
 @pytest.mark.parametrize("field,value", [("recognized_project_id", "other-project"),
-    ("recognized_cost_code", "09-29-0030"), ("split_amount", 123.45)])
+    ("recognized_cost_code", "09-29-0010"), ("split_amount", 123.45)])
 def test_mixed_co_reprojection_preserves_manual_three_fields(monkeypatch, field, value):
     from copy import deepcopy
     from dataclasses import replace
@@ -312,7 +315,9 @@ def test_original_speed_form_allocation_reaches_split_and_manual_overlay(amount,
     assert len(rows) == 1 and rows[0].split_amount == amount / 100
     assert not rows[0].warning_flags and rows[0].contract_allocation["contract_id"] == "c1"
     assert rows[0].contract_allocation["source_work"] == {
-        "source_item_id": parsed.details[0].source_item_id, "description": work}
+        "source_item_id": parsed.details[0].source_item_id, "description": work, "expense_code": "03-31-0030"}
+    assert rows[0].recognized_cost_code == "03-31-0030"
+    assert rows[0].contract_allocation["code"] == "03-00-0000"
     automatic = _automatic_projection_rows(source, rows, output_revision=2, project_identities={})[0]
     manual = replace(automatic, recognized_project_state="user", recognized_cost_code="03-00-0000",
         recognized_cost_code_state="user", is_user_modified=True, historical_contract_reset=True,
@@ -320,7 +325,10 @@ def test_original_speed_form_allocation_reaches_split_and_manual_overlay(amount,
     output = _merge_manual_projection_rows([automatic], [manual], source_bound=True)[0]
     assert output.split_amount == manual.split_amount and output.recognized_project_id == manual.recognized_project_id
     assert output.recognized_cost_code == "03-00-0000"
-    assert output.contract_allocation["contract_id"] == "c1" and source == saved
+    assert not output.contract_allocation and source == saved
+    same = replace(manual, recognized_cost_code="03-31-0030")
+    retained = _merge_manual_projection_rows([automatic], [same], source_bound=True)[0]
+    assert retained.contract_allocation["contract_id"] == "c1" and source == saved
 
 
 def test_conflict_remains_uncontracted_in_facts_and_explicit_manual_choice_is_preserved():

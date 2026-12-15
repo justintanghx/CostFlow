@@ -77,6 +77,9 @@ LABELED = re.compile(
     re.I,
 )
 WRONG_ADDRESS = re.compile(
+    r"\b(?:check|cheque)\s+(?:payment|mailing|delivery)\s+(?:details|instructions|address)\b"
+    r"|\b(?:payment|remittance)\s+(?:address|instructions)\s*[:#]"
+    r"|"
     r"\b(?:supplier|vendor|billing|mailing|registered|remit(?:tance)?|payee|office)\s+(?:registered\s+)?address\b"
     r"|\b(?:bill|remit|mail|send)\s+(?:(?:the\s+)?(?:checks?|cheques?|payments?)\s+)?to\b"
     r"|\b(?:checks?|cheques?)\s+payable\s+to\b|\b(?:budget reference|reference budget)\s*[:#]",
@@ -207,6 +210,15 @@ def site_part(tail):
 
 def _site(match, tail):
     words = match["street"].lower().replace(".", "").split()
+    if not match.groupdict().get("suffix"):
+        # Ticket quantities and annual event or accounting labels are not doors.
+        if words == ["x"]:
+            return None
+        if re.fullmatch(r"(?:19|20)\d\d", match["door"]) and set(words).intersection({
+            "need", "needs", "pass", "planning", "luncheon", "mixer", "conference",
+            "sponsorship", "annual", "gala", "seminar", "membership", "tickets",
+        }):
+            return None
     ordinals = ("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth").split()
     words = [str(ordinals.index(word) + 1) + {"first": "st", "second": "nd", "third": "rd"}.get(word, "th")
              if word in ordinals else DIRECTIONS.get(word, word) for word in words]
@@ -226,7 +238,10 @@ def _site(match, tail):
         tail,
         re.I,
     )
-    if direction:
+    # A city can follow the street without a comma. Preserve "East ..." as
+    # part of a locality when the complete locality includes state and ZIP.
+    if direction and not (len(direction[1]) > 2 and LOCALITY.match(tail)
+                          and re.search(r"\b\d{5}(?:-\d{4})?\b", tail)):
         trailing = DIRECTIONS[direction[1].casefold()]
         if trailing not in words:
             words.append(trailing)

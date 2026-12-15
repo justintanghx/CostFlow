@@ -87,8 +87,9 @@ def test_mixed_co_original_components_persist_scope_and_contract(postgres_dsn, i
                             "join business_contract_attribution_rows a using(org_id,row_id) "
                             "where f.is_leaf and f.record_key=%s order by f.sort_order", (source["record_key"],))
                         base, change = await cur.fetchall()
-                        assert base["recognized_cost_code"] == "09-29-0000"
-                        assert base["contract_allocation"]["code"] == base["recognized_cost_code"]
+                        assert base["recognized_cost_code"] == "09-29-0030"
+                        assert base["contract_allocation"]["source_work"]["expense_code"] == base["recognized_cost_code"]
+                        assert base["contract_allocation"]["code"] == "09-29-0000"
                         assert base["contract_allocation"]["contract_id"] == contract["contract_id"]
                         assert json.loads(base["contract_ids_json"]) == [contract["contract_id"]]
                         assert json.loads(base["allocations_json"])[0]["amount_minor"] == case["base_minor"]

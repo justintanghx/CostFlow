@@ -308,6 +308,36 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
     global_project = " ".join(primary.casefold().split()) in {"all project", "all projects"}
     if global_project:
         primary = ""
+    shared_header = not primary or re.fullmatch(
+        r"multi(?:ple)?\s+(?:projects?|jobs?)(?:\s*\([^()]*\))?", primary, re.I)
+    caption = (work if shared_header else primary).strip()
+    origin = "work_description" if shared_header else ("project" if declared else "header_project")
+    # One address with a former address in parentheses is one site. Keep
+    # the unmodified caption as source evidence and require a catalog owner.
+    former = re.fullmatch(r"(\d+[^()|\n&]+?)\s*\(\s*(?:old\b|formerly\b)[^()|]+\)"
+                          r"(?:\s*lot\s*#?\s*\d+[a-z]?)?", caption, re.I)
+    if former and len(site_mentions(former[1], project_field=True)) == 1:
+        hits = resolver.field_projects(former[1], project_field=True)
+        if len(hits) == 1 and hits[0].project_id:
+            return [(origin, hits[0])]
+    # A lot can precede its street on the prior line of a priced item.
+    preceding = re.fullmatch(r"[a-z .'-]*?\b(lot\s*#?\s*\d+[a-z]?)\s*[\r\n]+\s*"
+                             r"([a-z][a-z .'-]+)", caption, re.I) if shared_header else None
+    if preceding:
+        hits = resolver.field_projects(f"{preceding[2]} {preceding[1]}", project_field=True)
+        if len(hits) == 1 and hits[0].project_id:
+            return [(origin, hits[0])]
+    paired_lot = re.fullmatch(r"(\d+[^()|\n&]+?)\s*\(\s*(lot\s*#?\s*\d+[a-z]?)\s*-\s*"
+                              r"(\d{2,6}\s+[a-z .'-]+)\s*\)(?:\s+[a-z .'-]+)?", caption, re.I)
+    if paired_lot:
+        current = resolver.field_projects(paired_lot[1], project_field=True)
+        old = resolver.field_projects(f"{paired_lot[3]} {paired_lot[2]}", project_field=True)
+        if len(current) == 1 and current[0].project_id:
+            lot = re.sub(r"^lot\s*#?\s*0*", "", paired_lot[2], flags=re.I)
+            catalog = rf"[(（]\s*{paired_lot[3].split()[0]}\s+lot\s*#?\s*0*{lot}\s*[)）]"
+            if (re.search(catalog, current[0].project_name, re.I)
+                    or len(old) == 1 and current[0].project_id == old[0].project_id):
+                return [(origin, current[0])]
     # Some retained source adapters supplied the preceding location's ZIP
     # as the next line item's door. Repair only against the original list.
     original_sites = str(source.get("sw_project_addr") or "")
@@ -374,6 +404,8 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
                 return [("work_description", targets[0])]
     primary_sites = site_mentions(primary, project_field=True)
     primary_matches = resolver.field_projects(primary, project_field=True) if primary else []
+    if len(primary_matches) == 1 and primary_matches[0].method == "catalog_pair":
+        return [("project" if declared else "header_project", primary_matches[0])]
     if (single_item and primary and len(primary_matches) == 1 and not primary_matches[0].project_id
             and primary_matches[0].method != "location_conflict" and primary.casefold() not in resolver.ignores
             and (correction := _resubmitted_site(source, primary, resolver))):

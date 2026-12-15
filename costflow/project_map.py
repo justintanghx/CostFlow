@@ -845,6 +845,16 @@ class ProjectIndex:
         attested = set(self.door_evidence.get(site.door, ()))
         for labels in self.catalog_sites.get(site.door, {}).values():
             attested.update(labels)
+        if not site.part and not site.city and len(site.street) >= 5:
+            # Some official streets have no road type. Require a complete
+            # word prefix, one local witness with ZIP, and no rival street.
+            completions = {s.street for s in attested if s.street.startswith(site.street + " ")}
+            if len(completions) == 1 and not any(
+                    s.street == site.street and (s.suffix or s.city) for s in attested):
+                complete = next(iter(completions))
+                if any(s.street == complete and s.city and s.postal_code and not s.part and not s.suffix
+                       for labels in self.catalog_sites.get(site.door, {}).values() for s in labels):
+                    return replace(site, street=complete)
         candidates = []
         for label in attested:
             if not label.suffix or (site.part and label.part and label.part != site.part):
@@ -852,6 +862,10 @@ class ProjectIndex:
             road = re.sub(r"\s+(?:ca|california)$", "", site.street)
             if label.city and road.endswith(" " + label.city):
                 road = road[:-(len(label.city) + 1)]
+            elif (not site.city and not label.city and road.startswith(label.street + " ")
+                  and road[len(label.street)+1:] in self.directory_cities
+                  and not any(s.street == road and s.suffix for s in attested)):
+                road = label.street
             elif site.city and label.city and site.city != label.city:
                 continue
             if road in DIRECTIONS and road not in label.direction:
@@ -1824,6 +1838,26 @@ class ProjectResolver:
 
     def _qualified_caption(self, text):
         """Interpret short forms only inside an explicitly declared project field."""
+        # Resolve a catalogued pair before expanding a shared street into two
+        # expenses. A constituent address can itself have a separate account.
+        paired = re.fullmatch(r"(?:P\d+\s*\|\s*)?(\d+)\s*([&-])\s*(\d+)\s+([a-z0-9 .'-]+)(?:,\s*([a-z .]+)(?:,.*)?)?", text, re.I)
+        if paired:
+            first, separator, second, street, city = paired.groups()
+            phrase = _name_key(street).rstrip(".")
+            owners = {}
+            for project in self.index.by_door.get(first, ()):
+                pair = re.match(r"(\d+)\s*([&-])\s*(\d+)\s+([^,&]+)", project.name)
+                if not pair or pair.groups()[:3] != (first, separator, second):
+                    continue
+                parts = [_name_key(p).rstrip(".") for p in project.name.split(",")]
+                road = _name_key(pair[4]).rstrip(".")
+                if city and _name_key(city) not in parts[1:]:
+                    continue
+                if (phrase == road or road.startswith(phrase + " ") or phrase in parts[1:2]):
+                    owner = self.index.accounting_project(project)
+                    owners[owner.project_id] = owner
+            if len(owners) == 1 and len(phrase) >= 4:
+                return [self._from_project(text, next(iter(owners.values())), "catalog_pair", 1.0, "confirmed")]
         lot_range = re.fullmatch(r"(.+?)[ ,]+lots?\s*#?\s*(\d{1,3})\s*[-–—]\s*(\d{1,3})\.?", text, re.I)
         if lot_range:
             road, first, last = lot_range.groups()

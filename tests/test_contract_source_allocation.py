@@ -311,6 +311,18 @@ def test_declared_amount_checks_whole_contract_not_one_line_or_flow_amount():
     assert result[0].basis == "original_work_description"
 
 
+def test_unclassified_progress_invoice_does_not_consume_an_unrelated_trade_balance():
+    framing = replace(contract("framing"), scope="Framing")
+    painting = replace(contract("painting", ("08-50-0030",)), scope="Painting")
+    candidates = allowed(framing, painting)
+    text = "Start of trenching work\nInvoice Amount: $100.00"
+    result = allocate_source_detail(flow(work_description=text), candidates)
+    assert [(r.code, r.contract_id, r.amount_minor, r.basis) for r in result] == [
+        ("", "", 10000, "source_contract_source_item_review")]
+    matched = allocate_source_detail(flow(work_description="Framing\nInvoice Amount: $100.00"), candidates)
+    assert len(matched) == 1 and matched[0].contract_id == "framing"
+
+
 def test_declared_amount_does_not_pick_between_same_scope_contracts():
     candidates = allowed(contract("one", amounts=(10000,)), contract("two", amounts=(20000,)))
     result = allocate_source_detail(flow("03-31-0030", work_description="Contract Amount: $100.00"), candidates)

@@ -22,6 +22,22 @@ PROJECTS = ProjectResolver(
 VENDORS = VendorResolver(VendorIndex([Vendor("V1", "Example Contractor")]))
 
 
+def test_priced_site_qualifiers_preserve_one_actual_owner():
+    from costflow.services.source_flow_details import _item_project_evidence
+
+    resolver = ProjectResolver(ProjectIndex([
+        Project("A", "975 Berry Ave (100 Lot 1)"), Project("B", "100 Test Ave"),
+        Project("C", "N Example Ave Lot 2"), Project("D", "N Example Ave Lot 3"),
+    ]))
+    for entry, expected in [
+        ({"project": "975 Berry Ave (Old 100 Test Ave) Lot 1"}, "A"),
+        ({"project": "Multiple Projects", "work_description": "975 Berry Ave(Lot 1-100 Test Ave) Fuel"}, "A"),
+        ({"project": "Multiple Projects (Team)", "work_description": "Framing Lot #2\nN Example Ave."}, "C"),
+    ]:
+        resolved = _item_project_evidence(entry, {}, resolver, single_item=False)
+        assert [r.project_id for _, r in resolved] == [expected]
+
+
 def source():
     # Minimized, supplier/identity-redacted source request 202609300017.
     # Original amounts, code labels, project and empty desc_details retained.
@@ -160,6 +176,42 @@ def test_legal_matter_door_needs_one_directory_owner_and_cannot_be_a_case_number
     assert not projects("File 975 loan fraud case")
     shared = ProjectResolver(ProjectIndex([Project("P1", "975 Berry Ave"), Project("P2", "975 Oak St")]))
     assert not projects("975 potential fraud case", shared)
+
+
+def test_catalogued_pair_precedes_repeated_door_in_work():
+    from costflow.services.source_flow_details import _item_project_evidence
+
+    resolver = ProjectResolver(ProjectIndex([
+        Project("A", "101&103 Maple Ave, Salem, CA 95008"), Project("B", "103 Maple Ave, Salem, CA 95008"),
+        Project("C", "110-120 S Oak Hills Dr, Salem, CA 95008")]))
+    for text, owner in [("101 & 103 Maple Ave", "A"), ("101 & 103 Salem", "A"),
+                        ("103 Maple Ave", "B"), ("110-120 S Oak", "C")]:
+        found = _item_project_evidence({"project": text, "header_project": text, "work_description": text},
+                                       {}, resolver, single_item=True)
+        assert [p.project_id for _, p in found] == [owner]
+    assert all(p.method != "catalog_pair" for p in resolver.field_projects("101 & 103 Oak Ave", project_field=True))
+
+
+def test_qualified_locality_and_unique_unsuffixed_directory_street():
+    projects = [Project("A", "81 Sunrise Vista, Newport, CA 92660"),
+                Project("B", "50 Grove St, East Valley, CA 94043"),
+                Project("C", "110 Main Rd, Sunnyvale, CA 94085")]
+    resolver = ProjectResolver(ProjectIndex(projects, original_names=["91 W Cherry Ave"]))
+    assert resolver.field_projects("81 Sunrise", project_field=True)[0].key == "A"
+    assert resolver.field_projects("50 Grove St. East Valley, CA 94043", project_field=True)[0].key == "B"
+    assert resolver.field_projects("91 W Cherry Sunnyvale", project_field=True)[0].key == "raw:91 W Cherry Ave"
+    competing = ProjectResolver(ProjectIndex([*projects, Project("D", "81 Sunrise Hill, Irvine, CA 92660")]))
+    assert not competing.field_projects("81 Sunrise", project_field=True)[0].project_id
+
+
+def test_ticket_quantity_event_and_check_address_are_not_sites():
+    from costflow.services.source_flow_details import _item_project_evidence
+
+    entry = {"work_description": "2025 Annual Sponsor Luncheon, tickets (4 x $25)",
+             "header_text": {"Memo": "Check payment details:\nExample\n975 Berry Ave"}}
+    assert not _item_project_evidence(entry, {}, PROJECTS, single_item=True)
+    assert not PROJECTS.field_projects("2025 Annual Sponsor Luncheon | 4 x", project_field=True)
+    assert PROJECTS.field_projects("2025 Annual Dr", project_field=True)
 
 
 def test_verified_contract_supplier_is_distinct_from_payment_recipient():

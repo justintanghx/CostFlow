@@ -13,6 +13,19 @@ from costflow.services.cost_code_utils import (
 pytestmark = pytest.mark.unit
 
 
+def test_typed_rental_requires_item_scope_not_merchant_or_mixed_order():
+    from costflow.services.cost_code_utils import expense_control_code
+
+    index = CostCodeIndex([
+        CostCodeEntry("01-74-0019", "Waste Management and Disposal Construction Waste Management and Disposal"),
+        CostCodeEntry("01-56-0000", "Temp Fencing")])
+    assert expense_control_code([], "Local Dumpster 411\n20 yard dumpster- $500", index) == "01-74-0019"
+    assert expense_control_code([], "Fence rental for 24 months", index) == "01-56-0000"
+    for work in ("Local Dumpster 411", "Permit for dumpster rental", "Dumpster rental & temp toilet",
+                 "20 yard dumpster- $400\nConcrete- $20", "No dumpster rental"):
+        assert not expense_control_code([], work, index)
+
+
 class CostCodeUtilsTest(unittest.TestCase):
     def test_expense_replacements_and_same_trade_terminal_label_do_not_change_dictionary(self):
         self.assertEqual(normalise_cost_code("99-12-010103"), "99-12-010103")

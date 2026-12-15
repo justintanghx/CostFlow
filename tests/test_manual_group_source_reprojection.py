@@ -18,6 +18,51 @@ from tests.source_contract_financial_fixtures import persisted_source
 from tests.test_contract_projection_protection import leaf
 
 
+def test_recover_native_prices_from_balanced_average_preserves_only_proven_project():
+    from business_api.flow_leaf_projection import _restore_native_rows
+
+    items = [{"source_item_id": "a", "work_description": "Labor\nOld site.", "amount": 112},
+             {"source_item_id": "b", "project": "Other", "amount": 8}]
+    raw = {"amount": 120, "raw_json": {"_original_form": {"native_details": items}}}
+    automatic = [leaf(row_id=i["source_item_id"], split_amount=i["amount"], is_user_modified=False,
+                      contract_allocation={"source_item_id": "source:" + i["source_item_id"]}) for i in items]
+    saved = [leaf(row_id=str(n), split_amount=40, split_basis="平均拆分", is_user_modified=False)
+             for n in range(3)]
+    saved[0] = replace(saved[0], recognized_project_state="user", is_user_modified=True,
+                       project_name="Old site", recognized_project_id="manual", recognized_project_name="Chosen",
+                       protected_fields=("recognized_project_id",))
+    result = _restore_native_rows(raw, automatic, saved)
+    assert [r.split_amount for r in result] == [112, 8]
+    assert result[0].recognized_project_id == "manual" and result[1] == automatic[1]
+    assert result[0].contract_allocation["source_item_id"] == "source:a"
+    legacy = [replace(saved[0], amount_origin="legacy_unknown"), *saved[1:]]
+    assert _restore_native_rows(raw, automatic, legacy) is None
+    assert _restore_native_rows(raw, automatic, legacy, {saved[0].row_id}) == result
+    assert _restore_native_rows(raw, automatic, [replace(saved[0], amount_origin="manual"), *saved[1:]]) is None
+    items[1]["project"] = "Old site"
+    assert _restore_native_rows(raw, automatic, saved) is None
+
+
+def test_retained_project_edit_keeps_only_protected_fields_and_refreshes_selector():
+    from business_api.flow_leaf_projection import _refresh_fragment_codes
+    from costflow.cost_code import CostCodeEntry, CostCodeIndex
+
+    index = CostCodeIndex([CostCodeEntry("21-13-0030", "Sprinkler Subcontractor")])
+    old = leaf(recognized_project_state="user", protected_fields=("recognized_project_id",),
+               contract_allocation={"contract_id": "old", "code": "03-00-0000"})
+    items = [{"source_item_id": "i1", "code": "21-13-0030 Sprinkler Subcontractor"}]
+    raw = {"raw_json": {"_original_form": {"native_details": items}}}
+    locked = replace(old, recognized_cost_code="", recognized_cost_code_state="user")
+    updated, kept = _refresh_fragment_codes(raw, [], [old, locked], index)
+    assert kept == locked
+    assert updated.recognized_project_id == old.recognized_project_id and updated.split_amount == old.split_amount
+    assert updated.recognized_cost_code == updated.contract_allocation["source_work"]["expense_code"] == "21-13-0030"
+    assert not updated.contract_allocation["contract_id"]
+    assert _refresh_fragment_codes(raw, [], [updated], index) == [updated]
+    items.append({"source_item_id": "i2", "code": "09-02-0010 Other"})
+    assert _refresh_fragment_codes(raw, [], [old], index) == [old]
+
+
 @pytest.mark.parametrize("authority", ["project", "reset", "automatic", "manual_code", "code_clear", "manual_contract", "contract_clear"])
 def test_source_contract_review_survives_overlay_without_overriding_manual_authority(authority):
     from business_api.flow_leaf_projection import _merge_manual_leaf

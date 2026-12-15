@@ -463,6 +463,16 @@ def allocate_source_detail(
         return (FlowAllocation(detail.source_item_id, detail.project_id, detail.code,
                                detail.amount_minor, basis=conflict),)
 
+    # An invoice for a specific stage is not a draw against every trade
+    # performed by this supplier. A balance cannot identify its cost code.
+    if (not detail.code and basis == "same_project_supplier_candidates"
+            and len({line.code for _, line in candidates}) > 1
+            and re.search(r"\b(?:contract amount|invoice (?:amount|number)|progress payment|"
+                          r"(?:start|completion|signing) of|after (?:delivery|installation|completion)|"
+                          r"(?:first|final|\d+(?:st|nd|rd|th)) (?:draw|payment))\b", work)):
+        return (FlowAllocation(detail.source_item_id, detail.project_id, "", detail.amount_minor,
+                               basis="source_contract_source_item_review"),)
+
     by_contract = defaultdict(lambda: defaultdict(list))
     committed = defaultdict(int)
     for c, line in candidates:

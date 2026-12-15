@@ -1452,6 +1452,9 @@ def _project_manual_copy_chunk(
             )
             completed_rows = _merge_manual_projection_rows(automatic_rows, manual_rows,
                 deleted_row_ids=_deleted_manual_row_ids(manual_rows_by_index[source_index]),
+                automatic_amount_ids=_automatic_amount_ids(manual_rows_by_index[source_index]),
+                native_source=source,
+                original_project=(source.get("_original_source") or source).get("sw_project_addr", ""),
                 scope_recomputed="_scope_allocations" in source,
                 source_bound=_source_bound_rules(source, getattr(engine.contract_index, "source_mode", False)),
                 expense_index=engine.cost_code_index,
@@ -2797,7 +2800,51 @@ def _native_parent_id(row):
                     item, maxsplit=1)[0]
 
 
-def _refresh_fragment_codes(source, leaves, rows):
+def _refresh_retained_selector(row, items, leaves, index):
+    """A retained split can lack an item id and still have one provable expense code."""
+    from costflow.services.contract_source_allocation import money_minor
+    from costflow.services.cost_code_utils import flow_dictionary_cost_code
+
+    if (not row.is_leaf or row.attribution_locked or not index or not items
+            or row.recognized_cost_code_state in {"user", "manual_override", "ignored"}
+            or {"recognized_cost_code", "attributed_contract"}.intersection(row.protected_fields)
+            or row.contract_allocation.get("source_work", {}).get("expense_code")):
+        return row
+    # Every item must agree, or a unique automatic item must agree in both
+    # project and cents. Do not apply a whole-form label to a different trade.
+    choices = {flow_dictionary_cost_code(item.get("code"), index) if isinstance(item, dict) else ""
+               for item in items}
+    if len(choices) == 1:
+        code = next(iter(choices))
+    else:
+        same_owner = [leaf for leaf in leaves if row.recognized_project_id
+                      and leaf.recognized_project_id == row.recognized_project_id]
+        matches = [leaf for leaf in same_owner if money_minor(leaf.split_amount) == money_minor(row.split_amount)]
+        if (not matches and len(same_owner) == 1 and row.recognized_cost_code.endswith("-0000")
+                and row.recognized_project_state not in {"user", "manual_override"}
+                and same_owner[0].recognized_cost_code[:6] == row.recognized_cost_code[:6]):
+            matches = same_owner
+        if len(matches) != 1:
+            return row
+        code = matches[0].contract_allocation.get("source_work", {}).get("expense_code")
+        if code not in choices:
+            return row
+    if not code or (code == row.recognized_cost_code and (row.contract_allocation
+                    or "manual_source_item_mapping_required" not in row.warning_flags)):
+        return row
+    # No old automatic deduction is valid for a changed expense until the
+    # contract worker checks coverage again against the new selection.
+    item_id = "retained:fragment:" + row.row_id
+    allocation = dict(source_item_id=item_id, code=code, amount_minor=money_minor(row.split_amount),
+                      project_id=row.recognized_project_id or ("raw:" + row.recognized_project_name
+                                                             if row.recognized_project_name else ""),
+                      contract_id="", contract_line_ids=[], basis="independent_no_eligible_contract",
+                      source_work={"source_item_id": item_id, "expense_code": code})
+    return replace(row, recognized_cost_code=code, recognized_cost_code_desc=index.by_code[code].desc_zh,
+                   recognized_cost_code_state="confirmed", contract_allocation=allocation)
+
+
+def _refresh_fragment_codes(source, leaves, rows, index=None):
     """Link a retained fragment to its unique verified selector, without moving its money."""
     from costflow.services.contract_source_allocation import money_minor
     from costflow.services.cost_code_utils import source_cost_code_items
@@ -2818,6 +2865,7 @@ def _refresh_fragment_codes(source, leaves, rows):
             selections.setdefault(tokens[0], []).append(str(item["source_item_id"]))
     result = []
     for row in rows:
+        row = _refresh_retained_selector(row, items, leaves, index)
         tokens = source_cost_code_items(row.cost_code)
         ids = selections.get(tokens[0], ()) if len(tokens) == 1 else ()
         if (not row.is_leaf or len(ids) != 1 or row.contract_allocation or row.attribution_locked
@@ -2847,7 +2895,63 @@ def _refresh_fragment_codes(source, leaves, rows):
     return result
 
 
-def _restore_native_rows(source, automatic, saved):
+def _restore_priced_equal_split(automatic, saved, items, evidence, automatic_amount_ids):
+    """A balanced historic average may still have lost the original priced lines."""
+    from costflow.services.contract_source_allocation import money_minor
+
+    old = [row for row in saved if row.is_leaf]
+    current = [row for row in automatic if row.is_leaf]
+    if (len(old) < 2 or len(old) == len(items) or len(current) != len(items)
+            or any(r.split_basis != "平均拆分" for r in old)
+            or any(r.attribution_locked or r.recognized_project_state == "ignored"
+                   or r.recognized_cost_code_state in {"user", "manual_override", "ignored"}
+                   or set(r.protected_fields) - {"recognized_project_id"}
+                   or r.is_user_modified and not r.is_leaf
+                   or (r.amount_origin != "auto" and r.row_id not in automatic_amount_ids) for r in saved)):
+        return None
+    prices = [money_minor(row.split_amount) for row in old]
+    if (max(prices) - min(prices) > 1 or sorted(money_minor(i["amount"]) for i in items)
+            != sorted(money_minor(r.split_amount) for r in current)):
+        return None
+    edits = {}
+    for row in old:
+        if row.recognized_project_state not in {"user", "manual_override"} and not row.protected_fields:
+            continue
+        if not row.recognized_project_id:
+            return None
+        label = row.project_name.strip().casefold().rstrip(".")
+        matches = [r for r in current if label and any(
+            line.strip().rstrip(".") == label for field in evidence[r.row_id] for line in field.splitlines())]
+        if not matches:
+            matches = [r for r in current if r.recognized_project_id == row.recognized_project_id]
+        if not matches or (len(matches) > 1 and any(
+                r.recognized_project_id != row.recognized_project_id for r in matches)):
+            return None
+        for target in matches:
+            if target.row_id in edits and edits[target.row_id].recognized_project_id != row.recognized_project_id:
+                return None
+            edits[target.row_id] = row
+    merged = []
+    for target in automatic:
+        if target.row_id not in edits:
+            merged.append(target)
+            continue
+        chosen = edits[target.row_id]
+        overlay = replace(target, is_user_modified=True, protected_fields=("recognized_project_id",),
+                          recognized_project_id=chosen.recognized_project_id, recognized_project_state="user",
+                          recognized_project_name=chosen.recognized_project_name, amount_origin="auto",
+                          contract_allocation={})
+        updated = _merge_manual_leaf(target, overlay)
+        if not updated.contract_allocation:
+            lineage = {**target.contract_allocation, "contract_id": "", "contract_line_ids": [],
+                       "project_id": updated.recognized_project_id,
+                       "code": updated.recognized_cost_code, "basis": "manual_source_scope"}
+            updated = replace(updated, contract_allocation=lineage)
+        merged.append(updated)
+    return merged
+
+
+def _restore_native_rows(source, automatic, saved, automatic_amount_ids=frozenset()):
     """Restore a lost priced schedule, never infer edit ownership from row order."""
     from costflow.services.contract_source_allocation import money_minor
 
@@ -2892,6 +2996,9 @@ def _restore_native_rows(source, automatic, saved):
     if covered != ids.keys():
         return None
     if balanced:
+        priced = _restore_priced_equal_split(automatic, saved, items, evidence, automatic_amount_ids)
+        if priced:
+            return priced
         # A project edit alone cannot freeze a retired inferred code. Keep
         # the existing tree and require a bijection of selector and cents.
         pending = {row.row_id for row in leaves}
@@ -2989,9 +3096,9 @@ def _merge_manual_projection_rows(
     # moved out of the deleted subtree must survive. Automatic parentage fills
     # in new source rows, including new descendants of a deleted node.
     source_leaves = [row for row in automatic_rows if row.is_leaf]
-    if native_source and not deleted_row_ids and not native_source.get("_manual_source_amount"):
+    if native_source and not deleted_row_ids and "_manual_source_amount" not in native_source:
         manual_rows = list(manual_rows)
-        restored = _restore_native_rows(native_source, automatic_rows, manual_rows)
+        restored = _restore_native_rows(native_source, automatic_rows, manual_rows, automatic_amount_ids)
         if restored is not None:
             return restored
     blocked = set(deleted_row_ids)
@@ -3209,7 +3316,7 @@ def _merge_manual_projection_rows(
             name = _text(identity.get("project_name")) or recognized.project_name
         refreshed.append(replace(row, project_name=manual.project_name, recognized_project_id=project_id,
             recognized_project_state=state, recognized_project_name=name))
-    return _refresh_fragment_codes(native_source, source_leaves, refreshed) if native_source else refreshed
+    return _refresh_fragment_codes(native_source, source_leaves, refreshed, expense_index) if native_source else refreshed
 
 
 async def _insert_leaf_rows(

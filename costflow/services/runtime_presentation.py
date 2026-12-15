@@ -1567,7 +1567,7 @@ def _recognized_vendor_display(values: Mapping[str, Any]) -> str:
     name = _text(values.get("recognized_vendor_name", values.get("vendor_name")))
     state = _text(values.get("recognized_vendor_state") or values.get("vendor_state"))
     raw = _text(values.get("raw_payee") or values.get("payee"))
-    if values.get("vendor_recognition_schema_version") in ("vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11") or values.get("recognized_vendor_method") == "invalid_payee":
+    if values.get("vendor_recognition_schema_version") in ("vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12") or values.get("recognized_vendor_method") == "invalid_payee":
         return name
     if state == "user":
         if values.get("vendor_recognition_schema_version") == "vendor_names.v7" or values.get("recognized_vendor_method"):
@@ -1917,7 +1917,7 @@ def cost_code_display_aliases(
             else values.get("include_in_dynamic", "")
         ),
         "payer": values.get("payer", ""),
-        "payee": values.get("payee", "") if values.get("vendor_recognition_schema_version") in ("vendor_names.v9", "vendor_names.v10", "vendor_names.v11") else values.get("payee") or values.get("vendor_name", ""),
+        "payee": values.get("payee", "") if values.get("vendor_recognition_schema_version") in ("vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12") else values.get("payee") or values.get("vendor_name", ""),
         "recognized_vendor_name": _recognized_vendor_display(values),
         "project_name": values.get("project_name", ""),
         "recognized_project_name": _recognized_project_display(values),
@@ -2075,7 +2075,7 @@ def _legacy_cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, An
             else values.get("include_in_dynamic", "")
         ),
         "payer": values.get("payer", ""),
-        "payee": values.get("payee", "") if values.get("vendor_recognition_schema_version") in ("vendor_names.v9", "vendor_names.v10", "vendor_names.v11") else values.get("payee") or values.get("vendor_name", ""),
+        "payee": values.get("payee", "") if values.get("vendor_recognition_schema_version") in ("vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12") else values.get("payee") or values.get("vendor_name", ""),
         "recognized_vendor_name": _recognized_vendor_display(values),
         "project_name": values.get("project_name", ""),
         "recognized_project_name": _recognized_project_display(values),

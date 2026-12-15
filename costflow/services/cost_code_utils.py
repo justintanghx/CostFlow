@@ -95,6 +95,25 @@ _EXPENSE_REPLACEMENTS = {
 }
 
 
+def _rental_subject(work):
+    """Require a billed item, not a merchant name or an incidental reference."""
+    text = str(work or "").casefold()
+    if re.search(r"\b(?:permit|without|no|not|excluding|exclude|except|plus labor|installation|install|repair)\b", text):
+        return ""
+    waste = re.search(
+        r"\b(?:\d+(?:-\d+)?\s*(?:cubic\s+)?(?:yards?|yds?)\s+(?:mixed trash\s+)?dumpster"
+        r"|dumpster\s+(?:rental|swap|pickup|overweight)|overweight charge (?:of|for) (?:the )?dumpster)\b"
+        r"|(?m:^\s*dumpster\s*[-:]\s*\$\d)", text)
+    fence = re.search(r"(?m)^\s*(?:temp(?:orary)?\s+)?fenc(?:e|ing) rental(?: for \d+ months?)?\s*$", text)
+    if re.search(r"\b(?:toilets?|power|pole|plumbing|electrical|concrete|framing|window|roofing|painting|labor)\b", text):
+        return ""
+    if waste and not re.search(r"\bfenc(?:es?|ing)\b", text):
+        return "dumpster"
+    if fence and "dumpster" not in text:
+        return "temp fence rental"
+    return ""
+
+
 def expense_control_code(types, work, index):
     """Read typed expense observations, never a vendor's trade or a budget."""
     if not index or mixed_expense_text(work):
@@ -124,6 +143,8 @@ def expense_control_code(types, work, index):
     lines -= {"", "n a", "na", "for record only", "for records only", "just for record"}
     if len(lines) == 1 and (subject := subjects.get(next(iter(lines)))):
         choices.add(subject)
+    if not kind and (rental := _rental_subject(work)):
+        choices.add(subjects[rental])
     trades = {code for name in choices - kind
               for code in labels.get(aliases.get(name, name), ())}
     if len(trades) != 1:

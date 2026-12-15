@@ -36,6 +36,7 @@ class PersonNames:
         self.targets = defaultdict(set)
         self.full_names = defaultdict(set)
         self.registered = defaultdict(set)
+        self.official = defaultdict(set)
         self.first_names = defaultdict(set)
         self.aliases = defaultdict(set)
         for row in rows:
@@ -45,6 +46,8 @@ class PersonNames:
                 continue
             key = _key(name)
             self.registered[key].add(uid)
+            if not row.get("is_supplemental"):
+                self.official[key].add(uid)
             for alias in row.get("recognition_aliases") or ():
                 self.aliases[_key(alias)].add(key)
             match = re.fullmatch(r"([^()/]+?)\s*\(([^()/]+)\)", name)
@@ -94,6 +97,14 @@ class PersonNames:
         if not parts or re.search(r"[,/&]|\band\b", raw, re.I):
             return ""
         candidates = set(self.targets.get(key, ()))
+        if (
+            len(parts) == 2 and key not in self.official
+            and len(self.registered.get(key, ())) == 1
+            and min(map(len, parts)) >= 2 and max(map(len, parts)) >= 6
+            and all(w.isalpha() for w in parts)
+        ):
+            reverse = " ".join(reversed(parts))
+            candidates.update(self.targets.get(reverse, set()) & self.official.get(reverse, set()))
         if len(parts) == 2 and "".join(parts) in self.registered:
             candidates.update(self.targets.get("".join(parts), ()))
         if len(self.aliases.get(key, ())) == 1:

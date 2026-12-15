@@ -54,6 +54,7 @@ _SUPPLIER_WORDS = {
     "assoc": "association",
     "dept": "department",
     "bldg": "building",
+    "arborists": "arborist",
 }
 _LEGAL = {
     "inc": "inc",
@@ -101,10 +102,15 @@ def _trade_word(word):
     known = _SUPPLIER_WORDS.get(word, word)
     if known != word or len(word) < 9 or word in _TRADE:
         return known
+    # Allow a single interior substitution in long occupational terms only.
+    stem = word.removesuffix("s")
     matches = [
         w for w in _TRADE
-        if len(w) >= 9 and _one_typo(word, w)
-        and (len(word) != len(w) or sorted(word) == sorted(w))
+        if len(w) >= 9 and (
+            _one_typo(word, w) and (len(word) != len(w) or sorted(word) == sorted(w))
+            or len(w) >= 10 and stem[:3] == w[:3] and stem[-2:] == w[-2:]
+            and (stem == word or w + "s" in _SUPPLIER_WORDS) and _one_typo(stem, w)
+        )
     ]
     return matches[0] if len(matches) == 1 else word
 
@@ -380,6 +386,35 @@ class _SupplierFamilies:
         )
 
 
+_CONTACT = r"(?:[^\s@]+@[^\s@]+\.[a-z]{2,}|(?:\+?1[ .-]?)?(?:\(\d{3}\)|\d{3})[ .-]?\d{3}[ .-]?\d{4})"
+_PERSON = r"[^\W\d_][^\W\d_'.-]+(?:[.'-][^\W\d_]+)*(?:\s+[^\W\d_][^\W\d_'.-]+){1,3}"
+
+
+@lru_cache(maxsize=8192)
+def _payee_label(raw):
+    """Remove payment instructions, keeping the actual recipient and joint names intact."""
+    text = " ".join(unicodedata.normalize("NFKC", raw).split())
+    if re.fullmatch(r"company card|公司卡|工地卡付款|见明细|zelle[: ]+" + _CONTACT, text, re.I):
+        return ""
+    named = re.fullmatch(r"zelle:\s*" + _CONTACT + r"\.?\s+name:\s*(.+)", text, re.I)
+    if named:
+        return named[1]
+    text = re.sub(r"^(?:(?:for records? only|materials) +)?zelle[: ]+|^pay to:\s*", "", text, flags=re.I)
+    text = re.sub(r"\.?\s+zelle[: ]+" + _CONTACT + "$", "", text, flags=re.I)
+    text = re.sub(r"^" + _CONTACT + r"\s+|\s+" + _CONTACT + "$", "", text, flags=re.I)
+    if text != " ".join(raw.split()) and re.fullmatch(_PERSON, text) and not re.search(r"\b(?:and|or)\b", text, re.I):
+        return text
+    alias = re.fullmatch(r"[A-Za-z]+ \((" + _PERSON + r")\)", text)
+    if alias and "zelle" in raw.casefold():
+        return alias[1]
+    return re.sub(
+        r"\s*\((?:payment (?:will be )?(?:through|by|via) (?:the )?(?:check|wire|ach)|no w-?9[-, ]+one time payment only)\)$"
+        r"|(?:,\s*contractors? license number is\s*\d+|\s+- retainer payments|\s+invoices are)$"
+        r"|^invoice\s+(?=.+\b(?:inc|llc|corp)\.?$)",
+        "", raw, flags=re.I,
+    ).strip()
+
+
 class _DirectorySupplierResolver(VendorResolver):
     def __init__(self, *args, rows, **kwargs):
         super().__init__(*args, **kwargs)
@@ -452,6 +487,10 @@ class _DirectorySupplierResolver(VendorResolver):
         return self._evidence_cache[raw]
 
     def _resolve_observation(self, raw):
+        payee = _payee_label(raw)
+        if payee != raw:
+            result = self.resolve(payee)
+            return replace(result, raw_name=raw, unlisted_name=result.unlisted_name or payee)
         label = re.fullmatch(r"VEN-?\d{3,}\s+([^|]+)", raw, re.I)
         if label:
             name = label[1].strip()
@@ -708,6 +747,7 @@ def _unlisted_spelling_key(name: str) -> tuple[str, str]:
     # Retain legal structures, numbers, DBA/branch qualifiers and meaningful
     # internal punctuation (including decimals, domains, hyphens and slashes).
     text = unicodedata.normalize("NFKC", name).casefold().replace("’", "'").replace("‘", "'")
+    text = re.sub(r"\bbuilding sup\.?$", "building supply", text)
     text = re.sub(r"\s*([/|])\s*", r" \1 ", text)
     text = re.sub(r",+(?=[^\W\d_])", " ", text)
     text = re.sub(r"[.,]+(?=\s|$)", "", text)
@@ -766,7 +806,8 @@ def observed_vendor_resolution(row, resolver):
     )
 
     observed = _name_text(observed_supplier_name(row, resolver))
-    if not observed and (recipient := _name_text(observed_payment_recipient(row))):
+    payee = _payee_label(observed)
+    if not payee and (recipient := _payee_label(_name_text(observed_payment_recipient(row)))):
         found = resolver.resolve(recipient)
         return replace(resolver.resolve(""), raw_name=recipient,
                        vendor_name=found.vendor_name if found.vendor_id else recipient,
@@ -782,4 +823,4 @@ def observed_vendor_resolution(row, resolver):
                            state="confirmed", method="exact_merchant_name", score=1.0)
     if result.vendor_id and result.vendor_name:
         return result
-    return replace(result, vendor_name=getattr(result, "unlisted_name", "") or observed)
+    return replace(result, vendor_name=getattr(result, "unlisted_name", "") or payee)
