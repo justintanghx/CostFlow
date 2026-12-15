@@ -30,7 +30,7 @@ postgres_dsn = _postgres_dsn
 pytestmark = pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
 
 
-@pytest.mark.parametrize("repair", ["source", "ledger", "financial"])
+@pytest.mark.parametrize("repair", ["source", "ledger", "financial", "vendor"])
 def test_repaired_source_publishes_unclaimed_projects_once(postgres_dsn, monkeypatch, repair):
     from business_api.compute_projection_jobs import (
         _coalesce_source_recovery_projects,
@@ -50,6 +50,7 @@ def test_repaired_source_publishes_unclaimed_projects_once(postgres_dsn, monkeyp
                 targets = {p: await recovery_target(cur, project_id=p) for p in projects}
                 sources = [{"source_key": "retired-source", "source_batch_id": "empty", "row_count": 0}] if repair == "source" else []
                 upstream = {"source": ["rebuild_vendor_resolution", "recalculate_supplier_rollups"],
+                            "vendor": ["rebuild_vendor_resolution", "recalculate_supplier_rollups"],
                             "ledger": ["recalculate_contract_rollups"], "financial": []}[repair]
                 await _enqueue_projection_bootstrap(
                     cur, repair_sources=sources,
@@ -66,7 +67,7 @@ def test_repaired_source_publishes_unclaimed_projects_once(postgres_dsn, monkeyp
                 for t in targets.values():
                     assert await _projection_recovery_target_retained(cur, t, failed_only=True)
             run = await repository.run_queued_compute_jobs(max_jobs=8)
-            assert run.completed == {"ledger": 2, "source": 5, "financial": 1}[repair], run.model_dump()
+            assert run.completed == {"ledger": 2, "source": 5, "financial": 1, "vendor": 3}[repair], run.model_dump()
             async with repository._pool.connection() as conn, conn.cursor() as cur:
                 await cur.execute("""select project_ids,status,job_id,request_scope from business_compute_jobs
                     where operation_id=%s and job_type='recalculate_project_rollups' order by status""",

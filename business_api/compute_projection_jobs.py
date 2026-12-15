@@ -1339,7 +1339,9 @@ async def _coalesce_source_recovery_projects(cur, *, operation_id=None):
           and m.entity_type='compute_projection' and (%s::text is null or j.operation_id=%s)
           and (jsonb_array_length(m.payload->'repair_sources')>0 or (
               m.payload->'repair_sources'='[]'::jsonb
-              and m.payload->'required_outputs'='["recalculate_project_rollups"]'::jsonb
+              and m.payload->'required_outputs' in (
+                  '["recalculate_project_rollups"]'::jsonb,
+                  '["rebuild_vendor_resolution","recalculate_supplier_rollups","recalculate_project_rollups"]'::jsonb)
               and jsonb_array_length(m.payload->'recovery_targets')>2
               and m.payload->'recovery_targets' ? substr(j.operation_id,length('projection-bootstrap-')+1)
               and j.operation_id <> 'projection-bootstrap-' || (j.request_scope->>'recovery_target')
