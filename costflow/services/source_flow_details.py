@@ -284,6 +284,35 @@ def is_multiple_project_label(value):
                              str(value or "").strip(), re.I))
 
 
+def _complete_multisite_lines(text, resolver, found):
+    """A declared list can mix directory sites and abbreviated original addresses."""
+    if len({p.project_id for p in found if p.project_id}) < 2:
+        return found
+    lines = [s.strip() for s in str(text).splitlines() if s.strip()]
+    listed = {}
+    for line in reversed(lines):
+        if not re.fullmatch(r"\d{1,6}\s+(?:[a-z][a-z.'-]*|\d+(?:st|nd|rd|th))"
+                            r"(?:\s+(?:[a-z][a-z.'-]*|\d+(?:st|nd|rd|th))){0,5}", line, re.I):
+            break
+        sites = site_mentions(line, project_field=True)
+        if len(sites) != 1 or not sites[0].door or not sites[0].street:
+            break
+        hits = resolver.field_projects(line, project_field=True)
+        if len(hits) != 1:
+            break
+        hit = resolver.accounting_destination(hits[0])
+        # A quantity followed by a noun is not a new address. Short forms
+        # must have independent door evidence or an explicit numbered street.
+        if (not hit.project_id and not sites[0].suffix and sites[0].door not in resolver.index.by_door
+                and not re.search(r"\b\d+(?:st|nd|rd|th)\b", line, re.I)):
+            break
+        listed[hit.key] = hit
+    if ({p.key for p in found} < listed.keys()
+            and not re.search(r"\b(?:remit|vendor|billing|ship to|budget reference)\b", str(text), re.I)):
+        return list(reversed(listed.values()))
+    return found
+
+
 def _item_project_evidence(entry, source, resolver, *, single_item):
     evidence = entry.get("project_evidence") or {}
     work = str(entry.get("work_description") or evidence.get("desc_details") or evidence.get("desc_reason") or "")
@@ -687,6 +716,8 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
         if field == "desc_project" and detail_sites:
             project_field = False
         projects = resolver.field_projects(value, project_field=project_field)
+        if field in {"work_description", "payment_reason", "desc_details", "desc_reason"} and is_multiple_project_label(primary):
+            projects = _complete_multisite_lines(value, resolver, projects)
         if field in {"project", "header_project"} and re.fullmatch(r"[1-9]\d{0,4}", str(value).strip()):
             door = str(value).strip()
             labels = project_label_positions(source.get("sw_project_addr"), resolver)

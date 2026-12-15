@@ -253,6 +253,11 @@ def _site(match, tail):
         qualifier, remaining = site_part(remaining[locality_part.end():])
     remaining = re.sub(r"^\s*,?\s*area of\s+", " ", remaining, flags=re.I)
     city = LOCALITY.match(remaining)
+    # In a transfer between two sites the destination door can look like
+    # a ZIP after "to". Require a second street before rejecting the ZIP.
+    if city and (link := re.match(r"^\s*,?\s*(?:to|and|from|via)\s+", remaining, re.I)):
+        if ADDRESS.match(remaining, link.end()):
+            city = None
     city_name = (city[1] or city[3]).lower() if city else (locality_part[1].lower() if locality_part else "")
     if city:
         after_city = remaining[city.end():]

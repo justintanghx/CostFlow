@@ -37,6 +37,8 @@ def test_narrative_office_and_prefixed_dwelling_do_not_depend_on_prior_leaf_capt
         matcher = ProjectResolver(ProjectIndex([office, site], original_names=[label, *history]))
         hits = matcher.field_projects("Moving from 310 N Cedar Blvd", project_field=False)
         assert [p.project_id for p in hits] == ["office"]
+        route = matcher.field_projects("Moving from 310 N Cedar Blvd to 20123 Maple St", project_field=False)
+        assert [(p.project_id, p.original_name) for p in route] == [("office", ""), ("", "20123 Maple St")]
         assert [p.project_id for p in matcher.field_projects(label, project_field=True)] == ["house"]
         assert not any(p.project_id for p in matcher.field_projects(
             label.replace("Example City", "Other City"), project_field=True))

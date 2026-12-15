@@ -100,6 +100,21 @@ def test_real_minimized_request_amount_relations():
     assert row == original == result.raw_source
 
 
+@pytest.mark.parametrize("label", ["Multiple Project", "Multiple Projects"])
+def test_declared_multisite_work_keeps_short_originals_among_directory_sites(label):
+    row = dict(source(), amount="10.01", sw_project_addr=label, sw_cost_code="", desc_reason="")
+    work = "Gas reimbursement\n975 Berry Ave\n1025 N 5th\n100 Eowa\n100 Test Ave"
+
+    def split(text):
+        entry = dict(project=label, source_item_id="item", amount="10.01", work_description=text)
+        result = adapt(row, native_instance=True, structured_details=[entry])
+        assert result.ready and sum(d.amount_minor for d in result.details) == 1001
+        return {d.project_id for d in result.details}
+
+    assert split(work) == {"P1", "P2", "raw:1025 N 5th", "raw:100 Eowa"}
+    assert split("975 Berry Ave\n100 Test Ave\n1 Sheets\n10 sets") == {"P1", "P2"}
+
+
 @pytest.mark.parametrize("label", ["Multiple Project", "Multiple Projects", "Multiple Porjects"])
 def test_bound_approval_schedule_preserves_repeated_invoices_and_residual_cents(label):
     row = dict(source(), amount="9.01", sw_project_addr=label, sw_cost_code="", desc_reason="")
