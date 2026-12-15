@@ -84,6 +84,24 @@ def _financial_hash(row):
     })
 
 
+async def _retire_leaf_fingerprints(cur, org_id, removed, *, unpublished):
+    """Retire derived links while the scoped fingerprint still proves row ownership.
+
+    A vendor refresh can finalize the difference before the contract job.
+    The latter can no longer look up old split IDs once the fingerprints
+    are gone. Keep live leaves (including excluded costs) and manual overrides.
+    """
+    condition = "output_hash is null" if unpublished else "not input_active"
+    await cur.execute(f"""with retired as (
+        delete from business_flow_leaf_financial_fingerprints
+        where org_id=%s and row_id=any(%s::text[]) and {condition} returning org_id,row_id
+      )
+      delete from business_contract_attribution_rows a using retired r
+      where (a.org_id,a.row_id)=(r.org_id,r.row_id)
+        and not exists (select 1 from business_flow_projection_leaf_rows l
+          where (l.org_id,l.row_id)=(r.org_id,r.row_id) and l.is_leaf)""", (org_id, removed))
+
+
 async def publish_financial_leaf_baseline(cur, *, org_id, source_key, source_records, before):
     """Run after leaf derivation inside its transaction; unchanged hashes stay untouched."""
     baseline_complete = before.missing_leaf_count == 0
@@ -109,8 +127,7 @@ async def publish_financial_leaf_baseline(cur, *, org_id, source_key, source_rec
                            current["project_id"], current["financial_hash"]))
     removed = sorted(before.keys() - after.keys())
     if removed:
-        await cur.execute("delete from business_flow_leaf_financial_fingerprints "
-                          "where org_id=%s and row_id=any(%s::text[]) and output_hash is null", (org_id, removed))
+        await _retire_leaf_fingerprints(cur, org_id, removed, unpublished=True)
         await cur.execute("update business_flow_leaf_financial_fingerprints set input_active=false "
                           "where org_id=%s and row_id=any(%s::text[]) and input_active", (org_id, removed))
     for offset in range(0, len(writes), 512):
@@ -197,8 +214,7 @@ async def publish_resolved_financial_leaf_outputs(cur, *, org_id, source_key, so
             raise ValueError("resolved financial output lacks its FLOW input baseline")
     removed = sorted(before.keys() - after.keys())
     if removed:
-        await cur.execute("delete from business_flow_leaf_financial_fingerprints where org_id=%s "
-                          "and row_id=any(%s::text[]) and not input_active", (org_id, removed))
+        await _retire_leaf_fingerprints(cur, org_id, removed, unpublished=False)
         await cur.execute("update business_flow_leaf_financial_fingerprints "
                           "set published_project_id=null,output_hash=null where org_id=%s "
                           "and row_id=any(%s::text[]) and output_hash is not null", (org_id, removed))

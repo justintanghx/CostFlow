@@ -66,6 +66,40 @@ def test_policy_check_inherits_contract_and_scalar_publications_only_after_full_
     _run_async(scenario())
 
 
+@pytest.mark.parametrize("published", [False, True])
+def test_replacing_split_retires_exact_contract_links_before_last_fingerprint_disappears(postgres_dsn, published):
+    from business_api.flow_financial_changes import (
+        FinancialLeafBaseline,
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+        read_financial_leaf_baseline,
+    )
+
+    async def scenario():
+        repo = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repo)
+            scope = dict(org_id="local", source_key="ramp", source_records=(("ramp", "published-1"),))
+            async with repo._pool.connection() as conn, conn.cursor() as cur:
+                await cur.execute("""insert into business_contract_attribution_rows
+                    (org_id,row_id,project_id,contract_ids_json,output_revision)
+                    select org_id,row_id,recognized_project_id,'["fixture"]',1 from business_flow_projection_leaf_rows""")
+                await publish_financial_leaf_baseline(cur, **scope, before=FinancialLeafBaseline({}, 0))
+                if published:
+                    await publish_resolved_financial_leaf_outputs(cur, **scope)
+                before = await read_financial_leaf_baseline(cur, **scope)
+                await cur.execute("""update business_flow_projection_leaf_rows set is_leaf=false
+                                     where row_id='published-1-1'""")
+                await publish_financial_leaf_baseline(cur, **scope, before=before)
+                await publish_resolved_financial_leaf_outputs(cur, **scope)
+                await cur.execute("select row_id from business_contract_attribution_rows order by row_id")
+                assert [r["row_id"] for r in await cur.fetchall()] == ["published-1-0", "published-2-0"]
+        finally:
+            await repo._pool.close()
+
+    _run_async(scenario())
+
+
 def test_bootstrap_recheck_accepts_published_facts_and_repairs_missing_bundle(postgres_dsn):
     """The shipping worker rechecks its outputs after draining, not just before publication."""
     from business_api.compute_projection_jobs import ensure_required_projection_bootstrap_jobs
