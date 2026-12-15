@@ -86,6 +86,60 @@ def test_repaired_source_publishes_unclaimed_projects_once(postgres_dsn, monkeyp
     _run_async(scenario())
 
 
+def test_completed_standalone_source_refresh_repairs_current_vendor_bindings_once(postgres_dsn, monkeypatch):
+    monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
+
+    from tests.test_project_analysis_outputs_postgres import _seed
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            await _seed(repository)
+            async with repository._pool.connection() as conn:
+                await conn.execute("insert into business_source_snapshot_manifests"
+                                   "(source_key,revision,content_hash,row_count,source_batch_id) "
+                                   "values('ramp',1,'fixture',2,'same-import')")
+                await conn.execute("update source_transactions set source_batch_id='same-import', "
+                                   "sw_project_addr='Published project', sw_cost_code='01-01-0010'")
+            for kind in ("fingerprint_source_rows", "rebuild_split_rows", "rebuild_vendor_resolution",
+                         "recalculate_supplier_rollups", "recalculate_project_rollups"):
+                async with repository._pool.connection() as conn:
+                    await _queue_job(conn, kind, [], job_type=kind, request_scope={"publication_mode": DEFERRED_PUBLICATION_MODE})
+                    await conn.execute("update business_compute_jobs set operation_id='initial-import' where job_id=%s", (kind,))
+                    if kind in ("fingerprint_source_rows", "rebuild_split_rows"):
+                        await conn.execute("update business_compute_jobs set source_key='ramp',source_batch_id='same-import' "
+                                           "where job_id=%s", (kind,))
+                run = await repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(kind,))
+                assert run.completed == 1, run.model_dump()
+            for split_id in ("split-again", "another-request"):
+                async with repository._pool.connection() as conn:
+                    await _queue_job(conn, split_id, [], job_type="rebuild_split_rows")
+                    await conn.execute("update business_mutations set entity_type='compute_job',operation='start' "
+                                       "where audit_id=%s", (split_id,))
+                    await conn.execute("update business_compute_jobs set source_key='ramp',source_batch_id='same-import' "
+                                       "where job_id=%s", (split_id,))
+                run = await repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(split_id,))
+                assert run.completed == 1, run.model_dump()
+                async with repository._pool.connection() as conn, conn.cursor() as cur:
+                    jobs = await ensure_required_projection_bootstrap_jobs(cur)
+                    assert set(jobs) == {"rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups"}
+                    await cur.execute("select request_scope from business_compute_jobs where status='queued'")
+                    scopes = [row["request_scope"] for row in await cur.fetchall()]
+                    assert len(scopes) == 3
+                    assert all(scope["vendor_input_repair"] and scope["source_records"] == [
+                        {"source_key": "ramp", "record_key": f"published-{i}"} for i in (1, 2)] for scope in scopes)
+                    assert await ensure_required_projection_bootstrap_jobs(cur) == ()
+                run = await repository.run_queued_compute_jobs(max_jobs=3)
+                assert run.completed == 3 and not run.failed, run.model_dump()
+                assert not await _rows(repository, "select 1 from business_flow_projection_leaf_rows l "
+                    "left join business_vendor_resolution_rows v using(org_id,source_key,record_key) "
+                    "where l.is_leaf and l.output_revision is distinct from v.flow_output_revision")
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_joint_recovery_waits_for_live_native_page_before_its_project_set_is_known(postgres_dsn):
     from business_api.compute_projection_jobs import _project_publication_inputs_ready
 

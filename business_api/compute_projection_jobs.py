@@ -659,7 +659,8 @@ exists (
 """
 
 
-async def _queue_invalidated_supplier_inputs(cur, records, input_versions, global_job_types, *, concurrent=False):
+async def _queue_invalidated_supplier_inputs(cur, records, input_versions, global_job_types, *,
+                                             concurrent=False, standalone_splits=()):
     from .read_models import ReadModelUnavailable
     from .source_import_changes import supports_resolved_source_scope
 
@@ -668,6 +669,9 @@ async def _queue_invalidated_supplier_inputs(cur, records, input_versions, globa
         by_source.setdefault(row["source_key"], []).append(row["record_key"])
     for source, keys in by_source.items():
         if not await supports_resolved_source_scope(cur, org_id="local", source_key=source, record_keys=keys):
+            if standalone_splits:
+                # Older fiscal baselines still need the normal global recovery.
+                return None
             if concurrent:
                 return ()
             raise ReadModelUnavailable("invalidated vendor inputs require current scoped financial baselines")
@@ -678,8 +682,13 @@ async def _queue_invalidated_supplier_inputs(cur, records, input_versions, globa
     scope = await _expand_scope(cur, records=[(r["source_key"], r["record_key"]) for r in records],
                                 expand_ledgers=True, ramp="ramp" in by_source)
     input_keys = {"global", *scope.keys}
-    target = canonical_content_hash({"vendor_input_repair": records, "policy": VENDOR_RECOGNITION_SCHEMA_VERSION,
-        "inputs": [(k, v) for k, v in input_versions if k in input_keys]})
+    target_inputs = {"vendor_input_repair": records, "policy": VENDOR_RECOGNITION_SCHEMA_VERSION,
+                     "inputs": [(k, v) for k, v in input_versions if k in input_keys]}
+    if standalone_splits:
+        # Distinct successful split requests can share an import manifest.
+        # Rechecking the same split must still consume only one repair budget.
+        target_inputs["standalone_splits"] = standalone_splits
+    target = canonical_content_hash(target_inputs)
     return await _enqueue_projection_bootstrap(cur, repair_sources=[], global_job_types=global_job_types,
         project_ids=[], policy_upgrade=False, target=target, targets=[target], scoped=True,
         financial_targets={}, vendor_repair_scope={"scope_version": 2, "scope_kind": "records",
@@ -1208,6 +1217,41 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         from active left join business_vendor_resolution_rows resolution
           using(org_id,source_key,record_key)""", (VENDOR_RECOGNITION_SCHEMA_VERSION,))
         policy = await cur.fetchone()
+        # An explicit whole-source split can refresh the leaves without
+        # changing the import manifest. Its old supplier revision cannot be
+        # reused. Admit the proven records through the normal scoped repair,
+        # keeping the global recovery receipt and its retry budget intact.
+        if (policy and deferred and not state.get("contract_rollup_missing") and not policy["old_policy_count"]
+                and policy["active_count"] == policy["retained_count"] > policy["input_current_count"]):
+            await cur.execute("""with active as (
+              select l.org_id,l.source_key,l.record_key,max(l.output_revision) as revision
+              from business_flow_projection_leaf_rows l where l.org_id='local' and l.is_leaf
+              group by l.org_id,l.source_key,l.record_key
+            )
+            select a.source_key,a.record_key,a.revision from active a
+            join business_vendor_resolution_rows v using(org_id,source_key,record_key)
+            join source_transactions s using(org_id,source_key,record_key)
+            where coalesce(s.is_deleted,0)=0 and v.flow_output_revision<a.revision and v.recognition_schema_version=%s
+              and v.source_batch_id is not distinct from s.source_batch_id
+              and exists (
+                select 1 from business_compute_jobs j
+                join business_flow_projection_outputs o using(source_key,source_batch_id,output_revision)
+                join business_source_snapshot_manifests m using(source_key,source_batch_id)
+                join business_mutations r using(audit_id,operation_id)
+                where j.job_type='rebuild_split_rows' and j.status='succeeded' and j.cancel_requested_at is null
+                  and j.source_key=a.source_key and j.output_revision=a.revision and j.source_batch_id<>''
+                  and j.project_ids='[]'::jsonb and not (j.request_scope ? 'source_records')
+                  and r.operation='start' and r.entity_type='compute_job' and o.detail_rows=m.row_count
+              ) order by a.source_key,a.record_key""",
+                              (VENDOR_RECOGNITION_SCHEMA_VERSION,))
+            stale = await cur.fetchall()
+            if len(stale) == policy["active_count"] - policy["input_current_count"]:
+                splits = sorted({(r["source_key"], r["revision"]) for r in stale})
+                records = [{"source_key": r["source_key"], "record_key": r["record_key"]} for r in stale]
+                admitted = await _queue_invalidated_supplier_inputs(
+                    cur, records, input_versions, global_job_types, standalone_splits=splits)
+                if admitted is not None:
+                    return admitted
         policy_upgrade = bool(policy and policy["active_count"] > 0
             and policy["active_count"] == policy["retained_count"] == policy["input_current_count"]
             and policy["old_policy_count"] > 0)
