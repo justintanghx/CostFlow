@@ -215,6 +215,8 @@ class RehearsalBackend(DockerBackend):
                 "Local OCI/config chain is not the fixed release",
             )
         self.plan, self.release_io, self.lock_owner = plan, release_io, None
+        # This isolated OCI rehearsal always uses its own fixed recovery archive.
+        self.resident = None
         self.names = tuple(plan["io"]["managed_names"])
         self.services = tuple(plan["io"]["managed_services"])
         self.gateway_name = plan["io"]["gateway_name"]

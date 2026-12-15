@@ -2326,6 +2326,7 @@ def test_cost_code_view_uses_total_flow_contract_attribution_without_rematching(
         {
             "contract_id": "live-contract",
             "contract_name": "Live Contract",
+            "award_status": "中标",
             "vendor_name": "Worker A",
             "contract_amount": 20,
             "contract_project_id": "project-1",

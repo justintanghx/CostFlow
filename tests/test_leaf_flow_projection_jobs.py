@@ -160,10 +160,10 @@ class _Cursor:
             return self.projects
         if "from cloud_cost_code_dict" in normalized:
             return self.cost_codes
-        if "from cloud_vendor_master" in normalized:
-            return self.vendors
         if "from cloud_contract_ledger contract" in normalized:
             return self.contracts
+        if "from cloud_vendor_master" in normalized:
+            return self.vendors
         if "from business_retained_flow_recognition" in normalized:
             return []
         if "from split_rows" in normalized:

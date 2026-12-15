@@ -20,7 +20,7 @@ def rows():
     packet = {'schema': 'costflow.source-contract.v1', 'source_identity': identity,
               'source_contract': persisted_source(source), 'pending_reasons': []}
     physical = [dict(contract_id=cid, project_id='', contract_project_id='',
-        contract_amount=100, vendor_id='V1', vendor_name='Supplier', contract_name='Shared contract',
+        contract_amount=100, award_status='中标', vendor_id='V1', vendor_name='Supplier', contract_name='Shared contract',
         contract_raw_json={'_source_contract': packet}, line_id=d.line_id,
         line_project_id=d.project_id, scope_cost_code=d.code, split_amount=d.amount_minor / 100)
         for d in source.details]

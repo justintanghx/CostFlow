@@ -111,9 +111,9 @@ def test_payment_hard_cost_export_item_reasons_reach_each_amount_leaf(tmp_path, 
     seen = []
     original = budget_recognition.recognize_split_cost_code
 
-    def observe(raw, detail, index):
+    def observe(raw, detail, index, **kwargs):
         seen.append((raw, detail))
-        return original(raw, detail, index)
+        return original(raw, detail, index, **kwargs)
 
     monkeypatch.setattr(budget_recognition, "recognize_split_cost_code", observe)
     record = Record(record_id=1, excel_row=2, raw=dict(source), effective=dict(source))
