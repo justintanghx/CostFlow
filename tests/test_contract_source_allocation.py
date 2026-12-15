@@ -323,6 +323,22 @@ def test_unclassified_progress_invoice_does_not_consume_an_unrelated_trade_balan
     assert len(matched) == 1 and matched[0].contract_id == "framing"
 
 
+def test_same_accounting_project_keeps_separate_unit_invoices_on_their_own_agreements():
+    from costflow.services.contract_source_allocation import billing_part
+
+    one, two = allowed(contract("one", amounts=(4000,)), contract("two", amounts=(20000,)))
+    pool = (replace(one, billing_part=billing_part("Unit 01 | final Prices", scope=True)),
+            replace(two, billing_part=billing_part("Unit 2", scope=True)))
+    work = flow("03-31-0030", work_description="Progress payment - Unit 2")
+    rows = allocate_source_detail(work, pool)
+    assert [(r.contract_id, r.amount_minor) for r in rows] == [("two", 10000)]
+    conflict = allocate_source_detail(replace(work, work_description="Progress payment Unit 3"), pool)
+    assert not conflict[0].contract_id and conflict[0].basis == "source_contract_source_item_review"
+    assert not billing_part("Unit 1-4")
+    assert not billing_part("Lot 1, 2 and 3")
+    assert billing_part("Lot 4 Unit 02") != billing_part("Lot 6 Unit 02")
+
+
 def test_declared_amount_does_not_pick_between_same_scope_contracts():
     candidates = allowed(contract("one", amounts=(10000,)), contract("two", amounts=(20000,)))
     result = allocate_source_detail(flow("03-31-0030", work_description="Contract Amount: $100.00"), candidates)

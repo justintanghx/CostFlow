@@ -32,7 +32,6 @@ from costflow.services.contract_source_allocation import (
     money_minor,
 )
 from costflow.services.cost_code_utils import (
-    expense_control_code,
     flow_dictionary_cost_code,
     original_expense_selection,
     source_cost_code_items,
@@ -1595,11 +1594,19 @@ def adapt_source_transaction(
                     diagnostics.append(f"item:{pos}:code_unrecognized")
                 code, original_description = original_expense_selection(original_code)
         else:
-            code, _, _ = recognize_split_cost_code(original_code, work, code_index)
-            if not code or code.endswith("-0000"):
-                observed_code = expense_control_code(entry.get("expense_types") or (), work, code_index)
-                if observed_code and (not code or observed_code[:6] == code[:6]):
-                    code = observed_code
+            # Only the item's own reason (or the sole original line's header)
+            # can help it. A sibling's work and supplier are never evidence.
+            evidence = entry.get("project_evidence") or {}
+            reason = evidence.get("desc_reason") or ""
+            if len(raw_entries) == 1 and not entry.get("amount_basis"):
+                header = entry.get("header_text") or {}
+                reason = reason or (header.get("Reason for payment") if isinstance(header, dict) else "")
+                reason = reason or source.get("desc_reason") or ""
+            reason = str(reason or "")
+            code, _, _ = recognize_split_cost_code(original_code, work, code_index, expense_context={
+                "supplier": vendor.vendor_name or raw_supplier, "reason": reason if reason not in work else "",
+                "kinds": entry.get("expense_types") or (), "attachments": entry.get("attachment_names") or (),
+            })
         details.append(
             FlowDetail(
                 f"{channel}:{identity}:{item_id}",

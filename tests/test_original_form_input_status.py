@@ -434,6 +434,41 @@ def test_payment_recipient_and_attachment_are_stable_across_api_signatures():
     assert not refreshed["url"] and not refreshed["attachment_count"]
 
 
+def test_reuse_bound_schedule_on_signature_rotation_but_reread_changed_price(monkeypatch):
+    import asyncio
+
+    from costflow.integrations import approval_site_schedule as schedules
+    from costflow.integrations.native_approval_source import native_source_values
+
+    prefix = "https://lf16-approval-file-sign.larksuitecdn.com/f/doc?x-expires=10000&x-signature="
+    price = {"id": "widget16413479611470001", "name": "Amount(USD)", "type": "number", "value": 125}
+    file = {"type": "attachmentV2", "id": "docs", "ext": "sites.pdf", "value": [prefix + "a"]}
+    instance = {
+        "approval_code": "bd3715b7-879f-4014-b3cb-43d3eff9fdb5",
+        "instance_code": "00000000-0000-0000-0000-000000000002", "serial_number": "P2",
+        "status": "APPROVED", "form": [
+            {"name": "Project", "type": "input", "value": "Multiple Projects"},
+            {"id": "widget16794530484870001", "type": "fieldList", "name": "Payment Details", "value": [[price]]},
+            file]}
+    schedule = {"basis": "attachment_prices", "prices": [4000, 8500]}
+    stored = native_source_values(instance, "tenant", site_schedule=schedule)["raw_json"]["_original_form"]
+    reads = []
+
+    async def previous():
+        return stored
+
+    async def read(_client, _form, amount, _work):
+        reads.append(amount)
+
+    monkeypatch.setattr(schedules, "read_site_schedule", read)
+    file["value"] = [prefix + "b"]
+    assert asyncio.run(schedules.instance_site_schedule(instance, "tenant", previous=previous)) == schedule
+    assert not reads
+    price["value"] = 130
+    assert not asyncio.run(schedules.instance_site_schedule(instance, "tenant", previous=previous))
+    assert reads == [13000]
+
+
 def test_payment_preserves_earlier_project_input_on_each_expense_line():
     from costflow.integrations.payment_original_source import native_payment_details
 

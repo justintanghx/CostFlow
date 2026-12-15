@@ -92,6 +92,7 @@ _EXPENSE_REPLACEMENTS = {
     "009-2400": "07-24-0030", "022-4100": "22-01-0020", "022-4120": "22-01-0020",
     "028-3100": "25-31-0000", "031-2500": "01-57-0000", "032-3120": "32-36-0021",
     "04-1400": "09-02-0020",
+    "01-21-0019": "01-57-0000",
 }
 
 
@@ -205,6 +206,10 @@ def flow_dictionary_cost_code(value: str, index, detail_text="") -> str:
     if not items or len(set(items)) != 1:
         return ""
     token = items[0]
+    from .expense_subjects import revised_selection
+
+    if corrected := revised_selection(token, value, detail_text, index):
+        return corrected
     replacement = _EXPENSE_REPLACEMENTS.get(token)
     if replacement and exact_cost_code_entry(replacement, index) is not None:
         return replacement
@@ -215,7 +220,7 @@ def flow_dictionary_cost_code(value: str, index, detail_text="") -> str:
     if entry is not None and not code.endswith("-0000"):
         # A retired selector can share a current number but explicitly
         # specify the other cost type of the very same trade.
-        tail = _label(re.split(r"\s+[-–—]\s+", str(value))[-1])
+        tail = _label(re.split(r"\s+[-–—]\s+", _SOURCE_CODE.sub("", str(value), count=1))[-1])
         if tail.endswith((" labor", " material", " subcontractor")):
             peers = {c for c in _flow_labels(index).get(tail, ()) if c[:6] == code[:6]}
             if len(peers) == 1:

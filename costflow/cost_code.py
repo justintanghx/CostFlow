@@ -271,6 +271,32 @@ def load_cost_codes_from_db(db, org_id: str = "local") -> CostCodeIndex:
     return CostCodeIndex(entries)
 
 
+def bundled_cost_codes() -> CostCodeIndex:
+    """A fresh copy of the approved seed. The editable dictionary owns later changes."""
+    from ._standard_cost_codes import ROWS
+
+    return CostCodeIndex([CostCodeEntry(*row) for row in ROWS])
+
+
+def initial_cost_codes(folder_or_path: str) -> CostCodeIndex:
+    """Use an explicit import when present, otherwise start from the packaged scope."""
+    if folder_or_path:
+        index = load_cost_codes(folder_or_path)
+        if index.ordered:
+            from hashlib import sha256
+            from pathlib import Path
+
+            from ._standard_cost_codes import BASE_WORKBOOK_SHA256
+
+            path = Path(folder_or_path)
+            if path.is_dir():
+                path = path / SCOPE_FILENAME
+            if sha256(path.read_bytes()).hexdigest() == BASE_WORKBOOK_SHA256:
+                return bundled_cost_codes()
+            return index
+    return bundled_cost_codes()
+
+
 def seed_dict_if_empty(db, folder_or_path: str, org_id: str = "local") -> CostCodeIndex:
     """Return the DB-backed dictionary, seeding once from the xlsx if empty.
 
@@ -282,7 +308,7 @@ def seed_dict_if_empty(db, folder_or_path: str, org_id: str = "local") -> CostCo
     dao = CostCodeDictDAO(db)
     try:
         if dao.count(org_id) == 0:
-            seed_index = load_cost_codes(folder_or_path)
+            seed_index = initial_cost_codes(folder_or_path)
             if seed_index.ordered:
                 dao.seed_from_index(org_id, seed_index)
     except Exception as e:  # pragma: no cover - seeding is best-effort

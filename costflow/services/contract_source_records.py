@@ -16,6 +16,7 @@ from costflow.services.contract_source_allocation import (
     ContractEligibility,
     SourceContract,
     assess_contract,
+    billing_part,
     money_minor,
     source_supplier_name_key,
 )
@@ -257,7 +258,14 @@ def assess_source_contract_packet(packet, *, contract_id, dictionary):
     ):
         raise ValueError("contract_source_packet_reasons_invalid")
     assessed = assess_contract(contract, frozenset(dictionary))
-    return ContractEligibility(contract, tuple(dict.fromkeys((*retained, *assessed.reasons))))
+    # Use the actual scope of work, never an attachment URL, price or ID.
+    raw = packet.get("raw_record")
+    fields = raw.get("fields") if isinstance(raw, dict) else None
+    sow = fields.get("SOW") if isinstance(fields, dict) else None
+    if isinstance(sow, list):
+        sow = " ".join(p["text"] for p in sow if isinstance(p, dict) and isinstance(p.get("text"), str))
+    part = billing_part(sow, scope=True) if isinstance(sow, str) and sow else ""
+    return ContractEligibility(contract, tuple(dict.fromkeys((*retained, *assessed.reasons))), part)
 
 
 def cost_eligible_contract_rows(rows, dictionary, *, complete_contract_rows=None):

@@ -319,6 +319,10 @@ def prepare_flow_scope(sources, manual_by_key, manual_by_id, engine, resolver):
         ordered = tuple(details.values())
         flows[key] = tuple(d for d in ordered if d.source_item_id not in fixed)
         source["_effective_scope_details"] = ordered
+        # The scope allocator and the subsequent split use the same immutable
+        # source and authority snapshot. Share its decision for this job only.
+        # Do not serialize another copy of the native form to every worker.
+        source["_prepared_flow"] = replace(observed, raw_source={}, raw_details=())
     allocated = allocate_flow_scope(flows, contracts, covered=covered, nonbilling=nonbilling)
     for key, allocations in allocated.items():
         source_by_key[key]["_scope_allocations"] = tuple(

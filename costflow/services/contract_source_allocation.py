@@ -75,6 +75,7 @@ class SourceContract:
 class ContractEligibility:
     contract: SourceContract
     reasons: tuple[str, ...]
+    billing_part: str = ""
 
     @property
     def eligible(self) -> bool:
@@ -195,6 +196,27 @@ def cent_shares(total: int, count: int) -> tuple[int, ...]:
 
 def _text(value: str) -> str:
     return " ".join(value.casefold().split())
+
+
+def billing_part(text: str, *, scope=False) -> str:
+    """A single explicit lot/unit, independent of parent cost consolidation."""
+    from costflow.project_addresses import site_part
+
+    if re.search(r"\b(?:not|without|except|exclud\w*)\b", text, re.I):
+        return ""
+    mentions = list(re.finditer(r"\b(?:unit|lot|apt|suite)\s*#?\s*(?=[a-z]?\d{1,6}[a-z]?\b)", text, re.I))
+    if not mentions or (scope and text[:mentions[0].start()].strip()):
+        return ""
+    parts = set()
+    for match in mentions:
+        part, rest = site_part(text[match.start():])
+        if not part or re.match(r"\s*(?:[-–—,&/+]|and|to)\s*(?:unit|lot|apt|suite)?\s*#?\s*\d", rest, re.I):
+            return ""
+        parts.add(part)
+    # The parser retains Lot 4 Unit 2 as a hierarchy. The standalone Unit 2
+    # also found by the scan is a suffix of that same mention.
+    longest = max(parts, key=len)
+    return longest if all(longest == p or longest.endswith(" " + p) for p in parts) else ""
 
 
 def _work_mentions_scope(work: str, scope: str) -> bool:
@@ -453,6 +475,18 @@ def allocate_source_detail(
                 selected.extend(described if len(described) == 1 else lines)
         if selected:
             candidates, basis = selected, "original_work_description"
+
+    if detail.source_contract_reference is None and len({c.contract_id for c, _ in candidates}) > 1:
+        # Some parent projects share an accounting identity across units. A
+        # priced invoice for one unit must not spend a sibling's balance.
+        parts = {a.contract.contract_id: a.billing_part for a in eligible_contracts if a.eligible and a.billing_part}
+        labels = {parts[c.contract_id] for c, _ in candidates if c.contract_id in parts}
+        if len(labels) > 1 and (part := billing_part(detail.work_description)):
+            matching = [(c, line) for c, line in candidates if parts.get(c.contract_id) == part]
+            if len({(c.contract_id, line.code) for c, line in matching}) != 1:
+                return (FlowAllocation(detail.source_item_id, detail.project_id, detail.code, detail.amount_minor,
+                                       basis="source_contract_source_item_review"),)
+            candidates, basis = matching, "original_work_description"
 
     conflict = _source_contract_conflict(detail.work_description, tuple(
         {contract.contract_id: contract for contract, _line in candidates}.values()),

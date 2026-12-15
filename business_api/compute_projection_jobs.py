@@ -872,12 +872,16 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
           from revisions
         )
         select candidate_directory_stale_count,
+          vendor_output_revision is null as vendor_unpublished,
           active_leaf_count>0 and exists (
             select 1 from business_flow_projection_leaf_rows l
             where l.org_id='local' and l.is_leaf and not exists (
               select 1 from business_compute_jobs producer
               where producer.output_revision=l.output_revision
-                and producer.job_type in ('rebuild_split_rows','rebuild_project_resolution')
+                and (producer.job_type in ('rebuild_split_rows','rebuild_project_resolution')
+                     or (producer.job_type='scan_cost_code_projection_changes'
+                         and producer.output_detail->>'superseded'='false'
+                         and producer.output_detail->>'changed_records' ~ '^[1-9][0-9]*$'))
                 and producer.status in ('succeeded','done')
                 and producer.output_detail->>'project_identity_policy'=%s
             )
@@ -945,7 +949,15 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     repair_projects = list(retired_projects)
     global_financial_repair = False
     statuses = None
-    if deferred:
+    # A policy upgrade already covers every financial target. Diagnose
+    # individual publications only if we are not admitting that global chain.
+    policy_target = None
+    initial_policy = state.get("vendor_unpublished") and state.get("vendor_missing")
+    if state.get("project_policy_stale") and not repair_sources and (not state.get("vendor_missing") or initial_policy):
+        target = canonical_content_hash({"project_identity_policy": PROJECT_IDENTITY_POLICY})
+        if not await _projection_recovery_target_retained(cur, target):
+            policy_target = target
+    if deferred and not policy_target:
         from .deferred_project_publication import read_project_input_statuses
         from .project_publication_inputs import global_financial_repair_required
         from .read_models import ReadModelUnavailable
@@ -978,13 +990,6 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
         # contract-only partial chain cannot consume all project targets.
         if PROJECT_ROLLUP_JOB_TYPE not in global_job_types:
             global_job_types.append(PROJECT_ROLLUP_JOB_TYPE)
-    # Use one durable admission per algorithm generation. A financial target
-    # per old project would omit newly discovered groups and retain old ones.
-    policy_target = None
-    if state.get("project_policy_stale") and not repair_sources and not state.get("vendor_missing"):
-        target = canonical_content_hash({"project_identity_policy": PROJECT_IDENTITY_POLICY})
-        if not await _projection_recovery_target_retained(cur, target):
-            policy_target = target
     candidate_only = (not deferred and bool(state.get("candidate_directory_stale_count"))
                       and not repair_sources and not global_job_types and not repair_projects)
     if not policy_target and not repair_sources and not global_job_types and not repair_projects and not candidate_only:
@@ -1009,11 +1014,17 @@ async def ensure_required_projection_bootstrap_jobs(cur: Any) -> tuple[str, ...]
     # Settle its old children before the successor's target-only drain as well.
     await _dead_letter_expired_compute_jobs(cur)
     if policy_target:
+        # If the very first vendor publication also needs an identity upgrade,
+        # consume both repair budgets in one chain. Previously a second poll
+        # rebuilt everything immediately after the initial publication.
+        targets = [policy_target]
+        if initial_policy:
+            targets.append(await recovery_target(cur, input_versions=input_versions))
         return await _enqueue_projection_bootstrap(
             cur, repair_sources=[], global_job_types=[
                 PROJECT_RESOLUTION_JOB_TYPE, VENDOR_RESOLUTION_JOB_TYPE, CONTRACT_ROLLUP_JOB_TYPE,
                 SUPPLIER_ROLLUP_JOB_TYPE, PROJECT_ROLLUP_JOB_TYPE,
-            ], project_ids=[], policy_upgrade=False, target=policy_target, targets=[policy_target],
+            ], project_ids=[], policy_upgrade=False, target=policy_target, targets=targets,
             scoped=False, financial_targets={}, empty_financial=True,
         )
     if deferred:
@@ -1706,7 +1717,7 @@ async def complete_compute_job(
             "jsonb_build_object('scanned_records',%s::bigint,'changed_records',%s::bigint,"
             "'affected_project_ids',%s::jsonb,'candidate_revision',%s::bigint,"
             "'candidate_hash',%s::text,'master_revision',%s::bigint,'master_hash',%s::text,"
-            "'rules_version',%s::text,'superseded',%s::boolean)"
+            "'rules_version',%s::text,'superseded',%s::boolean,'project_identity_policy',%s::text)"
         )
         output_params = (
             result.scanned_records,
@@ -1718,6 +1729,7 @@ async def complete_compute_job(
             result.master_hash,
             result.rules_version,
             result.superseded,
+            PROJECT_IDENTITY_POLICY,
         )
     elif job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE:
         await cur.execute(
@@ -2484,10 +2496,28 @@ async def run_compute_projection_worker(
             flush=True,
         )
 
-    async def drain_lane(index: int) -> None:
-        lane_worker_id = f"{clean_worker_id}:{index + 1}"
+    # The pool's lanes share one recovery check. Ordinary queue polling stays
+    # live on the other lanes even during a large historical coverage read.
+    checking_bootstrap = False
+    bootstrap_checked_since_work = True
+    next_bootstrap_check = 0.0
+
+    async def check_bootstrap_once():
+        nonlocal checking_bootstrap, bootstrap_checked_since_work, next_bootstrap_check
+        checking_bootstrap = True
+        # Set before awaiting so work completed concurrently is not lost.
         bootstrap_checked_since_work = True
-        next_bootstrap_check = time.monotonic() + 5.0
+        started = time.monotonic()
+        try:
+            return await queue_required_bootstrap()
+        finally:
+            finished = time.monotonic()
+            next_bootstrap_check = finished + min(300.0, max(5.0, 4 * (finished - started)))
+            checking_bootstrap = False
+
+    async def drain_lane(index: int) -> None:
+        nonlocal bootstrap_checked_since_work
+        lane_worker_id = f"{clean_worker_id}:{index + 1}"
         while not stopping.is_set():
             connection = await pool.acquire()
             async with connection as conn:
@@ -2515,13 +2545,11 @@ async def run_compute_projection_worker(
                     flush=True,
                 )
                 continue
-            if _projection_bootstrap_recheck_due(
+            if not checking_bootstrap and _projection_bootstrap_recheck_due(
                 checked_since_work=bootstrap_checked_since_work,
                 next_check=next_bootstrap_check,
             ):
-                bootstrap_jobs = await queue_required_bootstrap()
-                bootstrap_checked_since_work = True
-                next_bootstrap_check = time.monotonic() + 5.0
+                bootstrap_jobs = await check_bootstrap_once()
                 if bootstrap_jobs:
                     publish_bootstrap(bootstrap_jobs)
                     continue
@@ -2535,7 +2563,12 @@ async def run_compute_projection_worker(
 
     tasks: list[asyncio.Task[None]] = []
     try:
-        publish_bootstrap(await queue_required_bootstrap())
+        from types import SimpleNamespace
+
+        from .cost_code_projection_jobs import ensure_bundled_cost_codes
+
+        await ensure_bundled_cost_codes(SimpleNamespace(_dsn=clean_dsn, _pool=pool))
+        publish_bootstrap(await check_bootstrap_once())
         # Each execution needs a spare pooled connection for cancellation and
         # heartbeats; a configured pool of two therefore runs one lane.
         lane_count = min(_compute_worker_concurrency(), pool_max // 2)

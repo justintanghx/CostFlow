@@ -367,7 +367,7 @@ def _contained_candidate_indices(text: str, candidates: tuple[str, ...]) -> set[
 
 
 def recognize_split_cost_code(
-    cost_code_cell, detail_text, index: CostCodeIndex
+    cost_code_cell, detail_text, index: CostCodeIndex, *, expense_context=None
 ) -> tuple[str, str, str]:
     """Recognize a flow split row's Cost Code (动态成本大改造 M1).
 
@@ -384,6 +384,20 @@ def recognize_split_cost_code(
     """
     if index is None:
         return ("", "", "")
+    if expense_context is not None:
+        from .cost_code_utils import _label, expense_control_code, source_has_code
+        from .expense_subjects import excludes_expense_inference, expense_subject
+
+        if not source_has_code(cost_code_cell) and _label(cost_code_cell) in {"", "na", "n a", "none", "not applicable"}:
+            if excludes_expense_inference(detail_text, expense_context.get("reason"), expense_context.get("supplier")):
+                return ("", "", "unmatched")
+            candidate = expense_subject(detail_text, index, **expense_context)
+            control = expense_control_code(expense_context.get("kinds", ()), detail_text, index)
+            if control and candidate and candidate[:6] != control[:6]:
+                return ("", "", "unmatched")
+            if candidate or control:
+                key = candidate if candidate and not candidate.endswith("-0000") else control or candidate
+                return key, getattr(index.get(key), "desc_zh", ""), "suggested"
     memo = getattr(index, "_recog_split_memo", None)
     if memo is None:
         memo = {}

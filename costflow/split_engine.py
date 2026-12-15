@@ -368,7 +368,9 @@ class SplitEngine:
             captions = {label for label in labels if source_cost_code_items(label) == [code_input]}
             if len(captions) == 1:
                 code_input = captions.pop()
-        code, desc_zh, state = recognize_split_cost_code(code_input, detail, self.cost_code_index)
+        context = {"supplier": record.get("payee") or ""} if record is not None else {}
+        code, desc_zh, state = recognize_split_cost_code(code_input, detail, self.cost_code_index,
+                                                        expense_context=context)
         if not code and self.cost_code_index is not None:
             original, caption = original_expense_selection(code_input)
             if original:

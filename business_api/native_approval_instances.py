@@ -1,6 +1,7 @@
 """Persist a verified native response independently of its financial projection."""
 
 from datetime import UTC, datetime
+from functools import partial
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
@@ -221,7 +222,8 @@ async def capture_page(
             if template in {PAYMENT, SPEED}:
                 from costflow.integrations.approval_site_schedule import instance_site_schedule
 
-                if schedule := await instance_site_schedule(data, settings.tenant_key):
+                previous = partial(_previous_schedule_source, repository, settings, template, code)
+                if schedule := await instance_site_schedule(data, settings.tenant_key, previous=previous):
                     schedules[code] = {"digest": digest(data), "schedule": schedule}
             if with_digest:
                 observed_hashes.append((code, digest(data)))
@@ -268,6 +270,22 @@ async def capture_page(
         "has_more": more,
         "page_token": token if more else None,
     }
+
+
+async def _previous_schedule_source(repository, settings, template, code):
+    """Only look up an existing schedule on the same tenant, form and bound source."""
+    async with repository._pool.connection() as conn, conn.cursor() as cur:
+        await cur.execute("""
+            select s.raw_json::jsonb->'_original_form' packet from business_native_approval_instances a
+            join source_transactions s on s.org_id=a.org_id and s.record_key=a.applied_record_key
+                and s.request_no=a.serial_number and coalesce(s.is_deleted,0)=0
+                and s.raw_json::jsonb#>>'{_original_form,instance_code}'=a.instance_code::text
+                and s.raw_json::jsonb#>>'{_original_form,tenant_key}'=a.tenant_key
+            where a.org_id=%s and a.tenant_key=%s and a.approval_code=%s::uuid and a.instance_code=%s::uuid
+                and s.raw_json::jsonb#>'{_original_form,native_details,0,site_schedule}' is not null
+        """, (settings.org_id, settings.tenant_key, template, code))
+        rows = await cur.fetchall()
+    return rows[0]["packet"] if len(rows) == 1 else None
 
 
 async def save_instance(cur, *, org_id, tenant_key, code, instance, observed_at):

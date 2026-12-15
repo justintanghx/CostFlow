@@ -235,6 +235,19 @@ def test_verified_credit_is_not_an_additional_charge_and_one_selector_takes_head
     assert single.details[0].original_price_minor == 249589
 
 
+def test_original_cost_evidence_is_item_local_even_when_header_mentions_a_different_trade():
+    from costflow.cost_code import bundled_cost_codes
+
+    row = dict(source(), desc_reason="Cabinet labor")
+    items = [{"source_item_id": "b", "amount": "26970.69", "code": "NA",
+              "work_description": "Purchase of window materials"},
+             {"source_item_id": "a", "amount": "455.52", "work_description": "For record only"}]
+    result = adapt_source_transaction(row, project_resolver=PROJECTS, vendor_resolver=VENDORS,
+        native_instance=True, code_index=bundled_cost_codes(), structured_details=items)
+    assert [(d.code, d.amount_minor) for d in result.details] == [("08-50-0020", 2697069), ("", 45552)]
+    assert items[0]["code"] == "NA"
+
+
 def test_native_expense_rejects_outside_code_and_uses_bound_parent_only():
     index = CostCodeIndex([CostCodeEntry("08-50-0000", "Window", level=2)])
     row = dict(source(), observed_expense_codes={"a": {"amount": "455.52", "code": "08-50-0000 Window"}})

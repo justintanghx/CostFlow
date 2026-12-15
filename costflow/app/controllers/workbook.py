@@ -231,7 +231,7 @@ class WorkbookMixin:
         # before the first workbook even loads (cheap, file lives next to the
         # script).
         try:
-            from costflow.cost_code import load_cost_codes, seed_dict_if_empty
+            from costflow.cost_code import initial_cost_codes, seed_dict_if_empty
 
             if self._costflow_cost_codes is None:
                 if self._costflow_db is not None:
@@ -240,7 +240,7 @@ class WorkbookMixin:
                         self._costflow_db, inputs_dir(self.script_dir())
                     )
                 else:
-                    self._costflow_cost_codes = load_cost_codes(inputs_dir(self.script_dir()))
+                    self._costflow_cost_codes = initial_cost_codes(inputs_dir(self.script_dir()))
         except Exception as e:
             print(f"cost_code preload warning: {e}")
 

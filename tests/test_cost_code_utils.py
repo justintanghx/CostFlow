@@ -13,6 +13,56 @@ from costflow.services.cost_code_utils import (
 pytestmark = pytest.mark.unit
 
 
+def test_bundled_trade_migrations_preserve_explicit_leaf_and_use_actual_item():
+    from costflow.cost_code import bundled_cost_codes
+
+    index = bundled_cost_codes()
+    assert len(index.by_code) == len(index.ordered) == 442
+    assert index.get("07-46-0030").description == "Siding Subcontractor"
+    assert index.get("07-46-0020").description.lower() == "siding materials"
+    for label, work, expected in (
+        ("01-21-0019 SWPPP and Erosion Control", "", "01-57-0000"),
+        ("003-3110 Slab on grade Labor", "concrete", "03-31-0010"),
+        ("03-31-0030 Slab on grade Subcontractor", "concrete", "03-31-0030"),
+        ("06-10-0020 Rough Carpentry Materials", "framing", "06-10-0020"),
+        ("07-46-0030 Siding Subcontractor", "Framing Labor", "07-46-0030"),
+        ("06-43-0020 Wood Stairs and Railings Materials", "", "06-43-0000"),
+        ("07-84-0013 Penetration Firestopping", "", "07-84-0000"),
+        ("08-40-0000 Entrances, Storefronts, and Curtain Walls", "", "08-00-0000"),
+        ("09-24-0020 Stucco Material", "", "07-24-0020"),
+        ("033-7000 Electrical Utilities", "service installation", "33-70-0000"),
+        ("033-7000 Electrical Utilities", "Temp pole rental", "01-51-0013"),
+        ("01-74-0019 Waste Management and Disposal", "site trash removal", "01-74-0019"),
+        ("01-21-0018 Construction Admin", "inspection", "01-21-0018"),
+        ("01-21-0018 Construction Admin", "Rebar inspection", "01-45-0030"),
+        ("04-1400 Material", "Stone veneer", "04-42-0020"),
+        ("04-1400 Material", "Natural stone", "04-43-0020"),
+        ("04-1400 Material", "Junction boxes for cabinet lights for Test Construction Inc.", "26-05-0020"),
+        ("04-1400 Material", "Window and floor materials for Test LLC", "09-02-0020"),
+        ("04-1400 Material", "Inventory", "09-02-0020"),
+    ):
+        assert flow_dictionary_cost_code(label, index, work) == expected, (label, work)
+    assert dictionary_cost_code("01-21-0019", index) == "01-21-0019"
+
+
+def test_expense_corroboration_must_not_leak_between_items_or_fall_back_to_denied_text():
+    from costflow.cost_code import bundled_cost_codes
+    from costflow.services.budget_recognition import recognize_split_cost_code
+
+    index = bundled_cost_codes()
+
+    def code(work, **context):
+        return recognize_split_cost_code("", work, index, expense_context=context)[0]
+
+    assert code("Invoice", supplier="Oak Roofing LLC", attachments=["roofing-102.pdf"]) == "07-40-0000"
+    assert not code("Invoice", supplier="Oak Roofing LLC")
+    assert code("Invoice", reason="Window materials") == "08-50-0020"
+    for word in ("Invoice", "Not window materials", "No roofing materials", "Window and glass cleaning",
+                 "Office carpet cleaning", "Roofing and siding", "Heating repair and windows",
+                 "Temporary toilet and dumpster rental", "72035-01 Professional Fee - Legal"):
+        assert not code(word), word
+
+
 def test_typed_rental_requires_item_scope_not_merchant_or_mixed_order():
     from costflow.services.cost_code_utils import expense_control_code
 

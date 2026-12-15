@@ -2390,6 +2390,8 @@ def _record_from_source(source: dict[str, Any]) -> Record:
     if "_scope_allocations" in source:
         record.derived["scope_allocations"] = source["_scope_allocations"]
         record.derived["effective_scope_details"] = source["_effective_scope_details"]
+        if "_prepared_flow" in source:
+            record.derived["source_flow_result"] = source["_prepared_flow"]
     if "_manual_source_amount" in source:
         record.derived["source_amount_is_manual"] = True
         record.derived["source_amount_manual_value"] = source["_manual_source_amount"]

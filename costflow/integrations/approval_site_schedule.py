@@ -384,7 +384,7 @@ async def read_site_schedule(client, form, total, work=""):
     return None
 
 
-async def instance_site_schedule(instance, tenant_key):
+async def instance_site_schedule(instance, tenant_key, *, previous=None):
     """Look up only sheets belonging to a single unallocated native item."""
     import httpx
 
@@ -400,6 +400,15 @@ async def instance_site_schedule(instance, tenant_key):
         items = packet["native_details"]
         if len(items) != 1 or not is_multiple_project_label(items[0].get("project")):
             return None
+        if previous and (stored := await previous()):
+            # The adapter checks the item, totals and stable file identities.
+            # Rotating download signatures alone do not require a second parse.
+            old = {"raw_json": {"_original_form": stored}}
+            verified = native_source_values(instance, tenant_key, old)["raw_json"]["_original_form"]
+            if (stored.get("approval_code") == packet["approval_code"]
+                    and stored.get("request_no") == packet["request_no"]
+                    and (schedule := verified["native_details"][0].get("site_schedule"))):
+                return schedule
         async with httpx.AsyncClient(timeout=12) as client:
             return await read_site_schedule(client, form, packet["total_minor"], str(items[0].get("work_description") or ""))
     except (ValueError, TypeError, KeyError):

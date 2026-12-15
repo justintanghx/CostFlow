@@ -198,10 +198,14 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids, include_financ
         from jobs where status in ('dead','cancelled') and exists (
           select 1 from shared_terminal_ids coverage where not (coverage.terminal_ids ? jobs.job_id)
         ) group by 1
-      ), uncovered_shared_scopes as materialized (
-        select coverage.org_id,coverage.content_hash,scope.project_ids
-        from shared_terminal_ids coverage cross join terminal_scopes scope
-        where not (coverage.terminal_ids ?& scope.job_ids)
+      ), uncovered_shared_projects as materialized (
+        -- Check just the relevant scopes for each published project. Testing
+        -- all historical jobs against every other project's proof is quadratic.
+        select refs.org_id,refs.content_hash,refs.project_id
+        from snapshot_coverage refs join shared_terminal_ids coverage using(org_id,content_hash)
+        where exists (select 1 from terminal_scopes scope
+          where (scope.project_ids is null or scope.project_ids ? refs.project_id)
+            and not (coverage.terminal_ids ?& scope.job_ids))
       ), failed_dependency_jobs as materialized (
         select project_ids,global_financial,empty_scope_global,directory from jobs
         where status in ('queued','leased','running','failed') and dependency_failed
@@ -214,9 +218,9 @@ def read_project_input_statuses(fetchall, *, org_id, project_ids, include_financ
            where global_financial or directory or (empty_scope_global and project_ids='[]'::jsonb)
              or project_ids ? project.project_id)
          or case when reference.content_hash is not null then
-           exists(select 1 from uncovered_shared_scopes uncovered
+           exists(select 1 from uncovered_shared_projects uncovered
              where uncovered.org_id=reference.org_id and uncovered.content_hash=reference.content_hash
-               and (uncovered.project_ids is null or uncovered.project_ids ? project.project_id))
+               and uncovered.project_id=project.project_id)
          else exists(select 1 from (
              select project_ids,global_financial,empty_scope_global,directory from jobs
              where status in ('dead','cancelled') and not (coverage.terminal_ids ? job_id)

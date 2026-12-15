@@ -14,9 +14,78 @@ from .project_grouping import project_group_sql
 COST_CODE_SCAN_JOB_TYPE = "scan_cost_code_projection_changes"
 # A candidate frozen before hourly trades and invoice subjects were
 # interpreted cannot be reused for a new dictionary scan.
-COST_CODE_RULES_VERSION = "split-engine-v2-native-expenses"
+COST_CODE_RULES_VERSION = "split-engine-v3-item-scopes"
 FLOW_AUTHORITY_LOCK_KEY = "costflow:flow-projection-authority"
 PROJECT_ROLLUP_JOB_TYPE = "recalculate_project_rollups"
+
+
+async def ensure_bundled_cost_codes(repository):
+    """Install on first start, or correct the unchanged previous standard once.
+
+    Use the ordinary dictionary mutation and its projection jobs. Never replace
+    an edited directory, re-enable a deleted row, or import on every API page.
+    """
+    from dataclasses import asdict
+
+    from costflow.cost_code import bundled_cost_codes
+
+    from .file_imports import _parsed, apply_business_file_import
+    from .impact import ImpactGraph
+    from .models import UserContext
+    from .secure_file_imports import ImportRevisionConflictError
+
+    rows = [asdict(entry) for entry in bundled_cost_codes().ordered]
+    signature = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+    operation = "bundled-cost-dictionary-" + signature[:24]
+
+    class ChangedDirectory(Exception):
+        pass
+
+    async def eligible(cur):
+        await cur.execute("""select code,description,desc_zh,scope_en,scope_zh,level,sort_index,source,is_deleted
+            from cloud_cost_code_dict where org_id='local'""")
+        current = await cur.fetchall()
+        if not current:
+            return True
+        if any(r["is_deleted"] or r["source"] not in ("import", "file_import") for r in current):
+            return False
+        imported = {r["code"]: {k: r[k] for k in rows[0]} for r in current if r["source"] == "file_import"}
+        if not imported:
+            return True  # original bootstrap seeds, no file imports or edits
+        previous = {r["code"]: dict(r) for r in rows}
+        previous["07-46-0030"]["description"] = previous["07-46-0020"]["description"]
+        return imported == previous
+
+    async def validate(cur):
+        if not await eligible(cur):
+            raise ChangedDirectory
+
+    async with repository._pool.connection() as conn, conn.cursor() as cur:
+        await cur.execute("""select coalesce((select revision from business_revisions
+            where entity_key='file_import:cost_code_dict'),0) as revision,
+            exists(select 1 from business_mutations where idempotency_key=%s) as applied""", (operation,))
+        state = await cur.fetchone()
+        if state["applied"] or not await eligible(cur):
+            return None
+    try:
+        # The bundled edition migrates the expense policy as well as its
+        # dictionary. One full projection covers both. Later file imports
+        # continue to use the changed-record scan.
+        impact = ImpactGraph().resolve("import", "cost_code_dict").model_copy(update={
+            "compute_jobs": ["rebuild_project_resolution", "rebuild_vendor_resolution",
+                             "recalculate_contract_rollups", "recalculate_supplier_rollups",
+                             PROJECT_ROLLUP_JOB_TYPE],
+        })
+        return await apply_business_file_import(
+            repository, _parsed("cost_code_dict", "Explanation of Scope 12.10", rows),
+            user=UserContext(user_id="system:projection-bootstrap"),
+            impact=impact,
+            operation_id=operation, diagnostics_id=operation, idempotency_key=operation,
+            base_revision=state["revision"], validate_in_transaction=validate,
+        )
+    except (ChangedDirectory, ImportRevisionConflictError):
+        # A concurrent explicit import owns the newer dictionary.
+        return None
 
 
 @dataclass(frozen=True)

@@ -38,7 +38,7 @@ async def _evidence_gaps(conn, settings, template, as_of):
                  or (lower(left(btrim(b.packet#>>'{native_details,0,project}'),5))='multi'
                      and b.packet#>'{native_details,1}' is null
                      and b.packet#>'{native_details,0,site_schedule}' is null
-                     and b.packet->'approval_files' is distinct from '[]'::jsonb)
+                     and not (b.packet ? 'approval_files'))
                  or (b.no_link and b.packet->'approval_files' is distinct from '[]'::jsonb)) as missing
             from bound b left join business_native_approval_instances a
               on a.org_id=%(org)s and a.tenant_key=%(tenant)s and a.approval_code=%(template)s::text::uuid
@@ -50,6 +50,7 @@ async def _evidence_gaps(conn, settings, template, as_of):
         )
         select packet->>'instance_code' as code, request_no from candidates c
         where observed_at is null or (observed_at<%(today)s and (missing or not applied or
+            (observed_at < %(today)s - interval '7 days' and (
               exists (select 1 from business_flow_projection_leaf_rows l
                       where l.org_id=%(org)s and l.source_key=%(source)s and l.record_key=c.record_key
                         and l.is_leaf and (
@@ -61,8 +62,10 @@ async def _evidence_gaps(conn, settings, template, as_of):
               or exists (select 1 from business_vendor_resolution_rows v
                          where v.org_id=%(org)s and v.source_key=%(source)s and v.record_key=c.record_key
                              and not coalesce(v.is_user_override,false)
-                             and nullif(btrim(v.recognized_vendor_name),'') is null)))
-        order by observed_at nulls first,missing desc,md5(record_key || %(today)s::text)
+                             and nullif(btrim(v.recognized_vendor_name),'') is null)))))
+        order by (observed_at is null or missing or not applied) desc,
+                 observed_at nulls first,md5(record_key || %(today)s::text)
+        limit 1000
         """, params)).fetchall()
     return {row["code"]: row["request_no"] for row in rows}
 
