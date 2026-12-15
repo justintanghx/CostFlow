@@ -254,7 +254,16 @@ def _project_publication_inputs_ready_sql(publisher: str) -> str:
           or {publisher}.job_type='materialize_project_facts')
         and publication_input.cancel_requested_at is null
         and {_compute_job_live_owner_sql('publication_input')}
-        and {_compute_job_scopes_overlap_sql("publication_input", publisher)}
+        and ({_compute_job_scopes_overlap_sql("publication_input", publisher)}
+          -- A global repair can span a new address before a native page
+          -- knows which projects it writes. Wait for that live page at
+          -- admission and on the fresh publication check. A missing input
+          -- with no live owner still fails the ordinary coverage check.
+          or ({publisher}.request_scope->'bootstrap'='true'::jsonb
+            and jsonb_array_length({publisher}.project_ids)>1
+            and publication_input.project_ids='[]'::jsonb
+            and publication_input.request_scope->>'scope_kind'='records'
+            and jsonb_array_length(publication_input.request_scope->'source_records')>0))
     ))"""
 
 

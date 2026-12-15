@@ -85,6 +85,28 @@ def test_repaired_source_publishes_unclaimed_projects_once(postgres_dsn, monkeyp
     _run_async(scenario())
 
 
+def test_joint_recovery_waits_for_live_native_page_before_its_project_set_is_known(postgres_dsn):
+    from business_api.compute_projection_jobs import _project_publication_inputs_ready
+
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        try:
+            async with repository._pool.connection() as conn, conn.cursor() as cur:
+                publisher = {"job_type": "recalculate_project_rollups", "project_ids": ["first", "second"],
+                             "request_scope": {"scope_version": 2, "scope_kind": "projects", "bootstrap": True}}
+                await _queue_job(conn, "unassigned-page", [], job_type="rebuild_split_rows",
+                    request_scope={"scope_version": 2, "scope_kind": "records",
+                                   "source_records": [{"source_key": "payment_lark", "record_key": "row"}]})
+                assert not await _project_publication_inputs_ready(cur, publisher)
+                assert await _project_publication_inputs_ready(cur, dict(publisher, project_ids=["first"]))
+                await cur.execute("update business_compute_jobs set status='succeeded' where job_id='unassigned-page'")
+                assert await _project_publication_inputs_ready(cur, publisher)
+        finally:
+            await repository._pool.close()
+
+    _run_async(scenario())
+
+
 def test_other_project_commit_does_not_republish_consumed_project_seal(postgres_dsn, monkeypatch):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
 
