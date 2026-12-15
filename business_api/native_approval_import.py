@@ -68,6 +68,7 @@ class NativeBatch:
     codes: tuple[str, ...]
     run_id: str
     schedule_page: NativeSchedulePage | None = None
+    schedules: dict | None = None
 
     @property
     def artifact(self):
@@ -76,6 +77,7 @@ class NativeBatch:
             "template": self.template,
             "codes": self.codes,
             "run": self.run_id,
+            **({"schedules": digest(self.schedules)} if self.schedules else {}),
         }
 
 
@@ -302,12 +304,16 @@ async def apply_archived_batch(cur, batch, body, changes, *, user):
                 raise ValueError("native_approval_legacy_identity_conflict")
             instance, key_owner, revisions = await _approval_revision(cur, doc, user.org_id, batch, number)
             old = dict(parents[0]) if parents else None
-            row = native_source_values(instance, batch.tenant_key, old, related_instances=revisions)
+            schedule = (batch.schedules or {}).get(str(UUID(instance["instance_code"])))
+            row = native_source_values(instance, batch.tenant_key, old, related_instances=revisions,
+                site_schedule=schedule["schedule"] if schedule and schedule["digest"] == digest(instance) else None)
             packet = row["raw_json"]["_original_form"]
             if body.source_key == "payment_lark" and not packet["contract_supplier"]:
                 packet["contract_supplier"] = await linked_payment_vendor(
                     cur, instance, batch, user.org_id
                 )
+                if packet["contract_supplier"] and not str(row.get("payee") or "").strip():
+                    row["payee"] = packet["payment_controls"]["payee"] = packet["contract_supplier"]
             if body.source_key in {"speed_lark", "payment_lark"}:
                 from .linked_supplier import enrich_sources
 
@@ -346,7 +352,7 @@ async def apply_archived_batch(cur, batch, body, changes, *, user):
 
 
 async def import_archived_page(
-    repo, user, session_id, tenant_key, template, codes, check_actor, *, schedule_page=None
+    repo, user, session_id, tenant_key, template, codes, check_actor, *, schedule_page=None, schedules=None
 ):
     source = CHANNELS[template]
     await check_actor()
@@ -358,7 +364,7 @@ async def import_archived_page(
         begin_key="native-page-" + uuid4().hex,
         **options,
     )
-    batch = NativeBatch(tenant_key, template, tuple(sorted(codes)), run["run_id"], schedule_page)
+    batch = NativeBatch(tenant_key, template, tuple(sorted(codes)), run["run_id"], schedule_page, schedules)
     try:
         capture = {key: run[key] for key in ("run_id", "generation", "export_scope_id")}
         capture.update(

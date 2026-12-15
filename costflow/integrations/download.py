@@ -771,6 +771,59 @@ class DownloadWorker(QThread):
                 except Exception:
                     pass
 
+    def _download_approval(self, task):
+        """Use a fresh file grant, never browser-scrape an approval app link."""
+        import tempfile
+        from types import SimpleNamespace
+
+        import httpx
+
+        from costflow.integrations.native_attachments import signed_approval_file
+
+        index = task["row_idx"]
+        files = self.resolve_approval_files(task)
+        if not files or len(files) != parse_int(task.get("attachment_count", 0)):
+            raise ValueError("approval attachment count changed")
+        self.update_file_count.emit(index, len(files))
+        target = self.get_task_dir(task)
+        Path(target).mkdir(parents=True, exist_ok=True)
+        downloaded = 0
+        with httpx.Client(timeout=60, follow_redirects=False) as client, tempfile.TemporaryDirectory() as work:
+            temp = Path(work, "file")
+            for number, item in enumerate(files, 1):
+                if not self.is_running or not self.wait_if_paused() or not signed_approval_file(item["url"]):
+                    raise ValueError("approval attachment unavailable")
+                with client.stream("GET", item["url"]) as response:
+                    kind = response.headers.get("content-type", "").split(";")[0].lower()
+                    if response.status_code != 200 or kind in {"application/json", "text/html", "text/xml"}:
+                        raise ValueError("approval attachment unavailable")
+                    size = 0
+                    with temp.open("wb") as out:
+                        for chunk in response.iter_bytes(65536):
+                            size += len(chunk)
+                            if not self.is_running or size > 256 * 1024 * 1024:
+                                raise ValueError("approval attachment interrupted")
+                            out.write(chunk)
+                    if not size:
+                        raise ValueError("empty approval attachment")
+                    extension = {"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg",
+                                 "image/jpg": ".jpg"}.get(kind, ".bin")
+                caption = safe_folder_name(item.get("name"), "attachment" + extension)
+                name = safe_folder_name(f"{task['process_id']}-{number:02d}-{caption}")[:180]
+                filename, saved = self.safe_save_download(
+                    SimpleNamespace(suggested_filename=name, path=lambda: temp), target)
+                self.remember_download(task, filename, target)
+                downloaded += int(saved)
+                self.update_actual_count.emit(index, number)
+                self.update_task_progress.emit(index, number, len(files))
+        if not self.complete_local_archive(task):
+            self.failed_tasks += 1
+            return
+        self.completed_tasks += 1
+        self.update_validation.emit(index, download_event("download.validation.match"))
+        self.update_task_status.emit(index, download_event("download.task.complete", source="Lark",
+                                     downloaded=downloaded, skipped=len(files) - downloaded, failed=0))
+
     def run(self):
         self.start_time = time.time()
         if self.task_data and all(task.get("_download_complete") for task in self.task_data):
@@ -791,16 +844,24 @@ class DownloadWorker(QThread):
                 self.finished_signal.emit()
             return
         try:
-            with sync_playwright() as p:
-                self.log_msg.emit(download_event("download.log.browser_starting"))
-                context = launch_persistent(
-                    p,
-                    user_data_dir=self.profile_dir,
-                    headless=not self.show_browser,
-                    accept_downloads=True,
-                    viewport={"width": 1280, "height": 800},
-                )
-                page = context.pages[0] if context.pages else context.new_page()
+            from contextlib import nullcontext
+
+            from costflow.integrations.native_attachments import APPROVAL_LINK
+
+            native_only = all(str(t.get("link") or "").startswith(APPROVAL_LINK)
+                              and t.get("source_type") != "Ramp" for t in self.task_data)
+            with (nullcontext() if native_only else sync_playwright()) as p:
+                context = None
+                if not native_only:
+                    self.log_msg.emit(download_event("download.log.browser_starting"))
+                    context = launch_persistent(
+                        p,
+                        user_data_dir=self.profile_dir,
+                        headless=not self.show_browser,
+                        accept_downloads=True,
+                        viewport={"width": 1280, "height": 800},
+                    )
+                    page = context.pages[0] if context.pages else context.new_page()
 
                 for task in self.task_data:
                     if not self.is_running:
@@ -821,6 +882,14 @@ class DownloadWorker(QThread):
                     )
 
                     try:
+                        if url.startswith(APPROVAL_LINK):
+                            try:
+                                self._download_approval(task)
+                            except Exception:
+                                # HTTP exceptions can contain the expiring file grant.
+                                raise RuntimeError("approval attachment download unavailable") from None
+                            self.emit_global_stats()
+                            continue
                         page.goto(url, wait_until="domcontentloaded", timeout=45000)
                         time.sleep(2)
 
@@ -1108,7 +1177,8 @@ class DownloadWorker(QThread):
                         self.emit_global_stats()
                         self.log_msg.emit(failure)
 
-                context.close()
+                if context is not None:
+                    context.close()
                 self.log_msg.emit(download_event("download.log.queue_complete"))
                 self.finished_signal.emit()
 

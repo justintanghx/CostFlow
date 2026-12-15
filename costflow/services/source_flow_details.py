@@ -280,6 +280,11 @@ def _bind_shared_project_amounts(entries, total, resolver):
         e["amount"] = str(Decimal(cents).scaleb(-2))
 
 
+def is_multiple_project_label(value):
+    return bool(re.fullmatch(r"multi(?:ple)?\s+(?:p(?:ro|or)jects?|jobs?)(?:\s*\([^()]*\))?[.:]?",
+                             str(value or "").strip(), re.I))
+
+
 def _item_project_evidence(entry, source, resolver, *, single_item):
     evidence = entry.get("project_evidence") or {}
     work = str(entry.get("work_description") or evidence.get("desc_details") or evidence.get("desc_reason") or "")
@@ -308,8 +313,7 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
     global_project = " ".join(primary.casefold().split()) in {"all project", "all projects"}
     if global_project:
         primary = ""
-    shared_header = not primary or re.fullmatch(
-        r"multi(?:ple)?\s+(?:projects?|jobs?)(?:\s*\([^()]*\))?", primary, re.I)
+    shared_header = not primary or is_multiple_project_label(primary)
     caption = (work if shared_header else primary).strip()
     origin = "work_description" if shared_header else ("project" if declared else "header_project")
     # One address with a former address in parentheses is one site. Keep
@@ -393,7 +397,7 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
         if net and destinations_in_work == {net[2]} and re.fullmatch(r"[\d,.]+", str(entry.get("amount") or "")):
             if money_minor(net[1].replace(",", "")) == money_minor(entry["amount"]):
                 return [("work_description", p) for p in resolver.declared_site_projects(net[2])]
-    if not primary or re.fullmatch(r"multi(?:ple)?\s+(?:projects?|jobs?)", primary, re.I):
+    if shared_header:
         # Only the current item's own work can qualify a shared header.
         lot_work = re.fullmatch(r"([a-z][a-z .'-]*?)\s*[-,]\s*(lot\s*#?\s*\d+[a-z]?)"
                                 r"\s+(?:(?:\d+(?:st|nd|rd|th)|&|and|floor|subfloor|rough|finish)\s+)*"
@@ -714,6 +718,18 @@ def _item_project_evidence(entry, source, resolver, *, single_item):
         corroborated = [pair for pair in sites if pattern.match(pair[1].raw_token)]
         if corroborated:
             return corroborated
+    if not sites and not door_only and single_item and shared_header:
+        # An attachment belongs to the whole approval. Only use a complete
+        # known site in its title, never a vendor address or a free number.
+        files = entry.get("attachment_names") or []
+        if len(files) == 1 and not is_multiple_project_label(declared or header):
+            title = re.sub(r"[_]+", " ", str(files[0]).rsplit(".", 1)[0])
+            if not re.search(r"\b(?:vendor|bank|remit|billing|ship to|w-?9|invoices? for)\b", title, re.I):
+                matches = {p.key: p for site in site_mentions(title, project_field=False)
+                           if site.door and site.suffix
+                           for p in resolver.field_projects(site.caption, project_field=True) if p.project_id}
+                if len(matches) == 1:
+                    return [("attachment_name", next(iter(matches.values())))]
     return sites or door_only or list(global_sites.values())
 
 
@@ -758,13 +774,71 @@ def _listing_charges(entry, resolver):
              "project", title, target.key) for i, (title, (target, n)) in enumerate(allocations.items())]
 
 
+def _attachment_schedule(entry, resolver, total):
+    schedule = entry.get("site_schedule")
+    if not isinstance(schedule, dict) or not is_multiple_project_label(entry.get("project") or entry.get("header_project")):
+        return []
+    basis = schedule.get("basis")
+    rows = schedule.get("rows")
+    if not isinstance(rows, (list, tuple)) or len(rows) < 2:
+        return []
+    try:
+        cents = money_minor(entry.get("amount"))
+        labels, units = zip(*rows, strict=True)
+        if not total or total <= 0 or not all(isinstance(v, str) and v.strip() for v in labels):
+            return []
+        if basis == "attachment_prices":
+            # The lone form line may have been copied from a different
+            # period. Only the original header can validate a complete bill.
+            if not all(type(n) is int and n > 0 for n in units) or sum(units) != total:
+                return []
+            shares = units
+        elif basis == "attachment_time" and schedule.get("unit") in {"hours", "days"}:
+            if cents != total:
+                return []
+            counts = re.findall(r"\b(\d+)\s+workers?\b", str(entry.get("work_description") or ""), re.I)
+            if any(int(n) != schedule.get("workers") for n in counts):
+                return []
+            if not all(re.fullmatch(r"\d{1,9}(?:\.\d{1,18})?", str(n)) and Decimal(str(n)) > 0 for n in units):
+                return []
+            weights = [Decimal(str(n)) for n in units]
+            total = sum(weights)
+            exact = [cents * n / total for n in weights]
+            shares = [int(n) for n in exact]
+            for pos in sorted(range(len(rows)), key=lambda i: shares[i] - exact[i])[:cents - sum(shares)]:
+                shares[pos] += 1
+        else:
+            return []
+    except (ValueError, TypeError):
+        return []
+    result = []
+    trades = schedule.get("hourly_trades") or []
+    for index, (label, amount) in enumerate(zip(labels, shares, strict=True)):
+        targets = {} if re.fullmatch(r"holiday(?: pay)?|other|off|n/?a", label, re.I) else {
+            hit.key: hit for hit in resolver.declared_site_projects(label)}
+        if not targets and re.fullmatch(r"[a-z][a-z &'-]{2,40} (?:warehouse|yard|showroom)", label, re.I):
+            targets[label] = ProjectResolution(label, original_name=label.title())
+        for hit, share in zip(targets.values() or [None], cent_shares(amount, len(targets) or 1), strict=True):
+            child = {**entry, "source_item_id": f"{entry['source_item_id']}:timesheet:{len(result)}",
+                     "amount": str(Decimal(share).scaleb(-2)), "amount_basis": basis}
+            types = {str(t).casefold() for t in entry.get("expense_types") or ()}
+            if (basis == "attachment_prices" and len(trades) == len(rows) and trades[index]
+                    and (not types or "labor" in types and types <= {"labor", "subcontractor"})):
+                # The itemized hourly rate identifies labor on this particular
+                # shift even when both types were checked on the entire form.
+                child["expense_types"] = ["Labor", trades[index]]
+            result.append((child, "attachment_project", label,
+                           (hit.project_id or _original_project_key(hit.raw_token, hit)) if hit else ""))
+    return result
+
+
 def _declared_door_schedule(entry, resolver):
     label = unicodedata.normalize("NFKC", str(entry.get("project") or entry.get("header_project") or "")).strip()
     percent = r"(\d{1,5})\s*\(\s*(\d+(?:\.\d+)?)%\s*\)"
     if not re.fullmatch(rf"(?:{percent}\s*){{2,}}", label):
         explicit = False
         enumerated = re.fullmatch(r"\d{1,5}(?:\s*[/,]\s*\d{1,5})+", label) and not re.fullmatch(r"\d{1,3}(?:,\d{3})+", label)
-        generic = re.fullmatch(r"mix(?:ed)?|multiple (?:projects|jobs)", label, re.I)
+        generic = re.fullmatch(r"mix(?:ed)?", label, re.I) or is_multiple_project_label(label)
         if not enumerated and not generic:
             return []
         work = unicodedata.normalize("NFKC", str(entry.get("work_description") or ""))
@@ -1264,7 +1338,7 @@ def adapt_source_transaction(
                     if (str(entry.get("project") or "").strip().casefold() in {"", "all project", "all projects"}
                             and fresh.get("project")):
                         entry["project"] = fresh["project"]
-                    for field in ("work_description", "project_evidence", "header_text", "expense_types"):
+                    for field in ("work_description", "project_evidence", "header_text", "expense_types", "attachment_names"):
                         if not entry.get(field) and fresh.get(field):
                             entry[field] = fresh[field]
             if native_instance and source.get("source_key") == "speed_lark":
@@ -1318,7 +1392,7 @@ def adapt_source_transaction(
                         key = match.project_id or _original_project_key(value, match)
                         if key:
                             positions.setdefault(key, (match.raw_token, pos))
-                global_labels = {"all project", "all projects", "multiple projects"}
+                global_labels = {"all project", "all projects", "multiple project", "multiple projects"}
                 if any(str(value).strip().casefold() not in global_labels for value, _ in positions.values()):
                     positions = {key: pair for key, pair in positions.items()
                                  if str(pair[0]).strip().casefold() not in global_labels
@@ -1435,6 +1509,9 @@ def adapt_source_transaction(
             expanded.extend(schedule)
             continue
         if schedule := _lot_due_schedule(entry, project_resolver):
+            expanded.extend(schedule)
+            continue
+        if native_instance and len(entries) == 1 and (schedule := _attachment_schedule(entry, project_resolver, total)):
             expanded.extend(schedule)
             continue
         projects = _item_project_evidence(entry, source, project_resolver, single_item=len(entries) == 1)

@@ -26,6 +26,15 @@ def test_typed_rental_requires_item_scope_not_merchant_or_mixed_order():
         assert not expense_control_code([], work, index)
 
 
+def test_invoice_subject_requires_an_unambiguous_construction_trade():
+    from costflow.services.cost_code_utils import expense_control_code
+
+    index = CostCodeIndex([CostCodeEntry("08-50-0000", "Window"), CostCodeEntry("08-50-0020", "Window Materials")])
+    assert expense_control_code([], "INV_1113 Windows for Payment\nN/A", index) == "08-50-0000"
+    for text in ("Windows and plumbing payment", "Window supplier", "72035-01 Professional Fee - Legal"):
+        assert not expense_control_code([], text, index)
+
+
 class CostCodeUtilsTest(unittest.TestCase):
     def test_expense_replacements_and_same_trade_terminal_label_do_not_change_dictionary(self):
         self.assertEqual(normalise_cost_code("99-12-010103"), "99-12-010103")

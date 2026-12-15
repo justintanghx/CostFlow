@@ -30,23 +30,27 @@ def test_reused_matcher_has_distinct_policy_and_rejects_wrong_source_pair(monkey
     from business_api import compute_projection_jobs, postgres_repository
     from business_api import vendor_supplier_jobs as module
 
-    assert module.VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v12"
-    assert module.require_recognition_runtime_policy() == "vendor_names.v12"
+    assert module.VENDOR_RECOGNITION_SCHEMA_VERSION == "vendor_names.v13"
+    assert module.require_recognition_runtime_policy() == "vendor_names.v13"
     for previous in ("vendor_names.v3", "vendor_names.v4", "vendor_names.v5", "vendor_names.v6", "vendor_names.v7", "vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11"):
         with monkeypatch.context() as patch:
             patch.setattr(module, "VENDOR_RECOGNITION_SCHEMA_VERSION", previous)
             with pytest.raises(RuntimeError, match="actual matcher sources"):
                 module.require_recognition_runtime_policy()
     with monkeypatch.context() as patch:
-        expected, = module._POLICY_MATCHER_HASHES["vendor_names.v12"]
+        patch.setattr(module, "VENDOR_RECOGNITION_SCHEMA_VERSION", "vendor_names.v12")
+        with pytest.raises(RuntimeError, match="supplier evidence source"):
+            module.require_recognition_runtime_policy()
+    with monkeypatch.context() as patch:
+        expected, = module._POLICY_MATCHER_HASHES["vendor_names.v13"]
         assert len(expected) == 4
         for index in range(len(expected)):
             modified = (*expected[:index], "0" * 64, *expected[index + 1:])
-            patch.setitem(module._POLICY_MATCHER_HASHES, "vendor_names.v12", {modified})
+            patch.setitem(module._POLICY_MATCHER_HASHES, "vendor_names.v13", {modified})
             with pytest.raises(RuntimeError, match="actual matcher sources"):
                 module.require_recognition_runtime_policy()
     with monkeypatch.context() as patch:
-        patch.setitem(module._SUPPLIER_EVIDENCE_HASHES, "vendor_names.v12", "0" * 64)
+        patch.setitem(module._SUPPLIER_EVIDENCE_HASHES, "vendor_names.v13", "0" * 64)
         with pytest.raises(RuntimeError, match="supplier evidence source"):
             module.require_recognition_runtime_policy()
     with monkeypatch.context() as patch:
@@ -58,7 +62,7 @@ def test_reused_matcher_has_distinct_policy_and_rejects_wrong_source_pair(monkey
         with pytest.raises(RuntimeError, match="linked supplier source"):
             module.require_recognition_runtime_policy()
     with monkeypatch.context() as patch:
-        for version in ("vendor_names.v2", "vendor_names.v12"):
+        for version in ("vendor_names.v2", "vendor_names.v13"):
             _policy_runtime(patch, version)
             runner = postgres_repository.run_compute_projection_jobs
             assert runner is compute_projection_jobs.run_compute_projection_jobs
@@ -205,7 +209,7 @@ async def _policy_group_amounts(repository):
 
 
 async def _upgrade_policy(repository, monkeypatch):
-    _policy_runtime(monkeypatch, "vendor_names.v12")
+    _policy_runtime(monkeypatch, "vendor_names.v13")
     queued, jobs = await _policy_jobs(repository)
     assert queued == ("rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups")
     assert len(jobs) == 1 and jobs[0]["request_scope"]["recognition_policy_upgrade"] is True
@@ -707,7 +711,7 @@ def test_policy_write_failure_rolls_back_effects_rows_and_head(postgres_dsn, mon
                 _policy_runtime(monkeypatch, "vendor_names.v2")
                 target_id = jobs[0].job_id
             else:
-                _policy_runtime(monkeypatch, "vendor_names.v12")
+                _policy_runtime(monkeypatch, "vendor_names.v13")
                 _queued, jobs = await _policy_jobs(repository)
                 target_id = jobs[0]["job_id"]
             tables = ("cloud_vendor_master", "source_transactions", "cell_state", "split_rows", "business_vendor_resolution_rows",
@@ -733,7 +737,7 @@ def test_policy_upgrade_does_not_create_unknown_suppliers_or_accept_old_job_scop
         try:
             await _seed_old_policy(repository, monkeypatch, payee="Uncatalogued Fixture Recipient")
             before = await _business_hashes(repository, ("cloud_vendor_master", "source_transactions", "cell_state"))
-            _policy_runtime(monkeypatch, "vendor_names.v12")
+            _policy_runtime(monkeypatch, "vendor_names.v13")
             old_jobs = await _queue_policy_compensation(repository, "old-unaudited-job", scope={"bootstrap": True})
             rejected = await repository.run_queued_compute_jobs(max_jobs=1, target_job_ids=(old_jobs[0].job_id,))
             assert rejected.items[0].status == "failed"
@@ -925,7 +929,7 @@ def test_invalidated_supplier_repaired_without_policy_upgrade(postgres_dsn, monk
             async with repository._pool.connection() as conn:
                 rows = await (await conn.execute("select recognition_schema_version from business_vendor_resolution_rows "
                                                  "where source_key='ramp' and record_key='published-1'")).fetchall()
-            assert [r["recognition_schema_version"] for r in rows] == ["vendor_names.v12"]
+            assert [r["recognition_schema_version"] for r in rows] == ["vendor_names.v13"]
             if previous_failure:
                 from business_api.postgres_read_models import PostgresReadModelProvider
 
@@ -968,7 +972,7 @@ def test_supplier_upgrade_revisits_existing_contracts(postgres_dsn, monkeypatch)
                 await conn.execute("insert into cloud_contract_ledger(id,org_id,project_id,contract_name,"
                                    "vendor_id,vendor_name,contract_amount) values"
                                    "('old-owner','local','project-1','Test supplier','legacy-auto','VEN1234 Recipient A',50)")
-            _policy_runtime(monkeypatch, "vendor_names.v12")
+            _policy_runtime(monkeypatch, "vendor_names.v13")
             queued, jobs = await _policy_jobs(repository)
             assert queued == ("rebuild_vendor_resolution", "recalculate_supplier_rollups",
                               "recalculate_contract_rollups", "recalculate_project_rollups")

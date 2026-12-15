@@ -10,6 +10,34 @@ from costflow.integrations.lark_read_transport import LarkReadError, LarkReadTra
 from .linked_supplier import PAYMENT, SPEED, supplier_links
 
 
+async def current_attachment_links(row, org_id):
+    """Resolve a current signed file set for one authorized and already bound source."""
+    from costflow.integrations.native_approval_source import CHANNELS, SCHEMA
+    from costflow.integrations.native_attachments import approval_files, approval_link
+
+    packet = row["raw_fields"]["_original_form"]
+    channel = row["source_type"]
+    code = str(UUID(packet["instance_code"]))
+    if (packet["schema"] != SCHEMA or CHANNELS[packet["approval_code"]] != channel
+            or packet["source_identity"] != [channel, row["provenance"]["source_record_id"]]
+            or row["canonical_fields"]["request_no"] != packet["request_no"]
+            or row["url"] != approval_link(code) or not packet.get("approval_files")):
+        raise ValueError("native_attachment_binding_invalid")
+    async with LarkReadTransport() as transport:
+        settings = transport.provider.settings
+        if settings.org_id != org_id or settings.tenant_key != packet["tenant_key"]:
+            raise ValueError("native_attachment_tenant_mismatch")
+        instance = (await transport.request("GET", f"/open-apis/approval/v4/instances/{code}",
+                                            params={"locale": "en-US"}))["data"]
+    files = list(approval_files(instance["form"]))
+    if (str(UUID(instance["instance_code"])) != code
+            or str(UUID(instance["approval_code"])) != packet["approval_code"]
+            or str(instance["serial_number"]) != packet["request_no"]
+            or [meta for meta, _ in files] != packet["approval_files"]):
+        raise ValueError("native_attachment_source_changed")
+    return {"url": row["url"], "files": [dict(meta, url=url) for meta, url in files]}
+
+
 def payment_vendor_links(instance):
     from .original_form_approval import _controls
 
@@ -128,6 +156,7 @@ async def capture_page(
         from .api_source_staging import digest
 
         failed = []
+        schedules = {}
         for code in unique_codes:
             await check_actor()
             observed = datetime.now(UTC)
@@ -189,6 +218,11 @@ async def capture_page(
                     # visible while the existing retry queue recovers the link.
                     if required:
                         continue
+            if template in {PAYMENT, SPEED}:
+                from costflow.integrations.approval_site_schedule import instance_site_schedule
+
+                if schedule := await instance_site_schedule(data, settings.tenant_key):
+                    schedules[code] = {"digest": digest(data), "schedule": schedule}
             if with_digest:
                 observed_hashes.append((code, digest(data)))
             read_codes.append(code)
@@ -214,6 +248,7 @@ async def capture_page(
             read_codes,
             check_actor,
             schedule_page=schedule_page,
+            schedules=schedules,
         )
         business = {
             "source_batch_id": result.source_batch_id,

@@ -24,14 +24,22 @@ async def _evidence_gaps(conn, settings, template, as_of):
                   source=channel, schema=SCHEMA, today=as_of)
     rows = await (await conn.execute("""
         with bound as materialized (
-            select s.record_key, s.request_no, s.raw_json::jsonb->'_original_form' packet
+            select s.record_key, s.request_no, nullif(btrim(s.url),'') is null as no_link,
+                   s.raw_json::jsonb->'_original_form' packet
             from source_transactions s
             where s.org_id=%(org)s and s.source_key=%(source)s and coalesce(s.is_deleted,0)=0
               and nullif(btrim(s.request_no),'') is not null
         ), candidates as (
             select b.*, a.observed_at, a.applied,
                 (jsonb_typeof(b.packet->'native_details') is distinct from 'array'
-                 or b.packet->'native_details'='[]'::jsonb) as missing
+                 or b.packet->'native_details'='[]'::jsonb
+                 or (%(source)s='payment_lark' and not (b.packet ? 'payment_controls'))
+                 -- A prior guess on a single placeholder line can hide a missing schedule.
+                 or (lower(left(btrim(b.packet#>>'{native_details,0,project}'),5))='multi'
+                     and b.packet#>'{native_details,1}' is null
+                     and b.packet#>'{native_details,0,site_schedule}' is null
+                     and b.packet->'approval_files' is distinct from '[]'::jsonb)
+                 or (b.no_link and b.packet->'approval_files' is distinct from '[]'::jsonb)) as missing
             from bound b left join business_native_approval_instances a
               on a.org_id=%(org)s and a.tenant_key=%(tenant)s and a.approval_code=%(template)s::text::uuid
               and a.instance_code::text=b.packet->>'instance_code' and a.serial_number=b.request_no
@@ -46,7 +54,8 @@ async def _evidence_gaps(conn, settings, template, as_of):
                       where l.org_id=%(org)s and l.source_key=%(source)s and l.record_key=c.record_key
                         and l.is_leaf and (
                           (coalesce(l.recognized_project_state,'') not in ('user','manual_override','ignored')
-                            and lower(btrim(coalesce(l.recognized_project_name,''))) in ('','all project','all projects'))
+                            and lower(btrim(coalesce(l.recognized_project_name,''))) in
+                                ('','all project','all projects','multiple project','multiple projects'))
                           or (coalesce(l.recognized_cost_code_state,'') not in ('user','manual_override','ignored')
                             and nullif(btrim(l.recognized_cost_code),'') is null)))
               or exists (select 1 from business_vendor_resolution_rows v

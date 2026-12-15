@@ -329,6 +329,58 @@ def test_router_allows_non_hidden_cross_project_read_and_enforces_org_identity()
     assert cross_org.json()["detail"]["code"] == "organization_access_denied"
 
 
+def test_fresh_grants_are_org_bound_never_cached_and_require_unchanged_objects(monkeypatch):
+    from types import SimpleNamespace
+
+    from business_api import native_approval_instances as native
+    from costflow.integrations.native_approval_source import SCHEMA
+    from costflow.integrations.native_attachments import approval_files, approval_link
+
+    uid = "00000000-0000-0000-0000-000000000023"
+    base = "https://lf16-approval-file-sign.larksuitecdn.com/f/receipt?x-expires=10000&x-signature="
+    cell = {"type": "attachmentV2", "id": "proof", "value": [base + "before"], "ext": "receipt.pdf"}
+    packet = dict(instance_code=uid, tenant_key="test", schema=SCHEMA, approval_code=native.SPEED,
+                  source_identity=["speed_lark", "external-1"], request_no="CF-1",
+                  approval_files=[m for m, _ in approval_files([cell])])
+    provider = PostgresSourceDataProvider(query_runner=_Runner([
+        _source_row(raw_json={"_original_form": packet}, url=approval_link(uid))]))
+    user = UserContext(user_id="u-1", role="editor", org_id="local")
+
+    async def require_user():
+        return user
+
+    class Transport:
+        async def __aenter__(self):
+            self.provider = SimpleNamespace(settings=SimpleNamespace(tenant_key="test", org_id="local"))
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def request(self, method, path, **kw):
+            assert method == "GET" and path.endswith(uid)
+            return {"data": dict(instance_code=uid, approval_code=native.SPEED, serial_number="CF-1", form=[cell])}
+
+    monkeypatch.setattr(native, "LarkReadTransport", Transport)
+    app = FastAPI()
+    app.include_router(create_source_data_router(provider, require_user=require_user))
+    client = TestClient(app)
+    path = "/read-models/source-data/attachments/speed_lark/speed_lark%3Arequest%3Acf-1"
+    cell["value"] = [base + "after"]
+    response = client.get(path)
+    assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+    service = SourceDataReadService(SimpleNamespace(read_model_conditional=lambda p: SimpleNamespace(
+        not_modified=False, envelope=client.get(p).json())))
+    files = service.read_attachments(dict(source_key="speed_lark", record_key="speed_lark:request:cf-1",
+                                         link=approval_link(uid)))
+    assert files[0]["url"] == base + "after"
+    cell["value"] = [base.replace("receipt", "wrong") + "another"]
+    bad = client.get(path)
+    assert bad.status_code == 503 and "x-signature" not in bad.text
+    user = user.model_copy(update={"org_id": "other"})
+    assert client.get(path).status_code == 403
+
+
 class _Client:
     def __init__(self) -> None:
         self.calls: list[tuple[str, list[tuple[str, str]]]] = []

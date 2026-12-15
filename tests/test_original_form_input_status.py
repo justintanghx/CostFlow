@@ -358,6 +358,82 @@ def test_historical_payment_bare_amount_keeps_rejected_value_without_claiming_us
         native_source_values(instance, "tenant")
 
 
+def test_site_workbooks_require_balanced_prices_and_ignore_hidden_sheets():
+    from io import BytesIO
+
+    from openpyxl import Workbook
+
+    from costflow.integrations.approval_site_schedule import _read_schedule
+
+    book = Workbook()
+    for page in (book.active, book.create_sheet()):
+        page.append(["Job Address", "Invoice Amount"])
+        page.append(["100 Sample St", 1.25])
+        page.append(["200 Other Ave", 3.15])
+        page.append(["Total", 4.40])
+    book.worksheets[1].sheet_state = "hidden"
+    buf = BytesIO()
+    book.save(buf)
+    assert _read_schedule(buf.getvalue(), 440)["rows"] == [("100 Sample St", 125), ("200 Other Ave", 315)]
+    assert _read_schedule(buf.getvalue(), 315) is None
+
+
+def test_hourly_pdf_uses_site_column_and_verified_worker_subtotal():
+    import pymupdf
+
+    from costflow.integrations.approval_site_schedule import _pdf_schedule
+
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        for i, values in enumerate((
+                ["Date", "Employee Name:", "Schedule", "Project Address:", "Project Name:", "Total Hour(s)"],
+                ["2025/01/02", "Worker", "Work", "105 Sample", "Framing", "4"],
+                ["2025/01/03", "Worker", "Work", "302 Other", "Flooring", "8"],
+                ["", "", "", "", "Total Hours", "12"],
+                ["", "", "", "Pay Rate", "$30", "$360"],
+        )):
+            for column, value in enumerate(values):
+                page.insert_text((20 + column * 90, 20 + i * 12), value, fontsize=8)
+        raw = doc.tobytes()
+    assert _pdf_schedule(raw, 36000) == {"basis": "attachment_prices",
+        "rows": [("105 Sample", 12000), ("302 Other", 24000)], "hourly_trades": ["Framing", "Flooring"]}
+    assert _pdf_schedule(raw, 35000) is None
+
+
+def test_payment_recipient_and_attachment_are_stable_across_api_signatures():
+    from costflow.integrations.native_approval_source import native_source_values
+    from costflow.integrations.native_attachments import approval_link
+
+    file = {"type": "attachmentV2", "id": "docs", "ext": "receipt.pdf"}
+    url = "https://lf16-approval-file-sign.larksuitecdn.com/f/doc?x-expires=10000&x-signature="
+    file["value"] = [url + "a#/obj/obj.pdf"]
+    instance = {
+        "approval_code": "bd3715b7-879f-4014-b3cb-43d3eff9fdb5",
+        "instance_code": "00000000-0000-0000-0000-000000000002", "serial_number": "P2",
+        "status": "APPROVED", "form": [
+            {"name": "Project", "type": "input", "value": "123 Sample"},
+            {"name": "Payment Company", "type": "input", "value": "Payer"},
+            {"name": "Vendor", "type": "input", "value": "VEN0209 Example Construction"},
+            {"name": "Payee Name", "type": "input", "value": "Payee"},
+            {"id": "widget16794530484870001", "type": "fieldList", "name": "Payment Details",
+             "value": [[{"id": "widget16413479611470001", "name": "Amount(USD)", "type": "number", "value": 125}]]},
+            file]}
+    first = native_source_values(instance, "tenant")
+    assert first["url"] == approval_link(instance["instance_code"])
+    assert (first["payer"], first["payee"], first["attachment_count"]) == ("Payer", "Payee", "1")
+    assert first["raw_json"]["_original_form"]["contract_supplier"] == "Example Construction"
+    assert "x-signature" not in str(first)
+    file["value"] = [url + "b"]
+    assert native_source_values(instance, "tenant", first) == first
+    protected = native_source_values(instance, "tenant", dict(first, payee="Existing", url="https://example.org/preview"))
+    assert protected["payee"] == "Existing" and protected["url"] == "https://example.org/preview"
+    file["value"] = [url.replace(".com/", ".com.example.test/") + "c"]
+    assert not native_source_values(instance, "tenant").get("url")
+    file["value"] = []
+    refreshed = native_source_values(instance, "tenant", first)
+    assert not refreshed["url"] and not refreshed["attachment_count"]
+
+
 def test_payment_preserves_earlier_project_input_on_each_expense_line():
     from costflow.integrations.payment_original_source import native_payment_details
 

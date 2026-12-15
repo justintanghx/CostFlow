@@ -7,7 +7,7 @@ import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from starlette.concurrency import run_in_threadpool
 
 from costflow.services.cloud_dropdown_candidates import (
@@ -259,6 +259,23 @@ def create_source_data_router(
             scope={"source_key": source_key, "record_key": record_key},
             payload=payload,
         )
+
+    @router.get("/read-models/source-data/attachments/{source_key}/{record_key:path}",
+                response_model=ReadModelEnvelope)
+    async def read_attachments(source_key: str, record_key: str, response: Response,
+                               user: UserContext = Depends(require_user)) -> ReadModelEnvelope:
+        _require_org_access(provider, user)
+        response.headers["Cache-Control"] = "private, no-store"
+        try:
+            row = await run_in_threadpool(lambda: provider.source_row(source_key=source_key, record_key=record_key))
+            _require_row_access(row, user)
+            from .native_approval_instances import current_attachment_links
+
+            payload = await current_attachment_links(row, user.org_id)
+        except (SourceDataNotFound, ValueError, KeyError, TypeError, SourceDataUnavailable, RuntimeError):
+            raise HTTPException(503, detail={"code": "source_attachments_unavailable"}) from None
+        return build_read_model_envelope("source_data_attachments",
+            scope={"source_key": source_key, "record_key": record_key}, payload=payload)
 
     @router.get(
         "/read-models/source-data/flow-records/{source_key}/{record_key:path}",

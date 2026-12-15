@@ -12,7 +12,9 @@ from .job_control import checkpoint_job
 from .project_grouping import project_group_sql
 
 COST_CODE_SCAN_JOB_TYPE = "scan_cost_code_projection_changes"
-COST_CODE_RULES_VERSION = "split-engine-v1"
+# A candidate frozen before hourly trades and invoice subjects were
+# interpreted cannot be reused for a new dictionary scan.
+COST_CODE_RULES_VERSION = "split-engine-v2-native-expenses"
 FLOW_AUTHORITY_LOCK_KEY = "costflow:flow-projection-authority"
 PROJECT_ROLLUP_JOB_TYPE = "recalculate_project_rollups"
 

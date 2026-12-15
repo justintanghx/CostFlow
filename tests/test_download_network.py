@@ -171,6 +171,29 @@ def test_attachment_save_rejects_unsafe_filenames(qapp, tmp_path, monkeypatch, f
         worker.safe_save_download(download, str(tmp_path))
 
 
+def test_native_download_uses_fresh_grant_without_browser_and_keeps_no_url(qapp, tmp_path, monkeypatch):
+    import httpx
+
+    from costflow.integrations.native_attachments import approval_link
+
+    monkeypatch.setattr("costflow.integrations.download.chrome_profile_dir", lambda: str(tmp_path / "profile"))
+    monkeypatch.setattr("costflow.integrations.download.sync_playwright", lambda: pytest.fail("no browser needed"))
+    original = httpx.Client
+    content = b"Example document"
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, content=content, headers={"Content-Type": "application/pdf"}))
+    monkeypatch.setattr(httpx, "Client", lambda **kw: original(transport=transport, **kw))
+    destination = tmp_path / "out"
+    task = dict(link=approval_link("00000000-0000-0000-0000-000000000045"), row_idx=0,
+                process_id="P1", source_type="Lark", target_dirs=[str(destination)], attachment_count=1)
+    worker = DownloadWorker([task], str(tmp_path))
+    worker.resolve_approval_files = lambda t: [
+        {"name": "bill.pdf", "url": "https://lf16-approval-file-sign.larksuitecdn.com/f/doc?x-signature=test&x-expires=200"}]
+    worker.run()
+    assert worker.completed_tasks == 1 and not worker.failed_tasks
+    assert (destination / "P1-01-bill.pdf").read_bytes() == content
+    assert "x-signature" not in str(task)
+
+
 def test_attachment_exclusive_create_preserves_a_file_created_during_save(qapp, tmp_path, monkeypatch):
     from types import SimpleNamespace
 

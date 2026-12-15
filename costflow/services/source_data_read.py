@@ -36,6 +36,14 @@ class SourceDataReadService:
         )
         return self._payload(self._client.read_model_conditional(path))
 
+    def read_attachments(self, task):
+        path = "/read-models/source-data/attachments/{}/{}".format(
+            urllib.parse.quote(task["source_key"], safe=""), urllib.parse.quote(task["record_key"], safe=""))
+        payload = self._payload(self._client.read_model_conditional(path))
+        if payload.get("url") != task["link"] or not payload.get("files"):
+            raise ValueError("source_attachment_identity_changed")
+        return payload["files"]
+
     def read_project_page(
         self,
         *,

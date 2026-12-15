@@ -114,6 +114,29 @@ def _rental_subject(work):
     return ""
 
 
+def _billed_trade(work):
+    """A complete invoice subject can name a trade without a selector."""
+    lines = [s.strip(" \t.") for s in str(work or "").splitlines()
+             if _label(s) not in {"", "na", "n a", "for record only", "for records only"}]
+    if len(lines) != 1:
+        return ""
+    line = re.sub(r"^(?:(?:wo\s+)?inv(?:oice)?|#(?:in|s))[\s#_-]*\d+[\s:_-]+", "", lines[0], flags=re.I)
+    line = re.sub(r"[\s_]*\((?:inv|so)[\s#/a-z0-9]+\)$", "", line, flags=re.I)
+    label = re.fullmatch(r"(?:add[- ]on )?([a-z -]+?)\s+(?:for )?payment", line, re.I)
+    if not label:
+        return ""
+    subject = _label(label[1])
+    # A price alone cannot distinguish purchase, installation and subcontract.
+    aliases = {"range hood": "appliances", "kitchen cabinet": "cabinet", "cabinets": "cabinet",
+               "floor": "flooring", "tile": "tiling", "windows": "window", "countertops": "countertop",
+               "door": "doors and frames", "sliding door": "sliding doors", "baseboard": "finish carpentry"}
+    trade = aliases.get(subject, subject)
+    if (trade in aliases.values() or trade in {"countertop", "window", "hardware", "closet"}
+            or trade.endswith((" labor", " material", " subcontractor"))):
+        return trade
+    return ""
+
+
 def expense_control_code(types, work, index):
     """Read typed expense observations, never a vendor's trade or a budget."""
     if not index or mixed_expense_text(work):
@@ -145,6 +168,8 @@ def expense_control_code(types, work, index):
         choices.add(subject)
     if not kind and (rental := _rental_subject(work)):
         choices.add(subjects[rental])
+    if not choices and (billed := _billed_trade(work)):
+        choices.add(billed)
     trades = {code for name in choices - kind
               for code in labels.get(aliases.get(name, name), ())}
     if len(trades) != 1:

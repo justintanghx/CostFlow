@@ -135,7 +135,7 @@ def verified_detail_evidence(packet, instance):
         return {}
 
 
-def native_source_values(instance, tenant_key, previous=None, *, related_instances=()):
+def native_source_values(instance, tenant_key, previous=None, *, related_instances=(), site_schedule=None):
     template = str(UUID(instance["approval_code"]))
     channel = CHANNELS[template]
     code = str(UUID(instance["instance_code"]))
@@ -211,7 +211,7 @@ def native_source_values(instance, tenant_key, previous=None, *, related_instanc
         or control("Vendor Name", "Vendor").get("value")
         or ""
     )
-    vendor = re.sub(r"^VEN[0-9]+\s*\|\s*", "", vendor, flags=re.I).strip()
+    vendor = re.sub(r"^VEN[0-9]+(?:\s*\|\s*|\s+|$)", "", vendor, flags=re.I).strip()
     payee = (
         control("Payee's full name", "Payee's full name (who will receive the payment)").get(
             "value"
@@ -301,6 +301,40 @@ def native_source_values(instance, tenant_key, previous=None, *, related_instanc
         "desc_details": "\n".join(reasons),
         "raw_json": {**raw, "_original_form": packet},
     }
-    if channel == "speed_lark" or not old:
+    from costflow.integrations.native_attachments import apply_file_observations
+
+    apply_file_observations(values, form, packet)
+    if len(details) == 1 and packet.get("approval_files"):
+        from costflow.services.source_flow_details import is_multiple_project_label
+
+        item = details[0]
+        if is_multiple_project_label(item.get("project")):
+            if (not site_schedule and existing.get("instance_code") == code
+                    and existing.get("total_minor") == cents
+                    and existing.get("approval_files") == packet["approval_files"]
+                    and len(existing.get("native_details") or []) == 1):
+                former = existing["native_details"][0]
+                if all(former.get(key) == item.get(key) for key in ("source_item_id", "project", "work_description", "amount")):
+                    site_schedule = former.get("site_schedule")
+            if site_schedule:
+                item["site_schedule"] = site_schedule
+    if channel == "speed_lark":
         values["payee"] = packet["contract_supplier"]
+    else:
+        # Only refresh fields supplied by this adapter or not yet filled.
+        # The named recipient can differ from the contract vendor.
+        prior = existing.get("payment_controls", {})
+        observed = {
+            "payer": str(control("Payment Company").get("value") or "").strip(),
+            "payee": packet.get("observed_payment_recipient") or vendor,
+            "desc_reason": " | ".join(r for r in reasons if r),
+            "desc_project": " | ".join(dict.fromkeys(p for p in projects if p)),
+            "flow_split_amount": " | ".join(str(i["amount"]) for i in details)
+            if all(i.get("amount") not in ("", None) for i in details) else "",
+        }
+        packet["payment_controls"] = {}
+        for field, value in observed.items():
+            if not str(old.get(field) or "").strip() or old.get(field) == prior.get(field):
+                values[field] = value
+                packet["payment_controls"][field] = value
     return values

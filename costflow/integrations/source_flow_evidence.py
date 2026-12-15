@@ -158,6 +158,46 @@ def _recorded_payee(line, resolver):
     return ""
 
 
+def _document_merchant(detail, resolver):
+    """Only the named issuer position is evidence. Ignore free filenames and addresses."""
+    from costflow.project_map import _name_key, non_supplier_label
+    from costflow.services.supplier_identity import _LEGAL
+
+    work = str(detail.get("work_description") or "")
+    if re.search(r"\breimburs|报销|\bpay(?:ment)? to\b", work, re.I):
+        return {}
+    names = []
+    for title in detail.get("attachment_names") or []:
+        if not isinstance(title, str):
+            return {}
+        stem = title.rsplit(".", 1)[0]
+        match = (re.search(r"(?:^|[_ ])subcontract agreement[- ][^_]+_([^_]+?)(?:_signed(?: \(\d+\))?)?$",
+                           stem, re.I)
+                 or re.match(r"^([A-Za-z][A-Za-z '&.-]{3,65}?)\s+(?:\d{1,2}[.-]\d{1,2}[.-]\d{2,4}|\d{8})\b", stem)
+                 or re.search(r" - pre[- ]con - ([^_]+?) - [^-]+ - (?:rec[ei]{2}pt|invoice)\b", stem, re.I))
+        if match:
+            names.append(match[1].strip())
+    statement = (re.fullmatch(r"(?:[A-Za-z]+ \d{4} )?([A-Za-z &'.-]+) usage (?:&|and) billing", work.strip(), re.I)
+                 or re.fullmatch(r"(?:just )?for record(?: only)?[.\s-]+([a-z &'.-]+?)"
+                                 r"(?: materials?(?:, \d+ receipts? (?:are )?missing\.?(?:\s*\([\d.]+\))?)?)?", work.strip(), re.I))
+    if statement:
+        names.append(statement[1].strip())
+    found = {}
+    for name in names:
+        if len(name) < 5 or non_supplier_label(name):
+            return {}
+        match = resolver.resolve(name)
+        if match.state != "confirmed" or not match.vendor_id:
+            return {}
+        core = re.sub(r"\s*\([^()]+\)\s*$", "", match.vendor_name)
+        words = [w for w in _name_words(core) if w not in _LEGAL]
+        literal = getattr(getattr(resolver, "index", None), "by_name_lower", {})
+        if _name_key(name) not in literal and "".join(_name_words(name)) != "".join(words):
+            return {}
+        found[_name_key(match.vendor_name)] = match.vendor_name
+    return found
+
+
 def _invoice_suppliers(bound, resolver):
     """Read only role-bound or corroborated supplier lines from authenticated details."""
     if not bound.native_instance or bound.reasons or not bound.structured_details or resolver is None:
@@ -210,6 +250,8 @@ def _invoice_suppliers(bound, resolver):
                                 or legal_name or issuer_contact):
                             continue
                 found[_name_key(label)] = label
+        if not found and len(bound.structured_details) == 1:
+            found = _document_merchant(detail, resolver)
         if len(found) != 1:
             complete = False
         observations.update(found)

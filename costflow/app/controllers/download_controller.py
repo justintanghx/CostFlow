@@ -605,6 +605,7 @@ class DownloadMixin:
         worker = None
         try:
             worker = DownloadWorker(tasks, directory, show_browser)
+            self._bind_native_downloads(worker, tasks)
             self.worker = self._v2_authoritative_download_worker = worker
             self._v2_local_download_cancelled = False
             if not retry:
@@ -915,7 +916,14 @@ class DownloadMixin:
             worker_data.append(task)
         return worker_data
 
+    def _bind_native_downloads(self, worker, tasks):
+        from costflow.integrations.native_attachments import APPROVAL_LINK
+
+        if any(str(task.get("link", "")).startswith(APPROVAL_LINK) for task in tasks):
+            worker.resolve_approval_files = self._v2_source_data_read_service().read_attachments
+
     def connect_download_worker(self):
+        self._bind_native_downloads(self.worker, getattr(self.worker, "task_data", ()))
         self.worker.update_task_status.connect(self.update_row_status)
         self.worker.update_file_count.connect(self.update_row_file_count)
         self.worker.update_actual_count.connect(self.update_row_actual_count)

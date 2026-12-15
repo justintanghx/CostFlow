@@ -77,6 +77,100 @@ def test_real_minimized_request_amount_relations():
     assert row == original == result.raw_source
 
 
+@pytest.mark.parametrize("label", ["Multiple Project", "Multiple Projects", "Multiple Porjects"])
+def test_bound_approval_schedule_preserves_repeated_invoices_and_residual_cents(label):
+    row = dict(source(), amount="9.01", sw_project_addr=label, sw_cost_code="", desc_reason="")
+    entry = dict(project=label, source_item_id="item", amount="9.01", work_description="Salary")
+
+    def run(schedule, work="Salary"):
+        return adapt(row, native_instance=True,
+                     structured_details=[dict(entry, work_description=work, site_schedule=schedule)])
+
+    priced = {"basis": "attachment_prices",
+              "rows": [["975 Berry Ave", 300], ["100 Test Ave", 500], ["975 Berry Ave", 101]]}
+    result = run(priced)
+    assert result.ready, result.reasons
+    assert [(d.project_id, d.amount_minor) for d in result.details] == [("P1", 300), ("P2", 500), ("P1", 101)]
+    changed = adapt(row, native_instance=True, structured_details=[dict(entry, amount="2.10", site_schedule=priced)])
+    assert changed.ready and [d.amount_minor for d in changed.details] == [300, 500, 101]
+    assert len({d.source_item_id for d in result.details}) == 3
+    times = dict(basis="attachment_time", unit="hours", workers=2, rows=[["975 Berry Ave", "8"], ["100 Test Ave", "16"]])
+    assert [d.amount_minor for d in run(times, "2 Workers").details] == [300, 601]
+    ledger = CostCodeIndex([CostCodeEntry("06-11-0000", "Framing"), CostCodeEntry("06-11-0010", "Framing Labor")])
+    payroll = dict(entry, expense_types=["Labor", "Subcontractor"],
+                   site_schedule=dict(priced, hourly_trades=["Framing", "Mixed", ""]))
+    hourly = adapt_source_transaction(row, project_resolver=PROJECTS, vendor_resolver=VENDORS,
+                                     code_index=ledger, native_instance=True, structured_details=[payroll])
+    assert [d.code for d in hourly.details] == ["06-11-0010", "", ""]
+    for invalid in (run(times, "1 Worker"), run(dict(priced, rows=priced["rows"][:2])), run({})):
+        assert invalid.ready
+        assert [(d.project_id, d.amount_minor) for d in invalid.details] == [("", 901)]
+
+
+def test_unlabelled_register_requires_unique_invoices_and_reconciled_amounts(monkeypatch):
+    from costflow.integrations import approval_site_schedule as schedule
+
+    lines = [
+        [1, "302-1", "10 Oak Rd", "due", 12, 12],
+        [2, "302-2", "10 Oak Rd", "due", 10, 10],
+        [3, "401-2", "28 Hill St", "due", 8.51, 8.51],
+        [None, None, "TOTAL", None, None, 30.51],
+    ]
+    monkeypatch.setattr(schedule, "_tables", lambda _: [lines])
+    assert schedule._read_schedule(b"", 3051)["rows"] == [
+        ("10 Oak Rd", 1200), ("10 Oak Rd", 1000), ("28 Hill St", 851)]
+    assert schedule._read_schedule(b"", 3050) is None
+    for row, col, invalid in [(0, 4, 2), (1, 1, "302-1"), (3, 5, 29), (2, 0, 4)]:
+        old, lines[row][col] = lines[row][col], invalid
+        assert schedule._read_schedule(b"", 3051) is None
+        lines[row][col] = old
+
+
+def test_shared_timesheet_respects_individual_scope_and_blank_holiday(monkeypatch):
+    from costflow.integrations import approval_site_schedule as schedule
+
+    lines = [
+        ["Project", "Worker", "Days", "Total days per worker"],
+        ["10 Oak Rd", "Ana Lee", 1, 1.5],
+        ["28 Hill St", "Ana Lee", 0.5, None],
+        ["Holiday Pay", "Ana Lee", None, None],
+        ["19 Park Ct", "Ana Wu", 2, 2],
+    ]
+    monkeypatch.setattr(schedule, "_tables", lambda _: [lines])
+    actual = schedule._read_schedule(b"", 501, "Electric - Ana Lee\n1 Worker")
+    assert actual["workers"] == 1
+    assert dict(actual["rows"]) == {"10 Oak Rd": "1", "28 Hill St": "0.5"}
+    assert schedule._read_schedule(b"", 501, "Ana\n1 Worker") is None
+    assert schedule._read_schedule(b"", 501, "2 Workers")["workers"] == 2
+    lines[1][3] = 2
+    assert schedule._read_schedule(b"", 501, "2 Workers") is None
+
+
+def test_crew_workbook_keeps_different_pay_rates_and_skips_only_reconciled_leave(monkeypatch):
+    from costflow.integrations import approval_site_schedule as schedule
+
+    hours = [
+        ["Date", "Project", "Worker", "Hours"],
+        ["2/2", "11 Main Ave", "Mia Ray", 4],
+        ["2/2", "12 Main Ave", "Mia Ray", 4],
+        ["2/3", "Sick Leave", "Mia Ray", None],
+        ["2/2", "13 Main Ave", "Lin Chen Li", 8],
+    ]
+    payroll = [
+        ["Workers", "Working Days", "Overtime", "Rate per day", "Total Amount"],
+        ["Mia Ray", 1, 0, 150.01, 150.01],
+        ["Li Lin Chen", 1, 0, 240, 240],
+        [None, "Note: 1 day is equivalent to 8 hours.", None, None, None],
+    ]
+    monkeypatch.setattr(schedule, "_tables", lambda _: [hours, payroll])
+    assert schedule._read_schedule(b"", 39001)["rows"] == [
+        ("11 Main Ave", 7501), ("12 Main Ave", 7500), ("13 Main Ave", 24000)]
+    assert schedule._read_schedule(b"", 39001, "1 Worker") is None
+    assert schedule._read_schedule(b"", 39000) is None
+    hours[1][-1] = 3
+    assert schedule._read_schedule(b"", 39001) is None
+
+
 def test_area_label_needs_matching_design_line_in_its_own_item():
     from costflow.services.source_flow_details import _item_project_evidence
 

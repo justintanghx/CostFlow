@@ -249,6 +249,11 @@ def test_missing_supplier_uses_only_a_bound_consistent_native_invoice_issuer():
     assert observed([first, first], payee="$150.00") == "Northern Concrete"
     assert observed([first], amount=151) == ""
     assert observed([first, other]) == ""
+    receipt = {"attachment_names": ["Northern Concrete 07.13.2025 - 105 Test Ave.pdf"]}
+    assert observed([receipt]) == "Northern Concrete"
+    assert observed([{"attachment_names": ["104 Example_Subcontract Agreement-Roof_West Roofing_signed.pdf"]}]) == "West Roofing"
+    assert observed([dict(receipt, work_description="Mileage reimbursement")]) == ""
+    assert observed([{"attachment_names": receipt["attachment_names"] + ["West Roofing 07.13.2025.pdf"]}]) == ""
     assert observed([{"work_description": "Bill to\nNorthern Concrete\nInvoice Number: 21"}]) == ""
     assert observed([{"work_description": "Northern Concrete\nDrop off equipment"}]) == ""
 
