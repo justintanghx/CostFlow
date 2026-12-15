@@ -119,14 +119,20 @@ async def _build_with_transaction_reader(cur, build: Callable, *, disable_jit: b
     """
     if disable_jit:
         # Coverage reads are latency-bound: compiling their many expressions
-        # costs more than execution. A savepoint also restores the setting on
-        # SQL failure/cancellation without masking the original exception.
+        # costs more than execution. Concurrent whole-org FLOW checks can also
+        # exhaust the database container's shared memory on parallel hashes.
+        # Keep this check serial. Restore both settings on success, or via the
+        # savepoint on SQL failure/cancellation without masking the exception.
         async with cur.connection.transaction():
-            await cur.execute("select current_setting('jit') as jit")
-            previous_jit = (await cur.fetchone())["jit"]
-            await cur.execute("select set_config('jit','off',true)")
+            await cur.execute("select current_setting('jit') as jit, "
+                              "current_setting('max_parallel_workers_per_gather') as workers")
+            previous = await cur.fetchone()
+            await cur.execute("select set_config('jit','off',true), "
+                              "set_config('max_parallel_workers_per_gather','0',true)")
             result = await _build_with_transaction_reader(cur, build)
-            await cur.execute("select set_config('jit',%s,true)", (previous_jit,))
+            await cur.execute("select set_config('jit',%s,true), "
+                              "set_config('max_parallel_workers_per_gather',%s,true)",
+                              (previous["jit"], previous["workers"]))
             return result
 
     loop = asyncio.get_running_loop()

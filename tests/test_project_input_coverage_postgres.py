@@ -25,11 +25,13 @@ def test_latency_reader_restores_jit_and_outer_transaction(postgres_dsn, initial
                 async with conn.transaction():
                     async with conn.cursor() as cur:
                         await cur.execute("select set_config('jit',%s,true)", (initial_jit,))
+                        await cur.execute("select set_config('max_parallel_workers_per_gather','3',true)")
                         await cur.execute("create temporary table jit_survivor(value integer) on commit drop")
                         await cur.execute("insert into jit_survivor values(7)")
 
                         def build(fetch):
                             assert fetch("select current_setting('jit') as jit", ())[0]["jit"] == "off"
+                            assert fetch("show max_parallel_workers_per_gather", ())[0]["max_parallel_workers_per_gather"] == "0"
                             if fail:
                                 fetch("select 1/0", ())
                             return fetch("select value from jit_survivor", ())
@@ -41,6 +43,8 @@ def test_latency_reader_restores_jit_and_outer_transaction(postgres_dsn, initial
                             assert await _build_with_transaction_reader(cur, build, disable_jit=True) == [{"value": 7}]
                         await cur.execute("select current_setting('jit') as jit,value from jit_survivor")
                         assert await cur.fetchone() == {"jit": initial_jit, "value": 7}
+                        await cur.execute("show max_parallel_workers_per_gather")
+                        assert (await cur.fetchone())["max_parallel_workers_per_gather"] == "3"
         finally:
             await repository._pool.close()
 
