@@ -48,6 +48,27 @@ def test_record_proof_rejects_missing_stale_or_unrelated_evidence(rows, error):
             _ProvenanceCursor(rows), {"operation_id": "rebuild"}, (("speed", "one"),)))
 
 
+@pytest.mark.parametrize("pending", [True, False])
+def test_stale_vendor_waits_only_for_a_live_newer_split(pending):
+    from business_api.project_publication_inputs import ProjectPublicationInputsChanged
+
+    class Cursor(_ProvenanceCursor):
+        async def execute(self, sql, params):
+            if "awaiting_split" in sql:
+                assert "pending.source_batch_id=source.source_batch_id" in sql
+                assert params == (["speed"], ["one"], "local", "rebuild")
+                return
+            await super().execute(sql, params)
+
+        async def fetchone(self):
+            return {"awaiting_split": pending}
+
+    job = {"job_type": "rebuild_vendor_resolution", "operation_id": "rebuild", "lease_token": "owned"}
+    with pytest.raises(ProjectPublicationInputsChanged if pending else RuntimeError):
+        asyncio.run(_require_record_flow_provenance(
+            Cursor([_proof(stale_leaf_count=1)]), job, (("speed", "one"),)))
+
+
 def test_record_proof_accepts_distinct_completed_revisions():
     assert asyncio.run(_require_record_flow_provenance(
         _ProvenanceCursor([_proof("one", 1), _proof("two", 3)]),

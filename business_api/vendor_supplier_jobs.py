@@ -360,6 +360,28 @@ async def _require_record_flow_provenance(cur, job, records):
             or any(int(row.get('required_revision') or 0) <= 0 for row in rows)):
         raise RuntimeError("vendor resolution requires this operation's persisted flow projection for every selected record")
     stale = sum(int(row['stale_leaf_count']) for row in rows)
+    if stale and job.get("lease_token") and job.get("job_type") == VENDOR_RESOLUTION_JOB_TYPE:
+        # Another native page or snapshot can commit after this operation's
+        # split job. Wait only for a live writer of the affected record, and
+        # repeat *all* provenance checks on the next claim.
+        from .compute_projection_jobs import _compute_job_live_owner_sql
+        from .project_publication_inputs import ProjectPublicationInputsChanged
+
+        waiting = [r for r in rows if r["stale_leaf_count"]]
+        await cur.execute(f"""select exists (
+            select 1 from business_compute_jobs pending
+            join unnest(%s::text[], %s::text[]) stale(source_key,record_key)
+              on pending.source_key=stale.source_key
+            join source_transactions source on source.org_id=%s
+              and (source.source_key,source.record_key)=(stale.source_key,stale.record_key)
+            where pending.job_type='rebuild_split_rows' and pending.operation_id<>%s
+              and pending.source_batch_id=source.source_batch_id
+              and pending.request_scope->'source_records' @> jsonb_build_array(to_jsonb(stale))
+              and {_compute_job_live_owner_sql("pending")}
+        ) as awaiting_split""",
+            ([r["source_key"] for r in waiting], [r["record_key"] for r in waiting], ORG_ID, job["operation_id"]))
+        if (await cur.fetchone())["awaiting_split"]:
+            raise ProjectPublicationInputsChanged("vendor resolution awaits newer source leaves")
     missing_proof = [r for r in rows if r["unproven_leaf_count"]]
     if missing_proof and not stale:
         from .flow_attribution_provenance import proven_vendor_input_corrections

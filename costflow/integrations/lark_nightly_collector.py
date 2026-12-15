@@ -205,15 +205,26 @@ class LarkNightlyCollector:
                                                 project_hierarchy=self.project_hierarchy)
 
                 async def on_master(region, values, formulas):
+                    mapped = values
                     for _, letter, header in master.approved_columns:
                         if region.startswith(f"{source.sheet_id}!{letter}1:"):
                             first = values[0][0] if values and values[0] else None
-                            if first != header:
+                            # Only the registered six-column project directory has a
+                            # known missing heading. Never edit raw evidence or accept
+                            # a formula, a renamed column, or the four-column layout.
+                            if (name == "project_master" and master.project_hierarchy
+                                    and source.sheet_id == sources[name].sheet_id
+                                    and source.tenant == sources[name].tenant
+                                    and letter == "B" and header == "Name"
+                                    and values and values[0] in ([None], [""])
+                                    and formulas and formulas[0] in ([None], [""])):
+                                mapped = [[header], *values[1:]]
+                            elif first != header:
                                 raise CaptureError("lark_master_header_changed")
                     await self.sink.sheet_page(name, source.document_token, source.sheet_id,
                                                {"kind": "registered_master_sheet"},
                                                region, values, formulas)
-                    master.add_page(region, values, formulas)
+                    master.add_page(region, mapped, formulas)
 
                 result = await reader.sheet(source.document_token, source.sheet_id, on_master,
                                             columns=tuple(item[0] for item in master.approved_columns))

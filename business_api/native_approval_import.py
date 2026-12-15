@@ -1,5 +1,6 @@
 """Apply verified native instances under the ordinary source transaction fence."""
 
+import asyncio
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
@@ -351,6 +352,9 @@ async def apply_archived_batch(cur, batch, body, changes, *, user):
     ), failures
 
 
+_PAGE_RENEW_SECONDS = 25
+
+
 async def import_archived_page(
     repo, user, session_id, tenant_key, template, codes, check_actor, *, schedule_page=None, schedules=None
 ):
@@ -365,6 +369,26 @@ async def import_archived_page(
         **options,
     )
     batch = NativeBatch(tenant_key, template, tuple(sorted(codes)), run["run_id"], schedule_page, schedules)
+
+    async def renew_page():
+        from psycopg.errors import LockNotAvailable
+
+        # A schedule heartbeat does not extend the separate source generation.
+        # Keep the same owner, generation, page binding and hard deadline while
+        # the ordinary import waits for an overlapping financial projection.
+        while True:
+            await asyncio.sleep(_PAGE_RENEW_SECONDS)
+            try:
+                await repo.source_refresh.operate(
+                    user=user, session_id=session_id, source_key=source,
+                    run_id=run["run_id"], action="renew", **options,
+                )
+            except LockNotAvailable:
+                # Never compete with an admitted commit for the schedule row.
+                # If still waiting next tick, repeat the full owner validation.
+                continue
+
+    renewal = asyncio.create_task(renew_page())
     try:
         capture = {key: run[key] for key in ("run_id", "generation", "export_scope_id")}
         capture.update(
@@ -397,6 +421,8 @@ async def import_archived_page(
         if preview.source_conflicts:
             raise ValueError("native_approval_source_conflict")
         await check_actor()
+        if renewal.done():
+            renewal.result()
         return await repo.import_source(
             body.model_copy(update={"preview_only": False, "preview_hash": preview.preview_hash}),
             user=user,
@@ -415,3 +441,8 @@ async def import_archived_page(
             **options,
         )
         raise
+    finally:
+        # A renewal queued on the head row can observe an already committed
+        # generation. Only the fenced import transaction owns the final result.
+        renewal.cancel()
+        await asyncio.gather(renewal, return_exceptions=True)

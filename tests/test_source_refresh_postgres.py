@@ -2487,6 +2487,13 @@ def test_ramp_change_queues_only_resolved_financial_project(postgres_dsn, monkey
             assert await import_state() == before_failure
             response = await repository.import_source(request, user=user, impact=impact,
                 operation_id=request.client_import_id, diagnostics_id="ramp-change")
+            async with repository._pool.connection() as conn:
+                counts = await (await conn.execute("""select count(*) as archived_and_active,
+                    count(v.record_key) as indexed, count(*) filter(where s.is_deleted=1) as archived
+                    from source_transactions s left join business_vendor_resolution_rows v
+                      using (org_id,source_key,record_key) where s.source_key='ramp'""")).fetchone()
+                assert counts == {"archived_and_active": 2, "indexed": 1 if change_kind == "retire" else 2,
+                                  "archived": int(change_kind == "retire")}
             import gzip
             import json
 

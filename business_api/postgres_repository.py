@@ -2294,6 +2294,7 @@ class PostgresBusinessRepository:
                         source_records=tuple((SOURCE_RAMP, key) for key in scoped_keys),
                         project_ids=tuple(comparison_projects))
                 affected_record_keys: list[str] = []
+                retired_record_keys: list[str] = []
                 raw_audit_record_keys: list[str] = []
                 manual_rebases: list[dict[str, object]] = []
                 for action in actions:
@@ -2395,7 +2396,23 @@ class PostgresBusinessRepository:
                               and coalesce(is_deleted,0)=0""",
                             (next_revision, SOURCE_RAMP, record_key),
                         )
+                        retired_record_keys.append(record_key)
                         affected_record_keys.append(record_key)
+
+                if retired_record_keys:
+                    # The active vendor index must retire atomically with the
+                    # source. A later scope may publish first, and must not see
+                    # another form's inactive identities as extra live results.
+                    # The source, split edits and vendor overrides stay archived.
+                    await cur.execute(
+                        """delete from business_vendor_resolution_rows v
+                           using source_transactions s
+                           where s.org_id=%s and s.source_key=%s and s.record_key=any(%s::text[])
+                             and s.is_deleted=1 and s.revision=%s
+                             and s.retirement_reason='complete_form_omission'
+                             and (v.org_id,v.source_key,v.record_key)=(s.org_id,s.source_key,s.record_key)""",
+                        (user.org_id, SOURCE_RAMP, retired_record_keys, next_revision),
+                    )
 
                 # The source-import gate already fences the whole organization,
                 # including newly unassigned sources and old/new candidates.

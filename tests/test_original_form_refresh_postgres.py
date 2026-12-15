@@ -82,12 +82,30 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
                 import asyncio
 
                 finish = repo.source_refresh.finish
+                compare = repo.compare_source_inventory
+                operate = repo.source_refresh.operate
+                renewed = asyncio.Event()
+
+                async def observe_renewal(**kwargs):
+                    result = await operate(**kwargs)
+                    if kwargs["action"] == "renew":
+                        assert kwargs["scheduled_original_forms"] is page
+                        renewed.set()
+                    return result
+
+                async def wait_for_renewal(*args, **kwargs):
+                    await asyncio.wait_for(renewed.wait(), timeout=5)
+                    return await compare(*args, **kwargs)
+
                 async def finish_while_renewing(cur, context, **kwargs):
                     # Use another actual connection while all the import writes are pending.
                     await asyncio.wait_for(schedule.heartbeat(claim, user=user), timeout=5)
                     return await finish(cur, context, **kwargs)
 
                 with monkeypatch.context() as patch:
+                    patch.setattr("business_api.native_approval_import._PAGE_RENEW_SECONDS", 0.1)
+                    patch.setattr(repo.source_refresh, "operate", observe_renewal)
+                    patch.setattr(repo, "compare_source_inventory", wait_for_renewal)
                     patch.setattr(repo.source_refresh, "finish", finish_while_renewing)
                     first = await run()
             else:

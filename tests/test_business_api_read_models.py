@@ -2165,6 +2165,58 @@ def test_standard_name_capture_preserves_source_display_number_without_changing_
     assert candidate["parent_source_id"] == ""
 
 
+def test_registered_project_directory_accepts_only_truly_empty_b1(monkeypatch):
+    import asyncio
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from costflow.integrations.lark_api_capture import CaptureError
+    from costflow.integrations.lark_nightly_collector import LarkLiveCapture, LarkNightlyCollector
+
+    headers = ["Project ID", None, "Parent ID", "Category", "Project status", "Type/New address"]
+    row = ["P1", "Example", "", "", "", ""]
+    captured, mapped = {}, []
+    b_formula = None
+
+    async def resolve(reader, registration):
+        return registration
+
+    async def sheets(reader, token):
+        from costflow.integrations.lark_api_registry import registered_sources
+        return [s.sheet_id for s in registered_sources() if s.source_id == "project_master"]
+
+    async def sheet(reader, token, sheet_id, callback, *, columns):
+        for index in columns:
+            col = chr(64 + index)
+            first = headers[index - 1]
+            await callback(f"{sheet_id}!{col}1:{col}2", [[first], [row[index - 1]]],
+                           [[b_formula if col == "B" else first]])
+        return SimpleNamespace(semantic_hash="original", revision=3)
+
+    async def observe(name, token, sheet_id, proof, region, values, formulas):
+        captured[region.split("!")[1]] = values
+
+    async def candidates(name, results):
+        mapped.extend(results)
+
+    monkeypatch.setattr(LarkLiveCapture, "resolve", resolve)
+    monkeypatch.setattr(LarkLiveCapture, "sheets", sheets)
+    monkeypatch.setattr(LarkLiveCapture, "sheet", sheet)
+    collector = LarkNightlyCollector(transport_factory=nullcontext,
+        sink=SimpleNamespace(sheet_page=observe, master_candidates=candidates),
+        capture_unit="master:project_master", stable_project_identity=True, project_hierarchy=True)
+    asyncio.run(collector(None))
+    assert captured["B1:B2"] == [[None], ["Example"]]
+    assert mapped[0]["values"] == {"project_name": "Example", "project_number": "P1"}
+    for heading, formula, parent_heading in (
+        ("Address", None, "Parent ID"), (None, '=""', "Parent ID"), (None, None, "Parent"),
+    ):
+        headers[1], b_formula, headers[2] = heading, formula, parent_heading
+        with pytest.raises(CaptureError, match="lark_master_header_changed"):
+            asyncio.run(collector(None))
+    assert len(mapped) == 1
+
+
 def test_bound_project_display_number_update_preserves_uid_and_manual_source():
     import asyncio
 

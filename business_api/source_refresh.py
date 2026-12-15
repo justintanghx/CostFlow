@@ -171,15 +171,16 @@ class PostgresSourceRefresh:
         await cur.execute("select extract(epoch from clock_timestamp())::double precision as clock")
         return float((await cur.fetchone())["clock"])
 
-    async def _head(self, cur, org_id, source_key, *, lock=True):
+    async def _head(self, cur, org_id, source_key, *, lock=True, nowait=False):
         if source_key not in SOURCES or org_id != "local":
             raise RefreshRejected("source_refresh_invalid_scope")
-        if lock:
+        if lock and not nowait:
             await cur.execute("insert into business_source_refresh_heads(org_id,source_key) "
                               "values(%s,%s) on conflict do nothing", (org_id, source_key))
+        clause = " for update nowait" if nowait else " for update"
         await cur.execute("select issued_generation,committed_generation,active_run_id::text as active_run_id,"
                           "lease_until from business_source_refresh_heads where org_id=%s and source_key=%s"
-                          + (" for update" if lock else ""), (org_id, source_key))
+                          + (clause if lock else ""), (org_id, source_key))
         row = await cur.fetchone()
         return RefreshHead(**dict(row)) if row else RefreshHead()
 
@@ -251,11 +252,17 @@ class PostgresSourceRefresh:
                 return lease.public()
 
     async def operate(self, *, user, session_id, source_key, run_id, action, scheduled_original_forms=None):
+        from .native_approval_import import NativeSchedulePage
+
         async with self.pool.connection() as conn:
             async with conn.cursor() as cur:
                 await self._require_owner(cur, user=user, session_id=session_id, source_key=source_key,
                                           capability=scheduled_original_forms)
-                head = await self._head(cur, user.org_id, source_key)
+                # A native commit holds its generation until it rechecks the
+                # schedule. Never hold that schedule row waiting for the writer.
+                head = await self._head(cur, user.org_id, source_key, nowait=(
+                    action == "renew" and isinstance(scheduled_original_forms, NativeSchedulePage)
+                ))
                 lease = await self._run(cur, user.org_id, source_key, run_id)
                 await self._require_owner(cur, user=user, session_id=session_id, source_key=source_key,
                                           capability=scheduled_original_forms, lease=lease)
