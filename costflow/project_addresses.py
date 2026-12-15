@@ -347,7 +347,7 @@ def normalize_street_layout(text):
     # Preserve both the ADU and its unit for separately accounted children.
     text = re.sub(
         START + rf"(?P<door>{DOOR})\s+(?P<unit>[a-z])\s*[-–—]\s*(?P<dwelling>j?adu)\s+"
-        rf"(?P<road>(?:{WORD}\.?\s+){{1,5}}?{SUFFIX})\b",
+        rf"(?P<road>(?:{WORD}\.?\s+){{1,5}}?{SUFFIX})\b\.?",
         lambda m: f"{m['door']} {m['road']} {m['dwelling']} Unit {m['unit']}",
         text, flags=re.I,
     )

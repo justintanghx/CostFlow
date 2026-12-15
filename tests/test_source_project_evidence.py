@@ -32,12 +32,14 @@ def resolver(extra=()):
 def test_narrative_office_and_prefixed_dwelling_do_not_depend_on_prior_leaf_captions():
     office = make_project("office", "310 North Cedar Blvd, Ste 200, Example City")
     site = make_project("house", "232 Orchard Pl, Example City")
-    label = "232 B-ADU Orchard Dr, Example City"
+    label = "232 B-ADU Orchard Dr. Example City, CA"
     for history in ([], ["310 North Cedar Blvd"]):
         matcher = ProjectResolver(ProjectIndex([office, site], original_names=[label, *history]))
         hits = matcher.field_projects("Moving from 310 N Cedar Blvd", project_field=False)
         assert [p.project_id for p in hits] == ["office"]
         assert [p.project_id for p in matcher.field_projects(label, project_field=True)] == ["house"]
+        assert not any(p.project_id for p in matcher.field_projects(
+            label.replace("Example City", "Other City"), project_field=True))
     matcher = resolver([office, make_project("other", "310 North Cedar Blvd, Ste 500, Example City")])
     assert not any(p.project_id for p in matcher.field_projects("310 N Cedar Blvd", project_field=True))
     units = resolver([make_project(letter, f"232 Orchard Pl ADU Unit {letter}, Example City") for letter in "AB"])
