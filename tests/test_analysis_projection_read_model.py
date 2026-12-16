@@ -2081,6 +2081,18 @@ def test_presented_uncategorized_flow_gets_zero_fact_when_excluded_from_dynamic(
     assert facts["(unrecognized)"]["footer_dynamic_amount"] == 0.0
 
 
+def test_empty_flow_mixed_directory_renders_parent_before_older_child() -> None:
+    codes = ("01-56-0011", "01-00-0000", "01-56-0000")
+    rows = _build_empty_flow_cost_code_rows({
+        "entries": {code: {"sort_index": n} for n, code in enumerate(codes)},
+        "facts": {code: {"cost_code": code, "level": level}
+                  for code, level in zip(codes, (3, 1, 2), strict=True)},
+    })
+    assert [row["row_key"] for row in rows] == ["scope:01-00-0000", "scope:01-56-0000", "scope:01-56-0011"]
+    assert [row["values"]["parent_row_key"] for row in rows] == ["", "scope:01-00-0000", "scope:01-56-0000"]
+    assert [row["_sort_key"] for row in rows] == ["00000000", "00000001", "00000002"]
+
+
 def test_empty_flow_cost_code_preserves_zero_lock_and_parent_mismatch_signal() -> None:
     rows = _build_empty_flow_cost_code_rows(
         {

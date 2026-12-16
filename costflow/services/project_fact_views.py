@@ -839,6 +839,11 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "values": values,
             }
         )
+    return _ordered_cost_code_rows(rows)
+
+
+def _ordered_cost_code_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep each subject below its parent, even when dictionary editions have different sort indices."""
     # A legacy alias can make P1 emit a second, late group header.  The
     # duplicate header is suppressed above, but its detail rows previously
     # retained the late presenter position.  That split one canonical group
@@ -1042,7 +1047,7 @@ def _build_empty_flow_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str,
                 "values": values,
             }
         )
-    return rows
+    return _ordered_cost_code_rows(rows)
 
 def _build_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
     if not scope.get("flows"):
