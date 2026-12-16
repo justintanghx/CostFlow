@@ -2577,8 +2577,7 @@ class PostgresReadModelProvider:
                          as flow_cost_code_display,
                        coalesce(flow_code_dictionary.all_matched, false)
                          as flow_cost_code_all_matched,
-                       coalesce(case when leaf.recognized_cost_code_state='original'
-                                     then leaf.recognized_cost_code_desc end, recognized_code_dictionary.description, '')
+                       {_flow_recognized_description_sql()}
                          as recognized_cost_code_description,
                        {split_amount_sql} as split_amount,
                         {_flow_query_cell_sql('split_basis', split_amount_sql=split_amount_sql)} as split_basis,
@@ -5581,6 +5580,14 @@ def _published_allocation_basis_sql(*, split_amount_sql: str) -> str:
       else {old} end"""
 
 
+def _flow_recognized_description_sql() -> str:
+    """Original subjects retain their form description. Only dictionary entries name standard codes."""
+    return (
+        "coalesce(case when leaf.recognized_cost_code_state='original' "
+        "then leaf.recognized_cost_code_desc end, recognized_code_dictionary.description, '')"
+    )
+
+
 def _flow_query_cell_sql(
     key: str,
     *,
@@ -5599,7 +5606,7 @@ def _flow_query_cell_sql(
         return (
             "case when nullif(btrim(leaf.recognized_cost_code),'') is not null then "
             "concat_ws(' ', btrim(leaf.recognized_cost_code), "
-            "nullif(btrim(recognized_code_dictionary.description),'')) "
+            f"nullif(btrim({_flow_recognized_description_sql()}),'')) "
             "when leaf.recognized_cost_code_state in ('user','manual_override') then '' "
             f"else btrim({source_display}) end"
         )

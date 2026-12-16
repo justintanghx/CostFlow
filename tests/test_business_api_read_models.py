@@ -1195,7 +1195,8 @@ def test_flow_detail_exposes_projection_parents_as_groups() -> None:
     assert "source.sw_cost_code" in source_cost_code_cell
     recognized_cell = _flow_query_cell_sql("recognized_cost_code")
     assert "recognized_code_dictionary.description" in recognized_cell
-    assert "recognized_cost_code_desc" not in recognized_cell
+    assert "case when leaf.recognized_cost_code_state='original' then leaf.recognized_cost_code_desc end" in recognized_cell
+    assert recognized_cell.count("leaf.recognized_cost_code_desc") == 1
 
 
 def test_flow_authoritative_footer_excludes_projection_parent_subtotals() -> None:
