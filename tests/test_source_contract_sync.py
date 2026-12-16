@@ -541,6 +541,31 @@ def test_worker_default_off_never_resolves_actor(monkeypatch):
     assert asyncio.run(worker.run_once()) == {"status": "disabled"}
 
 
+@pytest.mark.parametrize("reason,retry", [
+    ("backend_current_identity_unavailable", True),
+    ("backend_current_identity_reader_unauthorized", False),
+    ("backend_current_identity_response_invalid", False),
+])
+def test_native_capture_only_retries_provider_outage(enabled, reason, retry):
+    from business_api.auth import AuthBackendUnavailable
+
+    async def claim(source_id, *, user):
+        return SimpleNamespace(source_id=source_id, generation=1, run_id=str(uuid4()))
+
+    async def capture(slot):
+        raise AuthBackendUnavailable("identity", code=reason, status_code=503)
+
+    async def fail(slot, *, user, failure_code, retryable):
+        assert retryable is retry
+        if retry:
+            assert failure_code == "capture_failed"
+        return "retry_wait" if retryable else "failed"
+
+    worker = ApiSourceNightlyWorker(None, user=USER, source_id="speed_lark", collector=capture,
+        publisher=pytest.fail, schedule=SimpleNamespace(claim=claim, fail=fail))
+    assert asyncio.run(worker.run_once())["status"] == ("retry_wait" if retry else "failed")
+
+
 @pytest.mark.parametrize("status", ["not_due", "published", "disabled"])
 def test_loop_reconciles_previous_receipts_without_a_new_due_capture(enabled, status):
     async def scenario():

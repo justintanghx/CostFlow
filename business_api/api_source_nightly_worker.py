@@ -24,7 +24,7 @@ from .api_source_nightly_schedule import (
     source_import_type,
 )
 from .api_source_staging import digest
-from .auth import ScheduledSfhActorRevoked
+from .auth import AuthBackendUnavailable, ScheduledSfhActorRevoked
 
 LOGGER = logging.getLogger(__name__)
 FEATURE = "BUSINESS_API_LARK_SOURCE_NIGHTLY_ENABLED"
@@ -906,6 +906,12 @@ class ApiSourceNightlyWorker:
                 code, retryable = "qualification_failed", False
             elif isinstance(exc, SourceRetryableError):
                 code, retryable = exc.code, True
+            elif (phase == "capture" and self.source_id in {"payment", "speed_lark"}
+                  and isinstance(exc, AuthBackendUnavailable)
+                  and exc.code == "backend_current_identity_unavailable"):
+                # Abort the page. The next bounded claim must resolve the actor
+                # again, with no identity cached across capture attempts.
+                code, retryable = "capture_failed", True
             elif isinstance(exc, ValueError) and str(exc) in INPUT_CHANGE_ERRORS:
                 code, retryable = "inputs_changed", True
             elif isinstance(exc, ValueError) and str(exc) in BUSY_ERRORS:
