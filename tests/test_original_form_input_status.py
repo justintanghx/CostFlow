@@ -344,6 +344,22 @@ def test_confirmed_native_currency_is_bound_to_one_amount_and_one_original():
     assert row["desc_cost_code"] == "06-11-0010 Framing Labor"
     assert native_source_values(instance, "tenant", row, usd_confirmation=decision) == row
 
+    choices = ["USD", "CNY"]
+    instance["form"].append({"name": "Currency", "value": choices})
+    multi = {**decision, "observed_currency": ["CNY", "USD"]}
+    for proof in (None, decision, {**multi, "total_minor": 3701}, {**multi, "instance_code": "other"}):
+        with pytest.raises(ValueError, match="native_approval_currency_requires_review"):
+            native_source_values(instance, "tenant", usd_confirmation=proof)
+    confirmed = native_source_values(instance, "tenant", usd_confirmation=multi)
+    assert confirmed["amount"] == "37.00"
+    assert confirmed["raw_json"]["_original_form"]["usd_confirmation"] == multi
+    assert instance["form"][-1]["value"] == ["USD", "CNY"]
+    choices.reverse()
+    assert native_source_values(instance, "tenant", usd_confirmation=multi)["amount"] == "37.00"
+    choices.append("EUR")
+    with pytest.raises(ValueError, match="native_approval_currency_requires_review"):
+        native_source_values(instance, "tenant", usd_confirmation=multi)
+
 
 def test_historical_payment_usd_rows_preserve_amount_without_payee_details():
     from costflow.integrations.native_approval_source import native_source_values

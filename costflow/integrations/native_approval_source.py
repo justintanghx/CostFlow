@@ -199,11 +199,13 @@ def native_source_values(instance, tenant_key, previous=None, *, related_instanc
     currencies.discard("")
     currency = "USD" if currencies == {"USD"} else ""
     confirmed = None
-    if not currency and len(currencies) == 1 and usd_confirmation:
-        observed = next(iter(currencies))
+    if not currency and currencies and usd_confirmation:
+        # Bind a multi-select decision to the complete set, regardless of
+        # checkbox order. Single-currency decisions retain their original shape.
+        observed = next(iter(currencies)) if len(currencies) == 1 else sorted(currencies)
         expected = dict(tenant_key=tenant_key, approval_code=template, instance_code=code,
                         request_no=number, observed_currency=observed, total_minor=cents)
-        if re.fullmatch(r"[A-Z]{3}", observed) and usd_confirmation == expected:
+        if all(re.fullmatch(r"[A-Z]{3}", value) for value in currencies) and usd_confirmation == expected:
             # The owner confirmed the face amount in USD for this document.
             # Any change of amount, currency or binding requires a new decision.
             confirmed, currency = expected, "USD"
