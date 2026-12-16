@@ -185,7 +185,12 @@ def test_project_resolution_job_refreshes_retained_own_names_without_changing_tr
                     for row in projected:
                         old = saved[row["row_id"]]
                         assert (row["parent_row_id"], row["level"], row["project_name"], row["split_amount"], row["is_user_modified"]) == (
-                            old["parent_row_id"], old["level"], old["project_name"], Decimal(str(old["split_amount"])), bool(old["is_user_modified"]))
+                            old["parent_row_id"], old["level"],
+                            next(p["project_name"] for p in projects if p["project_id"] == row["recognized_project_id"])
+                            if row["is_leaf"] and row["recognized_project_state"] == "confirmed"
+                            else old["recognized_project_name"] if row["is_leaf"] and old["recognized_project_state"] == "user"
+                            else old["project_name"],
+                            Decimal(str(old["split_amount"])), bool(old["is_user_modified"]))
                         if old["recognized_project_state"] == "user":
                             assert (row["recognized_project_id"], row["recognized_project_state"]) == (old["recognized_project_id"], "user")
                         if row["is_leaf"]:
@@ -259,11 +264,13 @@ def test_actual_speed_unsplit_root_preserves_tombstones_and_manual_authority(pos
                         for row in projected:
                             old = next(item for item in rows if item["row_id"] == row["row_id"])
                             expected = dict(old)
+                            if row["is_leaf"] and old["recognized_project_state"] == "user":
+                                expected["project_name"] = old["recognized_project_name"]
                             if root_level == 0 and not active_child:
                                 # The original 0030 code is absent from this fixture's
                                 # dictionary. The old confirmed 0000 is not a user edit.
-                                expected.update(recognized_cost_code="", recognized_cost_code_state="unmatched",
-                                                recognized_cost_code_desc="")
+                                expected.update(recognized_cost_code="07-24-0030", recognized_cost_code_state="original",
+                                                recognized_cost_code_desc="Finishes - Stucco - Stucco Subcontractor")
                             assert all(row[key] == expected[key] for key in row if key not in {"is_leaf", "split_amount"})
                             assert Decimal(str(row["split_amount"])) == Decimal(str(old["split_amount"]))
                         await cur.execute("select to_jsonb(s) as value from split_rows s order by row_id")

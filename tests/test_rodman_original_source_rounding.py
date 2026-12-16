@@ -144,17 +144,21 @@ def test_975_original_rodman_base_allocations_survive_separate_change_review():
     assert len(allocations) == 10
     assert sum(a.amount_minor for a in allocations) == 20067935
     linked = [a for a in allocations if a.contract_id]
-    assert len(linked) == 8
-    assert sorted(a.amount_minor for a in linked) == sorted([
-        5394139, 3596093, 2697070, 3596093, 455519, 409966, 2697069, 45552])
+    assert sorted(a.amount_minor for a in linked) == [2697069, 5394139]
     assert {a.contract_id for a in linked} == {fixture["contracts"][0]["id"]}
     assert {a.code for a in linked} == {"06-11-0000"}
     changes = [a for a in allocations if not a.contract_id]
-    assert sorted(a.amount_minor for a in changes) == [125005, 1051429]
-    assert {a.basis for a in changes} == {"source_contract_change_order_conflict"}
+    assert sorted((a.code, a.amount_minor) for a in changes) == [
+        ("06-11-0030", 1051429), ("06-17-0030", 2697070),
+        ("06-43-0030", 3596093), ("06-43-0030", 3596093),
+        ("08-50-0010", 409966), ("08-50-0010", 455519),
+        ("08-50-0030", 45552), ("08-50-0030", 125005),
+    ]
+    for item in changes:
+        assert item.basis == ("source_contract_change_order_conflict" if item.amount_minor == 1051429
+                              else "independent_no_eligible_contract")
     assert facts == compute_project_financial_facts(inputs)
     assert inputs == saved_inputs and fixture == original
     assert facts[0]["S0047"].paid == Decimal("200679.35")
-    assert facts[0]["S0047"].incurred == Decimal("200679.35")
-    # One cent over the valid base commitment keeps the capped $188,915 dedup.
-    assert Decimal("389594.35") - facts[0]["S0047"].incurred == Decimal("188915.00")
+    assert facts[0]["S0047"].incurred == Decimal("308682.27")
+    assert Decimal("389594.35") - facts[0]["S0047"].incurred == Decimal("80912.08")

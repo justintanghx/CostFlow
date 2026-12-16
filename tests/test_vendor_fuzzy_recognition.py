@@ -165,12 +165,10 @@ class VendorStrictEvidenceTest(unittest.TestCase):
             ("Lucio", "South San Lucio Refuse Company"),
             ("Al", "Morgan Al Chen"),
             ("Tao", "Tao-Valley Aggregate LLC"),
-            ("Harbor Plumbing Supply Warehouse", "Harbor Plumbing Inc"),
             ("East Canyon Collection and Recycling", "Canyon Recycling"),
             ("Bay Electrical Service", "Consolidated Electrical Distributors DBA Bay Area"),
             ("Cedar Tree Service", "Cedar Tree Company"),
             ("Stone Consulting LLC", "Stone Consulting Inc"),
-            ("Golden Gate Inc", "Golden Gate Group Inc"),
         ]
         for raw, candidate in cases:
             with self.subTest(raw=raw):
@@ -180,11 +178,14 @@ class VendorStrictEvidenceTest(unittest.TestCase):
 
     def test_specific_name_survives_plural_variant_and_generic_competitor(self):
         result = self.resolve("CX Garage Doors", ["CX Garage Door", "Garage Doors Incorporated"])
-        self.assertEqual((result.state, result.vendor_id), ("suggested", ""))
+        self.assertEqual((result.state, result.vendor_id), ("confirmed", "standard-0"))
         self.assertEqual(result.vendor_name, "CX Garage Door")
 
     def test_safe_full_name_variants_keep_the_same_identity(self):
         cases = [
+            ("Harbor Plumbing Supply Warehouse", "Harbor Plumbing Inc"),
+            ("Golden Gate Inc", "Golden Gate Group Inc"),
+            ("Example State Lumber + Showroom", "Example State Lumber"),
             ("BULKBUILD INC.", "Bulk Build Inc"),
             ("E.Rivas plbg", "E Rivas Plumbing Inc"),
             ("PG and E", "PG&E"),
@@ -200,7 +201,7 @@ class VendorStrictEvidenceTest(unittest.TestCase):
 
     def test_name_fragments_and_reordered_tokens_remain_candidates_without_aliases(self):
         # Original acbea review did not establish these as actual identities.
-        cases = [('Zhao Lin', 'Lin Zhao'), ('Harbor Appliance', 'Harbor Home Appliance'), ('Example Prime', 'Example Business Prime'), ('Example State Lumber + Showroom', 'Example State Lumber'), ('Greenlab', 'Delta Environmental LLC (DBA Greenlab)'), ('Nate Lin', 'Orbit Electric (Nate Lin)')]
+        cases = [('Zhao Lin', 'Lin Zhao'), ('Harbor Appliance', 'Harbor Home Appliance'), ('Example Prime', 'Example Business Prime'), ('Greenlab', 'Delta Environmental LLC (DBA Greenlab)'), ('Nate Lin', 'Orbit Electric (Nate Lin)')]
         for raw, standard in cases:
             with self.subTest(raw=raw):
                 result = self.resolve(raw, [standard])
@@ -221,9 +222,9 @@ class VendorStrictEvidenceTest(unittest.TestCase):
             result = supplier_resolver(rows, prefer_standard=strict).resolve("ALPHA")
             self.assertEqual((result.state, result.vendor_id), ("confirmed", "B"))
 
-    def test_only_standard_catalog_does_not_give_a_suggestion_an_owner(self):
+    def test_unique_typo_with_full_distinctive_name_confirms(self):
         result = self.resolve("Example State Lumer", ["Example State Lumber"])
-        self.assertEqual((result.state, result.vendor_id), ("suggested", ""))
+        self.assertEqual((result.state, result.vendor_id), ("confirmed", "standard-0"))
         self.assertEqual(result.vendor_name, "Example State Lumber")
 
     def test_explicit_unique_alias_still_confirms_despite_form_difference(self):
@@ -244,8 +245,9 @@ class VendorStrictEvidenceTest(unittest.TestCase):
     def test_trade_inflection_needs_complete_name_same_explicit_form_and_unique_identity(self):
         names = ["Harbor Builder Corporation", "Harbor West Builders Corporation"]
         self.assertEqual(self.resolve("Harbor Builders Corp", names).vendor_id, "standard-0")
-        for raw in ("Harbor Builders", "Harbor Builders LLC", "Harbors Builders Corp"):
-            self.assertFalse(self.resolve(raw, names).vendor_id)
+        for raw in ("Harbor Builders", "Harbors Builders Corp"):
+            self.assertEqual(self.resolve(raw, names).vendor_id, "standard-0")
+        self.assertFalse(self.resolve("Harbor Builders LLC", names).vendor_id)
         collision = self.resolve("Harbor Builders Windows Inc", [
             "Harbor Builder Windows Inc", "Harbor Builders Window Inc"])
         self.assertEqual((collision.state, collision.vendor_id), ("ambiguous", ""))
@@ -338,9 +340,9 @@ def test_supplemental_names_do_not_override_standard_supplier_candidates():
         {"vendor_id": "V-REPRO", "vendor_name": "Example State Reprog"},
     ]
     for name, expected in (
-        ("Example State Lumber + Showroom", ("suggested", "tokens", "")),
+        ("Example State Lumber + Showroom", ("confirmed", "supplier_name_evidence", "V-LUMBER")),
         ("The Example State Lumber", ("confirmed", "normalized", "V-LUMBER")),
-        ("Example State Lumer", ("suggested", "fuzzy_token", "")),
+        ("Example State Lumer", ("confirmed", "supplier_name_evidence", "V-LUMBER")),
         ("Example State", ("ambiguous", "tokens", "")),
     ):
         rows = standards + [{"vendor_id": "supplement", "vendor_name": name,
@@ -370,7 +372,7 @@ def test_standard_preference_compares_contains_with_specific_profile():
             {"vendor_id": "specific", "vendor_name": "Example Business Prime"},
             {"vendor_id": "supplement", "vendor_name": "Example Prime", "is_supplemental": True}]
     result = supplier_resolver(rows, prefer_standard=True).resolve("Example Prime")
-    assert (result.state, result.vendor_id) == ("ambiguous", "")
+    assert (result.state, result.vendor_id) == ("confirmed", "broad")
     assert supplier_resolver(rows).resolve("Example Prime").vendor_id == "supplement"
 
 

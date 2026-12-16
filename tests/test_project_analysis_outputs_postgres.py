@@ -825,9 +825,9 @@ async def _vendor_worker(dsn):
     before = await asyncio.to_thread(_read, dsn, view_key="supplier")
     result = await _commit(repository, UserContext(user_id="alice", role="super_admin"), "vendor_master", "A", revision=0,
                            payload={"field_key": "vendor_scope_of_work", "new_value": "Updated vendor scope"})
-    assert [job.job_type for job in result.queued_jobs] == ["rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_project_rollups"]
-    terminal = await repository.run_queued_compute_jobs(max_jobs=3)
-    assert len(terminal.items) == 3 and all(item.status == "succeeded" for item in terminal.items), terminal.model_dump()
+    assert [job.job_type for job in result.queued_jobs] == ["rebuild_vendor_resolution", "recalculate_supplier_rollups", "recalculate_contract_rollups", "recalculate_project_rollups"]
+    terminal = await repository.run_queued_compute_jobs(max_jobs=4)
+    assert len(terminal.items) == 4 and all(item.status == "succeeded" for item in terminal.items), terminal.model_dump()
     after = await asyncio.to_thread(_read, dsn, view_key="supplier")
     assert after["projection_revision"] != before["projection_revision"]
     assert next(row["values"] for row in after["rows"] if row["values"]["vendor_id"] == "A")["vendor_scope_of_work"] == "Updated vendor scope"

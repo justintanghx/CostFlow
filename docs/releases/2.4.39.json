@@ -3,11 +3,15 @@
   "highlights": {
     "en": [
       "Historical and new expenses use the same project identity for grouping and cost allocation.",
-      "Addresses retain their full lot and unit when mapped to the configured accounting project."
+      "Addresses retain their full lot and unit when mapped to the configured accounting project.",
+      "Payment and Speed sync fills missing form details and links. Ramp imports use the same supplier and cost code rules.",
+      "Expenses keep their selected cost code. Only a unique eligible contract offsets the payment."
     ],
     "zh-CN": [
       "历史费用和新增费用按同一项目身份归集。",
-      "地址保留完整 Lot 和 Unit，合同按现有父子核算选项归属。"
+      "地址保留完整 Lot 和 Unit，合同按现有父子核算选项归属。",
+      "Payment 和 Speed 同步时自动补取原单明细和链接，Ramp 导入共用供应商与科目识别规则。",
+      "保留原单选定的费用科目，仅对能唯一对应的有效合同扣重。"
     ]
   },
   "source_paths": [
@@ -15,6 +19,10 @@
     "costflow/project_map.py",
     "costflow/services/source_flow_details.py",
     "business_api/flow_leaf_projection.py",
+    "business_api/authority_jobs.py",
+    "business_api/source_import_changes.py",
+    "costflow/services/supplier_identity.py",
+    "costflow/services/budget_recognition.py",
     "business_api/project_grouping.py",
     "costflow/integrations/sfh_contract_mapping.py"
   ],

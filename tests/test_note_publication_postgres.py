@@ -43,8 +43,8 @@ async def _start(dsn, *, contract=False):
             await cur.execute("insert into cloud_project_profile(org_id,project_id,show_in_cost_summary) "
                               "values('local','project-1','yes')")
             if contract:
-                await cur.execute("insert into cloud_contract_ledger(id,org_id,contract_name,project_id,contract_amount,vendor_id) "
-                                  "values('note-contract','local','Labor agreement','project-1',50,'A')")
+                await cur.execute("insert into cloud_contract_ledger(id,org_id,contract_name,project_id,contract_amount,vendor_id,award_status) "
+                                  "values('note-contract','local','Labor agreement','project-1',50,'A','中标')")
                 await cur.execute("insert into cloud_contract_ledger_lines(id,org_id,contract_id,scope_cost_code,split_amount,project_id) "
                                   "values('note-line','local','note-contract','01-01-0010',50,'project-1')")
                 # The sibling has an explicit user choice to stay unassigned;
@@ -249,7 +249,8 @@ def test_contract_assignment_api_reaches_project_worker_without_supplier_job(pos
                 label = cost_code_display_aliases(target["values"])["attributed_contract"]
                 assert "Labor agreement" in label and "note-contract" not in label
                 assert target["values"]["contract_ids"] == ["note-contract"]
-                assert local["presentation"]["metadata"]["financial_contract"]["metrics"]["incurred_cost"] == 120
+                # Only the selected $25 leaf offsets this $50 award.
+                assert local["presentation"]["metadata"]["financial_contract"]["metrics"]["incurred_cost"] == 120 + 50 - 25
                 async with repository._pool.connection() as conn:
                     rows = await (await conn.execute("select row_id,contract_ids_json from business_contract_attribution_rows "
                                                      "where row_id like 'published-1-%%' order by row_id")).fetchall()

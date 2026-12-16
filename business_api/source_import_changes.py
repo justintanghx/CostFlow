@@ -315,6 +315,7 @@ class SourceImportChanges:
     restored_count: int = 0
     content_changed_count: int = 0
     provenance_only_count: int = 0
+    previous_project_captions: tuple[frozenset[str], frozenset[str]] | None = None
 
     def observation(self, *, input_rows: int) -> dict[str, int]:
         """Source differences are not a claim about changed financial output."""
@@ -358,6 +359,9 @@ async def plan_source_import_changes(cur, body, *, existing_rows=None) -> Source
     keys = list(incoming)
     preloaded = ({row["record_key"]: row for row in existing_rows if row["source_key"] == source_key}
                  if existing_rows is not None else None)
+    from costflow.services.source_flow_details import source_project_captions
+
+    previous_names, previous_declared = set(), set()
     changed = []
     added = restored = content_changed = provenance_only = 0
     for offset in range(0, len(keys), 512):
@@ -403,6 +407,8 @@ async def plan_source_import_changes(cur, body, *, existing_rows=None) -> Source
                     provenance_only += 1
                 else:
                     content_changed += 1
+                previous_names.update(source_project_captions([old]))
+                previous_declared.update(source_project_captions([old], declared_only=True))
             changed.append(new_row)
     removed = []
     if body.import_mode == "snapshot":
@@ -411,7 +417,7 @@ async def plan_source_import_changes(cur, body, *, existing_rows=None) -> Source
         missing = [row["record_key"] for row in await cur.fetchall() if row["record_key"] not in incoming]
         removed = await _removable_mirror_keys(cur, "local", source_key, missing)
     return SourceImportChanges(changed, removed, accepted, added, restored,
-                               content_changed, provenance_only)
+                               content_changed, provenance_only, (frozenset(previous_names), frozenset(previous_declared)))
 
 
 async def plan_source_delta_changes(cur, body, *, org_id):
@@ -511,7 +517,7 @@ async def address_evidence_peers(cur, captions, *, directory_change=False):
 
 
 async def incoming_project_candidates(cur, *, source_key, rows, allocation_groups=None, contract_candidates=None,
-                                      recognition_peers=None, persisted=False, removed_keys=(), peers_only=False):
+                                      recognition_peers=None, persisted=False, removed_keys=(), peers_only=False, previous_captions=None):
     """Read fences only: final financial ownership comes from resolved deltas."""
     from costflow.constants import EMPTY_PROJECT_BUCKET_ID
 
@@ -568,14 +574,19 @@ async def incoming_project_candidates(cur, *, source_key, rows, allocation_group
     if recognition_peers is not None:
         # Compare both sides before upsert/delete. A correction can remove the
         # only witness for yesterday's abbreviated address.
-        await cur.execute("""select sw_project_addr,desc_project,desc_project_addr,desc_reason,desc_details,
-                   remark,jsonb_build_object('_original_form',raw_json::jsonb->'_original_form') as raw_json
-            from source_transactions where org_id='local' and source_key=%s
-              and record_key=any(%s::text[]) and coalesce(is_deleted,0)=0""",
-            (source_key, sorted(key for _, key in incoming_keys)))
-        previous = await cur.fetchall()
-        changed = (observed ^ source_project_captions(previous)) | (
-            declared ^ source_project_captions(previous, declared_only=True))
+        if previous_captions is None or removed_keys:
+            await cur.execute("""select sw_project_addr,desc_project,desc_project_addr,desc_reason,desc_details,
+                       remark,jsonb_build_object('_original_form',raw_json::jsonb->'_original_form') as raw_json
+                from source_transactions where org_id='local' and source_key=%s
+                  and record_key=any(%s::text[]) and coalesce(is_deleted,0)=0""",
+                (source_key, sorted(key for _, key in incoming_keys)))
+            previous = await cur.fetchall()
+            previous_captions = source_project_captions(previous), source_project_captions(previous, declared_only=True)
+        changed = (observed ^ previous_captions[0]) | (declared ^ previous_captions[1])
+        # A duplicate declaration adds no address evidence. Replaying its
+        # unchanged peers would invalidate unrelated manual ledger decisions.
+        known = {r["original_name"] for r in projects if r.get("door_evidence")}
+        changed -= (declared - previous_captions[1]) & known
         recognition_peers.update(await address_evidence_peers(cur, changed))
         recognition_peers.difference_update(incoming_keys)
     if peers_only or not rows:

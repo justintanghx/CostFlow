@@ -862,12 +862,16 @@ def test_flow_patch_normalization_matches_full_contract_presentation(postgres_ds
                             nodes = [plan["Plan"]]
                             for node in nodes:
                                 nodes.extend(node.get("Plans", []))
-                            named = [node for node in nodes if node.get("Alias") == "named"]
+                            # The shared resolver materializes supplier identities upstream.
+                            # Neither read path may reassign a duplicate caption by name.
+                            lookups = [node for node in nodes if node.get("Relation Name") == "cloud_vendor_master"]
                             import json
 
-                            record_property("named_vendor_plan", json.dumps(named))
-                            assert named and all(node.get("Index Name") == "cloud_vendor_master_contract_name_idx"
-                                                 for node in named), named
+                            record_property("named_vendor_plan", json.dumps(lookups))
+                            assert assigned[0]["vendor"] == "Home Depot"
+                            assert {"contract_vendor", "contract_manual_vendor"} <= {n["Alias"] for n in lookups}
+                            assert all(n["Alias"] != "named" and "Index" in n["Node Type"]
+                                       for n in lookups), lookups
                         patch = normalize_runtime_snapshot("flow", {"details": rows})
                         return full["rows"], patch["rows"]
 
@@ -3479,7 +3483,7 @@ def test_published_allocation_display_basis_sql_matches_rows_without_fact_writes
                         query = """with data as (select %s::jsonb as value)
                         select """ + expression + """ as basis from data
                         cross join lateral jsonb_to_record(data.value->'leaf') leaf(
-                            split_basis text,project_name text,recognized_project_id text,
+                            split_basis text,project_name text,recognized_project_name text,recognized_project_id text,
                             recognized_project_state text,recognized_cost_code text,
                             recognized_cost_code_state text,split_amount numeric,
                             contract_allocation jsonb,warning_flags jsonb,is_user_modified boolean)
@@ -3621,7 +3625,7 @@ def test_published_basis_normal_flow_pages_queries_and_hashes_agree(postgres_dsn
                             packet = normalize_runtime_snapshot("flow", full)
                             assert canonical_flow_content_hash(packet["rows"]) == full["full_content_hash"]
                             packet_by_id = {row["row_id"]: row["values"] for row in packet["rows"]}
-                            assert packet_by_id["published-1-0"]["recognized_vendor_name"] == "Recipient A"
+                            assert packet_by_id["published-1-0"]["recognized_vendor_name"] == "Suggested Recipient A"
                             assert packet_by_id["published-1-0"]["_source_recognized_vendor_name"] == "Suggested Recipient A"
                             assert packet_by_id["published-1-0"]["vendor_name"] == "Suggested Recipient A"
                             by_id = {row["row_id"]: row for row in full["details"]}
@@ -3691,13 +3695,13 @@ def test_raw_project_flow_cursor_pages_keep_original_name_scope_and_authority(po
                     # Source totals stay 50 and 20. Split the second source's 20
                     # into two real ten-dollar fixture leaves in distinct groups.
                     await cur.execute("update business_flow_projection_leaf_rows set recognized_project_id='',"
-                        "recognized_project_state='unmatched',recognized_project_name='',project_name='125 Kirk Ave.' "
+                        "recognized_project_state='unmatched',recognized_project_name='125 Kirk Ave.',project_name='125 Kirk Ave.' "
                         "where record_key='published-1'")
                     await cur.execute("update business_flow_projection_leaf_rows set split_amount=10 where row_id='published-2-0'")
                     await cur.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,row_id,"
                         "level,sort_order,is_leaf,recognized_project_id,recognized_project_name,recognized_project_state,project_name,"
                         "recognized_cost_code,recognized_cost_code_state,cost_code,split_amount,output_revision) "
-                        "select org_id,source_key,record_key,record_id,'published-2-1',level,1,is_leaf,'','','unmatched','125 Kirk Ave',"
+                        "select org_id,source_key,record_key,record_id,'published-2-1',level,1,is_leaf,'','125 Kirk Ave','unmatched','125 Kirk Ave',"
                         "recognized_cost_code,recognized_cost_code_state,cost_code,10,output_revision "
                         "from business_flow_projection_leaf_rows where row_id='published-2-0'")
                     # The retained producer counts (source_key, standard ID),

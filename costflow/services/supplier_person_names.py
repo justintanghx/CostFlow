@@ -36,6 +36,7 @@ class PersonNames:
         self.targets = defaultdict(set)
         self.full_names = defaultdict(set)
         self.registered = defaultdict(set)
+        self.spaced_supplements = defaultdict(set)
         self.official = defaultdict(set)
         self.first_names = defaultdict(set)
         self.aliases = defaultdict(set)
@@ -62,6 +63,8 @@ class PersonNames:
                 continue
             self.first_names[parts[0]].add(parts[-1])
             if row.get("is_supplemental") and not match:
+                if len(parts) == 2:
+                    self.spaced_supplements["".join(parts)].add(key)
                 continue
             if match:
                 trade = match[2].strip()
@@ -96,6 +99,12 @@ class PersonNames:
         parts = key.split()
         if not parts or re.search(r"[,/&]|\band\b", raw, re.I):
             return ""
+        # Removing a space from an attested payee cannot turn a weak reverse
+        # spelling into a confirmed owner. Preserve direct and explicit aliases.
+        if (len(parts) == 1 and key not in self.official and key not in self.aliases
+                and key in self.spaced_supplements):
+            names = self.spaced_supplements[key]
+            return self.target(next(iter(names))) if len(names) == 1 else ""
         candidates = set(self.targets.get(key, ()))
         if (
             len(parts) == 2 and key not in self.official

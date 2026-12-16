@@ -2888,6 +2888,7 @@ class PostgresBusinessRepository:
                         incoming_projects = await incoming_project_candidates(cur,source_key=source_key,
                             rows=changes.changed_rows, allocation_groups=incoming_groups,
                             recognition_peers=recognition_peers, removed_keys=changes.removed_keys,
+                            previous_captions=changes.previous_project_captions,
                             peers_only=not (source_scope_v2 or has_contracts))
                         record_scope = tuple(sorted(set(record_scope) | recognition_peers))
                         if has_contracts:

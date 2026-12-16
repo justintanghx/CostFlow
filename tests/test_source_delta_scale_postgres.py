@@ -110,6 +110,7 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
             assert len(json.dumps(commit.model_dump()).encode()) < len(json.dumps(initial.model_dump()).encode())
             body_reads, sql_times, publisher_body_scopes, rollup_reads = [], {}, [], []
             directory_identity_reads = []
+            evidence_projections = []
             directory_identity_sql = " ".join((f"select project_id from {project_directory_sql()} project "
                 "where org_id=%s and coalesce(is_deleted,0)=0 order by project_id").lower().split())
             scoped_rollup_sql = " ".join(f"""select {project_group_sql()} as recognized_project_id,
@@ -252,11 +253,22 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
                 directory_identity = normalized == directory_identity_sql
                 if (not directory_identity and normalized.startswith("select")
                         and "raw_json" in normalized and "from source_transactions" in normalized):
-                    body_reads.append((normalized, params))
+                    if normalized.startswith("select caption as original_name,min(priority)"):
+                        assert params == {"org": "local"}
+                        evidence_projections.append((cur, ("original_name", "original_priority", "door_evidence")))
+                    elif normalized.startswith("select s.source_key,s.record_key,item->>'project' caption"):
+                        assert params == ("local",) and "item->>'work_description' ~*" in normalized
+                        evidence_projections.append((cur, ("source_key", "record_key", "caption", "work")))
+                    else:
+                        body_reads.append((normalized, params))
                 if "version.values as base_values" in normalized:
                     publisher_body_scopes.append(set(params[2]))
                 query_started = perf_counter()
                 result = await execute(cur, sql, params, **kwargs)
+                if evidence_projections and evidence_projections[-1][0] is cur:
+                    _, fields = evidence_projections[-1]
+                    assert tuple(col.name for col in cur.description) == fields
+                    evidence_projections[-1] = (None, fields)
                 if directory_identity:
                     # The directory embeds master.raw_json and a source EXISTS,
                     # but returns identities, not source bodies. Exempt only this
@@ -294,6 +306,7 @@ def test_25208_source_inventory_uploads_only_200_changed_bodies(postgres_dsn, mo
             assert len(evidence_reads) == 1
             assert evidence_reads[0][1][:2] == ("local", "speed_lark")
             assert len(body_reads) == 3
+            assert [fields[0] for _, fields in evidence_projections] == ["original_name", "source_key"]
             assert len(directory_identity_reads) == int(flow_delta)
             assert all("record_key=any(" in sql for sql, _ in body_reads)
             assert all(set(params[-1]) == set(checked.upload_record_keys) for _, params in body_reads)

@@ -7883,7 +7883,7 @@ _Index personal payees and their documented trade names without merging joint pa
 | function | `_variant `(private)`` | 14 |  |
 | class | `PersonNames` | 32 |  |
 | method | `PersonNames.__init__ `(private)`` | 33 |  |
-| method | `PersonNames.target` | 93 |  |
+| method | `PersonNames.target` | 96 |  |
 
 ### `costflow/services/supplier_recode.py`
 

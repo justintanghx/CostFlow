@@ -50,8 +50,8 @@ def test_metrics_real_api_three_tables_scoped_read_only(loaded_window, qapp, pos
                                      ("C", "SFH", "Ben")):
                 await conn.execute("insert into cloud_project_profile(org_id,project_id,project_type,cost_owner,"
                     "main_living_area,main_garage_area) values('local',%s,%s,%s,10,10)", (pid,kind,owner))
-            await conn.execute("insert into cloud_contract_ledger(id,org_id,project_id,contract_name,contract_amount) "
-                               "values('shared','local','project-1','Shared contract',600)")
+            await conn.execute("insert into cloud_contract_ledger(id,org_id,project_id,contract_name,contract_amount,award_status) "
+                               "values('shared','local','project-1','Shared contract',600,'中标')")
             for pid, amount in (("project-1",60),("B",120),("C",180),("D",240)):
                 await conn.execute("insert into cloud_contract_ledger_lines(id,org_id,contract_id,project_id,scope_cost_code,split_amount) "
                                    "values(%s,'local','shared',%s,'01-01-0010',%s)", (pid,pid,amount))
@@ -105,18 +105,17 @@ def test_metrics_real_api_three_tables_scoped_read_only(loaded_window, qapp, pos
                 assert all(key.split("::")[0] in ids for key in columns if "::" in key)
                 for row in table.rows[:-1]:
                     if "project-1" in ids:
-                        assert row.cells["project-1::dynamic"] == "120.00"
+                        assert row.cells["project-1::dynamic"] == "180.00"
                         suffix = "dynamic_per_building" if kind == "building" else "dynamic_per_benchmark"
-                        assert row.cells["project-1::" + suffix] == "6.00"
+                        assert row.cells["project-1::" + suffix] == "9.00"
                         if kind == "building":
-                            assert row.cells["project-1::dynamic_per_living"] == "12.00"
+                            assert row.cells["project-1::dynamic_per_living"] == "18.00"
                         else:
                             assert row.cells["project-1::qty"] == "20.00"
-                    else:
-                        for pid in ids:
-                            assert row.cells[pid + "::dynamic"] == ""
+                    for pid in set(ids) - {"project-1"}:
+                        assert row.cells[pid + "::dynamic"] == f"{expected_amounts[pid]:.2f}"
                 if "project-1" in ids:
-                    assert table.rows[-1].cells["project-1::dynamic"] == "120.00"  # hierarchy counted once
+                    assert table.rows[-1].cells["project-1::dynamic"] == "180.00"  # $120 paid plus $60 unlinked award, counted once
                 for col in table.columns:
                     if col.no_footer_sum:
                         assert not table.rows[-1].cells.get(col.key)

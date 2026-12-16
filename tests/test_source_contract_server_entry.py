@@ -46,7 +46,9 @@ def test_actual_rebuild_entry_replaces_wrong_automatic_tree_without_append():
         assert [entry[17] for entry in leaves] == [26970.69, 455.52]
         assert sum(round(entry[17] * 100) for entry in leaves) == 2742621
         assert all(not entry[4].startswith("wrong-old-") for entry in persisted)
-        assert all(json.loads(entry[-2])["contract_id"] == contract["contract_id"] for entry in leaves), [json.loads(entry[-2]) for entry in leaves]
+        framing, windows = (json.loads(entry[-2]) for entry in leaves)
+        assert framing["contract_id"] == contract["contract_id"] and framing["code"] == "06-11-0030"
+        assert not windows.get("contract_id") and windows["code"] == "08-50-0030"
         assert any("delete from business_flow_projection_leaf_rows" in sql for sql, _ in cursor.calls)
         outputs.append(persisted)
     assert outputs[0] == outputs[1]

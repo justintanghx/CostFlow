@@ -132,6 +132,10 @@ def test_original_name_scope_uses_real_leaves_and_retains_deleted_owners(
                     ('local','standard-manual-parent',9800,'shared',null,1,4,'Manual standard parent','MANUAL-PARENT','user',0),
                     ('local','standard-manual-child',9800,'shared','standard-manual-parent',3,5,'B','B','user',%s)""",
                     (parent_level, int(children_deleted), int(children_deleted), int(children_deleted)))
+                await cur.execute("update business_flow_projection_leaf_rows set recognized_project_name='Old own' "
+                                  "where row_id='raw-old'")
+                await cur.execute("update split_rows set recognized_project_name=project_name "
+                                  "where row_id in ('manual-parent','manual-raw')")
                 await cur.execute("select * from split_rows where record_key='shared' order by row_id")
                 manual_before = await cur.fetchall()
                 produced = _manual_projection_rows({"source_key": "speed_lark", "record_key": "shared"},

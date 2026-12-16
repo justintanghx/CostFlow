@@ -760,7 +760,7 @@ def _attribution_source_supplier_name(row: dict[str, Any]) -> str:
     """Use the same source-bound supplier observation as FLOW/vendor rebuild."""
     if row.get("supplier_recognition_state") != "unmatched" or row.get("vendor_is_manual"):
         return ""
-    if row.get("vendor_recognition_schema_version") in ("vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13", "vendor_names.v14", "vendor_names.v15"):
+    if row.get("vendor_recognition_schema_version") in ("vendor_names.v8", "vendor_names.v9", "vendor_names.v10", "vendor_names.v11", "vendor_names.v12", "vendor_names.v13", "vendor_names.v14", "vendor_names.v15", "vendor_names.v16"):
         return _text(row.get("vendor_name"))
     from costflow.integrations.source_flow_evidence import source_supplier_name
 
@@ -1123,8 +1123,18 @@ async def _synchronize_automatic_leaf_allocations(cur, leaves, contracts, overri
         previous = leaf.contract_allocation or {}
         from costflow.services.contract_source_allocation import selected_expense_work
 
-        selected_expense = selected_expense_work(previous, leaf.code)
         code_locked = leaf.row_id in protected_row_ids
+        baseline = authority_rows.get(leaf.row_id, {}).get("materialized_base_cost_code")
+        # The split writer stores the selected expense independently of both
+        # the automatic caption and the deductible contract line. Repair drift
+        # only when the original item, project, amount and base agree.
+        restore_expense = (not code_locked and leaf.row_id not in overrides and baseline in dictionary
+                and baseline != leaf.code and selected_expense_work(previous, baseline)
+                and previous.get("project_id") == leaf.project_id
+                and previous.get("amount_minor") == money_minor(leaf.amount))
+        if restore_expense:
+            leaf = replace(leaf, code=baseline)
+        selected_expense = selected_expense_work(previous, leaf.code)
         assigned = previous.get("contract_id")
         changed_owner = bool(assigned in by_contract and leaf.vendor_id and by_contract[assigned] != leaf.vendor_id)
         rebind_only = (code_locked and (changed_owner or "supplier_key" in previous and previous["supplier_key"] != leaf.vendor_id)
@@ -1133,7 +1143,6 @@ async def _synchronize_automatic_leaf_allocations(cur, leaves, contracts, overri
             refreshed.append(leaf)
             continue
         pool = candidates(leaf.project_id, leaf.vendor_id, leaf.source_supplier_name)
-        baseline = authority_rows.get(leaf.row_id, {}).get("materialized_base_cost_code")
         was_physical = previous.get("basis") == PHYSICAL_SINGLETON_BASIS
         vendor = vendors.get(leaf.row_id, "")
         # The correction writer cannot change leaf.cost_code. Require the old
@@ -1186,7 +1195,9 @@ async def _synchronize_automatic_leaf_allocations(cur, leaves, contracts, overri
             else:
                 allocation = automatic_leaf_allocation(leaf, pool, code_protected=code_locked, changed_owner=changed_owner)
         expense_code = leaf.code if selected_expense or allocation is None else allocation["code"]
-        if allocation is None or (leaf.contract_allocation == allocation and leaf.code == expense_code):
+        if restore_expense:
+            allocation = allocation or previous
+        elif allocation is None or (leaf.contract_allocation == allocation and leaf.code == expense_code):
             refreshed.append(leaf)
             continue
         refreshed.append(replace(leaf, code=expense_code, contract_allocation=allocation))

@@ -65,12 +65,11 @@ def test_each_leaf_keeps_single_cost_code():
     rec = Record(record_id=1, excel_row=2, raw=dict(_RAW), effective=dict(_RAW))
     rows = SplitEngine(ProjectIndex([]), CostCodeIndex([])).auto_split(rec)
     leaves = [r for r in rows if r.level == 3]
-    # Split identities exclude the display label, but never repair an unknown
-    # compact token or treat its matching English description as a known code.
+    # An empty catalog retains the compact source observation without confirming it.
     assert len(leaves) == 5
     assert all(r.cost_code == "006-1110" for r in leaves)
-    assert all(r.recognized_cost_code == "" for r in leaves)
-    assert all(r.recognized_cost_code_state == "unmatched" for r in leaves)
+    assert all(r.recognized_cost_code == "006-1110" for r in leaves)
+    assert all(r.recognized_cost_code_state == "original" for r in leaves)
     assert all("unknown_cost_code" in r.warning_flags for r in leaves)
     assert round(sum(r.split_amount for r in leaves), 2) == 2700.0
     assert rec.raw == _RAW

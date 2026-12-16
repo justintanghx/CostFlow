@@ -499,10 +499,16 @@ def test_original_name_group_reaches_financial_summary_without_changing_manual_r
                           'unmatched','01-01-0010',20,false,1),
                           ('local','speed_lark','request:202602130109',481578611471259461,'ignored-name',3,11,true,'Ignored','',
                           'ignored','01-01-0010',10,false,1)""")
+                    await cur.execute("update business_flow_projection_leaf_rows set recognized_project_name=project_name "
+                                      "where row_id in ('L3-9','raw-auto')")
+                    await cur.execute("update split_rows set recognized_project_name=project_name where row_id='L3-9'")
                     await cur.execute("""insert into business_vendor_resolution_rows(org_id,source_key,record_key,
                         record_id,raw_payee,recognized_vendor_id,recognized_vendor_name,recognized_vendor_state,
                         output_revision,flow_output_revision) values('local','speed_lark','request:202602130109',
                         481578611471259461,'Recipient A','A','Recipient A','confirmed',1,1)""")
+                    from business_api.vendor_supplier_jobs import VENDOR_RECOGNITION_SCHEMA_VERSION
+                    await cur.execute("update business_vendor_resolution_rows set recognition_schema_version=%s "
+                                      "where record_key='request:202602130109'", (VENDOR_RECOGNITION_SCHEMA_VERSION,))
                     supplier_leaves = await _resolved_leaf_rows(cur, project_ids=('raw:345 Morse',))
                     assert len(supplier_leaves) == 1 and supplier_leaves[0]['row_id'] == 'L3-9'
                     await cur.execute("select * from cloud_vendor_master where org_id='local'")

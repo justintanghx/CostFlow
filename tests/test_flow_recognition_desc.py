@@ -1,8 +1,4 @@
-"""Explicit source codes require exact dictionary identities; text-only cells may suggest.
-
-The source-code contract introduced in 9aa5bd50 supersedes compact-code repair
-and description fallback for unknown explicit codes. Keep the text-only
-description ranking covered without weakening that financial identity boundary.
+"""Resolve known legacy expense codes without guessing unknown codes from labels.
 """
 
 import pytest
@@ -25,9 +21,6 @@ def _index():
 @pytest.mark.parametrize(
     "cell",
     [
-        "006-1110 Framing Labor",
-        "033-7000 Electrical Utilities",
-        "033-7000",
         "6-11-10 Framing Labor",
         "99-99-9999 Framing Labor",
     ],
@@ -72,10 +65,16 @@ def test_code_first_still_wins_when_format_matches(cell):
     assert state == "confirmed"
 
 
-def test_compact_code_is_confirmed_only_as_its_exact_dictionary_identity():
+def test_known_compact_codes_use_current_expense_identity():
+    assert recognize_split_cost_code("006-1110 Framing Labor", "", _index()) == (
+        "06-11-0010", "框架 人工", "confirmed"
+    )
+    assert recognize_split_cost_code("033-7000", "Framing Labor", _index()) == (
+        "33-70-0000", "供电设施", "confirmed"
+    )
     idx = CostCodeIndex(
         [*_index().ordered, CostCodeEntry("033-7000", "Legacy Utilities", desc_zh="原始设施")]
     )
     assert recognize_split_cost_code("033-7000 Electrical Utilities", "Framing Labor", idx) == (
-        "033-7000", "原始设施", "confirmed"
+        "33-70-0000", "供电设施", "confirmed"
     )

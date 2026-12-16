@@ -88,7 +88,11 @@ def source_contract_supplier(head, packet, resolver):
     if "reviewed_obligation" in packet or "reviewed_obligation_sha256" in packet:
         return unchanged
     data = packet["source_contract"]
-    display = packet["display"]
+    display = packet.get("display")
+    raw_record = packet.get("raw_record")
+    if (not isinstance(display, dict) or not isinstance(raw_record, dict)
+            or not isinstance(raw_record.get("fields"), dict)):
+        return unchanged
     if uid != data.get("supplier_key", "") or name != display.get("vendor_name", ""):
         return unchanged
     evidence = packet.get("source_supplier")
