@@ -15,7 +15,7 @@ async def lock_supplier_master(cur):
     await cur.execute("select pg_advisory_xact_lock(%s)", (SUPPLIER_MASTER_LOCK,))
 
 
-async def supplier_import_identities(cur, rows):
+async def supplier_import_identities(cur, rows, *, trusted_master_source=False):
     """Keep the stable UID when a file uses a display number or a known name."""
     await cur.execute("select vendor_id,vendor_number,vendor_name,is_deleted,recognition_aliases from cloud_vendor_master "
                       "where org_id=%s order by vendor_id", ("local",))
@@ -27,7 +27,16 @@ async def supplier_import_identities(cur, rows):
         if number := str(row.get("vendor_number") or "").strip().casefold():
             numbers[number].append(row)
     # Import identity lookup keeps every retained UID; standard-preference recognition is separate.
-    resolver = supplier_resolver(active, prefer_standard=False)
+    # A registered directory owns numbered records. An expense spelling
+    # suggestion must never transfer that number to a different master.
+    literal = defaultdict(set)
+    if trusted_master_source:
+        for master in active:
+            for value in (master["vendor_name"], *(master.get("recognition_aliases") or [])):
+                if alias := str(value or "").strip().casefold():
+                    literal[alias].add(master["vendor_id"])
+    else:
+        resolver = supplier_resolver(active, prefer_standard=False)
     resolved = {}
     created = {}
     imported_numbers = {}
@@ -38,30 +47,42 @@ async def supplier_import_identities(cur, rows):
         display_number = str(incoming.get("vendor_number") or (source_id if source_id not in by_id else "")).strip()
         matches = numbers.get(display_number.casefold(), []) if display_number else []
         label = f"supplier_import_row_{incoming.get('source_row', number)}"
+        if trusted_master_source and not source_id and not display_number:
+            raise ValueError(f"{label}: supplier_source_identifier_required")
         if len(matches) > 1:
             raise ValueError(f"{label}: supplier_number_ambiguous")
         existing = by_id.get(source_id) or (matches[0] if matches else None)
         if existing is not None and matches and existing["vendor_id"] != matches[0]["vendor_id"]:
             raise ValueError(f"{label}: supplier_identity_conflict")
         key = name.casefold()
-        if key not in resolved:
+        if trusted_master_source:
+            owners = literal[key]
+            if existing is not None:
+                if owners and existing["vendor_id"] not in owners:
+                    raise ValueError(f"{label}: supplier_name_belongs_to_another_identity")
+            elif len(owners) > 1:
+                raise ValueError(f"{label}: supplier_name_ambiguous")
+            elif owners:
+                existing = by_id[next(iter(owners))]
+        elif key not in resolved:
             resolved[key] = resolver.resolve(name)
-        match = resolved[key]
-        if existing is None:
+        match = resolved.get(key)
+        if match is not None and existing is None:
             if match.state == "ambiguous":
                 raise ValueError(f"{label}: supplier_name_ambiguous: {name}")
             if match.state == "suggested":
                 raise ValueError(f"{label}: supplier_name_requires_confirmation: {name}")
             existing = by_id.get(match.vendor_id) if match.state == "confirmed" else None
-        elif match.state == "confirmed" and match.method == "exact_name" and match.vendor_id != existing["vendor_id"]:
+        elif match is not None and match.state == "confirmed" and match.method == "exact_name" and match.vendor_id != existing["vendor_id"]:
             raise ValueError(f"{label}: supplier_name_belongs_to_another_identity")
         if existing is not None:
             identity = existing["vendor_id"]
             display_number = display_number or str(existing.get("vendor_number") or "")
-            if not source_id and not incoming.get("vendor_number") and match.method != "exact_name":
+            if match is not None and not source_id and not incoming.get("vendor_number") and match.method != "exact_name":
                 name = existing["vendor_name"]  # A scope-only alias does not rename the standard supplier.
         else:
-            identity = created.setdefault(key, f"supplier-{uuid.uuid4().hex}")
+            identity = created.setdefault(display_number.casefold() if trusted_master_source else key,
+                                          f"supplier-{uuid.uuid4().hex}")
         if display_number:
             prior = imported_numbers.setdefault(display_number.casefold(), identity)
             if prior != identity:

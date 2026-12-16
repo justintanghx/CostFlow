@@ -268,6 +268,8 @@ class SecureImportService:
             import_type=request.import_type, filename=request.filename, upload_path=staged,
             form_key=request.form_key, snapshot_mode=request.snapshot_mode,
             identity_version=request.identity_version, import_mode=request.import_mode,
+            **({"registered_vendor_sheet": request.source_binding["worksheet_title"]}
+               if request.import_type == "vendor_master" and request.source_binding is not None else {}),
             **({"column_mapping":request.column_mapping} if request.column_mapping is not None else {}))
         from costflow.services.reviewed_contract_lots import bind_preview
         return bind_preview(self._repository, parsed)

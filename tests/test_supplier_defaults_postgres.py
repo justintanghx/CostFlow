@@ -24,6 +24,57 @@ async def _seed(repository):
                               "values('local','trade-supplier','Trade supplier')")
 
 
+def test_bound_vendor_directory_preview_validation_and_apply_share_identity(postgres_dsn, tmp_path):
+    _run_async(_bound_directory(postgres_dsn, tmp_path))
+
+
+async def _bound_directory(dsn, tmp_path):
+    from types import SimpleNamespace
+
+    from openpyxl import Workbook
+
+    from business_api.api_source_nightly_worker import _check_original_master_rows
+    from business_api.file_imports import _apply_rows
+    from business_api.secure_file_imports import ImportRequest, SecureImportService
+
+    repository = PostgresBusinessRepository(dsn)
+    try:
+        await _seed(repository)
+        async with repository._pool.connection() as conn:
+            await conn.execute("update cloud_vendor_master set source='manual', revision=revision+1 "
+                               "where vendor_id='trade-supplier'")
+        path = tmp_path / "master.xlsx"
+        book = Workbook()
+        book.active.append(["Vendor ID", "Vendor Name"])
+        book.active.append(["VEN999", "Other sheet"])
+        tab = book.create_sheet("Suppliers")
+        tab.append(["Vendor ID", "Vendor Name"])
+        tab.append(["VEN101", "Trade supplier"])
+        tab.append(["VEN102", "Trade supplier Inc."])
+        book.save(path)
+        request = ImportRequest("vendor_master", path.name, "local", source_binding={"worksheet_title": tab.title})
+        parsed = SecureImportService._parse_staged(SimpleNamespace(_repository=repository), request, str(path))
+        rows = parsed.rows
+        assert [row["vendor_id"] for row in rows] == ["VEN101", "VEN102"]
+        await repository.validate_supplier_import(rows, trusted_master_source=True)
+        with pytest.raises(ValueError, match="supplier_source_identifier_required"):
+            await repository.validate_supplier_import([{"vendor_name": "Unbound"}], trusted_master_source=True)
+        async with repository._pool.connection() as conn, conn.cursor() as cur:
+            for expected in (2, 0):
+                assert await _check_original_master_rows(cur, parsed, {})
+                changes = []
+                await _apply_rows(cur, parsed, user=None, changed_master_rows=changes, trusted_master_source=True)
+                assert len(set(changes)) == expected
+            await cur.execute("select vendor_id,source from cloud_vendor_master "
+                              "where vendor_number in ('VEN101','VEN102') order by vendor_number")
+            original, other = await cur.fetchall()
+            assert original == {"vendor_id": "trade-supplier", "source": "manual"}
+            assert other["vendor_id"] != original["vendor_id"]
+            assert other["source"] == "file_import"
+    finally:
+        await repository._pool.close()
+
+
 async def _row(repository):
     async with repository._pool.connection() as conn:
         async with conn.cursor() as cur:

@@ -3518,7 +3518,7 @@ class PostgresBusinessRepository:
                 row = await cur.fetchone()
                 return int(row["revision"]) if row else 0
 
-    async def validate_supplier_import(self, rows):
+    async def validate_supplier_import(self, rows, *, trusted_master_source=False):
         """Reject invalid explicit codes before offering an import confirmation."""
         from .supplier_master import supplier_import_identities
         from .supplier_scope_codes import supplier_import_defaults
@@ -3526,7 +3526,7 @@ class PostgresBusinessRepository:
         async with self._pool.connection() as conn:
             async with conn.cursor() as cur:
                 await supplier_import_defaults(cur, rows)
-                await supplier_import_identities(cur, rows)
+                await supplier_import_identities(cur, rows, trusted_master_source=trusted_master_source)
 
     async def preview_source_import(
         self,

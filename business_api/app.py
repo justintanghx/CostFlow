@@ -3919,7 +3919,9 @@ def create_app(
 
     if os.environ.get("BUSINESS_API_PROJECT_DIRECTORY_RUNTIME_ENABLED", "0") == "1":
         from .api_project_directory_runtime import install_project_directory_runtime
+        from .api_source_nightly_worker import install_vendor_master_runtime
         install_project_directory_runtime(app, _require_user)
+        install_vendor_master_runtime(app)
     if os.environ.get("BUSINESS_API_SOURCE_CONTRACT_RUNTIME_ENABLED", "0") == "1":
         from .source_contract_sync import install_source_contract_runtime
         install_source_contract_runtime(app, _require_user)

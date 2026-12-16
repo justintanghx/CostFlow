@@ -131,6 +131,7 @@ def parse_import_path(
     identity_version: str = "",
     import_mode: str = "incremental",
     column_mapping: dict | None = None,
+    registered_vendor_sheet: str | None = None,
 ) -> ParsedImportFile:
     """Parse an already-authorized, staged upload without rereading its source stream."""
     clean_type = str(import_type or "").strip()
@@ -156,7 +157,8 @@ def parse_import_path(
         raise ValueError(f"unsupported import_type for server-side file import: {clean_type}")
     if column_mapping is not None and clean_type not in {"vendor_master", "project_budget"}:
         raise ValueError("column_mapping_only_supported_for_suppliers")
-    return _parse_business_import(clean_type, safe_name, upload_path, column_mapping=column_mapping)
+    return _parse_business_import(clean_type, safe_name, upload_path, column_mapping=column_mapping,
+                                  registered_vendor_sheet=registered_vendor_sheet)
 
 
 def _write_upload(stream: BinaryIO, upload_path: str, *, max_bytes: int) -> None:
@@ -263,7 +265,8 @@ def _with_source_identity(
     return row
 
 
-def _parse_business_import(import_type: str, safe_name: str, upload_path: str, *, column_mapping=None) -> ParsedImportFile:
+def _parse_business_import(import_type: str, safe_name: str, upload_path: str, *, column_mapping=None,
+                           registered_vendor_sheet=None) -> ParsedImportFile:
     if import_type == "contract_ledger" and safe_name.lower().endswith(".json"):
         from .source_contract_import import SOURCE_KIND, parse_capture_manifest
         with open(upload_path, encoding="utf-8-sig") as source:
@@ -285,6 +288,12 @@ def _parse_business_import(import_type: str, safe_name: str, upload_path: str, *
     if import_type == "vendor_master":
         from costflow.services.supplier_import_mapping import mapped_supplier_rows
 
+        # Lark exports the whole workbook, including unrelated customer tabs.
+        # Select the registered tab before detecting headers or validating rows.
+        if registered_vendor_sheet is not None:
+            sheets = [sheet for sheet in sheets if sheet[0] == registered_vendor_sheet]
+            if len(sheets) != 1:
+                raise ValueError("api_original_file_target_sheet_changed")
         rows = (mapped_supplier_rows(sheets, column_mapping) if column_mapping is not None else
                 _parse_table_rows(sheets, VENDOR_MASTER_ALIASES))
         parsed = _parsed(import_type, safe_name, rows)
@@ -769,6 +778,7 @@ async def apply_business_file_import(
             else:
                 rows_imported = await _apply_rows(
                     cur, parsed, user=user, changed_master_rows=changed_master_rows,
+                    trusted_master_source=source_binding is not None and parsed.import_type == "vendor_master",
                     changed_budget_projects=changed_budget_projects,
                     source_contract_preparation=source_contract_preparation, changed_contract_owners=changed_contract_owners,
                 )
@@ -1177,6 +1187,7 @@ async def _apply_rows(
     *,
     user: UserContext,
     changed_master_rows: list[str] | None = None,
+    trusted_master_source: bool = False,
     changed_budget_projects: list[str] | None = None,
     source_contract_preparation=None,
     changed_contract_owners=None,
@@ -1192,7 +1203,8 @@ async def _apply_rows(
     if parsed.import_type == "project_master":
         return await _apply_project_master(cur, parsed.rows, changed_rows=changed_master_rows)
     if parsed.import_type == "vendor_master":
-        return await _apply_vendor_master(cur, parsed.rows, changed_rows=changed_master_rows)
+        return await _apply_vendor_master(cur, parsed.rows, changed_rows=changed_master_rows,
+                                          trusted_master_source=trusted_master_source)
     if parsed.import_type == "cost_code_dict":
         return await _apply_cost_code_dict(cur, parsed.rows, changed_rows=changed_master_rows)
     if parsed.import_type == "project_area":
@@ -1385,6 +1397,7 @@ async def _apply_project_master(
 
 async def _apply_vendor_master(
     cur: Any, rows: list[dict[str, Any]], *, changed_rows: list[str] | None = None,
+    trusted_master_source: bool = False,
 ) -> int:
     # Supplier numbers are identifiers, never display-name fallbacks.  Validate
     # the complete batch before the first write so a missing direct name cannot
@@ -1396,7 +1409,7 @@ async def _apply_vendor_master(
 
     await lock_supplier_master(cur)
     defaults = await supplier_import_defaults(cur, rows)
-    identities = await supplier_import_identities(cur, rows)
+    identities = await supplier_import_identities(cur, rows, trusted_master_source=trusted_master_source)
     count = 0
     now = _now()
     for row, (codes, manual), (vendor_id, number, name) in zip(rows, defaults, identities, strict=True):
@@ -1424,7 +1437,8 @@ async def _apply_vendor_master(
                     else excluded.scope_cost_codes end,
                 scope_codes_manual = excluded.scope_codes_manual or cloud_vendor_master.scope_codes_manual,
                 raw_json = excluded.raw_json,
-                source = excluded.source,
+                source = case when %s and cloud_vendor_master.source='manual'
+                    then cloud_vendor_master.source else excluded.source end,
                 updated_at = excluded.updated_at,
                 revision = cloud_vendor_master.revision + 1,
                 is_deleted = 0,
@@ -1440,7 +1454,9 @@ async def _apply_vendor_master(
                      when cloud_vendor_master.scope_codes_manual or excluded.scope_of_work='' then cloud_vendor_master.scope_cost_codes
                      else excluded.scope_cost_codes end,
                    excluded.scope_codes_manual or cloud_vendor_master.scope_codes_manual,
-                   false,excluded.raw_json,excluded.source,excluded.is_deleted,excluded.deleted_at)
+                   false,excluded.raw_json,case when %s and cloud_vendor_master.source='manual'
+                       then cloud_vendor_master.source else excluded.source end,
+                   excluded.is_deleted,excluded.deleted_at)
             returning revision
             """,
             (
@@ -1455,6 +1471,8 @@ async def _apply_vendor_master(
                 _json(row),
                 now,
                 now,
+                trusted_master_source,
+                trusted_master_source,
             ),
         )
         revision_row = await cur.fetchone()

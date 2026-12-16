@@ -730,6 +730,36 @@ def build_scheduled_original_master_import_factory(*, app, source_id):
         scheduled_authorizer=authorizer, schedule=schedule)(app=app, source_id=source_id)
 
 
+def install_vendor_master_runtime(app):
+    """Run the registered vendor schedule with its own actor and durable claims."""
+    if any(os.environ.get(key, "0") != "1" for key in (
+        FEATURE, "BUSINESS_API_LARK_API_SYNC_ENABLED", "BUSINESS_API_LARK_ATOMIC_PUBLISH_ENABLED",
+    )):
+        return
+    adapter = build_scheduled_original_master_import_factory(app=app, source_id="vendor_master")
+    worker = ApiSourceNightlyWorker(
+        app.state.repository, user=None, source_id=adapter.source_id, schedule=adapter.schedule,
+        collector=adapter.collect, publisher=adapter.publish, actor_resolver=adapter.resolve_actor,
+        reconcile=adapter.reconcile_pending,
+    )
+    app.state.vendor_master_worker = worker
+    app.state.vendor_master_task = None
+    stop = asyncio.Event()
+
+    async def start():
+        if app.state.vendor_master_task is not None:
+            raise RuntimeError("vendor_master_worker_already_started")
+        app.state.vendor_master_task = asyncio.create_task(worker.run(stop), name="api-source-vendor-master")
+
+    async def shutdown():
+        stop.set()
+        if app.state.vendor_master_task is not None:
+            await app.state.vendor_master_task
+
+    app.router.add_event_handler("startup", start)
+    app.router.add_event_handler("shutdown", shutdown)
+
+
 async def _check_original_master_rows(cur, parsed, source_binding):
     """Reuse original identity/parent checks; refuse unattended manual overwrites."""
     if parsed.import_type == "project_master":
