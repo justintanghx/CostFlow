@@ -36,7 +36,7 @@ async def _evidence_gaps(conn, settings, template, as_of, *, run_id=None):
             where s.org_id=%(org)s and s.source_key=%(source)s and coalesce(s.is_deleted,0)=0
               and nullif(btrim(s.request_no),'') is not null
         ), candidates as (
-            select b.*, a.observed_at, a.applied,
+            select b.*, a.observed_at, a.applied, a.processing_error,
                 (%(source)s='payment_lark' and not (b.packet ? 'payment_controls')) as needs_controls,
                 -- A signed file reference does not prove its worksheet was read.
                 -- An explicit refresh can retry an unresolved table once, even
@@ -75,7 +75,11 @@ async def _evidence_gaps(conn, settings, template, as_of, *, run_id=None):
               and (a.applied_record_key is null or a.applied_record_key=b.record_key)
         )
         select packet->>'instance_code' as code, request_no, needs_controls from candidates c
-        where needs_controls or retry_table or observed_at is null or (observed_at<%(today)s and (missing or not applied or
+        -- A committed capture can outlive its lease before the source import
+        -- commits. Resume that exact binding even on the day of observation.
+        where needs_controls or retry_table or observed_at is null
+            or (not applied and processing_error is null)
+            or (observed_at<%(today)s and (missing or not applied or
             (observed_at < %(today)s - interval '7 days' and (
               exists (select 1 from business_flow_projection_leaf_rows l
                       where l.org_id=%(org)s and l.source_key=%(source)s and l.record_key=c.record_key
@@ -89,7 +93,8 @@ async def _evidence_gaps(conn, settings, template, as_of, *, run_id=None):
                          where v.org_id=%(org)s and v.source_key=%(source)s and v.record_key=c.record_key
                              and not coalesce(v.is_user_override,false)
                              and nullif(btrim(v.recognized_vendor_name),'') is null)))))
-        order by needs_controls desc, retry_table desc, (observed_at is null or missing or not applied) desc,
+        order by (applied is false and processing_error is null) desc,
+                 needs_controls desc, retry_table desc, (observed_at is null or missing or not applied) desc,
                  observed_at nulls first,md5(record_key || %(today)s::text)
         limit %(probe)s
         """, params)).fetchall()
@@ -137,7 +142,15 @@ async def _missing_creation_window(conn, settings, template, before_ms):
           and not exists (select 1 from business_native_approval_windows w
               where w.org_id=s.org_id and w.tenant_key=%s and w.approval_code=%s
                 and to_char(to_timestamp(w.start_ms/1000) at time zone 'UTC','YYYYMMDD')=left(s.request_no,8)
-                and w.end_ms-w.start_ms=86400000 and w.complete)
+                and w.end_ms-w.start_ms=86400000
+                -- A completely read day with only ambiguous legacy parents
+                -- has no further IDs to discover. Keep its failed instances
+                -- on the historical retry rotation, without starving later days.
+                and (w.complete or (w.listing_complete and w.listed=w.read_count
+                     and jsonb_array_length(w.failed)>0
+                     and not exists (select 1 from jsonb_array_elements(w.failed) failure
+                         where failure->'provider_read' is distinct from 'true'::jsonb
+                            or failure->>'reason' is distinct from 'native_approval_legacy_identity_conflict'))))
         order by day
         """, (settings.org_id, CHANNELS[str(template)], settings.tenant_key, settings.tenant_key,
               settings.tenant_key, template))).fetchall()

@@ -218,6 +218,28 @@ def test_native_page_add_update_recall_and_replay(postgres_dsn, nightly, monkeyp
                 async with repo._pool.connection() as conn:
                     coverage=await (await conn.execute("select complete,listed,read_count,failed from business_native_approval_windows")).fetchone()
                     assert dict(coverage)=={"complete":True,"listed":1,"read_count":1,"failed":[]}
+                    from business_api.native_approval_schedule import (
+                        _evidence_gaps,
+                        _missing_creation_window,
+                    )
+
+                    async with conn.transaction(force_rollback=True):
+                        await conn.execute("update business_native_approval_instances set applied=false,observed_at=now()")
+                        today = (await (await conn.execute("select date_trunc('day', now()) as t")).fetchone())["t"]
+                        codes, _ = await _evidence_gaps(conn, settings, template, today)
+                        assert codes == {code: "T123"}
+                        await conn.execute("""update source_transactions set request_no='202501140073',
+                            raw_json='{}',revision=revision+1 where request_no='T123'""")
+                        start_ms = 1736812800000
+                        failure = {"instance_code": code, "reason": "native_approval_legacy_identity_conflict"}
+                        for read in (False, True):
+                            await conn.execute("""update business_native_approval_windows
+                                set start_ms=%s,end_ms=%s,complete=false,listing_complete=true,failed=%s""",
+                                (start_ms, start_ms+86400000, Jsonb([{**failure, "provider_read": read}])))
+                            day = await _missing_creation_window(conn, settings, template, start_ms+86400000)
+                            assert day == (None if read else (start_ms, start_ms+86400000))
+                        pending = await (await conn.execute("select complete,failed from business_native_approval_windows")).fetchone()
+                        assert not pending["complete"] and pending["failed"] == [{**failure, "provider_read": True}]
                     # The creation window is already complete. An older archive
                     # whose business binding failed must still get a direct GET.
                     await conn.execute("""update business_native_approval_instances
