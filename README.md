@@ -9,9 +9,9 @@
 Integrates project budgets, contracts, approvals, and payments to support cost tracking, multidimensional analysis, and reconciliation.
 
 <!-- release:start -->
-**Published desktop release: [2.4.38](https://github.com/justintanghx/CostFlow/tree/v2.4.38) · Windows x64**
+**Published desktop release: [2.4.39](https://github.com/justintanghx/CostFlow/tree/v2.4.39) · Windows x64**
 
-[Download Windows installer (Full Setup)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.38.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.38)
+[Download Windows installer (Full Setup)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.39.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.39)
 
 For a new installation, use Full Setup above. For an existing installation, use the in-app update prompt.
 <!-- release:end -->
@@ -73,12 +73,14 @@ The repository is private, so source and GitHub release pages require repository
 ## Published version and direction
 
 <!-- highlights:start -->
-**Available in 2.4.38**
+**Available in 2.4.39**
 
-- Offline business views share repeated data while retaining every view and its search and filter data.
-- Repacking the same business snapshot preserves the identity of existing local updates.
+- Historical and new expenses use the same project identity for grouping and cost allocation.
+- Addresses retain their full lot and unit when mapped to the configured accounting project.
+- Payment and Speed sync fills missing form details and links. Ramp imports use the same supplier and cost code rules.
+- Expenses keep their selected cost code. Only a unique eligible contract offsets the payment.
 
-Published source: [`0e7e20488649`](https://github.com/justintanghx/CostFlow/commit/0e7e204886490a9be8729a4f1201590e138344f2).
+Published source: [`e78b22c28b30`](https://github.com/justintanghx/CostFlow/commit/e78b22c28b30fb12859cf66391f14e7376e622da).
 <!-- highlights:end -->
 
 **Planned work:** continue improving review clarity, large-data responsiveness, integration reliability, and account experience. Version 3.0 work is in development; it is not included in the published capabilities described here. Priorities and release timing remain subject to verification.

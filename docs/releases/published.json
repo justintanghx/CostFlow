@@ -1,9 +1,9 @@
 {
-  "version": "2.4.38",
-  "source_commit": "0e7e204886490a9be8729a4f1201590e138344f2",
+  "version": "2.4.39",
+  "source_commit": "e78b22c28b30fb12859cf66391f14e7376e622da",
   "full_package": {
-    "name": "CostFlow-2.4.38-4d018fdd8721-full.nupkg",
-    "sha256": "4d018fdd872129b910a87ce095783bac3c306fa5a97db944442dd4f482c9dd59",
-    "size": 2475241673
+    "name": "CostFlow-2.4.39-b48116b1c339-full.nupkg",
+    "sha256": "b48116b1c3397fe9118a31c02cd7111a7e74def84d2e3cac826aa5df5d3ff1be",
+    "size": 3185272752
   }
 }

@@ -9,9 +9,9 @@
 整合项目预算、合同、审批及付款数据，支持动态成本追踪、多维度分析与成本核对。
 
 <!-- release:start -->
-**桌面端已发布版本：[2.4.38](https://github.com/justintanghx/CostFlow/tree/v2.4.38) · Windows x64**
+**桌面端已发布版本：[2.4.39](https://github.com/justintanghx/CostFlow/tree/v2.4.39) · Windows x64**
 
-[下载 Windows 安装程序（Full Setup）](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.38.exe) · [源码标签](https://github.com/justintanghx/CostFlow/tree/v2.4.38)
+[下载 Windows 安装程序（Full Setup）](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.39.exe) · [源码标签](https://github.com/justintanghx/CostFlow/tree/v2.4.39)
 
 首次安装请使用上方 Full Setup；已安装用户请使用软件内的更新提示。
 <!-- release:end -->
@@ -73,12 +73,14 @@ CostFlow 将 Lark 和 Ramp 导出的记录整理到共享成本工作台。团�
 ## 已发布版本与后续方向
 
 <!-- highlights:start -->
-**2.4.38 已发布能力**
+**2.4.39 已发布能力**
 
-- 离线业务视图共享重复内容，全部视图及其搜索和筛选数据继续保存在本机。
-- 同一份业务数据重新打包后，客户端继续使用已有的本地增量。
+- 历史费用和新增费用按同一项目身份归集。
+- 地址保留完整 Lot 和 Unit，合同按现有父子核算选项归属。
+- Payment 和 Speed 同步时自动补取原单明细和链接，Ramp 导入共用供应商与科目识别规则。
+- 保留原单选定的费用科目，仅对能唯一对应的有效合同扣重。
 
-已发布源码: [`0e7e20488649`](https://github.com/justintanghx/CostFlow/commit/0e7e204886490a9be8729a4f1201590e138344f2).
+已发布源码: [`e78b22c28b30`](https://github.com/justintanghx/CostFlow/commit/e78b22c28b30fb12859cf66391f14e7376e622da).
 <!-- highlights:end -->
 
 **后续方向：** 持续改善审阅清晰度、大数据量响应、整合可靠性及账户体验。3.0 仍在开发，不属于本文列出的已发布能力；具体优先级与发版时间以验证结果为准。
