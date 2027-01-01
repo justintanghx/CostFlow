@@ -318,6 +318,7 @@ def read_project_input_status(fetchall, *, org_id, project_id):
 
 def require_ready_project_inputs(statuses):
     if any(status["state"] in {"failed", "unsealed"} for status in statuses.values()):
+        print("CHECK-BLOCKED", [(r["state"], r["financial_revision"], r["display_revision"], bool(r["input_proof"])) for r in statuses.values()], flush=True)
         raise ReadModelUnavailable("project financial inputs require a complete successful publication")
     if any(status["state"] == "pending" for status in statuses.values()):
         raise ReadModelPending("project financial inputs are being published")

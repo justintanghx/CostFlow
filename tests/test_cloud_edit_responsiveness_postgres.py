@@ -376,7 +376,16 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                 try:
                     expected = accept_project_fields(windows, runtimes, qapp, repository, run, record_property)
                 except AssertionError:
-                    print("Read failure origins", read_failures[-12:])
+                    print("Read failure origins", read_failures[-2:])
+                    async def inspect_fixture():
+                        async with repository._pool.connection() as conn:
+                            data = await (await conn.execute("""select job.status, job.job_type, m.entity_type,
+                                   job.request_scope->'financial_scope_pending' as pending, job.attempts
+                                from business_compute_jobs job left join business_mutations m using (audit_id)
+                                order by job.created_at desc limit 12""")).fetchall()
+                            for job in data:
+                                print("CHECK-JOB", tuple(dict(job).values()))
+                    run(inspect_fixture())
                     if worker_future.done():
                         worker_future.result()
                     raise

@@ -509,6 +509,10 @@ def project_input_proofs_are_current(fetchall, *, org_id, proofs_by_project):
     rows = fetchall("select scope_key,revision from business_dependency_revisions "
                     "where org_id=%s and scope_key=any(%s::text[])", (org_id, sorted(keys)))
     current = _version_rows(rows, keys)
+    for index, versions in enumerate(expected.values()):
+        bad = [(key.partition(":")[0], value, current[key]) for key, value in versions.items() if current[key] != value]
+        if bad:
+            print("CHECK-DIFFERENCE", index, bad, flush=True)
     return {project: all(current[key] == value for key, value in versions.items())
             for project, versions in expected.items()}
 
