@@ -3,7 +3,7 @@
   "repository": "justintanghx/CostFlow",
   "archive": {
     "repository": "justintanghx/CostFlow-CI-Fixtures",
-    "commit": "7c1c0d1a4fd268ba9a33d9c10058afa27d6db736",
+    "commit": "54b712f30c6b6b9306baac09549efc50bdbe9893",
     "bytes": 117535744,
     "sha256": "5d33feab7c3795326279b1844fcd4aeac679e44186f495397a05ade3b96d7366",
     "image_ids": [
@@ -11,14 +11,14 @@
       "sha256:bd839f907fce60ec68236c0742ba5dd82b7a7293e26a38fafd8aaf96a5ab58b1"
     ],
     "pins": {
-      "recognition-policy-forward-overlay/provenance.json": "1f5237cbffec958c8bac90e376446b32442e2083ab99ef7472786eb0b44766f8",
-      "recognition-policy-forward-overlay/source-pins.json": "d3fd791b0012e6c747024ab0557d1fed203ee587704f59793c5af286246dfa83",
-      "recognition-policy-rollback-overlay/provenance.json": "91de6e4d9db25d0007dddb81e6f6b789eafc9955f5dfb00881dd5da66eb6c978",
-      "recognition-policy-rollback-overlay/source-pins.json": "49fedcb781fef25a8d0af622d04c79651105519347ce2c2c735048e8512deb6a"
+      "recognition-policy-forward-overlay/provenance.json": "747cd4c2427795ea8661da0a7cf38b352c0fe4f0fdb4f8bbfb498ba661113d8b",
+      "recognition-policy-forward-overlay/source-pins.json": "10e3837adaac8b1aea0f9a79fbb240a1ecc52ea193a97338ef008722887856c5",
+      "recognition-policy-rollback-overlay/provenance.json": "920d978e522882f90622b9d88a39c37be6cbf42b7cbc05c3a7ff1a1287c989ed",
+      "recognition-policy-rollback-overlay/source-pins.json": "9ca07d0e9828f5cb3cdf0c47fd59082ba2bcca857c464254efae986691ff3c02"
     },
     "review": {
       "decision": "approved-for-dedicated-private-repository-and-restricted-actions-read",
-      "audit_report_sha256": "0651271dcd8a803df265030703b7520ab91b6e586e18f4c17cf4c8ace8dc7235"
+      "audit_report_sha256": "ca6eb7c3eccdf10cce90e2edd1da00d9fdbbd4f682a5a2360521bf545ea63a88"
     },
     "parts": [
       {

@@ -1,6 +1,6 @@
 # CostFlow Development Reference
 
-- Current release line: `2.4.39 candidate` (build via `scripts/release.ps1`, publish via `scripts/release_226_tail.py`, gate via `scripts/check.ps1`).
+- Current release line: `2.4.40 candidate` (build via `scripts/release.ps1`, publish via `scripts/release_226_tail.py`, gate via `scripts/check.ps1`).
 - Architectural boundaries, frozen files, path hygiene, and encoding rules are enforced automatically in `tests/test_repo_invariants.py`, `tests/test_architecture_boundaries.py`, and `tests/test_business_api_import_boundaries.py`.
 
 ## Expense project identity

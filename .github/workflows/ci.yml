@@ -129,7 +129,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: justintanghx/CostFlow-CI-Fixtures
-          ref: 7c1c0d1a4fd268ba9a33d9c10058afa27d6db736
+          ref: 54b712f30c6b6b9306baac09549efc50bdbe9893
           path: .ci-private-input
           persist-credentials: false
           ssh-key: ${{ secrets.POLICY_FIXTURE_READ_KEY }}

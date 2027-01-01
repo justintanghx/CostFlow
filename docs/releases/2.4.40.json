@@ -1,0 +1,29 @@
+{
+  "version": "2.4.40",
+  "highlights": {
+    "en": [
+      "Windows installations can check GitHub for updates and verify split packages before applying them.",
+      "The updater checks the original mirror when the GitHub index is temporarily unreachable. Existing update source settings take priority."
+    ],
+    "zh-CN": [
+      "Windows 安装版支持从 GitHub 检查更新，下载分片后逐片校验，再校验合并后的完整安装包。",
+      "GitHub 更新清单暂时无法访问时，客户端会尝试原更新渠道。已配置的更新地址仍优先使用。"
+    ]
+  },
+  "source_paths": [
+    "costflow/services/github_channel.py",
+    "costflow/services/velopack_bridge.py",
+    "costflow/services/update_checker.py",
+    "costflow/views/login_update_panel.py",
+    "scripts/Install-CostFlow.ps1"
+  ],
+  "review_sha256": {
+    "README.md": "acf1691227a9a10dc12ef406a585035b488d44432557732cc647b1b0c13e2aa3",
+    "README.zh-CN.md": "509d9e8d8ad06d85032f6934ddb7d0541228930fd0cce7b8e00e3bae733128a2",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
+    "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
+    "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
+    "docs/assets/costflow-architecture-en.svg": "e3f32a306143579e3f0aef804bc22a1fa56c3a81106ae860f0a2dee4713eb857",
+    "docs/assets/costflow-architecture-zh.svg": "9ab738593b74235b40f376fc0daa0fc3a53326e23b9739fb094798e69c54f233"
+  }
+}

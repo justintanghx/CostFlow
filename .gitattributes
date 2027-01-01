@@ -1,0 +1,3 @@
+# Keep the audited policy pins byte-identical across Windows and Linux.
+tests/fixtures/retained_policy_images/*/provenance.json text eol=lf
+tests/fixtures/retained_policy_images/*/source-pins.json text eol=lf
