@@ -225,3 +225,60 @@ def test_supply_lock_rejects_duplicate_identity_fields(tmp_path):
     path.write_text('{"version":1,"version":1}')
     with pytest.raises(RuntimeError, match="Duplicate"):
         supply.validated_lock(path)
+
+
+def test_private_fixture_stays_pinned_and_corrupt_bytes_never_reach_docker(tmp_path):
+    lock = json.loads((supply.ROOT / "config/ci_retained_policy_images.json").read_bytes())
+    archive = lock["archive"]
+    assert lock["version"] == 2
+    assert archive["repository"] == "justintanghx/CostFlow-CI-Fixtures"
+    assert archive["image_ids"] == list(supply.IMAGE_IDS)
+    assert archive["pins"] == supply.pin_hashes()
+    assert len(archive["parts"]) >= 2
+    path = tmp_path / "lock.json"
+
+    def validated():
+        path.write_text(json.dumps(lock))
+        return supply.validated_lock(path)
+
+    assert validated() == archive
+    for item, key, value in (
+        (archive, "repository", supply.REPOSITORY),
+        (archive, "commit", "main"),
+        (archive["review"], "decision", "pending"),
+        (archive["parts"][0], "name", "../outside"),
+        (archive["parts"][0], "bytes", -1),
+        (archive["parts"][0], "sha256", "absent"),
+        (archive, "pins", {}),
+        (archive, "image_ids", []),
+    ):
+        saved = item[key]
+        item[key] = value
+        with pytest.raises(RuntimeError):
+            validated()
+        item[key] = saved
+
+    source = tmp_path / "fixture"
+    source.mkdir()
+    report = b"test-only review"
+    (source / "audit.json").write_bytes(report)
+    archive["review"]["audit_report_sha256"] = hashlib.sha256(report).hexdigest()
+    archive["sha256"] = hashlib.sha256(b"abcdef").hexdigest()
+    archive["bytes"] = 6
+    archive["parts"] = [
+        {"name": f"originals.tar.part{i:03}", "sha256": hashlib.sha256(data).hexdigest(), "bytes": 3}
+        for i, data in enumerate([b"abc", b"def"], 1)
+    ]
+    first = source / "originals.tar.part001"
+    first.write_bytes(b"abc")
+    last = source / "originals.tar.part002"
+    last.write_bytes(b"bad")
+    with pytest.raises(RuntimeError):
+        supply.assemble_private(source, tmp_path / "bad.tar", validated())
+    last.write_bytes(b"def")
+    target = tmp_path / "ok.tar"
+    supply.assemble_private(source, target, validated())
+    assert target.read_bytes() == b"abcdef"
+    (source / "audit.json").write_bytes(b"changed")
+    with pytest.raises(RuntimeError):
+        supply.assemble_private(source, tmp_path / "unreviewed.tar", validated())

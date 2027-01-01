@@ -98,6 +98,9 @@ jobs:
             ${{ runner.temp }}/costflow-ci-postgres.log
 
   postgres-linux:
+    environment: retained-policy-read
+    permissions:
+      contents: read
     # Recovery and retained policy consumers require real owned Linux containers.
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -122,11 +125,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libegl1 libgl1 libglib2.0-0 libxkbcommon-x11-0 libxcb-cursor0
           pip install -r requirements-dev.txt -r business_api/requirements.txt
+      - name: Read pinned original images from the private fixture repository
+        uses: actions/checkout@v6
+        with:
+          repository: justintanghx/CostFlow-CI-Fixtures
+          ref: 7c1c0d1a4fd268ba9a33d9c10058afa27d6db736
+          path: .ci-private-input
+          persist-credentials: false
+          ssh-key: ${{ secrets.POLICY_FIXTURE_READ_KEY }}
       - name: Load audited original policy images from the private repository
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
         run: >-
           python -B scripts/ci_retained_policy_images.py
+          --fixture-dir .ci-private-input
           --output "$RUNNER_TEMP/costflow-policy-supply"
       - name: Pull the fixed main and recovery PostgreSQL images
         run: |

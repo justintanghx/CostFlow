@@ -45,15 +45,78 @@ def pin_hashes() -> dict[str, str]:
     }
 
 
+PRIVATE_FIXTURES = "justintanghx/CostFlow-CI-Fixtures"
+PRIVATE_REVIEW = "approved-for-dedicated-private-repository-and-restricted-actions-read"
+
+
+def validate_private_archive(archive: dict) -> None:
+    review = archive.get("review")
+    parts = archive.get("parts")
+    if (
+        archive.get("repository") != PRIVATE_FIXTURES
+        or not re.fullmatch("[a-f0-9]{40}", str(archive.get("commit", "")))
+        or not isinstance(review, dict)
+        or review.get("decision") != PRIVATE_REVIEW
+        or not re.fullmatch("[a-f0-9]{64}", str(review.get("audit_report_sha256", "")))
+        or archive.get("image_ids") != list(IMAGE_IDS)
+        or archive.get("pins") != pin_hashes()
+        or type(archive.get("bytes")) is not int
+        or not 0 < archive["bytes"] <= MAX_BYTES
+        or not re.fullmatch("[a-f0-9]{64}", str(archive.get("sha256", "")))
+        or not isinstance(parts, list)
+        or not 1 <= len(parts) <= 256
+    ):
+        raise RuntimeError("Missing private fixture identity, review or image pins")
+    total = 0
+    for i, part in enumerate(parts, 1):
+        if (
+            not isinstance(part, dict)
+            or part.get("name") != f"originals.tar.part{i:03}"
+            or type(part.get("bytes")) is not int
+            or not 0 < part["bytes"] <= 8 * 1024**2
+            or not re.fullmatch("[a-f0-9]{64}", str(part.get("sha256", "")))
+        ):
+            raise RuntimeError("Invalid private fixture part")
+        total += part["bytes"]
+    if total != archive["bytes"]:
+        raise RuntimeError("Incomplete private fixture")
+
+
+def assemble_private(directory: Path, destination: Path, archive: dict) -> None:
+    validate_private_archive(archive)
+    audit = directory / "audit.json"
+    if (
+        directory.is_symlink()
+        or audit.is_symlink()
+        or not audit.is_file()
+        or audit.stat().st_size > 1048576
+        or hashlib.sha256(audit.read_bytes()).hexdigest()
+        != archive["review"]["audit_report_sha256"]
+    ):
+        raise RuntimeError("Private fixture audit mismatch")
+    with destination.open("xb") as out:
+        for part in archive["parts"]:
+            path = directory / part["name"]
+            if path.is_symlink() or not path.is_file() or path.stat().st_size != part["bytes"]:
+                raise RuntimeError("Private fixture file mismatch")
+            data = path.read_bytes()
+            if len(data) != part["bytes"] or hashlib.sha256(data).hexdigest() != part["sha256"]:
+                raise RuntimeError("Corrupt private fixture part")
+            out.write(data)
+
+
 def validated_lock(path: Path) -> dict:
     lock = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
-    if lock.get("version") != 1 or lock.get("repository") != REPOSITORY:
+    if lock.get("version") not in (1, 2) or lock.get("repository") != REPOSITORY:
         raise RuntimeError("Unsupported retained-image supply contract")
     archive = lock.get("archive")
     if not isinstance(archive, dict):
         raise RuntimeError(
             "Retained policy archive is not configured after audit and sharing approval"
         )
+    if lock["version"] == 2:
+        validate_private_archive(archive)
+        return archive
     review = archive.get("review")
     if not isinstance(review, dict):
         raise RuntimeError("Retained-image review is missing")
@@ -236,17 +299,32 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lock", type=Path, default=ROOT / "config/ci_retained_policy_images.json")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--fixture-dir", type=Path)
     args = parser.parse_args()
     archive = validated_lock(args.lock)  # Fail before filesystem, network or Docker mutations.
     args.output.mkdir(parents=True, exist_ok=False)
-    source = args.output / archive["name"]
-    download(archive, source, token=os.environ.get("GITHUB_TOKEN", ""))
+    if args.fixture_dir is not None:
+        if archive.get("repository") != PRIVATE_FIXTURES:
+            raise RuntimeError("Private checkout requires a pinned fixture contract")
+        commit = subprocess.check_output(
+            ["git", "-C", str(args.fixture_dir), "rev-parse", "HEAD"], text=True, timeout=15
+        ).strip()
+        if commit != archive["commit"]:
+            raise RuntimeError("Private checkout commit mismatch")
+        source = args.output / "originals.tar"
+        assemble_private(args.fixture_dir, source, archive)
+    else:
+        if "commit" in archive:
+            raise RuntimeError("Private checkout missing")
+        source = args.output / archive["name"]
+        download(archive, source, token=os.environ.get("GITHUB_TOKEN", ""))
     load_archive(source, archive)
     (args.output / "receipt.json").write_text(
         json.dumps(
             {
                 "repository": REPOSITORY,
-                "asset_id": archive["asset_id"],
+                "asset_id": archive.get("asset_id"),
+                "fixture_commit": archive.get("commit"),
                 "bytes": archive["bytes"],
                 "sha256": archive["sha256"],
                 "image_ids": list(IMAGE_IDS),

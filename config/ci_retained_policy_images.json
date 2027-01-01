@@ -1,5 +1,101 @@
 {
-  "version": 1,
+  "version": 2,
   "repository": "justintanghx/CostFlow",
-  "archive": null
+  "archive": {
+    "repository": "justintanghx/CostFlow-CI-Fixtures",
+    "commit": "7c1c0d1a4fd268ba9a33d9c10058afa27d6db736",
+    "bytes": 117535744,
+    "sha256": "5d33feab7c3795326279b1844fcd4aeac679e44186f495397a05ade3b96d7366",
+    "image_ids": [
+      "sha256:ae469dbc8bfcf72c8513ac06b6148bd4dbc7000ba7cd9d4e31f7f1287e7d69ca",
+      "sha256:bd839f907fce60ec68236c0742ba5dd82b7a7293e26a38fafd8aaf96a5ab58b1"
+    ],
+    "pins": {
+      "recognition-policy-forward-overlay/provenance.json": "1f5237cbffec958c8bac90e376446b32442e2083ab99ef7472786eb0b44766f8",
+      "recognition-policy-forward-overlay/source-pins.json": "d3fd791b0012e6c747024ab0557d1fed203ee587704f59793c5af286246dfa83",
+      "recognition-policy-rollback-overlay/provenance.json": "91de6e4d9db25d0007dddb81e6f6b789eafc9955f5dfb00881dd5da66eb6c978",
+      "recognition-policy-rollback-overlay/source-pins.json": "49fedcb781fef25a8d0af622d04c79651105519347ce2c2c735048e8512deb6a"
+    },
+    "review": {
+      "decision": "approved-for-dedicated-private-repository-and-restricted-actions-read",
+      "audit_report_sha256": "0651271dcd8a803df265030703b7520ab91b6e586e18f4c17cf4c8ace8dc7235"
+    },
+    "parts": [
+      {
+        "name": "originals.tar.part001",
+        "bytes": 8388608,
+        "sha256": "2f2e1456269434bb49c308d4cc2e4f57c80a5e08ed0b1dc0734c21490b3be81c"
+      },
+      {
+        "name": "originals.tar.part002",
+        "bytes": 8388608,
+        "sha256": "31f75933bb8c2c8ec26ebd1b080db5f2181f14015cbf7358a19f1d7cde3eaf2d"
+      },
+      {
+        "name": "originals.tar.part003",
+        "bytes": 8388608,
+        "sha256": "4487b65a2f4c544888d04e3735ef377613d0620cac58dcceebc6e625729515dc"
+      },
+      {
+        "name": "originals.tar.part004",
+        "bytes": 8388608,
+        "sha256": "2477e8b9fef515996e80605f1da770339f567f96a9434192de3178b823df4334"
+      },
+      {
+        "name": "originals.tar.part005",
+        "bytes": 8388608,
+        "sha256": "50a61f7536747066370d6d3b0087c5b0ca9b4f60d037676661c3ae8254f065bc"
+      },
+      {
+        "name": "originals.tar.part006",
+        "bytes": 8388608,
+        "sha256": "97fe765032bf2f7c6503f60cb5d122268722ccfa2843a1eed2773245e2d187ca"
+      },
+      {
+        "name": "originals.tar.part007",
+        "bytes": 8388608,
+        "sha256": "7f5a9d5d37c7c4febc54965d6cdcd56b1900fd4156e1ebc6f3160563551e689a"
+      },
+      {
+        "name": "originals.tar.part008",
+        "bytes": 8388608,
+        "sha256": "a9defd07e4f730cf466a90d578d6bb2e61367b055f1c26605d0a80168a7a60e8"
+      },
+      {
+        "name": "originals.tar.part009",
+        "bytes": 8388608,
+        "sha256": "864d8c45055c7a6ff107264deb14f1d9e1eaa25f1b74ab403809dc774574f912"
+      },
+      {
+        "name": "originals.tar.part010",
+        "bytes": 8388608,
+        "sha256": "d2a9cbe46169c48dff947dba8af85accbbb84f532ac4a27548f8419b299c91b0"
+      },
+      {
+        "name": "originals.tar.part011",
+        "bytes": 8388608,
+        "sha256": "a090ba8095d1466875831c639373c09af04618aee38801fc7449b4f9683fb1e0"
+      },
+      {
+        "name": "originals.tar.part012",
+        "bytes": 8388608,
+        "sha256": "a7ab0e3b9dca3719c19a9314986f9a066044cf805204ad772c1f0280cf63a62b"
+      },
+      {
+        "name": "originals.tar.part013",
+        "bytes": 8388608,
+        "sha256": "29ab972430daf922468072c00baba1de279e6998a7b74cfc68dbe808a1f0ad4b"
+      },
+      {
+        "name": "originals.tar.part014",
+        "bytes": 8388608,
+        "sha256": "a884857a3ebd1e2fa5bdc63238ab11a0a5319e3b888f285c1a1517019a18d21e"
+      },
+      {
+        "name": "originals.tar.part015",
+        "bytes": 95232,
+        "sha256": "42cdb41f32b7e24d0887956e18b3d6f383de2971135cbacd52584da3d145951e"
+      }
+    ]
+  }
 }

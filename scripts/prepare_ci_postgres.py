@@ -74,7 +74,7 @@ def main():
             raise RuntimeError("CI database identity mismatch")
         if connection.execute("select count(*) from pg_tables where schemaname='public'").fetchone()[0]:
             raise RuntimeError("CI preparation refuses an existing public dataset")
-        for role in ("anon", "authenticated"):
+        for role in ("anon", "authenticated", "service_role"):
             if not connection.execute("select 1 from pg_roles where rolname=%s", (role,)).fetchone():
                 connection.execute(psycopg.sql.SQL(
                     "create role {} nologin nosuperuser nobypassrls"
