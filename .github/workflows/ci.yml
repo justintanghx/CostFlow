@@ -68,8 +68,6 @@ jobs:
           python scripts/check_touched_ruff.py --base $base --head HEAD --output "$env:RUNNER_TEMP/touched-source-ruff.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/gen_docs.py --check
-      - name: Verify independent project field readback on Windows
-        run: python -m pytest -q tests/test_cloud_edit_responsiveness_postgres.py -k project_fields --tb=short
       - name: Retained lane A
         shell: pwsh
         run: python scripts/phase7s_pytest_lanes.py --lane a --workers 2 --require-postgres --evidence-dir "$env:RUNNER_TEMP/costflow-lane-a"

@@ -21,6 +21,10 @@ DOCKER_POLICY = "tests/test_projection_replay_postgres.py"
 # ACL fingerprint. Restore it on the pinned 15.8 fixture used by the local gate.
 LEGACY_SCHEDULE = "tests/test_source_schedule_legacy_postgres.py"
 LINUX_MODULES = (DOCKER_RECOVERY, DOCKER_POLICY, LEGACY_SCHEDULE)
+PROJECT_READBACK = (
+    "tests/test_cloud_edit_responsiveness_postgres.py::"
+    "test_two_desktops_edit_code_and_amount_without_waiting_for_other_project[project_fields-production_occ]"
+)
 
 
 def select_nodes(universe: list[str], platform: str) -> list[str]:
@@ -79,44 +83,50 @@ def run_partition(platform: str, output: Path, *, collect_only: bool) -> int:
     assert os.environ.get("COSTFLOW_TEST_POSTGRES_ADMIN_DSN")
     # The complementary selection is checked again across both CI artifacts.
     selection = list(LINUX_MODULES) if platform == "linux" else ["--ignore=" + module for module in LINUX_MODULES]
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            *LANE_PYTEST_ARGS["c"],
-            *selection,
-            "--junitxml=" + str(output.resolve() / "junit.xml"),
-            "--durations=10",
-        ],
-        cwd=ROOT,
-    )
-    receipt["executed"] = True
-    receipt["exit_code"] = result.returncode
-    junit = output / "junit.xml"
-    if junit.is_file():
-        document = ET.parse(junit).getroot()
-        suites = list(document.iter("testsuite"))
-        counts = {
-            key: sum(int(suite.get(key, "0")) for suite in suites)
-            for key in ("tests", "failures", "errors", "skipped")
-        }
-        expected_cases = set()
-        for node in selected:
-            module, *classes, name = node.split("::")
-            classname = ".".join([module[:-3].replace("/", "."), *classes])
-            expected_cases.add((classname, name))
-        actual_cases = {
-            (case.get("classname"), case.get("name")) for case in document.iter("testcase")
-        }
-        receipt["counts"] = counts
-        receipt["executed_nodeids_match"] = actual_cases == expected_cases
-        receipt["passed"] = (
-            result.returncode == 0
-            and counts["tests"] == len(selected)
-            and receipt["executed_nodeids_match"]
-            and not any(counts[key] for key in ("failures", "errors", "skipped"))
+    # Keep the two Qt desktop scenarios in separate processes on the hosted
+    # Windows runner. Both must supply their exact, disjoint JUnit case sets.
+    batches = []
+    remaining = set(selected)
+    if platform == "windows" and PROJECT_READBACK in remaining:
+        batches.append(("project-readback.xml", [PROJECT_READBACK], {PROJECT_READBACK}))
+        selection.append("--deselect=" + PROJECT_READBACK)
+        remaining.remove(PROJECT_READBACK)
+    batches.append(("junit.xml", selection, remaining))
+    counts = dict.fromkeys(("tests", "failures", "errors", "skipped"), 0)
+    matched = True
+    exit_code = 0
+    for name, args, expected in batches:
+        junit = output.resolve() / name
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest", *LANE_PYTEST_ARGS["c"], *args,
+             "--junitxml=" + str(junit), "--durations=10"],
+            cwd=ROOT,
         )
+        exit_code = exit_code or result.returncode
+        if not junit.is_file():
+            matched = False
+            continue
+        document = ET.parse(junit).getroot()
+        for suite in document.iter("testsuite"):
+            for key in counts:
+                counts[key] += int(suite.get(key, "0"))
+        expected_cases = set()
+        for node in expected:
+            module, *classes, case_name = node.split("::")
+            classname = ".".join([module[:-3].replace("/", "."), *classes])
+            expected_cases.add((classname, case_name))
+        cases = list(document.iter("testcase"))
+        actual_cases = {(case.get("classname"), case.get("name")) for case in cases}
+        if len(cases) != len(expected) or actual_cases != expected_cases:
+            matched = False
+    receipt["executed"] = True
+    receipt["exit_code"] = exit_code
+    receipt["counts"] = counts
+    receipt["executed_nodeids_match"] = matched
+    receipt["passed"] = (
+        exit_code == 0 and matched and counts["tests"] == len(selected)
+        and not any(counts[key] for key in ("failures", "errors", "skipped"))
+    )
     destination.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
     return 0 if receipt["passed"] else 1
 

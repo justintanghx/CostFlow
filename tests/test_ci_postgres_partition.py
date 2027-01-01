@@ -99,6 +99,45 @@ def test_ci_collection_and_execution_keep_routine_c_experiment_boundary(tmp_path
         assert "--strict-markers" in command
 
 
+@pytest.mark.parametrize("defect", ["none", "missing", "duplicate", "failed", "skipped", "bad_exit"])
+def test_windows_desktop_readback_has_its_own_process_and_mandatory_receipt(tmp_path, monkeypatch, defect):
+    project = ("tests/test_cloud_edit_responsiveness_postgres.py::"
+               "test_two_desktops_edit_code_and_amount_without_waiting_for_other_project[project_fields-production_occ]")
+    flow = project.replace("[project_fields-", "[flow-")
+    commands = []
+
+    def run(command, **kwargs):
+        if "--collect-only" in command:
+            nodes = [project, flow, partition.DOCKER_RECOVERY + "::test_recovery"]
+            return subprocess.CompletedProcess(command, 0, "\n".join(nodes), "")
+        commands.append(command)
+        isolated = project in command
+        junit = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("--junitxml=")))
+        if not isolated or defect != "missing":
+            cases = [project] if isolated else [flow]
+            if not isolated and defect == "duplicate":
+                cases.append(project)
+            xml = "".join(f'<testcase classname="tests.test_cloud_edit_responsiveness_postgres" '
+                          f'name="{node.split("::")[1]}"/>' for node in cases)
+            failed = int(isolated and defect == "failed")
+            skipped = int(isolated and defect == "skipped")
+            junit.write_text(f'<testsuite tests="{len(cases)}" failures="{failed}" errors="0" '
+                             f'skipped="{skipped}">{xml}</testsuite>', encoding="utf-8")
+        return subprocess.CompletedProcess(command, int(isolated and defect == "bad_exit"))
+
+    monkeypatch.setattr(partition.subprocess, "run", run)
+    monkeypatch.setattr(partition, "git", lambda *args: "a" * 40)
+    monkeypatch.setattr(partition, "os", SimpleNamespace(
+        name="nt", environ={"COSTFLOW_TEST_POSTGRES_DSN": "runtime", "COSTFLOW_TEST_POSTGRES_ADMIN_DSN": "admin"}))
+    output = tmp_path / "receipts"
+    rc = partition.run_partition("windows", output, collect_only=False)
+    assert len(commands) == 2 and project in commands[0] and "--deselect=" + project in commands[1]
+    assert all("--strict-markers" in args for args in commands)
+    receipt = json.loads((output / "partition.json").read_bytes())
+    assert receipt["selected_nodeids"] == sorted([project, flow])
+    assert receipt["passed"] == (rc == 0) == (defect == "none")
+
+
 def test_legacy_schedule_runs_once_on_pinned_postgres_15():
     legacy = "tests/test_source_schedule_legacy_postgres.py::test_legacy_project_and_vendor_schedules_keep_history_and_publish[093_source_schedule]"
     recovery = partition.DOCKER_RECOVERY + "::test_recovery"
