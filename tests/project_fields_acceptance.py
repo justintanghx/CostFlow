@@ -204,6 +204,15 @@ def accept_project_fields(windows, runtimes, qapp, repository, run, record_prope
     values = next(row["values"] for row in independent.payload["rows"] if row["row_key"] == "project-1")
     for field, expected in summary.items():
         assert values[field] == expected, (field, values[field], expected)
+    # Exercise a standalone custom edit after all other rollups are visible.
+    # A concurrent project profile job must not hide a missing publication.
+    summary["custom_release249_text"] = "Independent custom edit"
+    edit("custom_release249_text", summary["custom_release249_text"])
+    settle(ViewMode.COST_SUMMARY)
+    independent = runtimes[1].revalidate_authoritative_snapshot(CloudScope("desktop-b", "local", "project-1", "cost_summary"))
+    values = next(row["values"] for row in independent.payload["rows"] if row["row_key"] == "project-1")
+    for field, expected in summary.items():
+        assert values[field] == expected, (field, values[field], expected)
     navigate(ViewMode.PROJECT_INFO)
     model, index, _descriptor = cell("project_info_latest_progress")
     assert model.data(index, model.SEMANTIC_EDIT_ROLE) == summary["summary_latest_progress"]

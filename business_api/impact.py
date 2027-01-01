@@ -781,6 +781,12 @@ class ImpactGraph:
 
     def resolve_mutation(self, body) -> ImpactRule:
         impact = self.resolve(body.operation, body.entity_type)
+        if (body.entity_type == "custom_cell_value" and body.operation == "upsert"
+                and (body.entity_id or "").partition(":")[0].strip() in {"project_info", "cost_summary"}):
+            # Project cells advance the project's dependency revision. Publish
+            # a fresh input seal even when this is the only edit in the queue.
+            return impact.model_copy(update={"compute_jobs": list(dict.fromkeys(
+                [*impact.compute_jobs, "recalculate_project_rollups"]))})
         if (body.entity_type == "project_profile" and body.operation == "upsert"
                 and body.payload.get("field_key") in {"show_in_cost_summary", "cost_owner"}):
             ownership = self.resolve("upsert", "project_master")

@@ -3803,3 +3803,34 @@ def test_business_api_phase1_sql_declares_required_tables() -> None:
     assert "add column if not exists client_snapshot_id" in sql_report_write_contract
     assert "add column if not exists actor_session_id" in sql_report_write_contract
     assert "idx_business_report_snapshots_idempotency_key" in sql_report_write_contract
+
+
+def test_custom_project_cells_schedule_rollup_without_affecting_metrics():
+    from business_api.impact import ImpactGraph
+    from business_api.models import MutationDryRunRequest
+
+    graph = ImpactGraph()
+    for identity, jobs in (
+        ("project_info:project-1:custom_note", ["recalculate_project_rollups"]),
+        ("cost_summary:project-1:custom_note", ["recalculate_project_rollups"]),
+        ("metrics:code-123:mx_benchmark", []),
+        ("metrics:contract-123:mc_benchmark", []),
+        (None, []),
+    ):
+        command = MutationDryRunRequest(operation="upsert", entity_type="custom_cell_value",
+                                        entity_id=identity, client_mutation_id="custom-cell-test",
+                                        payload={"new_value": "test"})
+        assert graph.resolve_mutation(command).compute_jobs == jobs
+
+
+def test_custom_mutation_uses_the_revision_for_its_own_view():
+    from business_api.runtime_snapshots import _add_custom_mutations
+
+    native = {"custom_columns": [{"column_key": "custom_note"}], "entity_revisions": {
+        "project_info:project-1:custom_note": 2,
+        "cost_summary:project-1:custom_note": 7,
+    }}
+    for view, expected in (("project_info", 2), ("cost_summary", 7)):
+        descriptors = {}
+        _add_custom_mutations(descriptors, view, "project-1", native)
+        assert descriptors["custom_note"]["expected_revision"] == expected

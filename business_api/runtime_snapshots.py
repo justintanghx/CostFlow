@@ -1082,7 +1082,7 @@ def _add_custom_mutations(
             entity_id=entity_id,
             field_key=column_key,
             expected_revision=(
-                _int(revisions.get(f"{row_key}:{column_key}"))
+                _int(revisions.get(entity_id, revisions.get(f"{row_key}:{column_key}")))
                 if isinstance(revisions, Mapping)
                 else 0
             ),
