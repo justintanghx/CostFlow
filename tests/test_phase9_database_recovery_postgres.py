@@ -192,6 +192,22 @@ def recovery_cluster(tmp_path_factory):
         cleanup_containers([(owned, None)], sys.exception())
 
 
+def _settled_extension_identity(cluster):
+    """Wait for both real pg_cron and pg_net workers before taking the guard snapshot."""
+    deadline = time.monotonic() + 12
+    while True:
+        raw = cluster.capture_identity()
+        state = json.loads(raw)
+        # A starting extension worker can connect before it sets application_name.
+        # Apply the production identity check to the same sample that became ready.
+        if state["unknown_backends"] == 0 and len(state["workers"]) == 2:
+            return deploy._parse_database_recovery_identity(raw)
+        if time.monotonic() >= deadline:
+            pytest.fail(f"private PG15 recovery fixture did not settle: "
+                        f"known workers={len(state['workers'])}, unknown backends={state['unknown_backends']}")
+        time.sleep(0.2)
+
+
 @pytest.fixture
 def recovery_db(recovery_cluster):
     cluster = recovery_cluster
@@ -214,19 +230,7 @@ def recovery_db(recovery_cluster):
     """,
         database="postgres",
     )
-    deadline = time.monotonic() + 12
-    while True:
-        raw = cluster.capture_identity()
-        state = json.loads(raw)
-        # A starting extension worker can connect before it sets application_name.
-        # Apply the production identity check to the same sample that became ready.
-        if state["unknown_backends"] == 0 and len(state["workers"]) == 2:
-            deploy._parse_database_recovery_identity(raw)
-            break
-        if time.monotonic() >= deadline:
-            pytest.fail(f"private PG15 recovery fixture did not settle: "
-                        f"known workers={len(state['workers'])}, unknown backends={state['unknown_backends']}")
-        time.sleep(0.2)
+    _settled_extension_identity(cluster)
     yield cluster, token
     # Successful cutback deliberately retains the failed database. Test cleanup
     # is limited to the two names generated for this test in our verified server.
@@ -322,7 +326,10 @@ def test_real_pg15_clone_cutback_preserves_metadata_data_and_pre056_schema(
     cluster.sql("begin;\n" + migration + "\ncommit;", database="postgres")
     cluster.sql("update business_retired_worker_master set amount=1500;", database="postgres")
     cluster.sql("alter database postgres set costflow.fake_secret to 'post-migration-change';")
-    current = cluster.identity()
+    # Cloning fenced the database and stopped the original extension workers.
+    # Reopening it starts new backends asynchronously. Never replace an identity
+    # once handed to the real cutback guard, or retry a failed cutback.
+    current = _settled_extension_identity(cluster)
     script = deploy._database_cutback_sql(
         run_token=token,
         source_identity=source,
