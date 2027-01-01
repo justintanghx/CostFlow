@@ -1953,6 +1953,23 @@ class GridDelegate(QStyledItemDelegate):
         ed.setFrame(True)
         return ed
 
+    def eventFilter(self, editor, event):
+        # Qt normally queues the Enter commit. A pending cloud refresh can
+        # repaint the editor as read-only before that queued call runs.
+        if (
+            event.type() == QEvent.Type.KeyPress
+            and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+            and isinstance(editor, QLineEdit)
+            and hasattr(editor, "_grid_edit_cell")
+            and editor.isModified()
+            and editor.hasAcceptableInput()
+        ):
+            # Use the view's normal commit path, including GridModel's write guard.
+            self.commitData.emit(editor)
+            self.closeEditor.emit(editor, QAbstractItemDelegate.EndEditHint.SubmitModelCache)
+            return True
+        return super().eventFilter(editor, event)
+
     def setEditorData(self, editor, index: QModelIndex) -> None:
         if isinstance(editor, QLineEdit):
             model = index.model()

@@ -69,3 +69,44 @@ def test_project_cell_text_during_authoritative_row_update(qtbot, edited, writab
     else:
         assert editor.text() == "updated_area"
         assert not commits
+
+
+
+@pytest.mark.gate_b
+@pytest.mark.parametrize("key", [Qt.Key.Key_Return, Qt.Key.Key_Enter])
+@pytest.mark.parametrize("readonly_first", [False, True])
+def test_text_submission_respects_edit_permission_at_enter(qtbot, key, readonly_first):
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QLineEdit
+
+    grid = Grid()
+    qtbot.addWidget(grid)
+    grid.show()
+    field = "summary_area_type"
+    row = GridRow("project-1", 1, level=0, cells={field: "living_area"}, editable_override={field})
+    grid.apply_authoritative_rows(rows=[row], mode=ViewMode.COST_SUMMARY, flat_layout=True, frozen_count=0)
+    model = grid.grid_model()
+    index = model.index(0, next(i for i, col in enumerate(model.columns()) if col.key == field))
+    grid.setCurrentIndex(index)
+    grid.edit(index)
+    editor = grid.indexWidget(index)
+    assert isinstance(editor, QLineEdit)
+    commits = []
+    grid.cellEdited.connect(lambda *args: commits.append(args))
+    editor.selectAll()
+    QTest.keyClicks(editor, "building_area")
+    if readonly_first:
+        model.set_business_read_only(True)
+    else:
+        # A previous HTTP acknowledgement is queued while the user types.
+        QTimer.singleShot(0, lambda: model.set_business_read_only(True))
+    QTest.keyClick(editor, key)
+    qtbot.waitUntil(lambda: not (model.flags(index) & Qt.ItemFlag.ItemIsEditable))
+    qtbot.waitUntil(lambda: grid.indexWidget(index) is None)
+    if readonly_first:
+        assert not commits
+        assert model.data(index, model.SEMANTIC_EDIT_ROLE) == "living_area"
+    else:
+        assert commits == [("project-1", field, "living_area", "building_area")]
+        assert model.data(index, model.SEMANTIC_EDIT_ROLE) == "building_area"

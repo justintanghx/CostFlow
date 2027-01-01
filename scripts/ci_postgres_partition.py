@@ -17,7 +17,10 @@ from scripts.phase7s_pytest_lanes import LANE_PYTEST_ARGS  # noqa: E402
 
 DOCKER_RECOVERY = "tests/test_phase9_database_recovery_postgres.py"
 DOCKER_POLICY = "tests/test_projection_replay_postgres.py"
-LINUX_MODULES = (DOCKER_RECOVERY, DOCKER_POLICY)
+# The pre-093 dump uses GRANT ALL. PostgreSQL 17 adds MAINTAIN, changing the
+# ACL fingerprint. Restore it on the pinned 15.8 fixture used by the local gate.
+LEGACY_SCHEDULE = "tests/test_source_schedule_legacy_postgres.py"
+LINUX_MODULES = (DOCKER_RECOVERY, DOCKER_POLICY, LEGACY_SCHEDULE)
 
 
 def select_nodes(universe: list[str], platform: str) -> list[str]:

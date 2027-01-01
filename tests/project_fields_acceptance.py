@@ -85,9 +85,8 @@ def accept_project_fields(windows, runtimes, qapp, repository, run, record_prope
             editor.selectAll()
             QTest.keyClicks(editor, str(value))
             QTest.keyClick(editor, Qt.Key.Key_Return)
-            # Qt queues the delegate's Enter commit. Closing a persistent
-            # editor before dispatching that event cancels the test's own edit.
-            assert _wait_until(qapp, lambda: str(model.data(index, model.SEMANTIC_EDIT_ROLE)) == str(value), timeout=5), {
+            # Enter must submit before a pending HTTP callback can repaint the cell.
+            assert str(model.data(index, model.SEMANTIC_EDIT_ROLE)) == str(value), {
                 "field": field, "observed": model.data(index, model.SEMANTIC_EDIT_ROLE),
                 "expected": value, "error": window._v2_cloud_last_mutation_error}
             grid.closePersistentEditor(index)

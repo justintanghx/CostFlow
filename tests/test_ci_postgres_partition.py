@@ -99,6 +99,15 @@ def test_ci_collection_and_execution_keep_routine_c_experiment_boundary(tmp_path
         assert "--strict-markers" in command
 
 
+def test_legacy_schedule_runs_once_on_pinned_postgres_15():
+    legacy = "tests/test_source_schedule_legacy_postgres.py::test_legacy_project_and_vendor_schedules_keep_history_and_publish[093_source_schedule]"
+    recovery = partition.DOCKER_RECOVERY + "::test_recovery"
+    desktop = "tests/test_desktop_postgres.py::test_desktop"
+    nodes = [recovery, desktop, legacy]
+    assert partition.select_nodes(nodes, "linux") == sorted([recovery, legacy])
+    assert partition.select_nodes(nodes, "windows") == [desktop]
+
+
 def test_linux_modules_include_policy_replay_without_losing_windows_nodes():
     policy = "tests/test_projection_replay_postgres.py"
     universe = [partition.DOCKER_RECOVERY + "::test_recovery", policy + "::test_policy[False]",
