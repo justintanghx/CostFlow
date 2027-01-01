@@ -11,9 +11,9 @@ Integrates project budgets, contracts, approvals, and payments to support cost t
 <!-- release:start -->
 **Published desktop release: [2.4.39](https://github.com/justintanghx/CostFlow/tree/v2.4.39) · Windows x64**
 
-[Download Windows installer (Full Setup)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.39.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.39)
+[Install from GitHub](docs/GITHUB_INSTALL.md) · [Full Setup mirror (COS)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.39.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.39)
 
-For a new installation, use Full Setup above. For an existing installation, use the in-app update prompt.
+Follow the GitHub guide for a new installation. For an existing installation, use the in-app update prompt.
 <!-- release:end -->
 
 ## One project, connected cost records

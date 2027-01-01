@@ -252,11 +252,11 @@ def render(root: Path, state: dict, *, review_body: bool = True) -> dict[str, st
     output = {}
     for language, path in READMES.items():
         if language == "en":
-            release = f"**Published desktop release: [{version}]({tag}) · Windows x64**\n\n[Download Windows installer (Full Setup)]({installer}) · [Source tag]({tag})\n\nFor a new installation, use Full Setup above. For an existing installation, use the in-app update prompt."
+            release = f"**Published desktop release: [{version}]({tag}) · Windows x64**\n\n[Install from GitHub](docs/GITHUB_INSTALL.md) · [Full Setup mirror (COS)]({installer}) · [Source tag]({tag})\n\nFollow the GitHub guide for a new installation. For an existing installation, use the in-app update prompt."
             heading = f"**Available in {version}**"
             source = "Published source"
         else:
-            release = f"**桌面端已发布版本：[{version}]({tag}) · Windows x64**\n\n[下载 Windows 安装程序（Full Setup）]({installer}) · [源码标签]({tag})\n\n首次安装请使用上方 Full Setup；已安装用户请使用软件内的更新提示。"
+            release = f"**桌面端已发布版本：[{version}]({tag}) · Windows x64**\n\n[从 GitHub 安装](docs/GITHUB_INSTALL.md) · [备用下载（COS Full Setup）]({installer}) · [源码标签]({tag})\n\n首次安装请按 GitHub 指南操作。已安装用户请使用软件内的更新提示。"
             heading = f"**{version} 已发布能力**"
             source = "已发布源码"
         highlights = heading + "\n\n" + "\n".join(f"- {item}" for item in review["highlights"][language])

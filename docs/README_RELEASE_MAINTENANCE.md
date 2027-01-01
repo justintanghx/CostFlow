@@ -148,3 +148,19 @@ The receipt records the evidence method; metadata verification is never reported
 as a new full-body SHA256 download. Historical receipts without bound ETag,
 CRC64, length and object identity are not silently upgraded. See
 [RELEASE_OBJECT_VERIFICATION.md](RELEASE_OBJECT_VERIFICATION.md).
+
+## GitHub 分片渠道和过渡期
+
+保留原签名、发布验收和 COS 流程，直到旧客户端已过渡并单独核准退役。先用既有发布工具制作 GitHub 附件，按历史格式提供 `CostFlow-<version>-github-parts.json`、Full Setup、Full 和 Delta。分片按 `.part001` 递增，单文件直接用原名。每个条目记录字节数和 SHA-256。只有已批准且公开发布的 immutable 正式版本能加入客户端索引。
+
+在仓库根目录运行以下命令，参数替换为已验收的原版 Velopack 清单和本次版本。清单须含前一版本基线及所有中间版本。使用已授权的 GitHub CLI 读取发布附件。
+
+```powershell
+python -m scripts.github_channel --feed <accepted-feed> --versions <new-version>
+python scripts/sync_release_readme.py --check
+python -m pytest tests/test_github_channel.py
+```
+
+将生成的 `docs/releases/velopack/releases.win.json` 与正式发布记录和 README 一起审查。核对安装包签名及完整哈希，保留历史基线。不得仅为测试提前更新 main。合并后核实 raw 清单、公开下载、已激活版本逐次增量、签名和重启。使用仓库副本验证时为安装脚本加 `-Checkout`，仅使用预置分片时再加 `-Offline`。正常用户使用 main 上的索引。
+
+首个带 GitHub 更新能力的客户端仍需通过 COS 向旧版分发。老 Inno、2.4.33 之前的版本以及显式配置的 COS 地址仍依赖旧渠道。GitHub 不可达时沿用原缓存与宽限策略，不能将校验失败视为成功。可通过 `COSTFLOW_MANIFEST_URL` 指向原来的 COS manifest.json 后重启客户端进行回退。退役前确认实际用户覆盖、旧链接替代和恢复副本，并移除 README 备用链接。

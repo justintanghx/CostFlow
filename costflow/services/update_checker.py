@@ -77,6 +77,13 @@ def resolve_manifest_url(db=None) -> str:
                 return str(val).strip()
         except Exception:
             pass
+    from . import github_channel, velopack_bridge
+    from .updater import parse_version
+
+    if velopack_bridge.is_velopack_installed() and parse_version(
+        velopack_bridge.velopack_current_version()
+    ) >= (2, 4, 33):
+        return github_channel.ROOT
     return DEFAULT_MANIFEST_URL
 
 

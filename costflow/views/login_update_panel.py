@@ -181,7 +181,12 @@ class LoginUpdatePanel(QWidget):
             return ""
         if self._server_requires_update and not bool(getattr(self._info, "available", False)):
             return ""
-        root = resolve_manifest_url(self._db).rsplit("/", 1)[0].rstrip("/")
+        from costflow.services import github_channel
+
+        source = resolve_manifest_url(self._db)
+        if source == github_channel.ROOT or getattr(self._info, "url", "") == github_channel.ROOT:
+            return github_channel.GUIDE
+        root = source.rsplit("/", 1)[0].rstrip("/")
         if not root.endswith("/velopack"):
             root += "/velopack"
         return f"{root}/CostFlow-Full-Setup-{version}.exe"

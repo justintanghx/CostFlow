@@ -1,0 +1,47 @@
+name: GitHub channel downloads
+on:
+  pull_request:
+    paths:
+      - docs/releases/velopack/releases.win.json
+      - costflow/services/github_channel.py
+      - scripts/Install-CostFlow.ps1
+      - .github/workflows/github-channel.yml
+
+permissions:
+  contents: read
+
+jobs:
+  public-downloads:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install httpx==0.28.1
+      - name: Download and verify full and delta packages without installing
+        shell: pwsh
+        run: |
+          @'
+          import json, tempfile
+          from pathlib import Path
+          from costflow.services import github_channel as gh
+          from costflow.services.velopack_bridge import VelopackAsset
+          feed = gh.validate(json.loads(Path("docs/releases/velopack/releases.win.json").read_bytes()))
+          version = feed["Installer"]["Version"]
+          packages = [a for a in feed["Assets"] if a["Version"] == version]
+          assert {a["Type"] for a in packages} == {"Full", "Delta"}
+          for row in packages:
+              asset = VelopackAsset.from_dict(row)
+              with tempfile.TemporaryDirectory() as folder:
+                  gh.download(asset, Path(folder) / asset.file_name, None, 90)
+                  print("Verified", asset.file_name, asset.size, asset.sha256, flush=True)
+          '@ | python -
+      - name: Download and verify Full Setup without executing it
+        shell: powershell
+        run: |
+          ./scripts/Install-CostFlow.ps1 -Checkout -Directory (Join-Path $env:RUNNER_TEMP 'setup-test')

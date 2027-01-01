@@ -26,6 +26,8 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from . import github_channel
+
 
 def log_update_phase(msg: str) -> None:
     """升级链每个阶段写一行带时间戳的日志到 %APPDATA%\\CostFlow\\update.log。
@@ -136,6 +138,7 @@ class VelopackAsset:
     sha256: str = ""
     sha1: str = ""
     content_digest: dict | None = None
+    parts: list[dict] | None = None
 
     @classmethod
     def from_dict(cls, d: dict) -> VelopackAsset:
@@ -155,6 +158,7 @@ class VelopackAsset:
             size=_validated_asset_size(d.get("Size")),
             sha256=_validated_asset_sha256(d.get("SHA256")),
             sha1=str(d.get("SHA1", "") or "").strip().lower(),
+            parts=d.get("Parts"),
             content_digest=validated_content_digest(d.get("ContentDigest")),
         )
 
@@ -281,15 +285,20 @@ def vp_check(
     try:
         import httpx
 
-        resp = httpx.get(
-            json_url,
-            timeout=timeout,
-            follow_redirects=True,
-            headers={"Cache-Control": "no-cache"},
-        )
-        resp.raise_for_status()
-        data = resp.json()
+        if url == github_channel.ROOT:
+            data = github_channel.validate(github_channel.fetch(timeout))
+        else:
+            resp = httpx.get(
+                json_url,
+                timeout=timeout,
+                follow_redirects=True,
+                headers={"Cache-Control": "no-cache"},
+            )
+            resp.raise_for_status()
+            data = resp.json()
     except Exception as e:
+        if url == github_channel.ROOT:
+            raise UpdateCheckFailed("GitHub release check failed.") from None
         raise UpdateCheckFailed(f"Failed to fetch {json_url}: {e}") from e
 
     assets_raw = data.get("Assets") or []
@@ -508,6 +517,11 @@ def _download_asset_httpx(
     dest = os.path.realpath(os.path.join(output_root, file_name))
     if os.path.dirname(dest) != output_root:
         raise UpdateDownloadFailed("The update asset path escapes the download directory.")
+    if base_url == github_channel.ROOT:
+        try:
+            return github_channel.download(asset, dest, on_progress, timeout)
+        except (ValueError, OSError, httpx.HTTPError):
+            raise UpdateDownloadFailed("GitHub package download or verification failed.") from None
     tmp = dest + ".part"
     if os.path.isfile(tmp):
         os.remove(tmp)
