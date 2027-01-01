@@ -202,7 +202,16 @@ class UpdateCheckService(QObject):
                     elif vp_url.endswith(".json"):
                         # 别的 manifest 文件名 (manifest-test.json 等)
                         vp_url = vp_url.rsplit("/", 1)[0] + "/velopack"
-                    result = vp_check(vp_url, timeout=15.0)
+                    from . import github_channel
+
+                    if github_channel.is_channel(vp_url):
+                        vp_url = github_channel.ROOT
+                    try:
+                        result = vp_check(vp_url, timeout=15.0)
+                    except github_channel.ChannelUnavailable:
+                        # Temporary bridge for networks that cannot reach GitHub.
+                        vp_url = DEFAULT_MANIFEST_URL.rsplit("/", 1)[0] + "/velopack"
+                        result = vp_check(vp_url, timeout=15.0)
                     # 把 VelopackCheckResult 转成 UpdateInfo + 缓存一份 "假" manifest 走 7 天宽限
                     # ★2026-06-25 M6 真测修复: url 必须非空! 否则 _v2_force_update_or_readonly 的
                     # has_pkg = bool(url and sha256) 判 False → 误进"无可用更新包→只读"分支, 而不是

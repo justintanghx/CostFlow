@@ -285,8 +285,11 @@ def vp_check(
     try:
         import httpx
 
-        if url == github_channel.ROOT:
-            data = github_channel.validate(github_channel.fetch(timeout))
+        if github_channel.is_channel(url):
+            try:
+                data = github_channel.validate(github_channel.fetch(timeout))
+            except (httpx.TimeoutException, httpx.NetworkError, github_channel.ChannelUnavailable):
+                raise github_channel.ChannelUnavailable() from None
         else:
             resp = httpx.get(
                 json_url,
@@ -296,8 +299,10 @@ def vp_check(
             )
             resp.raise_for_status()
             data = resp.json()
+    except github_channel.ChannelUnavailable:
+        raise
     except Exception as e:
-        if url == github_channel.ROOT:
+        if github_channel.is_channel(url):
             raise UpdateCheckFailed("GitHub release check failed.") from None
         raise UpdateCheckFailed(f"Failed to fetch {json_url}: {e}") from e
 
@@ -517,7 +522,7 @@ def _download_asset_httpx(
     dest = os.path.realpath(os.path.join(output_root, file_name))
     if os.path.dirname(dest) != output_root:
         raise UpdateDownloadFailed("The update asset path escapes the download directory.")
-    if base_url == github_channel.ROOT:
+    if github_channel.is_channel(base_url):
         try:
             return github_channel.download(asset, dest, on_progress, timeout)
         except (ValueError, OSError, httpx.HTTPError):
@@ -705,7 +710,7 @@ def vp_download(
     # 先解析并验证一次 feed。远端 FileName 绝不能未经验证交给本地文件系统或第二个下载器。
     try:
         chk = vp_check(url)
-    except UpdateCheckFailed as exc:
+    except (UpdateCheckFailed, github_channel.ChannelUnavailable) as exc:
         raise UpdateDownloadFailed("The update feed could not be validated.") from exc
 
     from .packaged_business_database import activated_database_path

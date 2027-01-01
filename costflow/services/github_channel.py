@@ -22,6 +22,14 @@ ASSET_HOSTS = {
 MAX_FEED = 2 * 1024**2
 
 
+class ChannelUnavailable(Exception):
+    """The public index could not be reached during the COS transition."""
+
+
+def is_channel(url):
+    return str(url or "").rstrip("/") == ROOT
+
+
 def fetch(timeout):
     with (
         httpx.Client(timeout=timeout) as client,
@@ -29,6 +37,8 @@ def fetch(timeout):
             "GET", ROOT + "/releases.win.json", headers={"Cache-Control": "no-cache"}
         ) as response,
     ):
+        if response.status_code in {408, 429, 500, 502, 503, 504}:
+            raise ChannelUnavailable()
         response.raise_for_status()
         data = bytearray()
         for chunk in response.iter_bytes(65536):

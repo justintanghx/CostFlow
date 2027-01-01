@@ -21,7 +21,7 @@ def api(path, *, binary=False):
     cmd = ["gh", "api", f"repos/{REPOSITORY}/releases/{path}"]
     if binary:
         cmd += ["-H", "Accept: application/octet-stream"]
-    return subprocess.check_output(cmd, timeout=90)
+    return subprocess.check_output(cmd, timeout=90, stderr=subprocess.PIPE)
 
 
 def release(version):
@@ -131,4 +131,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, subprocess.SubprocessError, LookupError, TypeError, ValueError):
+        raise SystemExit(
+            "Cannot stage GitHub channel. Verify the accepted feed and published assets."
+        ) from None

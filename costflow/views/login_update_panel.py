@@ -184,8 +184,12 @@ class LoginUpdatePanel(QWidget):
         from costflow.services import github_channel
 
         source = resolve_manifest_url(self._db)
-        if source == github_channel.ROOT or getattr(self._info, "url", "") == github_channel.ROOT:
+        if github_channel.is_channel(getattr(self._info, "url", "") or source):
             return github_channel.GUIDE
+        if github_channel.is_channel(source):
+            from costflow.services.update_checker import DEFAULT_MANIFEST_URL
+
+            source = DEFAULT_MANIFEST_URL
         root = source.rsplit("/", 1)[0].rstrip("/")
         if not root.endswith("/velopack"):
             root += "/velopack"

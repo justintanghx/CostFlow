@@ -206,17 +206,64 @@ def test_staging_requires_baseline_and_every_intermediate_release(monkeypatch):
     from scripts import github_channel as stage
 
     data = json.loads(stage.INDEX.read_bytes())
+    version = data["Installer"]["Version"]
     current = data["Assets"][:2]
     files = {
         entry["FileName"]: {**entry, "SHA256": entry["SHA256"].lower()}
         for entry in [*current, data["Installer"]]
     }
     monkeypatch.setattr(stage, "release", lambda v: files)
-    assert stage.stage(data, "2.4.39", {"Assets": data["Assets"][2:]}) == data
+    assert stage.stage(data, version, {"Assets": data["Assets"][2:]}) == data
     with pytest.raises(ValueError, match="intermediate"):
-        stage.stage(data, "2.4.39", {"Assets": data["Assets"][4:]})
+        stage.stage(data, version, {"Assets": data["Assets"][4:]})
     with pytest.raises(ValueError, match="Previous"):
-        stage.stage({"Assets": current}, "2.4.39", {"Assets": data["Assets"][2:]})
+        stage.stage({"Assets": current}, version, {"Assets": data["Assets"][2:]})
     files[current[0]["FileName"]]["SHA256"] = "0" * 64
     with pytest.raises(ValueError, match="differs"):
-        stage.stage(data, "2.4.39", {"Assets": data["Assets"][2:]})
+        stage.stage(data, version, {"Assets": data["Assets"][2:]})
+
+
+def test_transient_network_failure_uses_legacy_feed_but_invalid_index_does_not(monkeypatch):
+    from costflow.services import update_checker as checker
+
+    client(monkeypatch, fixture_feed(), lambda r: pytest.fail("no asset expected"))
+    results = []
+    calls = []
+
+    def legacy(url, **kw):
+        calls.append(url)
+        return httpx.Response(200, json=fixture_feed(), request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", legacy)
+
+    def offline(timeout):
+        raise httpx.ConnectTimeout("offline")
+
+    monkeypatch.setattr(gh, "fetch", offline)
+    service = checker.UpdateCheckService("2.4.38", gh.ROOT + "/")
+    service.checkFinished.connect(results.append)
+    service._safe_check()
+    old = checker.DEFAULT_MANIFEST_URL.rsplit("/", 1)[0] + "/velopack"
+    assert calls == [old + "/releases.win.json"] and results[0].url == old
+    monkeypatch.setattr(gh, "fetch", lambda timeout: {"Assets": []})
+    service._safe_check()
+    assert len(calls) == 1 and len(results) == 1
+
+
+def test_channel_cli_hides_input_paths(tmp_path):
+    import subprocess
+    import sys
+
+    p = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "scripts.github_channel",
+            "--versions",
+            "2.4.40",
+            "--feed",
+            str(tmp_path / "missing.json"),
+        ],
+        capture_output=True,
+    )
+    assert p.returncode != 0 and b"missing.json" not in p.stderr and b"Traceback" not in p.stderr

@@ -73,7 +73,7 @@ try {
                     }
                 }
                 if ((Get-Item -LiteralPath $partial).Length -lt $part.bytes) {
-                    & "$env:SystemRoot\System32\curl.exe" -q --fail --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 30 --speed-time 90 --speed-limit 1 --continue-at - --output $partial $url
+                    & "$env:SystemRoot\System32\curl.exe" -q --fail --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 30 --speed-time 90 --speed-limit 1 --continue-at - --silent --output $partial $url 2>$null
                     if ($LASTEXITCODE -ne 0) { throw 'Transfer interrupted' }
                 }
                 if (!(Test-PackageFile $partial $part.bytes $part.sha256)) { throw 'Invalid download' }
