@@ -154,6 +154,31 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
         supabase_url="http://unused-auth", supabase_anon_key="synthetic"), auth_backend=Auth(),
         session_checker=FakeSessionChecker(), repository=repository,
         read_model_provider=provider, change_event_store=events)
+    # Preserve the production handlers. Record only exception types and source
+    # locations so CI can distinguish pending reads from a failed projection.
+    from fastapi import HTTPException
+
+    read_failures = []
+
+    def observed_handler(original):
+        async def handler(request, exc):
+            status = getattr(exc, "status_code", 500)
+            if status >= 500:
+                chain = []
+                cause = exc
+                while cause is not None and len(chain) < 5:
+                    frames = traceback.extract_tb(cause.__traceback__)
+                    origin = (frames[-1].name, frames[-1].lineno) if frames else None
+                    chain.append((type(cause).__name__, origin))
+                    cause = cause.__cause__
+                if not read_failures or read_failures[-1] != chain:
+                    read_failures.append(chain)
+            return await original(request, exc)
+        return handler
+
+    for kind in (HTTPException, Exception):
+        app.exception_handlers[kind] = observed_handler(app.exception_handlers[kind])
+
     mutation_requests = []
     mutation_starts = []
     mutation_transport = []
@@ -351,6 +376,7 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                 try:
                     expected = accept_project_fields(windows, runtimes, qapp, repository, run, record_property)
                 except AssertionError:
+                    print("Read failure origins", read_failures[-12:])
                     if worker_future.done():
                         worker_future.result()
                     raise
