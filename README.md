@@ -9,9 +9,9 @@
 Integrates project budgets, contracts, approvals, and payments to support cost tracking, multidimensional analysis, and reconciliation.
 
 <!-- release:start -->
-**Published desktop release: [2.4.39](https://github.com/justintanghx/CostFlow/tree/v2.4.39) · Windows x64**
+**Published desktop release: [2.4.40](https://github.com/justintanghx/CostFlow/tree/v2.4.40) · Windows x64**
 
-[Install from GitHub](docs/GITHUB_INSTALL.md) · [Full Setup mirror (COS)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.39.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.39)
+[Install from GitHub](docs/GITHUB_INSTALL.md) · [Full Setup mirror (COS)](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.40.exe) · [Source tag](https://github.com/justintanghx/CostFlow/tree/v2.4.40)
 
 Follow the GitHub guide for a new installation. For an existing installation, use the in-app update prompt.
 <!-- release:end -->
@@ -73,14 +73,12 @@ The repository is private, so source and GitHub release pages require repository
 ## Published version and direction
 
 <!-- highlights:start -->
-**Available in 2.4.39**
+**Available in 2.4.40**
 
-- Historical and new expenses use the same project identity for grouping and cost allocation.
-- Addresses retain their full lot and unit when mapped to the configured accounting project.
-- Payment and Speed sync fills missing form details and links. Ramp imports use the same supplier and cost code rules.
-- Expenses keep their selected cost code. Only a unique eligible contract offsets the payment.
+- Windows installations can check GitHub for updates and verify split packages before applying them.
+- The updater checks the original mirror when the GitHub index is temporarily unreachable. Existing update source settings take priority.
 
-Published source: [`e78b22c28b30`](https://github.com/justintanghx/CostFlow/commit/e78b22c28b30fb12859cf66391f14e7376e622da).
+Published source: [`7210ed85ed05`](https://github.com/justintanghx/CostFlow/commit/7210ed85ed0541f1ccb1bc0af1134bf3f1471b21).
 <!-- highlights:end -->
 
 **Planned work:** continue improving review clarity, large-data responsiveness, integration reliability, and account experience. Version 3.0 work is in development; it is not included in the published capabilities described here. Priorities and release timing remain subject to verification.
