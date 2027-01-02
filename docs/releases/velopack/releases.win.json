@@ -1,28 +1,76 @@
 {
   "Installer": {
-    "FileName": "CostFlow-Full-Setup-2.4.40.exe",
-    "Version": "2.4.40",
-    "Size": 3186520416,
-    "SHA256": "bb388acd0dfadbe45060074b7981fea170a55f6f3c90893e549328a8efe84e17",
+    "FileName": "CostFlow-Full-Setup-2.4.41.exe",
+    "Version": "2.4.41",
+    "Size": 3186524544,
+    "SHA256": "42709bc259e5c037cc36239e89db105c19ea3f30eb0c3a1aa4159dd39989083b",
     "Parts": [
       {
-        "name": "CostFlow-Full-Setup-2.4.40.exe.part001",
+        "name": "CostFlow-Full-Setup-2.4.41.exe.part001",
         "bytes": 1073741824,
-        "sha256": "58ef30fd0c88186ee4f61f345b39f83302c824e9a202a5542327b8d5d4b86d90"
+        "sha256": "cdce919e3055c5550e4ecbce0274ae56ab14b8e202736c454e7967ef95675446"
       },
       {
-        "name": "CostFlow-Full-Setup-2.4.40.exe.part002",
+        "name": "CostFlow-Full-Setup-2.4.41.exe.part002",
         "bytes": 1073741824,
-        "sha256": "180ecb2ff8fae890c018ef0b7bfcbbf6cc627c32c596791cf94964bb3af69595"
+        "sha256": "d327e8145792d259faf9c5d78096a497bf17c944885f52ba08be1739d25f161b"
       },
       {
-        "name": "CostFlow-Full-Setup-2.4.40.exe.part003",
-        "bytes": 1039036768,
-        "sha256": "25647fd00225714fc9cef7454e8c217d8d5f387af01743e702ad2f6628abd912"
+        "name": "CostFlow-Full-Setup-2.4.41.exe.part003",
+        "bytes": 1039040896,
+        "sha256": "8abfd8b0ed7fcdf3d76f42c569449841a08899b9825dfebc5c122a22d72a2372"
       }
     ]
   },
   "Assets": [
+    {
+      "PackageId": "CostFlow",
+      "Version": "2.4.41",
+      "Type": "Full",
+      "FileName": "CostFlow-2.4.41-7629f3b48e21-full.nupkg",
+      "SHA1": "483A2D46AE90A77E8E969B894463E82ECB5016E4",
+      "SHA256": "7629F3B48E2136BD997A52A0C0E03CA732A6FBD7BE33AD8D4E520F0A1A1B925B",
+      "Size": 3185280987,
+      "ContentDigest": {
+        "schema_version": "costflow.package_content.v1",
+        "sha256": "d33159e3244f0969e38b4b36b8612bf4a63afd773da9b4054f514f5ffe68af58",
+        "file_count": 2894,
+        "size": 3952963234
+      },
+      "Parts": [
+        {
+          "name": "CostFlow-2.4.41-7629f3b48e21-full.nupkg.part001",
+          "bytes": 1073741824,
+          "sha256": "7d9e0f23c0629a8a47025d489091ca33cc43d1486d28c794496698694455d31b"
+        },
+        {
+          "name": "CostFlow-2.4.41-7629f3b48e21-full.nupkg.part002",
+          "bytes": 1073741824,
+          "sha256": "a41dc6d43797ede14b3866182c60a327f397ef518acc8784e5cc2599031e279e"
+        },
+        {
+          "name": "CostFlow-2.4.41-7629f3b48e21-full.nupkg.part003",
+          "bytes": 1037797339,
+          "sha256": "aa71d0e1dd0a0f7edc95f9e692e73cfb9ce478527b46ad594297b1d2328c42ba"
+        }
+      ]
+    },
+    {
+      "PackageId": "CostFlow",
+      "Version": "2.4.41",
+      "Type": "Delta",
+      "FileName": "CostFlow-2.4.41-b112fd83070d-delta.nupkg",
+      "SHA1": "D98AAAAAB1499F3983FFDB01BA567B2FD4A0AB90",
+      "SHA256": "B112FD83070DCF1B7C52F31F5112B4591ED965A7FC16CC5206FB20FAFB9BB92A",
+      "Size": 1155895,
+      "Parts": [
+        {
+          "name": "CostFlow-2.4.41-b112fd83070d-delta.nupkg",
+          "bytes": 1155895,
+          "sha256": "b112fd83070dcf1b7c52f31f5112b4591ed965a7fc16cc5206fb20fafb9bb92a"
+        }
+      ]
+    },
     {
       "PackageId": "CostFlow",
       "Version": "2.4.40",
