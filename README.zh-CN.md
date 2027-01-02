@@ -9,9 +9,9 @@
 整合项目预算、合同、审批及付款数据，支持动态成本追踪、多维度分析与成本核对。
 
 <!-- release:start -->
-**桌面端已发布版本：[2.4.40](https://github.com/justintanghx/CostFlow/tree/v2.4.40) · Windows x64**
+**桌面端已发布版本：[2.4.41](https://github.com/justintanghx/CostFlow/tree/v2.4.41) · Windows x64**
 
-[从 GitHub 安装](docs/GITHUB_INSTALL.md) · [备用下载（COS Full Setup）](https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Full-Setup-2.4.40.exe) · [源码标签](https://github.com/justintanghx/CostFlow/tree/v2.4.40)
+[从 GitHub 安装](docs/GITHUB_INSTALL.md) · [发布文件](https://github.com/justintanghx/CostFlow/releases/tag/v2.4.41) · [源码标签](https://github.com/justintanghx/CostFlow/tree/v2.4.41)
 
 首次安装请按 GitHub 指南操作。已安装用户请使用软件内的更新提示。
 <!-- release:end -->
@@ -73,12 +73,12 @@ GitHub 发布文件可公开下载。2.4.39 及更早的客户端仍需通过原
 ## 已发布版本与后续方向
 
 <!-- highlights:start -->
-**2.4.40 已发布能力**
+**2.4.41 已发布能力**
 
-- Windows 安装版支持从 GitHub 检查更新，下载分片后逐片校验，再校验合并后的完整安装包。
-- GitHub 更新清单暂时无法访问时，客户端会尝试原更新渠道。已配置的更新地址仍优先使用。
+- 2.4.40 可从 GitHub 获取 2.4.41 增量包，并在安装前校验内容。
+- 本次维护版保留原有数据格式和业务逻辑。
 
-已发布源码: [`7210ed85ed05`](https://github.com/justintanghx/CostFlow/commit/7210ed85ed0541f1ccb1bc0af1134bf3f1471b21).
+已发布源码: [`99457e6bb0e2`](https://github.com/justintanghx/CostFlow/commit/99457e6bb0e262e3987cad0e7619ac43ec23b800).
 <!-- highlights:end -->
 
 **后续方向：** 持续改善审阅清晰度、大数据量响应、整合可靠性及账户体验。3.0 仍在开发，不属于本文列出的已发布能力；具体优先级与发版时间以验证结果为准。
