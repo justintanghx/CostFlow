@@ -64,11 +64,11 @@ Optional AI services depend on deployment configuration. Review the selected pro
 
 ## Install and update
 
-Use the **Windows x64 Full Setup** linked above. Sign in with the account and project access supplied by your organization. Third-party source collection also requires access to the relevant Lark or Ramp workspace.
+Follow the [Windows installation guide](docs/GITHUB_INSTALL.md) to download and verify Full Setup. Sign in with the account and project access supplied by your organization. Third-party source collection also requires access to the relevant Lark or Ramp workspace.
 
 Existing installations can use the application's update prompt. If an older installation cannot update or reach the login screen, use the verified Full Setup. Windows may show a trust warning for the current internally signed distribution; follow your organization's software approval process.
 
-The repository is private, so source and GitHub release pages require repository access. The official installer link is provided separately for users.
+The GitHub release files are public. Clients through 2.4.39 still need the original channel to reach 2.4.40 before updating from GitHub.
 
 ## Published version and direction
 

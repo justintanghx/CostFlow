@@ -71,6 +71,17 @@ class ReleaseReadmeTests(unittest.TestCase):
             "FileName": f"CostFlow-{version}-abc-full.nupkg", "SHA256": "a" * 64, "Size": 123,
         }]}
 
+    def test_github_installation_links_only_to_available_release_files(self):
+        review_path = self.root / "docs/releases/2.4.9.json"
+        review = json.loads(review_path.read_text(encoding="utf-8"))
+        review["distribution"] = "github"
+        review_path.write_text(json.dumps(review), encoding="utf-8")
+        state = docs.state_from_feed(self.root, self.feed(), "2.4.9")
+        for homepage in docs.render(self.root, state).values():
+            self.assertIn("(docs/GITHUB_INSTALL.md)", homepage)
+            self.assertIn("(https://github.com/justintanghx/CostFlow/releases/tag/v2.4.9)", homepage)
+            self.assertNotIn("myqcloud.com", homepage)
+
     def test_published_update_is_idempotent_and_check_detects_block_drift(self):
         state = docs.state_from_feed(self.root, self.feed(), "2.4.9")
         self.assertEqual(len(docs.update(self.root, state, check=False)), 3)

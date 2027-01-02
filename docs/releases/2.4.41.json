@@ -1,0 +1,30 @@
+{
+  "version": "2.4.41",
+  "highlights": {
+    "en": [
+      "CostFlow 2.4.40 can download the 2.4.41 update from GitHub and verify it before installation.",
+      "This maintenance release keeps the existing data format and business logic."
+    ],
+    "zh-CN": [
+      "2.4.40 可从 GitHub 获取 2.4.41 增量包，并在安装前校验内容。",
+      "本次维护版保留原有数据格式和业务逻辑。"
+    ]
+  },
+  "source_paths": [
+    "costflow/services/github_channel.py",
+    "costflow/services/velopack_bridge.py",
+    "costflow/services/update_checker.py",
+    "costflow/views/login_update_panel.py",
+    "scripts/Install-CostFlow.ps1"
+  ],
+  "review_sha256": {
+    "README.md": "52266185568e946a0f637f62ca59a70f51ec67a70e744b022b60fd5b6caeed39",
+    "README.zh-CN.md": "f6d70d26e2f45d57698a36e06bd3096987b8c53d0773394fb5e2729f7b4ed80c",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
+    "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
+    "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
+    "docs/assets/costflow-architecture-en.svg": "e3f32a306143579e3f0aef804bc22a1fa56c3a81106ae860f0a2dee4713eb857",
+    "docs/assets/costflow-architecture-zh.svg": "9ab738593b74235b40f376fc0daa0fc3a53326e23b9739fb094798e69c54f233"
+  },
+  "distribution": "github"
+}
